@@ -14,6 +14,9 @@ How it works:
    body alone concerns only that unit, so it is not reported. One body counts: the code at
    the top level of the module that runs when the module is imported (`import_time_code`).
    A change of it is reported for the module, because every importer runs it.
+   A file that changed without a checked edit (a command rewrote it) is compared the same
+   way before the next honesty review, with the text it had when it was last clean
+   (`Session._follow_command_changes`).
 2. After the edit succeeded, `find_dependents` asks a reference index (`calu.refindex`)
    which places use the unit. Every place counts, also the ones the index could not decide.
    Judging a unit once too often is cheaper than missing one.

@@ -137,7 +137,8 @@ def test_a_runner_for_another_user_starts_the_launcher(
         None,
         "/opt/claude",
     )
-    # The SDK's own `user` option changes the uid only (spikes/RESULTS.md): never used.
+    # The SDK's own `user` option changes the uid only (agent/records/notes/spike-results.md):
+    # never used.
     assert options.user is None
 
 

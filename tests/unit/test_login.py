@@ -2,7 +2,7 @@
 
 The tests start nothing: they check the command line calu builds, and the refusals. As root
 for another user the command goes through calu's launcher, which was measured as root in a
-container (spikes/smoke_privileged.sh).
+container (scripts/manual/smoke_privileged.sh).
 """
 
 import os

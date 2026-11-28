@@ -1,12 +1,12 @@
 """Worktree spike, part 2: what calu's path rules, the checkers' read tools and the honesty state
-make of paths in worktrees (spikes/RESULTS.md, "Worktrees, 2026-11-20").
+make of paths in worktrees (agent/records/notes/spike-results.md, "Worktrees, 2026-11-20").
 
-Runs inside `calu-uitest` with the installed calu, after `spike_worktrees.sh setup` and
+Runs inside `calu-uitest` with the installed calu, after `worktrees.sh setup` and
 `plain` created the project ~/work/wt with two Claude Code worktrees below
 `.claude/worktrees/` and the `git worktree add ../wt-outside` worktree beside it:
 
     PY="$(uv tool dir)/calu/bin/python"
-    "$PY" /workspace/calu/spikes/spike_worktrees.py [project]
+    "$PY" /workspace/calu/scripts/manual/worktrees.py [project]
 
 No model call, no database: the rules are the shipped default lists, the read tools are the
 checkers' own (`calu.checkers.tools.CodeTools`), the state is a fresh `HonestyState`.

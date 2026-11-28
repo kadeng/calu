@@ -3,7 +3,7 @@
 What it covers that the automated tests do not: several real Claude Code processes under one
 calu process at the same time, and a fork that is started through the server.
 
-    uv run python spikes/smoke_serve.py <directory A> <directory B> [--model haiku]
+    uv run python scripts/manual/smoke_serve.py <directory A> <directory B> [--model haiku]
 
 It creates a throwaway database on the test server, starts a `calu.serve.Server` in this
 process (the Agent SDK runner, rule-based fake checkers, the sandbox off) and then plays the
@@ -14,7 +14,7 @@ requester, as `calu start` does:
     3. `shutdown` to each session; the server is stopped
 
 It prints each answer and what the database holds. The database is dropped at the end; an
-interrupted run leaves it behind (see `spikes/smoke_session.py`).
+interrupted run leaves it behind (see `scripts/manual/smoke_session.py`).
 
 Needs: `docker compose up -d caludb --wait`, a logged-in `claude` (or `ANTHROPIC_API_KEY`),
 and two throwaway directories: the commands Claude runs are not isolated.

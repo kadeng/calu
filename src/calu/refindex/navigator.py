@@ -26,7 +26,8 @@ information, can replace the language server without a change anywhere else.
    navigator does not know.
 
 A navigator that is not ready answers with too little and without an error (measured with
-basedpyright, `spikes/RESULTS.md`). So `NavigatorIndex` marks every answer of a navigator that
+basedpyright, `agent/records/notes/spike-results.md`). So `NavigatorIndex` marks every answer
+of a navigator that
 is not ready as not complete, and never resolves a place with it.
 """
 

@@ -45,7 +45,7 @@ def claude_home() -> Path:
 
 
 SANDBOX_TOOLS = ("bwrap", "socat")
-"""Programs that Claude Code's Linux sandbox needs (`spikes/RESULTS.md`, Q1a)."""
+"""Programs that Claude Code's Linux sandbox needs (`agent/records/notes/spike-results.md`, Q1a)."""
 
 
 def sandbox_warnings(config: Config) -> list[str]:
@@ -861,7 +861,8 @@ def settings_file_sandbox_blockers(
     """Return the reasons for which a session must not start: sandbox entries of settings files.
 
     calu passes its sandbox settings with `--settings`, and for the project's files and three
-    keys that precedence was measured (`spikes/RESULTS.md`, "Can a settings file widen the
+    keys that precedence was measured (`agent/records/notes/spike-results.md`, "Can a settings
+    file widen the
     pinned sandbox?"). For the user's file, for other keys and for other CLI versions, calu
     cannot be sure what the sandbox is. With `claude.sandbox.fail_if_unavailable`, a sandbox
     calu cannot be sure of is a reason not to run. The runner then refuses the start. During

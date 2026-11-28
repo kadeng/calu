@@ -25,7 +25,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `agent/records/PLAN.md` | Design, decisions, threat model, database sketch, CLI, open questions, phases. A decision that is built, fixed or superseded is a stub or a short row there; its full text, word for word, is in `agent/records/notes/plan-archive.md` under the same number |
 | `agent/records/HANDOFF.md` | State of the work and next steps, for the next session |
 | `agent/records/notes/` | Specs, research notes, the test plan (`test-plan.md`), reports, evaluations and their screenshots |
-| `docs/TESTING.md` | The four test layers, the spikes and the manual checklist |
+| `docs/TESTING.md` | The four test layers, the manual scripts and the manual checklist |
 | `docs/CONFIGURATION.md` | Every setting with its type, default and meaning -- **generated** from `calu.config` by `calu.configdoc`; a test fails when the two disagree |
 | `LICENSE` | A short notice (what the GPL covers, the public-domain exception for the shipped checker instructions, LICENSE.md applies), then the GPL-2.0 text verbatim -- the GPL text itself is never edited |
 | `LICENSE.md` | What the licence covers and what it does not, in plain language (D109); its clarifications apply together with the GPL, as the notice in `LICENSE` says |
@@ -35,7 +35,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `scripts/db-tests.sh` | The database layer (`uv run pytest -m 'db and not live and not browser'`, extra pytest arguments passed on); the form a sandboxed Calu session can run outside the sandbox (DOCUMENTATION.md, "Developing Calu inside Calu") |
 | `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, and the installed wheel |
 | `.github/workflows/release.yml` | Builds the wheel for a `v*` tag and publishes it to PyPI; needs a one-time PyPI and environment setup, described at the top of the file |
-| `spikes/` | Experiments on Claude Code behaviour, including the question tool (results in `spikes/RESULTS.md`) and `smoke_session.py`, a manual end-to-end run with the real `claude` |
+| `scripts/manual/` | Scripts that `docs/TESTING.md` tells a person to run by hand against the real `claude`: `smoke_session.py`, `smoke_serve.py`, `smoke_privileged.sh`, `acp_host.py`, `hook_timeout.py`, `settings_widen.sh`, `probe.sh`, `get-socat.sh`, `run_builtin_cases.py`, and the worktree runs (`worktrees.sh`, `worktrees.py`, `worktrees_l.sh` with its `worktrees_probe.py` and `worktrees_leakcheck.py`). The experiments that only measured something were removed from `main` on 2026-11-28; their scripts are in the branch `archive/spikes`, their results in `agent/records/notes/spike-results.md` |
 
 ## Code layout
 
@@ -130,7 +130,7 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
   (a headless browser; `scripts/get-browser.sh` installs it without root), `uv run pytest -m live`
   (a real `claude` or API keys), `uv run pytest -m fuzz -s tests/fuzz` (random load on the
   locking component, about a minute; never in CI). `docs/TESTING.md` explains the layers, the
-  spikes and the manual checklist.
+  manual scripts and the manual checklist.
 - In a Calu session with Claude Code's sandbox on, run the database tests exactly as
   `scripts/db-tests.sh [pytest args]` (one command, no `./`, no `cd` or chain): only that form
   can reach the test server there.

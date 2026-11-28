@@ -2,7 +2,7 @@
 # Spike (review finding cs0): can a settings file of the project widen the sandbox that the
 # wrapper passes with --settings?
 #
-#   bash spikes/spike_settings_widen.sh [model]          (default model: haiku)
+#   bash scripts/manual/settings_widen.sh [model]          (default model: haiku)
 #
 # Part 1 makes Claude run `curl` against https://example.com through the sandbox, so the spike
 # sends a real outbound request.
@@ -21,7 +21,7 @@
 # The pinned document is the complete one calu writes (every key of
 # `calu.config.SandboxConfig.settings`), so each pinned case also shows that the CLI accepts it.
 #
-# Measured 2026-11-12, CLI 2.1.319: see spikes/RESULTS.md, "Can a settings file widen the pinned
+# Measured 2026-11-12, CLI 2.1.319: see agent/records/notes/spike-results.md, "Can a settings file widen the pinned
 # sandbox?". calu does not rely on the measurement alone: while the sandbox must not be
 # unavailable (`claude.sandbox.fail_if_unavailable`), a session does not start, and a Bash step
 # waits for a human, as long as a loaded settings file holds such an entry

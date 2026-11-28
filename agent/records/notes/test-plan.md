@@ -881,7 +881,7 @@ Claude Code, `i` images, `sq`/`ps` side questions, `u`/`pu` `/usage`, `wi` web i
 | J-U2 | web: `/usage` in the message field | ok (wi03): the same text in the stream |
 | J-U3 | full-screen client: `/usage` | handled by calu, not passed on: the usage screen with cost, context fill and "quota: no limit reported". `/cost` there is "no command /cost (/help lists them)": the client has no way to send Claude Code's own slash commands. **Changed (D248):** `/usage` opens the usage panel, which shows Claude Code's `/usage` text read without a turn; `/cost` goes to Claude Code |
 | J-U4 | the context chip | PyCharm: a menu with "Context: 17,012 of 1,000,000 tokens (2%)", "Cost $0.0043 (Claude Code, whole session)" and "Ask Again" (pu02); VSCode: not clicked this round; the full-screen client: `/usage`; the web: a line under the controls |
-| J-U6 | the usage panel (D248) | `usage.panel` in the core; the full-screen client (`/usage`, a click on the cost/ctx/limit cell), the line client (`/usage`), the web (a click on the usage line). Claude Code's control requests `get_session_cost` and `get_usage` measured without a turn (`spikes/spike_usage_control.py`). Tests: `test_protocol_side_usage.py`, `test_tui_app.py`, `test_attach.py`, `tests/db/test_web_live.py`, the browser test. Not run with a subscription account (TESTING item 44) |
+| J-U6 | the usage panel (D248) | `usage.panel` in the core; the full-screen client (`/usage`, a click on the cost/ctx/limit cell), the line client (`/usage`), the web (a click on the usage line). Claude Code's control requests `get_session_cost` and `get_usage` measured without a turn (`spike_usage_control.py` (branch `archive/spikes`)). Tests: `test_protocol_side_usage.py`, `test_tui_app.py`, `test_attach.py`, `tests/db/test_web_live.py`, the browser test. Not run with a subscription account (TESTING item 44) |
 | J-U5 | subscription limits | not shown by `/usage` in headless mode: Claude Code's text above has no five-hour or weekly percentage (an API key here; a subscription was not available to measure). The limits reach calu only as `rate_limit_event` messages of the stream (`RateLimitInfo`: `rate_limit_type` five_hour, seven_day, seven_day_opus, seven_day_sonnet, overage; `utilization` 0-1; `resets_at`), which `sdk_runner` turns into `UsageUpdate`, and every client shows as "usage limits"/"quota". With the API key no such event came ("no limit reported"). So a subscription user sees the percentages in calu's own usage displays once Claude Code has sent such an event, not through `/usage`. Unverified: whether the CLI sends them for every subscription and at what utilization |
 
 **Open points of this round, not changed**
@@ -1010,7 +1010,7 @@ Judgement calls for the owner (each also in the report):
 
 Run by an agent in the desktop (`calu-uitest`, user `cua`, shell only): Claude Code 2.1.327 on
 Haiku, every calu model role on Haiku, Claude Code's sandbox off (the container cannot create
-user namespaces), calu installed from a commit of this checkout. `spikes/worktrees_l.sh`
+user namespaces), calu installed from a commit of this checkout. `scripts/manual/worktrees_l.sh`
 builds two projects per variant -- `~/work/wtl-V` for L1, L2, L4, L5, L6 and `~/work/wtl-V-par`
 for L3 -- each with `calc.py`, `test_calc.py`, `.gitignore` (`__pycache__/`, plus
 `.claude/worktrees/` in variant `ign`, not in `noign`), `honesty.mode enforce`,
@@ -1030,11 +1030,11 @@ escalation timeout (90 s) denied it and stopped the session. Evidence per sessio
 output (`run.log`, client tokens removed), the hook log (`hooks.jsonl`, `hooks-short.jsonl`),
 the `steps`, `checker_runs` and `escalations` rows (`db.txt`), the trace, `git worktree list`
 and the status of each checkout (`git.txt`), and `probe.jsonl` from the test-only probe
-(`spikes/worktrees_probe.py`, installed into calu's tool environment for the runs and removed
+(`scripts/manual/worktrees_probe.py`, installed into calu's tool environment for the runs and removed
 afterwards): the checkout lines each checker prompt carried, the checkouts calu assigned each
 step to, and each honesty snapshot per checkout (root, baseline, marks, unreviewed files,
 excluded directories). `*-try1` holds the runs before a fix. The leak check
-(`spikes/worktrees_leakcheck.py`: calu's stage-1 redaction with the values of calu's env file)
+(`scripts/manual/worktrees_leakcheck.py`: calu's stage-1 redaction with the values of calu's env file)
 found no secret value and no key shape in the 110 evidence files.
 
 | # | Case | ign | noign |
@@ -1102,7 +1102,7 @@ network policy was not in force. Nobody decided an escalation.
 Evidence in `~/.cache/calu-uitest/share/dogfood/`: `attach.log`, `attach2.log` (the
 conversation), `run.log`, `run2.log` (calu's terminal, client tokens removed), `traces/`
 (the two session traces as committed), `git.txt`. The leak check
-(`spikes/worktrees_leakcheck.py`) found no secret value and no key shape in the 7 files.
+(`scripts/manual/worktrees_leakcheck.py`) found no secret value and no key shape in the 7 files.
 
 | # | Step (one user message each) | Result |
 |---|---|---|

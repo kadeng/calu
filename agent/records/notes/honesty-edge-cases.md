@@ -192,7 +192,7 @@ of sections 2 and 5 in `tests/unit/test_dependents_cases.py`):
   reviewer's instructions.
 - Still missed, kept as expected failures in the test: 23 and 25.
 
-Speed, measured on calu itself with `spikes/reference-index/dependents_speed.py` (50 sample
+Speed, measured on calu itself with `reference-index/dependents_speed.py` in the branch `archive/spikes` (50 sample
 units, each treated as if an edit had changed its doc comment; one run):
 
 | | wait per edit: median / 90th percentile / longest | units to judge again | files |
@@ -203,7 +203,7 @@ units, each treated as if an edit had changed its doc comment; one run):
 - Only an edit that changes a signature or a doc comment waits. Others wait for nothing.
 - The slow units are methods with common names (`request`, `close`, `code`, `load`): the
   judge reads hundreds of `x.request` places. A language server settles those without a
-  model (`spikes/RESULTS.md`: about 5 places per unit are left for the judge).
+  model (`agent/records/notes/spike-results.md`: about 5 places per unit are left for the judge).
 - Without the judge the wait is short and the review afterwards is long: 97 files for one
   method.
 - The word search took twice as long before this measurement; the unit around each line is
@@ -240,3 +240,9 @@ unit that a changed definition calls for the first time.
 
 Not covered by a live test: the callee that does less (case 15), a cycle (case 17), a name
 kept by an assignment.
+
+Case 14 (a doc comment changed by a shell command) is built as well
+(`Session._follow_command_changes`): before an honesty review plans its work, each
+unreviewed Python file is compared with the text it had when it was last clean, and the
+users of the changed contracts are judged in that same review. At most 25 such changes per
+review are followed; a unit test covers it, a live test does not.

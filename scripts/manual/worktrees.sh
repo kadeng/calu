@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Worktree spike (HANDOFF "Worktree support", questions 1-8; results in spikes/RESULTS.md,
+# Worktree spike (HANDOFF "Worktree support", questions 1-8; results in agent/records/notes/spike-results.md,
 # section "Worktrees, 2026-11-20"). Runs INSIDE the container `calu-uitest` as user `cua`,
 # with the real Claude Code on Haiku and the key set up by uitest/setup-real.sh.
 #
 # Usage (from the host):
-#   docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/spikes/spike_worktrees.sh setup
-#   ... spike_worktrees.sh plain             # run 1: plain `claude -p` in ~/work/wt, no calu
-#   ... spike_worktrees.sh report            # run 1's hook log, worktrees, files
-#   ... spike_worktrees.sh calu-setup wt2    # project ~/work/wt2 (worktrees not ignored)
-#   ... spike_worktrees.sh calu wt2          # run 2: calu session (tmux session wt-spike)
-#   ... spike_worktrees.sh calu-setup wt3    # project ~/work/wt3 (.claude/worktrees/ ignored)
-#   ... spike_worktrees.sh calu wt3          # run 3: the same prompt
-#   ... spike_worktrees.sh calu-again        # run 4: a second session in wt3
-#   ... spike_worktrees.sh calu-outside      # run 5: a worktree beside the project, in wt3
-#   ... spike_worktrees.sh exit-remove       # ExitWorktree remove with uncommitted work (wt)
-#   ... spike_worktrees.sh by-hand           # merge, checked-out branch, remove (git only, wt)
-# plus spikes/spike_worktrees.py (rules, read tools, honesty keys; no model call).
+#   docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/scripts/manual/worktrees.sh setup
+#   ... worktrees.sh plain             # run 1: plain `claude -p` in ~/work/wt, no calu
+#   ... worktrees.sh report            # run 1's hook log, worktrees, files
+#   ... worktrees.sh calu-setup wt2    # project ~/work/wt2 (worktrees not ignored)
+#   ... worktrees.sh calu wt2          # run 2: calu session (tmux session wt-spike)
+#   ... worktrees.sh calu-setup wt3    # project ~/work/wt3 (.claude/worktrees/ ignored)
+#   ... worktrees.sh calu wt3          # run 3: the same prompt
+#   ... worktrees.sh calu-again        # run 4: a second session in wt3
+#   ... worktrees.sh calu-outside      # run 5: a worktree beside the project, in wt3
+#   ... worktrees.sh exit-remove       # ExitWorktree remove with uncommitted work (wt)
+#   ... worktrees.sh by-hand           # merge, checked-out branch, remove (git only, wt)
+# plus scripts/manual/worktrees.py (rules, read tools, honesty keys; no model call).
 # A calu run stops at the first escalation it cannot get answered (wt3: after 180 s); calu's
 # records are the `steps` and `checker_runs` rows and the trace in <project>/agent/traces/.
 #

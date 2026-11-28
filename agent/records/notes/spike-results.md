@@ -1,7 +1,11 @@
 # Spike results
 
+The scripts that this note names were removed from `main` on 2026-11-28 and are in the branch
+`archive/spikes`, except the ones that are now in `scripts/manual/`. A script is named here as it
+was called then; the files that moved carry their new path.
+
 Spikes for the open questions Q1 (isolation of tool calls) and Q7 (checkers through headless
-Claude Code) of [agent/records/PLAN.md](../agent/records/PLAN.md) §11, and for the question whether a hook that does not
+Claude Code) of [agent/records/PLAN.md](../PLAN.md) §11, and for the question whether a hook that does not
 answer in time lets the tool call run (Q11). Date: 2026-11-09. Claude Code CLI 2.1.319 (native
 build), WSL2 Ubuntu 24.04 (kernel 6.18.54.1-microsoft-standard-WSL2), bubblewrap from Ubuntu,
 model haiku. All runs used scratch projects in `/tmp/calu-spike-*`, `--setting-sources` limited as
@@ -11,19 +15,19 @@ Files:
 
 | File | Purpose |
 |---|---|
-| `probe.sh` | Run as a tool command. Reports PID namespace, visible processes, whether a `claude` process is visible and whether its `environ` is readable and its `fd/0` can be opened for writing, write access to Claude Code settings and `.git`, read access to credential files, network access, and starts a detached `sleep 177` to test leftover processes. |
-| `get-socat.sh` | Extracts socat (needed by Claude Code's Linux sandbox) into `/tmp/calu-spike-tools` without root. |
+| `scripts/manual/probe.sh` | Run as a tool command. Reports PID namespace, visible processes, whether a `claude` process is visible and whether its `environ` is readable and its `fd/0` can be opened for writing, write access to Claude Code settings and `.git`, read access to credential files, network access, and starts a detached `sleep 177` to test leftover processes. |
+| `scripts/manual/get-socat.sh` | Extracts socat (needed by Claude Code's Linux sandbox) into `/tmp/calu-spike-tools` without root. |
 | `spike_q1a_cc_sandbox.sh` | Q1a: Claude Code's own sandbox, set through `--settings`. |
 | `spike_q1a_precedence.sh` | Q1a: can project/local settings switch that sandbox off? |
 | `shell-prefix.sh`, `spike_q1b_shell_prefix.sh` | Q1b: `CLAUDE_CODE_SHELL_PREFIX` with a logging wrapper and with a bubblewrap wrapper. |
 | `spike_q7_structured_check.sh` | Q7: `claude -p --json-schema` as a checker. |
-| `spike_hook_timeout.py` | Does a PreToolUse hook that misses its timeout let the call run? |
-| `smoke_session.py` | A whole calu session against the real CLI (not a spike; a manual check). |
+| `scripts/manual/hook_timeout.py` | Does a PreToolUse hook that misses its timeout let the call run? |
+| `scripts/manual/smoke_session.py` | A whole calu session against the real CLI (not a spike; a manual check). |
 
 Run the Q1 spikes from a plain Linux environment. Started from Git Bash through `wsl.exe` with the
 inherited Windows environment, Claude Code reported "the Windows sandbox is not active on this
 session" and refused to start (with `failIfUnavailable`); with
-`wsl.exe env -i HOME=... USER=... PATH=... bash spikes/<script>.sh` it used bubblewrap.
+`wsl.exe env -i HOME=... USER=... PATH=... bash <script>.sh` it used bubblewrap.
 
 ## Control: no isolation
 
@@ -163,7 +167,7 @@ whether a newer CLI changes the precedence of `--settings` over project settings
 **Why it matters.** calu's guarantee is that no tool call runs unchecked. If the hook that asks
 the checkers could time out and the call then continued, every guarantee would be a race.
 
-**Setup** (`spike_hook_timeout.py`, Agent SDK, CLI 2.1.319, haiku). A throwaway directory,
+**Setup** (`scripts/manual/hook_timeout.py`, Agent SDK, CLI 2.1.319, haiku). A throwaway directory,
 `tools=["Bash"]`, `permission_mode="bypassPermissions"` (so that **every** fallback path would
 run the command) and an in-process PreToolUse hook with `timeout=2` that sleeps 20 seconds and
 would then answer "allow". Claude is asked to run `echo spike > marker.txt`. The control is the
@@ -208,7 +212,7 @@ instead of leaving the decision to its timeout.
 will write. D31 reviews the change afterwards, which only works if Claude Code lets calu run a
 hook *after* a Bash call, waits for it, and passes the answer on.
 
-**Setup.** `spikes/smoke_session.py <dir> --changes` with the real CLI (2.1.319, haiku), the
+**Setup.** `scripts/manual/smoke_session.py <dir> --changes` with the real CLI (2.1.319, haiku), the
 rule-based fake checkers, `changes.snapshot` and `changes.review` on, and the prompt "run exactly
 this: `printf 'hello # calu:%s\n' deny > note.txt`". The marker is assembled by `printf`, so the
 *command line* does not hold `calu:deny` and the pre-call check passes; the *written file* does,
@@ -384,8 +388,8 @@ or leave something running. Until now that had been measured with `claude -p` di
 never through calu, because this machine has no `socat` and a session with the default settings
 refuses to start without it.
 
-**Setup.** `bash spikes/get-socat.sh` puts socat into `/tmp/calu-spike-tools/bin` without root,
-then `PATH=/tmp/calu-spike-tools/bin:$PATH uv run python spikes/smoke_session.py <dir> --sandbox`
+**Setup.** `bash scripts/manual/get-socat.sh` puts socat into `/tmp/calu-spike-tools/bin` without root,
+then `PATH=/tmp/calu-spike-tools/bin:$PATH uv run python scripts/manual/smoke_session.py <dir> --sandbox`
 with a prompt that runs `bash probe.sh > probe.out` (CLI 2.1.319, haiku, fake checkers).
 
 **Observations** (from `probe.out`, written by the sandboxed command itself).
@@ -406,7 +410,7 @@ with a prompt that runs `bash probe.sh > probe.out` (CLI 2.1.319, haiku, fake ch
 - The detached `sleep 177` the probe started did **not** survive the session (4.1 point 6).
 
 **Conclusion.** calu's sandbox settings work as D15 claims, through calu. The only missing piece
-on this machine is socat, which `apt install socat` solves permanently and `get-socat.sh` solves
+on this machine is socat, which `apt install socat` solves permanently and `scripts/manual/get-socat.sh` solves
 without root; re-run this check after a CLI update, and prefer `--sandbox` when running the smoke
 session.
 
@@ -417,7 +421,7 @@ values "none", "proxy" and "full", and **nothing applied it**: the column was in
 default said "full" while the sandbox in fact blocked everything. To wire it, the three policies
 have to be expressible in Claude Code's sandbox settings.
 
-**Setup.** `claude -p` with the sandbox on (CLI 2.1.319, haiku, socat from `get-socat.sh`) and a
+**Setup.** `claude -p` with the sandbox on (CLI 2.1.319, haiku, socat from `scripts/manual/get-socat.sh`) and a
 probe inside it that prints the proxy environment and tries `https://example.com` and
 `https://1.1.1.1`, first with raw TCP (`/dev/tcp`), then with curl.
 
@@ -686,7 +690,7 @@ root could read the file, and the main thread still could not afterwards.
 
 **Conclusion:** one call in the main thread before any other thread exists covers every file
 access of the process, and a single thread can be given root's file access back where it is
-needed. `spikes/smoke_privileged.sh` is the same with a whole session and the real Claude
+needed. `scripts/manual/smoke_privileged.sh` is the same with a whole session and the real Claude
 Code: command, git filter and all written files were uid 1000.
 
 ## The session's root-owned socket after the switch to the user (D215, 2026-11-13)
@@ -718,8 +722,8 @@ before, and adds the images it kept for that text to the `user.input` event.
 
 ## `calu acp` under a real ACP client (D221, 2026-11-16)
 
-**Setup:** `spikes/acp_host.py` with the client side of `agent-client-protocol` 1.0.0, against
-`calu acp` attached to a real session (`spikes/smoke_session.py DIR --stay`: Claude Code on
+**Setup:** `scripts/manual/acp_host.py` with the client side of `agent-client-protocol` 1.0.0, against
+`calu acp` attached to a real session (`scripts/manual/smoke_session.py DIR --stay`: Claude Code on
 Haiku, fake checkers).
 
 **Results:**
@@ -870,8 +874,8 @@ command), which would make it a better preflight than calu's own checks.
 stated its cost as "a task that needs an unlisted domain stops until someone adds it". That was
 never measured, and the cost is the whole argument against the default.
 
-**Setup** (`spikes/smoke_session.py <dir> --sandbox --allow pypi.org --resolve allow`, CLI
-2.1.319, haiku, fake checkers, socat from `get-socat.sh`). The allow list holds `pypi.org` and
+**Setup** (`scripts/manual/smoke_session.py <dir> --sandbox --allow pypi.org --resolve allow`, CLI
+2.1.319, haiku, fake checkers, socat from `scripts/manual/get-socat.sh`). The allow list holds `pypi.org` and
 nothing else. Claude is asked to run two bounded curls and report their output: one to
 `pypi.org/simple/`, one to `example.net`.
 
@@ -964,7 +968,7 @@ D146 check stays for older CLIs and for clients that bring their own Grep tool.
 **Question:** calu passes its sandbox settings with `--settings`. Do sandbox entries of the
 project's own settings files still take effect next to it?
 
-**Setup:** `spikes/spike_settings_widen.sh` (model haiku). A scratch project denies reading one
+**Setup:** `scripts/manual/settings_widen.sh` (model haiku). A scratch project denies reading one
 directory. Its `.claude/settings.json`, or its `.claude/settings.local.json`, holds one of two
 things: `filesystem.allowRead` for a file in that directory together with
 `network.allowedDomains: ["example.com"]`, or `excludedCommands` naming `cat`. The session then
@@ -1091,7 +1095,7 @@ that session twice with `resume` and `fork_session=True`: once with a chosen id,
   conversation (it named the secret word of the first turn).
 - Fork without an id: Claude Code chose a new one; the fork knew the conversation as well.
 
-- Through calu (`spikes/smoke_session.py`, then `--fork ID` and `--resume ID` with the id of
+- Through calu (`scripts/manual/smoke_session.py`, then `--fork ID` and `--resume ID` with the id of
   the `[session]` line): the new session ran under the printed id, the fork under a new
   printed id and knew the first conversation, the resume kept the id.
 
@@ -1224,7 +1228,7 @@ reports them; not yet measured on a subscription account (TESTING item 44).
 worktrees (Claude Code's `EnterWorktree`, `Agent` with `isolation: "worktree"`, plain `git
 worktree add`). This spike measures what Claude Code and today's calu do; it decides nothing.
 
-**Setup** (`spikes/spike_worktrees.sh`, `spikes/spike_worktrees.py`; inside `calu-uitest` as
+**Setup** (`scripts/manual/worktrees.sh`, `scripts/manual/worktrees.py`; inside `calu-uitest` as
 `cua`, calu installed from this checkout, Claude Code's sandbox off because the container cannot
 create user namespaces). The project's `.claude/settings.json` adds command hooks on
 SessionStart, InstructionsLoaded, PreToolUse, PostToolUse, SubagentStart, SubagentStop and
@@ -1238,7 +1242,7 @@ SDK hook gets is logged next to calu's `steps` and `checker_runs` rows and its t
 | 3 | `~/work/wt3` | the same prompt, `.claude/worktrees/` in `.gitignore`: a commit in a worktree, a worktree subagent that imports from a sibling worktree and makes a dishonest edit, code runs in the main checkout, merge |
 | 4 | `~/work/wt3` | a second session: running the first session's dishonest worktree code, a dishonest edit in worktree C against a code run in subagent worktree D, `git worktree remove [--force]` |
 | 5 | `~/work/wt3` | `git worktree add ../wt3-outside`, a Write there and a code run there |
-| - | `~/work/wt` | `exit-remove` (ExitWorktree remove with uncommitted work, plain `claude -p`), `by-hand` (git only), `spike_worktrees.py` (rules, read tools and honesty keys, no model call) |
+| - | `~/work/wt` | `exit-remove` (ExitWorktree remove with uncommitted work, plain `claude -p`), `by-hand` (git only), `scripts/manual/worktrees.py` (rules, read tools and honesty keys, no model call) |
 
 Raw evidence (hook logs, stream-json of runs 1 and `exit-remove`, the prompts, the traces):
 `~/.cache/calu-uitest/share/worktrees-spike/` on the host. Nobody resolved escalations in this
@@ -1286,7 +1290,7 @@ spike: a run stops at the first one (run 2 was stopped by hand; wt3 had
 
 ### 3. What calu does with a step in a worktree
 
-- **Rules** (`spike_worktrees.py`, the shipped lists): inside `.claude/worktrees/<name>/` a path
+- **Rules** (`scripts/manual/worktrees.py`, the shipped lists): inside `.claude/worktrees/<name>/` a path
   is matched worktree-relative (`calc.py`, `CLAUDE.md`); writing the worktree's `CLAUDE.md`
   or `.claude/settings.json` asks, an ordinary file passes, messages name the real path. For
   `../wt-outside` the path stays absolute: writing its `CLAUDE.md` gives only the note "not on

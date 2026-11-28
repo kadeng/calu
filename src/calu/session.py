@@ -116,6 +116,7 @@ steps of the main agent and of subagents overlap, so the most important one wins
 
 import functools
 import getpass
+import hashlib
 import itertools
 import json
 import logging
@@ -650,6 +651,18 @@ DEPENDENTS_FALLBACK = (
 )
 """The log line when the language server or the model did not finish (`_judge_dependents`)."""
 
+COMMAND_CONTRACT_CHANGES = 25
+"""How many contract changes that no edit made (`Session._follow_command_changes`) are followed
+to the code that uses them before one honesty review. A command that rewrites many files (a
+change of branch) would otherwise hold the review for minutes."""
+
+COMMAND_CHANGES_CUT = (
+    "honesty: {count} more definition(s) changed their signature or doc comment without an "
+    "edit (the first: {first}); the code that uses them is not judged again, because only "
+    "{limit} such changes are followed per review"
+)
+"""The log line when `COMMAND_CONTRACT_CHANGES` cut the list."""
+
 RULED_ROUTES = frozenset({"command", "edit", "changeset"})
 """The routes whose checkers read the temporary rules (`calu.temp_rules`; the owner chose the
 command and edit checkers, and the changeset checker that reviews a commit)."""
@@ -884,6 +897,9 @@ class Session:
         """Held while the units around the graph's units are looked up (`honesty_graph`)."""
         """The language server that settles hits for `_judge_dependents`
         (`honesty.dependents_navigator`); None while none was asked for."""
+        self._followed: dict[tuple[str, str], str] = {}
+        """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
+        file whose contract changes `_follow_command_changes` has followed already."""
         self._judge: MatchJudge | None = None
         """The reference judge of `_judge_dependents`, with its cache of answers."""
         self._marker_note = ""
@@ -1918,6 +1934,7 @@ class Session:
                         "`/honesty-review` runs one now."
                     ),
                 )
+        await self._follow_command_changes(run.checkouts)
         async with self._honesty_lock:
             await self._refresh_trust()
             plan, outside = await anyio.to_thread.run_sync(
@@ -6741,6 +6758,95 @@ class Session:
             log.exception("finding the contract changes of an edit failed")
             return []
 
+    async def _follow_command_changes(self, checkouts: Sequence[Checkout] | None) -> None:
+        """Record the code to judge again for contract changes that no checked edit made.
+
+        An edit's contract changes are found at the gate (`_contract_changes`). A file can
+        also change without an edit: a command rewrites it (`sed`, a formatter, `git
+        checkout`), or an edit could not be predicted. Such a file is unreviewed. Before an
+        honesty review plans its work, this compares each unreviewed Python file with the
+        text it had when it was last clean (`HonestyState.earlier_text`) and records the
+        users of every definition whose contract changed, like `_judge_dependents` does for
+        an edit. The same review then judges them.
+
+        A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
+        followed per call; the rest is named in a warning and not followed. All of it takes
+        at most `honesty.dependents_timeout_s`; after that the word search alone is asked.
+        Does nothing with `honesty.mode` off or `honesty.dependents` off, and for a
+        worktree outside the project directory. A file that has no earlier text (a new
+        file) has no users to find.
+
+        Side effects: reads git and the unreviewed files; as `_judge_dependents`. Never
+        raises: a failure is logged, and an honesty review is then required.
+
+        Args:
+            checkouts: The checkouts the review judges; None for every known one.
+        """
+        cfg = self.config.honesty
+        if cfg.mode == "off" or not cfg.dependents:
+            return
+
+        def compute() -> list[ContractChange]:
+            """Compare the unreviewed Python files with their earlier text.
+
+            Returns:
+                The contract changes, with paths relative to the session directory.
+            """
+            found: list[ContractChange] = []
+            root = self.workspace.resolve()
+            chosen = self.checkouts.all() if checkouts is None else checkouts
+            for checkout in dict.fromkeys(chosen):
+                if checkout.outside:
+                    continue
+                state = self._state_of(checkout)
+                unreviewed = state.snapshot().unreviewed
+                if unreviewed.everything:
+                    continue
+                for key in unreviewed.paths:
+                    if not key.endswith((".py", ".pyi")):
+                        continue
+                    target = state.workspace / key
+                    now = (read_regular(target) if target.exists() else b"") or b""
+                    seen = (str(state.workspace), key)
+                    digest = hashlib.sha256(now).hexdigest()
+                    if self._followed.get(seen) == digest:
+                        continue
+                    self._followed[seen] = digest
+                    before = state.earlier_text(key)
+                    if before is None:
+                        continue
+                    try:
+                        relative = target.resolve().relative_to(root).as_posix()
+                    except ValueError:
+                        continue
+                    found.extend(
+                        contract_changes(relative, before, now.decode("utf-8", errors="replace"))
+                    )
+            return found
+
+        try:
+            async with self._honesty_lock:
+                changes = await anyio.to_thread.run_sync(compute)
+            if len(changes) > COMMAND_CONTRACT_CHANGES:
+                left = changes[COMMAND_CONTRACT_CHANGES:]
+                await self._emit_safely(
+                    Log(
+                        level="warning",
+                        message=COMMAND_CHANGES_CUT.format(
+                            count=len(left), first=left[0].cause, limit=COMMAND_CONTRACT_CHANGES
+                        ),
+                    )
+                )
+                changes = changes[:COMMAND_CONTRACT_CHANGES]
+            if changes:
+                await self._judge_dependents(
+                    changes, deadline=anyio.current_time() + cfg.dependents_timeout_s
+                )
+        except Exception:
+            log.exception("following the contract changes of commands failed")
+            for state in list(self._states.values()):
+                state.review_required = True
+
     def _dependents_index(self) -> CombinedIndex:
         """Build the reference index that finds the code using a changed unit.
 
@@ -6787,13 +6893,15 @@ class Session:
             self._navigator.close()
         self._navigator = None
 
-    async def _judge_dependents(self, changes: Sequence[ContractChange]) -> None:
+    async def _judge_dependents(
+        self, changes: Sequence[ContractChange], deadline: float | None = None
+    ) -> None:
         """Record the code that uses each changed unit as to judge again.
 
         For each change: the combined index finds the places that use the unit, within
-        `honesty.dependents_timeout_s`. If that runs out or fails, the word search alone is
-        asked, and every hit counts. The units around the places are recorded in the honesty
-        state (`HonestyState.add_recheck`).
+        `honesty.dependents_timeout_s`, and not beyond `deadline` if one is given. If that
+        runs out or fails, the word search alone is asked, and every hit counts. The units
+        around the places are recorded in the honesty state (`HonestyState.add_recheck`).
 
         Side effects: reads the project's files, may ask a language server and make model
         calls, changes the honesty state, emits `log` events and `honesty.update`. The agent
@@ -6801,14 +6909,22 @@ class Session:
         required, so that the state is not cleaner than it is.
 
         Args:
-            changes: The definitions whose signature or doc comment an edit changed.
+            changes: The definitions whose signature or doc comment changed, and the modules
+                whose code that runs at import changed.
+            deadline: The time (`anyio.current_time`) after which no language server and no
+                model is asked any more, for all changes together; None for no such limit.
         """
         cfg = self.config.honesty
         try:
             for change in changes:
                 index = self._dependents_index()
+                limit = cfg.dependents_timeout_s
+                if deadline is not None:
+                    limit = min(limit, deadline - anyio.current_time())
                 try:
-                    with anyio.fail_after(cfg.dependents_timeout_s):
+                    # No time left: `fail_after` with a tiny limit times out at the first
+                    # wait of the search.
+                    with anyio.fail_after(max(limit, 0.001)):
                         found = await find_dependents(index, self.workspace, change)
                 except Exception as exc:
                     why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__

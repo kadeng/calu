@@ -136,7 +136,8 @@ HOOK_TIMEOUT_S = 900
 (`CHECKER_DEADLINE_S`, 840 s) and escalates when that is exceeded, so the hook answers well
 before this; the wait for a human is not in this hook but in `can_use_tool`. A hook that hangs
 anyway stops the step: the in-process hook of the SDK fails closed, and Claude retries the call
-once per timeout (verified in `spikes/RESULTS.md`, "Hook timeouts"), which is why this is 15
+once per timeout (verified in `agent/records/notes/spike-results.md`, "Hook timeouts"), which
+is why this is 15
 minutes and not hours."""
 MAX_RESULT_CHARS = 4_000
 SUBAGENT_RESULT_CHARS = 240_000
@@ -323,7 +324,8 @@ def tool_result_text(content: Any, limit: int = MAX_RESULT_CHARS) -> str:
 def launched_in_background(details: Any) -> bool | None:
     """Read from an Agent call's tool result whether Claude Code ran the subagent in the background.
 
-    Measured with CLI 2.1.319 (spikes/RESULTS.md, 2026-11-25): a background launch returns at once
+    Measured with CLI 2.1.319 (agent/records/notes/spike-results.md, 2026-11-25): a background
+    launch returns at once
     with status "async_launched" (and `isAsync` true); a subagent that ran in the foreground
     returns its result with status "completed".
 
@@ -792,7 +794,8 @@ class SdkRunner:
         Sent as the control request `side_question` of the CLI's stream-json protocol, which
         Claude Code answers from the conversation so far, without tools, also while a turn
         runs; neither question nor answer enters the conversation (measured with CLI 2.1.319,
-        `spikes/side_question.py`). The Agent SDK has no public method for this request, so
+        `side_question.py` in the branch `archive/spikes`). The Agent SDK has no public method
+        for this request, so
         it goes through the SDK's own control channel.
 
         Claude Code answers with a fork of its own and calls the SubagentStop hook for it.
@@ -889,7 +892,8 @@ class SdkRunner:
         mode"; `get_usage` (marked experimental by Claude Code) answers the session's totals
         and, for a claude.ai plan, `rate_limits` with `utilization` 0-100 and `resets_at` per
         window. Neither sends anything to the model or starts a turn (measured with CLI
-        2.1.319, `spikes/spike_usage_control.py`). The SDK has no public method for them, so
+        2.1.319, `spike_usage_control.py` in the branch `archive/spikes`). The SDK has no public
+        method for them, so
         they go through its own control channel, as `side_question` does.
 
         Returns:
@@ -964,7 +968,8 @@ class SdkRunner:
     async def set_permission_mode(self, mode: str) -> None:
         """Switch Claude Code's permission mode through the SDK (`set_permission_mode`).
 
-        Measured with CLI 2.1.319 (`spikes/spike_permission_mode_switch.py`): Claude Code
+        Measured with CLI 2.1.319 (`spike_permission_mode_switch.py` in the branch
+        `archive/spikes`): Claude Code
         answers the control request at once, also while a tool call of the running turn waits
         in the hook, then sends a `status` system message with the new `permissionMode`
         (reported as `PermissionModeChanged` by `_events_of`); the next tool call of the same
@@ -1022,7 +1027,8 @@ class SdkRunner:
             fork: Where to branch off the resumed conversation (agent/records/PLAN.md D36); None
                 resumes it whole.
             session_id: The id a new or forked conversation gets (`--session-id`; measured
-                with CLI 2.1.321, `spikes/spike_session_id.py`: Claude Code reports exactly
+                with CLI 2.1.321, `spike_session_id.py` in the branch `archive/spikes`: Claude
+                Code reports exactly
                 this id, also for a fork). Not passed for a plain resume, which keeps its id.
 
         Returns:
@@ -1127,7 +1133,8 @@ class SdkRunner:
 
             First it corrects the subagent's `AgentInfo.background` with what the tool result
             reports (`launched_in_background`): this hook runs before the subagent's SubagentStop
-            when the subagent runs in the background (measured, spikes/RESULTS.md 2026-11-25).
+            when the subagent runs in the background (measured,
+            agent/records/notes/spike-results.md 2026-11-25).
             A background launch has no result yet and is not reviewed here. Neither is a result
             that SubagentStop reviewed already: a subagent that was guessed to run in the
             background but ran in the foreground (`runs_in_background`).
@@ -1277,7 +1284,8 @@ class SdkRunner:
 
                 if self._side_pending and not input_data.get("agent_type"):
                     # Probably the fork that answers a side question (measured with CLI
-                    # 2.1.321, `spikes/side_question.py`: this hook, an agent id of its own, an
+                    # 2.1.321, `side_question.py` in the branch `archive/spikes`): this hook, an
+                    # agent id of its own, an
                     # empty agent type, the answer as last message, before the answer
                     # arrives). `side_question` decides when it has the answer; waiting for
                     # it here would hold up that answer.

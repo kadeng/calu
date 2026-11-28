@@ -2,7 +2,8 @@
 
 A `Read` of `.env` names the file, so the read deny list sees it. A `Grep` of the project
 directory names only the directory. Claude Code's Grep reads every file below it, hidden files
-included and git-ignored files excluded (measured with CLI 2.1.294, `spikes/RESULTS.md` D146).
+included and git-ignored files excluded (measured with CLI 2.1.294,
+`agent/records/notes/spike-results.md` D146).
 So a protected file that is not git-ignored was read with no check at all. This module lists
 the files such a search reads, the way Claude Code does, so that the rules can apply the read
 deny list to each of them.

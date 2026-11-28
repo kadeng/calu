@@ -237,7 +237,8 @@ def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
 
 
 def test_a_chosen_session_id_goes_to_a_new_conversation_and_to_a_fork_only(tmp_path: Path):
-    """D203, measured with `spikes/spike_session_id.py`: Claude Code takes the id of a new
+    """D203, measured with `spike_session_id.py` in the branch
+    `archive/spikes`: Claude Code takes the id of a new
     conversation and of a fork from the caller. A plain resume keeps its id; passing another
     one there would ask Claude Code for something else than calu means."""
     from calu.claude.runner import Fork
@@ -305,7 +306,8 @@ async def test_a_workflow_agents_result_is_reviewed_with_its_task(tmp_path: Path
 @pytest.mark.anyio
 async def test_the_fork_that_answers_a_side_question_is_no_subagent(tmp_path: Path):
     """Claude Code answers a side question with a fork of its own and calls SubagentStop for it
-    (measured, `spikes/side_question.py`). In a real session that fork appeared as a third
+    (measured, `side_question.py` in the branch `archive/spikes`). In a real session that
+    fork appeared as a third
     agent in the client and its answer went to the subagent checker. It is recognised by its
     last message, which is the answer; any other unknown agent that stops meanwhile is still
     reviewed, and so is everything when the side question fails."""
@@ -601,7 +603,8 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
 
 def test_only_an_explicit_false_keeps_a_subagent_in_the_foreground():
     """Without `run_in_background` Claude Code runs a subagent in the background in an SDK
-    session (spikes/RESULTS.md, 2026-11-25); only an explicit false means the foreground."""
+    session (agent/records/notes/spike-results.md, 2026-11-25); only an explicit false means
+    the foreground."""
     from calu.claude.runner import runs_in_background
 
     for value in (None, True, 1, "true", "yes"):

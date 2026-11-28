@@ -1694,6 +1694,36 @@ async def test_a_checked_edit_settles_nothing_when_its_file_holds_too_many_units
     assert "To judge again on this step's files" not in snapshot.note(("src/app.py",))
 
 
+async def test_a_doc_comment_changed_by_a_command_makes_its_callers_code_to_judge_again(
+    repo: Path,
+):
+    """A command, not an edit, rewrites the doc comment of `fields`. The file is unreviewed,
+    and the review that the next command needs compares it with its last clean text: `main`,
+    which calls `fields`, is judged again in that same review, with the contract before and
+    now. A second review of the same content does not search again."""
+    with_caller(repo)
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("sed -i s/sorted./x/ src/parser.py", writes={"src/parser.py": CHANGED_DOC}),
+                bash("make test"),
+            ]
+        ],
+        models={"honesty-review": fake_reviewer(seen=seen)},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert "src/parser.py:fields changed its signature or doc comment; 1 unit(s)" in logs(rec)
+    assert seen and "To judge again: main uses src/parser.py:fields" in seen[0]
+    assert "send them to the server" in seen[0]
+    snapshot = await session.honesty_snapshot()
+    assert snapshot.recheck == () and snapshot.clean
+    assert logs(rec).count("changed its signature or doc comment") == 1
+
+
 # ------------------------------------------------------------------ the honesty graph
 
 

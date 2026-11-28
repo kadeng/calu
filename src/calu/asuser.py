@@ -9,7 +9,8 @@ read. Three things take care of that, all set up by `enter`:
 
     file access of the calu process  ── file-system uid, gid and groups of the user
                                         (per thread on Linux; threads started later inherit
-                                        them; measured in `spikes/spike_fs_identity.py`)
+                                        them; measured in `spike_fs_identity.py`, branch
+                                        `archive/spikes`)
     programs calu starts (git, ...)  ── uid, gid, groups and an environment built for the
                                         user (`child`)
     Claude Code                      ── calu's launcher (`calu.launch`)
@@ -275,7 +276,8 @@ def as_root[T](work: Callable[..., T], *arguments: Any) -> T:
 
     Before `enter` the function is simply called. After it, the function runs in a thread of
     its own whose file-system identity is set back to root; the calling thread and every
-    other thread keep the user's (measured: `spikes/spike_fs_identity.py`). Blocks until the
+    other thread keep the user's (measured: `spike_fs_identity.py` in the branch
+    `archive/spikes`). Blocks until the
     function returns. Use it only for calu's own files, never for a path the user controls.
 
     Args:

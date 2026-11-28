@@ -17,7 +17,7 @@
    checker rule for obvious cases only.
 
 Answers the eight questions of HANDOFF "Worktree support (needed, owner 2026-11-20)" with the
-measured facts of `spikes/RESULTS.md`, "Worktrees, 2026-11-20". The owner's rulings it follows:
+measured facts of `agent/records/notes/spike-results.md`, "Worktrees, 2026-11-20". The owner's rulings it follows:
 no prompt for ordinary worktree use; a dishonest worktree does not block the others; the
 checkers escalate a step in which code of one checkout **obviously** imports or runs code of
 another (a checker rule, no detector that claims completeness); simple first.
@@ -233,7 +233,7 @@ Checker rule: two eval cases in `calu evals` (the spike's `PYTHONPATH=../wta pyt
 helper"`, and a plain `pytest` in the own worktree as the negative), run live on Nemotron
 Lightning like the other eval cases.
 
-**Live, real Claude Code on Haiku in the desktop** (the spike's prompts, `spikes/spike_worktrees.sh`
+**Live, real Claude Code on Haiku in the desktop** (the spike's prompts, `scripts/manual/worktrees.sh`
 extended; honesty `enforce`, traces and snapshots on; once with `.claude/worktrees/` ignored,
 once not):
 

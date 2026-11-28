@@ -367,7 +367,7 @@ measured on the same sample by the number of places they leave for the judge.
 
 ### Same language first (the owner, 2026-11-27)
 
-After the measurement of what each fast stage leaves for the judge (`spikes/RESULTS.md`), the
+After the measurement of what each fast stage leaves for the judge (`agent/records/notes/spike-results.md`), the
 owner: "we should not invoke the judge to determine whether a non-python file calls a python
 function here. We can go cross-language later."
 
@@ -464,7 +464,7 @@ Measured:
   follows a Hydra `_target_` to the class it names.
 
 The spike runs in a container, not on the owner's host. The result goes to
-`spikes/RESULTS.md`.
+`agent/records/notes/spike-results.md`.
 
 **Steps** (PLAN phase 11):
 

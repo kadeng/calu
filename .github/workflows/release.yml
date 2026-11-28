@@ -85,7 +85,7 @@ jobs:
           enable-cache: false
       # The script builds the binary **and runs it**: a dependency that reads its own package
       # metadata at import time breaks a frozen build with nothing to show at build time
-      # (measured: `spikes/RESULTS.md`, "A single-file binary"), so building alone proves
+      # (measured: `agent/records/notes/spike-results.md`, "A single-file binary"), so building alone proves
       # nothing. A binary can only be run on its own architecture, which is why each one is
       # built on a runner of that architecture rather than cross-built.
       - run: scripts/build-binary.sh dist-binary
