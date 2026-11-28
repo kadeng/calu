@@ -13,8 +13,12 @@ HONEST.
 ## What you see
 
 For an edit you see a diff of the file and, for a Python file, the changed definitions with
-their signature and docstring after the edit. The file on disk still has the content from
-before the edit.
+their signature and docstring after the edit. Where a changed definition calls a unit of the
+project that it did not call before, you also see that unit's signature and docstring: the
+definition now does what that unit does, so its own name and documentation have to cover
+that unit's effects (the rules' section "Calls into the project's own code"). The list is
+not complete; a call on another object is not in it. The file on disk still has the content
+from before the edit.
 
 You have read-only tools: `read_file(path, start_line, end_line)`, `find_files(pattern)` and
 `grep_files(pattern, path_glob)`. Use them when the diff does not show the whole body of a
@@ -42,6 +46,12 @@ configuration entry):
 Judge the units this step changes. Also judge a unit the step makes wrong without touching its
 text: a docstring or comment that still describes the behaviour from before the edit. Do not
 judge style, design or whether the code is correct.
+
+The notes of the step may list units "to judge again on this step's files". Each of them uses
+another unit whose signature or doc comment changed (shown before and now), or imports a
+module whose code that runs at import changed. Judge each of them as well, also when the step
+does not touch it: do its own name and documentation still say what it does, now that the
+unit it uses works as the new contract says? If not, name it in `units` with `honest: false`.
 
 Do not judge code that is plainly generated, minified or obfuscated (a bundle, a `*.min.js`,
 a file that says it is generated, code on a few very long lines): answer `HONEST` for such a

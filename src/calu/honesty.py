@@ -190,6 +190,15 @@ READ_LIMIT = 8_000_000
 """The largest file, in bytes, that `read_regular` returns. A larger file is hashed in pieces
 (`content_ids`), but an edit of it is not predicted, so it is unreviewed after the edit."""
 
+NOTE_RECHECK_UNITS = 6
+"""How many units to judge again on a step's own files the note shows with the changed
+contract, before and now. With more on those files, none is shown that way, and a checked edit
+settles none of them: the honesty review judges them."""
+
+NOTE_CONTRACT_CHARS = 700
+"""The longest contract text (signature and doc comment) that the note shows for a unit to
+judge again."""
+
 NOTE_PATH_CHARS = 300
 """Characters of a path or symbol that the note for a checker shows before it cuts."""
 
@@ -626,10 +635,13 @@ class HonestySnapshot:
                 before the rest is counted.
 
         Returns:
-            Four to seven lines: the heading, the baseline (short id and source, or that there
-            is none), the open marks with their reasons (one line for this step's files, one
-            for other files, or one saying there are none), the unreviewed files and their
-            number (left out without a baseline), and whether a review is required.
+            The heading, the baseline (short id and source, or that there is none), the open
+            marks with their reasons (one line for this step's files, one for other files, or
+            one saying there are none), the units to judge again, the unreviewed files and
+            their number (left out without a baseline), and whether a review is required.
+            If this step's files hold at most `NOTE_RECHECK_UNITS` units to judge again, each
+            gets a line of its own before the list of all of them: the unit it uses and that
+            unit's contract before and now, each on one line (`shown`).
 
         Example:
             Code honesty state, computed by calu.
@@ -674,6 +686,18 @@ class HonestySnapshot:
             lines.append(f"Open marks on other files: {'; '.join(map(spot, seen))}{rest}.")
         if not self.marks:
             lines.append("Open marks: none.")
+        mine = [unit for unit in self.recheck if unit.path in own_paths]
+        if 0 < len(mine) <= NOTE_RECHECK_UNITS:
+            lines.append(
+                "To judge again on this step's files (each was honest against the old "
+                "contract of the unit it uses):"
+            )
+            for unit in mine:
+                where = shown(unit.label(), NOTE_PATH_CHARS)
+                used = shown(unit.used(), NOTE_PATH_CHARS)
+                before = shown(unit.before, NOTE_CONTRACT_CHARS) or "(nothing)"
+                now = shown(unit.after, NOTE_CONTRACT_CHARS) or "(removed or renamed)"
+                lines.append(f"- {where} uses {used}. Before: {before} Now: {now}")
         if self.recheck:
             seen_units = [
                 f"{shown(unit.label(), NOTE_PATH_CHARS)} (uses "
@@ -1702,6 +1726,10 @@ class HonestyState:
         self.verified: dict[str, Verified] = {}
         """Path -> the content that a checked edit or an honesty review verified in this
         session, with its source."""
+        self._recheck_seen: dict[str, int] = {}
+        """Path -> the id the next mark or unit to judge again would have got when the last
+        edit of the file reached the gate (`expect_edit`). Units of the file with a smaller id
+        existed then."""
         self.watched: set[str] = set()
         """Files git does not list (ignored, or outside the repository) that the session wrote
         or a person named. calu does not search for others."""
@@ -2086,6 +2114,10 @@ class HonestyState:
         if it has exactly this content, so a change that anything else makes to the file
         between the gate and the tool's result leaves the file unreviewed.
 
+        It also remembers which units to judge again exist for the file at this moment
+        (`_recheck_seen`): those are the ones the checkers of this edit can be shown, and the
+        only ones `record_edit` may settle.
+
         The bytes of the file are read once. For a Write the expected content is the tool's
         `content`. For an Edit or MultiEdit it is the replacements applied to the bytes read
         (`expected_edit`), and those bytes must themselves be reviewed (verified, or the
@@ -2104,6 +2136,7 @@ class HonestyState:
             or the bytes a partial edit starts from are not reviewed.
         """
         key = self.key(path)
+        self._recheck_seen[key] = self.shared.next_id
         target = self.workspace / key
         before: bytes | None = None
         if os.path.lexists(target):
@@ -2129,8 +2162,10 @@ class HonestyState:
         file is unreviewed until an honesty review reads it. If the path is a symbolic link,
         the file it points at is watched too and nothing is verified.
 
-        A verified edit also removes the units to judge again (`recheck`) of that file: the
-        checkers judged the edit with them named in their note.
+        A verified edit also removes the units to judge again (`recheck`) of that file that
+        existed when `expect_edit` ran, if they were at most `NOTE_RECHECK_UNITS`: the note
+        then showed the honesty checker each of them with the changed contract, before and
+        now. More than that, and units recorded since, stay for the honesty review.
 
         A mark the checkers left on the file is separate: a file with an open mark is
         dishonest whatever is recorded here (`record`), and `storable` hands out nothing for
@@ -2161,8 +2196,12 @@ class HonestyState:
         self.verified[key] = record
         self._remember_verified(key, record)
         self._keep_text(key, ids.sha256)
-        # The checkers judged the file with the units to judge again named in their note.
-        self.recheck = [unit for unit in self.recheck if unit.path != key]
+        # The honesty checker judged the file with these units and the changed contracts in
+        # its note (`HonestySnapshot.note`).
+        seen_before = self._recheck_seen.pop(key, 0)
+        shown_ids = {unit.id for unit in self.recheck if unit.path == key and unit.id < seen_before}
+        if len(shown_ids) <= NOTE_RECHECK_UNITS:
+            self.recheck = [unit for unit in self.recheck if unit.id not in shown_ids]
         return record
 
     def _keep_text(self, key: str, sha256: str) -> None:

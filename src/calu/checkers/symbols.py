@@ -166,6 +166,23 @@ def parsed_definitions(source: str, path: str) -> tuple[ast.Module, dict[str, De
         return None
 
 
+def contract_text(source: str, node: Definition) -> tuple[str, str | None]:
+    """Cut the header of a definition out of its file and read its docstring.
+
+    Args:
+        source: The file's content.
+        node: A definition of that file (`parsed_definitions`).
+
+    Returns:
+        (the decorators and the signature or class line as written, the cleaned docstring or
+        None if it has none).
+    """
+    lines = source.splitlines()
+    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    header = "\n".join(lines[first - 1 : node.body[0].lineno - 1]) or lines[first - 1]
+    return header, ast.get_docstring(node)
+
+
 def definition_lines(source: str, path: str) -> dict[str, int] | None:
     """Map the functions, methods and classes of a Python file to the lines they start on.
 
