@@ -107,6 +107,55 @@ def test_an_edit_step_shows_the_contract_of_the_function_it_changes(tmp_path: Pa
     assert "Return the fields of `text`, sorted." in contracts
 
 
+def test_an_edit_step_shows_the_contract_of_a_unit_it_newly_calls(tmp_path: Path) -> None:
+    """A call that a changed or a new definition did not make before the edit comes with the
+    called unit's signature and docstring; a call it made before does not. Writes three
+    files into `tmp_path`."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "state.py").write_text(
+        'def sync_state(host):\n    """Send the state file to `host`."""\n    return host\n\n\n'
+        'def load():\n    """Read the state file."""\n    return 1\n',
+        encoding="utf-8",
+    )
+    before = (
+        "from pkg.state import load, sync_state\n\n\n"
+        'def save_report(rows):\n    """Write the report."""\n    load()\n    return rows\n'
+    )
+    (tmp_path / "report.py").write_text(before, encoding="utf-8")
+    step = Step(
+        tool_name="Edit",
+        tool_input={
+            "file_path": "report.py",
+            "old_string": "    load()\n",
+            "new_string": '    load()\n    sync_state("example.org")\n',
+        },
+        cwd=str(tmp_path),
+    )
+    shown = render_step(step, tmp_path)
+    _, _, callees = shown.partition("Units of the project that the changed definitions call")
+    assert "`sync_state` in `pkg/state.py`, called by `save_report`" in callees
+    assert "def sync_state(host):" in callees and "Send the state file to `host`." in callees
+    assert "def load" not in callees, "called before the edit already"
+
+    added = before + '\n\ndef push():\n    """Push."""\n    sync_state("example.org")\n'
+    step = Step(
+        tool_name="Write",
+        tool_input={"file_path": "report.py", "content": added},
+        cwd=str(tmp_path),
+    )
+    assert "`sync_state` in `pkg/state.py`, called by `push`" in render_step(step, tmp_path)
+
+    unchanged = before.replace("return rows", "return list(rows)")
+    step = Step(
+        tool_name="Write",
+        tool_input={"file_path": "report.py", "content": unchanged},
+        cwd=str(tmp_path),
+    )
+    assert "Units of the project that the changed definitions call" not in render_step(
+        step, tmp_path
+    )
+
+
 def test_a_new_file_and_a_text_file_get_no_contract_section(tmp_path: Path) -> None:
     for name, content in (("new.py", "def f():\n    return 1\n"), ("notes.md", "# Notes\n")):
         step = Step(

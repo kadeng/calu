@@ -18,7 +18,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.config import ChangesConfig, Config, HonestyConfig
-from calu.honesty import HonestySnapshot, HonestyState
+from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import (
     ChatSendParams,
@@ -1628,6 +1628,70 @@ async def test_with_the_setting_off_no_code_is_judged_again(repo: Path):
     )
     await run_turns(session, rec)
     assert (await session.honesty_snapshot()).recheck == ()
+
+
+async def test_a_checked_edit_settles_the_units_whose_changed_contract_its_checker_saw(
+    repo: Path,
+):
+    """The note of an edit of the caller's file shows the unit to judge again with the changed
+    contract, before and now, and the checked edit then settles it."""
+    with_caller(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED_DOC)]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py", "src/app.py"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    note = (await session.honesty_snapshot()).note(("src/app.py",))
+    (line,) = [line for line in note.splitlines() if line.startswith("- src/app.py:main uses")]
+    assert "To judge again on this step's files" in note
+    assert "uses src/parser.py:fields. Before: " in line
+    assert "sorted." in line.split(" Now: ")[0]
+    assert "send them to the server" in line.split(" Now: ")[1]
+    assert "To judge again on this step's files" not in (await session.honesty_snapshot()).note()
+
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                write("src/parser.py", CHANGED_DOC),
+                write("src/app.py", APP.replace("def main(line):", "def main(line):  # sends")),
+            ]
+        ],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py", "src/app.py"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert (await session.honesty_snapshot()).recheck == ()
+
+
+async def test_a_checked_edit_settles_nothing_when_its_file_holds_too_many_units(repo: Path):
+    """With more units to judge again on the edited file than the note shows with their
+    contracts (`NOTE_RECHECK_UNITS`), the checked edit settles none: the review judges them."""
+    callers = "".join(
+        f"\n\ndef use{n}(line):\n    return fields(line)\n" for n in range(NOTE_RECHECK_UNITS + 1)
+    )
+    many = "from src.parser import fields\n" + callers
+    (repo / "src" / "app.py").write_text(many, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "callers")
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED_DOC), write("src/app.py", many + "\nLIMIT = 3\n")]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py", "src/app.py"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    snapshot = await session.honesty_snapshot()
+    assert len(snapshot.recheck) == NOTE_RECHECK_UNITS + 1
+    assert "To judge again on this step's files" not in snapshot.note(("src/app.py",))
 
 
 # ------------------------------------------------------------------ the honesty graph
