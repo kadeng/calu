@@ -413,12 +413,13 @@ class RecheckUnit:
     symbol: str
     """Its dotted name in the file; "" for code at the top level of the file."""
     cause: str
-    """The unit whose contract changed, as "path:dotted.name"."""
+    """The unit whose contract changed, as "path:dotted.name"; "path:" for a module whose
+    code that runs at import changed."""
     before: str
     """The contract of `cause` that the unit was judged against: its signature and doc
-    comment."""
+    comment; for a module, its code that runs at import."""
     after: str
-    """The contract of `cause` now."""
+    """The contract of `cause` now; "" for a unit that was removed or renamed."""
 
     def label(self) -> str:
         """Render the unit to judge again.
@@ -427,6 +428,16 @@ class RecheckUnit:
             `path:symbol`, or the path alone for the top level of the file.
         """
         return f"{self.path}:{self.symbol}" if self.symbol else self.path
+
+    def used(self) -> str:
+        """Render the unit whose contract changed.
+
+        Returns:
+            `cause` as it is for a function, method or class; "the module <path>" for a
+            module whose code that runs at import changed.
+        """
+        path, _, symbol = self.cause.rpartition(":")
+        return self.cause if symbol or not path else f"the module {path}"
 
 
 @dataclass(frozen=True)
@@ -666,14 +677,15 @@ class HonestySnapshot:
         if self.recheck:
             seen_units = [
                 f"{shown(unit.label(), NOTE_PATH_CHARS)} (uses "
-                f"{shown(unit.cause, NOTE_PATH_CHARS)})"
+                f"{shown(unit.used(), NOTE_PATH_CHARS)})"
                 for unit in self.recheck[:limit]
             ]
             more = len(self.recheck) - len(seen_units)
             rest = f"; and {more} more" if more else ""
             lines.append(
                 "Code to judge again, because a unit it uses changed its signature or doc "
-                f"comment ({len(self.recheck)}): {'; '.join(seen_units)}{rest}."
+                "comment, or a module it imports changed what it does at import "
+                f"({len(self.recheck)}): {'; '.join(seen_units)}{rest}."
             )
         if self.unreviewed.everything:
             if self.baseline is not None:

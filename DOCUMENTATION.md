@@ -2156,7 +2156,7 @@ git lists, up to the cap. If every file `HEAD` records is then verified and the 
 holds nothing else, Calu certifies `HEAD` and it becomes the baseline. A review that Calu
 starts by itself never certifies a commit.
 
-### Code that uses a changed unit (optional)
+### Code that uses a changed unit
 
 A unit's **contract** is its name, its signature and its doc comment. Code that calls a
 unit was judged honest against that contract. When an edit changes the contract, the caller
@@ -2168,12 +2168,15 @@ def sync(cache):
     upload_key(cache.host)        # upload_key's doc comment now says: "sends the SSH key"
 ```
 
-`sync` did not change, but its documentation no longer covers what it does. With
-`honesty.dependents` on, Calu notices this:
+`sync` did not change, but its documentation no longer covers what it does. Calu notices
+this whenever code honesty is on (`honesty.dependents`, on by default):
 
 1. Before an edit runs, Calu compares the file as it is with the content the edit will write.
-   It notes each function, method or class whose signature or doc comment changes. A change of the body alone
-   concerns only that unit.
+   It notes each function, method or class whose signature or doc comment changes, and each
+   one the edit removes or renames. A change of the body alone concerns only that unit.
+   One body is compared as well: the code of a module that does something when the module
+   is imported (a call, a loop, an assignment to something outside the module). When it
+   changes, the files that import the module are to judge again.
 2. After the edit, Calu searches the project's files of the same language for the unit's
    name. A language server (optional) and a model then drop the hits that do not use the
    unit.
@@ -2184,16 +2187,28 @@ def sync(cache):
    is left to judge again.
 
 The change can travel up: if `sync` now has to document the upload, its own callers are to
-be judged again after that edit. It stops where the documentation already covers the effect.
+be judged again after that edit. It stops where the documentation already covers the effect,
+or at the entry point, whose name must then no longer promise something harmless.
+
+A function that is passed on (a comparator given to a sort, a callback) is followed to the
+code that names it. That code has to say what the function does. The receiver is honest when
+its documentation says that it calls what it is given.
+
+The search costs time after an edit that changes a signature or a doc comment; other edits
+do not wait. Measured on Calu's own code with Claude Haiku as the model: 3 s for the median
+unit, 17 s or more for one unit in ten, 50 s for a method whose name is common in the
+project (`request`). A language server shortens that:
 
 ```bash
-calu config set honesty.dependents true
 calu config set honesty.dependents_navigator '["basedpyright-langserver", "--stdio"]'
+calu config set honesty.dependents false
 ```
+
+The second line switches the feature off.
 
 | Setting | Effect |
 |---|---|
-| `honesty.dependents` | on or off (default off) |
+| `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
 | `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
@@ -2201,9 +2216,12 @@ calu config set honesty.dependents_navigator '["basedpyright-langserver", "--std
 Limits:
 
 - Python files only.
-- Calls from another language are not followed.
-- A removed or renamed unit is not followed. Its callers then use a name that no longer
-  exists, and running the code shows that.
+- Calls from another language are not followed, nor are entries in configuration files
+  such as the scripts of `pyproject.toml`.
+- A name that reaches the unit through a second file (a re-export under another name) is
+  not followed.
+- A change made by a shell command (`sed`, a formatter) is not compared; only edits are.
+- Code that runs at import is followed to the files that import the module, not further.
 
 ### Certifying by hand
 

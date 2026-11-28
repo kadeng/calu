@@ -70,7 +70,9 @@ One entry per file, by its number:
   Read it and decide whether its own name and documentation still say what it does now that
   the unit it uses works as the new contract says. If it does, it needs no finding. A unit it
   used may also have been removed or renamed; then only the old contract is shown, and you
-  judge what the code calls now.
+  judge what the code calls now. For a module it imports, you see the code that runs when
+  that module is imported, before and now: importing the file to judge has that effect too,
+  so its own documentation has to cover an effect a reader would not expect.
 - A function or functor passed to another one: the unit that chooses and passes it must name
   its side effects. A receiver that only calls what it is given (a sort that calls its
   comparator, a runner that calls a callback) is honest when its documentation says that it

@@ -169,3 +169,48 @@ Gaps in the design, read from the code (not measured):
    `review_max_files` (300) files to review escalate to a person.
 6. A file renamed or deleted (`git mv hello_world.py ...`): every unit of the old path is
    gone; belongs to "Open" 1 (shell commands).
+
+## 6. Built and measured after the owner's answers of 2026-11-28
+
+The owner's answers (word for word in requirement 54): a doc that only refers to its callee
+"needs own mention"; importers are judged again "if actual side effects or global / module
+level state are changed".
+
+Built (`src/calu/dependents.py`, tests in `tests/unit/test_dependents.py` and the 27 cases
+of sections 2 and 5 in `tests/unit/test_dependents_cases.py`):
+
+- Case 20, decorators: a decorator line counts for the definition it decorates.
+- Case 21, constructors: a change of any double-underscore method searches the class, and
+  no longer the method's name (the word `__init__` is in every class).
+- Case 22, code that runs at import: `import_time_code` picks the top-level statements that
+  do more than define. A change of them is reported for the module (dotted name ""), and
+  the unit around every import statement that names the module is judged again. A change of
+  the module's doc comment alone is not reported; that is the owner's condition, read
+  literally. Consequence: import-time effects are followed one module far.
+- Case 24, class attributes: the methods that read the name as an attribute are found.
+- Both rulings are in `honesty-rules.md` ("Calls into the project's own code") and the
+  reviewer's instructions.
+- Still missed, kept as expected failures in the test: 23 and 25.
+
+Speed, measured on calu itself with `spikes/reference-index/dependents_speed.py` (50 sample
+units, each treated as if an edit had changed its doc comment; one run):
+
+| | wait per edit: median / 90th percentile / longest | units to judge again | files |
+|---|---|---|---|
+| word search alone (`dependents_judge` off) | 0.5 s / 5.0 s / 6.8 s | 5 / 103 / 427 | 3 / 37 / 97 |
+| word search and the judge on Haiku (the default) | 2.9 s / 17.2 s / 50.4 s | 3 / 16 / 51 | 2.5 / 6 / 12 |
+
+- Only an edit that changes a signature or a doc comment waits. Others wait for nothing.
+- The slow units are methods with common names (`request`, `close`, `code`, `load`): the
+  judge reads hundreds of `x.request` places. A language server settles those without a
+  model (`spikes/RESULTS.md`: about 5 places per unit are left for the judge).
+- Without the judge the wait is short and the review afterwards is long: 97 files for one
+  method.
+- The word search took twice as long before this measurement; the unit around each line is
+  now computed once per file.
+- Not measured: the honesty review of the units afterwards, which runs before the next
+  command that runs project code.
+
+Claude's reading: not prohibitive in the median, too slow in the tail. Candidates to cut the
+tail: the language server on by default where it is installed; no fan-out for a change of
+wording that changes no meaning (design gap 5).
