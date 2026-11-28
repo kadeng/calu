@@ -562,7 +562,7 @@ SWITCHABLE_PERMISSION_MODES: tuple[str, ...] = ("default", "acceptEdits", "auto"
 Under calu the checkers decide every tool call in all three: "auto" adds auto mode's
 classifier as a second approval of what the checkers pass; in "default" and "acceptEdits" the
 checkers decide alone (a hook "ask" still reaches the human in "acceptEdits", measured in
-`spikes/spike_permission_mode_switch.py`)."""
+`spike_permission_mode_switch.py` in the branch `archive/spikes`)."""
 
 REFUSED_PERMISSION_MODES: dict[str, str] = {
     "plan": (

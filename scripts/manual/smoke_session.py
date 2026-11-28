@@ -5,7 +5,7 @@ PostToolUse hook for Bash (`--changes`), `can_use_tool` (the wait for a human) a
 settings, all against a real `claude`.
 The checkers are the rule-based fakes (`calu.testing`), so no checker API key is needed.
 
-    uv run python spikes/smoke_session.py <project dir> [-p PROMPT] [--resolve allow|deny]
+    uv run python scripts/manual/smoke_session.py <project dir> [-p PROMPT] [--resolve allow|deny]
                                           [--sandbox] [--model haiku]
                                           [--checker-model MODEL|auto]
                                           [--honesty track|enforce] [--trust-head]
@@ -252,7 +252,7 @@ parser.add_argument("--model", default="haiku")
 parser.add_argument(
     "--user",
     help="as root: the user Claude Code runs as, a name or UID[:GID] (D206); see "
-    "`spikes/smoke_privileged.sh`",
+    "`scripts/manual/smoke_privileged.sh`",
 )
 parser.add_argument(
     "--checker-model",

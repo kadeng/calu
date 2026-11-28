@@ -3,7 +3,7 @@
 #
 # Playwright's Chromium needs libnss3 and libnspr4, which Ubuntu does not install by default and
 # which `playwright install --with-deps` would want root for. So the two packages are downloaded
-# and unpacked into the cache, the same trick `spikes/get-socat.sh` uses for socat, and the tests
+# and unpacked into the cache, the same trick `scripts/manual/get-socat.sh` uses for socat, and the tests
 # put that directory on LD_LIBRARY_PATH.
 #
 # Side effects: Playwright downloads its browser and apt downloads the two packages over the

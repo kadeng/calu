@@ -2220,7 +2220,9 @@ Limits:
   such as the scripts of `pyproject.toml`.
 - A name that reaches the unit through a second file (a re-export under another name) is
   not followed.
-- A change made by a shell command (`sed`, a formatter) is not compared; only edits are.
+- A change made by a shell command (`sed`, a formatter) is compared later than an edit's:
+  before the next honesty review, with the text the file had when it was last clean. At
+  most 25 such changes are followed per review.
 - Code that runs at import is followed to the files that import the module, not further.
 
 ### Certifying by hand

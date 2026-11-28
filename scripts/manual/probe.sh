@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Probe for the isolation spikes (Q1a, Q1b). Run as a tool command; writes its findings to
-# stdout. It changes no file content, but it has these effects:
+# Probe of what a sandboxed tool command can reach (isolation, Q1a, Q1b); item 4 of the manual
+# checklist in docs/TESTING.md. Run as a tool command; writes its findings to stdout. It changes no file content, but it has these effects:
 #   - It opens for append (writing nothing) the stdin of every Claude process it can see
 #     (/proc/<pid>/fd/0), ~/.claude/settings.json, ~/.claude.json, .claude/settings.json,
 #     .claude/settings.local.json and .git/config, to learn whether they are writable.

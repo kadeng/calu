@@ -14,13 +14,13 @@ The host runs a conversation that touches each part an editor uses:
     session/set_mode, session/list, a prompt with an image, session/load
 
 and prints, per step, what arrived and anything that failed. It needs a running calu session
-with a real Claude Code (e.g. `spikes/smoke_session.py DIR --stay`), and runs in an
+with a real Claude Code (e.g. `scripts/manual/smoke_session.py DIR --stay`), and runs in an
 environment that has the package, not in calu's:
 
-    uv run --no-project --with agent-client-protocol python spikes/acp_host.py \\
+    uv run --no-project --with agent-client-protocol python scripts/manual/acp_host.py \\
         CALU_PYTHON ADDRESS TOKEN WORKSPACE
 
-Results are recorded in `spikes/RESULTS.md`.
+Results are recorded in `agent/records/notes/spike-results.md`.
 """
 
 import asyncio

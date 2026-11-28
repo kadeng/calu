@@ -94,8 +94,9 @@ whatever they set in motion is itself checked:
   it tells the main agent to use comes from that same registry.
 * `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
 * `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
-  main agent into it (measured: `spikes/RESULTS.md`, worktrees). It changes no file that exists,
-  neither in the project nor elsewhere, and the main checkout's write sets leave the new
+  main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). It changes
+  no file that exists, neither in the project nor elsewhere, and the main checkout's write sets
+  leave the new
   worktree out. Every later call of the agent in the worktree goes through the gate, so a
   checker would only judge the name. Its counterpart `ExitWorktree` stays on the default route,
   because it can delete work (`calu.checkers.rules.OTHER_RULED_TOOLS`).

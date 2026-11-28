@@ -5,7 +5,7 @@ What `calu evals` does, without a database: it reads the instructions from
 calu *ships* rather than what one machine has configured. Used for agent/records/PLAN.md D73 and to be re-run
 after every change to the default instructions.
 
-    FIREWORKS_API_KEY=... uv run python spikes/run_builtin_cases.py
+    FIREWORKS_API_KEY=... uv run python scripts/manual/run_builtin_cases.py
 
 The key must not carry a carriage return (D70); a `.env` written on Windows gives one to a shell
 that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 250k input and

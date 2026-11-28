@@ -152,8 +152,9 @@ def runs_in_background(agent_input: Mapping[str, Any]) -> bool:
 
     In a session of the Agent SDK, Claude Code runs a subagent in the background unless the
     call sets `run_in_background` to false; a call without the field runs in the background
-    (measured with CLI 2.1.319, spikes/RESULTS.md, 2026-11-25). The settings can still force
-    the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), so a runner corrects this guess
+    (measured with CLI 2.1.319, agent/records/notes/spike-results.md, 2026-11-25). The settings
+    can still force the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), so a runner
+    corrects this guess
     with what the call's tool result reports.
 
     Args:

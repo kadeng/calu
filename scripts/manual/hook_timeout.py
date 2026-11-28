@@ -6,7 +6,7 @@ not run and Claude gets a "hook didn't respond" result, CLI v2.1.210+), while a 
 plugin fails **open** (the call continues through the normal permission flow). This spike checks
 the SDK path with the installed CLI.
 
-    uv run python spikes/spike_hook_timeout.py
+    uv run python scripts/manual/hook_timeout.py
 
 Setup: a throwaway directory, `--tools Bash`, `permission_mode` "bypassPermissions" (so that
 every fallback path would run the command), and a PreToolUse hook with `timeout=2` that sleeps

@@ -21,7 +21,7 @@ Before each question about a file the server gets the file's present text
 it is on disk now, also when it changed since the server read it.
 
 Two things were measured with basedpyright 1.40.2 on calu's own code and shaped this module
-(`spikes/RESULTS.md`, "The reference index"):
+(`agent/records/notes/spike-results.md`, "The reference index"):
 
 - A server that has not finished reading the project answers with an empty list and no
   error. So the navigator is only `ready` after the server's log message that it has read

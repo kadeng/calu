@@ -31,7 +31,7 @@ What to expect from it:
 - It never says "this place does not refer to the unit". It only names places that do.
 - It misses referrers. A call whose target the program cannot work out has no edge at all.
   On calu's code it found about two thirds of the files that a language server found
-  (`spikes/RESULTS.md`, "The reference index").
+  (`agent/records/notes/spike-results.md`, "The reference index").
 - It is therefore meant as one stage of `calu.refindex.combined`, where the word search
   finds the places this index misses.
 

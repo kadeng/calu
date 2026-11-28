@@ -88,7 +88,7 @@ Behaviour the fixers did not decide and documented as it is:
   I/O failure is not queued.
 - Tests: `tests/conftest.py` loads `~/.config/calu/.env` for every run;
   `tests/unit/test_runner_live.py` needs `claude` but lives in `tests/unit`; two test names
-  stay as they are because `spikes/RESULTS.md` cites them (lines 928 and 1161).
+  stay as they are because `agent/records/notes/spike-results.md` cites them (lines 928 and 1161).
 - Spikes: `spike_other_uid.py` and `spike_fs_identity.py` write to `/etc` and
   `/usr/local/bin` without checking that they run in a container.
 - `LICENSE.md`: the quoted public-domain dedication has a last sentence that `LICENSE` does

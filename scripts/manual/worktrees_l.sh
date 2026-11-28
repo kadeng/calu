@@ -2,10 +2,10 @@
 # The real-Claude runs L1-L6 of docs/TESTING.md item 47 (worktrees, PLAN D251; results in
 # agent/records/notes/test-plan.md, section L). Runs INSIDE the container `calu-uitest` as user
 # `cua`, with the real Claude Code on Haiku and the key set up by uitest/setup-real.sh, on the
-# calu installed there. The setup follows spikes/spike_worktrees.sh.
+# calu installed there. The setup follows scripts/manual/worktrees.sh.
 #
 # Usage (from the host; V is `ign` (.claude/worktrees/ in .gitignore) or `noign`):
-#   X="docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/spikes/worktrees_l.sh"
+#   X="docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/scripts/manual/worktrees_l.sh"
 #   $X setup V        # projects ~/work/wtl-V (L1, L2, L4, L5, L6) and ~/work/wtl-V-par (L3)
 #   $X s1 V           # session 1 in wtl-V: L1 (main agent in a worktree, merge) and L2
 #   $X s2 V           # session 2 in wtl-V: L4 (ends at its escalation, which nobody decides)
@@ -15,10 +15,10 @@
 #   $X collect V RUN  # evidence of the newest session of the run's project to /share/worktrees-l/V-RUN
 #                     # (deletes that directory first; reads the session rows with
 #                     # `sudo -u postgres psql -d calu`)
-#   $X probe-on       # install the test-only probe (spikes/worktrees_probe.py) into calu's tool env
+#   $X probe-on       # install the test-only probe (scripts/manual/worktrees_probe.py) into calu's tool env
 #   $X probe-off      # remove it again
 #   $X leakcheck      # count evidence files with a known secret value or a key shape
-#                     # (spikes/worktrees_leakcheck.py, calu's own stage-1 redaction)
+#                     # (scripts/manual/worktrees_leakcheck.py, calu's own stage-1 redaction)
 #
 # Every session runs `calu run --batch` in the tmux session `wtl`. Nobody decides an
 # escalation: `escalation_timeout_s` is 90, after which calu denies the step and stops the

@@ -1,8 +1,8 @@
 # Testing calu
 
-The test layers are in the table below. Next to them are the spikes, which measure what Claude
+The test layers are in the table below. Next to them are the manual scripts, which check what Claude
 Code actually does, and the tests of the VSCode extension. CI runs the unit, database and
-browser layers. The live, root and fuzz layers and the spikes run by hand. The default run
+browser layers. The live, root and fuzz layers and the manual scripts run by hand. The default run
 needs nothing but the repository.
 
 | Layer | Marker | Needs | How long |
@@ -13,7 +13,7 @@ needs nothing but the repository.
 | Live | `live` | a real `claude` and/or model API keys | minutes, costs money |
 | Root | `root` (five also `db`) | real root, in the root box (`uitest/rootbox`) | ~15 s |
 | Fuzz | `fuzz` | nothing (threads of one process); run by hand, never in CI | about 1 min |
-| Spikes | — | run by hand, against the real CLI | minutes each |
+| Manual scripts | — | run by hand, against the real CLI (`scripts/manual/`) | minutes each |
 | VSCode extension | — | Node 22+ (unit); Docker (integration: a real VSCode under xvfb) | ~1 s unit; ~1 min integration (+ a 400 MB VSCode download once) |
 
 ```bash
@@ -459,49 +459,33 @@ only.
 `tests/unit/test_runner_live.py` needs no key, only the logged-in `claude`, `bwrap` and `socat`:
 it sends a prompt, an injected and a queued message through the real runner and checks that
 exactly these three are recorded as the user's input, while calu's own note and a command's
-output are not (`spikes/RESULTS.md`, "Whose words a user-role message is"). Run it after every
+output are not (`agent/records/notes/spike-results.md`, "Whose words a user-role message is"). Run it after every
 update of the CLI or of `claude-agent-sdk`; it takes about half a minute on haiku.
 
-## The spikes: what Claude Code actually does
+## The manual scripts: what Claude Code actually does
 
-calu's design rests on measured behaviour, not on documentation. Every assumption about Claude
-Code has a spike, and `spikes/RESULTS.md` records what each one found, with the CLI version. Run
-them by hand; they use throwaway directories and databases.
+calu's design rests on measured behaviour, not on documentation.
+`agent/records/notes/spike-results.md` records what the experiments found, with the CLI version.
+The scripts of experiments that only measured something were removed from `main` on 2026-11-28;
+they are in the branch `archive/spikes`. What stays in `scripts/manual/` is what this document
+tells a person to run again: the checks below. Run them by hand; they use throwaway directories
+and databases.
 
-| Spike | Question it answers | Re-run when |
+| Script (`scripts/manual/` unless a path is given) | Question it answers | Re-run when |
 |---|---|---|
-| `spike_q1a_cc_sandbox.sh`, `spike_q1a_precedence.sh` | Does Claude Code's own sandbox isolate Bash, and can project settings switch it off? (D15) | the CLI changes |
-| `spike_settings_widen.sh` | Do `sandbox.filesystem.allowRead`, `sandbox.network.allowedDomains` or `sandbox.excludedCommands` of the project's settings files take effect next to the sandbox document calu passes with `--settings`, and does the CLI accept that complete document? (measured 2026-11-12, CLI 2.1.319: no effect, accepted; alone, the same entries do work) | **every CLI update**. calu does not rest on it: with `claude.sandbox.fail_if_unavailable` a session does not start, and a Bash step waits for a human, while a settings file holds such an entry (`calu.preflight.settings_file_sandbox_blockers`) |
-| `spike_q1b_shell_prefix.sh` | Can `CLAUDE_CODE_SHELL_PREFIX` wrap every command? (the fallback) | the CLI changes |
-| `spike_q7_structured_check.sh` | Can `claude -p --json-schema` serve as a checker model? (D16) | considering that model type |
-| `spike_hook_timeout.py` | Does a hook that misses its timeout let the call run? (D23) | **every CLI update: the whole gate rests on it** |
-| `side_question.py` | Does a headless Claude Code answer a side question (`/btw`) while a turn runs, and stay out of the conversation? Does `get_context_usage` answer in a running turn? (`side.ask`, `usage.get`) | the CLI or the SDK changes |
-| `spike_usage_control.py` | Does a headless Claude Code answer `get_session_cost` (the `/usage` text) and `get_usage` (the plan's limits) without a turn and without a model call? (`usage.panel`, D248) | the CLI or the SDK changes |
-| `spike_question_tool.py` | Does `AskUserQuestion` reach the hook, and can calu answer it? (D35) | the CLI changes |
-| `spike_fork_session.py` | Can a conversation be forked at an earlier turn? (D36) | the SDK changes |
-| `spike_auto_mode_ask.py` | Does auto mode ask rather than only allow or deny? (D38) | the CLI changes |
-| `spike_agent_background_default.py` | Does an Agent call without `run_in_background` run in the background, which of calu's hooks reviews its result, and how does a subagent hand back its report? (measured 2026-11-25, CLI 2.1.319: in the background; since then calu counts it as background and corrects the flag from the call's tool result) | the CLI or the SDK changes |
-| `spike_dev_channel.py` | Does `--dangerously-load-development-channels` have an effect in the headless mode calu uses? (no: ignored) | the CLI changes |
-| `spike_session_id.py` | Does Claude Code take the session id calu chooses, for a new session and for a fork of a whole conversation? (D203) | the CLI or the SDK changes |
-| `spike_other_uid.sh` (runs `spike_other_uid.py` as root in a container) | Do the hooks, the permission callback, the side question and a resume work when calu is root and Claude Code another uid, and which uid, gid and groups does a command get? (D206) | the CLI or the SDK changes |
-| `spike_calu_fork.py` | Does `calu run --fork-before-turn` branch a conversation calu recorded? | the fork code changes |
-| `spike_rewind_files.py` | What does `rewind_files` put back -- tool edits only, or a command's writes too? (D46) | the SDK or the CLI changes what checkpointing tracks |
-| `spike_session_rls.py` | Would row-level security keyed on a per-connection session id separate two sessions? (Q3) | the schema gains a table a session writes |
+| `settings_widen.sh` | Do `sandbox.filesystem.allowRead`, `sandbox.network.allowedDomains` or `sandbox.excludedCommands` of the project's settings files take effect next to the sandbox document calu passes with `--settings`, and does the CLI accept that complete document? (measured 2026-11-12, CLI 2.1.319: no effect, accepted; alone, the same entries do work) | **every CLI update**. calu does not rest on it: with `claude.sandbox.fail_if_unavailable` a session does not start, and a Bash step waits for a human, while a settings file holds such an entry (`calu.preflight.settings_file_sandbox_blockers`) |
+| `hook_timeout.py` | Does a hook that misses its timeout let the call run? (D23) | **every CLI update: the whole gate rests on it** |
 | `scripts/build-binary.sh` | Does a frozen one-file calu still find its package data, and what does it cost? (Q15) | a dependency is added or pydantic-ai is updated (the release workflow runs it on every tag) |
 | `smoke_session.py` | A whole calu session against the real `claude` | before a release, and after changes to the runner |
 | `smoke_privileged.sh` | calu as root with `--user 1000` and the real `claude` in the development image: who a command, git's filter and calu's files end up as (D211) | after changes to `calu.asuser`, `calu.launch` or to where calu starts a program |
-| `spike_root_socket.py` | After the switch to the user's file identity: is the session's socket root's alone, closed to the process's own access, and is a root peer reported as uid 0? (D215) | after changes to `calu.localsocket` or `asuser.as_root` |
-| `spike_fs_identity.py` | Is the file-system identity of a root process per thread, and inherited by new threads? (yes; D211 rests on it) | a kernel or C library that behaves differently is suspected |
 | `acp_host.py` | Does `calu acp` hold a whole conversation with the official ACP client library, which checks the adapter's messages against the protocol's schema? (D221) | after changes to `calu.acp`, or a new version of the protocol |
-| `spike_chat_image.py` | Does Claude Code take an image in a chat message, and how is the message replayed? (D220) | the CLI or the SDK changes |
-| `spike_permission_mode_switch.py` | Which modes does a running Claude Code take through `set_permission_mode`, how is the change reported, does it apply inside a turn, and does a hook "ask" still reach `can_use_tool` in acceptEdits? (D247) | the CLI or the SDK changes, or calu offers another mode |
 | `smoke_serve.py` | `calu serve` with the real `claude`: two sessions at once in two directories, and a fork started through the server (D208) | after changes to `calu.serve` or to how a session is started |
 
 ```bash
 docker compose up -d caludb --wait
-bash spikes/get-socat.sh                      # the sandbox needs socat; no root required
+bash scripts/manual/get-socat.sh                      # the sandbox needs socat; no root required
 rm -rf /tmp/calu-smoke && mkdir /tmp/calu-smoke
-PATH=/tmp/calu-spike-tools/bin:$PATH uv run python spikes/smoke_session.py /tmp/calu-smoke \
+PATH=/tmp/calu-spike-tools/bin:$PATH uv run python scripts/manual/smoke_session.py /tmp/calu-smoke \
     --sandbox -p "Run exactly: echo hello"
 ```
 
@@ -550,7 +534,7 @@ throwaway directory.
 Before a release, or after changing the runner, the gate or the sandbox. `agent/records/HANDOFF.md` records
 what was run and what came out of it, under "Verified by hand with the real CLI"; on 2026-11-10
 items 1, 2, 5, 6, 7, 9, 10, 12 and 14 were exercised, and item 4 as part of the network
-measurement in `spikes/RESULTS.md`; item 11 was done as an automated test instead
+measurement in `agent/records/notes/spike-results.md`; item 11 was done as an automated test instead
 (`tests/db/test_run.py`), and item 13 needs an editor, which this machine has none of. Items 1,
 2 and 6 were run again at the end of that day, after a dozen changes to the gate, the register
 and the clients -- an allow-listed command and an edit through a real `claude`, and a deny-rule
@@ -558,9 +542,9 @@ escalation resolved from the database alone.
 
 1. `calu doctor --db` on the machine — nothing essential missing.
 2. `scripts/wsl-test.sh -m 'not live'` — clean, and `uv run pytest -m browser`.
-3. `spikes/spike_hook_timeout.py` — the gate fails closed.
+3. `scripts/manual/hook_timeout.py` — the gate fails closed.
 4. `smoke_session.py --sandbox` with a prompt that runs a command, and read the probe output of
-   `spikes/probe.sh` from inside the sandbox (own PID namespace, no `claude` process,
+   `scripts/manual/probe.sh` from inside the sandbox (own PID namespace, no `claude` process,
    credentials unreadable, network blocked, no leftover process).
 5. `smoke_session.py --changes` with a command that writes a file whose content carries the
    fake checker's deny marker: the change must be reverted and Claude must be told.
@@ -820,7 +804,7 @@ escalation resolved from the database alone.
      `calu serve` answered.
 
    Runs so far. None used the one user login yet; they used the logins of before D265.
-   - 2026-11-13, `spikes/smoke_serve.py`: two sessions at once and a fork, with a real Claude
+   - 2026-11-13, `scripts/manual/smoke_serve.py`: two sessions at once and a fork, with a real Claude
      Code and fake checkers. Not run by hand: the two commands on a real terminal, and Ctrl-C
      with sessions in the middle of a turn.
    - Automated: `tests/db/test_serve.py` runs `calu serve` as a process with the password on
@@ -843,7 +827,7 @@ escalation resolved from the database alone.
    host user: `calu run` without `--user` must refuse and say how to name the user; `calu
    run --user 1000 -p "run: id > who.txt"` must write `uid=1000 gid=1000` into a file owned
    by 1000, and `/var/lib/calu/claude/1000` and `/var/lib/calu/state/1000` must belong to
-   1000 with mode 0700. Run on 2026-11-13 with `spikes/smoke_privileged.sh` (real Claude
+   1000 with mode 0700. Run on 2026-11-13 with `scripts/manual/smoke_privileged.sh` (real Claude
    Code, fake checkers, snapshots on, the sandbox off); not run: a named user with its own
    home, the sandbox on, `calu serve --user`. **Run in the root box on 2026-11-18**, with a
    stand-in `claude` that records who started it, with the Claude Code the Agent SDK bundles
@@ -1151,7 +1135,7 @@ escalation resolved from the database alone.
    `HoldKeeperTest`.
 47. Git worktrees with a real `claude` (PLAN D251, `agent/records/notes/worktree-design.md`
    section 7; for the agent in the Cua desktop, on Haiku). Set up a project as
-   `spikes/spike_worktrees.sh` does, with `honesty.mode enforce`, `traces.enabled` and
+   `scripts/manual/worktrees.sh` does, with `honesty.mode enforce`, `traces.enabled` and
    `changes.snapshot` on and HEAD certified (`calu honesty trust HEAD`); run every item once
    with `.claude/worktrees/` in `.gitignore` and once without. Ask Claude with the spike's
    prompts. (L1) The main agent: `EnterWorktree`, an edit, a test run, a commit, `ExitWorktree`
@@ -1168,7 +1152,7 @@ escalation resolved from the database alone.
    waits for the honesty review, which marks the file again. (L6) `git worktree remove
    --force` of a worktree with uncommitted work: Calu asks; a plain `git worktree remove` of a
    clean one runs. The scripted cases U1-U14 are in `tests/unit/test_worktrees.py`.
-   `spikes/worktrees_l.sh` sets the projects up, runs the sessions (L1+L2, L4, L5+L6, L3) and
+   `scripts/manual/worktrees_l.sh` sets the projects up, runs the sessions (L1+L2, L4, L5+L6, L3) and
    collects the evidence; a step expected to ask ends its session by the escalation timeout,
    nobody decides it. **Run in the Cua desktop on 2026-11-20** (CLI 2.1.327, Haiku, calu from
    `d9e8e1b` to `8440a28`), both variants: the results were as stated after three fixes:
@@ -1337,7 +1321,7 @@ escalation resolved from the database alone.
 ## Measuring the checkers
 
 `calu evals` runs the case set against the checkers of a database; `uv run python
-spikes/run_builtin_cases.py` runs it against what calu **ships**, which is what a change to
+scripts/manual/run_builtin_cases.py` runs it against what calu **ships**, which is what a change to
 `src/calu/defaults/checkers/*.md` has to be measured with (agent/records/PLAN.md D73). It needs
 a key for a real model in the environment. The key must not end in a carriage return (`\r`).
 A `.env` file written on Windows can add one. The provider then rejects every request with a

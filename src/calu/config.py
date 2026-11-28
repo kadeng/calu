@@ -240,7 +240,8 @@ NetworkPolicy = Literal["none", "proxy", "full"]
 """What a project's commands may reach (`projects.network_policy`, agent/records/PLAN.md §7 and
 D39).
 
-Measured with the real CLI (`spikes/RESULTS.md`, "The sandbox's network policy"): the sandbox
+Measured with the real CLI (`agent/records/notes/spike-results.md`, "The sandbox's network
+policy"): the sandbox
 runs a filtering HTTP proxy and exports it as `HTTPS_PROXY`, and raw TCP is blocked whatever the
 policy says. So the three policies are expressed through the proxy's allow list:
 
@@ -256,7 +257,8 @@ class SandboxConfig(ConfigModel):
     calu passes these settings with `--settings`, which has precedence over the project's and the
     user's settings files, so a settings file does not switch the sandbox off. `settings()` writes
     each key of `PINNED_SANDBOX_KEYS`, also when its value is empty or false, so that the document
-    itself says what every one of them is. Measured with CLI 2.1.319 (`spikes/RESULTS.md`, "Can a
+    itself says what every one of them is. Measured with CLI 2.1.319
+    (`agent/records/notes/spike-results.md`, "Can a
     settings file widen the pinned sandbox?"): while `--settings` carries that document,
     `filesystem.allowRead`, `network.allowedDomains` and `excludedCommands` of the project's
     `.claude/settings.json` and `.claude/settings.local.json` have no effect. Not measured: the
@@ -280,7 +282,7 @@ class SandboxConfig(ConfigModel):
     `excluded_commands` run outside the sandbox and are therefore only covered by the checkers
     and the deny lists; the default is empty. `allowed_domains` and `denied_domains` configure
     the sandbox's network: with an empty `allowed_domains` the sandbox blocks outgoing network
-    access (verified in `spikes/RESULTS.md`).
+    access (verified in `agent/records/notes/spike-results.md`).
     """
 
     enabled: bool = True
@@ -418,7 +420,7 @@ class SandboxConfig(ConfigModel):
         nothing inside a denied path and adds no writable path), and
         `enableWeakerNetworkIsolation`, `network.allowAllUnixSockets` and
         `network.allowLocalBinding` are false. The complete document was run through CLI
-        2.1.319, which accepts it (`spikes/spike_settings_widen.sh`).
+        2.1.319, which accepts it (`scripts/manual/settings_widen.sh`).
 
         Returns:
             `{"sandbox": {...}}` with the keys Claude Code expects (camel case).
