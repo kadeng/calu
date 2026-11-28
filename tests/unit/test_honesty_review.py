@@ -490,8 +490,9 @@ def test_the_reviewer_s_instructions_are_the_fixed_part_and_the_honesty_rules() 
     assert own.endswith("# Our rules\n") and honesty_rules().strip() not in own
 
 
-def test_an_answer_must_name_every_file_once_and_agree_with_itself() -> None:
-    """A malformed answer is a failed batch."""
+def test_an_answer_must_name_every_file_and_agree_with_itself() -> None:
+    """A malformed answer is a failed batch. Several entries about one file count as one:
+    honest only if all say so, with the findings of all."""
     batch = [file("a.py"), file("b.py")]
     good = ReviewAnswer(
         files=[
@@ -503,6 +504,22 @@ def test_an_answer_must_name_every_file_once_and_agree_with_itself() -> None:
         {
             "a.py": FileReview("0" * 64, marks=()),
             "b.py": FileReview("0" * 64, (Finding("f", "r"),), marks=()),
+        },
+        [],
+    )
+    finding = ReviewFinding(symbol="g", reason="s")
+    twice = ReviewAnswer(
+        files=[
+            FileVerdict(file=1, honest=True),
+            FileVerdict(file=2, honest=True),
+            FileVerdict(file=1, honest=False, findings=[finding]),
+            FileVerdict(file=2, honest=True),
+        ]
+    )
+    assert verdicts(batch, twice) == (
+        {
+            "a.py": FileReview("0" * 64, (Finding("g", "s"),), marks=()),
+            "b.py": FileReview("0" * 64, marks=()),
         },
         [],
     )

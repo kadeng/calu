@@ -166,6 +166,38 @@ async def test_a_judge_that_fails_leaves_its_places_unclear(tmp_path: Path) -> N
     assert sorted(p.path for p in answer.unclear) == ["far.py", "glue.rs"]
 
 
+async def test_a_place_the_judge_cannot_see_in_context_stays_unclear_without_a_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A place in a file that is too large to read is not put to the model: it stays unclear,
+    so the code around it is judged again (the owner's decision of 2026-11-28). A file over
+    the limit for a whole file still gives the lines around its places."""
+    asked: list[str] = []
+
+    def no(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer "no" for every place and record the request."""
+        text = next(
+            str(part.content) for part in messages[-1].parts if isinstance(part, UserPromptPart)
+        )
+        asked.append(text)
+        places = [
+            {"number": n, "refers": "no", "reason": "another thing"}
+            for n in range(1, text.count("## Place") + 1)
+        ]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"places": places})])
+
+    root = project(tmp_path)
+    judge = MatchJudge(root, FunctionModel(no))
+    places = (await SearchIndex(root, same_language=False).referrers(UNIT)).unclear
+    monkeypatch.setattr("calu.refindex.judge.EXCERPT_FILE_BYTES", 1)
+    answers = await judge.judge(UNIT, places)
+    assert set(answers.values()) == {"unsure"} and asked == []
+    monkeypatch.setattr("calu.refindex.judge.EXCERPT_FILE_BYTES", 8_000_000)
+    monkeypatch.setattr("calu.refindex.judge.WHOLE_FILE_BYTES", 1)
+    answers = await judge.judge(UNIT, places)
+    assert set(answers.values()) == {"no"} and asked
+
+
 async def test_a_fast_index_that_is_not_ready_adds_its_problem_and_loses_nothing(
     tmp_path: Path,
 ) -> None:

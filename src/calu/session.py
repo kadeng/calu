@@ -4319,9 +4319,11 @@ class Session:
         subagent-result checker instead (`_handback`, D252).
 
         Each stage in the table turns its own failure into the verdict it names. An exception
-        that escapes the stages anyway, or a cancellation of the hook, is not turned into a
-        verdict: the call gives back its ticket and any locks it holds, and the exception is
-        raised to the hook.
+        that escapes the stages anyway becomes ASK as well, with the exception named in the
+        escalation's reason (the owner's decision of 2026-11-28): a person decides, and
+        nothing depends on what Claude Code does with a hook that raises. The call gives
+        back its ticket and any locks it holds. A cancellation of the hook is not turned
+        into a verdict: it is raised to the hook after the same clean-up.
 
         Args:
             step: The tool call.
@@ -4330,8 +4332,8 @@ class Session:
             ALLOW, DENY (with the reason for Claude) or ASK.
 
         Raises:
-            BaseException: An unexpected exception from outside the guarded stages, or the
-                cancellation of the hook.
+            BaseException: The cancellation of the hook, or another exception that is no
+                `Exception` (a keyboard interrupt, the end of the process).
         """
         if step.tool_name == HANDBACK_TOOL and step.agent_id is not None:
             return await self._handback(step)
@@ -4339,13 +4341,22 @@ class Session:
         self.locks.issue(step)  # its place in its agent's order, before its check (D276)
         try:
             return await self._checked(step, started)
-        except BaseException:
+        except BaseException as exc:
             # A cancelled hook or an unexpected error: the call gives up its turn, so that its
             # agent's later calls need not wait for it. It did not run, so it also gives back
             # the locks it may hold already, e.g. when its second check was cancelled.
             self.locks.release(step)
             self.locks.withdraw(step)
-            raise
+            if not isinstance(exc, Exception):
+                raise
+            log.exception("the check of a tool call failed outside its guarded stages")
+            decided = self.gate.failed(step, exc)
+            self.desk.expect_ask(step, decided.source)
+            self._run_state.call(step.tool_use_id or "").pending_reason = (
+                decided.decision.reason,
+                decided.source,
+            )
+            return GateResult(verdict=Verdict.ASK, reason=decided.decision.reason)
 
     async def _checked(self, step: Step, started: float) -> GateResult:
         """Implement `pre_tool_use` after the call's ticket was issued.
