@@ -172,7 +172,8 @@ def batch_prompt(batch: Sequence[ReviewFile], baseline: str) -> str:
         - the open marks on it;
         - each unit to judge again (`ReviewFile.recheck`), with the unit it uses and that
           unit's signature and doc comment before and now, or before only when that unit
-          was removed or renamed;
+          was removed or renamed; for an imported module, its code that runs at import
+          before and now;
         - whether the whole file follows or its change, and since when (the baseline, or the
           content last verified, as `ReviewFile.against` says);
         - that text in a code fence;
@@ -202,7 +203,16 @@ def batch_prompt(batch: Sequence[ReviewFile], baseline: str) -> str:
         for unit in file.recheck:
             where = shown(unit.symbol, NOTE_PATH_CHARS) or "the top level of the file"
             used = shown(unit.cause, NOTE_PATH_CHARS)
-            if unit.after:
+            if unit.cause.endswith(":"):
+                lines.append(
+                    f"To judge again: {where} imports {shown(unit.used(), NOTE_PATH_CHARS)}, "
+                    "whose code that runs at import changed. Importing it now does what the "
+                    "second block shows; the first block is what ran at import before (an "
+                    "empty block: nothing but definitions):"
+                )
+                lines.append(fence(unit.before, "python"))
+                lines.append(fence(unit.after, "python"))
+            elif unit.after:
                 lines.append(
                     f"To judge again: {where} uses {used}, whose signature or doc comment "
                     "changed. It was judged honest against the old contract. The contract "

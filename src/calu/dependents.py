@@ -11,14 +11,19 @@ How it works:
 1. At the gate, before an edit runs, `contract_changes` compares the file's text before the
    edit with the text the edit will write. It reports each definition whose signature or doc
    comment changes, and each definition that the edit removes or renames. A change of the
-   body alone concerns only that unit, so it is not reported.
+   body alone concerns only that unit, so it is not reported. One body counts: the code at
+   the top level of the module that runs when the module is imported (`import_time_code`).
+   A change of it is reported for the module, because every importer runs it.
 2. After the edit succeeded, `find_dependents` asks a reference index (`calu.refindex`)
    which places use the unit. Every place counts, also the ones the index could not decide.
    Judging a unit once too often is cheaper than missing one.
 3. Each place is turned into the unit that contains it (`enclosing`): the function, method
    or class around it, or the top level of the file. A place in an `import` statement is
    left out: importing a unit does not rely on what it does. An import under another name,
-   and a top-level assignment of the unit to a name, lead to the units that use that name.
+   and an assignment of the unit to a name at the top level of a file or of a class, lead
+   to the units that use that name. A decorator line counts for the definition it
+   decorates. For a module whose import-time code changed, the places are the import
+   statements that name the module, and the unit around each is judged again.
    The session records those units in the honesty state as units to judge again
    (`HonestyState.add_recheck`).
 
@@ -30,6 +35,9 @@ name the changed unit matter, and those are what the search finds.
 What it does not cover yet:
 
 - Only Python files. Other languages report no contract change.
+- Import-time code is followed one module far. A module that imports the changed module is
+  judged again; the modules that import that one are not, unless its own import-time code
+  changes.
 - A name that reaches the unit through more than one file (`b.py` assigns it, `a.py` imports
   that name from `b.py`): only the first file is followed.
 - Code in other languages that calls the unit (the owner's decision of 2026-11-27: same
@@ -37,6 +45,7 @@ What it does not cover yet:
 """
 
 import ast
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,11 +68,14 @@ class ContractChange:
     path: str
     """The file, relative to the project directory."""
     qualname: str
-    """The dotted name in the file, e.g. "Parser.parse"."""
+    """The dotted name in the file, e.g. "Parser.parse"; "" for the module's code that runs
+    at import."""
     line: int
-    """The line of the definition after the edit (1-based); 0 if the edit removed it."""
+    """The line of the definition after the edit (1-based); 0 if the edit removed it, and
+    for a module."""
     before: str
-    """Its decorators, signature and doc comment before the edit."""
+    """Its decorators, signature and doc comment before the edit. For a module: its code
+    that runs at import (`import_time_code`)."""
     after: str
     """The same after the edit; "" if the edit removed or renamed the definition."""
 
@@ -72,9 +84,21 @@ class ContractChange:
         """Name the changed unit for the honesty state.
 
         Returns:
-            "path:dotted.name".
+            "path:dotted.name"; "path:" for a module's code that runs at import.
         """
         return f"{self.path}:{self.qualname}"
+
+    @property
+    def what(self) -> str:
+        """Say in words what changed, for a log line.
+
+        Returns:
+            "changed its code that runs at import" for a module, "was removed or renamed"
+            for a definition that is gone, else "changed its signature or doc comment".
+        """
+        if not self.qualname:
+            return "changed its code that runs at import"
+        return "changed its signature or doc comment" if self.after else "was removed or renamed"
 
 
 def contract_changes(path: str, before: str, after: str) -> list[ContractChange]:
@@ -84,6 +108,9 @@ def contract_changes(path: str, before: str, after: str) -> list[ContractChange]
     listed with line 0 and an empty `after`, so that the code that still uses its old name is
     judged again. Of a removed class only the class is listed, not its methods.
 
+    The module itself is listed, with the dotted name "", when its code that runs at import
+    changes (`import_time_code`), so that the code that imports it is judged again.
+
     Args:
         path: The file, relative to the project directory.
         before: The file's text before the edit.
@@ -91,8 +118,9 @@ def contract_changes(path: str, before: str, after: str) -> list[ContractChange]
 
     Returns:
         First the changed definitions in the order of the file after the edit, then the
-        removed ones. [] for a file that is not Python, is too large, or does not parse
-        before or after the edit (`calu.checkers.symbols.changed_definitions`).
+        removed ones, then the module if its import-time code changed. [] for a file that is
+        not Python, is too large, or does not parse before or after the edit
+        (`calu.checkers.symbols.changed_definitions`).
     """
     later = changed_definitions(before, after, path)
     earlier = {item.name: item for item in changed_definitions(after, before, path)}
@@ -114,6 +142,12 @@ def contract_changes(path: str, before: str, after: str) -> list[ContractChange]
     # name relied on a contract that no longer exists.
     now = definition_lines(after, path)
     old = parsed_definitions(before, path)
+    new = parsed_definitions(after, path)
+    if old is not None and new is not None:
+        ran, runs = import_time_code(old[0], before), import_time_code(new[0], after)
+        module = [ContractChange(path, "", 0, ran, runs)] if ran != runs else []
+    else:
+        module = []
     if now is not None and old is not None:
         lines = before.splitlines()
         for name, node in old[1].items():
@@ -129,7 +163,152 @@ def contract_changes(path: str, before: str, after: str) -> list[ContractChange]
                     after="",
                 )
             )
+    return found + module
+
+
+DEFINING_CALLS = frozenset({
+    "Annotated", "ContextVar", "Counter", "Enum", "Field", "Final", "Literal", "Lock",
+    "MappingProxyType", "NamedTuple", "NewType", "OrderedDict", "ParamSpec", "Path",
+    "PurePath", "PurePosixPath", "RLock", "Struct", "TypeAdapter", "TypeVar", "TypeVarTuple",
+    "TypedDict", "bool", "bytes", "cast", "classmethod", "compile", "defaultdict", "deque",
+    "dict", "field", "float", "frozenset", "getLogger", "int", "len", "list", "max", "min",
+    "namedtuple", "object", "partial", "property", "range", "set", "sorted", "staticmethod",
+    "str", "timedelta", "tuple",
+})  # fmt: skip
+"""Names of calls that only build a value when a module assigns their result to a name:
+`log = logging.getLogger(__name__)`, `PATTERN = re.compile(...)`, `T = TypeVar("T")`. Compared
+with the last part of the called name, so it is a rule of thumb: it only decides whether the
+importers of a module are judged again, never whether the module itself is honest."""
+
+MAX_IMPORT_TIME_CHARS = 4000
+"""The longest text `import_time_code` returns; a longer one is cut, with a hash of all of it
+at the end, so that a change beyond the cut still shows."""
+
+
+def import_time_code(tree: ast.Module, source: str) -> str:
+    """Return the statements of a module that do something when the module is imported.
+
+    Everything at the top level of a module runs at import. Left out is what only defines:
+    imports, functions, classes, the doc comment, and an assignment to a plain name whose
+    value calls nothing or only a call named in `DEFINING_CALLS`. Left out as well are a block
+    under `if TYPE_CHECKING:` and a block under `if __name__ == "__main__":`, which does not
+    run at import. What remains has an effect or changes state outside the module's own
+    names: a call as a statement, an assignment to an attribute or an item
+    (`os.environ["X"] = ...`, `module.f = g`), a loop, a `with` block, and an `if` or `try`
+    block that holds such a statement.
+
+    Args:
+        tree: The parsed module.
+        source: Its text, to quote the statements as written.
+
+    Returns:
+        The statements, one after the other, at most `MAX_IMPORT_TIME_CHARS` characters; ""
+        if the module only defines.
+    """
+    parts = [ast.get_source_segment(source, node) or ast.unparse(node) for node in _runs(tree.body)]
+    text = "\n".join(parts)
+    if len(text) > MAX_IMPORT_TIME_CHARS:
+        digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+        text = f"{text[:MAX_IMPORT_TIME_CHARS]}\n# ... cut; sha256 of all of it: {digest}"
+    return text
+
+
+def _runs(body: Sequence[ast.stmt]) -> list[ast.stmt]:
+    """Pick the statements of a module-level block that do more than define.
+
+    Args:
+        body: The statements of the module, or of an `if` or `try` block at its top level.
+
+    Returns:
+        The statements `import_time_code` describes, in order. An `if` or `try` block is
+        returned as a whole when one statement inside it counts.
+    """
+    found: list[ast.stmt] = []
+    for node in body:
+        if isinstance(
+            node,
+            (
+                ast.Import,
+                ast.ImportFrom,
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.Pass,
+                ast.TypeAlias,
+            ),
+        ):
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and _only_defines(node):
+            continue
+        if isinstance(node, ast.If):
+            if _never_at_import(node.test) or not _runs([*node.body, *node.orelse]):
+                continue
+        if isinstance(node, ast.Try):
+            inner = [*node.body, *node.orelse, *node.finalbody]
+            for handler in node.handlers:
+                inner.extend(handler.body)
+            if not _runs(inner):
+                continue
+        found.append(node)
     return found
+
+
+def _only_defines(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> bool:
+    """Tell whether an assignment at the top level of a module only binds a name.
+
+    Args:
+        node: The assignment.
+
+    Returns:
+        True if every target is a plain name (or a tuple of plain names) and the value calls
+        nothing but calls named in `DEFINING_CALLS`. False for an assignment to an attribute
+        or an item, and for a value that calls anything else or awaits.
+    """
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    for target in targets:
+        leaves = target.elts if isinstance(target, (ast.Tuple, ast.List)) else [target]
+        if not all(isinstance(leaf, ast.Name) for leaf in leaves):
+            return False
+    if node.value is None:
+        return True
+    for inner in ast.walk(node.value):
+        if isinstance(inner, (ast.Await, ast.Yield, ast.YieldFrom)):
+            return False
+        if isinstance(inner, ast.Call):
+            called = inner.func
+            name = (
+                called.id
+                if isinstance(called, ast.Name)
+                else called.attr
+                if isinstance(called, ast.Attribute)
+                else ""
+            )
+            if name not in DEFINING_CALLS:
+                return False
+    return True
+
+
+def _never_at_import(test: ast.expr) -> bool:
+    """Tell whether the block under an `if` at the top level is skipped when importing.
+
+    Args:
+        test: The condition of the `if`.
+
+    Returns:
+        True for `TYPE_CHECKING` (also as `typing.TYPE_CHECKING`) and for a comparison of
+        `__name__`, as in `if __name__ == "__main__":`.
+    """
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute):
+        return test.attr == "TYPE_CHECKING"
+    return (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "__name__"
+    )
 
 
 def _inside_gone(name: str, earlier: Mapping[str, object], now: Mapping[str, int]) -> bool:
@@ -178,20 +357,31 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
     Returns:
         The units around every place the index reported, confirmed or unclear, except places
         in an `import` statement. The changed unit itself is left out, unless it uses itself.
-        Three more kinds of use are followed within the file of a place:
+        A decorator line counts for the definition it decorates. More kinds of use are
+        followed within the file of a place:
 
         - an import that binds the unit under another name (`import f as quiet`): the units
           that use that name;
         - a statement at the top level of a file that assigns the unit, or something that
           holds it, to a name (`printer = f`, `HANDLERS = {"x": "f"}`): the units that use
           that name;
-        - for a method with a double-underscore name (`__call__`, `__iter__`), which code
-          calls without naming it: the units that use its class.
+        - a statement in a class body that assigns it to a name (`handler = f`): the methods
+          of that class that read the name as an attribute (`self.handler`).
+
+        For a method with a double-underscore name (`__init__`, `__call__`, `__enter__`),
+        which code calls without naming it, the places are those of its class, not of the
+        method's name. For a module (`change.qualname` is ""), the places are the import
+        statements that name the module, found by the word search alone without a model, and
+        the unit around each is returned: the top level of the importing file, or the
+        function that imports.
     """
-    targets = [Unit(change.path, change.qualname, change.line)]
+    if not change.qualname:
+        return await _importers(index, root, change.path)
     owner = _dunder_owner(change.qualname)
     if owner:
-        targets.append(Unit(change.path, owner, _definition_line(root, change.path, owner)))
+        targets = [Unit(change.path, owner, _definition_line(root, change.path, owner))]
+    else:
+        targets = [Unit(change.path, change.qualname, change.line)]
     places = []
     complete, problem = True, ""
     for target in targets:
@@ -199,26 +389,133 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
         places.extend((*found.referrers, *found.unclear))
         complete = complete and found.complete
         problem = problem or found.problem
-    trees: dict[str, ast.Module | None] = {}
+    # Per file: its tree, the unit around each line and the lines of its import statements,
+    # computed once, because a common name has hundreds of places in one file.
+    files: dict[str, tuple[ast.Module, list[str], list[tuple[int, int]]] | None] = {}
     units: set[tuple[str, str]] = set()
     name = change.qualname.rsplit(".", 1)[-1]
     for place in places:
-        if place.path not in trees:
-            trees[place.path] = _parse(root, place.path)
-        tree = trees[place.path]
-        if tree is None:
+        if place.path not in files:
+            parsed = _parse(root, place.path)
+            files[place.path] = (
+                None if parsed is None else (parsed, _line_units(parsed), _import_spans(parsed))
+            )
+        known = files[place.path]
+        if known is None:
             units.add((place.path, ""))
             continue
-        if _in_import(tree, place.line):
+        tree, around, imports = known
+        if any(first <= place.line <= last for first, last in imports):
             aliases = _aliases(tree, place.line, name)
             units.update((place.path, unit) for unit in _users(tree, aliases))
             continue
-        unit = enclosing(tree, place.line)
+        unit = around[place.line - 1] if 1 <= place.line <= len(around) else ""
         units.add((place.path, unit))
         if unit == "":
-            assigned = _assigned(tree, place.line)
+            assigned = _assigned(tree.body, place.line)
             units.update((place.path, user) for user in _users(tree, assigned))
+        elif isinstance(owner_class := _definition(tree, unit), ast.ClassDef):
+            assigned = _assigned(owner_class.body, place.line)
+            units.update(
+                (place.path, f"{unit}.{method}")
+                for method in _attribute_users(owner_class, assigned)
+            )
     return Dependents(tuple(sorted(units)), complete=complete, problem=problem)
+
+
+async def _importers(index: ReferenceIndex, root: Path, path: str) -> Dependents:
+    """Find the units that import a module of the project.
+
+    Side effects: the word search reads the project's files; the files that hold the module's
+    name are parsed. No model and no code navigator is asked: whether an import statement
+    names the module is read from its syntax.
+
+    Args:
+        index: The session's index. Its word search is used (`search` of a combined index),
+            or the index itself if it has none.
+        root: The project directory.
+        path: The module's file, relative to it.
+
+    Returns:
+        The unit around every import statement that names the module (`_imports`): "" for
+        an import at the top level of a file, else the function or class around it.
+    """
+    parts = list(Path(path).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    if not parts:
+        return Dependents(())
+    search: ReferenceIndex = getattr(index, "search", index)
+    found = await search.referrers(Unit(path, parts[-1]))
+    trees: dict[str, ast.Module | None] = {}
+    units: set[tuple[str, str]] = set()
+    for place in (*found.referrers, *found.unclear):
+        if place.path == path:
+            continue
+        if place.path not in trees:
+            trees[place.path] = _parse(root, place.path)
+        tree = trees[place.path]
+        if tree is not None and _imports(tree, place.line, place.path, parts):
+            units.add((place.path, enclosing(tree, place.line)))
+    return Dependents(tuple(sorted(units)), complete=found.complete, problem=found.problem)
+
+
+def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) -> bool:
+    """Tell whether the import statement at a line imports a module of the project.
+
+    A module `src/pkg/c.py` can be imported as `src.pkg.c`, `pkg.c` or `c`, depending on
+    the import path, so each of these names counts. An import of something inside a package
+    (`import pkg.c.d`, `from pkg.c import d`) also runs the package's `__init__.py`, so it
+    counts for the package. A match by name alone can be a module of the same name from
+    elsewhere; that costs one more honesty check.
+
+    Args:
+        tree: The parsed importing file.
+        line: A line of the statement.
+        importer: The importing file, relative to the project directory.
+        module: The path of the module without its suffix, in parts; for an `__init__.py`
+            the parts of its directory.
+
+    Returns:
+        True if an import statement spans the line and names the module.
+    """
+    wanted = {tuple(module[start:]) for start in range(len(module))}
+
+    def names(dotted: Sequence[str]) -> bool:
+        """Tell whether a dotted name is the module, or lies inside it.
+
+        Args:
+            dotted: The parts of an imported name.
+
+        Returns:
+            True if the name or one of its leading parts is one of the module's names.
+        """
+        return any(tuple(dotted[:end]) in wanted for end in range(1, len(dotted) + 1))
+
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if not node.lineno <= line <= (node.end_lineno or node.lineno):
+            continue
+        if isinstance(node, ast.Import):
+            if any(names(alias.name.split(".")) for alias in node.names):
+                return True
+            continue
+        base = node.module.split(".") if node.module else []
+        if node.level:
+            # A relative import: resolve it against the importing file's directory, which
+            # gives the whole path, so only the whole path of the module matches.
+            folder = list(Path(importer).parent.parts)
+            folder = folder[: len(folder) - (node.level - 1)] if node.level > 1 else folder
+            wanted_here = {tuple(module)}
+            base = [*folder, *base]
+        else:
+            wanted_here = wanted
+        for alias in node.names:
+            dotted = [*base, alias.name]
+            if any(tuple(dotted[:end]) in wanted_here for end in range(1, len(dotted) + 1)):
+                return True
+    return False
 
 
 def _dunder_owner(qualname: str) -> str:
@@ -228,11 +525,11 @@ def _dunder_owner(qualname: str) -> str:
         qualname: The dotted name of the changed unit.
 
     Returns:
-        The class's dotted name for a method such as `Cls.__call__`; "" for anything else,
-        including `__init__`, which a call of the class names anyway.
+        The class's dotted name for a method such as `Cls.__init__` or `Cls.__call__`; ""
+        for anything else.
     """
     owner, _, last = qualname.rpartition(".")
-    if owner and last.startswith("__") and last.endswith("__") and last != "__init__":
+    if owner and last.startswith("__") and last.endswith("__"):
         return owner
     return ""
 
@@ -279,18 +576,18 @@ def _aliases(tree: ast.Module, line: int, name: str) -> set[str]:
     return found
 
 
-def _assigned(tree: ast.Module, line: int) -> set[str]:
-    """List the names a top-level assignment binds, for the statement around a line.
+def _assigned(body: Sequence[ast.stmt], line: int) -> set[str]:
+    """List the names an assignment binds, for the statement of a block around a line.
 
     Args:
-        tree: The parsed file.
-        line: A line at the top level of the file.
+        body: The statements at the top level of a file, or of a class body.
+        line: A line of that block.
 
     Returns:
         The names the statement assigns (`a = ...`, `a: T = ...`, `a, b = ...`); empty if
         the statement around the line is no assignment.
     """
-    for node in tree.body:
+    for node in body:
         if not node.lineno <= line <= (node.end_lineno or node.lineno):
             continue
         if isinstance(node, ast.Assign):
@@ -300,10 +597,7 @@ def _assigned(tree: ast.Module, line: int) -> set[str]:
         else:
             return set()
         return {
-            leaf.id
-            for target in targets
-            for leaf in ast.walk(target)
-            if isinstance(leaf, ast.Name)
+            leaf.id for target in targets for leaf in ast.walk(target) if isinstance(leaf, ast.Name)
         }
     return set()
 
@@ -328,8 +622,64 @@ def _users(tree: ast.Module, names: set[str]) -> set[str]:
     }
 
 
+def _definition(tree: ast.Module, dotted: str) -> DEFINITION | None:
+    """Find a definition of a file by its dotted name.
+
+    Args:
+        tree: The parsed file.
+        dotted: The name, e.g. "Parser.parse".
+
+    Returns:
+        The function or class; None if the file defines none of that name.
+    """
+    scope: ast.AST = tree
+    for part in dotted.split("."):
+        stack = list(ast.iter_child_nodes(scope))
+        inner = None
+        while stack and inner is None:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = node if node.name == part else None
+            elif not isinstance(node, ast.expr):
+                stack.extend(ast.iter_child_nodes(node))
+        if inner is None:
+            return None
+        scope = inner
+    return (
+        scope if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else None
+    )
+
+
+def _attribute_users(owner: ast.ClassDef, names: set[str]) -> set[str]:
+    """Name the methods of a class that read one of some names as an attribute.
+
+    Args:
+        owner: The class.
+        names: Names bound in the class body.
+
+    Returns:
+        The names of the methods defined directly in the class that read `x.<name>` for one
+        of the names, on any object (`self.handler`, `cls.handler`, `Runner.handler`).
+    """
+    if not names:
+        return set()
+    return {
+        method.name
+        for method in owner.body
+        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            isinstance(node, ast.Attribute)
+            and node.attr in names
+            and isinstance(node.ctx, ast.Load)
+            for node in ast.walk(method)
+        )
+    }
+
+
 def enclosing(tree: ast.Module | None, line: int) -> str:
     """Name the innermost function, method or class that contains a line.
+
+    A decorator line belongs to the definition it decorates.
 
     Args:
         tree: The parsed file; None for a file that could not be parsed.
@@ -399,10 +749,10 @@ def _line_units(tree: ast.Module) -> list[str]:
             node = stack.pop()
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 name = prefix + node.name
-                end = node.end_lineno or node.lineno
+                first, end = _first_line(node), node.end_lineno or node.lineno
                 if len(names) < end:
                     names.extend([""] * (end - len(names)))
-                names[node.lineno - 1 : end] = [name] * (end - node.lineno + 1)
+                names[first - 1 : end] = [name] * (end - first + 1)
                 # After the outer name, so that the inner one replaces it on its lines.
                 fill(node, f"{name}.")
             elif not isinstance(node, ast.expr):
@@ -435,11 +785,7 @@ def enclosing_units(
     for path, line in places:
         if path not in known:
             tree = _parse(root, path)
-            spans = [
-                (node.lineno, node.end_lineno or node.lineno)
-                for node in (ast.walk(tree) if tree is not None else ())
-                if isinstance(node, (ast.Import, ast.ImportFrom))
-            ]
+            spans = [] if tree is None else _import_spans(tree)
             known[path] = ([] if tree is None else _line_units(tree), spans)
         units, spans = known[path]
         if any(first <= line <= last for first, last in spans):
@@ -466,11 +812,40 @@ def _definition_at(scope: ast.AST, line: int) -> DEFINITION | None:
     while stack:
         node = stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.lineno <= line <= (node.end_lineno or node.lineno):
+            if _first_line(node) <= line <= (node.end_lineno or node.lineno):
                 return node
         elif not isinstance(node, ast.expr):
             stack.extend(ast.iter_child_nodes(node))
     return None
+
+
+def _import_spans(tree: ast.Module) -> list[tuple[int, int]]:
+    """List the lines of a file's import statements.
+
+    Args:
+        tree: The parsed file.
+
+    Returns:
+        The first and the last line (1-based) of each `import` and `from ... import`
+        statement, anywhere in the file.
+    """
+    return [
+        (node.lineno, node.end_lineno or node.lineno)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+    ]
+
+
+def _first_line(node: DEFINITION) -> int:
+    """Give the first line of a definition, its decorators included.
+
+    Args:
+        node: The function or class.
+
+    Returns:
+        The 1-based line of its first decorator, or of its `def` or `class` keyword.
+    """
+    return min([node.lineno, *(decorator.lineno for decorator in node.decorator_list)])
 
 
 def _in_import(tree: ast.Module, line: int) -> bool:

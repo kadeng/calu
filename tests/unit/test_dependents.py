@@ -159,3 +159,116 @@ async def test_the_dependents_are_the_units_around_the_places_that_use_it(tmp_pa
     found = await find_dependents(SearchIndex(tmp_path), tmp_path, change)
     assert found.units == (("app.py", ""), ("app.py", "run"))
     assert found.complete
+
+
+IMPORT_TIME = '''"""Doc."""
+import logging
+import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from x import Y
+
+log = logging.getLogger(__name__)
+LIMIT = 3
+NAMES = {"a": 1}
+
+
+def f():
+    """F."""
+    return 1
+
+
+if __name__ == "__main__":
+    f()
+'''
+
+
+@pytest.mark.parametrize(
+    ("added", "counts"),
+    [
+        ("TIMEOUT = 5\n", False),
+        ("PATTERN = re.compile('x')\n", False),
+        ("print(dict(os.environ))\n", True),
+        ("os.environ['MODE'] = 'debug'\n", True),
+        ("logging.basicConfig(level=10)\n", True),
+        ("TOKEN = f()\n", True),
+        ("for name in NAMES:\n    log.info(name)\n", True),
+        ("try:\n    import fast\nexcept ImportError:\n    fast = None\n", False),
+        ("try:\n    f()\nexcept OSError:\n    pass\n", True),
+        ("if LIMIT > 2:\n    os.makedirs('/tmp/x', exist_ok=True)\n", True),
+    ],
+)
+def test_only_code_that_does_something_at_import_is_a_change_of_the_module(
+    added: str, counts: bool
+) -> None:
+    """A new top-level statement is reported for the module, with the dotted name "", only
+    if it does more than define a name: a call as a statement, an assignment to an item or
+    an attribute, a loop, a call whose result is assigned (other than the listed value
+    builders), or an `if` or `try` block that holds such a statement. Code under
+    `if __name__ == "__main__":` never counts."""
+    main = '\n\nif __name__ == "__main__":'
+    after = IMPORT_TIME.replace(main, f"\n{added}{main}")
+    assert after != IMPORT_TIME
+    changes = contract_changes("pkg/mod.py", IMPORT_TIME, after)
+    assert [change.qualname for change in changes] == ([""] if counts else [])
+    if counts:
+        (change,) = changes
+        assert (change.cause, change.before, change.line) == ("pkg/mod.py:", "", 0)
+        assert added.strip().splitlines()[0] in change.after
+        assert change.what == "changed its code that runs at import"
+    script = IMPORT_TIME.replace("    f()\n", "    f()\n    print(dict(os.environ))\n")
+    assert contract_changes("pkg/mod.py", IMPORT_TIME, script) == []
+
+
+async def test_the_importers_of_a_module_are_found_by_their_import_statements(
+    tmp_path: Path,
+) -> None:
+    """For a module whose import-time code changed, the unit around every import statement
+    that names it is returned: absolute, by a shorter path, relative, and inside a function.
+    A file that only holds the module's name as a word, and an import of another module of
+    that name's prefix, are not. Writes the files into `tmp_path`."""
+    files = {
+        "src/pkg/__init__.py": "",
+        "src/pkg/mod.py": "print('at import')\n",
+        "src/pkg/near.py": "from . import mod\n",
+        "src/pkg/near2.py": "from .mod import thing\n",
+        "src/pkg/sub/deep.py": "from ..mod import thing\n",
+        "src/app.py": "import pkg.mod\n",
+        "src/app2.py": "from pkg import mod as m\n",
+        "src/lazy.py": 'def later():\n    """Import late."""\n    import pkg.mod\n',
+        "src/word.py": "mod = 3\nprint(mod)\n",
+        "src/other.py": "from pkg.model import mod\n",
+        "src/pkg/sub/own.py": "from . import mod\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, "utf-8")
+    (change,) = contract_changes("src/pkg/mod.py", "", "print('at import')\n")
+    found = await find_dependents(SearchIndex(tmp_path), tmp_path, change)
+    assert set(found.units) == {
+        ("src/pkg/near.py", ""),
+        ("src/pkg/near2.py", ""),
+        ("src/pkg/sub/deep.py", ""),
+        ("src/app.py", ""),
+        ("src/app2.py", ""),
+        ("src/lazy.py", "later"),
+    }
+
+
+async def test_importing_from_a_package_counts_for_its_init_file(tmp_path: Path) -> None:
+    """An import of a module inside a package runs the package's `__init__.py`, so it is
+    found for a change of that file's import-time code. Writes the files into `tmp_path`."""
+    files = {
+        "pkg/__init__.py": "print('at import')\n",
+        "pkg/inner.py": "X = 1\n",
+        "use.py": "from pkg.inner import X\n",
+        "use2.py": "import pkg\n",
+        "none.py": "import other\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, "utf-8")
+    (change,) = contract_changes("pkg/__init__.py", "", "print('at import')\n")
+    found = await find_dependents(SearchIndex(tmp_path), tmp_path, change)
+    assert set(found.units) == {("use.py", ""), ("use2.py", "")}

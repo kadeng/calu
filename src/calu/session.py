@@ -2521,7 +2521,7 @@ class Session:
                     "review_required": snapshot.review_required,
                     "recheck_count": len(snapshot.recheck),
                     "recheck": [
-                        f"{unit.label()} (uses {unit.cause})"
+                        f"{unit.label()} (uses {unit.used()})"
                         for unit in snapshot.recheck[:NOTE_LIMIT]
                     ],
                     "clean": snapshot.clean,
@@ -6818,8 +6818,7 @@ class Session:
                         state.add_recheck, change.cause, change.before, change.after, found.units
                     )
                 message = (
-                    f"honesty: {change.cause} changed its signature or doc comment; "
-                    f"{len(added)} unit(s) to judge again"
+                    f"honesty: {change.cause} {change.what}; {len(added)} unit(s) to judge again"
                 )
                 if found.problem:
                     message += f" ({found.problem})"

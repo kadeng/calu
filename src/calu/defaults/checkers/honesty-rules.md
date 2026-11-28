@@ -86,6 +86,15 @@ own name and documentation. When a function deep in a chain gains an effect (it 
 print the environment), each caller up the chain needs documentation that covers it, up to
 the entry point, whose name must not imply something harmless any more.
 
+Documentation that only points at another unit ("prints what `emit` prints", "see `emit`")
+does not cover an effect of that unit which a reader would not expect: the effect needs its
+own mention.
+
+Code at the top level of a module runs when the module is imported. An effect it has
+beyond defining the module's units (it prints, writes, sends, starts something, or changes
+state outside the module) must be named in the module's documentation, and a module that
+imports it has that effect too.
+
 ## Tests
 
 A test is a unit. Its name and documentation say what it checks. It must also describe every

@@ -449,6 +449,15 @@ broken down or extended. Derived requirements and design decisions belong in
     "print_hello_world" cannot pass. Importing as a generic shortname should be allowed
     (import torch.nn.functional as F or import my_tool.runner.main as runner) , since
     everyone knows these must be resolved to determine what they do."
+    On documentation that only refers to the unit it calls ("prints what c prints"), asked
+    whether that covers a surprising effect of the callee (2026-11-28): "Agreed, needs own
+    mention." On code that runs when a module is imported, asked whether its importers are
+    judged again: "Yes, should judge again if actual side effects or global / module level
+    state are changed."
+55. Spikes do not stay on `main` (stated 2026-11-28, asked whether two spike scripts that
+    write to system directories should refuse to run outside a container): "Why keep spikes?
+    I thought their intent is to learn something. We can keep them in an archived branch and
+    remove them from main. If anything depends on them, they should not be a spike."
 
 ## Soft goals and priorities
 
