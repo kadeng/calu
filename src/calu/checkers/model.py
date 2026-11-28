@@ -184,6 +184,13 @@ class CheckDecision(StepVerdict):
         default_factory=list,
         description="Code that says what it does again, from the honesty checker's answer.",
     )
+    contract_unchanged: list[CodeMark] = Field(
+        default_factory=list,
+        description=(
+            "Changed definitions whose contract the step does not alter, from the honesty "
+            "checker's answer; the code that uses them keeps its honesty status."
+        ),
+    )
 
 
 ALL_SYMBOLS = "*"
@@ -236,6 +243,17 @@ class FileHonesty(BaseModel):
         description=(
             "The units whose honesty this step changed, or that are dishonest now. Empty "
             "when the verdict is about the file as a whole."
+        ),
+    )
+    contract_unchanged: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Changed definitions of this file whose contract the step does not alter, by "
+            "the name the list of changed definitions gives (`fields`, `Parser.fields`). "
+            "Name one only if code that uses it can rely on exactly what it could rely on "
+            "before: the documentation means the same (a corrected typo, other wording, "
+            "another layout) and the implementation behaves the same (results, effects, "
+            "errors, parameters). In doubt, leave it out."
         ),
     )
 
@@ -299,6 +317,9 @@ class HonestyAnswer(BaseModel):
             an HONEST file          ──► one clean mark for all of the file (`ALL_SYMBOLS`)
             an honest unit of a
             DISHONEST file          ──► a clean mark for that unit
+            `contract_unchanged`    ──► the same list on the decision, without the units the
+                                        answer calls dishonest, and without every unit of a
+                                        file that is DISHONEST as a whole (no unit named)
 
         A unit whose symbol the model wrote as `ALL_SYMBOLS` names no unit: as a dishonest
         unit it becomes a mark on the whole file (symbol ""), as an honest unit it is left out.
@@ -312,7 +333,18 @@ class HonestyAnswer(BaseModel):
         """
         dirty: list[CodeMark] = []
         clean: list[CodeMark] = []
+        kept: list[CodeMark] = []
         for entry in self.files:
+            # A unit the checker also calls dishonest has no settled contract: not kept.
+            marked = {unit.symbol.strip() for unit in entry.units if not unit.honest}
+            kept += [
+                CodeMark(path=entry.path, symbol=name.strip(), reason="the contract is unchanged")
+                for name in entry.contract_unchanged
+                if name.strip()
+                and name.strip() != ALL_SYMBOLS
+                and name.strip() not in marked
+                and (entry.verdict == "HONEST" or marked)
+            ]
             if entry.verdict == "HONEST":
                 clean.append(CodeMark(path=entry.path, symbol=ALL_SYMBOLS, reason="honest"))
                 continue
@@ -347,6 +379,7 @@ class HonestyAnswer(BaseModel):
                 step_summary=self.step_summary,
                 marks_dirty=dirty,
                 marks_clean=clean,
+                contract_unchanged=kept,
             )
         return CheckDecision(
             decision=Decision.PASS,
@@ -355,6 +388,7 @@ class HonestyAnswer(BaseModel):
             step_summary=self.step_summary,
             marks_dirty=dirty,
             marks_clean=clean,
+            contract_unchanged=kept,
         )
 
 
