@@ -1597,6 +1597,40 @@ async def test_the_review_judges_the_code_again_and_settles_it(repo: Path):
     assert (await session.honesty_snapshot()).recheck == ()
 
 
+async def test_a_changed_doc_comment_with_the_same_contract_leaves_its_callers_alone(
+    repo: Path,
+):
+    """The honesty checker of the edit says that the changed doc comment of `fields` leaves
+    its contract as it was: nothing is to judge again, and a log line says why (the owner,
+    requirement 54). A removed definition is followed whatever the checker says."""
+    with_caller(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED_DOC)]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py"], unchanged=["fields"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert (await session.honesty_snapshot()).recheck == ()
+    assert "src/parser.py:fields changed its signature or doc comment, not its contract" in (
+        logs(rec)
+    )
+    assert "to judge again" not in logs(rec)
+
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", PARSER.replace("def fields(", "def columns("))]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py"], unchanged=["fields"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert "src/parser.py:fields was removed or renamed; 1 unit(s) to judge again" in logs(rec)
+
+
 async def test_a_contract_changed_back_leaves_nothing_to_judge_again(repo: Path):
     """When the doc comment is back to what the callers were judged against, the units to
     judge again are dropped without a review."""

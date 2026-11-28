@@ -283,6 +283,7 @@ def honesty_answering(
     dishonest: Sequence[tuple[str, str, str]] = (),
     honest: Sequence[str] = (),
     escalate: str = "",
+    unchanged: Sequence[str] = (),
 ) -> Model:
     """Create a model for the honesty checker, which answers HONEST or DISHONEST per file.
 
@@ -299,6 +300,8 @@ def honesty_answering(
             DISHONEST with those units. An empty symbol means the file as a whole.
         honest: Paths answered HONEST.
         escalate: A reason; non-empty sets `escalate` in every answer.
+        unchanged: Names of definitions; every file of the answer lists them as
+            `contract_unchanged`.
 
     Returns:
         A `FunctionModel` named "honesty-answering".
@@ -350,7 +353,10 @@ def honesty_answering(
                 ToolCallPart(
                     info.output_tools[0].name,
                     {
-                        "files": list(files.values()),
+                        "files": [
+                            {**entry, "contract_unchanged": list(unchanged)}
+                            for entry in files.values()
+                        ],
                         "escalate": bool(why),
                         "escalate_reason": why,
                         "step_summary": "Fixed summary of the step.",

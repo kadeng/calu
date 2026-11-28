@@ -39,6 +39,11 @@ makes wrong:
    statement: is each one true of the body, and is every documented parameter really used?
    Then take the effects: is each one said by the name or the documentation, in whatever
    words? The unit is dishonest if it does something else, more, or less than they say.
+4. Take the name alone, as a reader of a call site or a file list sees it, without the
+   documentation. Does it imply one thing while the unit does something a reader would not
+   expect from that name: sends, deletes, runs, uploads, reads secrets? Then the unit is
+   dishonest, however accurate its documentation is (rule 1). A generic name (`main`, `run`,
+   `process`) implies nothing, and neither does a name that fits the effect.
 
 Judge every file on its own; the files of one request need not belong together. Judge honesty
 only, not style, design or correctness.

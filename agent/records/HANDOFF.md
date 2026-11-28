@@ -76,11 +76,14 @@ sections 5 to 7 have the cases, the measurements and the live results):
   which write to system directories.
 - A doc comment changed by a command is followed too (`Session._follow_command_changes`).
 - The honesty review merges several answers about one file (Haiku answered once per unit).
+- The owner's ruling on wording changes: the honesty checker of an edit names the changed
+  definitions whose contract stays the same (`contract_unchanged`); their users are not
+  judged again. The note's section 8 has the measurement, and a regression of one
+  evaluation case that a fourth step in the checker's instructions (the name alone) fixed.
 
 Open, in this order:
-1. The slow tail of the dependents search (methods with common names). Candidates: the
-   language server where it is installed; no fan-out for a change of wording that changes no
-   meaning (the honesty checker of the edit could say whether the meaning changed).
+1. The slow tail of the dependents search (methods with common names) for a real contract
+   change. Candidate: the language server where it is installed.
 2. A name re-exported through a second file; references from `pyproject.toml` and shell
    scripts; import-time effects beyond the first importer.
 3. The other review questions (`agent/records/notes/honesty-review-2026-11-28.md`): the

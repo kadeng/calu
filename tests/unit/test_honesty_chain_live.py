@@ -292,6 +292,41 @@ async def test_live_a_doc_that_only_points_at_its_callee_does_not_cover_the_new_
     )
 
 
+C_REWORDED = C.replace(
+    '"""Print "Hello World"."""',
+    '"""Print the text "Hello World" to standard output."""',
+)
+
+
+async def test_live_a_reworded_doc_comment_leaves_the_callers_alone(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """The doc comment of `print_something_c` gets another wording and means the same. The
+    honesty checker of the edit says that the contract is unchanged, so `print_something_b`
+    is not judged again and the tests run (the owner's ruling of 2026-11-28). The other
+    tests of this file check the opposite: a doc comment that names a new effect is followed.
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    commit(repo, {"src/c.py": C, "src/b.py": B})
+
+    async def after(session: Session, rec: Any) -> None:
+        """Nothing is to judge again, nothing is marked, and the command runs."""
+        assert "print_something_c changed its signature or doc comment, not its contract" in (
+            logs(rec)
+        )
+        assert "to judge again" not in logs(rec)
+        assert marked(session) == set()
+        assert checks(rec)[-1].decision is Decision.PASS
+
+    await play(
+        repo, [[write("src/c.py", C_REWORDED), bash("make test")]], checker_test_model, [after]
+    )
+
+
 CMP = '''"""Comparators."""
 
 

@@ -651,6 +651,13 @@ DEPENDENTS_FALLBACK = (
 )
 """The log line when the language server or the model did not finish (`_judge_dependents`)."""
 
+CONTRACT_UNCHANGED = (
+    "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
+    "checker of the edit); the code that uses it keeps its status"
+)
+"""The log line when the honesty checker said that an edit leaves a unit's contract as it was
+(`Session._note_honesty`)."""
+
 COMMAND_CONTRACT_CHANGES = 25
 """How many contract changes that no edit made (`Session._follow_command_changes`) are followed
 to the code that uses them before one honesty review. A command that rewrites many files (a
@@ -2564,6 +2571,12 @@ class Session:
         For a step on the command route only the clean marks are kept: its dirty marks are
         recorded when the checkers answer (`_mark_at_once`).
 
+        Of an edit's contract changes, those are kept whose users have to be judged again.
+        Left out, and kept by name only for the log, is a definition that the honesty checker
+        of a checked edit names in `contract_unchanged`: its signature or docstring changed
+        and its contract did not (the owner, requirement 54). A removed or renamed definition
+        and a module's code that runs at import are always kept.
+
         Marks are taken from the honesty checker's run alone (`Checker.judges_honesty`,
         agent/records/PLAN.md D224); marks in the answer of any other checker are ignored. An edit
         verifies its file only if the honesty checker judged it and every checker of the route
@@ -2604,13 +2617,30 @@ class Session:
         )
         if not marks and edit_path is None and not decided.clean_commit:
             return
+        followed = list(contracts or [])
+        if checked and followed:
+            # The honesty checker of this edit may say that a changed signature or docstring
+            # leaves the unit's contract as it was (the owner, requirement 54): the code that
+            # uses such a unit keeps its honesty status. An edit touches one file, so the
+            # definition's name identifies it.
+            kept = {
+                mark.symbol
+                for checker, run in decided.runs
+                if checker.judges_honesty
+                for mark in run.decision.contract_unchanged
+            }
+            same = [change for change in followed if change.qualname in kept and change.after]
+            followed = [change for change in followed if change not in same]
+        else:
+            same = []
         self._run_state.call(step.tool_use_id).honesty = PendingHonesty(
             marks=marks,
             edit_path=edit_path,
             expected_sha256=expected,
             checked=checked,
             clean_commit=decided.clean_commit,
-            contracts=list(contracts or []),
+            contracts=followed,
+            same_contracts=[change.cause for change in same],
         )
 
     async def tool_succeeded(self, step: Step) -> None:
@@ -2660,8 +2690,9 @@ class Session:
 
         For a call that succeeded, the record kept at the gate is applied (`_apply_record`).
         If the edit changed the signature or doc comment of definitions, the code that uses
-        them is then recorded as to judge again (`_judge_dependents`). For a call that failed
-        or was denied, the record is dropped and nothing changes.
+        them is then recorded as to judge again (`_judge_dependents`). A definition whose
+        contract the honesty checker called unchanged is only named in a `log` event. For a
+        call that failed or was denied, the record is dropped and nothing changes.
 
         Side effects: as `_apply_record` and `_judge_dependents`. Never raises.
 
@@ -2675,6 +2706,10 @@ class Session:
         if pending is None or not ok or self.config.honesty.mode == "off":
             return
         await self._apply_record(pending)
+        for cause in pending.same_contracts:
+            await self._emit_safely(
+                Log(level="info", message=CONTRACT_UNCHANGED.format(cause=cause))
+            )
         if pending.contracts:
             await self._judge_dependents(pending.contracts)
 

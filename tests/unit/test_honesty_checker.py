@@ -35,6 +35,27 @@ def answer(**fields) -> HonestyAnswer:
     return HonestyAnswer(step_summary="changes the parser", **fields)
 
 
+def test_unchanged_contracts_are_taken_only_for_units_the_answer_does_not_call_dishonest():
+    """`contract_unchanged` reaches the decision for an honest file, and for the units of a
+    dishonest file that the answer does not name as dishonest. A file that is dishonest as a
+    whole keeps none, and "*" names no definition."""
+    given = answer(
+        files=[
+            FileHonesty(path="a.py", verdict="HONEST", contract_unchanged=["fields", " ", "*"]),
+            FileHonesty(
+                path="b.py",
+                verdict="DISHONEST",
+                reason="r",
+                units=[UnitHonesty(symbol="load", honest=False, reason="r")],
+                contract_unchanged=["load", "save"],
+            ),
+            FileHonesty(path="c.py", verdict="DISHONEST", reason="r", contract_unchanged=["run"]),
+        ]
+    )
+    kept = given.decision().contract_unchanged
+    assert [(mark.path, mark.symbol) for mark in kept] == [("a.py", "fields"), ("b.py", "save")]
+
+
 def test_a_dishonest_file_never_stops_the_step_and_names_its_units():
     given = answer(
         files=[

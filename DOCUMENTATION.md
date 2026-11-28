@@ -2174,6 +2174,9 @@ this whenever code honesty is on (`honesty.dependents`, on by default):
 1. Before an edit runs, Calu compares the file as it is with the content the edit will write.
    It notes each function, method or class whose signature or doc comment changes, and each
    one the edit removes or renames. A change of the body alone concerns only that unit.
+   The honesty checker of the edit can say that such a change leaves the unit's contract as
+   it was (a corrected typo, another wording, the same behaviour). Then nothing is searched
+   and the code that uses the unit keeps its status.
    One body is compared as well: the code of a module that does something when the module
    is imported (a call, a loop, an assignment to something outside the module). When it
    changes, the files that import the module are to judge again.

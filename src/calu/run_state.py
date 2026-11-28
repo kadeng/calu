@@ -69,6 +69,10 @@ class PendingHonesty:
     """For an edit with `honesty.dependents` on: the definitions whose signature or doc
     comment the edit changes (`calu.dependents.contract_changes`). After the edit succeeded,
     the code that uses them is recorded as to judge again."""
+    same_contracts: list[str] = field(default_factory=list[str])
+    """The definitions ("path:dotted.name") whose signature or doc comment the edit changes
+    while, by the honesty checker of the edit, their contract stays as it was. The code that
+    uses them keeps its status; the session only logs them."""
 
 
 @dataclass(frozen=True)

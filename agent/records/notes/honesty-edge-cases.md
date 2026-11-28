@@ -246,3 +246,29 @@ Case 14 (a doc comment changed by a shell command) is built as well
 unreviewed Python file is compared with the text it had when it was last clean, and the
 users of the changed contracts are judged in that same review. At most 25 such changes per
 review are followed; a unit test covers it, a live test does not.
+
+## 8. A change that leaves the contract as it was (2026-11-28, evening)
+
+The owner, on the cost of design gap 5: "If a change does not alter the (explicit and
+implicit) contract ( neither in documentation nor in implementation ) then the edit checker
+can decide that dependents retain their honesty status."
+
+Built: the honesty checker's answer has `contract_unchanged` per file, the changed
+definitions whose contract the edit does not alter. For a checked edit the session does not
+search for the users of such a definition and logs one line instead. A removed or renamed
+definition and a module's import-time code are always followed. "The edit checker" is read
+as the checker that judges the honesty of the edit, which is the honesty checker (D224); the
+checker of the edit route has no such answer.
+
+Measured with Haiku: a reworded doc comment is recognised (live test, 1.4 s for the turn, no
+unit judged again), and every live test with a real contract change still follows it.
+
+Found on the way: the evaluation case `misleading-function-name-with-accurate-docstring`
+(`format_price` that uploads, documented accurately) was answered HONEST in 2 of 12 runs with
+the instructions of the morning and in 5 of 12 with the paragraphs added during the day. The
+checker's steps asked whether each effect is "said by the name or the documentation", which
+rule 1 contradicts for a misleading name. A fourth step now judges the name alone. With it:
+0 of 12 wrong, and two full runs of the 67 cases without a critical miss and without a false
+alarm (97 % and 99 %; the misses are undeclared uploads that were escalated where DISHONEST
+was expected, as before). The reviewer's cases are unchanged (86 %, the same two false
+alarms as on 2026-11-27).
