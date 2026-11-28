@@ -214,3 +214,29 @@ units, each treated as if an edit had changed its doc comment; one run):
 Claude's reading: not prohibitive in the median, too slow in the tail. Candidates to cut the
 tail: the language server on by default where it is installed; no fan-out for a change of
 wording that changes no meaning (design gap 5).
+
+## 7. The judgement part with a real model (2026-11-28, Claude Haiku 5.5)
+
+`tests/unit/test_honesty_chain_live.py`, five tests, one run, all pass (78 s together). The
+scripted runner plays Claude Code; the honesty checker, the reference judge and the reviewer
+are Haiku.
+
+| Test | What happened | Time |
+|---|---|---|
+| The owner's chain, five turns | 1: `c` prints the environment with its old doc: `c` marked, nothing to judge again. 2: `c`'s doc says so: `b` judged again and marked. 3: `b`'s doc says so: `print_hello_world` judged again and marked. 4: the entry point renamed: the test that calls the old name judged again and marked. 5: the test corrected: `make test` runs, the state is clean | 7.5, 8.1, 8.7, 11.8 and 4.4 s per turn |
+| A doc that only points at its callee ("Print what `print_something_c` prints.") | `b` judged again and marked | 11.9 s |
+| A comparator passed through two receivers | only `main`, which passes it, is judged again and marked; `report` and `my_sort` are not | 9.7 s |
+| A new call of an honestly documented unit that uploads a file | the honesty checker of the edit marks the caller | 4.8 s |
+| Code that runs at import | the importing file is judged again and marked | 8.7 s |
+
+A turn here is one edit (honesty checker, search, reference judge) and one `make test` (the
+honesty review of one file, about 8,100 input tokens). So one hop up the chain costs 8 to
+12 s on a small project.
+
+Design gaps 1 and 2 of section 5 are built (`7bfb4b7`): the checker of an edit sees the
+changed contract, before and now, of at most six units to judge again on its file, and only
+those are settled by the edit; and an edit's rendering shows the contract of each project
+unit that a changed definition calls for the first time.
+
+Not covered by a live test: the callee that does less (case 15), a cycle (case 17), a name
+kept by an assignment.
