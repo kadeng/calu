@@ -16,7 +16,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic_ai import models
 
-from calu.config import PROVIDER_KEYS_BY_PREFIX, load_secrets
+from calu.config import PROVIDER_KEYS, PROVIDER_KEYS_BY_PREFIX, load_secrets
 from calu.credentials import CredentialStore, KdfParams
 
 assert hasattr(_textual_wait, "SLEEP_GRANULARITY"), "Textual renamed its idle sleep step"
@@ -33,13 +33,39 @@ os.environ["CALU_PLACE_FILE"] = "/nonexistent/calu-tests/database.json"
 # many times. Tests use PostgreSQL's default; the one test of the rounds removes this.
 os.environ["CALU_SCRAM_ITERATIONS"] = "4096"
 
-# The whole suite, not only the live tests, copies every variable of `~/.config/calu/.env` into
-# `os.environ` here.
-load_secrets()
-"""Checker API keys from `~/.config/calu/.env`, for the live tests."""
-
 LIVE_CHECKER_MODEL = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
 """Default checker model of live tests: follows instructions far better than Mistral Small."""
+
+
+def _selects_live(config: pytest.Config) -> bool:
+    """Tell whether the run selects the live tests.
+
+    Args:
+        config: The run's configuration.
+
+    Returns:
+        True if the marker expression (`-m`) names `live` and not `not live`.
+    """
+    markexpr = config.getoption("markexpr") or ""
+    return "live" in markexpr and "not live" not in markexpr
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Give the checker API keys to a run of the live tests only (the owner, 2026-11-28).
+
+    A run that selects the live tests (`-m live`) copies every variable of
+    `~/.config/calu/.env` into `os.environ`, without replacing one that is set. Every other
+    run removes the provider keys and `ANTHROPIC_API_KEY` from `os.environ`, so that a test
+    which reaches a real provider by mistake has no key to spend.
+
+    Args:
+        config: The run's configuration.
+    """
+    if _selects_live(config):
+        load_secrets()
+    else:
+        for name in (*PROVIDER_KEYS, "ANTHROPIC_API_KEY"):
+            os.environ.pop(name, None)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -47,7 +73,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     fuzz tests unless it selects them (`-m fuzz`), also when a `-m` given on the command line
     replaces the default one (as in CI)."""
     markexpr = config.getoption("markexpr") or ""
-    models.ALLOW_MODEL_REQUESTS = "live" in markexpr and "not live" not in markexpr
+    models.ALLOW_MODEL_REQUESTS = _selects_live(config)
     if "fuzz" not in markexpr or "not fuzz" in markexpr:
         skip = pytest.mark.skip(reason="randomized load; run with `-m fuzz`")
         for item in items:

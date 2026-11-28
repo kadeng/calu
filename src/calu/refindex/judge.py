@@ -19,9 +19,10 @@ A place stays unclear when the judge is unsure, gives no answer for it, or the r
 fails. It also stays unclear when the judge asks for the whole file and the file cannot be
 read or is over `WHOLE_FILE_BYTES`. The judge never turns a failure into a "no".
 
-A file over `WHOLE_FILE_BYTES` is not read at all. The judge then sees only the place's own
-line instead of the lines around it, and its "yes" or "no" rests on that line alone. When the
-unit's own file is over the limit, the judge sees no lines of the unit's definition.
+The lines around a place are read from files of up to `EXCERPT_FILE_BYTES`. A place whose
+lines cannot be shown (the file is larger, cannot be read, or no longer has the line) is not
+put to the judge: it stays unclear, so the code around it is judged again (the owner's
+decision of 2026-11-28). A whole file is shown only up to `WHOLE_FILE_BYTES`.
 
 Answers are kept and reused (`JudgeCache`):
 
@@ -67,8 +68,11 @@ BATCH_PLACES = 10
 """Most places in one request of round 1."""
 
 WHOLE_FILE_BYTES = 200_000
-"""A file larger than this is not read. The judge sees only each place's own line from it,
-and a place whose answer needs the whole file stays unclear."""
+"""A file larger than this is not shown as a whole: a place whose answer needs the whole file
+stays unclear."""
+
+EXCERPT_FILE_BYTES = 8_000_000
+"""A file larger than this is not read at all; its places stay unclear without a question."""
 
 Answer = Literal["yes", "no", "unsure"]
 
@@ -195,10 +199,11 @@ class MatchJudge:
         answers: dict[Place, Answer] = dict.fromkeys(places, "unsure")
         wanted: list[Place] = []
         head = self._unit_text(unit)
-        excerpts = {place: self._excerpt(place) for place in places}
-        keys = {place: self._key(unit, place, excerpts[place]) for place in places}
+        # A place without its lines stays "unsure" and is not asked about.
+        excerpts = {place: shown for place in places if (shown := self._excerpt(place)) is not None}
+        keys = {place: self._key(unit, place, shown) for place, shown in excerpts.items()}
         open_places: list[Place] = []
-        for place in places:
+        for place in excerpts:
             kept = self.cache.get(keys[place])
             if kept is None:
                 open_places.append(place)
@@ -321,20 +326,21 @@ class MatchJudge:
                 found[batch[verdict.number - 1]] = verdict
         return found
 
-    def _lines(self, path: str) -> list[str] | None:
+    def _lines(self, path: str, limit: int | None = None) -> list[str] | None:
         """Read the lines of one file of the project.
 
         Args:
             path: The file, relative to the project directory.
+            limit: The largest file, in bytes, that is read; None for `EXCERPT_FILE_BYTES`.
 
         Returns:
-            The lines; None if the file cannot be read or is over `WHOLE_FILE_BYTES`.
+            The lines; None if the file cannot be read or is over the limit.
         """
         try:
             data = (self.root / path).read_bytes()
         except OSError:
             return None
-        if len(data) > WHOLE_FILE_BYTES:
+        if len(data) > (EXCERPT_FILE_BYTES if limit is None else limit):
             return None
         return data.decode("utf-8", errors="replace").splitlines()
 
@@ -354,20 +360,20 @@ class MatchJudge:
         start = "\n".join(lines[unit.line - 1 : unit.line - 1 + CONTEXT_LINES])
         return f"{text}, line {unit.line}. Its definition begins:\n\n{fence(start)}"
 
-    def _excerpt(self, place: Place) -> str:
+    def _excerpt(self, place: Place) -> str | None:
         """Show a place with `CONTEXT_LINES` lines before and after it.
 
         Args:
             place: The place.
 
         Returns:
-            The fenced lines, each with its number, the place's line marked with `>>`. Only
-            the place's own line (`place.text`) if the file cannot be read, is over
-            `WHOLE_FILE_BYTES`, or does not have the place's line.
+            The fenced lines, each with its number, the place's line marked with `>>`. None
+            if the file cannot be read, is over `EXCERPT_FILE_BYTES`, or does not have the
+            place's line.
         """
         lines = self._lines(place.path)
         if lines is None or not 1 <= place.line <= len(lines):
-            return fence(f">> {place.line}: {place.text}")
+            return None
         first = max(1, place.line - CONTEXT_LINES)
         last = min(len(lines), place.line + CONTEXT_LINES)
         return fence(_numbered(lines, first, last, {place.line}))
@@ -382,7 +388,7 @@ class MatchJudge:
         Returns:
             The fenced file; None if it cannot be read or is over `WHOLE_FILE_BYTES`.
         """
-        lines = self._lines(path)
+        lines = self._lines(path, WHOLE_FILE_BYTES)
         if lines is None:
             return None
         return fence(_numbered(lines, 1, len(lines), {place.line for place in places}))

@@ -13,7 +13,7 @@ import pytest
 from calu.checkers import CheckDecision, Decision, Route, Step
 from calu.claude import FakeRunner
 from calu.claude.fake_runner import FakeScript
-from calu.claude.runner import Fork, HumanAnswer
+from calu.claude.runner import Fork, GateResult, HumanAnswer
 from calu.clock import ClockJump
 from calu.config import (
     EMPTY_CHAT_SUMMARY,
@@ -920,6 +920,47 @@ async def test_a_backward_clock_jump_escalates_the_next_step_and_then_clears(tmp
     # Judging alone answers nothing: the alarm stays until a human has decided.
     second = await session.gate.judge(step, None)
     assert second.decision.decision is Decision.ESCALATE and second.source == "clock"
+
+
+async def test_an_unexpected_exception_of_the_hook_becomes_an_escalation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """An exception that escapes the guarded stages of a check is not raised to the SDK's
+    hook: the call is answered ASK, and the escalation's reason names the exception (the
+    owner's decision of 2026-11-28). A cancellation is still raised."""
+    session, rec, _store = make_session(tmp_path, [])
+    step = Step(
+        tool_name="Bash", tool_input={"command": "make"}, tool_use_id="t1", cwd=str(tmp_path)
+    )
+
+    async def broken(_step: Step, _started: float) -> GateResult:
+        """Stand in for a check that fails in an unguarded place."""
+        raise RuntimeError("a defect outside the stages")
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        monkeypatch.setattr(session, "_checked", broken)
+        result = await session.pre_tool_use(step)
+        assert result.verdict == "ask"
+        assert "RuntimeError: a defect outside the stages" in result.reason
+
+        async def ask() -> None:
+            """Stand in for the SDK's permission callback."""
+            await session.ask(step)
+
+        tg.start_soon(ask)
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "RuntimeError: a defect outside the stages" in request.reason
+        await session.decide_escalation(request.escalation_id, "deny", None)
+
+        async def cancelled(_step: Step, _started: float) -> GateResult:
+            """Stand in for a check whose hook is cancelled."""
+            raise anyio.get_cancelled_exc_class()()
+
+        monkeypatch.setattr(session, "_checked", cancelled)
+        with pytest.raises(anyio.get_cancelled_exc_class()):
+            await session.pre_tool_use(step.model_copy(update={"tool_use_id": "t2"}))
+        await session.stop()
 
 
 @pytest.mark.parametrize("ending", ["allow", "deny", "stop"])

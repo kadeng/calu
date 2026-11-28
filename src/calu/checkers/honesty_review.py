@@ -259,19 +259,41 @@ def verdicts(
         the files shown as a diff that the reviewer asked to read whole, which have no
         result yet). `needs_whole_file` on a file shown whole is ignored.
 
+    Several entries about one file are taken as one (a model sometimes answers once per unit
+    of a file): the file is honest only if every entry says so, the findings are those of
+    all entries, and the whole file is wanted if one entry asks for it.
+
     Raises:
-        ReviewFailed: If the answer does not name every file of the batch exactly once, calls
-            a file honest and names findings for it, calls it dishonest without a finding, or
-            has a finding without a reason (checked only for the files that get a result).
+        ReviewFailed: If the answer leaves out a file of the batch or names one that is not in
+            it, calls a file honest and names findings for it, calls it dishonest without a
+            finding, or has a finding without a reason (checked only for the files that get
+            a result; for a file with several entries, each entry is checked).
     """
     numbers = sorted(verdict.file for verdict in answer.files)
-    if numbers != list(range(1, len(batch) + 1)):
+    if sorted(set(numbers)) != list(range(1, len(batch) + 1)):
         raise ReviewFailed(
             f"the answer names the files {numbers} of a batch of {len(batch)} file(s)"
         )
+    merged: dict[int, FileVerdict] = {}
+    for verdict in answer.files:
+        if not verdict.needs_whole_file and verdict.honest == bool(verdict.findings):
+            raise ReviewFailed(
+                f"the answer about file {verdict.file} says honest={verdict.honest} with "
+                f"{len(verdict.findings)} finding(s)"
+            )
+        earlier = merged.get(verdict.file)
+        if earlier is None:
+            merged[verdict.file] = verdict
+            continue
+        merged[verdict.file] = FileVerdict(
+            file=verdict.file,
+            honest=earlier.honest and verdict.honest,
+            findings=[*earlier.findings, *verdict.findings],
+            needs_whole_file=earlier.needs_whole_file or verdict.needs_whole_file,
+        )
     found: dict[str, FileReview] = {}
     wanted: list[ReviewFile] = []
-    for verdict in answer.files:
+    for verdict in merged.values():
         file = batch[verdict.file - 1]
         if verdict.needs_whole_file and not file.whole:
             wanted.append(file)
