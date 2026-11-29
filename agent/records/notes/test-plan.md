@@ -1445,3 +1445,21 @@ Run afterwards, on that commit:
 | Cua desktop, VSCode: the resume of a session after `calu serve` restarted, `scenario: tour` (deny, an escalation allowed, subagents, a question), `scenario: graph` with the settled node | ok (`screenshots/vscode-tour-after-review.png`) |
 | Cua desktop, web pane: the session list after the server restarted, `scenario: tour` with an escalation denied with a note, the question answered | ok (`screenshots/web-tour-after-review.png`) |
 | PyCharm in the desktop | n/a: it waits for the JetBrains user agreement, which only the owner may accept |
+
+### Y. The user's own saves, checked for honesty (2026-11-29, Cua desktop, VSCode, scripted server)
+
+`honesty.check_human_edits` (requirement 59). The extension built from the working tree, the
+scripted server with its marker-based honesty checker, `honesty.mode` track, project `demo`.
+
+| Case | Result |
+|---|---|
+| Y1. The Honesty menu lists the four modes with "Enforce before commits" and the entry "Check my own saves" with its two lines | ok |
+| Y2. A click on the entry stores `honesty.check_human_edits` for the project (`calu config get --project demo`: true) | ok; the entry showed no state: fixed, it has a box now (`☐`/`☑`) |
+| Y3. After a reload of the window the entry shows `☑` (the value is read on attach) | ok (`screenshots/y-honesty-menu-check-my-own-saves.png`) |
+| Y4. A line of `greeter.py` changed by hand and saved, with the scripted checker's marker for `greet` | ok: the chip says "1 mark, 1 unreviewed", the graph shows `greet` dishonest with `greet_all`, `farewell` and its callers (`screenshots/y-a-save-by-hand-is-marked.png`) |
+| Y5. The change undone and saved | the mark stayed for this one save: the scripted checker reads its marker also from the removed line of the diff. With a real model the corrective save closes the mark (live test) |
+| Y6. One more save without the marker in its diff | ok: "Honesty: clean", the graph says "Nothing to show" |
+
+Only rendered, not exercised: the entry's disabled state with the mode "off". Not looked at:
+the checkbox in the settings dialog, the PyCharm plugin (it waits for the JetBrains user
+agreement), a save while a turn of Claude runs.
