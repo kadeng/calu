@@ -34,7 +34,7 @@ import { Sessions, type InputOptions, type SessionsUi } from './sessions';
 export const SESSIONS_REFRESH_MS = 10_000;
 
 /** Most steps asked from `session.history` for the recorded turns above the transcript. */
-const HISTORY_STEPS = 500;
+const HISTORY_STEPS = 3000;
 
 /** Least milliseconds between two `usage.get` requests that events of a running turn cause. */
 const USAGE_REFRESH_MS = 2000;

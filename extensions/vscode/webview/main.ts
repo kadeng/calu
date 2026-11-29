@@ -412,7 +412,7 @@ function toggleSessionMenu(): void {
  * @param name Value of `data-select` ("model", "effort" or "level").
  * @param testid Value of `data-testid`.
  * @param label Accessible name and start of the tooltip.
- * @param options `[value, text, title?]` per option; an option with the value "" is disabled.
+ * @param options `[value, text]` per option; an option with the value "" is disabled.
  * @param current The selected value.
  * @param disabled True to disable the control.
  * @returns The element.
@@ -586,6 +586,12 @@ function buildHonestyMenu(): HTMLElement {
       clear.disabled = !attached;
       row.append(text, clear);
       menu.append(row);
+    }
+    // Code to judge again makes the state not clean without a mark, so it is named here.
+    const recheck = h.recheck_count ?? 0;
+    if (recheck > 0) {
+      const named = (h.recheck ?? []).slice(0, 5).join('; ');
+      menu.append(el('div', 'menu-note', `${recheck} to judge again (a unit it uses changed its contract): ${named}${recheck > 5 ? '; …' : ''}. "Review now" judges them.`, { role: 'presentation' }));
     }
     const unreviewed = h.unreviewed_all ? 'All files are unreviewed.' : (h.unreviewed_count ?? 0) > 0 ? `${h.unreviewed_count} unreviewed file(s): ${(h.unreviewed ?? []).slice(0, 5).join(', ')}${(h.unreviewed_count ?? 0) > 5 ? ', …' : ''}` : '';
     if (unreviewed) menu.append(el('div', 'menu-note', unreviewed, { role: 'presentation' }));

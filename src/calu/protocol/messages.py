@@ -741,6 +741,9 @@ class HistoryText(BaseModel):
     before_tool_use_id: str | None = None
     """The tool call that came right after it in the same turn; None for a text after the
     turn's last tool call."""
+    before_tool_index: int | None = None
+    """The number of that tool call among the main agent's calls of the turn, from 0; None
+    after the last one. A client uses it for a recorded step that has no id."""
 
 
 class SessionHistoryResult(BaseModel):

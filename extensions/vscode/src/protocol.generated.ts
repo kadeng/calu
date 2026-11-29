@@ -550,6 +550,7 @@ export interface FilesUserEditResult {
  * resumed conversation shows them in their place.
  */
 export interface HistoryText {
+  before_tool_index?: number | null;
   before_tool_use_id?: string | null;
   kind: "text" | "thinking";
   text: string;

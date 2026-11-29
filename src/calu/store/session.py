@@ -1455,12 +1455,12 @@ class DatabaseSessionStore:
     ) -> SessionHistoryResult:
         """Read the recorded conversation for a replay (see `SessionStore.load_history`).
 
-        The turns and the chat summary are those of the whole conversation, the steps are those of
-        its newest session (agent/records/PLAN.md D65). Turn numbers continue across a resume,
-        but a step's `seq` starts again at 1 in every session. Merging steps would hand a client
-        two different steps under one number, and `seq` is what a client identifies a step by
-        (`events.subscribe {after_seq}`). A replay therefore shows the conversation as a person
-        wrote it, with the tool calls of the run that is being loaded.
+        The turns, the steps and the chat summary are those of the whole conversation, over
+        every session row it ran in (agent/records/PLAN.md D65, D306). Turn numbers continue
+        across a resume, so a step's `turn` places it in the conversation. A step's `seq` starts
+        again at 1 in every session, so two steps of one result can have the same `seq`: a
+        client identifies a step by its `tool_use_id`, and by `seq` only for a step that has no
+        id (the ACP adapter does). The steps are ordered by the time they were recorded.
 
         Side effect: with `claude_session_id`, that conversation is recorded in this session's
         `sessions` row when the row has none (`_claim_conversation`).
@@ -1502,11 +1502,14 @@ class DatabaseSessionStore:
                 )
                 conversation = [row[0] for row in await cur.fetchall()] or conversation
             turns = await self._conversation_turns(conn, conversation)
+            # The steps of every session of the conversation: a resume opens a new row, and the
+            # turns before it keep their steps under the earlier rows. Ordered by time, since
+            # `seq` counts per row.
             cur = await conn.execute(
                 b"SELECT seq, turn, agent_id, tool_use_id, tool_name, tool_input, decision,"
                 b" reason, summary, result_summary, created_at FROM steps"
-                b" WHERE session_id = %s::uuid ORDER BY seq DESC LIMIT %s",
-                (session_id, limit),
+                b" WHERE session_id = ANY(%s::uuid[]) ORDER BY created_at DESC, seq DESC LIMIT %s",
+                ([str(item) for item in conversation], limit),
             )
             steps = [
                 StoredStep(

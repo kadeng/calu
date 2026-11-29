@@ -1307,7 +1307,9 @@ class Adapter:
         """
         tool_name = str(step.get("tool_name", ""))
         tool_input = step.get("tool_input") or {}
-        call_id = str(step.get("tool_use_id") or f"step-{step.get('seq')}")
+        # A step without an id: its `seq` alone repeats across the sessions of a conversation,
+        # so the time it was recorded is part of the id.
+        call_id = str(step.get("tool_use_id") or f"step-{step.get('seq')}-{step.get('created_at')}")
         summary = str(step.get("summary") or "").strip()
         await self._update(
             acp.tool_call(

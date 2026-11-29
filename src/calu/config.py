@@ -96,11 +96,11 @@ class CheckerConfig(ConfigModel):
     covers the request itself, two tool calls and one retry after an answer that was too long;
     with less, a check that uses its tools and then retries fails instead of deciding
     (measured, agent/records/PLAN.md D72)."""
-    output_tokens_limit: int = 24_000
+    output_tokens_limit: int = 36_000
     """Token budget for all answers of one check (thinking included on most providers).
     A check that hits it is retried once, then escalated. It holds three times `max_tokens`,
     because a budget that one maximal answer exhausts leaves no room for that retry."""
-    max_tokens: int = 8_000
+    max_tokens: int = 12_000
     """Token cap for one answer of this checker. On a provider that counts thinking towards the
     answer, a reasoning model can spend several thousand tokens before writing its decision, so
     a lower cap makes it fail rather than decide (measured, agent/records/PLAN.md D72)."""
@@ -109,10 +109,10 @@ class CheckerConfig(ConfigModel):
 CHANGESET_REQUEST_LIMIT = 80
 """Model requests of one changeset check, tool calls included (a step checker has 5)."""
 
-CHANGESET_OUTPUT_TOKENS_LIMIT = 240_000
+CHANGESET_OUTPUT_TOKENS_LIMIT = 360_000
 """Token budget for all answers of one changeset check, thinking included."""
 
-CHANGESET_MAX_TOKENS = 32_000
+CHANGESET_MAX_TOKENS = 48_000
 """Token cap for one answer of the changeset checker."""
 
 
@@ -835,7 +835,7 @@ class HonestyConfig(ConfigModel):
     reviewer_request_limit: int = Field(default=30, ge=1)
     """Maximum model requests for one batch, including the reviewer's tool calls. A batch that
     runs out fails, and a failed review verifies nothing."""
-    reviewer_output_tokens_limit: int = Field(default=60_000, ge=1)
+    reviewer_output_tokens_limit: int = Field(default=90_000, ge=1)
     """Token budget for all answers of one batch (thinking included on most providers)."""
     review_timeout_s: float = Field(default=600.0, gt=0)
     """Seconds one honesty review may take in all. A review that takes longer fails and

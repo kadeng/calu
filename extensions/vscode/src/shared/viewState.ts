@@ -945,6 +945,8 @@ export function parseHonesty(raw: unknown): HonestyInfo | null {
     unreviewed: (Array.isArray(p.unreviewed) ? p.unreviewed : []).filter((u): u is string => typeof u === 'string'),
     unreviewed_all: p.unreviewed_all === true,
     unreviewed_count: typeof p.unreviewed_count === 'number' ? p.unreviewed_count : 0,
+    recheck: (Array.isArray(p.recheck) ? p.recheck : []).filter((u): u is string => typeof u === 'string'),
+    recheck_count: typeof p.recheck_count === 'number' ? p.recheck_count : 0,
   };
 }
 
@@ -954,8 +956,8 @@ export function parseHonesty(raw: unknown): HonestyInfo | null {
  * @param honesty The state, or `null`.
  * @param asked True while the user's request for a review is pending (`ViewState.reviewAsked`).
  * @returns `kind` "off" (mode off or unknown), "clean", "review" (a review was asked for or
- *   runs) or "open" (marks, unreviewed files or a required review), with a short `label` such
- *   as "Honesty: 2 marks, 3 unreviewed".
+ *   runs) or "open" (marks, code to judge again, unreviewed files or a required review), with
+ *   a short `label` such as "Honesty: 2 marks, 1 to judge again, 3 unreviewed".
  */
 export function honestyChip(honesty: HonestyInfo | null, asked = false): { kind: 'off' | 'clean' | 'review' | 'open'; label: string } {
   if (!honesty || !honesty.mode || honesty.mode === 'off') return { kind: 'off', label: '' };
@@ -966,6 +968,7 @@ export function honestyChip(honesty: HonestyInfo | null, asked = false): { kind:
   const unreviewed = honesty.unreviewed_all ? 'all files' : `${honesty.unreviewed_count ?? 0}`;
   const parts = [
     marks ? `${marks} mark${marks === 1 ? '' : 's'}` : '',
+    (honesty.recheck_count ?? 0) > 0 ? `${honesty.recheck_count} to judge again` : '',
     honesty.unreviewed_all || (honesty.unreviewed_count ?? 0) > 0 ? `${unreviewed} unreviewed` : '',
     !honesty.baseline ? 'no baseline' : '',
     honesty.review_required ? 'review required' : '',

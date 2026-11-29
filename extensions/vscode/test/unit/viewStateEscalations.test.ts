@@ -358,6 +358,10 @@ describe('small helpers', () => {
       kind: 'open',
       label: 'Honesty: 1 mark, 3 unreviewed',
     });
+    // Code to judge again is not clean either, and the chip says so instead of "not clean".
+    expect(honestyChip({ mode: 'enforce', baseline: 'abc', recheck_count: 2, recheck: ['a.py:f (uses b.py:g)'] }).label).toBe(
+      'Honesty: 2 to judge again',
+    );
     expect(honestyChip({ mode: 'warn', unreviewed_all: true, review_required: true }).label).toBe(
       'Honesty: all files unreviewed, no baseline, review required',
     );

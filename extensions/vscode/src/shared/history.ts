@@ -25,12 +25,16 @@
  * that were not replayed if no input was replayed.
  *
  * Nothing is invented: a step of an inherited turn has only the tool's name, the decision and
- * the checker's summary (`TurnRecord.steps`); thinking, streamed text between the steps, diffs
- * and durations are not recorded.
+ * the checker's summary (`TurnRecord.steps`). Claude's texts and thinking between the steps
+ * come from Claude Code's transcript (`texts` of the result), each before the step that
+ * followed it. Diffs and durations are not recorded.
  */
 
-/** Most entries taken from the record; older turns are left out (see `History.omittedTurns`). */
-export const MAX_HISTORY_ENTRIES = 400;
+/**
+ * Most entries taken from the record; older turns are left out (see `History.omittedTurns`).
+ * Claude's texts and thinking count too, so a long conversation needs thousands.
+ */
+export const MAX_HISTORY_ENTRIES = 4000;
 
 /** One entry of the recorded conversation, in the order it happened. */
 export type HistoryEntry =
@@ -167,17 +171,23 @@ export function historyEntries(raw: unknown, covered: Covered): History {
     stored.set(step.turn, [...(stored.get(step.turn) ?? []), step]);
   }
 
-  // Claude's texts and thinking of each turn come from Claude Code's transcript. A text that
-  // came before a tool call is kept under that call's id. A text after the turn's last call is
-  // kept under ''.
+  // Claude's texts and thinking of each turn come from Claude Code's transcript. Each text is
+  // filed under these keys of its turn:
+  //   the id of the tool call that followed it         a step with that id finds it
+  //   "#<n>", n the number of that call (main agent)   a step without an id finds it by number
+  //   ''                                                a text with neither; calu sends that
+  //                                                     only for a text after the last call
+  // A step looks under its id if it has one, else under its number, so no text shows twice.
   const texts = new Map<number, Map<string, HistoryEntry[]>>();
   for (const t of Array.isArray(history?.texts) ? history.texts : []) {
     const piece = obj(t);
     if (!piece || typeof piece.turn !== 'number' || !known.has(piece.turn) || !text(piece.text).trim()) continue;
     const entry: HistoryEntry = piece.kind === 'thinking' ? { kind: 'thinking', text: text(piece.text) } : { kind: 'answer', text: text(piece.text) };
     const byCall = texts.get(piece.turn) ?? new Map<string, HistoryEntry[]>();
-    const key = text(piece.before_tool_use_id);
-    byCall.set(key, [...(byCall.get(key) ?? []), entry]);
+    const id = text(piece.before_tool_use_id);
+    const number = typeof piece.before_tool_index === 'number' ? `#${piece.before_tool_index}` : '';
+    const keys = [id, number].filter((key) => key !== '');
+    for (const key of keys.length > 0 ? keys : ['']) byCall.set(key, [...(byCall.get(key) ?? []), entry]);
     texts.set(piece.turn, byCall);
   }
 
@@ -199,9 +209,14 @@ export function historyEntries(raw: unknown, covered: Covered): History {
       inputs.forEach((input, n) => {
         if (input.trim()) entries.push({ kind: 'user', text: input, turn: index, uuid: n === 0 && uuid ? uuid : null });
       });
+      let mainCalls = 0;
       for (const s of steps) {
+        const ownNumber = text(s.agent_id) === '' ? mainCalls++ : null;
         if (covered.toolUseIds.has(text(s.tool_use_id))) continue;
-        entries.push(...(texts.get(index)?.get(text(s.tool_use_id)) ?? []));
+        // The texts before this call: by its id, or by its number for a step without an id.
+        const id = text(s.tool_use_id);
+        const key = id ? id : ownNumber !== null ? `#${ownNumber}` : null;
+        if (key !== null) entries.push(...(texts.get(index)?.get(key) ?? []));
         const entry = stepEntry(s);
         if (entry) entries.push(entry);
       }

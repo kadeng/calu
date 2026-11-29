@@ -79,6 +79,28 @@ describe('historyEntries', () => {
     expect(JSON.stringify(h.entries)).not.toContain('does not hold');
   });
 
+  it('finds the texts of a step recorded without an id by its number among the main calls', () => {
+    const withTexts = {
+      ...HISTORY,
+      texts: [
+        { turn: 1, kind: 'text', text: 'Reading first.', before_tool_use_id: 'x1', before_tool_index: 0 },
+        { turn: 1, kind: 'text', text: 'Then the tests.', before_tool_use_id: 'x2', before_tool_index: 1 },
+        { turn: 1, kind: 'text', text: 'It greets.', before_tool_use_id: null, before_tool_index: null },
+      ],
+    };
+    const turn1 = historyEntries(withTexts, covered()).entries.slice(0, 6);
+    // Turn 1's steps are inherited: no ids. Its second step is a subagent's, so the second
+    // text of the main agent has no step to stand before and is not shown.
+    expect(turn1.map((e) => (e.kind === 'answer' ? `answer:${e.text}` : e.kind))).toEqual([
+      'user',
+      'answer:Reading first.',
+      'step',
+      'step',
+      'answer:It greets.',
+      'turnEnd',
+    ]);
+  });
+
   it('converts every turn when the replay covers nothing', () => {
     const h = historyEntries(HISTORY, covered());
     expect(h.turns).toBe(3);
@@ -139,13 +161,15 @@ describe('historyEntries', () => {
   });
 
   it('keeps the newest whole turns when the record is long', () => {
-    const turns = Array.from({ length: 300 }, (_, i) => ({ index: i + 1, user_inputs: [`m${i + 1}`], answer: 'ok', ended_at: 'x' }));
+    // Three entries per turn (input, answer, end), more turns than the cap holds.
+    const count = Math.ceil(MAX_HISTORY_ENTRIES / 3) + 50;
+    const turns = Array.from({ length: count }, (_, i) => ({ index: i + 1, user_inputs: [`m${i + 1}`], answer: 'ok', ended_at: 'x' }));
     const h = historyEntries({ turns }, covered());
     expect(h.entries.length).toBeLessThanOrEqual(MAX_HISTORY_ENTRIES);
     expect(h.entries.length % 3).toBe(0);
-    expect(h.turns + h.omittedTurns).toBe(300);
+    expect(h.turns + h.omittedTurns).toBe(count);
     expect(h.omittedTurns).toBeGreaterThan(0);
-    expect(h.entries.at(-3)).toMatchObject({ kind: 'user', text: 'm300' });
+    expect(h.entries.at(-3)).toMatchObject({ kind: 'user', text: `m${count}` });
     // One turn that is longer than the limit is kept whole.
     const long = { index: 1, user_inputs: ['x'], steps: Array.from({ length: MAX_HISTORY_ENTRIES + 5 }, () => ({ tool_name: 'Bash', summary: 's' })) };
     expect(historyEntries({ turns: [long] }, covered()).entries).toHaveLength(MAX_HISTORY_ENTRIES + 6);
@@ -229,7 +253,8 @@ describe('ui.history', () => {
   });
 
   it('says how many older turns are left out', () => {
-    const turns = Array.from({ length: 300 }, (_, i) => ({ index: i + 1, user_inputs: [`m${i + 1}`], answer: 'ok', ended_at: 'x' }));
+    const count = Math.ceil(MAX_HISTORY_ENTRIES / 3) + 50;
+    const turns = Array.from({ length: count }, (_, i) => ({ index: i + 1, user_inputs: [`m${i + 1}`], answer: 'ok', ended_at: 'x' }));
     const s = applyEvent(forked([]), ev('ui.history', { session_id: 's2', history: { turns } }));
     expect(s.items[MAIN][0]).toMatchObject({ kind: 'divider' });
     expect((s.items[MAIN][0] as { text: string }).text).toMatch(/^Earlier in this conversation \(\d+ older turns are not shown\)$/);

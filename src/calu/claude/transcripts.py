@@ -59,6 +59,9 @@ class TurnText:
     """The text, cut at `MAX_TEXT_CHARS`."""
     before_tool_use_id: str | None
     """The id of the tool call that followed it in the turn; None after the last one."""
+    before_tool_index: int | None = None
+    """The number of that tool call among the main agent's calls of the turn, from 0; None
+    after the last one. For a client whose record of a step holds no id."""
 
 
 @dataclass(frozen=True)
@@ -187,22 +190,24 @@ def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> lis
     found: list[TurnText] = []
     turn: str | None = None
     pending: list[tuple[str, str]] = []
+    calls = 0
 
-    def flush(before: str | None) -> None:
+    def flush(before: str | None, index: int | None) -> None:
         """Tie the texts read since the last tool call to the call that follows.
 
         Args:
             before: The id of that tool call; None at the end of the turn.
+            index: Its number among the turn's calls; None at the end of the turn.
         """
         for kind, text in pending:
             if turn is not None:
-                found.append(TurnText(turn, kind, _cut(text), before))
+                found.append(TurnText(turn, kind, _cut(text), before, index))
         pending.clear()
 
     for entry in messages:
         if entry.type == "user" and entry.uuid in wanted:
-            flush(None)
-            turn = entry.uuid
+            flush(None, None)
+            turn, calls = entry.uuid, 0
             continue
         if turn is None or entry.type != "assistant":
             continue
@@ -219,8 +224,9 @@ def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> lis
             elif kind == "thinking" and str(block.get("thinking", "")).strip():
                 pending.append(("thinking", str(block["thinking"])))
             elif kind == "tool_use":
-                flush(str(block.get("id", "")) or None)
-    flush(None)
+                flush(str(block.get("id", "")) or None, calls)
+                calls += 1
+    flush(None, None)
     return found[-MAX_TEXTS:]
 
 
