@@ -107,6 +107,7 @@ def escalate_if_cut(decision: CheckDecision, unseen_chars: int, checker: str) ->
             "comment": "",
             "marks_clean": [],
             "contract_unchanged": [],
+            "contract_changed": [],
         }
     )
 

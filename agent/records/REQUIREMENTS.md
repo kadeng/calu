@@ -478,6 +478,13 @@ broken down or extended. Derived requirements and design decisions belong in
     python language server every time? It should be a dependency of and configured in the
     project we're working in, not of calu. The fact that we're working on calu means it's a
     development dependency of calu, like a linter, not a runtime dependency."
+58. Judging the users of a changed unit again is not tied to a language (stated 2026-11-29):
+    "Nothing in the requirements passed to you ever tied this to python, the mechanism should
+    be language agnostic and well supported for every language that the coding and judge LLMs
+    know and which we have language servers for. Please ensure that. It might be better
+    tested with python at the moment, but please ensure we're not tying this to python or
+    any other language." And: "Please check your assumptions, this is not tied to python as
+    far as I know, it should be simple to do."
 
 ## Soft goals and priorities
 
