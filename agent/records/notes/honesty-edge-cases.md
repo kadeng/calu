@@ -327,3 +327,50 @@ a linter, and is configured there; calu does not depend on one. Built:
   type check stays `uv run pyright` with `[tool.pyright]`.
 - Seen on this repository: the project's own server, sandboxed, finds 30 uses of
   `RequestFailed.code`; the measurement of 2026-11-27 without the project's packages found 3.
+
+## 10. Not tied to a language (2026-11-29, requirement 58)
+
+The owner: "Nothing in the requirements passed to you ever tied this to python, the mechanism
+should be language agnostic and well supported for every language that the coding and judge
+LLMs know and which we have language servers for." And, when Claude had started on a larger
+design (an outline of every file from the language server): "Please check your assumptions,
+this is not tied to python as far as I know, it should be simple to do."
+
+What the code showed: the word search, the language server client, the reference judge and
+the honesty review were language-neutral already. Three things were Python-only, all of them
+choices of the implementation: finding the contract changes of an edit (Python's parser),
+naming the function around a use (the same parser; other files already counted as a whole),
+and one language server per session with basedpyright's defaults.
+
+Built:
+
+- The honesty checker of an edit names the units whose contract changed, for every file
+  calu does not parse itself (`contract_changed` of its answer, `Session._named_contracts`).
+  Python keeps the exact comparison by calu's own parser (`dependents.parses`).
+- A file that uses such a unit is judged again as a whole. The edited file itself is not
+  listed again.
+- `calu.refindex.servers`: the usual language server of 18 languages and the setting
+  `honesty.language_servers` for any other. A session keeps one server per language and asks
+  the one of the changed unit's language. A server without a known ready message counts as
+  ready once it was silent for 3 s.
+- For a unit the checker named, the first line of its file that holds the name in code is
+  the position the server is asked from.
+
+Measured:
+
+- Live with Haiku (`test_live_the_chain_works_in_a_language_calu_does_not_parse`): the hop
+  from the callee to the caller in Rust, TypeScript, Go and C. In all four the checker named
+  the changed contract, the caller's file was found, and the review marked the caller's
+  function; 9 to 16 s per turn.
+- A real `typescript-language-server` 5 from a project's `node_modules`, started in the
+  sandbox: of two files that hold `printSomethingC`, it keeps the caller and drops the file
+  with its own function of that name (4 s with the server's start). It answers
+  `workspace/symbol` only while a file is open; the client now retries with one open.
+- Not run: rust-analyzer, clangd, gopls and the other servers of the list. They are known by
+  name from their documentation.
+
+Limits: outside Python a contract change made by a command is not followed (no checker of an
+edit names it); the refinements for names given by imports and assignments, decorators and
+import-time code are Python's; the honesty graph's neighbours are found with calu's parser;
+the sandbox is read-only without network, which a server that builds the project
+(rust-analyzer with cargo) will feel.

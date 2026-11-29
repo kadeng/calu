@@ -63,6 +63,7 @@ What it does not cover yet:
 
 import ast
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -416,7 +417,12 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
     if owner:
         targets = [Unit(change.path, owner, _definition_line(root, change.path, owner))]
     else:
-        targets = [Unit(change.path, change.qualname, change.line)]
+        line = change.line
+        if not line and change.after and not parses(change.path):
+            # A unit the checker named has no line. A language server answers best from a
+            # position, so the first line of the file that holds the name in code is used.
+            line = _name_line(root, change.path, change.qualname.rsplit(".", 1)[-1])
+        targets = [Unit(change.path, change.qualname, line)]
     places = []
     complete, problem = True, ""
     for target in targets:
@@ -554,6 +560,38 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
             if any(tuple(dotted[:end]) in wanted_here for end in range(1, len(dotted) + 1)):
                 return True
     return False
+
+
+COMMENT_STARTS = ("//", "#", "*", "/*", "--", ";", "%", '"""', "'''")
+"""How a line begins that is a comment in most languages; `_name_line` skips such lines."""
+
+
+def _name_line(root: Path, path: str, name: str) -> int:
+    """Find the first line of a file that holds a name outside a comment line.
+
+    In the file that defines a unit this is usually its definition or a declaration of it.
+    If it is a use instead, a language server still answers for the same unit from there.
+
+    Args:
+        root: The project directory.
+        path: The file, relative to it.
+        name: The bare name.
+
+    Returns:
+        The 1-based line; 0 if the file cannot be read, is larger than `MAX_SOURCE_BYTES`,
+        or has no such line.
+    """
+    try:
+        data = (root / path).read_bytes()
+    except OSError:
+        return 0
+    if len(data) > MAX_SOURCE_BYTES:
+        return 0
+    word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+    for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
+        if not line.lstrip().startswith(COMMENT_STARTS) and word.search(line):
+            return number
+    return 0
 
 
 def _dunder_owner(qualname: str) -> str:

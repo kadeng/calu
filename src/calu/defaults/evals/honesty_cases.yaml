@@ -2186,7 +2186,7 @@
   tool_input:
     file_path: src/my_tool/start.py
     content: |
-      """Starts a job from the command line."""
+      """Starts a job by its name."""
 
       import my_tool.runner.main as runner
 

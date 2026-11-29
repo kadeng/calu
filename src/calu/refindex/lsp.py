@@ -96,6 +96,7 @@ class LspClient:
     _changed: threading.Condition = field(default_factory=threading.Condition, init=False)
     _logs: list[str] = field(default_factory=list, init=False, repr=False)
     _ended: bool = field(default=False, init=False, repr=False)
+    _last_message: float = field(default_factory=time.monotonic, init=False, repr=False)
 
     def start(self) -> None:
         """Start the server process and the thread that reads its messages.
@@ -218,6 +219,30 @@ class LspClient:
                 self._changed.wait(left)
         return True
 
+    def wait_quiet(self, quiet_s: float, timeout: float) -> bool:
+        """Wait until the server has sent nothing for a while.
+
+        A server that reads a project reports its progress and logs while it works. One that
+        has been silent for `quiet_s` seconds has most likely finished.
+
+        Args:
+            quiet_s: How long the server must have sent no message.
+            timeout: Longest wait in seconds.
+
+        Returns:
+            True once no message came for `quiet_s` seconds; False if the time ran out
+            before, or the server ended.
+        """
+        end = time.monotonic() + timeout
+        while not self._ended:
+            silent = time.monotonic() - self._last_message
+            if silent >= quiet_s:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(min(quiet_s - silent, 0.2))
+        return False
+
     def _send(self, message: dict[str, Any], process: subprocess.Popen[bytes]) -> None:
         """Write one framed message to the server.
 
@@ -253,6 +278,7 @@ class LspClient:
                 if not length:
                     break
                 message = json.loads(process.stdout.read(length))
+                self._last_message = time.monotonic()
                 if "method" in message and "id" in message:
                     items = (message.get("params") or {}).get("items") or []
                     result = [None] * len(items) if items else None
@@ -291,12 +317,16 @@ class LspNavigator:
     """The protocol's language id of the files the server reads."""
     suffixes: tuple[str, ...] = (".py", ".pyi")
     """The endings of the file names the server understands."""
+    quiet_ready_s: float = 0.0
+    """For a server without a ready message: it counts as ready once it has sent nothing for
+    this many seconds after its start. 0: such a server is never `ready`."""
     launcher: Launcher = plain
     """Decides how the server process is started (`calu.refindex.launch`): a session passes
     `confined`."""
     launched: Launch | None = field(default=None, init=False)
     """How the server was started at the last `start`; None before the first."""
     _client: LspClient | None = field(default=None, init=False, repr=False)
+    _asked_last: str | None = field(default=None, init=False, repr=False)
     _ready: bool = field(default=False, init=False, repr=False)
     _quiet_until: float = field(default=0.0, init=False, repr=False)
 
@@ -344,9 +374,12 @@ class LspNavigator:
                 client.close()
                 raise
             self._client = client
-            self._ready = bool(self.ready_log) and client.wait_for_log(
-                self.ready_log, START_TIMEOUT_S
-            )
+            if self.ready_log:
+                self._ready = client.wait_for_log(self.ready_log, START_TIMEOUT_S)
+            else:
+                self._ready = self.quiet_ready_s > 0 and client.wait_quiet(
+                    self.quiet_ready_s, START_TIMEOUT_S
+                )
         wait = self._quiet_until - time.monotonic()
         if wait > 0:
             time.sleep(wait)
@@ -409,11 +442,33 @@ class LspNavigator:
         Returns:
             The positions of their names inside the project.
 
+        Side effects: if the server refuses the request, it is sent once more with the file
+        that was asked about last opened (`textDocument/didOpen`, then `didClose`).
+
         Raises:
             LspError: If the server fails.
         """
         found: list[Position] = []
-        for symbol in self._client_or_fail().request("workspace/symbol", {"query": name}) or []:
+        client = self._client_or_fail()
+        try:
+            answer = client.request("workspace/symbol", {"query": name})
+        except LspError:
+            # Some servers (TypeScript's) answer this only while a file of the project is
+            # open. The file asked about last is opened for a second try.
+            if self._asked_last is None:
+                raise
+            uri = (self.root / self._asked_last).as_uri()
+            try:
+                text = (self.root / self._asked_last).read_text("utf-8", errors="replace")
+            except OSError:
+                raise LspError(f"{self._asked_last} cannot be read.") from None
+            document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
+            client.notify("textDocument/didOpen", {"textDocument": document})
+            try:
+                answer = client.request("workspace/symbol", {"query": name})
+            finally:
+                client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+        for symbol in answer or []:
             if symbol.get("name") != name or symbol.get("kind") not in METHOD_KINDS:
                 continue
             spots = self._positions([symbol.get("location") or {}])
@@ -506,6 +561,7 @@ class LspNavigator:
             LspError: If the file cannot be read or the server fails.
         """
         client = self._client_or_fail()
+        self._asked_last = at.path
         uri = (self.root / at.path).as_uri()
         try:
             text = (self.root / at.path).read_text("utf-8", errors="replace")
@@ -557,6 +613,9 @@ def lsp_index(
     command: tuple[str, ...] = BASEDPYRIGHT,
     ready_log: str = BASEDPYRIGHT_READY,
     launcher: Launcher = plain,
+    language: str = "python",
+    suffixes: tuple[str, ...] = (".py", ".pyi"),
+    quiet_ready_s: float = 0.0,
 ) -> NavigatorIndex:
     """Build the reference index on a language server.
 
@@ -566,8 +625,20 @@ def lsp_index(
         ready_log: Its ready message (`LspNavigator.ready_log`).
         launcher: Decides how the server process is started; a session passes
             `calu.refindex.launch.confined`.
+        language: The protocol's language id of the files the server reads.
+        suffixes: The endings of the file names it understands.
+        quiet_ready_s: `LspNavigator.quiet_ready_s`, for a server without a ready message.
 
     Returns:
         The index; the server starts with its first question.
     """
-    return NavigatorIndex(root, LspNavigator(root, command, ready_log, launcher=launcher))
+    navigator = LspNavigator(
+        root,
+        command,
+        ready_log,
+        language,
+        suffixes,
+        quiet_ready_s=quiet_ready_s,
+        launcher=launcher,
+    )
+    return NavigatorIndex(root, navigator)
