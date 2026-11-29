@@ -667,14 +667,15 @@ async def test_a_second_resume_keeps_the_summary_and_the_turns_between(db_url: s
         await conn.close()
 
 
-async def test_a_replay_covers_the_conversation_but_keeps_one_session_of_steps(
+async def test_a_replay_covers_the_conversation_with_the_steps_of_every_session(
     db_url: str,
 ) -> None:
-    """D65: `session/load` must replay the whole conversation, which a resume splits.
+    """D65, D306: `session/load` must replay the whole conversation, which a resume splits.
 
-    The steps deliberately stay those of the session being loaded: a step's `seq` starts again
-    at 1 in every session, and `seq` is how a client identifies a step, so merging them would
-    hand it two different steps under one number.
+    The steps are those of every session of the conversation, ordered by time, so that a
+    client that rebuilds a resumed conversation has the tool calls of its earlier turns too. A
+    step's `seq` starts again at 1 in every session, so two steps can share it: a client tells
+    them apart by `tool_use_id`.
     """
     store, conn = await session_store(db_url)
     try:
@@ -700,9 +701,9 @@ async def test_a_replay_covers_the_conversation_but_keeps_one_session_of_steps(
         # the fold that the other session wrote.
         assert [t.index for t in history.turns] == [1, 2, 3]
         assert history.chat_summary == "covers 1"
-        # One step per seq, from the session that is being loaded.
-        assert [s.tool_input["command"] for s in history.steps] == ["again"]
-        assert [s.seq for s in history.steps] == [1]
+        # The steps of both sessions, oldest first; both have the seq 1.
+        assert [s.tool_input["command"] for s in history.steps] == ["first", "again"]
+        assert [s.seq for s in history.steps] == [1, 1]
     finally:
         await conn.close()
 

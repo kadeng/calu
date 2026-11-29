@@ -3733,6 +3733,7 @@ class Session:
                         kind="thinking" if text.kind == "thinking" else "text",
                         text=text.text,
                         before_tool_use_id=text.before_tool_use_id,
+                        before_tool_index=text.before_tool_index,
                     )
                     for text in texts
                     if text.prompt_uuid in by_uuid
