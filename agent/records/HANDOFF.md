@@ -104,7 +104,11 @@ your assumptions, it should be simple"; read the code before proposing a design.
 **2026-11-29, evening (PLAN D305, the note's sections 11 and 12):** the unit around a use
 comes from the language server's outline in every language; the user's own saves can be
 checked for honesty (`honesty.check_human_edits`, a checkbox in the editors; a subagent
-built the one in the VSCode Honesty menu). Neither was seen in a UI.
+built the one in the VSCode Honesty menu). The saves were tried in the Cua desktop's VSCode
+(test plan Y). Not tried anywhere: "enforce-commit" with a session in a UI, a language
+server under `calu serve --sudo` (root starts bubblewrap as the session's user), any server
+but basedpyright and TypeScript's, and all of this with a real Claude Code. The owner tests
+by hand next; he needs the reinstall, a restart of `calu serve` and the new `.vsix`.
 
 Open, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract
