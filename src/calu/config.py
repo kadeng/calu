@@ -854,6 +854,12 @@ class HonestyConfig(ConfigModel):
     """The command line of a language server that answers questions about Python code, for
     example `["basedpyright-langserver", "--stdio"]`. It settles most hits without a model
     call. Empty: none is used. calu does not install it; it runs as the session's user."""
+    dependents_navigator_auto: bool = True
+    """With no command in `dependents_navigator`: use basedpyright's language server
+    (`basedpyright-langserver --stdio`) if it is installed on the path. calu does not install
+    it. The server is started as the session's user, without the checkers' keys, and inside
+    bubblewrap if that is installed; without bubblewrap a warning is logged once. Off: only a
+    command named in `dependents_navigator` is used."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for the code that uses a changed unit may take after an edit. The
     agent waits meanwhile. If the language server and the model take longer, every hit of the

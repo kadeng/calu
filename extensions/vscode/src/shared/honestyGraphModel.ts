@@ -166,7 +166,7 @@ export const PARTIAL_TEXT = 'Not every caller or used unit is shown: the search 
 export function graphNotice(attached: boolean, mode: string | undefined, graph: GraphData | null, error: string | undefined, clean: boolean, ghosts = 0): GraphNotice {
   if (!attached) return { kind: 'detached', text: 'No session is attached. The honesty graph shows the honesty state of an attached session.' };
   if (!mode || mode === 'off' || (graph && graph.mode === 'off')) {
-    return { kind: 'off', text: 'Code honesty is off. Choose "track" or "enforce" in the Honesty menu to see the graph.' };
+    return { kind: 'off', text: 'Code honesty is off. Choose any mode but "off" in the Honesty menu to see the graph.' };
   }
   if (error !== undefined) return { kind: 'error', text: `The honesty graph was not loaded: ${error}` };
   if (!graph) return { kind: 'loading', text: 'Loading the honesty graph…' };

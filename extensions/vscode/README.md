@@ -69,7 +69,8 @@ empty.
   oldest open step, so a window reload, a bridge restart or a reattach does not start it again.
 - **Approval cards** keep Allow and Deny at the lower edge of the view while a long card
   scrolls.
-- **Honesty mode**: the menu stores `honesty.mode` in calu's settings; the running session
+- **Honesty mode**: the menu (off, track, enforce before commits, enforce) stores
+  `honesty.mode` in calu's settings; the running session
   reads the change and the chip follows. If the session does not report the stored mode, the
   chip shows both ("stored: track").
 - **Honesty graph**: "Graph" next to the Honesty chip shows the honesty state in place of the

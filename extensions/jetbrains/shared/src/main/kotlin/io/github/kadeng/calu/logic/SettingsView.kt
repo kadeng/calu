@@ -491,7 +491,7 @@ private val TRAILING_DEFAULT = Regex("\\s*Default \\S+\\.?\\s*$")
  * `{a: "first.", b: "second."}`.
  *
  * @param description The setting's description.
- * @param choices The allowed values, e.g. `["off", "track", "enforce"]`.
+ * @param choices The allowed values, e.g. `["off", "track", "enforce-commit", "enforce"]`.
  * @return For each choice whose marker "<choice>:" occurs in the description (at the start or
  *   after white space, optionally in backticks): the text up to the next choice's marker,
  *   without backticks and without a trailing "Default <value>." sentence. Choices without a

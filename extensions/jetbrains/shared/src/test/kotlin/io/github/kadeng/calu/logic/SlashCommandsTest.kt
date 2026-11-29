@@ -80,6 +80,7 @@ class SlashCommandsTest {
             "/level writes" to SlashResult.Act("setLevel", jo("level" to "writes")),
             "/mode acceptEdits" to SlashResult.Act("setPermissionMode", jo("mode" to "acceptEdits")),
             "/honesty enforce" to SlashResult.Act("setHonesty", jo("mode" to "enforce")),
+            "/honesty enforce-commit" to SlashResult.Act("setHonesty", jo("mode" to "enforce-commit")),
             "/checkers" to SlashResult.Ui("checkers"),
             "/checker-context" to SlashResult.Act("showContext"),
             "/new" to SlashResult.Act("start", jo("kind" to "new")),

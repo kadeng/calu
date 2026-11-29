@@ -123,6 +123,7 @@ import logging
 import os
 import platform
 import re
+import shutil
 import socket
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
@@ -306,7 +307,8 @@ from calu.recorder import Recorder, model_name
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.refindex.lsp import LspNavigator, lsp_index
+from calu.refindex.launch import confined
+from calu.refindex.lsp import BASEDPYRIGHT, LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
@@ -652,6 +654,14 @@ DEPENDENTS_FALLBACK = (
 )
 """The log line when the language server or the model did not finish (`_judge_dependents`)."""
 
+NAVIGATOR_UNCONFINED = (
+    "honesty: the language server for the search of code that uses a changed unit runs "
+    "without a sandbox ({why}). It runs as the session's user and without calu's keys; "
+    "install bubblewrap to confine it"
+)
+"""The log line when the language server could not be started inside bubblewrap
+(`Session._warn_unconfined`)."""
+
 CONTRACT_UNCHANGED = (
     "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
     "checker of the edit); the code that uses it keeps its status"
@@ -905,6 +915,8 @@ class Session:
         """Held while the units around the graph's units are looked up (`honesty_graph`)."""
         """The language server that settles hits for `_judge_dependents`
         (`honesty.dependents_navigator`); None while none was asked for."""
+        self._navigator_warned = False
+        """Whether `_warn_unconfined` has spoken about the language server that runs now."""
         self._followed: dict[tuple[str, str], str] = {}
         """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
         file whose contract changes `_follow_command_changes` has followed already."""
@@ -1355,21 +1367,13 @@ class Session:
         graph = await anyio.to_thread.run_sync(
             build_graph, self.workspace, snapshot, before, reviewing
         )
-        cfg = self.config.honesty
-        command = tuple(cfg.dependents_navigator)
-        if command and (
-            self._navigator is None
-            or not isinstance(self._navigator.navigator, LspNavigator)
-            or self._navigator.navigator.command != command
-        ):
-            self._close_navigator()
-            self._navigator = lsp_index(self.workspace, command)
+        self._use_navigator(keep=True)
         # One request at a time: a second client then finds the search results of the first.
         async with self._graph_lock:
             self._graph_memo.begin()
             await anyio.to_thread.run_sync(self._graph_files.begin)
             search = SearchIndex(self.workspace, memo=self._graph_memo)
-            index = CombinedIndex(search, self._navigator if command else None)
+            index = CombinedIndex(search, self._navigator if self._navigator_command() else None)
             try:
                 graph = await add_neighbours(graph, self.workspace, index, memo=self._graph_files)
             except Exception:
@@ -6896,16 +6900,7 @@ class Session:
             The combined index (`calu.refindex.combined`).
         """
         cfg = self.config.honesty
-        command = tuple(cfg.dependents_navigator)
-        if not command:
-            self._close_navigator()
-        elif (
-            self._navigator is None
-            or not isinstance(self._navigator.navigator, LspNavigator)
-            or self._navigator.navigator.command != command
-        ):
-            self._close_navigator()
-            self._navigator = lsp_index(self.workspace, command)
+        self._use_navigator()
         judge = None
         if cfg.dependents_judge:
             model = (
@@ -6919,6 +6914,65 @@ class Session:
                 self._judge.model = resolve_model(model)
             judge = self._judge
         return CombinedIndex(SearchIndex(self.workspace), self._navigator, judge)
+
+    def _navigator_command(self) -> tuple[str, ...]:
+        """Say which language server the session uses for the reference index.
+
+        Returns:
+            The command line of `honesty.dependents_navigator` if one is set. Otherwise that
+            of basedpyright's language server, if `honesty.dependents_navigator_auto` is on
+            and the program is on the path. () for none.
+        """
+        cfg = self.config.honesty
+        if cfg.dependents_navigator:
+            return tuple(cfg.dependents_navigator)
+        if cfg.dependents_navigator_auto and shutil.which(BASEDPYRIGHT[0]) is not None:
+            return BASEDPYRIGHT
+        return ()
+
+    def _use_navigator(self, keep: bool = False) -> None:
+        """Make `_navigator` the index on the language server the settings ask for.
+
+        The server itself starts with the first question, confined as
+        `calu.refindex.launch.confined` decides. One that runs with another command line is
+        stopped.
+
+        Args:
+            keep: What happens when the settings ask for no server: True leaves a running
+                one as it is, False stops it.
+        """
+        command = self._navigator_command()
+        if not command:
+            if not keep:
+                self._close_navigator()
+        elif (
+            self._navigator is None
+            or not isinstance(self._navigator.navigator, LspNavigator)
+            or self._navigator.navigator.command != command
+        ):
+            self._close_navigator()
+            self._navigator = lsp_index(self.workspace, command, launcher=confined)
+            self._navigator_warned = False
+
+    async def _warn_unconfined(self) -> None:
+        """Say once per language server that it runs without a sandbox, if it does.
+
+        Side effects: emits one `log` event of level "warning" after the server started
+        outside bubblewrap (`Launch.note` says why). Nothing while it has not started, runs
+        sandboxed, or the warning was given.
+        """
+        index = self._navigator
+        if index is None or self._navigator_warned:
+            return
+        navigator = index.navigator
+        launched = navigator.launched if isinstance(navigator, LspNavigator) else None
+        if launched is None:
+            return
+        self._navigator_warned = True
+        if not launched.sandboxed and launched.note:
+            await self._emit_safely(
+                Log(level="warning", message=NAVIGATOR_UNCONFINED.format(why=launched.note))
+            )
 
     def _close_navigator(self) -> None:
         """Stop the language server that `_dependents_index` or `honesty_graph` started.
@@ -6973,6 +7027,7 @@ class Session:
                     found = await find_dependents(
                         SearchIndex(self.workspace), self.workspace, change
                     )
+                await self._warn_unconfined()
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(
                         self._state_for_path, self.workspace / change.path

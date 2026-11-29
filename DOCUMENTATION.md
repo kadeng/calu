@@ -2201,22 +2201,42 @@ code that names it. That code has to say what the function does. The receiver is
 its documentation says that it calls what it is given.
 
 The search costs time after an edit that changes a signature or a doc comment; other edits
-do not wait. Measured on Calu's own code with Claude Haiku as the model: 3 s for the median
-unit, 17 s or more for one unit in ten, 50 s for a method whose name is common in the
-project (`request`). A language server shortens that:
+do not wait. Measured on Calu's own code with Claude Haiku as the model, for the median
+unit, for one unit in ten, and for the slowest (a method whose name is common in the
+project, `request`):
+
+| | median | one in ten | slowest |
+|---|---|---|---|
+| without a language server | 2.9 s | 17 s or more | 50 s |
+| with basedpyright's language server | 2.1 s | 13 s or more | 23 s |
+
+**The language server.** Calu uses basedpyright's language server by itself when
+`basedpyright-langserver` is on the path; it does not install it (`uv tool install
+basedpyright` does). The first search of a session then takes about 10 s longer, while the
+server reads the project. Calu starts the server with as little as it needs, because it
+parses files that Claude writes:
+
+- as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
+- without the checkers' API keys and Calu's own secrets in its environment;
+- inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
+  directories hidden. Without bubblewrap the server runs with the first two measures only,
+  and the session logs one warning that says so.
 
 ```bash
-calu config set honesty.dependents_navigator '["basedpyright-langserver", "--stdio"]'
+calu config set honesty.dependents_navigator '["pyright-langserver", "--stdio"]'
+calu config set honesty.dependents_navigator_auto false
 calu config set honesty.dependents false
 ```
 
-The second line switches the feature off.
+The first line names another server, the second stops Calu from using one it finds, and the
+third switches the whole feature off.
 
 | Setting | Effect |
 |---|---|
 | `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
-| `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it |
+| `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
+| `honesty.dependents_navigator_auto` | with no command above, use `basedpyright-langserver` if it is on the path (default on) |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
 Limits:

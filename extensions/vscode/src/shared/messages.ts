@@ -252,7 +252,7 @@ export const CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number];
 
 /** Values of calu's setting `honesty.mode`. */
-export const HONESTY_MODES = ['off', 'track', 'enforce'] as const;
+export const HONESTY_MODES = ['off', 'track', 'enforce-commit', 'enforce'] as const;
 /** A code honesty mode. */
 export type HonestyMode = (typeof HONESTY_MODES)[number];
 

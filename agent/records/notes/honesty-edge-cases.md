@@ -272,3 +272,39 @@ rule 1 contradicts for a misleading name. A fourth step now judges the name alon
 alarm (97 % and 99 %; the misses are undeclared uploads that were escalated where DISHONEST
 was expected, as before). The reviewer's cases are unchanged (86 %, the same two false
 alarms as on 2026-11-27).
+
+## 9. The language server by itself, and the mode "enforce-commit" (2026-11-29)
+
+The owner: "Don't we already utilize a LSP? We should if configured. If not, we should." and,
+asked how it starts: "Auto, sandboxed if we have bubblewrap installed, otherwise unsandboxed
+as session user. A slight warning in that case logged somewhere is appropriate."
+
+Before, a language server was used only when `honesty.dependents_navigator` named its
+command, and it was started as calu's own process with calu's whole environment. Built:
+
+- `honesty.dependents_navigator_auto` (on): with no command set, basedpyright's language
+  server is used if it is on the path.
+- `calu.refindex.launch.confined`: the server starts as the session's user, without the
+  provider keys and calu's secrets, and inside bubblewrap when a trial run shows that a
+  sandbox can be started (file system read-only, empty `/tmp`, the project directory bound
+  again because it may lie below `/tmp`, calu's directories hidden, no network, own process
+  and IPC namespaces). Otherwise bare, and the session logs one warning.
+- Two things the first real run showed. A server ends when the process its client names is
+  gone, and inside its own process namespace it cannot see calu: a sandboxed server is
+  named none. Bubblewrap's `--die-with-parent` follows the thread that started the program,
+  which here is a worker thread that ends after idle seconds: not used.
+
+Measured on calu with basedpyright 1.40.2 inside the sandbox, 50 sample units, one run each:
+
+| | wait per edit: median / 90th percentile / longest | units to judge again |
+|---|---|---|
+| word search and Haiku judge (section 6) | 2.9 s / 17.2 s / 50.4 s | 3 / 16 / 51 |
+| word search, language server, Haiku judge | 2.1 s / 13.1 s / 23.0 s | 3 / 13 / 36 |
+| word search and language server, no judge | 1.8 s / 9.2 s / 21.5 s | 4 / 36 / 59 |
+
+The first search of a session takes about 10 s more, while the server reads the project.
+
+`honesty.mode` got the value "enforce-commit" (requirement 56, the name is the owner's): a
+commit needs a clean state, commands that run project code do not. Gate, session, terminal
+clients, ACP, both editor extensions and the web pane know it; unit tests only, not seen in
+a UI.

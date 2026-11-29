@@ -50,7 +50,7 @@ val CLAUDE_MODELS: List<String> = listOf("default", "fable", "opus", "sonnet", "
 val CLAUDE_EFFORTS: List<String> = listOf("default", "low", "medium", "high", "xhigh", "max")
 
 /** The code honesty modes (`honesty.mode`). */
-val HONESTY_MODES: List<String> = listOf("off", "track", "enforce")
+val HONESTY_MODES: List<String> = listOf("off", "track", "enforce-commit", "enforce")
 
 /**
  * An argument value of a slash command.
@@ -108,6 +108,7 @@ val CALU_COMMANDS: List<SlashCommand> = listOf(
         listOf(
             SlashValue("off", "No honesty tracking"),
             SlashValue("track", "Track marks and unreviewed files"),
+            SlashValue("enforce-commit", "A git commit needs a clean state; project code may run before"),
             SlashValue("enforce", "Running project code and commits need a clean state"),
         ),
     ),

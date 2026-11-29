@@ -10,7 +10,7 @@
  *     Models    preset cards ─► confirm bar ─► setAllModels;  per role ─► setRoleModel;
  *               Claude Code's model, effort, Bedrock ─► host.commit (an ordinary `set`)
  *     Checkers  one row per checker ─► editChecker {name}
- *     Honesty   off / track / enforce ─► host.commit("honesty.mode", …)
+ *     Honesty   off / track / enforce-commit / enforce ─► host.commit("honesty.mode", …)
  *     Temporary rules  list ─► ruleRemove {id};  form ─► ruleAdd {text, duration, scope}
  */
 

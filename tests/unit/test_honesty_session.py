@@ -129,6 +129,8 @@ async def session_on(
     Returns:
         The session, the event recorder and the store.
     """
+    # No language server of the machine is started by a test, unless the test asks for it.
+    honesty.setdefault("dependents_navigator_auto", False)
     config = Config(
         honesty=HonestyConfig(mode=mode, **honesty),  # type: ignore[arg-type]
         changes=ChangesConfig(snapshot=snapshots),
@@ -1808,6 +1810,24 @@ async def test_a_doc_comment_changed_by_a_command_makes_its_callers_code_to_judg
     snapshot = await session.honesty_snapshot()
     assert snapshot.recheck == () and snapshot.clean
     assert logs(rec).count("changed its signature or doc comment") == 1
+
+
+async def test_the_language_server_is_chosen_from_the_settings_or_found_on_the_path(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A command in `honesty.dependents_navigator` is used as it is. Without one,
+    basedpyright's language server is used if it is on the path, unless
+    `honesty.dependents_navigator_auto` is off. Starts no server."""
+    monkeypatch.setattr("calu.session.shutil.which", lambda name: f"/usr/bin/{name}")
+    found, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert found._navigator_command() == ("basedpyright-langserver", "--stdio")
+    named, _rec, _store = await session_on(repo, [], dependents_navigator=["pylsp"])
+    assert named._navigator_command() == ("pylsp",)
+    off, _rec, _store = await session_on(repo, [])
+    assert off._navigator_command() == ()
+    monkeypatch.setattr("calu.session.shutil.which", lambda name: None)
+    missing, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert missing._navigator_command() == ()
 
 
 # ------------------------------------------------------------------ the honesty graph

@@ -95,7 +95,7 @@ class BackendCaluRemoteApi : CaluRemoteApi {
      * Store `honesty.mode` in calu's global settings and note it in the chat's state.
      *
      * @param c The chat controller.
-     * @param mode "off", "track" or "enforce".
+     * @param mode "off", "track", "enforce-commit" or "enforce".
      * @return True if the setting was stored; a failure is reported in the chat.
      */
     private suspend fun setHonesty(c: io.github.kadeng.calu.chat.ChatController, mode: String): Boolean = try {

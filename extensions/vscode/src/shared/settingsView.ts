@@ -382,7 +382,7 @@ export function setupSummary(rows: readonly SetupRow[]): SetupSummary {
  * Default `off`." (with or without the backticks).
  *
  * @param description The setting's description.
- * @param choices The allowed values, e.g. `["off", "track", "enforce"]`.
+ * @param choices The allowed values, e.g. `["off", "track", "enforce-commit", "enforce"]`.
  * @returns For each choice whose marker "<choice>:" occurs in the description (at the start or
  *   after white space, optionally in backticks): the text up to the next choice's marker,
  *   without backticks and without a trailing "Default <value>." sentence. Choices without a

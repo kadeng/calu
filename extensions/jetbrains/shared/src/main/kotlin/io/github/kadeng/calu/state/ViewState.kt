@@ -238,7 +238,7 @@ data class HonestyMarkInfo(
  * The code honesty state of a session (`HonestyInfo` of the protocol). The defaults are the
  * values `parseHonesty` uses for missing members.
  *
- * @property mode "off", "track", "enforce" or another mode name of calu.
+ * @property mode "off", "track", "enforce-commit", "enforce" or another mode name of calu.
  * @property clean True if nothing is open.
  * @property baseline The trusted commit; `null` if there is none.
  * @property baselineSource Where the baseline comes from; `null` if unknown.
@@ -1084,7 +1084,7 @@ data class FocusRequest(val tab: String, val seq: Int)
  *   (`permission_mode.changed`, the snapshot's `permission_mode`); `null` while it is not known.
  * @property honesty Code honesty state of the session; `null` before the first report.
  * @property honestyStored `honesty.mode` as calu's settings store it for the session's project
- *   ("off", "track", "enforce"); `null` if not known. A session reads a changed mode by itself and
+ *   ("off", "track", "enforce-commit", "enforce"); `null` if not known. A session reads a changed mode by itself and
  *   reports it with `honesty.update`; until then (or if it never does) the header shows both.
  * @property starting A session request that waits for the calu server; `null` otherwise.
  * @property usage Cost, context window and account limits.
