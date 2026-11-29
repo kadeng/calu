@@ -15,8 +15,14 @@ calu knows the units of a file:
 - For a language calu has a parser for (`PARSED_SUFFIXES`, Python today) it compares the
   definitions itself and names the function around each place.
 - For every other language the honesty checker of the edit names the units whose contract
-  changed (`contract_changed` of its answer, `Session._named_contracts`), and a file that
-  uses such a unit is judged again as a whole.
+  changed (`contract_changed` of its answer, `Session._named_contracts`), and the
+  language's code navigator names the unit around each use from its outline of the file
+  (`NavigatorIndex.units_around`): the function, method or class, as in Python. Only where
+  the project has no navigator for the language is the unit around a use not known; the
+  file's module then stands in, and the whole file is judged again.
+
+A unit is what the honesty rules call one: a function, method, class, module, script or
+test. A file is a unit only as a module or script, for its top-level code (named "").
 
 How it works, for a parsed language:
 
@@ -435,6 +441,9 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
     files: dict[str, tuple[ast.Module, list[str], list[tuple[int, int]]] | None] = {}
     units: set[tuple[str, str]] = set()
     name = change.qualname.rsplit(".", 1)[-1]
+    # Places in files calu cannot parse: the language's navigator names the unit around each.
+    foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
+    outlined = dict(zip(foreign, await _units_from_navigator(index, foreign), strict=True))
     for place in places:
         if place.path not in files:
             parsed = _parse(root, place.path)
@@ -443,10 +452,21 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
             )
         known = files[place.path]
         if known is None:
-            # A file calu cannot parse is judged as a whole. The changed file itself is left
-            # out then: the checker of the edit judged it with the change before its eyes.
-            if place.path != change.path:
-                units.add((place.path, ""))
+            if place.text.startswith((*COMMENT_STARTS, *IMPORT_STARTS)):
+                # A comment only mentions the unit, and an import does not rely on what it
+                # does; for a parsed language the word search and `_in_import` see to that.
+                continue
+            unit = outlined.get((place.path, place.line))
+            if unit is None:
+                # No navigator outlines this file: the unit is not known, so the file's
+                # module stands in for it and the whole file is judged. The changed file
+                # itself is left out then: the checker of the edit judged it with the
+                # change before its eyes.
+                if place.path != change.path:
+                    units.add((place.path, ""))
+            elif not (place.path == change.path and unit.rsplit(".", 1)[-1] == name):
+                # The unit around the place, except the changed unit's own definition.
+                units.add((place.path, unit))
             continue
         tree, around, imports = known
         if any(first <= place.line <= last for first, last in imports):
@@ -562,8 +582,17 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
     return False
 
 
-COMMENT_STARTS = ("//", "#", "*", "/*", "--", ";", "%", '"""', "'''")
-"""How a line begins that is a comment in most languages; `_name_line` skips such lines."""
+COMMENT_STARTS = ("//", "*", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")
+"""How a line begins that is a comment in most languages. `_name_line` skips such lines, and
+`find_dependents` does not count them as a use in a file calu cannot parse. "#" counts only
+before a space or "!", because `#include` and `#[derive]` are code."""
+
+IMPORT_STARTS = (
+    "import ", "from ", "use ", "pub use ", "#include", "using ", "extern crate ", "require ",
+    "require(", "export {", "export * ", "package ", "mod ", "pub mod ",
+)  # fmt: skip
+"""How a line begins that only imports or declares a module in common languages: such a
+line names a unit without relying on what it does."""
 
 
 def _name_line(root: Path, path: str, name: str) -> int:
@@ -592,6 +621,34 @@ def _name_line(root: Path, path: str, name: str) -> int:
         if not line.lstrip().startswith(COMMENT_STARTS) and word.search(line):
             return number
     return 0
+
+
+async def _units_from_navigator(
+    index: ReferenceIndex, places: Sequence[tuple[str, int]]
+) -> list[str | None]:
+    """Ask the code navigator of an index for the unit around each of some lines.
+
+    Args:
+        index: The session's index. Its navigator is used if it has one: the index itself,
+            or the `fast` stage of a combined index, when that offers `units_around`
+            (`calu.refindex.navigator.NavigatorIndex`).
+        places: (file relative to the project directory, 1-based line) per place.
+
+    Returns:
+        Per place what `NavigatorIndex.units_around` says: the dotted name of the function,
+        method or class around it, "" for the file's top level, None if that is not known.
+        All None without a navigator, and if asking it fails.
+    """
+    if not places:
+        return []
+    for candidate in (index, getattr(index, "fast", None)):
+        ask = getattr(candidate, "units_around", None)
+        if ask is not None:
+            try:
+                return list(await ask(places))
+            except Exception:  # an index of another kind may fail in its own ways
+                break
+    return [None] * len(places)
 
 
 def _dunder_owner(qualname: str) -> str:

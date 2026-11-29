@@ -311,7 +311,7 @@ from calu.refindex.launch import confined, sandbox_problem
 from calu.refindex.lsp import LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
-from calu.refindex.servers import QUIET_READY_S, ServerKind, kind_for, locate
+from calu.refindex.servers import ServerKind, kind_for, locate
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.steps import files_before as files_before
@@ -7064,7 +7064,6 @@ class Session:
                 launcher=functools.partial(confined, own_bin=own_bin),
                 language=kind.language,
                 suffixes=kind.suffixes,
-                quiet_ready_s=0.0 if kind.ready_log else QUIET_READY_S,
             )
             self._navigators[kind.language] = current
             self._navigators_warned.discard(kind.language)

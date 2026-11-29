@@ -49,7 +49,13 @@ from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
 from calu.refindex.launch import Launch, Launcher, plain
-from calu.refindex.navigator import NavigatorError, NavigatorIndex, Position, name_column
+from calu.refindex.navigator import (
+    NavigatorError,
+    NavigatorIndex,
+    OutlineUnit,
+    Position,
+    name_column,
+)
 
 BASEDPYRIGHT = ("basedpyright-langserver", "--stdio")
 """The command of the Python language server the index was measured with."""
@@ -70,6 +76,14 @@ after the notification, not at once)."""
 
 METHOD_KINDS = frozenset({6, 12})
 """`SymbolKind` Method and Function of the protocol."""
+
+UNIT_KINDS = frozenset({5, 6, 9, 10, 11, 12, 23})
+"""The `SymbolKind` values that are units of code: Class, Method, Constructor, Enum,
+Interface, Function and Struct. A variable, a field or a constant is none."""
+
+CONTAINER_KINDS = frozenset({2, 3, 4, 19})
+"""`SymbolKind` Module, Namespace, Package and Object: not units themselves, but their name
+is part of the dotted name of what they contain (a namespace, a Rust `impl` block)."""
 
 
 class LspError(NavigatorError):
@@ -96,7 +110,6 @@ class LspClient:
     _changed: threading.Condition = field(default_factory=threading.Condition, init=False)
     _logs: list[str] = field(default_factory=list, init=False, repr=False)
     _ended: bool = field(default=False, init=False, repr=False)
-    _last_message: float = field(default_factory=time.monotonic, init=False, repr=False)
 
     def start(self) -> None:
         """Start the server process and the thread that reads its messages.
@@ -219,30 +232,6 @@ class LspClient:
                 self._changed.wait(left)
         return True
 
-    def wait_quiet(self, quiet_s: float, timeout: float) -> bool:
-        """Wait until the server has sent nothing for a while.
-
-        A server that reads a project reports its progress and logs while it works. One that
-        has been silent for `quiet_s` seconds has most likely finished.
-
-        Args:
-            quiet_s: How long the server must have sent no message.
-            timeout: Longest wait in seconds.
-
-        Returns:
-            True once no message came for `quiet_s` seconds; False if the time ran out
-            before, or the server ended.
-        """
-        end = time.monotonic() + timeout
-        while not self._ended:
-            silent = time.monotonic() - self._last_message
-            if silent >= quiet_s:
-                return True
-            if time.monotonic() >= end:
-                return False
-            time.sleep(min(quiet_s - silent, 0.2))
-        return False
-
     def _send(self, message: dict[str, Any], process: subprocess.Popen[bytes]) -> None:
         """Write one framed message to the server.
 
@@ -278,7 +267,6 @@ class LspClient:
                 if not length:
                     break
                 message = json.loads(process.stdout.read(length))
-                self._last_message = time.monotonic()
                 if "method" in message and "id" in message:
                     items = (message.get("params") or {}).get("items") or []
                     result = [None] * len(items) if items else None
@@ -317,9 +305,6 @@ class LspNavigator:
     """The protocol's language id of the files the server reads."""
     suffixes: tuple[str, ...] = (".py", ".pyi")
     """The endings of the file names the server understands."""
-    quiet_ready_s: float = 0.0
-    """For a server without a ready message: it counts as ready once it has sent nothing for
-    this many seconds after its start. 0: such a server is never `ready`."""
     launcher: Launcher = plain
     """Decides how the server process is started (`calu.refindex.launch`): a session passes
     `confined`."""
@@ -374,12 +359,11 @@ class LspNavigator:
                 client.close()
                 raise
             self._client = client
-            if self.ready_log:
-                self._ready = client.wait_for_log(self.ready_log, START_TIMEOUT_S)
-            else:
-                self._ready = self.quiet_ready_s > 0 and client.wait_quiet(
-                    self.quiet_ready_s, START_TIMEOUT_S
-                )
+            # A server without a known ready message is never ready: its answers confirm
+            # uses, but none of them counts as complete, and no place is dismissed on them.
+            self._ready = bool(self.ready_log) and client.wait_for_log(
+                self.ready_log, START_TIMEOUT_S
+            )
         wait = self._quiet_until - time.monotonic()
         if wait > 0:
             time.sleep(wait)
@@ -429,6 +413,67 @@ class LspNavigator:
         """
         answer = self._ask("textDocument/implementation", at)
         return [spot for spot in self._positions(answer) if not spot.outside]
+
+    def outline(self, path: str) -> list[OutlineUnit]:
+        """List the units a file defines, from the server's `textDocument/documentSymbol`.
+
+        Both answer shapes of the protocol are read: nested symbols with their children, and
+        the flat list with a container name. A unit is a symbol of `UNIT_KINDS`; the name of
+        an enclosing unit or container (`CONTAINER_KINDS`) comes before its own, with a dot.
+
+        Side effects: `textDocument/didOpen` with the file's text before the request and
+        `textDocument/didClose` after it.
+
+        Args:
+            path: The file, relative to the project directory.
+
+        Returns:
+            The units with the lines they span, outer ones before the ones inside them.
+
+        Raises:
+            LspError: If the file cannot be read or the server fails.
+        """
+        client = self._client_or_fail()
+        self._asked_last = path
+        uri = (self.root / path).as_uri()
+        try:
+            text = (self.root / path).read_text("utf-8", errors="replace")
+        except OSError as exc:
+            raise LspError(f"{path} cannot be read ({exc}).") from exc
+        document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
+        client.notify("textDocument/didOpen", {"textDocument": document})
+        try:
+            answer = client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+        finally:
+            client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+        found: list[OutlineUnit] = []
+
+        def walk(symbols: list[dict[str, Any]], prefix: str) -> None:
+            """Collect the units of nested symbols.
+
+            Args:
+                symbols: Symbols of one level.
+                prefix: The dotted name of what contains them, with a trailing dot, or "".
+            """
+            for symbol in symbols:
+                kind, name = symbol.get("kind"), str(symbol.get("name", "")).strip()
+                span = symbol.get("range") or (symbol.get("location") or {}).get("range") or {}
+                inner = prefix
+                if name and kind in UNIT_KINDS | CONTAINER_KINDS:
+                    holder = str(symbol.get("containerName") or "").strip()
+                    inner = f"{prefix or (holder + '.' if holder else '')}{name}."
+                if name and kind in UNIT_KINDS and span:
+                    found.append(
+                        OutlineUnit(
+                            inner.rstrip("."),
+                            int(span["start"]["line"]) + 1,
+                            int(span["end"]["line"]) + 1,
+                        )
+                    )
+                walk(symbol.get("children") or [], inner)
+
+        walk(answer or [], "")
+        return found
 
     def symbols(self, name: str) -> list[Position]:
         """List the functions and methods whose name is exactly `name`.
@@ -615,7 +660,6 @@ def lsp_index(
     launcher: Launcher = plain,
     language: str = "python",
     suffixes: tuple[str, ...] = (".py", ".pyi"),
-    quiet_ready_s: float = 0.0,
 ) -> NavigatorIndex:
     """Build the reference index on a language server.
 
@@ -627,18 +671,9 @@ def lsp_index(
             `calu.refindex.launch.confined`.
         language: The protocol's language id of the files the server reads.
         suffixes: The endings of the file names it understands.
-        quiet_ready_s: `LspNavigator.quiet_ready_s`, for a server without a ready message.
 
     Returns:
         The index; the server starts with its first question.
     """
-    navigator = LspNavigator(
-        root,
-        command,
-        ready_log,
-        language,
-        suffixes,
-        quiet_ready_s=quiet_ready_s,
-        launcher=launcher,
-    )
+    navigator = LspNavigator(root, command, ready_log, language, suffixes, launcher=launcher)
     return NavigatorIndex(root, navigator)

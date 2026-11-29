@@ -32,6 +32,7 @@ is not ready as not complete, and never resolves a place with it.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -60,6 +61,24 @@ class NavigatorError(Exception):
     """The navigator cannot be started, or failed to answer a question."""
 
 
+@dataclass(frozen=True)
+class OutlineUnit:
+    """One unit of a file as a navigator outlines it.
+
+    A unit is what the honesty rules call one: something that can be executed and has a
+    name and documentation of its own. Inside a file these are its functions, methods and
+    classes (or the language's other types). The file's own top-level code is the module or
+    script; it has no entry here and is named "".
+    """
+
+    name: str
+    """Its dotted name in the file, by nesting: "Parser.parse"."""
+    first_line: int
+    """The first line it spans (1-based)."""
+    last_line: int
+    """The last line it spans."""
+
+
 class CodeNavigator(Protocol):
     """A program that answers questions about names in the code of one language.
 
@@ -85,6 +104,21 @@ class CodeNavigator(Protocol):
 
         Raises:
             NavigatorError: If it is not installed or cannot be started.
+        """
+        ...
+
+    def outline(self, path: str) -> list[OutlineUnit]:
+        """List the units a file defines, with the lines each one spans.
+
+        Args:
+            path: The file, relative to the project directory.
+
+        Returns:
+            Its functions, methods, classes and other types, outer ones before the ones
+            inside them.
+
+        Raises:
+            NavigatorError: If the navigator fails or cannot read the file.
         """
         ...
 
@@ -213,6 +247,55 @@ class NavigatorIndex:
             paths: The files, relative to the project directory.
         """
         self.navigator.changed(paths)
+
+    async def units_around(self, places: Sequence[tuple[str, int]]) -> list[str | None]:
+        """Name the unit around each of some lines, from the navigator's outline of the files.
+
+        This gives every language the granularity its navigator has: the function, method
+        or type around a use, not the whole file.
+
+        Side effects: starts the navigator if needed and asks it for the outline of each
+        file once, in a worker thread, one question at a time.
+
+        Args:
+            places: (file relative to the project directory, 1-based line) per place.
+
+        Returns:
+            Per place, in the same order: the dotted name of the innermost unit whose lines
+            contain the place; "" for a line outside every unit; None if the navigator
+            could not outline the file (it is not installed, failed, or does not read that
+            kind of file).
+        """
+        async with self._one_at_a_time:
+            return await anyio.to_thread.run_sync(self._units_around, list(places))
+
+    def _units_around(self, places: list[tuple[str, int]]) -> list[str | None]:
+        """Implement `units_around`; blocks while the navigator works.
+
+        Args:
+            places: As `units_around`.
+
+        Returns:
+            As `units_around`.
+        """
+        outlines: dict[str, list[OutlineUnit] | None] = {}
+        found: list[str | None] = []
+        for path, line in places:
+            if path not in outlines:
+                try:
+                    self.navigator.start()
+                    outlines[path] = self.navigator.outline(path)
+                except NavigatorError:
+                    outlines[path] = None
+            units = outlines[path]
+            if units is None:
+                found.append(None)
+                continue
+            inside = [unit for unit in units if unit.first_line <= line <= unit.last_line]
+            # The innermost unit is the one that begins last and ends first.
+            inside.sort(key=lambda unit: (unit.first_line, -unit.last_line))
+            found.append(inside[-1].name if inside else "")
+        return found
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find the places that reference `unit`, in a worker thread, one question at a time.

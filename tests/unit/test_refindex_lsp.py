@@ -10,10 +10,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from calu.refindex import Place, Unit
 from calu.refindex.lsp import lsp_index
 from calu.refindex.model import Resolution
-from calu.refindex.navigator import NavigatorIndex, Position, name_column
+from calu.refindex.navigator import NavigatorIndex, OutlineUnit, Position, name_column
 
 SERVER = Path(__file__).with_name("fake_lsp_server.py")
 
@@ -137,6 +139,17 @@ class DictNavigator:
         """
         return self.uses.get(at, [])
 
+    def outline(self, path: str) -> list[OutlineUnit]:
+        """Know no units.
+
+        Args:
+            path: The file, unused.
+
+        Returns:
+            Nothing.
+        """
+        return []
+
     def definitions(self, at: Position) -> list[Position]:
         """Know no definitions.
 
@@ -179,6 +192,64 @@ class DictNavigator:
 
     def close(self) -> None:
         """Nothing to stop."""
+
+
+def nested(name: str, kind: int, first: int, last: int, children: list | None = None) -> dict:
+    """Build one nested symbol as a server answers `textDocument/documentSymbol`.
+
+    Args:
+        name: The symbol's name.
+        kind: Its `SymbolKind` of the protocol.
+        first: Its first line (1-based).
+        last: Its last line.
+        children: The symbols inside it.
+
+    Returns:
+        The symbol with its range in the protocol's 0-based lines.
+    """
+    span = {"start": {"line": first - 1, "character": 0}, "end": {"line": last - 1, "character": 0}}
+    return {"name": name, "kind": kind, "range": span, "children": children or []}
+
+
+@pytest.mark.anyio
+async def test_the_unit_around_a_line_comes_from_the_servers_outline(tmp_path: Path) -> None:
+    """The index names the function, method or type around a line from the server's outline
+    of the file, in any language: the innermost unit, with the names of what contains it. A
+    variable or a field is no unit; a line outside every unit belongs to the file's top
+    level (""); a file the server gives no outline for is not known (None). Both shapes of
+    the protocol's answer are read."""
+    rust = [
+        nested("LIMIT", 14, 1, 1),
+        nested("Parser", 23, 3, 5, [nested("depth", 8, 4, 4)]),
+        nested("impl Parser", 19, 7, 20, [nested("parse", 6, 8, 12), nested("reset", 6, 14, 19)]),
+        nested("main", 12, 22, 30, [nested("helper", 12, 24, 26)]),
+    ]
+    flat = [
+        {
+            "name": "run",
+            "kind": 12,
+            "containerName": "tools",
+            "location": {
+                "uri": "file:///x",
+                "range": {"start": {"line": 2, "character": 0}, "end": {"line": 6, "character": 1}},
+            },
+        }
+    ]
+    with project(tmp_path, {"ready": True, "outline": {"a.py": rust, "b.py": flat}}) as index:
+        places = [("a.py", 1), ("a.py", 4), ("a.py", 10), ("a.py", 16), ("a.py", 21)]
+        places += [("a.py", 25), ("a.py", 28), ("b.py", 4), ("b.py", 9), ("missing.rs", 1)]
+        assert await index.units_around(places) == [
+            "",
+            "Parser",
+            "impl Parser.parse",
+            "impl Parser.reset",
+            "",
+            "main.helper",
+            "main",
+            "tools.run",
+            "",
+            None,
+        ]
 
 
 def test_any_navigator_that_answers_the_interface_serves_the_index(tmp_path: Path) -> None:
