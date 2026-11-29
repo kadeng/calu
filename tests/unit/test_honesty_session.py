@@ -729,6 +729,58 @@ async def test_track_mode_blocks_nothing(repo: Path):
     assert rec.of(HonestyUpdate)[-1].mode == "track" and not rec.of(HonestyUpdate)[-1].clean
 
 
+async def test_enforce_commit_lets_code_run_and_holds_only_the_commit(repo: Path):
+    """`honesty.mode` "enforce-commit": with an open mark a command that runs project code
+    passes and starts no review, an allow-listed command skips the checker, and a commit is
+    denied with the marks. The denial names this mode's rule."""
+    seen: list[str] = []
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test"), bash("git commit -m second", run=COMMIT)]],
+        mode="enforce-commit",
+        models={"honesty-review": fake_reviewer(seen=seen)},
+    )
+    mark(session)
+    await run_turns(session, rec)
+    test, commit = checks(rec)
+    assert test.decision is Decision.PASS and seen == []
+    assert commit.decision is Decision.DENY
+    assert commit.reason.startswith("calu commits code only after it was verified")
+    assert "honesty.mode is enforce-commit" in commit.reason
+    assert "this command is a commit" in commit.reason and "src/parser.py:fields" in commit.reason
+    assert rec.of(EscalationRequest) == [] and len(store.trusted_commits) == 1
+    assert rec.of(HonestyUpdate)[-1].mode == "enforce-commit"
+
+
+async def test_enforce_commit_reviews_unreviewed_files_before_the_commit(repo: Path):
+    """Under "enforce-commit" a file that a command changed stays unreviewed while code
+    runs; the commit starts the honesty review, and when that verifies the file, the commit
+    runs and is certified. A compound line with a commit is denied while the state is not
+    clean."""
+    seen: list[str] = []
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                bash("sed -i s/sorted// src/parser.py", writes={"src/parser.py": CHANGED_DOC}),
+                bash("make test"),
+                bash("git add -A && git commit -m second"),
+                bash("git add src/parser.py", run=["git", "add", "src/parser.py"]),
+                bash("git commit -m second", run=COMMIT),
+            ]
+        ],
+        mode="enforce-commit",
+        models={"honesty-review": fake_reviewer(seen=seen)},
+        dependents=False,
+    )
+    await run_turns(session, rec)
+    decisions = [check.decision for check in checks(rec)]
+    assert decisions[1] is Decision.PASS, "the tests run with an unreviewed file"
+    assert decisions[2] is Decision.DENY, "a compound commit line"
+    assert decisions[-1] is Decision.PASS and len(seen) == 1
+    assert git(repo, "rev-parse", "HEAD") in store.trusted_commits
+
+
 # ------------------------------------------------------------------ commits
 
 

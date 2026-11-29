@@ -635,7 +635,7 @@ async def test_a_stricter_mode_is_stored_at_once_and_a_weaker_one_after_a_yes() 
         access = run.app.admin
         assert isinstance(access, FakeAdmin)
         await command(run, "/honesty strict")
-        assert "usage: /honesty [off | track | enforce]" in run.line("composer-head")
+        assert "usage: /honesty [off | track | enforce-commit | enforce]" in run.line("composer-head")
         await command(run, "/honesty enforce")
         assert access.modes == [("enforce", "myproject")]
         assert "honesty.mode is now enforce (global setting)" in run.line("composer-head")

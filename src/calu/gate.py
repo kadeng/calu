@@ -157,7 +157,7 @@ from calu.checkers.rules import (
     named_paths,
 )
 from calu.checkers.shell import parse_command
-from calu.config import CheckerConfig, Config
+from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
 from calu.honesty import (
@@ -245,9 +245,20 @@ UNRECORDED = (
 (`unrecorded`)."""
 
 
+HONESTY_RULE = {
+    "enforce": (
+        "calu runs and commits code only after it was verified to say what it does "
+        "(honesty.mode is enforce)"
+    ),
+    "enforce-commit": (
+        "calu commits code only after it was verified to say what it does "
+        "(honesty.mode is enforce-commit)"
+    ),
+}
+"""How a reason about a step that needs a clean honesty state begins, per mode."""
+
 HONESTY_MARKS = (
-    "calu runs and commits code only after it was verified to say what it does "
-    "(honesty.mode is enforce), and {what}. Recorded as dishonest: {spots}. Make the code and "
+    "{rule}, and {what}. Recorded as dishonest: {spots}. Make the code and "
     "its documentation agree in each of these files. You may change the code, or the name and "
     "documentation; which behaviour is intended is your decision. The check of that edit "
     "closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your "
@@ -263,8 +274,7 @@ HONESTY_MARKS_STAGE = (
 content in the index until it is staged again."""
 
 HONESTY_RESTAGE = (
-    "calu runs and commits code only after it was verified to say what it does "
-    "(honesty.mode is enforce), and {what}. The files themselves are verified, but the index "
+    "{rule}, and {what}. The files themselves are verified, but the index "
     "still holds an earlier content that nobody verified for: {paths}. A commit records what "
     "the index holds. Stage the present content, then repeat this step: `{command}`."
 )
@@ -278,8 +288,7 @@ HONESTY_MARKS_REVIEW = (
 """Addition to `HONESTY_MARKS` while a review is required."""
 
 HONESTY_NO_BASELINE = (
-    "calu runs and commits code only after it was verified to say what it does "
-    "(honesty.mode is enforce), and {what}. This project has no trusted commit to compare "
+    "{rule}, and {what}. This project has no trusted commit to compare "
     "with: no ancestor of HEAD is certified by a sufficient source. A person certifies a "
     "commit with `/trust [commit-or-branch]` in `calu attach` or `calu honesty trust "
     "<commit-or-branch>`, or asks for an honesty review with `/honesty-review`. Allowing this "
@@ -287,10 +296,7 @@ HONESTY_NO_BASELINE = (
 )
 """Reason of the escalation of a step that needs a clean honesty state without a baseline."""
 
-HONESTY_UNREVIEWED = (
-    "calu runs and commits code only after it was verified to say what it does "
-    "(honesty.mode is enforce), and {what}. Not verified: {state}. {problem}"
-)
+HONESTY_UNREVIEWED = "{rule}, and {what}. Not verified: {state}. {problem}"
 """Reason of the decision about a step that needs a clean honesty state when the honesty
 review did not make the state clean. `HONESTY_ALLOW_ONCE` or `HONESTY_TRY_AGAIN` follows."""
 
@@ -903,6 +909,10 @@ class StepGate:
         commit line is denied, and a plain commit and a step that executes project code are
         decided by `_needs_clean`, or, where the checkers escalated the step themselves, from
         the state already computed (see the module docstring).
+        With "enforce-commit" only commits are held to a clean state: a compound commit line
+        is denied and a plain commit is decided by `_needs_clean`; a step that executes
+        project code runs as under "track", and an allow-listed command that holds no commit
+        skips the command checker.
 
         Side effects: a step that needs a check waits while an escalation is open or being
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
@@ -1025,19 +1035,27 @@ class StepGate:
         # An allow-listed command under "track" passes without a checker, so the state is
         # computed for it only if it is a commit (which may be certified).
         state: HonestySnapshot | None = None
+        commit_only = mode == "enforce-commit"
         if (
             mode != "off"
             and route in (Route.COMMAND, Route.EDIT, Route.CHANGESET)
-            and (mode == "enforce" or not listed or plain_commit)
+            and (
+                mode == "enforce"
+                or not listed
+                or plain_commit
+                or (commit_only and commit is not None)
+            )
         ):
             state = await self._honesty(step)
-        # Only "enforce" stops a step, and only while the state is not clean.
-        unclean = mode == "enforce" and state is not None and not state.clean
-        if listed and not unclean:
+        # Only "enforce" and "enforce-commit" stop a step, and only while the state is not
+        # clean. "enforce-commit" stops commits alone.
+        unclean = mode in COMMIT_ENFORCING and state is not None and not state.clean
+        if listed and not (unclean and (commit is not None or not commit_only)):
             # The allow lists say "no check needed", not "run this whatever the harness
             # thinks": the step passes, and Claude Code's auto mode still sees it (D21).
             # While the honesty state is not clean under "enforce", the lists do not apply:
             # the command checker has to say whether the command executes project code.
+            # Under "enforce-commit" that holds for a line with a commit only.
             allowed = CheckDecision(
                 decision=Decision.PASS,
                 reason="Every command and path is on the user's allowlists.",
@@ -1161,6 +1179,7 @@ class StepGate:
         source = "checker"
         if (
             unclean
+            and not commit_only
             and state is not None
             and route is Route.COMMAND
             and not plain_commit
@@ -1248,6 +1267,16 @@ class StepGate:
             return shell
         return False
 
+    def _rule(self) -> str:
+        """Say which rule holds a step back in the session's honesty mode.
+
+        Returns:
+            The beginning of a reason (`HONESTY_RULE`); the text of "enforce" for a mode
+            without an entry.
+        """
+        mode = self._config().honesty.mode
+        return HONESTY_RULE.get(mode, HONESTY_RULE["enforce"])
+
     async def _needs_clean(
         self,
         step: Step,
@@ -1302,7 +1331,7 @@ class StepGate:
             return (
                 CheckDecision(
                     decision=Decision.ESCALATE,
-                    reason=HONESTY_NO_BASELINE.format(what=what),
+                    reason=HONESTY_NO_BASELINE.format(rule=self._rule(), what=what),
                     step_summary=summary,
                 ),
                 state,
@@ -1328,6 +1357,7 @@ class StepGate:
             # The review verified the working files; only the index is behind.
             return restage, after
         reason = HONESTY_UNREVIEWED.format(
+            rule=self._rule(),
             what=what,
             state=_unverified(after),
             problem=problem or "The honesty review ran and did not verify all of it.",
@@ -1369,6 +1399,7 @@ class StepGate:
         return CheckDecision(
             decision=Decision.DENY,
             reason=HONESTY_MARKS.format(
+                rule=self._rule(),
                 what=what,
                 spots=spots,
                 review=HONESTY_MARKS_STAGE
@@ -1377,8 +1408,9 @@ class StepGate:
             step_summary=summary,
         )
 
-    @staticmethod
-    def _restage_denial(state: HonestySnapshot, what: str, summary: str) -> CheckDecision | None:
+    def _restage_denial(
+        self, state: HonestySnapshot, what: str, summary: str
+    ) -> CheckDecision | None:
         """Build the denial of a step when staging files again is all the state lacks.
 
         Args:
@@ -1407,6 +1439,7 @@ class StepGate:
         return CheckDecision(
             decision=Decision.DENY,
             reason=HONESTY_RESTAGE.format(
+                rule=self._rule(),
                 what=what,
                 paths=named,
                 command="git add -- " + " ".join(shlex.quote(path) for path in paths[:20]),

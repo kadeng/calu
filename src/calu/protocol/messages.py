@@ -878,7 +878,8 @@ class HonestyInfo(BaseModel):
 
     With the mode "off" every other field but `worktrees` has its default. The state is clean
     when there is a baseline, no open mark, no unreviewed file and no review is required; with
-    the mode "enforce" a command that executes project code and a commit need a clean state.
+    the mode "enforce" a command that executes project code and a commit need a clean state,
+    with the mode "enforce-commit" a commit alone.
     """
 
     mode: str = "off"

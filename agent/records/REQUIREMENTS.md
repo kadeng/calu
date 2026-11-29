@@ -461,6 +461,18 @@ broken down or extended. Derived requirements and design decisions belong in
     write to system directories should refuse to run outside a container): "Why keep spikes?
     I thought their intent is to learn something. We can keep them in an archived branch and
     remove them from main. If anything depends on them, they should not be a spike."
+56. A mode that enforces honesty at the commit only (stated 2026-11-29): "Currently, honesty
+    enforcement can only be set to off, track and enforce. I would like to add an additional
+    level that enforces honesty, but only before it allows a commit, not before every
+    command that invokes project code like the current enforcement does." Its name, chosen by
+    the owner: "enforce-commit".
+57. A language server for the search of code that uses a changed unit (stated 2026-11-29):
+    "Don't we already utilize a LSP? We should if configured. If not, we should." How it
+    starts: "Auto, sandboxed if we have bubblewrap installed, otherwise unsandboxed as session
+    user. A slight warning in that case logged somewhere is appropriate." On
+    `honesty.dependents`: "honesty.dependents should stay on by default, yes." On the five
+    spike scripts that the testing guide had named and that were removed: "Leave them
+    removed".
 
 ## Soft goals and priorities
 

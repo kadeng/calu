@@ -2210,6 +2210,7 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
     meaning = {
         "off": "nothing is recorded and nothing is blocked",
         "track": "the state is kept and shown; nothing is blocked because of it",
+        "enforce-commit": "code is committed only while the state is clean; it runs anyway",
         "enforce": "code runs and is committed only while the state is clean",
     }
     clean = honesty_clean(model)
