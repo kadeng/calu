@@ -272,3 +272,100 @@ async def test_importing_from_a_package_counts_for_its_init_file(tmp_path: Path)
     (change,) = contract_changes("pkg/__init__.py", "", "print('at import')\n")
     found = await find_dependents(SearchIndex(tmp_path), tmp_path, change)
     assert set(found.units) == {("use.py", ""), ("use2.py", "")}
+
+
+RUST_CALLEE = """/// Print "Hello World".
+pub fn print_something_c() {
+    println!("Hello World");
+}
+
+/// Print it twice.
+pub fn twice() {
+    print_something_c();
+    print_something_c();
+}
+"""
+
+RUST_USER = """use crate::c::print_something_c;
+
+/// Print "Hello World" by calling `print_something_c`.
+pub fn print_something_b() {
+    print_something_c();
+}
+
+/// Does not use it.
+pub fn idle() {}
+
+struct Greeter;
+
+impl Greeter {
+    /// Greets.
+    fn greet(&self) {
+        print_something_c();
+    }
+}
+"""
+
+
+def symbol(name: str, kind: int, first: int, last: int, children: list | None = None) -> dict:
+    """Build one nested symbol of a `textDocument/documentSymbol` answer.
+
+    Args:
+        name: The symbol's name.
+        kind: Its `SymbolKind` of the protocol.
+        first: Its first line (1-based).
+        last: Its last line.
+        children: The symbols inside it.
+
+    Returns:
+        The symbol with its range in the protocol's 0-based lines.
+    """
+    span = {"start": {"line": first - 1, "character": 0}, "end": {"line": last - 1, "character": 0}}
+    return {"name": name, "kind": kind, "range": span, "children": children or []}
+
+
+async def test_in_any_language_the_unit_around_a_use_comes_from_the_language_server(
+    tmp_path: Path,
+) -> None:
+    """Requirement 58: a unit is a function, method or class in every language. For a Rust
+    file, which calu does not parse, the language server's outline names the unit around
+    each use: the functions that call the changed one are to judge again, the function next
+    to them that does not is not, and the changed unit's own definition is left out. A line
+    that only imports the unit, and a comment that mentions it, are no use. Without a
+    language server the unit is not known, and the using file's module stands in. Starts
+    the scripted server; writes into `tmp_path`."""
+    import json
+    import sys
+
+    from calu.refindex.combined import CombinedIndex
+    from calu.refindex.lsp import lsp_index
+
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "c.rs").write_text(RUST_CALLEE, "utf-8")
+    (root / "src" / "b.rs").write_text(RUST_USER, "utf-8")
+    outline = {
+        "src/c.rs": [symbol("print_something_c", 12, 1, 4), symbol("twice", 12, 6, 10)],
+        "src/b.rs": [
+            symbol("print_something_b", 12, 3, 6),
+            symbol("idle", 12, 8, 9),
+            symbol("Greeter", 23, 11, 11),
+            symbol("impl Greeter", 19, 13, 18, [symbol("greet", 6, 14, 17)]),
+        ],
+    }
+    plan = tmp_path / "script.json"
+    plan.write_text(json.dumps({"outline": outline}), "utf-8")
+    server = Path(__file__).with_name("fake_lsp_server.py")
+    change = dependents.ContractChange("src/c.rs", "print_something_c", 0, "greets", "and env")
+    navigator = lsp_index(
+        root, (sys.executable, str(server), str(plan)), "", language="rust", suffixes=(".rs",)
+    )
+    with navigator:
+        found = await find_dependents(CombinedIndex(SearchIndex(root), navigator), root, change)
+    assert set(found.units) == {
+        ("src/b.rs", "print_something_b"),
+        ("src/b.rs", "impl Greeter.greet"),
+        ("src/c.rs", "twice"),
+    }
+    bare = await find_dependents(SearchIndex(root), root, change)
+    assert set(bare.units) == {("src/b.rs", "")}

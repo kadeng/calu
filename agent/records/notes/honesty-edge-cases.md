@@ -374,3 +374,34 @@ edit names it); the refinements for names given by imports and assignments, deco
 import-time code are Python's; the honesty graph's neighbours are found with calu's parser;
 the sandbox is read-only without network, which a server that builds the project
 (rust-analyzer with cargo) will feel.
+
+## 11. The unit around a use, in every language (2026-11-29, evening)
+
+The owner, on section 10: "How do you define unit here? Source file? This is not granular
+enough. I want the granularity that the LSP can provide, so a change in a function's
+contract requires the places where this function is used to be rechecked, but not every
+usage of every function in the same file." And: "We already had a working definition of
+unit, please ensure you don't lose context on the concept."
+
+The definition is the honesty rules': a unit is anything that can be executed, a function,
+method, class, module, script, command or test. A file is a unit only as a module or script.
+Section 10's "each file is judged again as a whole" put the file in place of its functions.
+
+Built: `NavigatorIndex.units_around` names the unit around a line from the language
+server's outline of the file (`textDocument/documentSymbol`, both answer shapes): the
+innermost function, method, constructor, class, struct, interface or enum, with the names of
+what contains it (`impl Greeter.greet`); "" for the file's top level. `find_dependents` uses
+it for every file calu does not parse. A comment line and an import line are no use. The
+whole file is judged again only where no language server outlines it.
+
+A correction to section 10. Its trial result with TypeScript's server was right by accident.
+The server reported no references when asked right after its start, and resolved a call of
+an imported function to the import line of the same file; calu read that as "another unit"
+and dropped the real call. The shortcut that caused it ("a server without a ready message
+counts as ready after 3 s of silence") is removed. A server whose readiness calu cannot
+observe confirms uses and outlines files; no answer of it is complete, and no place is
+dismissed on it. Only basedpyright has a ready message.
+
+Tried again with the real server and several users in one file: `printSomethingB`, `twice`
+and `Greeter.greet` are listed, `Greeter.idle`, which does not call the changed function, is
+not, and the file with its own function of the same name stays for the judge.

@@ -7,7 +7,8 @@ by its first argument:
      "references": {"a.py:5": [["b.py", 2, 6], ...]},      by "<file>:<1-based line>"
      "symbols": [["Base.save", "base.py", 3, 8], ...],     name is the part after the last dot
      "implementations": {"base.py:3": [["a.py", 5, 8]]},
-     "definitions": {"b.py:2": [["a.py", 5, 8]]}}        where the name on that line is defined
+     "definitions": {"b.py:2": [["a.py", 5, 8]]},        where the name on that line is defined
+     "outline": {"a.py": [...]}}       the answer to `textDocument/documentSymbol`, verbatim
 
 It reads no file of the project and writes only its answers.
 """
@@ -78,6 +79,9 @@ def main() -> None:
             key = f"{name}:{params['position']['line'] + 1}"
             table = method.rpartition("/")[2].removesuffix("s") + "s"
             result = [location(root, spot) for spot in script.get(table, {}).get(key, [])]
+        elif method == "textDocument/documentSymbol":
+            name = params["textDocument"]["uri"].removeprefix(root + "/")
+            result = script.get("outline", {}).get(name, [])
         elif method == "workspace/symbol":
             result = [
                 {"name": name.rpartition(".")[2], "kind": 6, "location": location(root, spot)}

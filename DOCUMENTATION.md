@@ -2210,10 +2210,15 @@ project, `request`):
 | without a language server | 2.9 s | 17 s or more | 50 s |
 | with basedpyright's language server | 2.1 s | 13 s or more | 23 s |
 
-**In any language.** The mechanism does not depend on a language. In Python, Calu compares
-the definitions of the edited file itself and names the function around each use. In every
-other language (Rust, C, C++, Go, TypeScript, Java, shell, ...) the honesty checker of the
-edit names the units whose contract changed, and each file that uses one is judged again as
+**In any language.** The mechanism does not depend on a language, and a unit is the same
+everywhere: a function, a method or a class, and a file only as a module or script, for its
+top-level code. In Python, Calu compares the definitions of the edited file itself and
+names the function around each use. In every other language (Rust, C, C++, Go, TypeScript,
+Java, shell, ...) the honesty checker of the edit names the units whose contract changed,
+and the language server's outline of a file names the function, method or class around each
+use. So a changed function makes the functions that use it to judge again, not the other
+functions of the same files. Where the project has no language server for a language, the
+unit around a use is not known, and the file that uses the changed unit is judged again as
 a whole. Tried with Claude Haiku on the same chain of calls in Rust, TypeScript, Go and C.
 
 **The language server.** A language server is a development dependency of the project you
@@ -2229,9 +2234,13 @@ and uses it by itself when the project has it:
 | Java, Kotlin, Ruby, C#, Swift, Lua, Zig, Haskell, OCaml, Dart, Elixir, PHP | the language's usual server | the path |
 
 The server of the changed unit's language is asked; a project with several languages gets
-several servers, each started when first needed. Only Python's was measured on a large
-project; TypeScript's was tried on a small one; the others are known by name and were not
-run. The server is configured where the project configures its tools. The first search of a
+several servers, each started when first needed. Calu believes a server as far as it was
+measured. Python's was measured on a large project and tells Calu when it has read the
+project: its answers can show that a place means another function. Every other server is
+used for the uses it confirms and for its outline of a file, never to rule a place out; a
+trial with TypeScript's server showed that it would have ruled out real calls. What a server
+leaves open, Calu's model reads. The server is configured where the project configures its
+tools. The first search of a
 session takes some seconds longer, while the server reads the project. Calu starts a server
 with as little as it needs, because it parses files that Claude writes:
 
@@ -2266,8 +2275,9 @@ switches the whole feature off.
 
 Limits:
 
-- Outside Python a file that uses a changed unit is judged again as a whole, not function
-  by function, and a contract change made by a shell command is not followed.
+- Outside Python a contract change made by a shell command is not followed, and without a
+  language server for the language a file that uses a changed unit is judged again as a
+  whole.
 - Calls from another language are not followed, nor are entries in configuration files
   such as the scripts of `pyproject.toml`.
 - A name that reaches the unit through a second file (a re-export under another name) is

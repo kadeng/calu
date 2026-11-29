@@ -8,19 +8,21 @@ linter (the owner, requirements 57 and 58).
 
 `KNOWN` lists the servers calu knows by name, so that a project needs no setting for them.
 `honesty.language_servers` names a server for any other file ending, or another command for
-a known one. Only the Python entry was measured (`agent/records/notes/spike-results.md`);
-TypeScript's and bash's servers answered in a trial; the others are listed from their
-documentation and were not run by calu's tests.
+a known one.
+
+How far a server is believed depends on what was measured. Only the Python entry was
+measured on a large project (`agent/records/notes/spike-results.md`) and has a ready
+message, so only its answers can be complete and can show that a place means another unit.
+Every other server is used for two things: the uses it confirms, and its outline of a file,
+which names the function, method or class around a use. A trial with TypeScript's server on
+2026-11-29 showed why: asked right away it reported no reference, and it resolved a call of
+an imported function to the import line, which would have dismissed a real use.
 """
 
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
-QUIET_READY_S = 3.0
-"""How long a server without a known ready message must be silent after its start before its
-answers count as complete (`LspNavigator.quiet_ready_s`)."""
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,9 @@ class ServerKind:
     where the project's own tools are installed."""
     ready_log: str = ""
     """A regular expression for the log message with which the server says that it has read
-    the project; "" if none is known (`QUIET_READY_S` then decides)."""
+    the project; "" if none is known. A server without one is never taken as ready: it
+    confirms uses and outlines files, but an answer of it is not complete, and no place is
+    dismissed because of it (`NavigatorIndex.resolve_blocking`)."""
 
 
 KNOWN: tuple[ServerKind, ...] = (

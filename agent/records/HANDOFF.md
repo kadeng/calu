@@ -94,8 +94,10 @@ scripts stay removed.
 
 **2026-11-29, later (PLAN D304, the note's section 10):** the mechanism is not tied to a
 language (requirement 58). Outside Python the honesty checker of the edit names the changed
-contracts and the using files are judged again as a whole; a session keeps one language
-server per language (`calu.refindex.servers`, `honesty.language_servers`). Live tests with
+contracts, and the language server's outline names the function, method or class around
+each use (the note's section 11); a session keeps one language server per language
+(`calu.refindex.servers`, `honesty.language_servers`). A unit is what the honesty rules
+define; a file is one only as a module or script. Only basedpyright may dismiss a place. Live tests with
 Haiku pass in Rust, TypeScript, Go and C. Lesson of that day: the owner had to say "check
 your assumptions, it should be simple"; read the code before proposing a design.
 
