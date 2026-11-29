@@ -308,8 +308,10 @@ def changed_lines(before: str, after: str) -> tuple[int, int] | tuple[()]:
 def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
     """Return (current content, content after the edit) for Edit/Write/MultiEdit, else None.
 
-    For Write, a file that does not exist or cannot be read has the current content "". The
-    edits of a MultiEdit are applied in order, each to the result of the previous one.
+    For Write, a file that does not exist or cannot be read has the current content "". A
+    Write that carries `Step.prior_text` is a change already written: that text is the
+    content before it, and the file is not read. The edits of a MultiEdit are applied in
+    order, each to the result of the previous one.
 
     Args:
         step: The tool call.
@@ -323,8 +325,10 @@ def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
         ValueError: If the path contains a NUL character.
         AttributeError: If a MultiEdit `edits` entry is not an object.
     """
-    current = _read_text(file_path)
     inp = step.tool_input
+    if step.tool_name == "Write" and step.prior_text is not None:
+        return step.prior_text, str(inp.get("content", ""))
+    current = _read_text(file_path)
     if step.tool_name == "Write":
         return current or "", str(inp.get("content", ""))
     if current is None:

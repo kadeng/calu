@@ -750,6 +750,15 @@ class HonestyConfig(ConfigModel):
     (`calu honesty trust`, `/trust`). With unreviewed files an honesty review decides. Under
     `enforce` the allow lists do not skip the command checker while the state is not clean.
     Editing is never blocked. Default `off`."""
+    check_human_edits: bool = False
+    """Check the user's own saves for honesty, as Claude's edits are checked. Off by default.
+    On: each save of a file in an editor that is attached to the session (the VSCode
+    extension, the PyCharm plugin) goes to the honesty checker. Marks are opened and closed,
+    an honest file counts as verified, and the code that uses a unit whose contract the save
+    changed is to judge again. Nothing is blocked and nobody is asked: the save has
+    happened already. The session's log says what the check found. Each save costs one call
+    of the honesty checker's model. It needs `mode` other than "off" and the honesty checker
+    enabled; a save made outside an attached editor is not seen."""
     rules: str | None = None
     """The honesty standard the checkers that judge changes read: what dishonesty is and what an
     API contract must say (agent/records/PLAN.md D181). Empty uses the rules calu ships

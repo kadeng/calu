@@ -671,6 +671,28 @@ PROJECT_SERVER_REFUSED = (
 """The log line when a language server in the project's environment is passed over
 (`Session._server_for`)."""
 
+HUMAN_EDIT_NOTE = (
+    "This change is a save of the user in an editor, not a tool call of Claude. It is "
+    "already written to the file; the diff shows what the save changed. Judge the code as "
+    "it is after the save."
+)
+"""The note the honesty checker gets with a save of the user (`Session._check_human_edit`)."""
+
+HUMAN_EDIT_HONEST = "honesty: your save of {path} was checked: honest"
+"""The log line after a save of the user that the honesty checker found honest."""
+
+HUMAN_EDIT_FOUND = "honesty: your save of {path} was checked: {found}"
+"""The log line after a save of the user that the honesty checker did not pass."""
+
+HUMAN_EDIT_NO_CHECKER = (
+    "honesty: honesty.check_human_edits is on, but no honesty checker is enabled for edits; "
+    "the save was not checked"
+)
+"""The log line when a save cannot be checked because no checker judges honesty."""
+
+HUMAN_EDIT_FAILED = "honesty: the check of your save of {path} failed ({error})"
+"""The log line when the check of a save of the user raised."""
+
 CONTRACT_UNCHANGED = (
     "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
     "checker of the edit); the code that uses it keeps its status"
@@ -921,6 +943,9 @@ class Session:
         long as each file has the same modification time and size."""
         self._graph_lock = anyio.Lock()
         """Held while the units around the graph's units are looked up (`honesty_graph`)."""
+        self._human_checks = anyio.Lock()
+        """Held while a save of the user is checked for honesty (`_check_human_edit`), so
+        that saves are checked one after the other."""
         self._navigators: dict[str, NavigatorIndex] = {}
         """The language servers of this session by language id (`calu.refindex.servers`),
         each started with its first question and kept until the session stops."""
@@ -1658,14 +1683,21 @@ class Session:
     async def human_diff(
         self, path: str, before: str, after: str, client: str = "unknown"
     ) -> HumanDiffAddResult:
-        """Record the diff of one save of the user in an editor (`human_diffs.add`, D253).
+        """Take one save of the user in an editor (`human_diffs.add`, D253).
 
-        Records nothing unless `human_diffs.enabled` is on and git tracks the file in its
-        checkout; never for a file inside calu's own output (the human diffs, the traces),
-        for equal texts or for text with a NUL character. The diff is written as it is,
-        without redaction (`calu.human_diffs.record`). Side effects: appends a block to the
-        file of that path, user and day; creates the directory with its `.gitignore`; runs
-        the cleanup of old `*.tmp.diff` files when the last one is more than a day ago.
+        Two things happen, each only if its setting is on:
+
+        - `human_diffs.enabled`: the diff is recorded, if git tracks the file in its checkout.
+          It is written as it is, without redaction (`calu.human_diffs.record`).
+        - `honesty.check_human_edits` (with `honesty.mode` not "off"): the save is checked for
+          honesty in the background (`_check_human_edit`); this call does not wait for it.
+
+        Neither happens for a file inside calu's own output (the human diffs, the traces),
+        for equal texts or for text with a NUL character.
+
+        Side effects: appends a block to the file of that path, user and day; creates the
+        directory with its `.gitignore`; runs the cleanup of old `*.tmp.diff` files when the
+        last one is more than a day ago; starts the honesty check as a task of the session.
 
         Args:
             path: The file, relative to the workspace, with "/" separators.
@@ -1674,7 +1706,8 @@ class Session:
             client: The client's name, written into the block.
 
         Returns:
-            Whether the feature is on, whether a diff was written, the file and the reason.
+            Whether the session wants to hear of saves (one of the two settings is on),
+            whether a diff was written, the file, and the reason when none was.
 
         Raises:
             SessionError: If `path` is absolute, empty or has a `..` segment.
@@ -1682,7 +1715,9 @@ class Session:
         cfg = self.config.human_diffs
         if not path or path.startswith("/") or ".." in path.split("/") or "\x00" in path:
             raise SessionError(f"{path!r} is not a path relative to the workspace")
-        if not cfg.enabled:
+        honesty = self.config.honesty
+        checked = honesty.mode != "off" and honesty.check_human_edits
+        if not cfg.enabled and not checked:
             return HumanDiffAddResult(enabled=False, reason="off")
         own = [cfg.directory, *([self._trace_dir] if self._trace_dir else [])]
         if any(path == mine or path.startswith(mine + "/") for mine in own):
@@ -1691,6 +1726,12 @@ class Session:
             return HumanDiffAddResult(enabled=True, reason="unchanged")
         if "\x00" in before or "\x00" in after:
             return HumanDiffAddResult(enabled=True, reason="binary")
+        if checked:
+            self._spawn(self._check_human_edit, path, before, after)
+        if not cfg.enabled:
+            return HumanDiffAddResult(
+                enabled=True, reason="human_diffs.enabled is off; the save is checked for honesty"
+            )
         file = self.workspace / path
         if not await anyio.to_thread.run_sync(human_diffs.is_tracked, file):
             return HumanDiffAddResult(enabled=True, reason="not tracked by git")
@@ -1741,6 +1782,129 @@ class Session:
                     f"{cfg.keep_days} days below {cfg.directory}",
                 )
             )
+
+    async def _check_human_edit(self, path: str, before: str, after: str) -> None:
+        """Check one save of the user for honesty, as an edit of Claude's is checked.
+
+        The save is shown to the honesty checkers of the edit route as a Write of the saved
+        text, with the text before it (`Step.prior_text`) and a note that it is the user's
+        own save and already written. No other checker runs, nothing is blocked and nobody
+        is asked: the save has happened. Then, as after a tool call of Claude:
+
+        - the checkers' marks are recorded (`_apply_record`);
+        - the file is verified at the saved content if the checkers passed it, the text
+          before the save was the file's last clean text, and the file still has the saved
+          text (compared without regard to line ends);
+        - the code that uses a unit whose contract the save changed is recorded as to judge
+          again (`_judge_dependents`), unless the checker said that the contract stays as it
+          was.
+
+        Saves are checked one after the other. The step is not stored in the database.
+
+        Side effects: model calls of the honesty checker; changes the honesty state; emits
+        `log` events that say what the check found, and `honesty.update`. Never raises: a
+        failure is logged.
+
+        Args:
+            path: The saved file, relative to the workspace.
+            before: Its text before the save.
+            after: The saved text.
+        """
+        async with self._human_checks:
+            try:
+                checkers = [c for c in self.checkers.get(Route.EDIT, []) if c.judges_honesty]
+                if not checkers:
+                    await self._emit_safely(Log(level="warning", message=HUMAN_EDIT_NO_CHECKER))
+                    return
+                target = self.workspace / path
+                state = await anyio.to_thread.run_sync(self._state_for_path, target)
+                snapshot = await anyio.to_thread.run_sync(state.snapshot)
+                step = Step(
+                    tool_name="Write",
+                    tool_input={"file_path": str(target), "content": after},
+                    prior_text=before,
+                    cwd=str(self.workspace),
+                    notes=[HUMAN_EDIT_NOTE, snapshot.note((state.key(target),))],
+                )
+                context = self.context.check_context()
+                runs: list[tuple[Checker, CheckOutcome]] = []
+                for checker in checkers:
+                    with anyio.fail_after(CHECKER_DEADLINE_S):
+                        runs.append((checker, await checker.run(step, context)))
+                passed = all(run.decision.decision is Decision.PASS for _checker, run in runs)
+
+                def facts() -> tuple[str | None, list[ContractChange]]:
+                    """Read what the file and the state say about the save.
+
+                    Returns:
+                        (the SHA-256 of the file's bytes if the file still holds the saved
+                        text and the text before the save was its last clean text, else
+                        None; the contract changes calu finds itself in the save).
+                    """
+                    data = read_regular(target) if target.exists() else None
+                    same = data is not None and (
+                        data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                        == after.replace("\r\n", "\n")
+                    )
+                    clean_before = (state.earlier_text(target) or "").replace(
+                        "\r\n", "\n"
+                    ) == before.replace("\r\n", "\n")
+                    digest = (
+                        hashlib.sha256(data).hexdigest()
+                        if data is not None and same and clean_before
+                        else None
+                    )
+                    return digest, contract_changes(path, before, after)
+
+                expected, contracts = await anyio.to_thread.run_sync(facts)
+                if not self.config.honesty.dependents:
+                    contracts = []
+                kept = {
+                    mark.symbol
+                    for _checker, run in runs
+                    for mark in run.decision.contract_unchanged
+                }
+                contracts = [c for c in contracts if not (c.qualname in kept and c.after)]
+                contracts += self._named_contracts(str(target), runs)
+                pending = PendingHonesty(
+                    marks=[
+                        (
+                            checker.name,
+                            list(run.decision.marks_dirty),
+                            list(run.decision.marks_clean),
+                        )
+                        for checker, run in runs
+                        if run.decision.marks_dirty or run.decision.marks_clean
+                    ],
+                    edit_path=str(target),
+                    expected_sha256=expected,
+                    checked=passed,
+                    contracts=contracts,
+                )
+                found = "; ".join(
+                    run.decision.comment.strip() or run.decision.reason.strip()
+                    for _checker, run in runs
+                    if run.decision.marks_dirty or run.decision.decision is not Decision.PASS
+                )
+                await self._emit_safely(
+                    Log(
+                        level="warning" if found else "info",
+                        message=(HUMAN_EDIT_FOUND if found else HUMAN_EDIT_HONEST).format(
+                            path=path, found=found
+                        ),
+                    )
+                )
+                await self._apply_record(pending)
+                if pending.contracts:
+                    await self._judge_dependents(pending.contracts)
+            except Exception as exc:
+                log.exception("checking a save of the user for honesty failed")
+                await self._emit_safely(
+                    Log(
+                        level="warning",
+                        message=HUMAN_EDIT_FAILED.format(path=path, error=type(exc).__name__),
+                    )
+                )
 
     async def honesty_review(
         self,
@@ -2656,7 +2820,7 @@ class Session:
         else:
             same = []
         if checked and edit_path is not None:
-            followed += self._named_contracts(edit_path, decided)
+            followed += self._named_contracts(edit_path, decided.runs)
         self._run_state.call(step.tool_use_id).honesty = PendingHonesty(
             marks=marks,
             edit_path=edit_path,
@@ -6817,7 +6981,9 @@ class Session:
             log.exception("finding the contract changes of an edit failed")
             return []
 
-    def _named_contracts(self, edit_path: str, decided: Decided) -> list[ContractChange]:
+    def _named_contracts(
+        self, edit_path: str, runs: Sequence[tuple[Checker, CheckOutcome]]
+    ) -> list[ContractChange]:
         """Take the contract changes that the honesty checker named for an edited file.
 
         calu compares the definitions of a file itself where it can parse the language
@@ -6827,7 +6993,7 @@ class Session:
 
         Args:
             edit_path: The edited file, absolute.
-            decided: The gate's decision with the checkers' answers.
+            runs: The checkers that judged the edit, each with its answer.
 
         Returns:
             One change per named unit, with the file's path relative to the session
@@ -6844,7 +7010,7 @@ class Session:
             return []
         found: list[ContractChange] = []
         seen: set[str] = set()
-        for checker, run in decided.runs:
+        for checker, run in runs:
             if not checker.judges_honesty:
                 continue
             for note in run.decision.contract_changed:

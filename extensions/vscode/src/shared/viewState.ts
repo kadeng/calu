@@ -492,6 +492,11 @@ export interface ViewState {
    */
   honestyStored: string | null;
   /**
+   * `honesty.check_human_edits` as calu's settings store it for the session's project (the
+   * user's own saves are checked for honesty); `null` if not known.
+   */
+  checkHumanEdits: boolean | null;
+  /**
    * A session request that waits for the calu server (`ide.start`); `null` otherwise. `slow`
    * is set after a few seconds without an answer: no server may be running.
    */
@@ -555,6 +560,7 @@ export interface ViewState {
  *   session; the recorded turns that the replay does not cover are put above the transcript
  *   (see `applyHistory`);
  * - `ui.honestyStored` `{mode}`: `honesty.mode` as calu's settings store it (`null` = unknown);
+ * - `ui.checkHumanEdits` `{value}`: `honesty.check_human_edits` as calu's settings store it (`null` = unknown);
  * - `ui.starting` `{title, slow}` or `{}`: a session request waits for the server / is over;
  * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open;
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
@@ -673,6 +679,7 @@ export function initialViewState(): ViewState {
     pause: { paused: false, until: null },
     honesty: null,
     honestyStored: null,
+    checkHumanEdits: null,
     starting: null,
     usage: { rateLimits: [], costUsd: null, numTurns: 0, context: null },
     usagePanel: null,
@@ -1551,6 +1558,8 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return applyHistory(state, p);
     case 'ui.honestyStored':
       return { ...state, honestyStored: str(p.mode) && p.mode ? p.mode : null };
+    case 'ui.checkHumanEdits':
+      return { ...state, checkHumanEdits: typeof p.value === 'boolean' ? p.value : null };
     case 'ui.starting':
       return { ...state, starting: str(p.title) ? { title: p.title, slow: p.slow === true } : null };
     case 'ui.detached': {
@@ -2070,6 +2079,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
     starting: null,
     honesty: parseHonesty(snapshot.honesty),
     honestyStored: resumed ? state.honestyStored : null,
+    checkHumanEdits: resumed ? state.checkHumanEdits : null,
     usage: { ...next.usage, rateLimits: parseRateLimits(snapshot.rate_limits), context: resumed ? next.usage.context : null },
     focus: firstOpen ? { tab: firstOpen.agentKey, seq: (state.focus?.seq ?? 0) + 1 } : state.focus,
     lastSeq: Math.max(next.lastSeq, snapshotSeq),

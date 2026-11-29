@@ -447,7 +447,9 @@ class HumanDiffAddResult(BaseModel):
     """Result of `human_diffs.add`."""
 
     enabled: bool
-    """`human_diffs.enabled`. An editor that hears False may send nothing for a while."""
+    """Whether the session wants to hear of saves: `human_diffs.enabled` is on, or the saves
+    are checked for honesty (`honesty.check_human_edits`). An editor that hears False may
+    send nothing for a while."""
     recorded: bool = False
     """True if a diff was written."""
     file: str | None = None

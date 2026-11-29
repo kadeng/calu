@@ -485,6 +485,11 @@ broken down or extended. Derived requirements and design decisions belong in
     tested with python at the moment, but please ensure we're not tying this to python or
     any other language." And: "Please check your assumptions, this is not tied to python as
     far as I know, it should be simple to do."
+59. The user's own edits can be checked for honesty (stated 2026-11-29): "Add a feature: Human
+    edits can be checked for honesty, too. This is great for manually testing scenarios."
+    "Optionally, of course. Must be enabled with a checkbox." "In VSCode only, don't bother
+    for the others." "If Pycharm is easy, also add it there. It has no equivalent in the web
+    ui."
 
 ## Soft goals and priorities
 

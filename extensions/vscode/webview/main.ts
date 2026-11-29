@@ -564,6 +564,7 @@ function buildHonestyMenu(): HTMLElement {
     menu.append(actionButton(texts[m], 'honestyMode', { class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(m === mode), 'data-id': m }));
   }
   const stored = honestyStoredNote(h, view.honestyStored);
+  menu.append(buildCheckHumanEditsEntry(mode === 'off'));
   menu.append(
     el(
       'div',
@@ -602,6 +603,36 @@ function buildHonestyMenu(): HTMLElement {
 }
 
 /**
+ * Build the checkbox "Check my own saves" of the honesty menu (`honesty.check_human_edits`).
+ * It is disabled while the honesty mode is "off", because the setting has no effect then.
+ *
+ * @param modeOff True if the honesty mode is "off".
+ * @returns A `menuitemcheckbox` button with a second line that explains it.
+ */
+function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
+  const on = view.checkHumanEdits === true;
+  const button = actionButton('', 'checkHumanEdits', {
+    class: 'menu-item',
+    role: 'menuitemcheckbox',
+    'aria-checked': String(on),
+    title: 'Each save in this editor is checked for honesty, like an edit of Claude\'s. Costs one checker call per save.',
+    'data-testid': 'honesty-check-human-edits',
+  });
+  button.append(
+    el('div', undefined, 'Check my own saves'),
+    el(
+      'div',
+      'menu-note',
+      modeOff
+        ? 'Needs an honesty mode other than "Off".'
+        : "Each save in this editor is checked for honesty, like an edit of Claude's. Costs one checker call per save.",
+    ),
+  );
+  button.disabled = modeOff;
+  return button;
+}
+
+/**
  * Open the honesty menu below its chip, or close it if it is open.
  *
  * @returns Nothing.
@@ -637,7 +668,7 @@ function renderHeader(): void {
     const anchor = sessionSlot.querySelector('button');
     if (anchor) refreshPopup('sessions', buildSessionMenu(), { anchor });
   }
-  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
+  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
   if (setSection(quickSlot, quickSig, buildQuickRow)) {
     const anchor = quickSlot.querySelector('[data-testid="header-honesty"]');
     if (anchor) refreshPopup('honesty', buildHonestyMenu(), { anchor });
@@ -2002,6 +2033,9 @@ function onClick(event: MouseEvent): void {
     case 'honestyMode':
       closePopup();
       vscode.postMessage({ type: 'setHonestyMode', mode: data.id as HonestyMode });
+      return;
+    case 'checkHumanEdits':
+      vscode.postMessage({ type: 'setCheckHumanEdits', value: actionEl.getAttribute('aria-checked') !== 'true' });
       return;
     case 'honestyClear':
       vscode.postMessage({ type: 'honestyClear', markId: Number(data.id) });

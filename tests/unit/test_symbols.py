@@ -156,6 +156,24 @@ def test_an_edit_step_shows_the_contract_of_a_unit_it_newly_calls(tmp_path: Path
     )
 
 
+def test_a_change_that_is_written_already_is_shown_against_its_prior_text(tmp_path: Path) -> None:
+    """A save of the user is judged after it happened: the file already holds the new text.
+    The step carries the text before the save, and the diff is made against that, not
+    against the file. Writes one file into `tmp_path`."""
+    after = BEFORE.replace("sorted.", "in their order.")
+    (tmp_path / "parser.py").write_text(after, encoding="utf-8")
+    step = Step(
+        tool_name="Write",
+        tool_input={"file_path": "parser.py", "content": after},
+        prior_text=BEFORE,
+        cwd=str(tmp_path),
+    )
+    shown = render_step(step, tmp_path)
+    assert '-        """Return the fields of `text`, sorted.' in shown
+    assert '+        """Return the fields of `text`, in their order.' in shown
+    assert "`Parser.parse`, line 7: the docstring changed" in shown
+
+
 def test_a_new_file_and_a_text_file_get_no_contract_section(tmp_path: Path) -> None:
     for name, content in (("new.py", "def f():\n    return 1\n"), ("notes.md", "# Notes\n")):
         step = Step(
