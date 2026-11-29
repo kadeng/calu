@@ -309,7 +309,7 @@ common actions one click away and the rest in the settings dialog:
 
 calu's own features one click away: a header row of three quiet buttons - **Checkers** (opens
 the instructions picker), **Context** (the checker context document), **Honesty** (a chip
-showing the mode and state; its menu switches off / track / enforce through
+showing the mode and state; its menu switches off / track / enforce before commits / enforce through
 `ide.settings.set honesty.mode`, shows open marks and "Review now", "Trust HEAD").
 
 ## 8. Passwords: at most one, once (the owner, 2026-11-18)

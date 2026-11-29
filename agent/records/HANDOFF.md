@@ -2,7 +2,7 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D302, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D303, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
 ## Pick up here
@@ -80,6 +80,14 @@ sections 5 to 7 have the cases, the measurements and the live results):
   definitions whose contract stays the same (`contract_unchanged`); their users are not
   judged again. The note's section 8 has the measurement, and a regression of one
   evaluation case that a fourth step in the checker's instructions (the name alone) fixed.
+
+**2026-11-29 (PLAN D303, the note's section 9):** `honesty.mode` has the value
+"enforce-commit" (a clean state before a commit only), in the core, the terminal clients,
+both editor extensions and the rebuilt web pane; not seen in a UI. A language server is used
+by itself when `basedpyright-langserver` is on the path, started as the session's user,
+without calu's keys and inside bubblewrap (bare with a logged warning without it). The owner
+decided that `honesty.dependents` stays on by default and that the five removed spike
+scripts stay removed.
 
 Open, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract

@@ -45,9 +45,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
+from calu.refindex.launch import Launch, Launcher, plain
 from calu.refindex.navigator import NavigatorError, NavigatorIndex, Position, name_column
 
 BASEDPYRIGHT = ("basedpyright-langserver", "--stdio")
@@ -86,6 +87,9 @@ class LspClient:
 
     command: tuple[str, ...]
     root: Path
+    launch: Launch | None = None
+    """How the process is started (`calu.refindex.launch`); None starts `command` as it is,
+    with calu's environment."""
     _process: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
     _next_id: int = field(default=0, init=False, repr=False)
     _answers: dict[int, dict[str, Any]] = field(default_factory=dict, init=False, repr=False)
@@ -96,18 +100,25 @@ class LspClient:
     def start(self) -> None:
         """Start the server process and the thread that reads its messages.
 
-        Side effects: starts `command` in `root` with its error output discarded.
+        Side effects: starts `command` in `root` with its error output discarded, or the
+        command line and options of `launch` if one is given.
 
         Raises:
             LspError: If the command cannot be started.
         """
+        launch = self.launch or Launch(self.command)
         try:
-            self._process = subprocess.Popen(
-                self.command,
-                cwd=self.root,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+            # The options never switch the pipes to text mode; the cast says so.
+            self._process = cast(
+                "subprocess.Popen[bytes]",
+                subprocess.Popen(
+                    launch.command,
+                    cwd=self.root,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    **launch.options,
+                ),
             )
         except OSError as exc:
             raise LspError(f"{self.command[0]} could not be started ({exc}).") from exc
@@ -280,6 +291,11 @@ class LspNavigator:
     """The protocol's language id of the files the server reads."""
     suffixes: tuple[str, ...] = (".py", ".pyi")
     """The endings of the file names the server understands."""
+    launcher: Launcher = plain
+    """Decides how the server process is started (`calu.refindex.launch`): a session passes
+    `confined`."""
+    launched: Launch | None = field(default=None, init=False)
+    """How the server was started at the last `start`; None before the first."""
     _client: LspClient | None = field(default=None, init=False, repr=False)
     _ready: bool = field(default=False, init=False, repr=False)
     _quiet_until: float = field(default=0.0, init=False, repr=False)
@@ -318,7 +334,8 @@ class LspNavigator:
         if self._client is None:
             if shutil.which(self.command[0]) is None:
                 raise LspError(f"The language server {self.command[0]} is not installed.")
-            client = LspClient(self.command, self.root)
+            self.launched = self.launcher(self.command, self.root)
+            client = LspClient(self.command, self.root, self.launched)
             client.start()
             try:
                 client.request("initialize", self._initialize(), timeout=START_TIMEOUT_S)
@@ -445,7 +462,11 @@ class LspNavigator:
             requests the navigator uses.
         """
         return {
-            "processId": os.getpid(),
+            # A server watches this process and ends when it is gone. Inside a sandbox with
+            # its own process namespace it cannot see calu's process, so none is named.
+            "processId": (
+                None if self.launched is not None and self.launched.sandboxed else os.getpid()
+            ),
             "rootUri": self.root.as_uri(),
             "workspaceFolders": [{"uri": self.root.as_uri(), "name": self.root.name}],
             "capabilities": {
@@ -535,6 +556,7 @@ def lsp_index(
     root: Path,
     command: tuple[str, ...] = BASEDPYRIGHT,
     ready_log: str = BASEDPYRIGHT_READY,
+    launcher: Launcher = plain,
 ) -> NavigatorIndex:
     """Build the reference index on a language server.
 
@@ -542,8 +564,10 @@ def lsp_index(
         root: The project directory.
         command: The server's command line.
         ready_log: Its ready message (`LspNavigator.ready_log`).
+        launcher: Decides how the server process is started; a session passes
+            `calu.refindex.launch.confined`.
 
     Returns:
         The index; the server starts with its first question.
     """
-    return NavigatorIndex(root, LspNavigator(root, command, ready_log))
+    return NavigatorIndex(root, LspNavigator(root, command, ready_log, launcher=launcher))

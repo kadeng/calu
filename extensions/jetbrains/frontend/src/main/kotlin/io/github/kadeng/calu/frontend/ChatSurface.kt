@@ -50,6 +50,7 @@ import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.logic.CLAUDE_EFFORTS
 import io.github.kadeng.calu.logic.CLAUDE_MODELS
 import io.github.kadeng.calu.logic.CardAction
+import io.github.kadeng.calu.logic.HONESTY_MODES
 import io.github.kadeng.calu.logic.OutgoingImage
 import io.github.kadeng.calu.logic.REWIND_CONFIRM_DETAIL
 import io.github.kadeng.calu.logic.REWIND_CONFIRM_TITLE
@@ -948,8 +949,9 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
     private fun honestyMenu() {
         val menu = JBPopupMenu()
         val h = state.honesty
-        for (mode in listOf("off", "track", "enforce")) {
-            menu.add((if ((h?.mode ?: "off") == mode) "● " else "    ") + "Mode: $mode").addActionListener { host.act("setHonesty", args("mode" to mode)) }
+        for (mode in HONESTY_MODES) {
+            val label = if (mode == "enforce-commit") "enforce before commits" else mode
+            menu.add((if ((h?.mode ?: "off") == mode) "● " else "    ") + "Mode: $label").addActionListener { host.act("setHonesty", args("mode" to mode)) }
         }
         if (h != null && h.marks.isNotEmpty()) {
             menu.addSeparator()

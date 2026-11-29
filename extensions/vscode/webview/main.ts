@@ -479,7 +479,7 @@ function buildGraphButton(attached: boolean): HTMLButtonElement {
     : !attached
       ? 'The honesty graph needs an attached session.'
       : !on
-        ? 'The honesty graph needs code honesty: choose "track" or "enforce" in the Honesty menu.'
+        ? 'The honesty graph needs code honesty: choose any mode but "off" in the Honesty menu.'
         : 'Show the honesty state as a graph: the units that are dishonest, changed or to judge again, and what uses them';
   const button = actionButton('', 'honestyGraph', {
     class: `quiet-button graph-toggle${ui.graph ? ' active' : ''}`,
@@ -557,6 +557,7 @@ function buildHonestyMenu(): HTMLElement {
   const texts: Record<HonestyMode, string> = {
     off: 'Off',
     track: 'Track: record marks and unreviewed files',
+    'enforce-commit': 'Enforce before commits: a git commit needs a clean state',
     enforce: 'Enforce: project code and commits need a clean state',
   };
   for (const m of HONESTY_MODES) {

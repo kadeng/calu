@@ -173,6 +173,11 @@ describe('modeSentences', () => {
       enforce: 'additionally, a command needs a clean state.',
     });
     expect(modeSentences('off: a. track: b.', ['off', 'track', 'enforce'])).toEqual({ off: 'a.', track: 'b.' });
+    expect(modeSentences('`track`: a. `enforce-commit`: b. `enforce`: c.', ['off', 'track', 'enforce-commit', 'enforce'])).toEqual({
+      track: 'a.',
+      'enforce-commit': 'b.',
+      enforce: 'c.',
+    });
     expect(modeSentences('No markers here.', ['off'])).toEqual({});
   });
 });

@@ -487,7 +487,7 @@ export interface ViewState {
   honesty: HonestyInfo | null;
   /**
    * `honesty.mode` as calu's settings store it for the session's project ("off", "track",
-   * "enforce"); `null` if not known. A session reads a changed mode by itself and reports it
+   * "enforce-commit", "enforce"); `null` if not known. A session reads a changed mode by itself and reports it
    * with `honesty.update`; until then (or if it never does) the header shows both.
    */
   honestyStored: string | null;

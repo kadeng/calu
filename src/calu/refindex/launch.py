@@ -1,0 +1,153 @@
+"""How calu starts a language server for the reference index.
+
+A language server parses the files of the project, which the supervised agent writes, and
+reads the project's own configuration files. calu starts it itself, outside Claude Code's
+sandbox. So it is started with as little as it needs (the owner's decision of 2026-11-29):
+
+- as the user calu works for, not as calu's own user, when calu runs privileged
+  (`calu.asuser.child`);
+- without the checkers' provider keys and calu's own secrets in its environment;
+- inside bubblewrap (`bwrap`) if that is installed and can start a sandbox: the whole file
+  system read-only, an empty `/tmp`, calu's own directories hidden, no network, its own
+  process and IPC namespaces.
+
+Without bubblewrap the server starts with the first two measures only, and `Launch.note`
+says why; the session logs that once as a warning.
+"""
+
+import os
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from calu import asuser
+from calu.config import CALU_SECRET_ENV, PROVIDER_KEYS, calu_private_paths
+
+PROBE_TIMEOUT_S = 10.0
+"""Longest wait for the trial run that shows whether bubblewrap can start a sandbox."""
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How one program is started: the command line and the options for `subprocess.Popen`."""
+
+    command: tuple[str, ...]
+    """The command line to run; with a sandbox, bubblewrap's command line around the
+    program's."""
+    options: dict[str, Any] = field(default_factory=dict[str, Any])
+    """Further keyword arguments for `subprocess.Popen`: the environment and, when calu
+    runs privileged, the user and groups."""
+    sandboxed: bool = False
+    """True if the program runs inside bubblewrap."""
+    note: str = ""
+    """Why it does not run inside bubblewrap; "" if it does, or if no sandbox was asked for."""
+
+
+type Launcher = Callable[[tuple[str, ...], Path], Launch]
+"""Decides how a command is started in a project directory."""
+
+
+def plain(command: tuple[str, ...], root: Path) -> Launch:
+    """Start a command as calu's own process would, with calu's environment.
+
+    For tools and tests that run a language server on their own files.
+
+    Args:
+        command: The command line.
+        root: The project directory, unused.
+
+    Returns:
+        The command as it is, with no further options.
+    """
+    return Launch(command)
+
+
+def clean_environment() -> dict[str, str]:
+    """Return calu's environment without what a started program must not see.
+
+    Returns:
+        The variables of `os.environ` except the checkers' provider keys
+        (`calu.config.PROVIDER_KEYS`), `ANTHROPIC_API_KEY` and calu's own secrets
+        (`CALU_SECRET_ENV`).
+    """
+    hidden = {*PROVIDER_KEYS, *CALU_SECRET_ENV, "ANTHROPIC_API_KEY"}
+    return {name: value for name, value in os.environ.items() if name not in hidden}
+
+
+def sandbox_prefix(root: Path) -> list[str]:
+    """Build the bubblewrap command line in front of a program's own.
+
+    Args:
+        root: The project directory; the program starts in it.
+
+    Returns:
+        `bwrap` with: the whole file system read-only, fresh `/dev` and `/proc`, an empty
+        writable `/tmp`, the project directory read-only once more (it may lie below
+        `/tmp`), an empty directory over each of calu's own directories that exists
+        (`calu.config.calu_private_paths`), no network, own process and IPC namespaces, a
+        new terminal session, and `root` as the working directory. The list ends with "--".
+
+        Not used: `--die-with-parent`. The kernel ties that to the thread that started the
+        program, and a session starts the server from a worker thread that ends after a few
+        idle seconds, which would end the server too. The server ends when its client closes
+        it or its input closes.
+    """
+    hidden: list[str] = []
+    for path in calu_private_paths():
+        if Path(path).is_dir():
+            hidden += ["--tmpfs", path]
+    return [
+        "bwrap",
+        "--ro-bind", "/", "/",
+        "--dev", "/dev",
+        "--proc", "/proc",
+        "--tmpfs", "/tmp",
+        "--ro-bind", str(root), str(root),
+        *hidden,
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--new-session",
+        "--chdir", str(root),
+        "--",
+    ]  # fmt: skip
+
+
+def confined(command: tuple[str, ...], root: Path) -> Launch:
+    """Decide how a language server is started for a session: confined as far as possible.
+
+    Side effects: looks for `bwrap` on the path and, if it is there, runs `true` inside the
+    sandbox once (at most `PROBE_TIMEOUT_S`) to see whether a sandbox can be started here: a
+    container or a kernel setting can forbid it.
+
+    Args:
+        command: The language server's command line.
+        root: The project directory.
+
+    Returns:
+        The start as the user calu works for and with `clean_environment`. Inside bubblewrap
+        (`sandbox_prefix`) if the trial run succeeded; otherwise the bare command, with
+        `note` saying that bubblewrap is not installed or why it could not start.
+    """
+    options = asuser.child(clean_environment())
+    if shutil.which("bwrap") is None:
+        return Launch(command, options, note="bubblewrap (bwrap) is not installed")
+    prefix = sandbox_prefix(root)
+    try:
+        trial = subprocess.run(
+            [*prefix, "true"],
+            capture_output=True,
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+            **options,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Launch(command, options, note=f"bubblewrap could not be started ({exc})")
+    if trial.returncode != 0:
+        said = trial.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        why = said[0][:200] if said else f"exit status {trial.returncode}"
+        return Launch(command, options, note=f"bubblewrap could not start a sandbox ({why})")
+    return Launch((*prefix, *command), options, sandboxed=True)

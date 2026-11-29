@@ -224,6 +224,10 @@ class SettingsViewTest {
             modeSentences(text, listOf("off", "track", "enforce")),
         )
         assertEquals(mapOf("off" to "a.", "track" to "b."), modeSentences("off: a. track: b.", listOf("off", "track", "enforce")))
+        assertEquals(
+            mapOf("track" to "a.", "enforce-commit" to "b.", "enforce" to "c."),
+            modeSentences("`track`: a. `enforce-commit`: b. `enforce`: c.", listOf("off", "track", "enforce-commit", "enforce")),
+        )
         assertEquals(emptyMap<String, String>(), modeSentences("No markers here.", listOf("off")))
     }
 

@@ -618,7 +618,7 @@ export class ChatHost implements Disposable {
    * running session reads the change by itself and reports it (`honesty.update`); if it has
    * not done so after `MODE_ANNOUNCE_MS`, the chat says that the session still uses its mode.
    *
-   * @param mode "off", "track" or "enforce".
+   * @param mode "off", "track", "enforce-commit" or "enforce".
    * @returns A promise that resolves when the mode was stored and the notice was shown.
    * @throws (rejects) Error if the setting cannot be stored.
    */

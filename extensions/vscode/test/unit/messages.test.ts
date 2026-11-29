@@ -131,6 +131,7 @@ describe('parseWebviewMessage', () => {
     expect(parseWebviewMessage({ type: 'rewindBefore', turn: 3, uuid: 'u-1' })).toEqual({ type: 'rewindBefore', turn: 3, uuid: 'u-1' });
     expect(parseWebviewMessage({ type: 'forkBefore', turn: 2 })).toEqual({ type: 'forkBefore', turn: 2 });
     expect(parseWebviewMessage({ type: 'setHonestyMode', mode: 'enforce' })).toEqual({ type: 'setHonestyMode', mode: 'enforce' });
+    expect(parseWebviewMessage({ type: 'setHonestyMode', mode: 'enforce-commit' })).toEqual({ type: 'setHonestyMode', mode: 'enforce-commit' });
     expect(parseWebviewMessage({ type: 'honestyClear', markId: 4 })).toEqual({ type: 'honestyClear', markId: 4 });
     expect(parseWebviewMessage({ type: 'openDiff', toolUseId: 't' })).toEqual({ type: 'openDiff', toolUseId: 't' });
     expect(parseWebviewMessage({ type: 'openToolFile', toolUseId: 't', index: 0 })).toEqual({ type: 'openToolFile', toolUseId: 't', index: 0 });

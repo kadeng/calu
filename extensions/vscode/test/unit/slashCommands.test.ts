@@ -72,6 +72,7 @@ describe('resolveSlash', () => {
       ['/level writes', { type: 'setLevel', level: 'writes' }],
       ['/mode acceptEdits', { type: 'setPermissionMode', mode: 'acceptEdits' }],
       ['/honesty enforce', { type: 'setHonestyMode', mode: 'enforce' }],
+      ['/honesty enforce-commit', { type: 'setHonestyMode', mode: 'enforce-commit' }],
       ['/checkers', { type: 'editChecker' }],
       ['/checker-context', { type: 'showContext' }],
       ['/new', { type: 'newSession' }],

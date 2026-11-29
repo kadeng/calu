@@ -305,7 +305,7 @@ The tool window "calu" is in the right stripe (below "More tool windows" until i
 ## What the tool window offers
 
     header     the session (click: switch, new, resume, fork, rename, detach; type to filter),
-               what Claude does and since when, the honesty chip (mode, marks, review, trust)
+               what Claude does and since when, the honesty chip (mode: off, track, enforce before commits, enforce; marks, review, trust)
     cards      what is missing, each with its button: install calu, unlock (the calu user
                password), the server command for tmux or screen with "Open terminal with this command",
                the running sessions, a session request that waits (with Cancel), in SSH mode the

@@ -73,6 +73,7 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('honesty', 'calu', 'Change the code honesty mode', [
     { value: 'off', description: 'No honesty tracking' },
     { value: 'track', description: 'Track marks and unreviewed files' },
+    { value: 'enforce-commit', description: 'A git commit needs a clean state; project code may run before' },
     { value: 'enforce', description: 'Running project code and commits need a clean state' },
   ]),
   command('trust', 'calu', 'Trust a commit as honest: /trust [worktree] [commit, branch or tag] (default HEAD)'),
