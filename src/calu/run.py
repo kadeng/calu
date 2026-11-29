@@ -66,7 +66,7 @@ from pydantic import ValidationError
 from calu import asuser, herd, localsocket, preflight
 from calu.bus import Bus
 from calu.claude.runner import ClaudeRunner, Fork
-from calu.claude.transcripts import user_inputs
+from calu.claude.transcripts import turn_texts, user_inputs
 from calu.clock import ClockWatch
 from calu.config import AutoEscalate, ClaudeConfig, load_secrets
 from calu.credentials import wipe
@@ -1188,6 +1188,9 @@ async def _run(
         # A conversation that was started with `claude` itself: the checkers are told what
         # its transcript says the user asked for (D209).
         transcript_inputs=functools.partial(user_inputs, directory=options.workspace),
+        # A client that rebuilds a resumed conversation also shows what Claude wrote and
+        # thought between the tool calls, which calu's own record does not keep.
+        transcript_texts=functools.partial(turn_texts, directory=options.workspace),
         # A session trace never holds the values of these variables (D232).
         secret_env=hidden,
         # Where a person can come back, a run that calu did not end itself (an escalation

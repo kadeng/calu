@@ -8,7 +8,13 @@ import pytest
 
 from calu import bus as bus_module
 from calu.bus import Bus
-from calu.protocol.messages import Log, SessionState
+from calu.protocol.messages import (
+    AssistantDelta,
+    AssistantText,
+    AssistantThinking,
+    Log,
+    SessionState,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -31,6 +37,34 @@ async def test_events_are_numbered_from_one_and_kept_for_replay():
     events, complete = bus.replay(1)
     assert complete and [e.params["state"] for e in events] == ["idle"]
     assert bus.replay(2) == ([], True)
+
+
+async def test_a_complete_text_removes_its_fragments_from_the_replay_buffer():
+    """The streamed fragments of a text leave the buffer when its complete text arrives, so
+    they do not push older events out. A subscribed client still received them. Fragments of
+    the other kind or of another message stay."""
+    bus = Bus()
+    client = bus.subscribe()
+    await bus.publish(Log(level="info", message="older"))
+    for part in ("Hel", "lo"):
+        await bus.publish(AssistantDelta(message_id="m1", text=part))
+    await bus.publish(AssistantDelta(message_id="m1", text="hm", thinking=True))
+    await bus.publish(AssistantDelta(message_id="m2", text="other"))
+    await bus.publish(AssistantText(text="Hello", message_id="m1"))
+    events, complete = bus.replay(0)
+    kept = [(e.method, e.params.get("text"), e.params.get("thinking")) for e in events]
+    assert complete
+    assert kept == [
+        ("log", None, None),
+        ("assistant.delta", "hm", True),
+        ("assistant.delta", "other", False),
+        ("assistant.text", "Hello", None),
+    ]
+    await bus.publish(AssistantThinking(text="hmm", message_id="m1"))
+    assert [e.method for e in bus.replay(0)[0]].count("assistant.delta") == 1
+    client.close()
+    received = [event async for event in client.events()]
+    assert [e.method for e in received].count("assistant.delta") == 4
 
 
 async def test_every_client_sees_every_event_in_order():

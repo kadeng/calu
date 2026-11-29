@@ -2202,6 +2202,8 @@ function historyItem(entry: HistoryEntry, id: number): Item {
       return { id, kind: 'tool', toolUseId: historyToolId(entry, id) };
     case 'answer':
       return { id, kind: 'assistant', text: truncate(entry.text, MAX_AGENT_RESULT_TEXT), stored: true };
+    case 'thinking':
+      return { id, kind: 'thinking', text: truncate(entry.text, MAX_AGENT_RESULT_TEXT) };
     case 'turnEnd':
       return { id, kind: 'turn', subtype: 'success', isError: false, costUsd: null, backgroundTasks: 0, stored: true };
   }

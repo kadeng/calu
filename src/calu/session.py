@@ -180,7 +180,7 @@ from calu.claude.runner import (
     runs_in_background,
 )
 from calu.claude.sdk_runner import AGENT_TOOLS, HOOK_TIMEOUT_S
-from calu.claude.transcripts import unwitnessed_turn
+from calu.claude.transcripts import TurnText, unwitnessed_turn
 from calu.clock import ClockJump
 from calu.comments import Comment, format_comment, map_selection
 from calu.comments.mapping import excerpt, split_lines
@@ -271,6 +271,7 @@ from calu.protocol.messages import (
     EscalationResolved,
     Event,
     FilesUserEditResult,
+    HistoryText,
     HonestyFileStatus,
     HonestyGraphEdge,
     HonestyGraphNode,
@@ -757,6 +758,7 @@ class Session:
         startup_warnings: Sequence[str] = (),
         snapshot_root: Path | None = None,
         transcript_inputs: Callable[[str], list[str]] | None = None,
+        transcript_texts: Callable[[str, list[str]], list[TurnText]] | None = None,
         secret_env: Collection[str] = (),
         auto_resume: bool = False,
     ) -> None:
@@ -785,6 +787,10 @@ class Session:
                 Used when a conversation is resumed or forked that the store knows nothing about,
                 because it was started without calu (agent/records/PLAN.md D209); None starts such a
                 session without that context.
+            transcript_texts: Reads Claude's texts and thinking summaries of some turns from
+                Claude Code's transcript, by Claude session id and the turns' prompt uuids
+                (`calu.claude.transcripts.turn_texts`; it may block). None leaves them out of
+                `history`.
             secret_env: Names of environment variables whose values are secret (the ones calu
                 hides from Claude Code, `calu.config.load_secrets`). A session trace never
                 holds their values (`calu.traces.redact`).
@@ -803,6 +809,7 @@ class Session:
         """How many times `stop` was called; a run's end with no `stop` since its start is an
         end calu did not ask for."""
         self.transcript_inputs = transcript_inputs
+        self.transcript_texts = transcript_texts
         self.workspace = workspace
         self.settings = settings
         # A copy: `set_auto_escalate` changes the session's categories, and `settings` has
@@ -3655,7 +3662,9 @@ class Session:
 
         A client that joins a session which started before it rebuilds its view from this: the
         event buffer of the bus only covers the running process. The rows come from the
-        database, so the history of an earlier session survives a restart of calu.
+        database, so the history of an earlier session survives a restart of calu. Claude's
+        texts and thinking summaries, which the database does not keep, are added from Claude
+        Code's transcript of the conversation (`_with_texts`).
 
         A turn is narrated and stored in a background task, so that neither delays Claude, and
         the `turn.result` event goes out before that task has finished. A client that reads the
@@ -3677,15 +3686,59 @@ class Session:
             limit: Maximum number of steps returned (the newest ones).
 
         Returns:
-            The turns, the steps and the chat summary; empty fields if the database cannot be
-            read (the error is logged).
+            The turns, the steps, the chat summary, and Claude's texts and thinking summaries
+            of the turns (empty if the transcript cannot be read); empty fields if the
+            database cannot be read (the error is logged).
         """
         await self._wait_quiet()
         try:
-            return await self.store.load_history(claude_session_id, limit)
+            result = await self.store.load_history(claude_session_id, limit)
         except Exception:
             log.exception("reading the history of %s failed", claude_session_id or "this session")
             return SessionHistoryResult(claude_session_id=claude_session_id)
+        return await self._with_texts(result)
+
+    async def _with_texts(self, result: SessionHistoryResult) -> SessionHistoryResult:
+        """Add Claude's texts and thinking summaries of the recorded turns to a history.
+
+        They come from Claude Code's transcript of the conversation (`transcript_texts`), by
+        the turns' prompt uuids, and are meant for the user's view only.
+
+        Side effects: reads the transcript in a worker thread.
+
+        Args:
+            result: The history from the store.
+
+        Returns:
+            The history with `texts`; unchanged without a transcript reader, without a Claude
+            session id, or if reading fails (the error is logged).
+        """
+        if self.transcript_texts is None or not result.claude_session_id or not result.turns:
+            return result
+        by_uuid = {turn.prompt_uuid: turn.index for turn in result.turns if turn.prompt_uuid}
+        try:
+            texts = await anyio.to_thread.run_sync(
+                self.transcript_texts, result.claude_session_id, list(by_uuid)
+            )
+        except Exception:
+            log.exception(
+                "reading the texts of %s from its transcript failed", result.claude_session_id
+            )
+            return result
+        return result.model_copy(
+            update={
+                "texts": [
+                    HistoryText(
+                        turn=by_uuid[text.prompt_uuid],
+                        kind="thinking" if text.kind == "thinking" else "text",
+                        text=text.text,
+                        before_tool_use_id=text.before_tool_use_id,
+                    )
+                    for text in texts
+                    if text.prompt_uuid in by_uuid
+                ]
+            }
+        )
 
     async def escalation_context(self, escalation_id: str) -> EscalationContextResult | None:
         """Return what the checker saw and said when it escalated a step.

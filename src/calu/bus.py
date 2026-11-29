@@ -150,11 +150,15 @@ class Bus:
         events only: publishing one more empties the `images` list of the oldest kept copy.
         Clients get the event itself, with its images, either way.
 
+        A complete text or thinking block also removes its streamed fragments from the replay
+        buffer (`_drop_fragments`). Clients that are subscribed got the fragments already.
+
         Args:
             event: The event; its `seq` is set to the next sequence number.
         """
         event.seq = self.last_seq = next(self._seq)
         recorded = RecordedEvent(method=event.method, params=event.model_dump(mode="json"))
+        self._drop_fragments(event)
         self._recent.append((event.seq, recorded))
         if recorded.params.get("images"):
             self._with_images.append(recorded)
@@ -169,6 +173,50 @@ class Bus:
                 await watcher(event)
             except Exception:
                 log.exception("a watcher of the event bus failed")
+
+    def _drop_fragments(self, event: Event) -> None:
+        """Remove the streamed fragments of a text from the replay buffer once it is complete.
+
+        A streamed text arrives as many `assistant.delta` events. Then one `assistant.text` or
+        `assistant.thinking` with the same `message_id` replaces them. Kept in the buffer, the
+        fragments fill it within minutes and push older events out. A client that attaches
+        later then gets less of the conversation. Fragments of the other kind (thinking or
+        text) of the same message stay.
+
+        Args:
+            event: The event being published. Only a complete text or thinking block with a
+                `message_id` removes anything.
+        """
+        if event.method == "assistant.text":
+            thinking = False
+        elif event.method == "assistant.thinking":
+            thinking = True
+        else:
+            return
+        message_id = getattr(event, "message_id", None)
+        if not message_id:
+            return
+
+        def fragment(record: RecordedEvent) -> bool:
+            """Tell whether a kept event is a fragment of the completed text.
+
+            Args:
+                record: A kept event.
+
+            Returns:
+                True for an `assistant.delta` of the same message and kind.
+            """
+            params = record.params
+            return (
+                record.method == "assistant.delta"
+                and params.get("message_id") == message_id
+                and bool(params.get("thinking")) == thinking
+            )
+
+        if any(fragment(record) for _seq, record in self._recent):
+            kept = [(seq, record) for seq, record in self._recent if not fragment(record)]
+            self._recent.clear()
+            self._recent.extend(kept)
 
     def subscribe(self) -> Subscription:
         """Add a client to the fan-out.

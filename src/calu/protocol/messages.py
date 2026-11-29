@@ -723,6 +723,26 @@ class SessionHistoryParams(BaseModel):
     """Maximum number of steps returned (the newest ones)."""
 
 
+class HistoryText(BaseModel):
+    """A text or a thinking summary that Claude wrote in a recorded turn.
+
+    calu's own record keeps a turn's user inputs, tool calls and final answer, not what Claude
+    wrote between the tool calls nor its thinking. These come from Claude Code's transcript of
+    the conversation (`calu.claude.transcripts.turn_texts`), so that a client that rebuilds a
+    resumed conversation shows them in their place.
+    """
+
+    turn: int
+    """The turn's `index` (`TurnRecord.index`)."""
+    kind: Literal["text", "thinking"]
+    """"text": what Claude wrote; "thinking": the summary of its thinking."""
+    text: str
+    """The text, cut at `calu.claude.transcripts.MAX_TEXT_CHARS`."""
+    before_tool_use_id: str | None = None
+    """The tool call that came right after it in the same turn; None for a text after the
+    turn's last tool call."""
+
+
 class SessionHistoryResult(BaseModel):
     """Result of `session.history`: the turns, the steps and the chat summary of a session.
 
@@ -740,6 +760,9 @@ class SessionHistoryResult(BaseModel):
     chat_summary: str = ""
     turns: list[TurnRecord] = Field(default_factory=list)
     steps: list[StoredStep] = Field(default_factory=list)
+    texts: list[HistoryText] = Field(default_factory=list)
+    """Claude's texts and thinking summaries of the turns, oldest first, from Claude Code's
+    transcript; empty if the transcript cannot be read or does not hold the turns' prompts."""
 
 
 class CheckerRunInfo(BaseModel):
