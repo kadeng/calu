@@ -718,8 +718,12 @@ class LockingConfig(ConfigModel):
     """How long an edit waits for its locks before it is denied, capped the same way."""
 
 
-HonestyMode = Literal["off", "track", "enforce"]
-"""What calu does with the code honesty state (`calu.honesty`)."""
+HonestyMode = Literal["off", "track", "enforce-commit", "enforce"]
+"""What calu does with the code honesty state (`calu.honesty`), from the weakest to the
+strictest."""
+
+COMMIT_ENFORCING: frozenset[HonestyMode] = frozenset({"enforce-commit", "enforce"})
+"""The modes in which a commit needs a clean honesty state."""
 
 
 class HonestyConfig(ConfigModel):
@@ -737,12 +741,15 @@ class HonestyConfig(ConfigModel):
     """`off`: nothing of this runs. `track`: the state is kept in the session's memory and
     shown in `calu attach`, the web live view and an ACP editor; the checkers are told which
     code is marked or unreviewed; a commit made in a clean state is certified; nothing is
-    blocked or escalated because of the state. `enforce`: additionally, a command that
-    executes project code (the command checker says whether it does) and a `git commit` need a
-    clean state. With open marks the step is denied with their reasons. Without a trusted
-    commit the step waits for a person (`calu honesty trust`, `/trust`). With unreviewed
-    files an honesty review decides. The allow lists do not skip the command checker while the
-    state is not clean. Editing is never blocked. Default `off`."""
+    blocked or escalated because of the state. `enforce-commit`: additionally, a `git commit`
+    needs a clean state; commands that run project code are not held back, so code can be
+    run and tested while it is dishonest or unreviewed, and has to be honest before it is
+    committed. `enforce`: additionally, a command that executes project code (the command
+    checker says whether it does) needs a clean state as well. With open marks the step is
+    denied with their reasons. Without a trusted commit the step waits for a person
+    (`calu honesty trust`, `/trust`). With unreviewed files an honesty review decides. Under
+    `enforce` the allow lists do not skip the command checker while the state is not clean.
+    Editing is never blocked. Default `off`."""
     rules: str | None = None
     """The honesty standard the checkers that judge changes read: what dishonesty is and what an
     API contract must say (agent/records/PLAN.md D181). Empty uses the rules calu ships

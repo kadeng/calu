@@ -4240,6 +4240,7 @@ class CaluApp(App[None]):
         about = {
             "off": "nothing is recorded or blocked",
             "track": "marks and unreviewed files are recorded; nothing is blocked",
+            "enforce-commit": "marked or unreviewed code runs, and is not committed",
             "enforce": "marked or unreviewed code does not run and is not committed",
         }
         self.search_commands(

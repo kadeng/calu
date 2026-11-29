@@ -30,7 +30,8 @@ tracks which code is verified:
 (`find_baseline` takes the lookup as a function). The session (`calu.session`) applies a
 checker's marks and verifications to the state after the tool call succeeded, and the gate
 (`calu.gate`) decides from a snapshot whether a step may run while `honesty.mode` is
-"enforce". Editing dishonest code is never blocked: fixing it is an edit.
+"enforce", or whether a commit may run while it is "enforce-commit". Editing dishonest code
+is never blocked: fixing it is an edit.
 """
 
 from __future__ import annotations

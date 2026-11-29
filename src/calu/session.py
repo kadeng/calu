@@ -184,6 +184,7 @@ from calu.clock import ClockJump
 from calu.comments import Comment, format_comment, map_selection
 from calu.comments.mapping import excerpt, split_lines
 from calu.config import (
+    COMMIT_ENFORCING,
     EMPTY_CHAT_SUMMARY,
     PROVIDER_KEYS,
     PROVIDER_KEYS_BY_PREFIX,
@@ -2410,8 +2411,8 @@ class Session:
             None if the state could not be computed, because that mode stops nothing.
 
         Raises:
-            Exception: In the mode "enforce", whatever `honesty_snapshot` raised; the gate
-                then escalates the step.
+            Exception: In the modes "enforce" and "enforce-commit", whatever
+                `honesty_snapshot` raised; the gate then escalates the step.
         """
         mode = self.config.honesty.mode
         if mode == "off":
@@ -2422,7 +2423,7 @@ class Session:
                 return await self.honesty_snapshot()  # the whole session: the clients get it
             return await self.honesty_snapshot(scope)
         except Exception:
-            if mode == "enforce":
+            if mode in COMMIT_ENFORCING:
                 raise
             log.exception("computing the honesty state failed")
             return None

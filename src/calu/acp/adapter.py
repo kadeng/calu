@@ -895,6 +895,8 @@ class Adapter:
             effect = (
                 "Commands that execute project code and commits wait until this is settled."
                 if info.mode == "enforce"
+                else "Commits wait until this is settled; commands run."
+                if info.mode == "enforce-commit"
                 else "Nothing is blocked: honesty.mode is 'track'."
             )
             text = f"[calu: code honesty: {'; '.join(parts) or 'not clean'}. {effect}]"

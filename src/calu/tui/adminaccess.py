@@ -65,7 +65,7 @@ CONNECT_TIMEOUT_S = 30.0
 """How long opening the database connection may take before the change is given up.
 It should match libpq's own `connect_timeout` in `calu.db.connection.LIVENESS`."""
 
-MODES = ("off", "track", "enforce")
+MODES = ("off", "track", "enforce-commit", "enforce")
 """The values of `honesty.mode`, from the weakest to the strictest."""
 
 

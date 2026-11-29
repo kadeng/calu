@@ -1973,6 +1973,7 @@ two points: before a command **runs** project code, and before a **commit**.
 ```bash
 calu checker set honesty --enable       # the checker that judges honesty
 calu config set honesty.mode track      # keep and show the state, block nothing
+calu config set honesty.mode enforce-commit   # ... and require a clean state to commit
 calu config set honesty.mode enforce    # ... and require a clean state to run or commit
 calu config set honesty.mode off        # the default
 ```
@@ -1981,7 +1982,8 @@ calu config set honesty.mode off        # the default
 |---|---|
 | `off` | nothing of this runs |
 | `track` | Calu keeps and shows the state, tells the checkers which code is not verified, and certifies a commit made in a clean state. Nothing is blocked or escalated because of the state |
-| `enforce` | additionally, a command that executes project code and a `git commit` need a clean state |
+| `enforce-commit` | additionally, a `git commit` needs a clean state. Commands that run project code are not held back: code can be run and tested while it is marked or unreviewed, and has to be honest before it is committed |
+| `enforce` | additionally, a command that executes project code needs a clean state as well |
 
 **Recommended order**
 
@@ -2043,6 +2045,7 @@ concerned.
 
 ```
  a step that executes project code, or a plain git commit, under honesty.mode = enforce
+ (under honesty.mode = enforce-commit: a plain git commit only)
         │
         ├─ state clean ─────────────────────────► the step runs
         ├─ open marks ──────────────────────────► DENY, with the marks and their reasons;
@@ -2143,7 +2146,7 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 
 | Aspect | Detail |
 |---|---|
-| Start | Under `enforce`, Calu starts a review by itself when a step needs a clean state and the only problem is unreviewed files or a required review. In `track` and `enforce` mode, you start one with `/honesty-review` or "Review now" |
+| Start | Under `enforce` and `enforce-commit`, Calu starts a review by itself when a step needs a clean state and the only problem is unreviewed files or a required review. In `track` and `enforce` mode, you start one with `/honesty-review` or "Review now" |
 | Asked for by Claude | Claude, or a subagent, writes `#do-honesty-review` anywhere in its text, and Calu starts a review of the unreviewed and the marked files in the background. Claude may use it when a change in another file settles a mark. Otherwise only an edit of the marked file would close that mark. The review is Calu's own. It certifies no commit and does not run without a baseline. It runs even when the last review read the same files. A second request waits until the running tool call has finished. Claude's main agent reads the outcome with one of its next tool calls. `honesty.mode` `track` or `enforce` |
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after a failed one. `/honesty-review` always runs one |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step then waits for a person, and the review's result is available when Claude tries the step again |
@@ -2239,7 +2242,7 @@ In a client attached to the session:
 /trust-file path/to/file    certify the present content of one file
 /honesty-review             run the review now
 /clear-mark 3               clear mark 3 by hand, when the mark is wrong
-/honesty track              set honesty.mode (off, track, enforce)
+/honesty track              set honesty.mode (off, track, enforce-commit, enforce)
 ```
 
 The chats of VSCode and PyCharm take `/trust`, `/trust-file` and `/honesty-review` with the same
@@ -3184,7 +3187,7 @@ contain the server's real relay port (the examples use 8811).
   directory.
 - In the full-screen client `/running`, `/switch`, `/new`, `/fork` and `/rewind` work through
   the relay; in the line client `/running`, `/switch`, `/new` and `/fork` work.
-- Saving checker instructions, `/honesty off|track|enforce` and `/rename` need a database
+- Saving checker instructions, `/honesty off|track|enforce-commit|enforce` and `/rename` need a database
   login. They do not work through the relay; use a client on the server for them.
 - A `calu serve --insecure` lets a connection from the server's loopback interface use the
   relay without a server token (a connection through a forwarded port arrives on that
@@ -3734,7 +3737,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 |---|---|
 | `/model`, `/effort` | the model for the session; an effort applies at the next start |
 | `/level [name]` | the supervision level |
-| `/honesty off \| track \| enforce` | set `honesty.mode` (user login) |
+| `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |
 | `/btw <question>`, `f3` | a side question |
 | `/git`, `f4` | gitui in the project directory |
