@@ -619,7 +619,8 @@ function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
     'data-testid': 'honesty-check-human-edits',
   });
   button.append(
-    el('div', undefined, 'Check my own saves'),
+    // A box that shows the state, as a checkbox does: the menu's other entries are choices.
+    el('div', undefined, `${on ? '☑' : '☐'} Check my own saves`),
     el(
       'div',
       'menu-note',
