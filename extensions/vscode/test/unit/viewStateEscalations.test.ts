@@ -348,6 +348,12 @@ describe('small helpers', () => {
     expect(honestyChip({ mode: 'off' }).kind).toBe('off');
     expect(honestyChip({ mode: 'enforce', clean: true, baseline: 'abc' })).toEqual({ kind: 'clean', label: 'Honesty: clean' });
     expect(honestyChip({ mode: 'enforce', review_running: true }).kind).toBe('review');
+    // A review the user asked for shows at once, before the session reports it as running.
+    expect(honestyChip({ mode: 'enforce', clean: true, baseline: 'abc' }, true)).toEqual({ kind: 'review', label: 'Honesty: review starting' });
+    expect(honestyChip({ mode: 'enforce', review_running: true }, true).label).toBe('Honesty: review running');
+    expect(honestyChip({ mode: 'off' }, true).kind).toBe('off');
+    expect(applyEvent(initialViewState(), { method: 'ui.reviewAsked', params: { asked: true } }).reviewAsked).toBe(true);
+    expect(applyEvent(initialViewState(), { method: 'ui.reviewAsked', params: { asked: 'yes' } }).reviewAsked).toBe(false);
     expect(honestyChip({ mode: 'warn', baseline: 'abc', marks: [{ id: 1, path: 'a', reason: 'r' }], unreviewed_count: 3 })).toEqual({
       kind: 'open',
       label: 'Honesty: 1 mark, 3 unreviewed',

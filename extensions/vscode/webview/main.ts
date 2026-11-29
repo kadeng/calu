@@ -442,7 +442,7 @@ function buildQuickRow(): HTMLElement[] {
   const context = actionButton('', 'post', { class: 'quiet-button', 'data-type': 'showContext', title: 'Show the conversation as the checkers see it' });
   context.append(icon('book'), el('span', '', 'Context'));
   context.disabled = !attached;
-  const chip = honestyChip(view.honesty);
+  const chip = honestyChip(view.honesty, view.reviewAsked);
   const stored = honestyStoredNote(view.honesty, view.honestyStored);
   const storedTip = stored
     ? ` calu's settings store the mode "${view.honestyStored}", which this session does not use (yet). A session reads a changed mode by itself within seconds; if it does not, its settings could not be reloaded (after an update of calu, restart calu serve). Sessions started from now on use it.`
@@ -576,7 +576,7 @@ function buildHonestyMenu(): HTMLElement {
     ),
   );
   if (h && mode !== 'off') {
-    const chip = honestyChip(h);
+    const chip = honestyChip(h, view.reviewAsked);
     menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), el('div', 'menu-heading', chip.label, { role: 'presentation' }));
     for (const mark of h.marks ?? []) {
       const row = el('div', 'mark');
@@ -589,8 +589,11 @@ function buildHonestyMenu(): HTMLElement {
     }
     const unreviewed = h.unreviewed_all ? 'All files are unreviewed.' : (h.unreviewed_count ?? 0) > 0 ? `${h.unreviewed_count} unreviewed file(s): ${(h.unreviewed ?? []).slice(0, 5).join(', ')}${(h.unreviewed_count ?? 0) > 5 ? ', …' : ''}` : '';
     if (unreviewed) menu.append(el('div', 'menu-note', unreviewed, { role: 'presentation' }));
-    const review = actionButton(h.review_running ? 'Review running…' : 'Review now', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyReview' });
-    review.disabled = !attached || h.review_running === true;
+    // From the click on, the entry says that the review is on its way, and a second click does
+    // nothing: the session reports `review_running` only once the review is planned.
+    const reviewLabel = h.review_running ? 'Review running…' : view.reviewAsked ? 'Review starting…' : 'Review now';
+    const review = actionButton(reviewLabel, 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyReview' });
+    review.disabled = !attached || h.review_running === true || view.reviewAsked;
     const trust = actionButton('Trust HEAD…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', title: 'Record the current git HEAD as honest (asks first)' });
     trust.disabled = !attached;
     const trustCommit = actionButton('Trust a commit or branch…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', 'data-ask': 'rev', title: 'A commit id, branch or tag (asks first)' });
@@ -669,7 +672,7 @@ function renderHeader(): void {
     const anchor = sessionSlot.querySelector('button');
     if (anchor) refreshPopup('sessions', buildSessionMenu(), { anchor });
   }
-  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
+  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.reviewAsked, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
   if (setSection(quickSlot, quickSig, buildQuickRow)) {
     const anchor = quickSlot.querySelector('[data-testid="header-honesty"]');
     if (anchor) refreshPopup('honesty', buildHonestyMenu(), { anchor });

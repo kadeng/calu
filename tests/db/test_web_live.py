@@ -322,9 +322,10 @@ async def test_a_revoked_live_token_is_replaced_instead_of_reported_as_unreachab
 async def gone_quiet(db_url: str) -> AsyncGenerator[tuple[Db, str, anyio.Event]]:
     """A session row whose address is a stand-in that answers every request and then hangs up.
 
-    The stand-in speaks just enough of the protocol for the relay to attach: every request is
-    answered with an empty result. Setting the event closes its connections, which is what the
-    relay sees when the session's process ends.
+    The stand-in speaks just enough of the protocol for the relay to attach: `state.get` is
+    answered with the state "running", every other request with an empty result. Setting the
+    event closes its connections, which is what the relay sees when the session's process
+    ends.
 
     Yields (the database, the session id, the event that makes the stand-in hang up).
     """
@@ -337,7 +338,7 @@ async def gone_quiet(db_url: str) -> AsyncGenerator[tuple[Db, str, anyio.Event]]
         async with anyio.create_task_group() as tasks:
 
             async def answer() -> None:
-                """Answer every request with an empty result."""
+                """Answer `state.get` with "running" and every other request with nothing."""
                 async for text in connection:
                     request = json.loads(text)
                     result = {"state": "running"} if request["method"] == "state.get" else {}

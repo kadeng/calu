@@ -1,8 +1,12 @@
 """`calu ide` in-process against a served fake session: no stdio, no database, no `claude`.
 
-The one exception is the last process test. It starts the `calu ide` entry point as a child
-process on pipes, with calu's configuration and state directories moved into the test's
-temporary directory.
+Two kinds of test reach outside the process:
+
+- The status test (`test_the_status_reports_the_tools_and_a_missing_database`) runs the real
+  environment check: it starts `uv --version` and a `bwrap` test, looks up tmux and screen,
+  and reads the tester's Claude Code settings. Its docstring says what it prints.
+- The last process test starts the `calu ide` entry point as a child process on pipes, with
+  calu's configuration and state directories moved into the test's temporary directory.
 """
 
 import json
