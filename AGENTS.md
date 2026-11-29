@@ -138,6 +138,10 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
   descriptions, which the reference, the web settings form and the JSON schema read) and a
   regenerated `docs/CONFIGURATION.md`; `tests/unit/test_configdoc.py` says how.
 - `uv run ruff format .`, `uv run ruff check .`, `uv run pyright`
+- basedpyright is a development dependency for one purpose: a calu session on this
+  repository uses its language server (`.venv/bin/basedpyright-langserver`, settings in
+  `[tool.basedpyright]`) to find the code that uses a changed unit. The type check stays
+  `uv run pyright`.
 - `scripts/wsl-test.sh [pytest args]`: all of the above
 - Sync with `uv sync`. calu is one package without optional extras: the web interface and the full-screen terminal client are ordinary dependencies.
 - CI runs the same checks on every push and pull request, plus the browser layer and the installed wheel (`.github/workflows/checks.yml`). The live layer never runs in CI.

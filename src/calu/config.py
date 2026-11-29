@@ -855,11 +855,15 @@ class HonestyConfig(ConfigModel):
     example `["basedpyright-langserver", "--stdio"]`. It settles most hits without a model
     call. Empty: none is used. calu does not install it; it runs as the session's user."""
     dependents_navigator_auto: bool = True
-    """With no command in `dependents_navigator`: use basedpyright's language server
-    (`basedpyright-langserver --stdio`) if it is installed on the path. calu does not install
-    it. The server is started as the session's user, without the checkers' keys, and inside
-    bubblewrap if that is installed; without bubblewrap a warning is logged once. Off: only a
-    command named in `dependents_navigator` is used."""
+    """With no command in `dependents_navigator`: use basedpyright's language server if the
+    project has it. calu looks first in the project's own environment
+    (`.venv/bin/basedpyright-langserver`, e.g. after `uv add --dev basedpyright`), then on the
+    path. calu does not install it: a language server is a development dependency of the
+    project, like a linter. The server is started as the session's user, without the
+    checkers' keys, and inside bubblewrap if that is installed; without bubblewrap a warning
+    is logged once, and the one from the project's environment is not used at all, because
+    the agent can write that file. Off: only a command named in `dependents_navigator` is
+    used."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for the code that uses a changed unit may take after an edit. The
     agent waits meanwhile. If the language server and the model take longer, every hit of the

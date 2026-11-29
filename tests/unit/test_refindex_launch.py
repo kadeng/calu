@@ -7,7 +7,14 @@ from pathlib import Path
 import pytest
 
 from calu.refindex import launch
-from calu.refindex.launch import Launch, clean_environment, confined, plain, sandbox_prefix
+from calu.refindex.launch import (
+    Launch,
+    clean_environment,
+    confined,
+    plain,
+    project_server,
+    sandbox_prefix,
+)
 from calu.refindex.lsp import LspNavigator
 
 
@@ -96,3 +103,21 @@ def test_a_sandboxed_server_is_not_told_a_process_to_watch(tmp_path: Path) -> No
     assert isinstance(navigator._initialize()["processId"], int)
     navigator.launched = Launch(("bwrap", "--", "server"), sandboxed=True)
     assert navigator._initialize()["processId"] is None
+
+
+def test_a_server_in_the_projects_environment_is_found_and_gets_that_environment_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`project_server` names `.venv/bin/basedpyright-langserver` of the project if it is a
+    file. Started as the project's own, the server has that `bin` first on its path and
+    `VIRTUAL_ENV` set, so it asks the project's Python. Creates the file in `tmp_path`."""
+    assert project_server(tmp_path) == ()
+    server = tmp_path / ".venv" / "bin" / "basedpyright-langserver"
+    server.parent.mkdir(parents=True)
+    server.write_text("", encoding="utf-8")
+    assert project_server(tmp_path) == (str(server), "--stdio")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    start = confined(project_server(tmp_path), tmp_path, own_environment=True)
+    env = start.options["env"]
+    assert env["VIRTUAL_ENV"] == str(tmp_path / ".venv")
+    assert env["PATH"].split(":")[0] == str(tmp_path / ".venv" / "bin")

@@ -472,7 +472,12 @@ broken down or extended. Derived requirements and design decisions belong in
     user. A slight warning in that case logged somewhere is appropriate." On
     `honesty.dependents`: "honesty.dependents should stay on by default, yes." On the five
     spike scripts that the testing guide had named and that were removed: "Leave them
-    removed".
+    removed". On where the language server comes from, after a proposal to make it a
+    dependency of calu: "Wait, calu as a project should have basedpyright configured. Other
+    projects that we use calu with might have nothing to do with Python, so why bundle a
+    python language server every time? It should be a dependency of and configured in the
+    project we're working in, not of calu. The fact that we're working on calu means it's a
+    development dependency of calu, like a linter, not a runtime dependency."
 
 ## Soft goals and priorities
 

@@ -308,3 +308,22 @@ The first search of a session takes about 10 s more, while the server reads the 
 commit needs a clean state, commands that run project code do not. Gate, session, terminal
 clients, ACP, both editor extensions and the web pane know it; unit tests only, not seen in
 a UI.
+
+**Where the server comes from (the owner, later on 2026-11-29; word for word in requirement
+57):** a language server is a development dependency of the project a session works in, like
+a linter, and is configured there; calu does not depend on one. Built:
+
+- `calu.refindex.launch.project_server`: `.venv/bin/basedpyright-langserver` of the project
+  is used first, then one on the path. Started from the project's environment, the server
+  has that `bin` first on its path, so it asks the project's own Python for the installed
+  packages.
+- The agent can write the project's `.venv`. A server from there is started only inside
+  bubblewrap. Without a sandbox it is passed over, the session logs one warning, and a server
+  on the path is used if there is one. This limit is Claude's; the owner had allowed an
+  unsandboxed start for a server "as session user" before the server could come from the
+  project.
+- calu's own repository: `basedpyright` is in the development dependencies, with a table
+  `[tool.basedpyright]` in `pyproject.toml` that also reads `scripts/` and `uitest/`. CI's
+  type check stays `uv run pyright` with `[tool.pyright]`.
+- Seen on this repository: the project's own server, sandboxed, finds 30 uses of
+  `RequestFailed.code`; the measurement of 2026-11-27 without the project's packages found 3.

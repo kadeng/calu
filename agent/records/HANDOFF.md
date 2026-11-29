@@ -83,9 +83,12 @@ sections 5 to 7 have the cases, the measurements and the live results):
 
 **2026-11-29 (PLAN D303, the note's section 9):** `honesty.mode` has the value
 "enforce-commit" (a clean state before a commit only), in the core, the terminal clients,
-both editor extensions and the rebuilt web pane; not seen in a UI. A language server is used
-by itself when `basedpyright-langserver` is on the path, started as the session's user,
-without calu's keys and inside bubblewrap (bare with a logged warning without it). The owner
+both editor extensions and the rebuilt web pane; not seen in a UI. A language server is a
+development dependency of the project a session works in (the owner): calu uses
+`.venv/bin/basedpyright-langserver` of the project, else one on the path, started as the
+session's user, without calu's keys and inside bubblewrap. Without bubblewrap the one on the
+path starts bare with a logged warning and the project's own is passed over. calu's
+repository has basedpyright as a development dependency (`uv sync` installs it). The owner
 decided that `honesty.dependents` stays on by default and that the five removed spike
 scripts stay removed.
 

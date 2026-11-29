@@ -7,6 +7,7 @@ state computation itself; this file covers what the session and the gate do with
 """
 
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -1812,22 +1813,73 @@ async def test_a_doc_comment_changed_by_a_command_makes_its_callers_code_to_judg
     assert logs(rec).count("changed its signature or doc comment") == 1
 
 
-async def test_the_language_server_is_chosen_from_the_settings_or_found_on_the_path(
+async def test_the_language_server_is_chosen_from_the_settings_the_project_or_the_path(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """A command in `honesty.dependents_navigator` is used as it is. Without one,
-    basedpyright's language server is used if it is on the path, unless
-    `honesty.dependents_navigator_auto` is off. Starts no server."""
+    """A command in `honesty.dependents_navigator` is used as it is. Without one, and unless
+    `honesty.dependents_navigator_auto` is off: basedpyright's language server from the
+    project's own `.venv` if a sandbox can be started, else the one on the path. A server in
+    the project is passed over without a sandbox, and the reason is kept for a warning.
+    Starts no server; creates an empty file in the test repository's `.venv/bin`."""
     monkeypatch.setattr("calu.session.shutil.which", lambda name: f"/usr/bin/{name}")
-    found, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert found._navigator_command() == ("basedpyright-langserver", "--stdio")
+    on_path, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert on_path._navigator_command() == ("basedpyright-langserver", "--stdio")
     named, _rec, _store = await session_on(repo, [], dependents_navigator=["pylsp"])
     assert named._navigator_command() == ("pylsp",)
     off, _rec, _store = await session_on(repo, [])
     assert off._navigator_command() == ()
+
+    server = repo / ".venv" / "bin" / "basedpyright-langserver"
+    server.parent.mkdir(parents=True)
+    server.write_text("", encoding="utf-8")
+    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: "")
+    own, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert own._navigator_command() == (str(server), "--stdio")
+    assert own._project_server_refused == ""
+    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: "bwrap is not installed")
+    bare, rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert bare._navigator_command() == ("basedpyright-langserver", "--stdio")
+    await bare._warn_unconfined()
+    assert "the project's own language server" in logs(rec)
+    assert "bwrap is not installed" in logs(rec)
     monkeypatch.setattr("calu.session.shutil.which", lambda name: None)
-    missing, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert missing._navigator_command() == ()
+    none, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert none._navigator_command() == ()
+
+
+REAL_SERVER = Path(sys.executable).parent / "basedpyright-langserver"
+"""basedpyright's language server in the environment the tests run in (a development
+dependency of calu)."""
+
+
+@pytest.mark.skipif(not REAL_SERVER.is_file(), reason="basedpyright is not installed")
+async def test_a_real_language_server_drops_a_use_of_another_unit_of_the_same_name(repo: Path):
+    """From the edit to the units to judge again with basedpyright's real language server
+    and no model. `main` calls the changed `fields`; `other.py` defines and calls its own
+    `fields`. The word search alone would report both callers; the server tells them apart.
+    The session starts the server as it does for a user: inside bubblewrap where a sandbox
+    can be started, else bare with one warning. Starts that process; takes some seconds."""
+    with_caller(repo)
+    (repo / "src" / "other.py").write_text(
+        "def fields(line):\n    return [line]\n\n\ndef use(line):\n    return fields(line)\n",
+        encoding="utf-8",
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "another unit of the same name")
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED_DOC)]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py"])},
+        dependents=True,
+        dependents_judge=False,
+        dependents_navigator=[str(REAL_SERVER), "--stdio"],
+    )
+    await run_turns(session, rec)
+    snapshot = await session.honesty_snapshot()
+    # Without the server's answer `src/other.py:use` would be listed too.
+    assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [("src/app.py", "main")]
+    assert "did not finish in time or failed" not in logs(rec)
 
 
 # ------------------------------------------------------------------ the honesty graph

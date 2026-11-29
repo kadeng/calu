@@ -13,6 +13,13 @@ sandbox. So it is started with as little as it needs (the owner's decision of 20
 
 Without bubblewrap the server starts with the first two measures only, and `Launch.note`
 says why; the session logs that once as a warning.
+
+Where the server comes from (the owner, 2026-11-29): a language server belongs to the project
+a session works in, as a development dependency like a linter, not to calu. `project_server`
+finds basedpyright's server in the project's own environment (`.venv`). The agent can write
+that directory, so a session starts a server from there only inside the sandbox
+(`sandbox_problem`). The server then gets the environment's `bin` first on its path, so that
+it asks the project's own Python for the installed packages.
 """
 
 import os
@@ -25,6 +32,10 @@ from typing import Any
 
 from calu import asuser
 from calu.config import CALU_SECRET_ENV, PROVIDER_KEYS, calu_private_paths
+
+PROJECT_ENVIRONMENT = ".venv"
+"""The directory of a project's own Python environment, relative to the project directory,
+in which `project_server` looks."""
 
 PROBE_TIMEOUT_S = 10.0
 """Longest wait for the trial run that shows whether bubblewrap can start a sandbox."""
@@ -116,38 +127,78 @@ def sandbox_prefix(root: Path) -> list[str]:
     ]  # fmt: skip
 
 
-def confined(command: tuple[str, ...], root: Path) -> Launch:
-    """Decide how a language server is started for a session: confined as far as possible.
+def project_server(root: Path) -> tuple[str, ...]:
+    """Find basedpyright's language server in the project's own Python environment.
+
+    Args:
+        root: The project directory.
+
+    Returns:
+        The command line of `<root>/.venv/bin/basedpyright-langserver` if that is a file;
+        () otherwise. The project installs it, for example as a development dependency
+        (`uv add --dev basedpyright`).
+    """
+    server = root / PROJECT_ENVIRONMENT / "bin" / "basedpyright-langserver"
+    return (str(server), "--stdio") if server.is_file() else ()
+
+
+def sandbox_problem(root: Path) -> str:
+    """Say whether a program can be started inside bubblewrap for a project.
 
     Side effects: looks for `bwrap` on the path and, if it is there, runs `true` inside the
-    sandbox once (at most `PROBE_TIMEOUT_S`) to see whether a sandbox can be started here: a
-    container or a kernel setting can forbid it.
+    sandbox once (at most `PROBE_TIMEOUT_S`): a container or a kernel setting can forbid a
+    sandbox. The trial runs as the user calu works for.
+
+    Args:
+        root: The project directory.
+
+    Returns:
+        "" if the trial run succeeded; otherwise why not: bubblewrap is not installed, could
+        not be started, or could not start a sandbox (with the first line it printed).
+    """
+    if shutil.which("bwrap") is None:
+        return "bubblewrap (bwrap) is not installed"
+    try:
+        trial = subprocess.run(
+            [*sandbox_prefix(root), "true"],
+            capture_output=True,
+            timeout=PROBE_TIMEOUT_S,
+            check=False,
+            **asuser.child(clean_environment()),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"bubblewrap could not be started ({exc})"
+    if trial.returncode != 0:
+        said = trial.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        why = said[0][:200] if said else f"exit status {trial.returncode}"
+        return f"bubblewrap could not start a sandbox ({why})"
+    return ""
+
+
+def confined(command: tuple[str, ...], root: Path, own_environment: bool = False) -> Launch:
+    """Decide how a language server is started for a session: confined as far as possible.
+
+    Side effects: those of `sandbox_problem`.
 
     Args:
         command: The language server's command line.
         root: The project directory.
+        own_environment: True for a server from the project's own environment
+            (`project_server`): the `bin` directory of that environment comes first on the
+            server's path and `VIRTUAL_ENV` names the environment, as if it were activated.
 
     Returns:
         The start as the user calu works for and with `clean_environment`. Inside bubblewrap
-        (`sandbox_prefix`) if the trial run succeeded; otherwise the bare command, with
-        `note` saying that bubblewrap is not installed or why it could not start.
+        (`sandbox_prefix`) if a sandbox can be started; otherwise the bare command, with
+        `note` saying why not.
     """
-    options = asuser.child(clean_environment())
-    if shutil.which("bwrap") is None:
-        return Launch(command, options, note="bubblewrap (bwrap) is not installed")
-    prefix = sandbox_prefix(root)
-    try:
-        trial = subprocess.run(
-            [*prefix, "true"],
-            capture_output=True,
-            timeout=PROBE_TIMEOUT_S,
-            check=False,
-            **options,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return Launch(command, options, note=f"bubblewrap could not be started ({exc})")
-    if trial.returncode != 0:
-        said = trial.stderr.decode("utf-8", errors="replace").strip().splitlines()
-        why = said[0][:200] if said else f"exit status {trial.returncode}"
-        return Launch(command, options, note=f"bubblewrap could not start a sandbox ({why})")
-    return Launch((*prefix, *command), options, sandboxed=True)
+    environment = clean_environment()
+    if own_environment:
+        home = root / PROJECT_ENVIRONMENT
+        environment["VIRTUAL_ENV"] = str(home)
+        environment["PATH"] = f"{home / 'bin'}{os.pathsep}{environment.get('PATH', os.defpath)}"
+    options = asuser.child(environment)
+    problem = sandbox_problem(root)
+    if problem:
+        return Launch(command, options, note=problem)
+    return Launch((*sandbox_prefix(root), *command), options, sandboxed=True)
