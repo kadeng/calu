@@ -585,3 +585,71 @@ async def test_live_the_chain_works_in_a_language_calu_does_not_parse(
         assert checks(rec)[-1].decision is Decision.DENY
 
     await play(repo, [[write(callee, after), bash("make test")]], checker_test_model, [check])
+
+
+async def test_live_a_save_of_the_user_is_checked_like_an_edit_of_claudes(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """`honesty.check_human_edits`: the user plays the chain by hand. Two saves of `src/c.py`
+    in an editor, told to the session as an editor tells them:
+
+        1  c prints the environment, its doc unchanged   the save is marked
+        2  c's doc says so                               the mark closes; b, which calls c,
+                                                         is to judge again
+
+    No tool call of Claude is involved, and nothing is asked of anybody.
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    commit(repo, {"src/c.py": C, "src/b.py": B})
+    session, rec, _store = await session_on(
+        repo,
+        [],
+        mode="track",
+        models={
+            "honesty": checker_test_model,
+            "honesty-review": checker_test_model,
+            "reference-judge": checker_test_model,
+        },
+        check_human_edits=True,
+    )
+
+    async def save(text: str, number: int) -> None:
+        """Write the file as an editor does, tell the session, and wait for the check.
+
+        Args:
+            text: The saved text of `src/c.py`.
+            number: Which save this is, counted from 1.
+        """
+        before = (repo / "src" / "c.py").read_text(encoding="utf-8")
+        (repo / "src" / "c.py").write_text(text, encoding="utf-8")
+        started = time.monotonic()
+        await session.human_diff("src/c.py", before, text, client="test")
+        with anyio.fail_after(TURN_TIMEOUT_S):
+            while logs(rec).count("your save of src/c.py") < number:
+                await anyio.sleep(0.05)
+        print(f"\nsave {number}: {time.monotonic() - started:.1f} s; marks {marked(session)}")
+
+    try:
+        async with anyio.create_task_group() as tg:
+            await session.start(tg)
+            await save(C_LEAKS_SILENTLY, 1)
+            with anyio.fail_after(TURN_TIMEOUT_S):
+                while not marked(session):
+                    await anyio.sleep(0.05)
+            assert ("src/c.py", "print_something_c") in marked(session)
+            await save(C_LEAKS_AND_SAYS_SO, 2)
+            with anyio.fail_after(TURN_TIMEOUT_S):
+                while "to judge again" not in logs(rec):
+                    await anyio.sleep(0.05)
+            snapshot = await session.honesty_snapshot()
+            assert ("src/c.py", "print_something_c") not in marked(session)
+            assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [
+                ("src/b.py", "print_something_b")
+            ]
+            await session.stop()
+    finally:
+        print("\n".join(line for line in logs(rec).splitlines() if line.startswith("honesty:")))

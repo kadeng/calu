@@ -401,6 +401,12 @@ describe('link and files', () => {
     s = applyEvent(s, ev('honesty.update', { mode: 'track', clean: true }));
     expect(honestyStoredNote(s.honesty, s.honestyStored)).toBe('');
     expect(applyEvent(s, ev('ui.honestyStored', { mode: 7 })).honestyStored).toBeNull();
+    // `honesty.check_human_edits` is kept as a boolean; anything else is "unknown".
+    expect(s.checkHumanEdits).toBeNull();
+    const on = applyEvent(s, ev('ui.checkHumanEdits', { value: true }));
+    expect(on.checkHumanEdits).toBe(true);
+    expect(applyEvent(on, ev('ui.checkHumanEdits', { value: false })).checkHumanEdits).toBe(false);
+    expect(applyEvent(on, ev('ui.checkHumanEdits', { value: 'yes' })).checkHumanEdits).toBeNull();
   });
 
   it('opens only files that a tool call listed', () => {

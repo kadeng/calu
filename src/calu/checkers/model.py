@@ -458,6 +458,10 @@ class Step(BaseModel):
 
     tool_name: str
     tool_input: dict[str, Any]
+    prior_text: str | None = None
+    """For a change that is written already (a save of the user in an editor, shown as a
+    Write of the saved text): the file's text before it. None for a tool call, whose file
+    still has the earlier content when the step is judged."""
     tool_use_id: str | None = None
     agent_id: str | None = None
     cwd: str

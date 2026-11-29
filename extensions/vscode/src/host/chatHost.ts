@@ -463,6 +463,9 @@ export class ChatHost implements Disposable {
       case 'setHonestyMode':
         await this.run('Changing the honesty mode', () => this.setHonestyMode(message.mode));
         return;
+      case 'setCheckHumanEdits':
+        await this.run('Changing the check of your own saves', () => this.setCheckHumanEdits(message.value));
+        return;
       case 'honestyReview':
         await this.run('The honesty review', async () => {
           const result = await this.bridge.session('honesty.review', {});
@@ -608,9 +611,45 @@ export class ChatHost implements Disposable {
     try {
       const stored = await this.storedHonesty(false);
       if (this.sessions.attachedId === sessionId) this.dispatch({ method: 'ui.honestyStored', params: { mode: stored.mode } });
+      const own = await this.storedCheckHumanEdits(false);
+      if (this.sessions.attachedId === sessionId) this.dispatch({ method: 'ui.checkHumanEdits', params: { value: own.value } });
     } catch (error) {
       this.ui.log(`[calu] the stored honesty mode was not read: ${errorText(error)}`);
     }
+  }
+
+  /**
+   * Read `honesty.check_human_edits` as it applies to the attached session's project (the
+   * project's own value, else the global one, else the default).
+   *
+   * @param interactive True if the user asked for a change (a needed password is then asked).
+   * @returns `project`: the session's project, or `null` without one (the global scope);
+   *   `value`: the stored value, or `null` if it is unknown.
+   * @throws (rejects) Error if the settings cannot be read.
+   */
+  private async storedCheckHumanEdits(interactive: boolean): Promise<{ project: string | null; value: boolean | null }> {
+    const project = this.chat.state.session.project ?? null;
+    const result = await this.bridge.request('ide.settings.get', { project }, interactive);
+    const value = result.rows.find((r) => r.key === 'honesty.check_human_edits')?.value;
+    return { project, value: typeof value === 'boolean' ? value : null };
+  }
+
+  /**
+   * Store `honesty.check_human_edits` in the settings of the attached session's project (or the
+   * global settings without a project), as the settings dialog does for a boolean, and show
+   * the new value in the menu. The running session reads the change by itself.
+   *
+   * @param value True to check every save the user makes in an attached editor.
+   * @returns A promise that resolves when the value was stored and a notice was shown.
+   * @throws (rejects) Error if the setting cannot be stored (a missing password is asked for).
+   */
+  private async setCheckHumanEdits(value: boolean): Promise<void> {
+    const project = this.chat.state.session.project ?? null;
+    await this.bridge.request('ide.settings.set', { key: 'honesty.check_human_edits', value, project });
+    this.dispatch({ method: 'ui.checkHumanEdits', params: { value } });
+    this.ui.settingsChanged();
+    const where = project ? `the settings of the project ${project}` : "calu's global settings";
+    this.notice('info', `Checking your own saves is ${value ? 'on' : 'off'} (stored in ${where}).`);
   }
 
   /**

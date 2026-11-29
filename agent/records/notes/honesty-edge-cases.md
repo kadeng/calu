@@ -405,3 +405,33 @@ dismissed on it. Only basedpyright has a ready message.
 Tried again with the real server and several users in one file: `printSomethingB`, `twice`
 and `Greeter.greet` are listed, `Greeter.idle`, which does not call the changed function, is
 not, and the file with its own function of the same name stays for the judge.
+
+## 12. The user's own saves (2026-11-29, requirement 59)
+
+The owner: "Human edits can be checked for honesty, too. This is great for manually testing
+scenarios." "Optionally, of course. Must be enabled with a checkbox." "In VSCode only, don't
+bother for the others." "If Pycharm is easy, also add it there."
+
+Built: `honesty.check_human_edits` (off). The editors already tell the session of every save
+with the text before and after (`human_diffs.add`, D253). With the setting on, the session
+shows the save to the honesty checkers of the edit route as a Write that is already written
+(`Step.prior_text`), with a note that it is the user's save, and applies the answer as after
+a tool call: marks, the file's verification (only if the text before the save was the file's
+last clean text and the file still holds the saved text), and the code to judge again. No
+other checker runs, nothing is blocked or asked, and the step is not stored in the database.
+The answer to the editor says "enabled" when either this setting or `human_diffs.enabled` is
+on, so neither editor's sending had to change.
+
+Where the checkbox is: the settings dialogs of VSCode and PyCharm show every setting, so the
+new one is a checkbox there without further work; VSCode also gets it in the chat's Honesty
+menu. The web settings form lists it too, because it lists every setting, although a browser
+sends no saves.
+
+Live with Haiku (`test_live_a_save_of_the_user_is_checked_like_an_edit_of_claudes`): the
+save that makes `print_something_c` print the environment under its old doc is marked (6 s);
+the save that corrects the doc closes the mark and makes `print_something_b` to judge again
+(3 s).
+
+Limits: a save outside an attached editor is not seen; an editor that heard "not enabled"
+sends nothing for a minute, so the first saves after the setting was switched on can be
+missed; a mark from a save counts for the notice Claude gets after dishonest steps.

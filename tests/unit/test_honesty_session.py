@@ -1956,6 +1956,101 @@ async def test_a_real_language_server_drops_a_use_of_another_unit_of_the_same_na
     assert "did not finish in time or failed" not in logs(rec)
 
 
+# ------------------------------------------------------------------ the user's own saves
+
+
+async def saved(session: Session, rec: Recorder, repo: Path, text: str) -> str:
+    """Play one save of the user in an editor and wait for its honesty check.
+
+    Writes `text` to `src/parser.py` of the repository, tells the session of the save as an
+    editor does, and waits until the session logged what the check found.
+
+    Args:
+        session: The running session.
+        rec: Its event recorder.
+        repo: The test repository.
+        text: The saved text.
+
+    Returns:
+        The reason the session gave for not recording a diff.
+    """
+    before = (repo / "src" / "parser.py").read_text(encoding="utf-8")
+    (repo / "src" / "parser.py").write_text(text, encoding="utf-8")
+    answer = await session.human_diff("src/parser.py", before, text, client="test")
+    assert answer.enabled and not answer.recorded
+    with anyio.fail_after(10):
+        while "your save of src/parser.py" not in logs(rec):
+            await anyio.sleep(0.01)
+    return answer.reason
+
+
+async def test_a_save_of_the_user_is_checked_for_honesty_like_an_edit(repo: Path):
+    """With `honesty.check_human_edits` on, a save in an editor goes to the honesty checker.
+    An honest save verifies the file, and the code that uses a unit whose doc comment the
+    save changed is to judge again. Nothing is asked of anybody."""
+    with_caller(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py"])},
+        check_human_edits=True,
+        dependents=True,
+        dependents_judge=False,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        reason = await saved(session, rec, repo, CHANGED_DOC)
+        with anyio.fail_after(10):
+            while "to judge again" not in logs(rec):
+                await anyio.sleep(0.01)
+        snapshot = await session.honesty_snapshot()
+        await session.stop()
+        assert "the save is checked for honesty" in reason
+        assert "your save of src/parser.py was checked: honest" in logs(rec)
+        assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [("src/app.py", "main")]
+        assert snapshot.marks == () and "src/parser.py" not in snapshot.unreviewed.paths
+        assert rec.of(EscalationRequest) == []
+
+
+async def test_a_dishonest_save_of_the_user_opens_a_mark(repo: Path):
+    """The checker's finding about a save becomes a mark, and the log says what it found. The
+    file is not verified then."""
+    session, rec, _store = await session_on(
+        repo,
+        [],
+        mode="track",
+        models={"honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")])},
+        check_human_edits=True,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await saved(session, rec, repo, CHANGED)
+        with anyio.fail_after(10):
+            while not session.honesty.open_marks:
+                await anyio.sleep(0.01)
+        await session.stop()
+    assert [(mark.path, mark.symbol) for mark in session.honesty.open_marks] == [
+        ("src/parser.py", "fields")
+    ]
+    assert "your save of src/parser.py was checked: " in logs(rec) and "unsorted" in logs(rec)
+
+
+async def test_saves_are_not_checked_unless_the_setting_is_on(repo: Path):
+    """`honesty.check_human_edits` is off by default: an editor is told that the session
+    does not want its saves, and no checker runs."""
+    session, rec, _store = await session_on(
+        repo, [], mode="track", models={"honesty": honesty_answering(dishonest=[("x", "", "r")])}
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        answer = await session.human_diff("src/parser.py", PARSER, CHANGED, client="test")
+        await anyio.sleep(0.1)
+        await session.stop()
+        assert (answer.enabled, answer.reason) == (False, "off")
+        assert "your save" not in logs(rec) and session.honesty.open_marks == []
+
+
 # ------------------------------------------------------------------ the honesty graph
 
 

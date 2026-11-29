@@ -2159,6 +2159,33 @@ git lists, up to the cap. If every file `HEAD` records is then verified and the 
 holds nothing else, Calu certifies `HEAD` and it becomes the baseline. A review that Calu
 starts by itself never certifies a commit.
 
+### Your own edits
+
+Calu can check what you change yourself, not only what Claude changes. It is off by default:
+
+```bash
+calu config set honesty.check_human_edits true
+```
+
+In the VSCode extension it is the checkbox "Check my own saves" in the Honesty menu of the
+chat, and a checkbox in the settings dialog; the PyCharm plugin has it in its settings
+dialog. With it on, each save of a file in an editor that is attached to the session goes
+to the honesty checker, like an edit of Claude's:
+
+- a save that makes a unit dishonest opens a mark, and a save that corrects it closes the
+  mark;
+- an honest save counts as verified, so the file is not unreviewed afterwards;
+- the code that uses a unit whose contract the save changed is to judge again (next
+  section).
+
+Nothing is blocked and nobody is asked, because the save has happened already. The session's
+log says what each check found. This is the quick way to try a scenario by hand: change a
+function in the editor and watch the honesty graph.
+
+Each save costs one call of the honesty checker's model. A save made outside an attached
+editor (in a terminal, in another program) is not seen; such a file is unreviewed until the
+next honesty review, as before. The setting needs `honesty.mode` other than `off`.
+
 ### Code that uses a changed unit
 
 A unit's **contract** is its name, its signature and its doc comment. Code that calls a

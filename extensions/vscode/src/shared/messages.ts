@@ -173,6 +173,8 @@ export type WebviewMessage =
   | { type: 'cancelStart' }
   /** Change calu's setting `honesty.mode`; a running session reads the change by itself. */
   | { type: 'setHonestyMode'; mode: HonestyMode }
+  /** Change calu's setting `honesty.check_human_edits`: check the user's own saves for honesty. */
+  | { type: 'setCheckHumanEdits'; value: boolean }
   /** Run an honesty review of the attached session now (`honesty.review`). */
   | { type: 'honestyReview' }
   /**
@@ -428,6 +430,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     }
     case 'setHonestyMode':
       return HONESTY_MODES.includes(m.mode as HonestyMode) ? { type: 'setHonestyMode', mode: m.mode as HonestyMode } : undefined;
+    case 'setCheckHumanEdits':
+      return typeof m.value === 'boolean' ? { type: 'setCheckHumanEdits', value: m.value } : undefined;
     case 'honestyTrust': {
       const rev = optional(m.rev);
       const checkout = optional(m.checkout);

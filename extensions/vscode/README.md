@@ -73,6 +73,9 @@ empty.
   `honesty.mode` in calu's settings; the running session
   reads the change and the chip follows. If the session does not report the stored mode, the
   chip shows both ("stored: track").
+  Below the modes, "Check my own saves" stores `honesty.check_human_edits`: each save you make
+  in this editor is then checked for honesty like an edit of Claude's (one checker call per
+  save). It is disabled while the mode is off.
 - **Honesty graph**: "Graph" next to the Honesty chip shows the honesty state in place of the
   transcript; a second click, a click on a tab or a new approval card shows the chat again. A
   node is a unit of code. The colour and the border say what state the unit is in (table

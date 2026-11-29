@@ -116,6 +116,7 @@ describe('escalations', () => {
         events: [ev('user.input', { text: 'go', seq: 1 }), ev('assistant.text', { text: 'on it', seq: 2 }), { ...request('e'), params: { ...request('e').params, seq: 3 } }],
       }),
       ev('ui.honestyStored', { mode: 'track' }),
+      ev('ui.checkHumanEdits', { value: true }),
       ev('bridge.status', { status: 'exited' }),
       ev('bridge.status', { status: 'running' }),
     ]);
@@ -134,11 +135,12 @@ describe('escalations', () => {
     expect(kinds(resumed)).toEqual(['user', 'assistant', 'escalation', 'assistant']);
     expect(resumed.escalations.e.status).toBe('allow');
     expect(resumed.items[MAIN].slice(0, 3)).toEqual(first.items[MAIN]);
-    expect(resumed).toMatchObject({ lastSeq: 5, honestyStored: 'track', link: { status: 'attached' } });
+    expect(resumed).toMatchObject({ lastSeq: 5, honestyStored: 'track', checkHumanEdits: true, link: { status: 'attached' } });
     // `resumed` for another session than the one shown is a full attach.
     const other = applyEvent(first, ev('ui.attached', { session_id: 's2', resumed: true, snapshot: { state: 'idle', workspace: '/w' }, events: [] }));
     expect(other.items[MAIN]).toEqual([]);
     expect(other.honestyStored).toBeNull();
+    expect(other.checkHumanEdits).toBeNull();
   });
 });
 

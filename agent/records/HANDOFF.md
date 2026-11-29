@@ -2,7 +2,7 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D304, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D305, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
 ## Pick up here
@@ -100,6 +100,11 @@ each use (the note's section 11); a session keeps one language server per langua
 define; a file is one only as a module or script. Only basedpyright may dismiss a place. Live tests with
 Haiku pass in Rust, TypeScript, Go and C. Lesson of that day: the owner had to say "check
 your assumptions, it should be simple"; read the code before proposing a design.
+
+**2026-11-29, evening (PLAN D305, the note's sections 11 and 12):** the unit around a use
+comes from the language server's outline in every language; the user's own saves can be
+checked for honesty (`honesty.check_human_edits`, a checkbox in the editors; a subagent
+built the one in the VSCode Honesty menu). Neither was seen in a UI.
 
 Open, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract

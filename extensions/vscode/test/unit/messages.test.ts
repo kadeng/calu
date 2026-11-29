@@ -132,6 +132,8 @@ describe('parseWebviewMessage', () => {
     expect(parseWebviewMessage({ type: 'forkBefore', turn: 2 })).toEqual({ type: 'forkBefore', turn: 2 });
     expect(parseWebviewMessage({ type: 'setHonestyMode', mode: 'enforce' })).toEqual({ type: 'setHonestyMode', mode: 'enforce' });
     expect(parseWebviewMessage({ type: 'setHonestyMode', mode: 'enforce-commit' })).toEqual({ type: 'setHonestyMode', mode: 'enforce-commit' });
+    expect(parseWebviewMessage({ type: 'setCheckHumanEdits', value: true })).toEqual({ type: 'setCheckHumanEdits', value: true });
+    expect(parseWebviewMessage({ type: 'setCheckHumanEdits', value: false })).toEqual({ type: 'setCheckHumanEdits', value: false });
     expect(parseWebviewMessage({ type: 'honestyClear', markId: 4 })).toEqual({ type: 'honestyClear', markId: 4 });
     expect(parseWebviewMessage({ type: 'openDiff', toolUseId: 't' })).toEqual({ type: 'openDiff', toolUseId: 't' });
     expect(parseWebviewMessage({ type: 'openToolFile', toolUseId: 't', index: 0 })).toEqual({ type: 'openToolFile', toolUseId: 't', index: 0 });
@@ -173,6 +175,8 @@ describe('parseWebviewMessage', () => {
       { type: 'rewindBefore', turn: 0 },
       { type: 'forkBefore', turn: '2' },
       { type: 'setHonestyMode', mode: 'strict' },
+      { type: 'setCheckHumanEdits', value: 'true' },
+      { type: 'setCheckHumanEdits' },
       { type: 'honestyClear', markId: '4' },
     ]) {
       expect(parseWebviewMessage(bad), JSON.stringify(bad)?.slice(0, 80)).toBeUndefined();
