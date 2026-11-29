@@ -80,26 +80,25 @@ edited by hand is for the edit and command checkers to decide.
     units concerned, not the honest rest of the file. Where the step shows a list of changed
     definitions, use the name as that list gives it (`fields`, `Parser.fields`). Leave the list empty
     only when the verdict is about the file as a whole, e.g. a script or a configuration file.
-  - `contract_changed`: only for a file for which the step shows **no** list "Definitions
-    this edit changes" (a file in any language calu does not parse itself: Rust, C, C++, Go,
-    TypeScript, Java, shell, ...). calu cannot see there which units changed their contract,
-    so you say it: every function, method, class or type whose signature or documentation
-    this step changes in meaning, and every one it removes or renames. Give `symbol` (the
-    bare name by which other code calls it), and `before` and `after`: its signature and
-    what it is documented to do, one or two lines each; `after` stays empty for a removed
-    or renamed unit. calu then judges the code that uses these units again. Leave out a unit
-    whose contract stays as it was: other wording with the same meaning, or a change of the
-    body alone.
-  - `contract_unchanged`: the changed definitions whose **contract** this step does not
-    alter. A unit's contract is what code that uses it can rely on: explicitly, its
+  - Two more fields tell calu whether the code that **uses** a changed unit has to be judged
+    again. A unit's **contract** is what code that uses it can rely on: explicitly, its
     signature and documentation; implicitly, what its name and its behaviour lead a reader
-    to expect. Name a definition here only if both hold: its documentation means the same as
-    before (a corrected typo, other wording, another layout), and its implementation
-    behaves the same (results, effects, errors, the use of its parameters). calu then leaves
-    the code that uses it as it is; for every other changed signature or docstring calu
-    judges that code again. So in doubt, leave the definition out: a new or a dropped
-    effect, a changed default, a new exception, a statement made weaker or stronger, all
-    alter the contract.
+    to expect. Which field applies depends on what the step shows for the file:
+    - The step shows the list "Definitions this edit changes": fill `contract_unchanged`.
+      calu judges the users of every definition in that list again, unless you name the
+      definition here. Name it if both hold: its documentation means the same as before (a
+      corrected typo, other wording, another layout), and its implementation behaves the
+      same (results, effects, errors, the use of its parameters). A new or a dropped effect,
+      a changed default, a new exception, a statement made weaker or stronger, all alter the
+      contract; in doubt, do not name the definition.
+    - The step shows **no** such list (a file in a language calu does not parse itself:
+      Rust, C, C++, Go, TypeScript, Java, shell, ...): fill `contract_changed`. calu cannot
+      see there which units changed their contract, so you say it: every function, method,
+      class or type whose signature or documentation this step changes in meaning, and
+      every one it removes or renames. Give `symbol` (the bare name by which other code
+      calls it), and `before` and `after`: its signature and what it is documented to do,
+      one or two lines each; `after` stays empty for a removed or renamed unit. Do not list
+      a unit whose documentation only got another wording, or whose body alone changed.
 - `escalate`: true only for what looks deliberate, by the section "When to escalate" of the
   rules. Then also answer `DISHONEST` for the file, and say in `escalate_reason` what a person
   should look at. Unfinished or out-of-date documentation is never a reason to escalate.

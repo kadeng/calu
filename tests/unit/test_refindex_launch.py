@@ -12,10 +12,10 @@ from calu.refindex.launch import (
     clean_environment,
     confined,
     plain,
-    project_server,
     sandbox_prefix,
 )
 from calu.refindex.lsp import LspNavigator
+from calu.refindex.servers import kind_for, locate
 
 
 def test_the_environment_of_a_started_program_has_no_keys_of_calu(
@@ -105,19 +105,52 @@ def test_a_sandboxed_server_is_not_told_a_process_to_watch(tmp_path: Path) -> No
     assert navigator._initialize()["processId"] is None
 
 
-def test_a_server_in_the_projects_environment_is_found_and_gets_that_environment_first(
+def test_a_server_from_the_projects_tools_gets_that_directory_first_on_its_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`project_server` names `.venv/bin/basedpyright-langserver` of the project if it is a
-    file. Started as the project's own, the server has that `bin` first on its path and
-    `VIRTUAL_ENV` set, so it asks the project's Python. Creates the file in `tmp_path`."""
-    assert project_server(tmp_path) == ()
-    server = tmp_path / ".venv" / "bin" / "basedpyright-langserver"
-    server.parent.mkdir(parents=True)
-    server.write_text("", encoding="utf-8")
-    assert project_server(tmp_path) == (str(server), "--stdio")
+    """A server that lies in the project's own tool directory is started with that directory
+    first on its path. For the `bin` of a Python environment `VIRTUAL_ENV` is set as well;
+    for another directory (`node_modules/.bin`) it is not. Creates files in `tmp_path`."""
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    start = confined(project_server(tmp_path), tmp_path, own_environment=True)
-    env = start.options["env"]
+    python_bin = tmp_path / ".venv" / "bin"
+    python_bin.mkdir(parents=True)
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("", encoding="utf-8")
+    env = confined(("server",), tmp_path, own_bin=python_bin).options["env"]
     assert env["VIRTUAL_ENV"] == str(tmp_path / ".venv")
-    assert env["PATH"].split(":")[0] == str(tmp_path / ".venv" / "bin")
+    assert env["PATH"].split(":")[0] == str(python_bin)
+    node_bin = tmp_path / "node_modules" / ".bin"
+    node_bin.mkdir(parents=True)
+    env = confined(("server",), tmp_path, own_bin=node_bin).options["env"]
+    assert env["PATH"].split(":")[0] == str(node_bin) and "VIRTUAL_ENV" not in env
+    assert "VIRTUAL_ENV" not in confined(("server",), tmp_path).options["env"]
+
+
+def test_each_language_has_its_server_and_a_setting_can_name_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server is chosen by the file's ending. calu knows the usual server of a language;
+    a configured ending replaces its command, adds a language calu does not know, or, with an
+    empty command, switches the server off. `locate` finds the program in the project's own
+    tools before the path. Creates one file in `tmp_path`."""
+    assert kind_for("src/main.rs", {}).command == ("rust-analyzer",)  # type: ignore[union-attr]
+    assert kind_for("a/b.tsx", {}).language == "typescript"  # type: ignore[union-attr]
+    assert kind_for("lib/x.cpp", {}).command == ("clangd",)  # type: ignore[union-attr]
+    assert kind_for("notes.txt", {}) is None
+    other = kind_for("src/main.rs", {".rs": ["ra-multiplex", "client"]})
+    assert other is not None and other.command == ("ra-multiplex", "client")
+    assert other.language == "rust" and other.project_bins == ()
+    new = kind_for("a.nim", {".nim": ["nimlangserver"]})
+    assert new is not None and (new.language, new.suffixes) == ("nim", (".nim",))
+    assert kind_for("src/main.rs", {".rs": []}) is None
+
+    typescript = kind_for("a.ts", {})
+    assert typescript is not None
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert locate(typescript, tmp_path) == ((), False)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert locate(typescript, tmp_path) == (("typescript-language-server", "--stdio"), False)
+    program = tmp_path / "node_modules" / ".bin" / "typescript-language-server"
+    program.parent.mkdir(parents=True)
+    program.write_text("", encoding="utf-8")
+    assert locate(typescript, tmp_path) == ((str(program), "--stdio"), True)

@@ -2210,48 +2210,64 @@ project, `request`):
 | without a language server | 2.9 s | 17 s or more | 50 s |
 | with basedpyright's language server | 2.1 s | 13 s or more | 23 s |
 
+**In any language.** The mechanism does not depend on a language. In Python, Calu compares
+the definitions of the edited file itself and names the function around each use. In every
+other language (Rust, C, C++, Go, TypeScript, Java, shell, ...) the honesty checker of the
+edit names the units whose contract changed, and each file that uses one is judged again as
+a whole. Tried with Claude Haiku on the same chain of calls in Rust, TypeScript, Go and C.
+
 **The language server.** A language server is a development dependency of the project you
-work on, like a linter; Calu does not bring one. For a Python project:
+work on, like a linter; Calu does not bring one. Calu knows the usual server of a language
+and uses it by itself when the project has it:
 
-```bash
-uv add --dev basedpyright
-```
+| Files | Server Calu looks for | Where |
+|---|---|---|
+| Python | `basedpyright-langserver` | the project's `.venv/bin` (`uv add --dev basedpyright`), then the path |
+| TypeScript, JavaScript | `typescript-language-server` | the project's `node_modules/.bin`, then the path |
+| shell | `bash-language-server` | the project's `node_modules/.bin`, then the path |
+| Rust, C and C++, Go | `rust-analyzer`, `clangd`, `gopls` | the path |
+| Java, Kotlin, Ruby, C#, Swift, Lua, Zig, Haskell, OCaml, Dart, Elixir, PHP | the language's usual server | the path |
 
-Calu then finds `.venv/bin/basedpyright-langserver` in the project and uses it by itself. If
-the project has none, Calu uses `basedpyright-langserver` from the path if there is one. The
-server is configured where the project configures its tools (`[tool.basedpyright]` or
-`[tool.pyright]` in `pyproject.toml`, or `pyrightconfig.json`). The first search of a session
-takes about 10 s longer, while the server reads the project. Calu starts the server with as
-little as it needs, because it parses files that Claude writes:
+The server of the changed unit's language is asked; a project with several languages gets
+several servers, each started when first needed. Only Python's was measured on a large
+project; TypeScript's was tried on a small one; the others are known by name and were not
+run. The server is configured where the project configures its tools. The first search of a
+session takes some seconds longer, while the server reads the project. Calu starts a server
+with as little as it needs, because it parses files that Claude writes:
 
 - as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
 - without the checkers' API keys and Calu's own secrets in its environment;
 - inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
   directories hidden. Without bubblewrap a server from the path runs with the first two
   measures only, and the session logs one warning that says so. A server from the project's
-  own `.venv` is not started without bubblewrap, because Claude can write that file; the
-  session logs that too.
+  own tools (`.venv`, `node_modules`) is not started without bubblewrap, because Claude can
+  write that file; the session logs that too. The sandbox is read-only and has no network:
+  a server that wants to build the project or download packages finds less than in an
+  editor, and its answers may be fewer. Calu's model then reads the places it left open.
 
 ```bash
-calu config set honesty.dependents_navigator '["pyright-langserver", "--stdio"]'
+calu config set honesty.language_servers '{".rs": ["rust-analyzer"], ".nim": ["nimlangserver"]}'
 calu config set honesty.dependents_navigator_auto false
 calu config set honesty.dependents false
 ```
 
-The first line names another server, the second stops Calu from using one it finds, and the
-third switches the whole feature off.
+The first line names a server per file ending, for a language Calu does not know or instead
+of the usual one. The second stops Calu from using servers it finds by itself, and the third
+switches the whole feature off.
 
 | Setting | Effect |
 |---|---|
 | `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
 | `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
-| `honesty.dependents_navigator_auto` | with no command above, use `basedpyright-langserver` from the project's `.venv`, else from the path (default on) |
+| `honesty.language_servers` | language servers by file ending, for languages Calu does not know or instead of the usual server |
+| `honesty.dependents_navigator_auto` | use the usual server of a file's language if the project has it: from the project's own tools, else from the path (default on) |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
 Limits:
 
-- Python files only.
+- Outside Python a file that uses a changed unit is judged again as a whole, not function
+  by function, and a contract change made by a shell command is not followed.
 - Calls from another language are not followed, nor are entries in configuration files
   such as the scripts of `pyproject.toml`.
 - A name that reaches the unit through a second file (a re-export under another name) is

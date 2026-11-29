@@ -851,19 +851,27 @@ class HonestyConfig(ConfigModel):
     changed unit. Off: every hit counts. That is safe, and makes more code to judge again. The
     model is `honesty.reviewer_model` (blank: the default model)."""
     dependents_navigator: list[str] = Field(default_factory=list)
-    """The command line of a language server that answers questions about Python code, for
-    example `["basedpyright-langserver", "--stdio"]`. It settles most hits without a model
-    call. Empty: none is used. calu does not install it; it runs as the session's user."""
+    """The command line of the language server for Python files, for example
+    `["pyright-langserver", "--stdio"]`; the same as an entry for ".py" in `language_servers`,
+    kept as a setting of its own. Empty: the server is found as `dependents_navigator_auto`
+    says."""
+    language_servers: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
+    """Language servers by file ending, for the search of code that uses a changed unit:
+    `{".rs": ["rust-analyzer"], ".zig": ["zls"]}`. calu knows the usual server of many
+    languages by itself (Python, TypeScript and JavaScript, Rust, C and C++, Go, Java, Kotlin,
+    shell and more; `calu.refindex.servers.KNOWN`) and uses it if the project has it. An
+    entry here names the server of another language, or another command for a known one. An
+    empty command switches the server of that ending off. A configured command is used as
+    written; it gets the same confinement as every language server."""
     dependents_navigator_auto: bool = True
-    """With no command in `dependents_navigator`: use basedpyright's language server if the
-    project has it. calu looks first in the project's own environment
-    (`.venv/bin/basedpyright-langserver`, e.g. after `uv add --dev basedpyright`), then on the
-    path. calu does not install it: a language server is a development dependency of the
-    project, like a linter. The server is started as the session's user, without the
-    checkers' keys, and inside bubblewrap if that is installed; without bubblewrap a warning
-    is logged once, and the one from the project's environment is not used at all, because
-    the agent can write that file. Off: only a command named in `dependents_navigator` is
-    used."""
+    """Use the language server of a file's language if the project has it, without a
+    setting. calu looks first in the project's own tools (`.venv/bin` for Python,
+    `node_modules/.bin` for TypeScript, JavaScript and shell), then on the path. calu installs
+    none: a language server is a development dependency of the project, like a linter. A
+    server is started as the session's user, without the checkers' keys, and inside
+    bubblewrap if that is installed; without bubblewrap a warning is logged once, and a server
+    from the project's own tools is not used at all, because the agent can write that file.
+    Off: only the commands named in `language_servers` and `dependents_navigator` are used."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for the code that uses a changed unit may take after an edit. The
     agent waits meanwhile. If the language server and the model take longer, every hit of the

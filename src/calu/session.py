@@ -307,10 +307,11 @@ from calu.recorder import Recorder, model_name
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.refindex.launch import confined, project_server, sandbox_problem
-from calu.refindex.lsp import BASEDPYRIGHT, LspNavigator, lsp_index
+from calu.refindex.launch import confined, sandbox_problem
+from calu.refindex.lsp import LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
+from calu.refindex.servers import QUIET_READY_S, ServerKind, kind_for, locate
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.steps import files_before as files_before
@@ -655,20 +656,20 @@ DEPENDENTS_FALLBACK = (
 """The log line when the language server or the model did not finish (`_judge_dependents`)."""
 
 NAVIGATOR_UNCONFINED = (
-    "honesty: the language server for the search of code that uses a changed unit runs "
-    "without a sandbox ({why}). It runs as the session's user and without calu's keys; "
-    "install bubblewrap to confine it"
+    "honesty: the language server for {language}, used for the search of code that uses a "
+    "changed unit, runs without a sandbox ({why}). It runs as the session's user and without "
+    "calu's keys; install bubblewrap to confine it"
 )
 """The log line when the language server could not be started inside bubblewrap
 (`Session._warn_unconfined`)."""
 
 PROJECT_SERVER_REFUSED = (
-    "honesty: the project's own language server (.venv/bin/basedpyright-langserver) is not "
-    "used, because the agent can write that file and no sandbox can be started for it "
-    "({why}). Install bubblewrap, or name a server in honesty.dependents_navigator"
+    "honesty: a language server from the project's own tools is not used, because the agent "
+    "can write that file and no sandbox can be started for it ({why}). Install bubblewrap, "
+    "or name a server in honesty.language_servers"
 )
 """The log line when a language server in the project's environment is passed over
-(`Session._navigator_command`)."""
+(`Session._server_for`)."""
 
 CONTRACT_UNCHANGED = (
     "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
@@ -912,7 +913,6 @@ class Session:
         self._notice_due = False
         """Whether Claude's main agent is to be told about the open marks with the next
         checked tool call (`_honesty_notice`)."""
-        self._navigator: NavigatorIndex | None = None
         self._graph_memo = SearchMemo()
         """What the word search of the honesty graph keeps between requests: its results per
         file, for as long as the file has the same modification time and size."""
@@ -921,16 +921,17 @@ class Session:
         long as each file has the same modification time and size."""
         self._graph_lock = anyio.Lock()
         """Held while the units around the graph's units are looked up (`honesty_graph`)."""
-        """The language server that settles hits for `_judge_dependents`
-        (`honesty.dependents_navigator`); None while none was asked for."""
-        self._navigator_warned = False
-        """Whether `_warn_unconfined` has spoken about the language server that runs now."""
+        self._navigators: dict[str, NavigatorIndex] = {}
+        """The language servers of this session by language id (`calu.refindex.servers`),
+        each started with its first question and kept until the session stops."""
+        self._navigators_warned: set[str] = set()
+        """The languages whose server `_warn_unconfined` has spoken about."""
         self._sandbox_problem: str | None = None
         """Why no sandbox can be started for a language server ("" if one can); None until
-        `_navigator_command` asked (`calu.refindex.launch.sandbox_problem`)."""
+        `_server_for` asked (`calu.refindex.launch.sandbox_problem`)."""
         self._project_server_refused = ""
-        """Why the language server of the project's own environment was not used; "" if it
-        was, there is none, or `_warn_unconfined` has said so."""
+        """Why a language server from the project's own tools was not used; "" if it was,
+        there is none, or `_warn_unconfined` has said so."""
         self._followed: dict[tuple[str, str], str] = {}
         """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
         file whose contract changes `_follow_command_changes` has followed already."""
@@ -1381,13 +1382,15 @@ class Session:
         graph = await anyio.to_thread.run_sync(
             build_graph, self.workspace, snapshot, before, reviewing
         )
-        navigator_command = self._use_navigator(keep=True)
+        # The graph's units are found with calu's own parser, so the server asked here is
+        # the one of the parsed language.
+        navigator = self._navigator_for("graph.py", keep=True)
         # One request at a time: a second client then finds the search results of the first.
         async with self._graph_lock:
             self._graph_memo.begin()
             await anyio.to_thread.run_sync(self._graph_files.begin)
             search = SearchIndex(self.workspace, memo=self._graph_memo)
-            index = CombinedIndex(search, self._navigator if navigator_command else None)
+            index = CombinedIndex(search, navigator)
             try:
                 graph = await add_neighbours(graph, self.workspace, index, memo=self._graph_files)
             except Exception:
@@ -6946,20 +6949,24 @@ class Session:
             for state in list(self._states.values()):
                 state.review_required = True
 
-    def _dependents_index(self) -> CombinedIndex:
+    def _dependents_index(self, path: str) -> CombinedIndex:
         """Build the reference index that finds the code using a changed unit.
 
-        The word search of the session directory always. A language server if
-        `honesty.dependents_navigator` names one; it is started once and kept for the session.
-        The reference judge if `honesty.dependents_judge` is on. Its model is the test model
-        named "reference-judge" if the session was given one, else `honesty.reviewer_model`,
-        else the default model. Its answers are kept for the session.
+        The word search of the session directory always. The language server of the unit's
+        language if the project has one (`_navigator_for`); it is started once and kept for
+        the session. The reference judge if `honesty.dependents_judge` is on. Its model is
+        the test model named "reference-judge" if the session was given one, else
+        `honesty.reviewer_model`, else the default model. Its answers are kept for the
+        session.
+
+        Args:
+            path: The file of the changed unit, relative to the session directory.
 
         Returns:
             The combined index (`calu.refindex.combined`).
         """
         cfg = self.config.honesty
-        self._use_navigator()
+        navigator = self._navigator_for(path)
         judge = None
         if cfg.dependents_judge:
             model = (
@@ -6972,74 +6979,96 @@ class Session:
             else:
                 self._judge.model = resolve_model(model)
             judge = self._judge
-        return CombinedIndex(SearchIndex(self.workspace), self._navigator, judge)
+        return CombinedIndex(SearchIndex(self.workspace), navigator, judge)
 
-    def _navigator_command(self) -> tuple[str, ...]:
-        """Say which language server the session uses for the reference index.
+    def _server_for(self, path: str) -> tuple[ServerKind | None, tuple[str, ...], Path | None]:
+        """Say which language server the session uses for a file.
 
         In this order:
 
-        1. The command line of `honesty.dependents_navigator`, if one is set.
-        2. With `honesty.dependents_navigator_auto` on: basedpyright's language server from
-           the project's own environment (`calu.refindex.launch.project_server`), where the
-           project installs it as a development dependency. The agent can write that
-           directory, so this one is used only if a sandbox can be started for it
+        1. A command set for the file's ending in `honesty.language_servers`, or for a
+           Python file in `honesty.dependents_navigator`: used as written.
+        2. With `honesty.dependents_navigator_auto` on: the server calu knows for the file's
+           language (`calu.refindex.servers.KNOWN`), from the project's own tools if it lies
+           there, else from the path. The agent can write the project's directories, so a
+           server from there is used only if a sandbox can be started for it
            (`sandbox_problem`, asked once per session); otherwise `_project_server_refused`
-           keeps the reason for one warning.
-        3. With the same setting: `basedpyright-langserver` from the path.
+           keeps the reason for one warning, and the one on the path is used if there is one.
 
         Side effects: looks at the project directory and the path; the first call that finds
         a server in the project runs bubblewrap's trial once.
 
+        Args:
+            path: The file's name or path.
+
         Returns:
-            The command line; () for none.
+            (the server's description, its command line, the project directory it lies in
+            or None). (None, (), None) for a language without a server; an empty command
+            line if the server is not installed or switched off.
         """
         cfg = self.config.honesty
+        table = {ending: list(command) for ending, command in cfg.language_servers.items()}
         if cfg.dependents_navigator:
-            return tuple(cfg.dependents_navigator)
+            for ending in (".py", ".pyi"):
+                table.setdefault(ending, list(cfg.dependents_navigator))
+        kind = kind_for(path, table)
+        if kind is None:
+            return None, (), None
+        if any(ending and path.endswith(ending) for ending in table):
+            return kind, kind.command, None
         if not cfg.dependents_navigator_auto:
-            return ()
-        own = project_server(self.workspace)
+            return kind, (), None
+        command, own = locate(kind, self.workspace)
         if own:
             if self._sandbox_problem is None:
                 self._sandbox_problem = sandbox_problem(self.workspace)
             if not self._sandbox_problem:
-                return own
+                return kind, command, Path(command[0]).parent
             self._project_server_refused = self._sandbox_problem
-        if shutil.which(BASEDPYRIGHT[0]) is not None:
-            return BASEDPYRIGHT
-        return ()
+            command = kind.command if shutil.which(kind.command[0]) is not None else ()
+        return kind, command, None
 
-    def _use_navigator(self, keep: bool = False) -> tuple[str, ...]:
-        """Make `_navigator` the index on the language server the settings ask for.
+    def _navigator_for(self, path: str, keep: bool = False) -> NavigatorIndex | None:
+        """Give the index on the language server of a file's language.
 
         The server itself starts with the first question, confined as
         `calu.refindex.launch.confined` decides. One that runs with another command line is
         stopped.
 
         Args:
-            keep: What happens when the settings ask for no server: True leaves a running
-                one as it is, False stops it.
+            path: The file's name or path.
+            keep: What happens when the settings ask for no server of that language: True
+                leaves a running one as it is and returns it, False stops it.
 
         Returns:
-            The command line of the server in use (`_navigator_command`); () for none.
+            The index; None if the language has no server here.
         """
-        command = self._navigator_command()
+        kind, command, own_bin = self._server_for(path)
+        if kind is None:
+            return None
+        current = self._navigators.get(kind.language)
         if not command:
-            if not keep:
-                self._close_navigator()
-        elif (
-            self._navigator is None
-            or not isinstance(self._navigator.navigator, LspNavigator)
-            or self._navigator.navigator.command != command
-        ):
-            self._close_navigator()
-            own = command == project_server(self.workspace)
-            self._navigator = lsp_index(
-                self.workspace, command, launcher=functools.partial(confined, own_environment=own)
+            if current is not None and not keep:
+                current.close()
+                del self._navigators[kind.language]
+                return None
+            return current
+        running = current.navigator if current is not None else None
+        if not isinstance(running, LspNavigator) or running.command != command:
+            if current is not None:
+                current.close()
+            current = lsp_index(
+                self.workspace,
+                command,
+                kind.ready_log,
+                launcher=functools.partial(confined, own_bin=own_bin),
+                language=kind.language,
+                suffixes=kind.suffixes,
+                quiet_ready_s=0.0 if kind.ready_log else QUIET_READY_S,
             )
-            self._navigator_warned = False
-        return command
+            self._navigators[kind.language] = current
+            self._navigators_warned.discard(kind.language)
+        return current
 
     async def _warn_unconfined(self) -> None:
         """Say once per language server that it runs without a sandbox, if it does.
@@ -7055,27 +7084,30 @@ class Session:
             await self._emit_safely(
                 Log(level="warning", message=PROJECT_SERVER_REFUSED.format(why=why))
             )
-        index = self._navigator
-        if index is None or self._navigator_warned:
-            return
-        navigator = index.navigator
-        launched = navigator.launched if isinstance(navigator, LspNavigator) else None
-        if launched is None:
-            return
-        self._navigator_warned = True
-        if not launched.sandboxed and launched.note:
-            await self._emit_safely(
-                Log(level="warning", message=NAVIGATOR_UNCONFINED.format(why=launched.note))
-            )
+        for language, index in list(self._navigators.items()):
+            if language in self._navigators_warned:
+                continue
+            navigator = index.navigator
+            launched = navigator.launched if isinstance(navigator, LspNavigator) else None
+            if launched is None:
+                continue
+            self._navigators_warned.add(language)
+            if not launched.sandboxed and launched.note:
+                await self._emit_safely(
+                    Log(
+                        level="warning",
+                        message=NAVIGATOR_UNCONFINED.format(language=language, why=launched.note),
+                    )
+                )
 
     def _close_navigator(self) -> None:
-        """Stop the language server that `_dependents_index` or `honesty_graph` started.
+        """Stop the language servers that `_dependents_index` or `honesty_graph` started.
 
         Does nothing if none runs. Never raises.
         """
-        if self._navigator is not None:
-            self._navigator.close()
-        self._navigator = None
+        for index in self._navigators.values():
+            index.close()
+        self._navigators.clear()
 
     async def _judge_dependents(
         self, changes: Sequence[ContractChange], deadline: float | None = None
@@ -7101,7 +7133,7 @@ class Session:
         cfg = self.config.honesty
         try:
             for change in changes:
-                index = self._dependents_index()
+                index = self._dependents_index(change.path)
                 limit = cfg.dependents_timeout_s
                 if deadline is not None:
                     limit = min(limit, deadline - anyio.current_time())

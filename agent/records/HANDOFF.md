@@ -2,7 +2,7 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D303, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D304, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
 ## Pick up here
@@ -91,6 +91,13 @@ path starts bare with a logged warning and the project's own is passed over. cal
 repository has basedpyright as a development dependency (`uv sync` installs it). The owner
 decided that `honesty.dependents` stays on by default and that the five removed spike
 scripts stay removed.
+
+**2026-11-29, later (PLAN D304, the note's section 10):** the mechanism is not tied to a
+language (requirement 58). Outside Python the honesty checker of the edit names the changed
+contracts and the using files are judged again as a whole; a session keeps one language
+server per language (`calu.refindex.servers`, `honesty.language_servers`). Live tests with
+Haiku pass in Rust, TypeScript, Go and C. Lesson of that day: the owner had to say "check
+your assumptions, it should be simple"; read the code before proposing a design.
 
 Open, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract

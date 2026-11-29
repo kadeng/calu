@@ -15,11 +15,12 @@ Without bubblewrap the server starts with the first two measures only, and `Laun
 says why; the session logs that once as a warning.
 
 Where the server comes from (the owner, 2026-11-29): a language server belongs to the project
-a session works in, as a development dependency like a linter, not to calu. `project_server`
-finds basedpyright's server in the project's own environment (`.venv`). The agent can write
-that directory, so a session starts a server from there only inside the sandbox
-(`sandbox_problem`). The server then gets the environment's `bin` first on its path, so that
-it asks the project's own Python for the installed packages.
+a session works in, as a development dependency like a linter, not to calu.
+`calu.refindex.servers` finds the server of a file's language in the project's own tools
+(`.venv/bin`, `node_modules/.bin`) or on the path. The agent can write the project's
+directories, so a session starts a server from there only inside the sandbox
+(`sandbox_problem`). Such a server gets its directory first on its path, so that it finds
+the project's own interpreter and tools.
 """
 
 import os
@@ -32,10 +33,6 @@ from typing import Any
 
 from calu import asuser
 from calu.config import CALU_SECRET_ENV, PROVIDER_KEYS, calu_private_paths
-
-PROJECT_ENVIRONMENT = ".venv"
-"""The directory of a project's own Python environment, relative to the project directory,
-in which `project_server` looks."""
 
 PROBE_TIMEOUT_S = 10.0
 """Longest wait for the trial run that shows whether bubblewrap can start a sandbox."""
@@ -127,21 +124,6 @@ def sandbox_prefix(root: Path) -> list[str]:
     ]  # fmt: skip
 
 
-def project_server(root: Path) -> tuple[str, ...]:
-    """Find basedpyright's language server in the project's own Python environment.
-
-    Args:
-        root: The project directory.
-
-    Returns:
-        The command line of `<root>/.venv/bin/basedpyright-langserver` if that is a file;
-        () otherwise. The project installs it, for example as a development dependency
-        (`uv add --dev basedpyright`).
-    """
-    server = root / PROJECT_ENVIRONMENT / "bin" / "basedpyright-langserver"
-    return (str(server), "--stdio") if server.is_file() else ()
-
-
 def sandbox_problem(root: Path) -> str:
     """Say whether a program can be started inside bubblewrap for a project.
 
@@ -175,7 +157,7 @@ def sandbox_problem(root: Path) -> str:
     return ""
 
 
-def confined(command: tuple[str, ...], root: Path, own_environment: bool = False) -> Launch:
+def confined(command: tuple[str, ...], root: Path, own_bin: Path | None = None) -> Launch:
     """Decide how a language server is started for a session: confined as far as possible.
 
     Side effects: those of `sandbox_problem`.
@@ -183,9 +165,11 @@ def confined(command: tuple[str, ...], root: Path, own_environment: bool = False
     Args:
         command: The language server's command line.
         root: The project directory.
-        own_environment: True for a server from the project's own environment
-            (`project_server`): the `bin` directory of that environment comes first on the
-            server's path and `VIRTUAL_ENV` names the environment, as if it were activated.
+        own_bin: For a server from the project's own tools (`calu.refindex.servers.locate`):
+            the directory it lies in. That directory then comes first on the server's path,
+            so that the server finds the project's own interpreter and tools. If it is the
+            `bin` of a Python environment (a `pyvenv.cfg` lies next to it), `VIRTUAL_ENV`
+            names that environment, as if it were activated.
 
     Returns:
         The start as the user calu works for and with `clean_environment`. Inside bubblewrap
@@ -193,10 +177,10 @@ def confined(command: tuple[str, ...], root: Path, own_environment: bool = False
         `note` saying why not.
     """
     environment = clean_environment()
-    if own_environment:
-        home = root / PROJECT_ENVIRONMENT
-        environment["VIRTUAL_ENV"] = str(home)
-        environment["PATH"] = f"{home / 'bin'}{os.pathsep}{environment.get('PATH', os.defpath)}"
+    if own_bin is not None:
+        environment["PATH"] = f"{own_bin}{os.pathsep}{environment.get('PATH', os.defpath)}"
+        if (own_bin.parent / "pyvenv.cfg").is_file():
+            environment["VIRTUAL_ENV"] = str(own_bin.parent)
     options = asuser.child(environment)
     problem = sandbox_problem(root)
     if problem:
