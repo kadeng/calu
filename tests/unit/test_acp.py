@@ -1396,8 +1396,10 @@ async def test_an_editor_that_attaches_to_an_escalated_session_gets_the_dialog(
 async def test_the_adapter_ends_and_answers_the_prompt_when_the_session_goes_away(
     tmp_path: Path,
 ) -> None:
-    """The calu process is killed while the editor waits on a prompt: the prompt must be
-    answered and the adapter must end, so the editor can start a new one."""
+    """The session's server goes away while the editor waits on a prompt, as when the calu
+    process is killed: the prompt must be answered and the adapter must end, so the editor can
+    start a new one. The test plays the end of the process by stopping a second server of the
+    same session, which the adapter is connected to; no process is killed."""
     from calu.protocol.server import SessionServer
     from calu.tokens import new_token, token_hash
 

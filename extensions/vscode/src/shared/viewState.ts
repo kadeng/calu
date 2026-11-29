@@ -492,6 +492,12 @@ export interface ViewState {
    */
   honestyStored: string | null;
   /**
+   * True from the moment the user asked for an honesty review ("Review now") until the request
+   * returned. The session reports `review_running` only once it has planned the review, which
+   * can take a while; this gives the click its answer at once.
+   */
+  reviewAsked: boolean;
+  /**
    * `honesty.check_human_edits` as calu's settings store it for the session's project (the
    * user's own saves are checked for honesty); `null` if not known.
    */
@@ -679,6 +685,7 @@ export function initialViewState(): ViewState {
     pause: { paused: false, until: null },
     honesty: null,
     honestyStored: null,
+    reviewAsked: false,
     checkHumanEdits: null,
     starting: null,
     usage: { rateLimits: [], costUsd: null, numTurns: 0, context: null },
@@ -945,13 +952,15 @@ export function parseHonesty(raw: unknown): HonestyInfo | null {
  * Summarise a code honesty state for a header chip.
  *
  * @param honesty The state, or `null`.
- * @returns `kind` "off" (mode off or unknown), "clean", "review" (a review runs) or "open"
- *   (marks, unreviewed files or a required review), with a short `label` such as "Honesty: 2
- *   marks, 3 unreviewed".
+ * @param asked True while the user's request for a review is pending (`ViewState.reviewAsked`).
+ * @returns `kind` "off" (mode off or unknown), "clean", "review" (a review was asked for or
+ *   runs) or "open" (marks, unreviewed files or a required review), with a short `label` such
+ *   as "Honesty: 2 marks, 3 unreviewed".
  */
-export function honestyChip(honesty: HonestyInfo | null): { kind: 'off' | 'clean' | 'review' | 'open'; label: string } {
+export function honestyChip(honesty: HonestyInfo | null, asked = false): { kind: 'off' | 'clean' | 'review' | 'open'; label: string } {
   if (!honesty || !honesty.mode || honesty.mode === 'off') return { kind: 'off', label: '' };
   if (honesty.review_running) return { kind: 'review', label: 'Honesty: review running' };
+  if (asked) return { kind: 'review', label: 'Honesty: review starting' };
   if (honesty.clean) return { kind: 'clean', label: 'Honesty: clean' };
   const marks = honesty.marks?.length ?? 0;
   const unreviewed = honesty.unreviewed_all ? 'all files' : `${honesty.unreviewed_count ?? 0}`;
@@ -1558,6 +1567,8 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return applyHistory(state, p);
     case 'ui.honestyStored':
       return { ...state, honestyStored: str(p.mode) && p.mode ? p.mode : null };
+    case 'ui.reviewAsked':
+      return { ...state, reviewAsked: p.asked === true };
     case 'ui.checkHumanEdits':
       return { ...state, checkHumanEdits: typeof p.value === 'boolean' ? p.value : null };
     case 'ui.starting':

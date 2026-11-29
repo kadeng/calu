@@ -1345,9 +1345,14 @@ class SessionModel:
 
         The events the session replays after this call may cover the newest part of the same
         conversation. The first stored turn that has a step or an input among the replayed
-        ones is the boundary: earlier turns are added whole, of the boundary turn only what was
-        not replayed (nothing but its inputs if its input was not replayed), later turns not
-        at all. A turn's input counts as replayed by Claude Code's id of its prompt
+        ones is the boundary. Earlier turns are added whole, later turns not at all. Of the
+        boundary turn:
+
+        - if one of its inputs was replayed: only its inputs that were not replayed;
+        - otherwise (one of its steps was replayed): its inputs and the steps that were not
+          replayed, without its answer.
+
+        A turn's input counts as replayed by Claude Code's id of its prompt
         (`TurnRecord.prompt_uuid`) where the turn has one and the replayed inputs have ids at
         all; only otherwise by its text.
         A line of the client follows the stored blocks and says what they are.

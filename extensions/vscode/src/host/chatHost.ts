@@ -467,12 +467,20 @@ export class ChatHost implements Disposable {
         await this.run('Changing the check of your own saves', () => this.setCheckHumanEdits(message.value));
         return;
       case 'honestyReview':
-        await this.run('The honesty review', async () => {
-          const result = await this.bridge.session('honesty.review', {});
-          // Say what happened: the chip alone changes quietly, or not at all.
-          if (!result.ran) this.notice('warning', `No honesty review ran${result.problem ? `: ${result.problem}` : '.'}`);
-          else this.notice('info', `The honesty review ran${result.problem ? `; ${result.problem}` : ' and judged every file'}. The honesty chip shows the state now.`);
-        });
+        // Answer the click at once: the chip and the menu say "starting" and a second click
+        // does nothing until the request returns, which can take minutes.
+        this.dispatch({ method: 'ui.reviewAsked', params: { asked: true } });
+        this.notice('info', 'The honesty review is starting. The honesty chip shows its progress; you are told when it has ended.');
+        try {
+          await this.run('The honesty review', async () => {
+            const result = await this.bridge.session('honesty.review', {});
+            // Say what happened: the chip alone changes quietly, or not at all.
+            if (!result.ran) this.notice('warning', `No honesty review ran${result.problem ? `: ${result.problem}` : '.'}`);
+            else this.notice('info', `The honesty review ran${result.problem ? `; ${result.problem}` : ' and judged every file'}. The honesty chip shows the state now.`);
+          });
+        } finally {
+          this.dispatch({ method: 'ui.reviewAsked', params: { asked: false } });
+        }
         return;
       case 'honestyTrust':
         await this.trustHonesty(message);
