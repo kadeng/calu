@@ -2210,17 +2210,27 @@ project, `request`):
 | without a language server | 2.9 s | 17 s or more | 50 s |
 | with basedpyright's language server | 2.1 s | 13 s or more | 23 s |
 
-**The language server.** Calu uses basedpyright's language server by itself when
-`basedpyright-langserver` is on the path; it does not install it (`uv tool install
-basedpyright` does). The first search of a session then takes about 10 s longer, while the
-server reads the project. Calu starts the server with as little as it needs, because it
-parses files that Claude writes:
+**The language server.** A language server is a development dependency of the project you
+work on, like a linter; Calu does not bring one. For a Python project:
+
+```bash
+uv add --dev basedpyright
+```
+
+Calu then finds `.venv/bin/basedpyright-langserver` in the project and uses it by itself. If
+the project has none, Calu uses `basedpyright-langserver` from the path if there is one. The
+server is configured where the project configures its tools (`[tool.basedpyright]` or
+`[tool.pyright]` in `pyproject.toml`, or `pyrightconfig.json`). The first search of a session
+takes about 10 s longer, while the server reads the project. Calu starts the server with as
+little as it needs, because it parses files that Claude writes:
 
 - as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
 - without the checkers' API keys and Calu's own secrets in its environment;
 - inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
-  directories hidden. Without bubblewrap the server runs with the first two measures only,
-  and the session logs one warning that says so.
+  directories hidden. Without bubblewrap a server from the path runs with the first two
+  measures only, and the session logs one warning that says so. A server from the project's
+  own `.venv` is not started without bubblewrap, because Claude can write that file; the
+  session logs that too.
 
 ```bash
 calu config set honesty.dependents_navigator '["pyright-langserver", "--stdio"]'
@@ -2236,7 +2246,7 @@ third switches the whole feature off.
 | `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
 | `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
-| `honesty.dependents_navigator_auto` | with no command above, use `basedpyright-langserver` if it is on the path (default on) |
+| `honesty.dependents_navigator_auto` | with no command above, use `basedpyright-langserver` from the project's `.venv`, else from the path (default on) |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
 Limits:

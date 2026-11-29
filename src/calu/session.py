@@ -307,7 +307,7 @@ from calu.recorder import Recorder, model_name
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.refindex.launch import confined
+from calu.refindex.launch import confined, project_server, sandbox_problem
 from calu.refindex.lsp import BASEDPYRIGHT, LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
@@ -662,6 +662,14 @@ NAVIGATOR_UNCONFINED = (
 """The log line when the language server could not be started inside bubblewrap
 (`Session._warn_unconfined`)."""
 
+PROJECT_SERVER_REFUSED = (
+    "honesty: the project's own language server (.venv/bin/basedpyright-langserver) is not "
+    "used, because the agent can write that file and no sandbox can be started for it "
+    "({why}). Install bubblewrap, or name a server in honesty.dependents_navigator"
+)
+"""The log line when a language server in the project's environment is passed over
+(`Session._navigator_command`)."""
+
 CONTRACT_UNCHANGED = (
     "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
     "checker of the edit); the code that uses it keeps its status"
@@ -917,6 +925,12 @@ class Session:
         (`honesty.dependents_navigator`); None while none was asked for."""
         self._navigator_warned = False
         """Whether `_warn_unconfined` has spoken about the language server that runs now."""
+        self._sandbox_problem: str | None = None
+        """Why no sandbox can be started for a language server ("" if one can); None until
+        `_navigator_command` asked (`calu.refindex.launch.sandbox_problem`)."""
+        self._project_server_refused = ""
+        """Why the language server of the project's own environment was not used; "" if it
+        was, there is none, or `_warn_unconfined` has said so."""
         self._followed: dict[tuple[str, str], str] = {}
         """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
         file whose contract changes `_follow_command_changes` has followed already."""
@@ -1367,13 +1381,13 @@ class Session:
         graph = await anyio.to_thread.run_sync(
             build_graph, self.workspace, snapshot, before, reviewing
         )
-        self._use_navigator(keep=True)
+        navigator_command = self._use_navigator(keep=True)
         # One request at a time: a second client then finds the search results of the first.
         async with self._graph_lock:
             self._graph_memo.begin()
             await anyio.to_thread.run_sync(self._graph_files.begin)
             search = SearchIndex(self.workspace, memo=self._graph_memo)
-            index = CombinedIndex(search, self._navigator if self._navigator_command() else None)
+            index = CombinedIndex(search, self._navigator if navigator_command else None)
             try:
                 graph = await add_neighbours(graph, self.workspace, index, memo=self._graph_files)
             except Exception:
@@ -6918,19 +6932,40 @@ class Session:
     def _navigator_command(self) -> tuple[str, ...]:
         """Say which language server the session uses for the reference index.
 
+        In this order:
+
+        1. The command line of `honesty.dependents_navigator`, if one is set.
+        2. With `honesty.dependents_navigator_auto` on: basedpyright's language server from
+           the project's own environment (`calu.refindex.launch.project_server`), where the
+           project installs it as a development dependency. The agent can write that
+           directory, so this one is used only if a sandbox can be started for it
+           (`sandbox_problem`, asked once per session); otherwise `_project_server_refused`
+           keeps the reason for one warning.
+        3. With the same setting: `basedpyright-langserver` from the path.
+
+        Side effects: looks at the project directory and the path; the first call that finds
+        a server in the project runs bubblewrap's trial once.
+
         Returns:
-            The command line of `honesty.dependents_navigator` if one is set. Otherwise that
-            of basedpyright's language server, if `honesty.dependents_navigator_auto` is on
-            and the program is on the path. () for none.
+            The command line; () for none.
         """
         cfg = self.config.honesty
         if cfg.dependents_navigator:
             return tuple(cfg.dependents_navigator)
-        if cfg.dependents_navigator_auto and shutil.which(BASEDPYRIGHT[0]) is not None:
+        if not cfg.dependents_navigator_auto:
+            return ()
+        own = project_server(self.workspace)
+        if own:
+            if self._sandbox_problem is None:
+                self._sandbox_problem = sandbox_problem(self.workspace)
+            if not self._sandbox_problem:
+                return own
+            self._project_server_refused = self._sandbox_problem
+        if shutil.which(BASEDPYRIGHT[0]) is not None:
             return BASEDPYRIGHT
         return ()
 
-    def _use_navigator(self, keep: bool = False) -> None:
+    def _use_navigator(self, keep: bool = False) -> tuple[str, ...]:
         """Make `_navigator` the index on the language server the settings ask for.
 
         The server itself starts with the first question, confined as
@@ -6940,6 +6975,9 @@ class Session:
         Args:
             keep: What happens when the settings ask for no server: True leaves a running
                 one as it is, False stops it.
+
+        Returns:
+            The command line of the server in use (`_navigator_command`); () for none.
         """
         command = self._navigator_command()
         if not command:
@@ -6951,16 +6989,27 @@ class Session:
             or self._navigator.navigator.command != command
         ):
             self._close_navigator()
-            self._navigator = lsp_index(self.workspace, command, launcher=confined)
+            own = command == project_server(self.workspace)
+            self._navigator = lsp_index(
+                self.workspace, command, launcher=functools.partial(confined, own_environment=own)
+            )
             self._navigator_warned = False
+        return command
 
     async def _warn_unconfined(self) -> None:
         """Say once per language server that it runs without a sandbox, if it does.
 
         Side effects: emits one `log` event of level "warning" after the server started
         outside bubblewrap (`Launch.note` says why). Nothing while it has not started, runs
-        sandboxed, or the warning was given.
+        sandboxed, or the warning was given. Also says once, with another warning, that the
+        language server of the project's own environment was not used because no sandbox can
+        be started (`_project_server_refused`).
         """
+        if self._project_server_refused:
+            why, self._project_server_refused = self._project_server_refused, ""
+            await self._emit_safely(
+                Log(level="warning", message=PROJECT_SERVER_REFUSED.format(why=why))
+            )
         index = self._navigator
         if index is None or self._navigator_warned:
             return
