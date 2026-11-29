@@ -13,6 +13,7 @@ from calu.claude.transcripts import (
     MAX_INPUTS,
     Transcript,
     transcripts,
+    turn_texts,
     unwitnessed_turn,
     user_inputs,
 )
@@ -89,6 +90,38 @@ def test_the_conversations_of_a_directory_are_listed(project: Path, tmp_path: Pa
 def test_only_what_a_person_typed_counts_as_user_input(project: Path):
     assert user_inputs(SESSION, project) == ["fix the parser", "now add tests"]
     assert user_inputs("00000000-0000-4000-8000-000000000000", project) == []
+
+
+def test_the_texts_and_thinking_of_a_turn_are_tied_to_the_tool_call_after_them(
+    project: Path, tmp_path: Path
+):
+    """`turn_texts` reads the texts and thinking summaries between two prompts. A text before
+    a tool call names that call; one after the turn's last call names none. Entries before the
+    first wanted prompt, and turns not asked for, are left out."""
+    store = next((tmp_path / "claude-config" / "projects").iterdir())
+    thinking = {"type": "thinking", "thinking": "The parser drops a field.", "signature": "x"}
+    lines = [
+        {"type": "session-owner", "sessionId": SESSION},
+        entry("user", "p0", None, "an earlier turn"),
+        entry("assistant", "b0", "p0", [{"type": "text", "text": "not asked for"}]),
+        entry("user", "p1", "b0", "fix the parser"),
+        entry("assistant", "b1", "p1", [thinking, {"type": "text", "text": "Reading it."}]),
+        entry(
+            "assistant", "b2", "b1", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]
+        ),
+        entry("user", "r1", "b2", [{"type": "tool_result", "tool_use_id": "t1", "content": "x"}]),
+        entry("assistant", "b3", "r1", [{"type": "thinking", "thinking": "", "signature": "y"}]),
+        entry("assistant", "b4", "b3", [{"type": "text", "text": "Fixed."}]),
+    ]
+    (store / f"{SESSION}.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    found = turn_texts(SESSION, ["p1"], project)
+    assert [(t.prompt_uuid, t.kind, t.text, t.before_tool_use_id) for t in found] == [
+        ("p1", "thinking", "The parser drops a field.", "t1"),
+        ("p1", "text", "Reading it.", "t1"),
+        ("p1", "text", "Fixed.", None),
+    ]
+    assert turn_texts(SESSION, [], project) == []
+    assert turn_texts("00000000-0000-4000-8000-000000000000", ["p1"], project) == []
 
 
 def test_the_report_for_the_checkers_is_no_user_input():

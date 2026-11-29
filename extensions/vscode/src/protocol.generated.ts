@@ -80,9 +80,13 @@ export interface AssistantThinking {
 /**
  * How closely a session is supervised: what waits for the human, and whether checkers run.
  *
- * Three categories whose steps always wait for the human, whatever the checker decided:
- * `commands` (Bash and other tool calls reviewed by the command checker), `edits` (file
- * edits) and `subagents` (final results of subagents). The checker still runs; where it
+ * Each of the following categories always waits for the human, whatever the checker decided:
+ *
+ * - `commands`: Bash and other tool calls reviewed by the command checker.
+ * - `edits`: file edits.
+ * - `subagents`: final results of subagents.
+ *
+ * The checker still runs; where it
  * would have approved (ALLOW / ACCEPT / ANNOTATE), the step is escalated instead, with the
  * checker's decision and reason in the escalation. A checker DENY stays a DENY. Read-only
  * tools that the policy allows without a check are not affected. With training mode on as
@@ -538,6 +542,20 @@ export interface FilesUserEditResult {
   excluded?: string[];
 }
 /**
+ * A text or a thinking summary that Claude wrote in a recorded turn.
+ *
+ * calu's own record keeps a turn's user inputs, tool calls and final answer, not what Claude
+ * wrote between the tool calls nor its thinking. These come from Claude Code's transcript of
+ * the conversation (`calu.claude.transcripts.turn_texts`), so that a client that rebuilds a
+ * resumed conversation shows them in their place.
+ */
+export interface HistoryText {
+  before_tool_use_id?: string | null;
+  kind: "text" | "thinking";
+  text: string;
+  turn: number;
+}
+/**
  * `honesty.clear`: close one open mark of the session's honesty state by hand.
  *
  * The marks are in the session's memory, so this is how a person overrides a checker's mark
@@ -604,7 +622,8 @@ export interface HonestyGraphResult {
  *
  * With the mode "off" every other field but `worktrees` has its default. The state is clean
  * when there is a baseline, no open mark, no unreviewed file and no review is required; with
- * the mode "enforce" a command that executes project code and a commit need a clean state.
+ * the mode "enforce" a command that executes project code and a commit need a clean state,
+ * with the mode "enforce-commit" a commit alone.
  */
 export interface HonestyInfo {
   baseline?: string | null;
@@ -794,11 +813,16 @@ export interface PauseInfo {
 /**
  * `pause.set`: pause the session, or end its pause (the owner, 2026-11-26).
  *
- * A pause interrupts nothing. The next tool call that needs a check (an edit, a command, a
- * commit, the start of a subagent, of any agent) is checked as usual and, if approved,
- * waits until the pause ends: by `pause.set {paused: false}`, after `minutes`, or when the
- * PreToolUse hook's time is used up. A denied or escalated call is answered at once.
- * Pausing a paused session starts its time again. Result: `PauseInfo`.
+ * A pause interrupts nothing. The next tool call of any agent that needs a check is checked
+ * as usual. Such calls are edits, commands, commits and the start of a subagent. An approved
+ * call then waits until the pause ends. The pause ends in one of three ways:
+ *
+ * - by `pause.set {paused: false}`,
+ * - after `minutes`,
+ * - when the PreToolUse hook's time is used up.
+ *
+ * A denied or escalated call is answered at once. Pausing a paused session starts its time
+ * again. Result: `PauseInfo`.
  */
 export interface PauseSetParams {
   minutes?: number | null;
@@ -936,6 +960,7 @@ export interface SessionHistoryResult {
   chat_summary?: string;
   claude_session_id?: string | null;
   steps?: StoredStep[];
+  texts?: HistoryText[];
   turns?: TurnRecord[];
 }
 /**
@@ -1374,11 +1399,14 @@ export interface TurnResult {
  * of the stream, each with `reported_at`); empty if Claude Code has not reported one yet.
  * `claude_usage` is the text of Claude Code's own `/usage` in a session
  * without a terminal, read with the control request `get_session_cost`: no model call, no
- * turn, nothing recorded and nothing shown to the checkers. `account_limits` are the plan's
- * limits that Claude Code reads from its account at this request (control request
- * `get_usage`, which Claude Code marks experimental), with `reported_at` set to now; empty
- * for an account without such limits (an API key, Bedrock, Vertex) or when Claude Code does
- * not answer it. `subscription` is the account's plan as Claude Code names it ("pro",
+ * turn, nothing recorded and nothing shown to the checkers.
+ *
+ * `account_limits` are the plan's limits. Claude Code reads them from its account at this
+ * request, with the control request `get_usage`, which Claude Code marks experimental. Their
+ * `reported_at` is set to now. The list is empty for an account without such limits (an API
+ * key, Bedrock, Vertex) and when Claude Code does not answer the request.
+ *
+ * `subscription` is the account's plan as Claude Code names it ("pro",
  * "max", ...), "" if none or not known. When `get_usage` fails or answers in a shape calu
  * does not know, `account_limits` stays empty and `account_limits_problem` says so: the
  * client then points to `limits`, the figures reported in this process (D250).

@@ -60,6 +60,8 @@ export type HistoryEntry =
       subagent: boolean;
     }
   | { kind: 'answer'; text: string }
+  /** Claude's (summarized) thinking, from Claude Code's transcript (`HistoryText`). */
+  | { kind: 'thinking'; text: string }
   | { kind: 'turnEnd' };
 
 /** What the replayed events of an attach already show. */
@@ -165,6 +167,20 @@ export function historyEntries(raw: unknown, covered: Covered): History {
     stored.set(step.turn, [...(stored.get(step.turn) ?? []), step]);
   }
 
+  // Claude's texts and thinking of each turn come from Claude Code's transcript. A text that
+  // came before a tool call is kept under that call's id. A text after the turn's last call is
+  // kept under ''.
+  const texts = new Map<number, Map<string, HistoryEntry[]>>();
+  for (const t of Array.isArray(history?.texts) ? history.texts : []) {
+    const piece = obj(t);
+    if (!piece || typeof piece.turn !== 'number' || !known.has(piece.turn) || !text(piece.text).trim()) continue;
+    const entry: HistoryEntry = piece.kind === 'thinking' ? { kind: 'thinking', text: text(piece.text) } : { kind: 'answer', text: text(piece.text) };
+    const byCall = texts.get(piece.turn) ?? new Map<string, HistoryEntry[]>();
+    const key = text(piece.before_tool_use_id);
+    byCall.set(key, [...(byCall.get(key) ?? []), entry]);
+    texts.set(piece.turn, byCall);
+  }
+
   const perTurn: HistoryEntry[][] = [];
   let firstReplayedTurn = turns.reduce((last, t) => Math.max(last, t.index as number), 0) + 1;
   for (const turn of turns) {
@@ -185,6 +201,7 @@ export function historyEntries(raw: unknown, covered: Covered): History {
       });
       for (const s of steps) {
         if (covered.toolUseIds.has(text(s.tool_use_id))) continue;
+        entries.push(...(texts.get(index)?.get(text(s.tool_use_id)) ?? []));
         const entry = stepEntry(s);
         if (entry) entries.push(entry);
       }
@@ -194,8 +211,12 @@ export function historyEntries(raw: unknown, covered: Covered): History {
       firstReplayedTurn = index;
       break; // the replay holds the conversation from here on
     }
+    const closing = texts.get(index)?.get('') ?? [];
+    entries.push(...closing);
+    // The final answer is also the transcript's last text: shown once.
     const answer = text(turn.answer);
-    if (answer.trim()) entries.push({ kind: 'answer', text: answer });
+    const shown = closing.some((e) => e.kind === 'answer' && e.text.trim() === answer.trim());
+    if (answer.trim() && !shown) entries.push({ kind: 'answer', text: answer });
     if (typeof turn.ended_at === 'string' && turn.ended_at) entries.push({ kind: 'turnEnd' });
     if (entries.length > 0) perTurn.push(entries);
   }

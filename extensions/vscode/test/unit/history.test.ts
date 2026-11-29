@@ -58,6 +58,27 @@ const HISTORY = {
 };
 
 describe('historyEntries', () => {
+  it("puts Claude's texts and thinking from the transcript before their tool calls", () => {
+    const withTexts = {
+      ...HISTORY,
+      texts: [
+        { turn: 3, kind: 'thinking', text: 'The user wants a commit.', before_tool_use_id: 't31' },
+        { turn: 3, kind: 'text', text: 'Committing now.', before_tool_use_id: 't31' },
+        { turn: 3, kind: 'text', text: 'Committed.', before_tool_use_id: null },
+        { turn: 9, kind: 'text', text: 'a turn the history does not hold', before_tool_use_id: null },
+        { turn: 3, kind: 'text', text: '   ', before_tool_use_id: null },
+      ],
+    };
+    const h = historyEntries(withTexts, covered());
+    const turn3 = h.entries.slice(h.entries.findIndex((e) => e.kind === 'user' && e.turn === 3));
+    expect(turn3.map((e) => e.kind)).toEqual(['user', 'thinking', 'answer', 'step', 'answer', 'turnEnd']);
+    expect(turn3[1]).toEqual({ kind: 'thinking', text: 'The user wants a commit.' });
+    expect(turn3[2]).toEqual({ kind: 'answer', text: 'Committing now.' });
+    // The recorded final answer is the transcript's last text: it is shown once.
+    expect(turn3.filter((e) => e.kind === 'answer' && e.text === 'Committed.')).toHaveLength(1);
+    expect(JSON.stringify(h.entries)).not.toContain('does not hold');
+  });
+
   it('converts every turn when the replay covers nothing', () => {
     const h = historyEntries(HISTORY, covered());
     expect(h.turns).toBe(3);

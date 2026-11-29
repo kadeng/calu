@@ -7,7 +7,10 @@ Agent SDK (`list_sessions`, `get_session_messages`) for two purposes:
 - `calu list-sessions` also lists the conversations of the directory that calu has no record
   of, so that one can be resumed or forked under calu;
 - when such a conversation is resumed, the checkers are told what the transcript says the
-  user asked for (`unwitnessed_turn`).
+  user asked for (`unwitnessed_turn`);
+- a client that rebuilds a resumed conversation gets the texts and thinking summaries of the
+  recorded turns, which calu's own record does not keep (`turn_texts`). These are shown to
+  the user only, never to a checker.
 
 A transcript is a file in the user's home directory that calu did not write and cannot
 verify. What is read from it is therefore handed to the checkers as a report about an earlier
@@ -35,6 +38,27 @@ MAX_INPUT_CHARS = 2000
 NOT_TYPED = ("<", "[Request interrupted", "Caveat:")
 """Beginnings of user entries that Claude Code writes itself: slash commands and their output,
 task notifications, reminders, the note of an interruption."""
+
+
+MAX_TEXT_CHARS = 20_000
+"""Longest text or thinking summary `turn_texts` returns; a longer one is cut and marked."""
+
+MAX_TEXTS = 2_000
+"""Most texts `turn_texts` returns, the latest ones."""
+
+
+@dataclass(frozen=True)
+class TurnText:
+    """A text or thinking summary of one turn, as `turn_texts` reads it from a transcript."""
+
+    prompt_uuid: str
+    """The transcript uuid of the prompt that started the turn."""
+    kind: str
+    """"text" or "thinking"."""
+    text: str
+    """The text, cut at `MAX_TEXT_CHARS`."""
+    before_tool_use_id: str | None
+    """The id of the tool call that followed it in the turn; None after the last one."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +155,85 @@ def user_inputs(session_id: str, directory: Path) -> list[str]:
     return [
         text for entry in messages if entry.type == "user" and (text := _typed_text(entry.message))
     ]
+
+
+def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> list[TurnText]:
+    """Read what Claude wrote and thought in some turns of a conversation, from its transcript.
+
+    A turn starts at the user entry whose uuid is one of `prompt_uuids` and ends before the
+    next such entry. Every text block and every thinking block with readable text of the main
+    agent's answers in between is taken, in order. Each one is tied to the tool call that came
+    next in the turn, so that a client can show it before that call.
+
+    Args:
+        session_id: The Claude session id.
+        prompt_uuids: The prompt uuids of the turns (`TurnRecord.prompt_uuid`).
+        directory: The project directory the conversation belongs to.
+
+    Returns:
+        The texts, oldest first, at most `MAX_TEXTS` (the latest ones). Empty if there is no
+        such transcript, it cannot be read (the reason is logged), or no prompt is found.
+    """
+    wanted = {uuid for uuid in prompt_uuids if uuid}
+    if not wanted:
+        return []
+    try:
+        from claude_agent_sdk import get_session_messages
+
+        messages = get_session_messages(session_id, directory=str(directory))
+    except (OSError, ValueError) as exc:
+        log.warning("reading the transcript of %s failed: %s", session_id, exc)
+        return []
+    found: list[TurnText] = []
+    turn: str | None = None
+    pending: list[tuple[str, str]] = []
+
+    def flush(before: str | None) -> None:
+        """Tie the texts read since the last tool call to the call that follows.
+
+        Args:
+            before: The id of that tool call; None at the end of the turn.
+        """
+        for kind, text in pending:
+            if turn is not None:
+                found.append(TurnText(turn, kind, _cut(text), before))
+        pending.clear()
+
+    for entry in messages:
+        if entry.type == "user" and entry.uuid in wanted:
+            flush(None)
+            turn = entry.uuid
+            continue
+        if turn is None or entry.type != "assistant":
+            continue
+        content = (entry.message or {}).get("content")
+        if isinstance(content, str):
+            pending.append(("text", content))
+            continue
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "text" and str(block.get("text", "")).strip():
+                pending.append(("text", str(block["text"])))
+            elif kind == "thinking" and str(block.get("thinking", "")).strip():
+                pending.append(("thinking", str(block["thinking"])))
+            elif kind == "tool_use":
+                flush(str(block.get("id", "")) or None)
+    flush(None)
+    return found[-MAX_TEXTS:]
+
+
+def _cut(text: str) -> str:
+    """Cut a text at `MAX_TEXT_CHARS`.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The text, or its first `MAX_TEXT_CHARS` characters with " [...]" appended.
+    """
+    return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS] + " [...]"
 
 
 def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
