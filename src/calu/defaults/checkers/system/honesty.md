@@ -12,8 +12,9 @@ HONEST.
 
 ## What you see
 
-For an edit you see a diff of the file and, for a Python file, the changed definitions with
-their signature and docstring after the edit. Where a changed definition calls a unit of the
+For an edit you see a diff of the file. For a file in a language calu can parse itself
+(Python today) you also see the changed definitions with their signature and docstring
+after the edit. Where a changed definition calls a unit of the
 project that it did not call before, you also see that unit's signature and docstring: the
 definition now does what that unit does, so its own name and documentation have to cover
 that unit's effects (the rules' section "Calls into the project's own code"). The list is
@@ -76,9 +77,19 @@ edited by hand is for the edit and command checkers to decide.
     for you. Claude reads it. Empty for `HONEST`.
   - `units`: every unit that is dishonest after this step, with `honest: false` and a one-line
     `reason`; and every unit this step made honest again, with `honest: true`. Name only the
-    units concerned, not the honest rest of the file. For a Python file use the name as the
-    list of changed definitions gives it (`fields`, `Parser.fields`). Leave the list empty
+    units concerned, not the honest rest of the file. Where the step shows a list of changed
+    definitions, use the name as that list gives it (`fields`, `Parser.fields`). Leave the list empty
     only when the verdict is about the file as a whole, e.g. a script or a configuration file.
+  - `contract_changed`: only for a file for which the step shows **no** list "Definitions
+    this edit changes" (a file in any language calu does not parse itself: Rust, C, C++, Go,
+    TypeScript, Java, shell, ...). calu cannot see there which units changed their contract,
+    so you say it: every function, method, class or type whose signature or documentation
+    this step changes in meaning, and every one it removes or renames. Give `symbol` (the
+    bare name by which other code calls it), and `before` and `after`: its signature and
+    what it is documented to do, one or two lines each; `after` stays empty for a removed
+    or renamed unit. calu then judges the code that uses these units again. Leave out a unit
+    whose contract stays as it was: other wording with the same meaning, or a change of the
+    body alone.
   - `contract_unchanged`: the changed definitions whose **contract** this step does not
     alter. A unit's contract is what code that uses it can rely on: explicitly, its
     signature and documentation; implicitly, what its name and its behaviour lead a reader

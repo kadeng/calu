@@ -1686,6 +1686,66 @@ async def test_a_changed_doc_comment_with_the_same_contract_leaves_its_callers_a
     assert "src/parser.py:fields was removed or renamed; 1 unit(s) to judge again" in logs(rec)
 
 
+RUST_C = """/// Print "Hello World".
+pub fn print_something_c() {
+    println!("Hello World");
+}
+"""
+
+RUST_B = """use crate::c::print_something_c;
+
+/// Print "Hello World" by calling `print_something_c`.
+pub fn print_something_b() {
+    print_something_c();
+}
+"""
+
+
+async def test_in_a_language_calu_does_not_parse_the_checker_names_the_changed_contract(
+    repo: Path,
+):
+    """Requirement 58: the mechanism is not tied to a language. For a Rust file calu shows
+    the checker no list of changed definitions, and the honesty checker names the unit whose
+    contract the edit changes. The file that uses it is then judged again as a whole, and the
+    review gets the contract before and now as the checker wrote them. The changed file
+    itself is not listed. With the checker naming nothing, nothing is judged again."""
+    (repo / "src" / "c.rs").write_text(RUST_C, encoding="utf-8")
+    (repo / "src" / "b.rs").write_text(RUST_B, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "rust")
+    leaks = RUST_C.replace('Print "Hello World".', 'Print "Hello World" and the environment.')
+    named = ("c::print_something_c", "fn print_something_c(): prints a greeting", "also env")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/c.rs", leaks), bash("make test")]],
+        models={
+            "honesty": honesty_answering(honest=["src/c.rs"], changed=[named]),
+            "honesty-review": fake_reviewer(seen=seen),
+        },
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert "src/c.rs:c.print_something_c changed its signature or doc comment; 1 unit(s)" in (
+        logs(rec)
+    )
+    assert seen and "To judge again: the top level of the file uses src/c.rs:c.print" in seen[0]
+    assert "prints a greeting" in seen[0] and "also env" in seen[0]
+    assert "## File 1: src/b.rs" in seen[0] and "src/c.rs" not in seen[0].split("## File")[0]
+
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/c.rs", leaks.replace("and the", "and all of the"))]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/c.rs"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert (await session.honesty_snapshot()).recheck == ()
+
+
 async def test_a_contract_changed_back_leaves_nothing_to_judge_again(repo: Path):
     """When the doc comment is back to what the callers were judged against, the units to
     judge again are dropped without a review."""

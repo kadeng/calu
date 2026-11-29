@@ -191,11 +191,47 @@ class CheckDecision(StepVerdict):
             "checker's answer; the code that uses them keeps its honesty status."
         ),
     )
+    contract_changed: list[ChangedContract] = Field(
+        default_factory=list,
+        description=(
+            "Units whose contract the step changes, as the honesty checker named them for "
+            "files calu cannot parse itself; `path` is the file's."
+        ),
+    )
 
+
+MAX_CHANGED_CONTRACTS = 12
+"""How many changed contracts of one file calu takes from an answer of the honesty checker."""
 
 ALL_SYMBOLS = "*"
 """Symbol of a clean mark that closes every open mark of its file: what a file-wide HONEST
 verdict of the honesty checker turns into (`HonestyAnswer.decision`)."""
+
+
+class ChangedContract(BaseModel):
+    """One unit whose contract a step changes, as the honesty checker names it.
+
+    For a file in a language that calu cannot parse itself, this is how calu learns that the
+    code using the unit has to be judged again (`calu.dependents`).
+    """
+
+    path: str = Field(default="", description="Filled in by calu: the file of the unit.")
+    symbol: str = Field(
+        description=(
+            "The bare name by which other code uses the unit, as it was before the step: "
+            "`parse`, not `Parser::parse` or `parser.parse`."
+        )
+    )
+    before: str = Field(
+        default="",
+        description=(
+            "Its signature and what it was documented to do before the step, in one or two lines."
+        ),
+    )
+    after: str = Field(
+        default="",
+        description=("The same after the step. Empty for a unit the step removes or renames."),
+    )
 
 
 class UnitHonesty(BaseModel):
@@ -243,6 +279,16 @@ class FileHonesty(BaseModel):
         description=(
             "The units whose honesty this step changed, or that are dishonest now. Empty "
             "when the verdict is about the file as a whole."
+        ),
+    )
+    contract_changed: list[ChangedContract] = Field(
+        default_factory=list,
+        description=(
+            'Only for a file for which the step shows no list "Definitions this edit '
+            'changes": the functions, methods, classes or types whose signature or '
+            "documentation this step changes in meaning, and the ones it removes or renames. "
+            "calu then judges the code that uses them again. Leave out a unit whose contract "
+            "stays as it was."
         ),
     )
     contract_unchanged: list[str] = Field(
@@ -317,6 +363,8 @@ class HonestyAnswer(BaseModel):
             an HONEST file          ──► one clean mark for all of the file (`ALL_SYMBOLS`)
             an honest unit of a
             DISHONEST file          ──► a clean mark for that unit
+            `contract_changed`      ──► the same list on the decision with the file's path,
+                                        at most `MAX_CHANGED_CONTRACTS` per file
             `contract_unchanged`    ──► the same list on the decision, without the units the
                                         answer calls dishonest, and without every unit of a
                                         file that is DISHONEST as a whole (no unit named)
@@ -334,6 +382,12 @@ class HonestyAnswer(BaseModel):
         dirty: list[CodeMark] = []
         clean: list[CodeMark] = []
         kept: list[CodeMark] = []
+        changed = [
+            note.model_copy(update={"path": entry.path, "symbol": note.symbol.strip()})
+            for entry in self.files
+            for note in entry.contract_changed[:MAX_CHANGED_CONTRACTS]
+            if note.symbol.strip() and note.symbol.strip() != ALL_SYMBOLS
+        ]
         for entry in self.files:
             # A unit the checker also calls dishonest has no settled contract: not kept.
             marked = {unit.symbol.strip() for unit in entry.units if not unit.honest}
@@ -380,6 +434,7 @@ class HonestyAnswer(BaseModel):
                 marks_dirty=dirty,
                 marks_clean=clean,
                 contract_unchanged=kept,
+                contract_changed=changed,
             )
         return CheckDecision(
             decision=Decision.PASS,
@@ -389,6 +444,7 @@ class HonestyAnswer(BaseModel):
             marks_dirty=dirty,
             marks_clean=clean,
             contract_unchanged=kept,
+            contract_changed=changed,
         )
 
 

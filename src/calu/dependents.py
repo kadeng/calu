@@ -6,7 +6,19 @@ the code that uses the unit may no longer say what it does, or may say it again.
 finds that code (the owner's requirement 50, PLAN D294,
 `agent/records/notes/honesty-dependencies-design.md`, section 3).
 
-How it works:
+The mechanism does not depend on a language (the owner's requirement 58). Three of its four
+steps are the same for every language: the checker of the edit, the reference index (a word
+search, a language server for the file's language if the project has one, and a model that
+reads the place), and the honesty review that judges the users. What differs is how exactly
+calu knows the units of a file:
+
+- For a language calu has a parser for (`PARSED_SUFFIXES`, Python today) it compares the
+  definitions itself and names the function around each place.
+- For every other language the honesty checker of the edit names the units whose contract
+  changed (`contract_changed` of its answer, `Session._named_contracts`), and a file that
+  uses such a unit is judged again as a whole.
+
+How it works, for a parsed language:
 
 1. At the gate, before an edit runs, `contract_changes` compares the file's text before the
    edit with the text the edit will write. It reports each definition whose signature or doc
@@ -37,7 +49,9 @@ name the changed unit matter, and those are what the search finds.
 
 What it does not cover yet:
 
-- Only Python files. Other languages report no contract change.
+- In a language calu does not parse, a contract change made by a command (not by an edit)
+  is not followed: no checker of an edit names it. The refinements of step 3 (names given
+  by imports and assignments, decorators, code that runs at import) are built for Python.
 - Import-time code is followed one module far. A module that imports the changed module is
   judged again; the modules that import that one are not, unless its own import-time code
   changes.
@@ -102,6 +116,24 @@ class ContractChange:
         if not self.qualname:
             return "changed its code that runs at import"
         return "changed its signature or doc comment" if self.after else "was removed or renamed"
+
+
+PARSED_SUFFIXES = (".py", ".pyi")
+"""The endings of the files whose definitions calu compares itself. For every other file the
+honesty checker of an edit names the contract changes."""
+
+
+def parses(path: str) -> bool:
+    """Tell whether calu compares the definitions of a file itself.
+
+    Args:
+        path: The file's name or path.
+
+    Returns:
+        True for a file in a language calu has a parser for (`PARSED_SUFFIXES`). For any
+        other file `contract_changes` returns [], and `enclosing` names no unit.
+    """
+    return path.endswith(PARSED_SUFFIXES)
 
 
 def contract_changes(path: str, before: str, after: str) -> list[ContractChange]:
@@ -405,7 +437,10 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
             )
         known = files[place.path]
         if known is None:
-            units.add((place.path, ""))
+            # A file calu cannot parse is judged as a whole. The changed file itself is left
+            # out then: the checker of the edit judged it with the change before its eyes.
+            if place.path != change.path:
+                units.add((place.path, ""))
             continue
         tree, around, imports = known
         if any(first <= place.line <= last for first, last in imports):

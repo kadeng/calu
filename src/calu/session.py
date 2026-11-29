@@ -205,7 +205,7 @@ from calu.defaults.instructions import (
     redaction_instructions,
     review_instructions,
 )
-from calu.dependents import ContractChange, contract_changes, find_dependents
+from calu.dependents import ContractChange, contract_changes, find_dependents, parses
 from calu.escalations import ANSWER_TEMPLATE as ANSWER_TEMPLATE
 from calu.escalations import ASK_PENDING_S as ASK_PENDING_S
 from calu.escalations import DB_UNREACHABLE as DB_UNREACHABLE
@@ -2652,6 +2652,8 @@ class Session:
             followed = [change for change in followed if change not in same]
         else:
             same = []
+        if checked and edit_path is not None:
+            followed += self._named_contracts(edit_path, decided)
         self._run_state.call(step.tool_use_id).honesty = PendingHonesty(
             marks=marks,
             edit_path=edit_path,
@@ -6811,6 +6813,49 @@ class Session:
         except Exception:
             log.exception("finding the contract changes of an edit failed")
             return []
+
+    def _named_contracts(self, edit_path: str, decided: Decided) -> list[ContractChange]:
+        """Take the contract changes that the honesty checker named for an edited file.
+
+        calu compares the definitions of a file itself where it can parse the language
+        (`calu.dependents.parses`). For every other language the honesty checker of the edit
+        names the units whose contract changed (`contract_changed` of its answer), so that
+        the mechanism does not depend on a language (the owner, requirement 58).
+
+        Args:
+            edit_path: The edited file, absolute.
+            decided: The gate's decision with the checkers' answers.
+
+        Returns:
+            One change per named unit, with the file's path relative to the session
+            directory, the unit's name with dots between its parts, line 0, and the contract
+            before and now as the checker wrote them. [] with `honesty.dependents` off, for a
+            file calu parses itself, and for a file outside the session directory.
+        """
+        cfg = self.config.honesty
+        if cfg.mode == "off" or not cfg.dependents or parses(edit_path):
+            return []
+        try:
+            relative = Path(edit_path).resolve().relative_to(self.workspace.resolve()).as_posix()
+        except OSError, ValueError:
+            return []
+        found: list[ContractChange] = []
+        seen: set[str] = set()
+        for checker, run in decided.runs:
+            if not checker.judges_honesty:
+                continue
+            for note in run.decision.contract_changed:
+                # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
+                name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", note.symbol))
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+                found.append(
+                    ContractChange(
+                        relative, name, 0, note.before.strip() or name, note.after.strip()
+                    )
+                )
+        return found
 
     async def _follow_command_changes(self, checkouts: Sequence[Checkout] | None) -> None:
         """Record the code to judge again for contract changes that no checked edit made.
