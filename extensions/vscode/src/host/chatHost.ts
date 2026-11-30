@@ -20,6 +20,7 @@
 
 import type { IdeAttachResult } from '../bridgeProtocol';
 import type { ChatSendParams } from '../protocol.generated';
+import { commentMessageText, type SentComment } from '../shared/commentMessage';
 import { buildHints } from '../shared/hints';
 import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
@@ -277,6 +278,19 @@ export class ChatHost implements Disposable {
    */
   notice(level: string, text: string): void {
     this.dispatch({ method: 'ui.notice', params: { level, text } });
+  }
+
+  /**
+   * Show a comment "for Claude" in the chat's main list, after the session accepted it.
+   *
+   * The session sends no event for a comment, so the chat would show it only when Claude takes
+   * it in. The entry is marked as not read yet until then (`ui.commentSent`).
+   *
+   * @param comment The comment as the session returned it (`comment.add`).
+   * @returns Nothing.
+   */
+  commentSent(comment: SentComment): void {
+    this.dispatch({ method: 'ui.commentSent', params: { text: commentMessageText(comment) } });
   }
 
   /**

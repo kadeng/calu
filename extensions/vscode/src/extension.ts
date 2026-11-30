@@ -535,7 +535,12 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     }),
     command('calu.unlock', () => host.unlock()),
     command('calu.interrupt', () => bridge.session('interrupt', {})),
-    command('calu.addComment', () => addCommentCommand(bridge, inputBoxProvider)),
+    command('calu.addComment', async () => {
+      // The session sends no event for an accepted comment: the chat shows it from the result.
+      const sent = await addCommentCommand(bridge, inputBoxProvider);
+      if (sent) host.commentSent(sent.result.comment);
+      return sent;
+    }),
     command('calu.editCheckerInstructions', () => editChecker()),
     command('calu.showCheckerContext', () => contextDocs.show()),
     command('calu.openSettings', () => settingsPanel.show()),

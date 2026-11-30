@@ -31,6 +31,7 @@ import {
   turnLabel,
   type FileIndex,
 } from '../src/shared/chatModel';
+import { commentLabel, parseCommentMessage } from '../src/shared/commentMessage';
 import { fileClick, menuFor, rowClick, toolKind } from '../src/shared/itemMenu';
 import type { ChatSettings } from '../src/shared/messages';
 import {
@@ -215,7 +216,9 @@ function expandToggle(id: string, expanded: boolean, lines: number): HTMLElement
  * (visible on hover and focus; a click on an attached image shows it larger); a message of
  * another session or of calu / Claude Code is labelled as what it is and shown quieter, long
  * ones cut to a preview. A message the user sent to a subagent (in that subagent's tab) has no
- * actions. A recorded message (`stored`) looks quieter.
+ * actions. A recorded message (`stored`) looks quieter. A comment "for Claude" has the label
+ * "Comment on <path>:<lines>" above the bubble; while Claude has not taken it in (`pending`),
+ * a note says so in place of the actions.
  *
  * @param item The user item.
  * @param ctx The render context.
@@ -233,7 +236,11 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
     if (preview.truncated) box.append(expandToggle(id, expanded, preview.lines));
     return box;
   }
-  const box = el('div', `item user${item.stored ? ' stored' : ''}${item.to ? ' to-agent' : ''}`);
+  // A comment "for Claude" shows its place as a label and the user's text; the quoted lines
+  // that Claude gets with it are left out.
+  const comment = item.to ? undefined : parseCommentMessage(item.text);
+  const box = el('div', `item user${item.stored ? ' stored' : ''}${item.to ? ' to-agent' : ''}${comment ? ' comment' : ''}`);
+  if (comment) box.append(el('div', 'comment-label', commentLabel(comment), { title: 'Your comment on these lines, sent to Claude with the lines' }));
   const bubble = el('div', 'bubble');
   if (item.images.length > 0) {
     const row = el('div', 'thumbs');
@@ -251,8 +258,13 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
     }
     bubble.append(row);
   }
-  if (item.text) bubble.append(el('div', 'text', item.text));
+  if (item.text) bubble.append(el('div', 'text', comment ? comment.text : item.text));
   box.append(bubble);
+  // Claude has not taken the comment in yet: no turn to rewind to.
+  if (item.pending) {
+    box.append(el('div', 'user-note', 'Sent. Claude reads it after the running tool calls.'));
+    return box;
+  }
   // A message for a subagent is relayed in a turn of the main agent: nothing to rewind to here.
   if (item.to) {
     box.append(el('div', 'user-note', 'Sent to this subagent; the main agent relays it.'));

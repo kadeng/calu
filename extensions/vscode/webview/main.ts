@@ -47,6 +47,7 @@ import {
   type SetupCard,
   type TabView,
 } from '../src/shared/chatModel';
+import { FIX_MARKS_LABEL, fixMarksMessage } from '../src/shared/honestyFix';
 import { fileClick, menuFor, rowClick, type ItemActionId } from '../src/shared/itemMenu';
 import { LEVELS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelLabel, levelOf, type LevelId, type PermissionModeId } from '../src/shared/levels';
 import {
@@ -544,7 +545,8 @@ function permissionSelect(attached: boolean): HTMLSelectElement {
 
 /**
  * Build the content of the honesty menu: the mode, the open marks with "Clear", and the
- * actions "Review now", "Trust HEAD", "Trust a commit or branch" and "Trust a file".
+ * actions "Review now", "Ask Claude to fix the marks", "Trust HEAD", "Trust a commit or branch"
+ * and "Trust a file".
  *
  * @returns A `role="menu"` element.
  */
@@ -600,13 +602,21 @@ function buildHonestyMenu(): HTMLElement {
     const reviewLabel = h.review_running ? 'Review running…' : view.reviewAsked ? 'Review starting…' : 'Review now';
     const review = actionButton(reviewLabel, 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyReview' });
     review.disabled = !attached || h.review_running === true || view.reviewAsked;
+    // A chat message with the open marks, sent like a typed one.
+    const fix = actionButton(FIX_MARKS_LABEL, 'honestyFix', {
+      class: 'menu-item',
+      role: 'menuitem',
+      title: 'Send Claude a chat message that lists the open marks and asks to fix them',
+      'data-testid': 'honesty-fix-marks',
+    });
+    fix.disabled = !attached || (h.marks ?? []).length === 0;
     const trust = actionButton('Trust HEAD…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', title: 'Record the current git HEAD as honest (asks first)' });
     trust.disabled = !attached;
     const trustCommit = actionButton('Trust a commit or branch…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', 'data-ask': 'rev', title: 'A commit id, branch or tag (asks first)' });
     trustCommit.disabled = !attached;
     const trustFile = actionButton('Trust a file…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', 'data-ask': 'file', title: "Record a file's present content as honest (asks first)" });
     trustFile.disabled = !attached;
-    menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), review, trust, trustCommit, trustFile);
+    menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), review, fix, trust, trustCommit, trustFile);
   }
   return menu;
 }
@@ -2050,6 +2060,16 @@ function onClick(event: MouseEvent): void {
     case 'honestyClear':
       vscode.postMessage({ type: 'honestyClear', markId: Number(data.id) });
       return;
+    case 'honestyFix': {
+      // The marks as the view holds them now; the message waits in the queue while Claude works.
+      const text = fixMarksMessage(view.honesty?.marks ?? []);
+      closePopup();
+      if (text && isAttached(view)) {
+        vscode.postMessage({ type: 'send', text, delivery: 'queued', to: MAIN, images: [] });
+        stick = true;
+      }
+      return;
+    }
     case 'honestyGraph':
       showGraph(!ui.graph);
       return;

@@ -76,6 +76,15 @@ empty.
   Below the modes, "Check my own saves" stores `honesty.check_human_edits`: each save you make
   in this editor is then checked for honesty like an edit of Claude's (one checker call per
   save). It is disabled while the mode is off.
+- **Ask Claude to fix the marks**: this entry of the honesty menu sends Claude a chat message
+  that lists the open marks (file, unit and reason; at most 20, then "and N more"). It asks
+  Claude to make name, documentation and code agree for each mark and to say which of them it
+  changed. The message shows in the chat like one you typed and waits in the queue while
+  Claude works. The entry is disabled while there is no open mark.
+- **Add Comment for Claude** (context menu of an editor or a diff): the comment shows in the
+  chat as your message, with the label "Comment on <path>:<lines>" above it. It shows as soon
+  as the session accepted it. Until Claude has read it, a note below it says so. A comment
+  Claude has read is part of the conversation's record and is shown again after a reload.
 - **Honesty graph**: "Graph" next to the Honesty chip shows the honesty state in place of the
   transcript; a second click, a click on a tab or a new approval card shows the chat again. A
   node is a unit of code. The colour and the border say what state the unit is in (table

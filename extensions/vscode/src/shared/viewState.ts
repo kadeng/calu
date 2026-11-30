@@ -37,6 +37,7 @@ import type {
   TurnResult,
   UserInput,
 } from '../protocol.generated';
+import { parseCommentMessage, sameComment } from './commentMessage';
 import { historyEntries, type HistoryEntry } from './history';
 import type { AutoEscalateFlags } from './levels';
 import { MAX_IMAGE_BASE64 } from './messages';
@@ -253,6 +254,12 @@ export type Item =
       to?: string;
       /** True for a message taken from calu's record (`ui.history`), see `ToolView.stored`. */
       stored?: boolean;
+      /**
+       * True for a comment the session accepted (`ui.commentSent`) and Claude has not taken in
+       * yet. A `user.input` event with the same comment ends it. An attach does not restore
+       * a pending entry.
+       */
+      pending?: boolean;
     }
   | {
       id: number;
@@ -584,7 +591,9 @@ export interface ViewState {
  * - `ui.decisionPending` `{escalation_key, answer?}` / `ui.decisionFailed` `{escalation_key}`:
  *   the user's decision was sent / could not be sent;
  * - `ui.sideAsk` `{id, question}` / `ui.sideAnswer` `{id, answer}` or `{id, error}`: a side
- *   question was sent / answered.
+ *   question was sent / answered;
+ * - `ui.commentSent` `{text}`: the session accepted a comment "for Claude"; `text` is the
+ *   message Claude gets for it (`commentMessageText`).
  */
 export interface ViewEvent {
   method: string;
@@ -1067,6 +1076,26 @@ function ensureAgent(state: ViewState, key: AgentKey): ViewState {
 
 /** `Omit` applied to each member of a union separately. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/**
+ * Take a user message for the comment the view already shows as not read yet.
+ *
+ * @param state The current state (not modified).
+ * @param message The user's message of a `user.input` event for the main agent.
+ * @returns The state in which the oldest pending entry of the same comment (`sameComment`) is
+ *   no longer pending. The entry takes the event's text, id and turn and keeps its place in
+ *   the list. `undefined` if the message is no comment or no pending entry matches it; the
+ *   caller then appends the message.
+ */
+function confirmComment(state: ViewState, message: { text: string; turn: number; uuid: string | null }): ViewState | undefined {
+  const list = own(state.items, MAIN) ?? [];
+  const at = list.findIndex((i) => i.kind === 'user' && i.pending === true && sameComment(i.text, message.text));
+  if (at < 0) return undefined;
+  const shown = list[at] as Extract<Item, { kind: 'user' }>;
+  const { pending: _pending, ...rest } = shown;
+  const taken: Item = { ...rest, text: message.text, turn: message.turn, uuid: message.uuid };
+  return { ...state, items: withEntry(state.items, MAIN, [...list.slice(0, at), taken, ...list.slice(at + 1)]) };
+}
 
 /**
  * Append an item to an agent's list (copy-on-write). Above `MAX_ITEMS_PER_AGENT` the oldest
@@ -1730,9 +1759,25 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       // A message for a background subagent: the user's words belong to that subagent's tab;
       // Main only notes that something was sent (the main agent relays it).
       const to = source === 'user' ? agentKeyOf(e.to) : MAIN;
-      if (to === MAIN) return appendItem(state, MAIN, message);
+      if (to === MAIN) {
+        // A comment the view already shows as not read yet is not shown twice.
+        const confirmed = source === 'user' ? confirmComment(state, message) : undefined;
+        return confirmed ?? appendItem(state, MAIN, message);
+      }
       return appendItem(appendItem(state, to, { ...message, to }), MAIN, { kind: 'relay', to });
     }
+    case 'ui.commentSent':
+      // The session accepted a comment "for Claude": it shows at once, marked as not read yet.
+      if (!str(p.text) || !parseCommentMessage(p.text)) return state;
+      return appendItem(state, MAIN, {
+        kind: 'user',
+        text: truncate(p.text, MAX_AGENT_RESULT_TEXT),
+        source: 'user',
+        images: [],
+        turn: (state.turnBase ?? 0) + (state.turnCount ?? 0) + 1,
+        uuid: null,
+        pending: true,
+      });
     case 'tool.use': {
       const e = p as unknown as ToolUse;
       if (!str(e.tool_use_id)) return state;
@@ -2146,7 +2191,8 @@ export function applyHistory(state: ViewState, p: Record<string, unknown>): View
   );
   const history = historyEntries(p.history, {
     uuids: new Set([...users, ...relayed].map((u) => u.uuid).filter((u): u is string => u !== null)),
-    inputs: new Set(users.filter((u) => u.source === 'user').map((u) => u.text.trim())),
+    // A comment Claude has not taken in yet is in no recorded turn.
+    inputs: new Set(users.filter((u) => u.source === 'user' && !u.pending).map((u) => u.text.trim())),
     toolUseIds: new Set(Object.keys(state.tools)),
   });
   // Number the replayed turns as the conversation does.

@@ -200,8 +200,18 @@ absolute paths that a tool call named. The node menu sends `honestyClear` (once 
 Events of the extension itself (all handled by `applyEvent`): `bridge.status`, `ui.link`,
 `ui.detached`, `ui.sessions`, `ui.serverHelp`, `ui.hints`, `ui.model`, `ui.usage`, `ui.notice`,
 `ui.clear`, `ui.decisionPending`, `ui.decisionFailed`, `ui.sideAsk`, `ui.sideAnswer`,
-`ui.honestyStored`, `ui.starting` (`ViewEvent` in `viewState.ts` lists their params).
+`ui.honestyStored`, `ui.starting`, `ui.commentSent` (`ViewEvent` in `viewState.ts` lists their
+params).
 `ui.attached` and `ui.history` reach the webview as a `reset`.
+
+The honesty menu's "Ask Claude to fix the marks" sends an ordinary `send` (delivery "queued",
+to "main") with the text of `fixMarksMessage` (`src/shared/honestyFix.ts`). Test id:
+`honesty-fix-marks`.
+
+A user item whose text has the form of a comment "for Claude" (`parseCommentMessage` in
+`src/shared/commentMessage.ts`) is shown with the class `comment` and a `comment-label` above
+the bubble. The host sends `ui.commentSent {text}` after `comment.add` succeeded; the item is
+`pending` until the session's `user.input` for the same comment arrives.
 
 Usage: the host asks `usage.get` after an attach, after every `turn.result`, and on a
 `usage.update` of a running turn (at most every 2 s). While Claude works, the meter's tooltip
