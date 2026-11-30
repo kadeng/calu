@@ -2159,6 +2159,26 @@ git lists, up to the cap. If every file `HEAD` records is then verified and the 
 holds nothing else, Calu certifies `HEAD` and it becomes the baseline. A review that Calu
 starts by itself never certifies a commit.
 
+### Edits made by shell commands
+
+Claude often changes a file with a shell command instead of an edit tool: `sed -i`, a
+heredoc (`cat > file <<'EOF'`), a small script. No checker of edits sees such a change
+before it is written. With `honesty.mode` on, Calu therefore checks it afterwards:
+
+| | |
+|---|---|
+| When | After the command's result, in the background. Claude does not wait for it |
+| Which files | Those the command changed: files whose content nobody verified, and that were not in that state with the same content before the command. At most 8 per command, text only, up to 200,000 bytes each. The rest stays unreviewed for the honesty review |
+| Who checks | Every checker of edits, the honesty checker included. Each sees the change since the file was last verified |
+| What a checker can do | Nothing is undone and nobody is asked. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
+| Switch | `honesty.check_command_edits` (on by default). It needs `honesty.mode` other than `off`, because the honesty state tells which files changed |
+
+Not covered: a deleted file, and a file git ignores.
+
+```bash
+calu config set honesty.check_command_edits false   # leave such files to the honesty review
+```
+
 ### Your own edits
 
 Calu can check what you change yourself, not only what Claude changes. It is off by default:

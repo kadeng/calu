@@ -1,0 +1,115 @@
+{
+  // Every configuration that can start calu runs it away from the real installation:
+  //   CALU_PLACE_FILE  a missing file instead of /var/lib/calu/database.json (root's database)
+  //   XDG_CONFIG_HOME  scratch instead of ~/.config/calu (credential store, checker keys)
+  //   XDG_STATE_HOME   scratch instead of ~/.local/state/calu (logs, snapshots, locks)
+  //   XDG_RUNTIME_DIR  scratch, so that `calu attach` and `calu sessions` find no real session
+  //   DOCKER_HOST      a missing socket, so that `calu db up|down` cannot reach the container
+  //                    of the real local database (calu's compose project is always "calu-db")
+  // The scratch directories are in ~/.cache/calu-vscode; the task "calu: scratch directories"
+  // creates them. Delete the directory to start from nothing.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "calu (scratch, asks for arguments)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "calu",
+      "args": "${command:pickArgs}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "preLaunchTask": "calu: scratch directories",
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-vscode/database.json",
+        "XDG_CONFIG_HOME": "${userHome}/.cache/calu-vscode/config",
+        "XDG_STATE_HOME": "${userHome}/.cache/calu-vscode/state",
+        "XDG_RUNTIME_DIR": "${userHome}/.cache/calu-vscode/run",
+        "DOCKER_HOST": "unix:///nonexistent/calu-vscode/docker.sock"
+      }
+    },
+    {
+      "name": "calu (scratch, asks for arguments, all code)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "calu",
+      "args": "${command:pickArgs}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "preLaunchTask": "calu: scratch directories",
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-vscode/database.json",
+        "XDG_CONFIG_HOME": "${userHome}/.cache/calu-vscode/config",
+        "XDG_STATE_HOME": "${userHome}/.cache/calu-vscode/state",
+        "XDG_RUNTIME_DIR": "${userHome}/.cache/calu-vscode/run",
+        "DOCKER_HOST": "unix:///nonexistent/calu-vscode/docker.sock"
+      }
+    },
+    {
+      "name": "Current file (scratch, asks for arguments)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${file}",
+      "args": "${command:pickArgs}",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "preLaunchTask": "calu: scratch directories",
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-vscode/database.json",
+        "XDG_CONFIG_HOME": "${userHome}/.cache/calu-vscode/config",
+        "XDG_STATE_HOME": "${userHome}/.cache/calu-vscode/state",
+        "XDG_RUNTIME_DIR": "${userHome}/.cache/calu-vscode/run",
+        "DOCKER_HOST": "unix:///nonexistent/calu-vscode/docker.sock"
+      }
+    },
+    {
+      // The default addopts of pyproject.toml apply: a test marked live, db, browser, root or
+      // fuzz is deselected. Run those layers from a terminal (docs/TESTING.md).
+      "name": "Pytest: current file",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["${file}"],
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-tests/database.json"
+      }
+    },
+    {
+      "name": "Pytest: current file, all code",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["${file}"],
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-tests/database.json"
+      }
+    },
+    {
+      // Used by "Debug Test" in the test explorer and the gutter (purpose "debug-test"); the
+      // test explorer supplies the program and the arguments.
+      "name": "Debug Test (test explorer)",
+      "type": "debugpy",
+      "request": "launch",
+      "purpose": ["debug-test"],
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "CALU_PLACE_FILE": "/nonexistent/calu-tests/database.json"
+      }
+    }
+  ]
+}

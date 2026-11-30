@@ -132,6 +132,8 @@ async def session_on(
     """
     # No language server of the machine is started by a test, unless the test asks for it.
     honesty.setdefault("dependents_navigator_auto", False)
+    # A file a command wrote stays unreviewed, unless the test asks for the check of it.
+    honesty.setdefault("check_command_edits", False)
     config = Config(
         honesty=HonestyConfig(mode=mode, **honesty),  # type: ignore[arg-type]
         changes=ChangesConfig(snapshot=snapshots),
@@ -2049,6 +2051,121 @@ async def test_saves_are_not_checked_unless_the_setting_is_on(repo: Path):
         await session.stop()
         assert (answer.enabled, answer.reason) == (False, "off")
         assert "your save" not in logs(rec) and session.honesty.open_marks == []
+
+
+# ------------------------------------------------------------------ edits made by commands
+
+
+async def command_edit_turns(session: Session, rec: Recorder, wait_for: str) -> None:
+    """Run two scripted turns, waiting between them for the check of the first one's files.
+
+    Args:
+        session: The session; its script has two turns.
+        rec: Its event recorder.
+        wait_for: A text of the `log` event that ends the wait after the first turn.
+    """
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        with anyio.fail_after(10):
+            while wait_for not in logs(rec):
+                await anyio.sleep(0.01)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+
+
+async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path):
+    """With `honesty.check_command_edits`, the file a `sed` rewrote goes to the checkers of
+    edits after the command. The honesty checker finds it honest, so it is verified and not
+    unreviewed any more; the code that uses the unit whose doc comment changed is to judge
+    again. Claude gets no remark, and nobody is asked."""
+    with_caller(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("sed -i s/sorted./x/ src/parser.py", writes={"src/parser.py": CHANGED_DOC})],
+            [bash("ls")],
+        ],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py"])},
+        check_command_edits=True,
+        dependents=True,
+        dependents_judge=False,
+    )
+    await command_edit_turns(session, rec, "to judge again")
+    snapshot = await session.honesty_snapshot()
+    assert "src/parser.py, changed by a command, was checked like an edit: no objection" in logs(
+        rec
+    )
+    assert snapshot.marks == () and "src/parser.py" not in snapshot.unreviewed.paths
+    assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [("src/app.py", "main")]
+    assert not [e for e in rec.of(UserInput) if "Review note" in e.text]
+    assert rec.of(EscalationRequest) == []
+
+
+async def test_what_the_checkers_say_about_a_command_edit_reaches_claude(repo: Path):
+    """The edit checker would refuse the text a heredoc wrote, and the honesty checker finds
+    a unit dishonest. The write stands. A mark is opened, and Claude's main agent gets both
+    remarks with its next checked tool call, once."""
+    text = CHANGED + "# calu:deny\n"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("cat > src/parser.py <<'EOF'\n...\nEOF", writes={"src/parser.py": text})],
+            [bash("ls"), bash("ls -l")],
+        ],
+        mode="track",
+        models={"honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")])},
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "changed by a command, was checked like an edit")
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == text
+    assert [(mark.path, mark.symbol) for mark in session.honesty.open_marks] == [
+        ("src/parser.py", "fields")
+    ]
+    notes = [e.text for e in rec.of(UserInput) if "Review note" in e.text]
+    assert len(notes) == 1
+    assert "from the edit checker about `src/parser.py`" in notes[0]
+    assert "As an edit this would have been refused" in notes[0]
+    assert "from the honesty checker about `src/parser.py`" in notes[0]
+    assert "unsorted" in notes[0] and "Make the name, the documentation and the code" in notes[0]
+    assert rec.of(EscalationRequest) == []
+
+
+async def test_only_what_the_command_changed_is_checked(repo: Path):
+    """A file that was unreviewed before the command, and that the command left alone, is
+    not checked after it: only the file the command wrote is. A new file has no earlier
+    text, so its whole content is the change."""
+    (repo / "src/old.py").write_text('"""Left by somebody else."""\n', encoding="utf-8")
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("printf x > src/new.py", writes={"src/new.py": '"""New."""\n'})], [bash("ls")]],
+        mode="track",
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "src/new.py, changed by a command")
+    snapshot = await session.honesty_snapshot()
+    assert "src/old.py, changed by a command" not in logs(rec)
+    assert "src/old.py" in snapshot.unreviewed.paths
+    assert "src/new.py" not in snapshot.unreviewed.paths
+
+
+async def test_command_edits_are_not_checked_when_the_setting_is_off(repo: Path):
+    """With `honesty.check_command_edits` off, a file a command wrote stays unreviewed and no
+    checker of edits sees it."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("sed -i s/sorted// src/parser.py", writes={"src/parser.py": CHANGED})]],
+        mode="track",
+        models={"honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "r")])},
+        check_command_edits=False,
+    )
+    await run_turns(session, rec)
+    assert "changed by a command" not in logs(rec)
+    assert session.honesty.open_marks == []
+    assert "src/parser.py" in (await session.honesty_snapshot()).unreviewed.paths
 
 
 # ------------------------------------------------------------------ the honesty graph

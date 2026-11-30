@@ -677,7 +677,7 @@ HUMAN_EDIT_NOTE = (
     "already written to the file; the diff shows what the save changed. Judge the code as "
     "it is after the save."
 )
-"""The note the honesty checker gets with a save of the user (`Session._check_human_edit`)."""
+"""The note the honesty checker gets with a save of the user (`Session._check_written`)."""
 
 HUMAN_EDIT_HONEST = "honesty: your save of {path} was checked: honest"
 """The log line after a save of the user that the honesty checker found honest."""
@@ -693,6 +693,68 @@ HUMAN_EDIT_NO_CHECKER = (
 
 HUMAN_EDIT_FAILED = "honesty: the check of your save of {path} failed ({error})"
 """The log line when the check of a save of the user raised."""
+
+COMMAND_EDIT_NOTE = (
+    "This change was made by a shell command of Claude, not by an edit tool. It is already "
+    "written to the file. The diff shows what changed since the file's content was last "
+    "verified, which can be more than this one command wrote. Judge the file as it is now. "
+    "A refusal does not undo the change: your reason is sent to Claude as a remark."
+)
+"""The note the checkers of edits get with a file a command changed
+(`Session._check_command_edits`)."""
+
+COMMAND_EDIT_FILES = 8
+"""How many files one command changed are checked like edits (`Session._check_command_edits`).
+The rest stays unreviewed for the honesty review."""
+
+COMMAND_EDIT_BYTES = 200_000
+"""A file a command changed is checked like an edit only up to this size."""
+
+COMMAND_EDIT_CALLS = 64
+"""For how many shell commands the session keeps the unreviewed files of the moment their
+check began (`Session._unreviewed_before`)."""
+
+COMMAND_EDIT_CHECKED = "{path}, changed by a command, was checked like an edit: no objection"
+"""The log line after the check of a file a command changed, when no checker objected."""
+
+COMMAND_EDIT_FOUND = "{path}, changed by a command, was checked like an edit: {found}"
+"""The log line after the check of a file a command changed, when a checker said something."""
+
+COMMAND_EDIT_FAILED = "the check of {path}, changed by a command, failed ({error})"
+"""The log line when the check of a file a command changed raised."""
+
+COMMAND_EDITS_CUT = (
+    "a command changed {count} more file(s) than the {limit} that are checked like edits "
+    "(the first: {first}); they stay unreviewed for the honesty review"
+)
+"""The log line when a command changed more files than `COMMAND_EDIT_FILES`."""
+
+COMMAND_EDIT_REMARK = (
+    "[Review note from the {name} checker about `{path}`, which a shell command of yours "
+    "changed. The change is written; the checker saw it afterwards.] {text} {closing}"
+)
+"""How a checker's words about a file a command changed are framed for Claude."""
+
+COMMAND_EDIT_REFUSED = (
+    "As an edit this would have been refused: change the file accordingly, or say in your "
+    "answer to the user why you leave it."
+)
+"""The end of `COMMAND_EDIT_REMARK` for a DENY."""
+
+COMMAND_EDIT_ASKED = (
+    "As an edit this would have waited for the user's decision: tell the user about it in "
+    "your answer."
+)
+"""The end of `COMMAND_EDIT_REMARK` for an ESCALATE."""
+
+COMMAND_EDIT_WEIGH = "Weigh this for your following steps; the decision is yours."
+"""The end of `COMMAND_EDIT_REMARK` for a comment on a change the checker passed."""
+
+COMMAND_EDIT_DISHONEST = (
+    "Make the name, the documentation and the code of the unit agree: change the code, or "
+    "change the name and the documentation."
+)
+"""The end of `COMMAND_EDIT_REMARK` for a finding of the honesty checker."""
 
 CONTRACT_UNCHANGED = (
     "honesty: {cause} changed its signature or doc comment, not its contract (the honesty "
@@ -951,8 +1013,8 @@ class Session:
         self._graph_lock = anyio.Lock()
         """Held while the units around the graph's units are looked up (`honesty_graph`)."""
         self._human_checks = anyio.Lock()
-        """Held while a save of the user is checked for honesty (`_check_human_edit`), so
-        that saves are checked one after the other."""
+        """Held while a written change is checked (`_check_written`: a save of the user, a
+        file a command changed), so that they are checked one after the other."""
         self._navigators: dict[str, NavigatorIndex] = {}
         """The language servers of this session by language id (`calu.refindex.servers`),
         each started with its first question and kept until the session stops."""
@@ -967,6 +1029,14 @@ class Session:
         self._followed: dict[tuple[str, str], str] = {}
         """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
         file whose contract changes `_follow_command_changes` has followed already."""
+        self._unreviewed_before: dict[str, dict[str, str]] = {}
+        """Tool call id of a shell command -> the unreviewed files of its checkouts when its
+        check began, each with the SHA-256 of its content (`_unreviewed_now`). The command's
+        tool result takes its entry (`_check_command_edits`). At most
+        `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
+        self._command_remarks: list[str] = []
+        """What the checkers said about files that commands changed, waiting for the main
+        agent's next checked tool call (`_take_command_remarks`)."""
         self._judge: MatchJudge | None = None
         """The reference judge of `_judge_dependents`, with its cache of answers."""
         self._marker_note = ""
@@ -1697,7 +1767,7 @@ class Session:
         - `human_diffs.enabled`: the diff is recorded, if git tracks the file in its checkout.
           It is written as it is, without redaction (`calu.human_diffs.record`).
         - `honesty.check_human_edits` (with `honesty.mode` not "off"): the save is checked for
-          honesty in the background (`_check_human_edit`); this call does not wait for it.
+          honesty in the background (`_check_written`); this call does not wait for it.
 
         Neither happens for a file inside calu's own output (the human diffs, the traces),
         for equal texts or for text with a NUL character.
@@ -1734,7 +1804,7 @@ class Session:
         if "\x00" in before or "\x00" in after:
             return HumanDiffAddResult(enabled=True, reason="binary")
         if checked:
-            self._spawn(self._check_human_edit, path, before, after)
+            self._spawn(self._check_written, path, before, after)
         if not cfg.enabled:
             return HumanDiffAddResult(
                 enabled=True, reason="human_diffs.enabled is off; the save is checked for honesty"
@@ -1790,38 +1860,55 @@ class Session:
                 )
             )
 
-    async def _check_human_edit(self, path: str, before: str, after: str) -> None:
-        """Check one save of the user for honesty, as an edit of Claude's is checked.
+    async def _check_written(
+        self, path: str, before: str, after: str, by_command: bool = False
+    ) -> None:
+        """Check a change that is already written to a file, as an edit of Claude's is checked.
 
-        The save is shown to the honesty checkers of the edit route as a Write of the saved
-        text, with the text before it (`Step.prior_text`) and a note that it is the user's
-        own save and already written. No other checker runs, nothing is blocked and nobody
-        is asked: the save has happened. Then, as after a tool call of Claude:
+        Two callers: a save of the user in an editor (`human_diff`), and a file that a shell
+        command of Claude changed (`_check_command_edits`, `by_command`).
 
-        - the checkers' marks are recorded (`_apply_record`);
-        - the file is verified at the saved content if the checkers passed it, the text
-          before the save was the file's last clean text, and the file still has the saved
-          text (compared without regard to line ends);
-        - the code that uses a unit whose contract the save changed is recorded as to judge
-          again (`_judge_dependents`), unless the checker said that the contract stays as it
-          was.
+        The change is shown to checkers of the edit route as a Write of the new text, with
+        the text before it (`Step.prior_text`) and a note that says who wrote it and that it
+        is written. Nothing is blocked, undone or asked of a person.
 
-        Saves are checked one after the other. The step is not stored in the database.
+        - A save of the user goes to the honesty checkers only.
+        - A file a command changed goes to every checker of the edit route. What a checker
+          other than the honesty checker says (a comment, or the reason of a DENY or an
+          ESCALATE) and what the honesty checker found are kept as remarks for Claude's main
+          agent (`_take_command_remarks`).
 
-        Side effects: model calls of the honesty checker; changes the honesty state; emits
-        `log` events that say what the check found, and `honesty.update`. Never raises: a
-        failure is logged.
+        Then, for the honesty checkers' answers, as after a tool call of Claude:
+
+        - their marks are recorded (`_apply_record`);
+        - the file is verified at the new content if they passed it, `before` was the file's
+          last clean text, and the file still has the new text (compared without regard to
+          line ends);
+        - the code that uses a unit whose contract the change altered is recorded as to
+          judge again (`_judge_dependents`), unless the checker said that the contract stays
+          as it was.
+
+        Such checks run one after the other. The step is not stored in the database.
+
+        Side effects: model calls of the checkers; changes the honesty state; emits `log`
+        events that say what the check found, and `honesty.update`. Never raises: a failure
+        is logged.
 
         Args:
-            path: The saved file, relative to the workspace.
-            before: Its text before the save.
-            after: The saved text.
+            path: The file, relative to the workspace.
+            before: Its text before the change; for a command's change the text it had when
+                it was last verified ("" for a new file).
+            after: The text it has now.
+            by_command: True for a file a command changed, False for a save of the user.
         """
         async with self._human_checks:
             try:
-                checkers = [c for c in self.checkers.get(Route.EDIT, []) if c.judges_honesty]
+                checkers = [
+                    c for c in self.checkers.get(Route.EDIT, []) if by_command or c.judges_honesty
+                ]
                 if not checkers:
-                    await self._emit_safely(Log(level="warning", message=HUMAN_EDIT_NO_CHECKER))
+                    if not by_command:
+                        await self._emit_safely(Log(level="warning", message=HUMAN_EDIT_NO_CHECKER))
                     return
                 target = self.workspace / path
                 state = await anyio.to_thread.run_sync(self._state_for_path, target)
@@ -1831,13 +1918,23 @@ class Session:
                     tool_input={"file_path": str(target), "content": after},
                     prior_text=before,
                     cwd=str(self.workspace),
-                    notes=[HUMAN_EDIT_NOTE, snapshot.note((state.key(target),))],
+                    notes=[
+                        COMMAND_EDIT_NOTE if by_command else HUMAN_EDIT_NOTE,
+                        snapshot.note((state.key(target),)),
+                    ],
                 )
                 context = self.context.check_context()
-                runs: list[tuple[Checker, CheckOutcome]] = []
+                every: list[tuple[Checker, CheckOutcome]] = []
                 for checker in checkers:
                     with anyio.fail_after(CHECKER_DEADLINE_S):
-                        runs.append((checker, await checker.run(step, context)))
+                        every.append((checker, await checker.run(step, context)))
+                # Only the honesty checker judges honesty (D224): the marks and the
+                # verification follow its answers alone.
+                runs = [(checker, run) for checker, run in every if checker.judges_honesty]
+                if not runs:
+                    if by_command:
+                        await self._remark_on_command_edit(path, every)
+                    return
                 passed = all(run.decision.decision is Decision.PASS for _checker, run in runs)
 
                 def facts() -> tuple[str | None, list[ContractChange]]:
@@ -1893,25 +1990,223 @@ class Session:
                     for _checker, run in runs
                     if run.decision.marks_dirty or run.decision.decision is not Decision.PASS
                 )
-                await self._emit_safely(
-                    Log(
-                        level="warning" if found else "info",
-                        message=(HUMAN_EDIT_FOUND if found else HUMAN_EDIT_HONEST).format(
-                            path=path, found=found
-                        ),
+                if not by_command:
+                    await self._emit_safely(
+                        Log(
+                            level="warning" if found else "info",
+                            message=(HUMAN_EDIT_FOUND if found else HUMAN_EDIT_HONEST).format(
+                                path=path, found=found
+                            ),
+                        )
                     )
-                )
                 await self._apply_record(pending)
+                if by_command:
+                    # After the marks are recorded, so that the log line and the remark
+                    # never speak of a state that is not there yet.
+                    await self._remark_on_command_edit(path, every)
                 if pending.contracts:
                     await self._judge_dependents(pending.contracts)
             except Exception as exc:
-                log.exception("checking a save of the user for honesty failed")
+                log.exception("checking a written change failed")
+                failed = COMMAND_EDIT_FAILED if by_command else HUMAN_EDIT_FAILED
                 await self._emit_safely(
                     Log(
                         level="warning",
-                        message=HUMAN_EDIT_FAILED.format(path=path, error=type(exc).__name__),
+                        message=failed.format(path=path, error=type(exc).__name__),
                     )
                 )
+
+    async def _remark_on_command_edit(
+        self, path: str, runs: Sequence[tuple[Checker, CheckOutcome]]
+    ) -> None:
+        """Keep what the checkers said about a file a command changed, for Claude.
+
+        A checker has something to say when it commented, did not pass the change, or (the
+        honesty checker) named dishonest units. Each such answer becomes one remark
+        (`COMMAND_EDIT_REMARK`), which the main agent gets with its next checked tool call.
+
+        Side effects: adds to `_command_remarks`; emits one `log` event that says what the
+        check of the file found.
+
+        Args:
+            path: The file, relative to the workspace.
+            runs: The checkers of the edit route with their answers about the file.
+        """
+        said: list[str] = []
+        for checker, run in runs:
+            decision = run.decision
+            objects = decision.decision is not Decision.PASS or bool(decision.marks_dirty)
+            text = decision.comment.strip() or (decision.reason.strip() if objects else "")
+            if not text:
+                continue
+            if checker.judges_honesty:
+                closing = COMMAND_EDIT_DISHONEST if objects else COMMAND_EDIT_WEIGH
+            elif decision.decision is Decision.DENY:
+                closing = COMMAND_EDIT_REFUSED
+            elif decision.decision is Decision.ESCALATE:
+                closing = COMMAND_EDIT_ASKED
+            else:
+                closing = COMMAND_EDIT_WEIGH
+            self._command_remarks.append(
+                COMMAND_EDIT_REMARK.format(name=checker.name, path=path, text=text, closing=closing)
+            )
+            said.append(f"{checker.name}: {text}")
+        found = "; ".join(said)
+        await self._emit_safely(
+            Log(
+                level="warning" if found else "info",
+                message=(COMMAND_EDIT_FOUND if found else COMMAND_EDIT_CHECKED).format(
+                    path=path, found=found
+                ),
+            )
+        )
+
+    def _take_command_remarks(self) -> str:
+        """Take the remarks about files that commands changed (`_remark_on_command_edit`).
+
+        Side effect: empties the list.
+
+        Returns:
+            The remarks, one per paragraph, for the main agent; "" if there are none.
+        """
+        remarks, self._command_remarks = self._command_remarks, []
+        return "\n\n".join(remarks)
+
+    def _unreviewed_now(self, checkouts: Sequence[Checkout]) -> dict[str, str]:
+        """Name the unreviewed files of some checkouts with their contents' hashes.
+
+        For a worker thread: asks git and reads the files.
+
+        Args:
+            checkouts: The checkouts of a step. A worktree outside the project directory is
+                left out.
+
+        Returns:
+            Path relative to the session directory -> SHA-256 of the file's bytes, for each
+            unreviewed regular file inside the session directory. Empty if every file counts
+            as unreviewed (no baseline) or git cannot be asked. A file that is unreviewed
+            only because the index is behind (`Unreviewed.restage`) is left out.
+        """
+        found: dict[str, str] = {}
+        for checkout in dict.fromkeys(checkouts):
+            if checkout.outside:
+                continue
+            state = self._state_of(checkout)
+            unreviewed = state.unreviewed()
+            if unreviewed.everything:
+                continue
+            for key in unreviewed.paths:
+                if key in unreviewed.restage or Path(key).is_absolute():
+                    continue
+                target = state.workspace / key
+                data = read_regular(target) if target.is_file() else None
+                if data is not None:
+                    found[key] = hashlib.sha256(data).hexdigest()
+        return found
+
+    async def _note_unreviewed_before(self, step: Step, checkouts: Sequence[Checkout]) -> None:
+        """Remember the unreviewed files of a shell command's checkouts before it runs.
+
+        `_check_command_edits` compares them with the files after the command. Does nothing
+        for another tool, a call without an id, `honesty.mode` off,
+        `honesty.check_command_edits` off, or the level without checkers
+        (`auto_escalate.unchecked`).
+
+        Side effects: reads git and files in a worker thread; adds to `_unreviewed_before`
+        and drops its oldest entry beyond `COMMAND_EDIT_CALLS`. Never raises: after a
+        failure the command's changes are not checked like edits, and the honesty review
+        judges them.
+
+        Args:
+            step: The tool call whose check begins.
+            checkouts: Its checkouts (`step_checkouts`).
+        """
+        cfg = self.config.honesty
+        if (
+            step.tool_name not in SHELL_TOOLS
+            or not step.tool_use_id
+            or cfg.mode == "off"
+            or not cfg.check_command_edits
+            or self.config.auto_escalate.unchecked
+        ):
+            return
+        try:
+            async with self._honesty_lock:
+                await self._refresh_trust()
+                before = await anyio.to_thread.run_sync(self._unreviewed_now, checkouts)
+        except Exception:
+            log.exception("listing the unreviewed files before a command failed")
+            return
+        self._unreviewed_before[step.tool_use_id] = before
+        while len(self._unreviewed_before) > COMMAND_EDIT_CALLS:
+            del self._unreviewed_before[next(iter(self._unreviewed_before))]
+
+    async def _check_command_edits(self, step: Step) -> None:
+        """Check the files a finished shell command changed like edits (requirement 63).
+
+        A file counts as changed by the command when it is unreviewed now and was not
+        unreviewed with the same content when the command's check began
+        (`_note_unreviewed_before`). Each such file goes to the checkers of the edit route
+        (`_check_written` with `by_command`), with the text it had when it was last verified
+        as the text before.
+
+        Not checked: a deleted file, a file that is not text or larger than
+        `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
+        `log` event). They stay unreviewed, and the honesty review judges them. A change
+        another call made to an unreviewed file while the command ran is taken for the
+        command's.
+
+        Side effects: as `_check_written` for each file. Never raises.
+
+        Args:
+            step: The command, after its tool result.
+        """
+        before = self._unreviewed_before.pop(step.tool_use_id or "", None)
+        if before is None:
+            return
+
+        def changed() -> tuple[list[tuple[str, str, str]], list[str]]:
+            """Read the files the command changed.
+
+            Returns:
+                ((path, text when last verified, text now) of each file to check; the paths
+                that are beyond `COMMAND_EDIT_FILES`).
+            """
+            files: list[tuple[str, str, str]] = []
+            left: list[str] = []
+            now = self._unreviewed_now(self.step_checkouts(step))
+            for key, digest in now.items():
+                if before.get(key) == digest:
+                    continue
+                target = self.workspace / key
+                data = read_regular(target) if target.is_file() else None
+                if data is None or b"\x00" in data or len(data) > COMMAND_EDIT_BYTES:
+                    continue
+                if len(files) >= COMMAND_EDIT_FILES:
+                    left.append(key)
+                    continue
+                earlier = self._state_for_path(target).earlier_text(key) or ""
+                files.append((key, earlier, data.decode("utf-8", errors="replace")))
+            return files, left
+
+        try:
+            async with self._honesty_lock:
+                await self._refresh_trust()
+                files, left = await anyio.to_thread.run_sync(changed)
+        except Exception:
+            log.exception("finding the files a command changed failed")
+            return
+        if left:
+            await self._emit_safely(
+                Log(
+                    level="warning",
+                    message=COMMAND_EDITS_CUT.format(
+                        count=len(left), limit=COMMAND_EDIT_FILES, first=left[0]
+                    ),
+                )
+            )
+        for path, earlier, text in files:
+            await self._check_written(path, earlier, text, by_command=True)
 
     async def honesty_review(
         self,
@@ -3459,7 +3754,8 @@ class Session:
         Side effects: measures and records the write set, may change files in the workspace,
         and may open an escalation. Afterwards the marks the checkers left for this command
         are recorded and a commit made in a clean honesty state is certified
-        (`_apply_honesty`).
+        (`_apply_honesty`). Then a background task checks the files the command changed like
+        edits (`_check_command_edits`); this call does not wait for it.
 
         With locking on (D276), the command still holds its locks here, also while a person
         decides about its write set: they are given back with its tool result. So no other
@@ -3477,6 +3773,8 @@ class Session:
         # The command has run and its change stands or was undone: the honesty state follows
         # before the agent goes on.
         await self._apply_honesty(step.tool_use_id or "", ok=True)
+        # The files the command changed are checked like edits, next to Claude's next step.
+        self._spawn(self._check_command_edits, step)
         return note
 
     async def beat(self, interval_s: float) -> None:
@@ -4677,6 +4975,7 @@ class Session:
             own = await anyio.to_thread.run_sync(self.step_checkouts, step)
             # Before any checker looks at a command: the generations of its locks (D276).
             self.locks.check_begins(step, own)
+            await self._note_unreviewed_before(step, own)
             step.checkout, step.other_checkouts = self.checkouts.header(own)
             if step.tool_name == "Bash":
                 step.sandbox = self.config.claude.sandbox.outside_reason(
@@ -4822,7 +5121,13 @@ class Session:
             reason=result.reason,
             context="\n\n".join(notes),
             main_note="\n\n".join(
-                note for note in (self._take_marker_note(), self._honesty_notice()) if note
+                note
+                for note in (
+                    self._take_marker_note(),
+                    self._honesty_notice(),
+                    self._take_command_remarks(),
+                )
+                if note
             ),
         )
 

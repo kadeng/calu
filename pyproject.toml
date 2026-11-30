@@ -110,15 +110,10 @@ include = ["src", "tests"]
 pythonVersion = "3.14"
 typeCheckingMode = "standard"
 
-# The language server that a calu session uses on this repository, to find the code that uses
-# a changed unit (honesty.dependents). It is a development dependency, like the linter. It
-# reads more than the type check above: also the scripts and the UI test tools, so that a
-# use from there is found. basedpyright reads this table and then ignores [tool.pyright];
-# the type check of CI (`uv run pyright`) reads [tool.pyright] only.
-[tool.basedpyright]
-include = ["src", "tests", "scripts", "uitest"]
-pythonVersion = "3.14"
-typeCheckingMode = "standard"
+# basedpyright, the language server that a calu session and an editor use on this repository
+# (a development dependency, like the linter), reads the table above as well. Do not add a
+# [tool.basedpyright] table next to it: basedpyright 1.40 refuses a pyproject.toml that has
+# both and then runs without any of these settings.
 
 [tool.uv]
 # Only packages uploaded at least three days ago (D279): a compromised release is usually found

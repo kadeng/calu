@@ -1,0 +1,83 @@
+{
+  // The checks of scripts/wsl-test.sh, one task each, with the tools of .venv.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ruff: format",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/ruff",
+      "args": ["format", "."],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "ruff: check",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/ruff",
+      "args": ["check", "--output-format=concise", "."],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": {
+        "owner": "ruff",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): (\\S+?):? (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "pyright: type check",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/pyright",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": {
+        "owner": "pyright",
+        "fileLocation": "absolute",
+        "pattern": [
+          { "regexp": "^(/.*\\.pyi?)$", "file": 1 },
+          {
+            "regexp": "^\\s+(\\d+):(\\d+) - (error|warning|information): (.*)$",
+            "line": 1,
+            "column": 2,
+            "severity": 3,
+            "message": 4,
+            "loop": true
+          }
+        ]
+      }
+    },
+    {
+      "label": "pytest: unit layer",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["-m", "pytest", "tests/unit", "-n", "8"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "checks: format, lint, types, unit tests",
+      "dependsOrder": "sequence",
+      "dependsOn": ["ruff: format", "ruff: check", "pyright: type check", "pytest: unit layer"],
+      "problemMatcher": []
+    },
+    {
+      // Used by the calu launch configurations (launch.json): the scratch XDG directories.
+      "label": "calu: scratch directories",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "mkdir -p -m 700 \"$1\" && mkdir -p -m 700 \"$1/config\" \"$1/state\" \"$1/run\"",
+        "sh",
+        "${userHome}/.cache/calu-vscode"
+      ],
+      "presentation": { "reveal": "silent", "close": true },
+      "problemMatcher": []
+    }
+  ]
+}
