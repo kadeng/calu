@@ -759,6 +759,18 @@ class HonestyConfig(ConfigModel):
     happened already. The session's log says what the check found. Each save costs one call
     of the honesty checker's model. It needs `mode` other than "off" and the honesty checker
     enabled; a save made outside an attached editor is not seen."""
+    judging: Literal["edits", "units"] = "edits"
+    """How an honesty review asks its model (agent/records/notes/change-review-design.md).
+    `edits`, the default: one request per batch of files, which answers for every file.
+    `units`: the batch is a shared context and each changed file, or each changed unit of
+    it, is one request of its own with one question. The requests of a batch run at the
+    same time after the first, so a verdict takes about as long as one answer however many
+    files changed; with a provider that caches prompts it costs about one and a half times
+    the input. Being built: the further parts of that design follow under this value."""
+    batch_units: int = Field(default=24, ge=1)
+    """With `judging` "units": the largest number of requests for one batch. With more
+    changed units, the files with the most units are judged as one request each. 1 makes
+    every file one request."""
     check_command_edits: bool = True
     """Check the files a shell command changed like an edit, after the command ran. On by
     default. A command can write code that no edit tool saw (`sed -i`, a heredoc, a script).

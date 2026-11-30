@@ -36,6 +36,7 @@ from calu.store import MemorySessionStore
 from calu.testing import (
     fake_models,
     fake_reviewer,
+    fake_unit_checker,
     fixed_checker,
     honesty_answering,
     marking_checker,
@@ -670,6 +671,32 @@ async def test_a_review_with_findings_denies_the_command_with_them(repo: Path):
     assert "src/parser.py:fields (returns the fields unsorted)" in checks(rec)[0].reason
     assert store.trusted_files == {}, "a file with findings is not stored as verified"
     assert session.honesty.open_marks[0].opened_by == "the honesty review"
+
+
+async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Path):
+    """`honesty.judging` "units": two changed files are one batch and two requests. Both
+    show both files and end with a task about one of them. The honest file is verified,
+    the finding about the other denies the command and becomes a mark."""
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
+    seen: list[str] = []
+    checker = fake_unit_checker(
+        {"src/parser.py": [("fields", "returns the fields unsorted")]}, seen=seen
+    )
+    session, rec, store = await session_on(
+        repo, [[bash("make test")]], models={"honesty-review": checker}, judging="units"
+    )
+    await run_turns(session, rec)
+    assert len(seen) == 2
+    assert all("## File 1: src/new.py" in t and "## File 2: src/parser.py" in t for t in seen)
+    assert sorted(text.rsplit("# Task", 1)[1].strip() for text in seen) == [
+        "Judge file 1 (src/new.py) as a whole.",
+        "Judge file 2 (src/parser.py) as a whole.",
+    ]
+    assert checks(rec)[0].decision is Decision.DENY
+    assert "src/parser.py:fields (returns the fields unsorted)" in checks(rec)[0].reason
+    assert [row.path for row in store.trusted_files.values()] == ["src/new.py"]
+    assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
 
 
 async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Path):

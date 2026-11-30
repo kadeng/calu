@@ -164,6 +164,7 @@ from calu.checkers.policy import EDIT_TOOLS, HANDBACK_TOOL, SHELL_TOOLS
 from calu.checkers.render import changed_lines, edited_file, inline, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkers.tools import StepTime
+from calu.checkers.unit_check import UnitReviewer
 from calu.checkouts import Checkout, Checkouts, checkout_name, worktree_name
 from calu.claude.runner import (
     NOT_FROM_USER_LABEL,
@@ -204,6 +205,7 @@ from calu.defaults.instructions import (
     final_redaction_instructions,
     redaction_instructions,
     review_instructions,
+    unit_check_instructions,
 )
 from calu.dependents import ContractChange, contract_changes, find_dependents, parses
 from calu.escalations import ANSWER_TEMPLATE as ANSWER_TEMPLATE
@@ -2572,13 +2574,16 @@ class Session:
         await self.announce_honesty()
         return result
 
-    def _reviewer(self) -> HonestyReviewer:
+    def _reviewer(self) -> HonestyReviewer | UnitReviewer:
         """Build the reviewer agent of one honesty review from the configuration as it is now.
 
         Returns:
             The reviewer with the model `honesty.reviewer_model` (blank: the default model,
-            `calu.config.default_model`), the fixed reviewer instructions with the honesty
-            rules, and the budget settings `honesty.review*`.
+            `calu.config.default_model`), its fixed instructions with the honesty rules, and
+            the budget settings `honesty.review*`. With `honesty.judging` "units" it is the
+            reviewer that asks one request per file (`calu.checkers.unit_check`), with at
+            most `honesty.batch_units` requests per batch; otherwise the one that asks one
+            request per batch.
         """
         cfg = self.config.honesty
         model = (
@@ -2586,6 +2591,22 @@ class Session:
             or cfg.reviewer_model.strip()
             or default_model(self.config.claude.use_bedrock)
         )
+        if cfg.judging == "units":
+            return UnitReviewer(
+                instructions=unit_check_instructions(cfg.rules),
+                model=resolve_model(model),
+                workspace=self.workspace,
+                rules=self.rules,
+                usage_limits=UsageLimits(
+                    request_limit=cfg.reviewer_request_limit,
+                    output_tokens_limit=cfg.reviewer_output_tokens_limit,
+                ),
+                batch_files=cfg.review_batch_files,
+                batch_bytes=cfg.review_batch_bytes,
+                batch_units=cfg.batch_units,
+                concurrency=cfg.review_concurrency,
+                timeout_s=cfg.review_timeout_s,
+            )
         return HonestyReviewer(
             instructions=review_instructions(cfg.rules),
             model=resolve_model(model),

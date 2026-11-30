@@ -11,8 +11,31 @@ a critical review of checking single edits and agreed to review changes against 
 checkpoint instead, with a batch as shared context and one task per unit. The design's
 section 13 is the order of building; its step 1 (a measurement) is done and is in its
 section 14: one task per file is not more precise than one request per batch, it is
-faster and costs more. The owner has not seen that result yet. Wait for the owner's word
-on it and on the proposals of the design's section 12 before building step 2. In the list
+faster and costs more. The owner saw that result and said "Yes, go on. Agreed with all your
+recommendations", and asked for an appeal to a stronger model (`#honesty-appeal`,
+requirement 67, the design's section 15).
+
+Built of the design's section 13 so far:
+
+- Step 2: `src/calu/checkers/unit_check.py` (`UnitReviewer`, a stand-in for
+  `HonestyReviewer` with the same `review` call), its instructions
+  `defaults/checkers/system/unit-check.md`, the test model `calu.testing.fake_unit_checker`,
+  `tests/unit/test_unit_check.py`.
+- The first part of step 4: the settings `honesty.judging` ("edits" by default, "units")
+  and `honesty.batch_units`; with "units" the honesty review asks through `UnitReviewer`,
+  one request per file. Nothing else changes yet under "units": the honesty checker still
+  runs before an edit's write, and there is no queue.
+- Measured: the 13 live chain tests pass with Haiku under both values
+  (`CALU_TEST_JUDGING=units` selects the new one), at about the same times, because each
+  of those reviews has one or two files.
+
+Next, in this order: step 3 (the queue: after a write, a review of the changed files runs
+in the background after `honesty.settle_s`; the review that exists already computes the
+changed files itself, so the queue is a small scheduler, not a table of entries); the rest
+of step 4 (under "units" the honesty checker leaves the edit gate; `_check_written` and
+`_check_command_edits` feed the scheduler); step 4b (the appeal); step 5 (units from the
+language server's outline through `UnitReviewer.units`; `UnitOutcome.contracts` to
+`_judge_dependents`); step 6 (the two fixes for `enforce`); step 7 (measurements). In the list
 below, items 3 (the queue), 4 (the general path) and 6 (the spike) are now parts of this
 design; items 2 (the test with a real Claude) and 5 (names given under another name) are
 unchanged.

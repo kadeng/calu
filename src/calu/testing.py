@@ -430,6 +430,74 @@ def fake_reviewer(
     return FunctionModel(answer, model_name="fake-reviewer")
 
 
+def fake_unit_checker(
+    findings: Mapping[str, Sequence[tuple[str, str]]] | None = None,
+    contracts: Mapping[str, Sequence[tuple[str, str, str]]] | None = None,
+    unsure: Sequence[str] = (),
+    fails: Sequence[str] = (),
+    seen: list[str] | None = None,
+) -> Model:
+    """Create a model for the honesty check of one unit (`calu.checkers.unit_check`).
+
+    It reads the task at the end of the request: the path in "file N (path)" and, if the
+    task names one, the unit between backquotes.
+
+    Args:
+        findings: Path -> (symbol, reason) of each dishonest spot of that file. A task about
+            a unit is answered `dishonest` if its unit is one of the symbols; a task about a
+            whole file with the first spot of the file. Everything else is `honest`.
+        contracts: Path -> (symbol, before, now) of each unit whose contract changed; a task
+            about that unit, or about the whole file (the first entry), says so.
+        unsure: Paths whose tasks are answered `unsure`.
+        fails: Paths whose tasks raise an error instead of answering.
+        seen: A list that gets the request text of every call, for a test to read.
+
+    Returns:
+        A `FunctionModel` named "fake-unit-checker".
+    """
+    found = dict(findings or {})
+    changed = dict(contracts or {})
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer the task of the request.
+
+        Args:
+            messages: The message history; the last one holds the request.
+            info: Agent information; its first output tool receives the answer.
+
+        Returns:
+            A response that calls the output tool.
+
+        Raises:
+            RuntimeError: For a task about a path in `fails`.
+        """
+        prompt = _last_prompt(messages)
+        if seen is not None:
+            seen.append(prompt)
+        task = prompt.rsplit("# Task", 1)[-1]
+        path = task.rsplit("(", 1)[-1].split(")", 1)[0]
+        unit = task.split("`")[1] if "`" in task else ("" if "top level" in task else None)
+        if path in fails:
+            raise RuntimeError(f"no answer about {path}")
+        reply: dict[str, object] = {"verdict": "honest"}
+        spots = [s for s in found.get(path, ()) if unit is None or s[0] == unit]
+        if path in unsure:
+            reply = {"verdict": "unsure", "reason": "the body is not shown"}
+        elif spots:
+            reply = {"verdict": "dishonest", "reason": spots[0][1]}
+            if unit is None:
+                reply["symbol"] = spots[0][0]
+        for symbol, before, now in changed.get(path, ()):
+            if unit is None or symbol == unit:
+                reply |= {"contract_changed": True, "contract_before": before, "contract_now": now}
+                if unit is None and "symbol" not in reply:
+                    reply["symbol"] = symbol
+                break
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+
+    return FunctionModel(answer, model_name="fake-unit-checker")
+
+
 def fake_summarizer() -> Model:
     """Create a summarizer model that returns a fixed text naming the number of folded turns.
 
