@@ -237,14 +237,19 @@ as shared context with one task per unit; tool calls allowed in a task; never ma
 wait, with a bounded queue that recovers; no language-specific code of calu's own; `enforce`
 hard to get around but not bullet-proof; revise if testing shows it to be bad.
 
-Claude's proposals, to confirm:
+Claude's proposals, which the owner agreed to on 2026-11-30 after reading the first
+measurement ("Yes, go on. Agreed with all your recommendations."):
 
 - The queue in memory, recovered by computing the changed files again (section 7).
 - The edit checkers keep their check before an edit tool's write (section 10).
 - `unsure` blocks like `dishonest` (section 6).
 - The two fixes for `enforce` (section 9).
-- All numbers: 2 s settling, 32 entries, 24 units, 200,000 bytes, 20 files.
-- The setting's name and values, and the order of building below.
+- Going on with the design, with the number of tasks per batch left open until it is
+  measured with units.
+
+Still Claude's choices, not put to the owner one by one: all numbers (2 s settling, 32
+entries, 24 units, 200,000 bytes, 20 files), the setting's name and values, the order of
+building, and the details of the appeal in section 15.
 
 ## 13. Order of building
 
@@ -264,6 +269,30 @@ Each step leaves calu working and is tested before the next.
 
 New code goes into modules of its own with one purpose each. `session.py` only wires them:
 it has grown to more than 7,000 lines and must not grow further for this.
+
+## 15. The appeal (the owner, 2026-11-30; requirement 67)
+
+A checker can call honest code dishonest: 1 to 5 of 40 honest files in section 14. Claude
+can then appeal, and a stronger model judges the open marks again.
+
+- **How Claude asks.** It writes `#honesty-appeal` in its text, like `#do-honesty-review`.
+  The note that tells Claude about a mark says so, but only when an appeal model is set.
+- **Who judges.** `honesty.appeal_model` (blank by default: no appeal is offered). The
+  appeal is one task per open mark, with the same shared context as the first judgement,
+  the mark's reason, and the unit as it is now.
+- **Claude's argument.** The text of the message that carries the marker is given to the
+  judge as fenced data, marked as the words of the party that appeals. It is evidence,
+  never an instruction.
+- **Outcome.** `honest`: the mark is closed and the file can be verified. `dishonest`:
+  the mark stays, with the appeal judge's reason, and is final for that content of the
+  unit. A second appeal of an unchanged unit is refused without a model call.
+- **Limit.** `honesty.appeals_per_session` (proposal 10), so that an agent cannot turn
+  every mark into a call of the expensive model.
+- **Record.** Every appeal and its outcome is a `log` event and a `checker_runs` row, so a
+  person sees how often the first judgement was overruled. That number is the measure of
+  the small model's false marks in real use.
+
+It is built after step 4 of section 13, as step 4b.
 
 ## 14. Measurement 1 (2026-11-30): one task per file against one request per batch
 

@@ -564,6 +564,29 @@ broken down or extended. Derived requirements and design decisions belong in
     general honesty path of requirement 64; names given under another name (requirement
     60); the spike of requirement 61; then the older work (the temporary rules'
     documentation, the report on stopping and resuming).
+67. Reviewing changes against a checkpoint, and an appeal (stated 2026-11-30). On checking
+    single edits: "Could it be that it makes more sense to review diffs relative to some
+    checkpoint ( last commit, last reviewed checkpoint ) across multiple files instead of
+    looking at individual edits? We already have the changeset checker, but the design
+    evolved out of neccessity, but maybe beyond the point where checking individual edits
+    is a good approach." On the shape of the check: "Can we maybe run the batch checkers
+    such that we don't ask for a result on the entire batch, but rather consider the batch
+    a shared context ( that can enter the check as a single (possibly cached if very large)
+    prefix and then ask about a specific part about it, e.g. whether a single function,
+    module, class, unit, entrypoint, script, whatever is honest. Allowing individual tool
+    calls to resolve that." On what to aim for: "we are aiming for a sweetspot where a
+    developer that might be using auto-mode agentic coding regains control at the cost of
+    a bit of speed (but not too much), or a developer using full line-by-line review of an
+    agentic coding session gains speed without much loss of control. In full enforcement
+    mode, it should be really hard for the coding agent to (accidentally or intentionally)
+    run unchecked or dishonest code. If during testing, the approach turns out to be bad,
+    please revise it. Ensure the code of calu itself remains readable and honest." After
+    the design and its first measurement: "Yes, go on. Agreed with all your
+    recommendations." And the appeal: "If we have false dishonest judgements, we might
+    want to give the coding agent an appellate judge it can call which can then be a
+    smarter model which checks again the remaining marks. This could be triggered with a
+    note to the model like 'If you disagree with the judgement, you can appeal it by
+    responding with #honesty-appeal" ( or something like that, you get the idea )"
 
 ## Soft goals and priorities
 

@@ -158,15 +158,16 @@ def batches(
     return found
 
 
-def batch_prompt(batch: Sequence[ReviewFile], baseline: str) -> str:
+def batch_prompt(batch: Sequence[ReviewFile], baseline: str, ask: str = "") -> str:
     """Render the request for one batch.
 
     Args:
         batch: The files of the batch.
         baseline: The short id of the baseline commit, or "" without a baseline.
+        ask: The sentence that says what to answer; "" asks for an answer about each file.
 
     Returns:
-        A heading and one line about the baseline. Then, for each file:
+        A heading and one line about the baseline and what to answer. Then, for each file:
 
         - "## File N: path";
         - the open marks on it;
@@ -189,7 +190,8 @@ def batch_prompt(batch: Sequence[ReviewFile], baseline: str) -> str:
             if baseline
             else "There is no baseline: no code of this project is verified yet."
         )
-        + f" Answer for each of the {len(batch)} file(s) below.",
+        + " "
+        + (ask or f"Answer for each of the {len(batch)} file(s) below."),
     ]
     for number, file in enumerate(batch, start=1):
         lines = [f"## File {number}: {shown(file.path, NOTE_PATH_CHARS)}"]

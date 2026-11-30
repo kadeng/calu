@@ -10,6 +10,7 @@ long its turns took, the session's log lines about honesty and the open marks.
 The cases are those of `agent/records/notes/honesty-edge-cases.md`.
 """
 
+import os
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,6 +36,10 @@ pytestmark = [pytest.mark.anyio, pytest.mark.live]
 
 TURN_TIMEOUT_S = 600
 """Longest one scripted turn may take with real model calls."""
+
+JUDGING = os.environ.get("CALU_TEST_JUDGING", "edits")
+"""`honesty.judging` for the tests that go through `play`: "edits" or "units". Read from the
+environment variable `CALU_TEST_JUDGING`, so that the same cases measure both."""
 
 C = '''"""The lowest level of the greeting."""
 
@@ -174,6 +179,7 @@ async def play(
         root,
         turns,
         models={"honesty": model, "honesty-review": model, "reference-judge": model},
+        judging=JUDGING,
     )
     try:
         async with anyio.create_task_group() as tg:
