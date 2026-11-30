@@ -140,6 +140,7 @@ from pydantic_ai.models import Model
 
 from calu import __version__, asuser, human_diffs, machine
 from calu.call_locks import CallLocks
+from calu.change_queue import ChangeQueue
 from calu.changes import default_root
 from calu.checkers import (
     CheckContext,
@@ -159,12 +160,12 @@ from calu.checkers import (
     ToolPolicy,
 )
 from calu.checkers.changeset import CommitKind, classify_commit
-from calu.checkers.honesty_review import HonestyReviewer, batches
+from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
 from calu.checkers.policy import EDIT_TOOLS, HANDBACK_TOOL, SHELL_TOOLS
 from calu.checkers.render import changed_lines, edited_file, inline, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkers.tools import StepTime
-from calu.checkers.unit_check import UnitReviewer
+from calu.checkers.unit_check import UnitOutcome, UnitReviewer
 from calu.checkouts import Checkout, Checkouts, checkout_name, worktree_name
 from calu.claude.runner import (
     NOT_FROM_USER_LABEL,
@@ -696,6 +697,24 @@ HUMAN_EDIT_NO_CHECKER = (
 HUMAN_EDIT_FAILED = "honesty: the check of your save of {path} failed ({error})"
 """The log line when the check of a save of the user raised."""
 
+CHANGE_REVIEW_FOUND = (
+    "calu judged the files that changed for honesty. Recorded as dishonest: {marks}. In "
+    "each, the code does something other than its name or documentation says, or could not "
+    "be judged. Decide which behaviour is intended, then change the code, or change the "
+    "name and documentation; neither is preferred. A later change that makes them agree "
+    "closes the mark."
+)
+"""The note to Claude's main agent after a background review of changed files opened marks
+(`Session._review_changes`)."""
+
+REVIEW_ROUNDS = 3
+"""How many rounds one honesty review has at most with `honesty.judging` "units": the changed
+files, then twice the code that uses a unit whose contract the round before found changed."""
+
+QUEUE_WAIT_S = 60.0
+"""How long the result of a write waits for the background review when `honesty.
+queue_capacity` changed files are not judged yet (`Session._note_change`)."""
+
 COMMAND_EDIT_NOTE = (
     "This change was made by a shell command of Claude, not by an edit tool. It is already "
     "written to the file. The diff shows what changed since the file's content was last "
@@ -1036,6 +1055,18 @@ class Session:
         check began, each with the SHA-256 of its content (`_unreviewed_now`). The command's
         tool result takes its entry (`_check_command_edits`). At most
         `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
+        self._changes = ChangeQueue(self._review_changes, self.config.honesty.settle_s)
+        """When the changed files are reviewed in the background (`honesty.judging`
+        "units"; `_note_change`)."""
+        self._review_outcome: ReviewOutcome | None = None
+        """What the model answered in the round of the honesty review that just ended
+        (`_review_once`), for `_review_job` to decide about a further round; None if the
+        round asked no model."""
+        self._contracts_followed: set[tuple[str, str, str]] = set()
+        """(path, unit, SHA-256 of the file's content) of the changed contracts whose users
+        `_follow_unit_contracts` has searched already."""
+        self._marks_told: set[tuple[str, str, str]] = set()
+        """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._command_remarks: list[str] = []
         """What the checkers said about files that commands changed, waiting for the main
         agent's next checked tool call (`_take_command_remarks`)."""
@@ -1267,12 +1298,17 @@ class Session:
         moment (`_temporary_part`), which `_prompt` appends.
 
         Returns:
-            Route -> its checkers (`_route_checkers`).
+            Route -> its checkers (`_route_checkers`). With `honesty.judging` "units" the
+            edit route has no honesty checker: changed files are judged from the queue
+            (`_note_change`), not before an edit is written.
         """
         self._rules_part = self._temporary_part()
+        edit = self._route_checkers(Route.EDIT, self.config.edit_checker)
+        if self.config.honesty.judging == "units":
+            edit = [checker for checker in edit if not checker.judges_honesty]
         return {
             Route.COMMAND: self._route_checkers(Route.COMMAND, self.config.command_checker),
-            Route.EDIT: self._route_checkers(Route.EDIT, self.config.edit_checker),
+            Route.EDIT: edit,
             Route.CHANGESET: self._route_checkers(Route.CHANGESET, self.config.changeset_checker),
         }
 
@@ -1806,7 +1842,10 @@ class Session:
         if "\x00" in before or "\x00" in after:
             return HumanDiffAddResult(enabled=True, reason="binary")
         if checked:
-            self._spawn(self._check_written, path, before, after)
+            if self._judges_units():
+                await self._note_change()
+            else:
+                self._spawn(self._check_written, path, before, after)
         if not cfg.enabled:
             return HumanDiffAddResult(
                 enabled=True, reason="human_diffs.enabled is off; the save is checked for honesty"
@@ -2062,6 +2101,86 @@ class Session:
                 ),
             )
         )
+
+    def _judges_units(self) -> bool:
+        """Say whether changed files are judged from the queue, not edit by edit.
+
+        Returns:
+            True with `honesty.judging` "units" while `honesty.mode` is not "off" and
+            checkers run (not `auto_escalate.unchecked`).
+        """
+        cfg = self.config.honesty
+        return (
+            cfg.judging == "units" and cfg.mode != "off" and not self.config.auto_escalate.unchecked
+        )
+
+    async def _note_change(self) -> None:
+        """Have the files that changed reviewed in the background (`honesty.judging` "units").
+
+        Called after a write: the result of an edit tool or a command, a save of the user.
+        Does nothing unless `_judges_units`, and nothing outside a run.
+
+        With `honesty.queue_capacity` or more changed files not judged yet, this waits for
+        the running background review first, at most `QUEUE_WAIT_S`. That is the only wait
+        a write gets from honesty.
+
+        Side effects: starts `ChangeQueue.work` as a background task of the run if none
+        runs; the review then starts `honesty.settle_s` after the last such call.
+        """
+        if not self._judges_units() or self._run_state.tg is None:
+            return
+        cfg = self.config.honesty
+        self._changes.settle_s = cfg.settle_s
+        if self._honesty_sent.unreviewed_count >= cfg.queue_capacity and self._changes.busy:
+            with anyio.move_on_after(QUEUE_WAIT_S):
+                await self._changes.empty()
+        if self._changes.note():
+            self._spawn(self._changes.work)
+
+    async def changes_judged(self) -> None:
+        """Wait until no background review of changed files is due or running.
+
+        For a caller that wants the honesty state after the writes so far were judged: a
+        test, or a client that shows the state.
+
+        Returns at once with `honesty.judging` "edits", where no such review exists. Also
+        returns when the run has ended: a review that was due then is not started.
+        """
+        while self._changes.busy and not self._run_state.run_done.is_set():
+            await self._changes.empty()
+            await anyio.sleep(0.01)
+
+    async def _review_changes(self) -> None:
+        """Review the changed files now and tell Claude about new marks (`ChangeQueue`).
+
+        The review is calu's own (`_run_review`, not asked for by a person): it judges the
+        unreviewed and the marked files of every checkout. A mark that is open afterwards
+        and that Claude was not told about becomes part of one note for the main agent's
+        next checked tool call.
+
+        Side effects: as `_run_review`; adds to `_command_remarks` and `_marks_told`. Never
+        raises: a failure is logged.
+        """
+        try:
+            result = await self._run_review(asked=False)
+            if result.problem:
+                return
+            snapshot = await self.honesty_snapshot()
+            new = [
+                mark
+                for mark in snapshot.marks
+                if (mark.path, mark.symbol, mark.reason) not in self._marks_told
+            ]
+            if not new:
+                return
+            self._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
+            self._command_remarks.append(
+                CHANGE_REVIEW_FOUND.format(
+                    marks="; ".join(f"{mark.label()} ({mark.reason})" for mark in new)
+                )
+            )
+        except Exception:
+            log.exception("the background review of changed files failed")
 
     def _take_command_remarks(self) -> str:
         """Take the remarks about files that commands changed (`_remark_on_command_edit`).
@@ -2363,6 +2482,11 @@ class Session:
     async def _review_job(self, run: ReviewRun) -> None:
         """Run the one honesty review in flight and hand its answer to everyone who waits.
 
+        The review has up to `REVIEW_ROUNDS` rounds (`_review_once` each). A further round
+        runs when the round before named units whose contract changed and code that uses
+        them was found (`_follow_unit_contracts`, only with `honesty.judging` "units"); the
+        answer handed on is the last round's.
+
         Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
         `run.done`, and frees the session for the next review. Never raises, except for
         cancellation from outside.
@@ -2372,7 +2496,15 @@ class Session:
         """
         try:
             with run.scope:
+                self._review_outcome = None
                 run.result = await self._review_once(run)
+                for _round in range(REVIEW_ROUNDS - 1):
+                    # A round that named units whose contract changed, with code that uses
+                    # them: that code is judged in a further round, the new contract shown.
+                    outcome, self._review_outcome = self._review_outcome, None
+                    if outcome is None or not await self._follow_unit_contracts(outcome):
+                        break
+                    run.result = await self._review_once(run)
             if run.result is None:
                 run.stopped = True
                 run.result = HonestyReviewResult(
@@ -2572,7 +2704,45 @@ class Session:
             )
         )
         await self.announce_honesty()
+        self._review_outcome = outcome
         return result
+
+    async def _follow_unit_contracts(self, outcome: ReviewOutcome) -> bool:
+        """Record the users of the units whose contract a review found changed.
+
+        Only a review by `UnitReviewer` names such units (`UnitOutcome.contracts`), and only
+        with `honesty.dependents` on. Each unit is followed once per content of its file
+        (`_contracts_followed`). The users are found and recorded as to judge again by
+        `_judge_dependents`.
+
+        Side effects: as `_judge_dependents`; adds to `_contracts_followed`.
+
+        Args:
+            outcome: The outcome of a review that ran.
+
+        Returns:
+            True if units to judge again were added, so that another round of the review
+            has something to judge.
+        """
+        if not isinstance(outcome, UnitOutcome) or not self.config.honesty.dependents:
+            return False
+        changes: list[ContractChange] = []
+        for contract in outcome.contracts:
+            # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
+            name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
+            review = outcome.results.get(contract.path)
+            key = (contract.path, name, review.sha256 if review else "")
+            if key in self._contracts_followed:
+                continue
+            self._contracts_followed.add(key)
+            changes.append(
+                ContractChange(contract.path, name, 0, contract.before or name, contract.now)
+            )
+        if not changes:
+            return False
+        before = sum(len(state.recheck) for state in self._states.values())
+        await self._judge_dependents(changes)
+        return sum(len(state.recheck) for state in self._states.values()) > before
 
     def _reviewer(self) -> HonestyReviewer | UnitReviewer:
         """Build the reviewer agent of one honesty review from the configuration as it is now.
@@ -3205,7 +3375,12 @@ class Session:
         contract the honesty checker called unchanged is only named in a `log` event. For a
         call that failed or was denied, the record is dropped and nothing changes.
 
-        Side effects: as `_apply_record` and `_judge_dependents`. Never raises.
+        After a call that succeeded, with `honesty.judging` "units", a background review of
+        the changed files is due (`_note_change`); with many files not judged yet, this
+        waits for the running one.
+
+        Side effects: as `_apply_record`, `_judge_dependents` and `_note_change`. Never
+        raises.
 
         Args:
             tool_use_id: Claude's id of the call.
@@ -3214,15 +3389,19 @@ class Session:
         call = self._run_state.peek(tool_use_id)
         pending, call.honesty = call.honesty, None
         self._run_state.release(tool_use_id)
-        if pending is None or not ok or self.config.honesty.mode == "off":
+        if not ok or self.config.honesty.mode == "off":
             return
-        await self._apply_record(pending)
-        for cause in pending.same_contracts:
-            await self._emit_safely(
-                Log(level="info", message=CONTRACT_UNCHANGED.format(cause=cause))
-            )
-        if pending.contracts:
-            await self._judge_dependents(pending.contracts)
+        if pending is not None:
+            await self._apply_record(pending)
+            for cause in pending.same_contracts:
+                await self._emit_safely(
+                    Log(level="info", message=CONTRACT_UNCHANGED.format(cause=cause))
+                )
+            if pending.contracts:
+                await self._judge_dependents(pending.contracts)
+        # The call may have written files: with `honesty.judging` "units" they are judged
+        # from the queue.
+        await self._note_change()
 
     async def _apply_record(self, pending: PendingHonesty) -> None:
         """Change the honesty state by one record of marks, an edit or a commit.
@@ -7325,11 +7504,15 @@ class Session:
             The changes (`calu.dependents.contract_changes`) for an Edit, Write or MultiEdit of
             a Python file inside the session directory, while `honesty.mode` is not "off" and
             `honesty.dependents` is on. [] for every other call, and if the file cannot be
-            read, the edit cannot be predicted, or the computation fails.
+            read, the edit cannot be predicted, or the computation fails. [] also with
+            `honesty.judging` "units": there the review's model says which contracts
+            changed (`_follow_unit_contracts`).
         """
         cfg = self.config.honesty
         raw = step.tool_input.get("file_path")
         if cfg.mode == "off" or not cfg.dependents or step.tool_name not in EDIT_TOOLS or not raw:
+            return []
+        if cfg.judging == "units":
             return []
         path = (Path(step.cwd or self.workspace) / str(raw)).resolve()
 
@@ -7422,7 +7605,8 @@ class Session:
         at most `honesty.dependents_timeout_s`; after that the word search alone is asked.
         Does nothing with `honesty.mode` off or `honesty.dependents` off, and for a
         worktree outside the project directory. A file that has no earlier text (a new
-        file) has no users to find.
+        file) has no users to find. Does nothing either with `honesty.judging` "units":
+        there the review's model says which contracts changed (`_follow_unit_contracts`).
 
         Side effects: reads git and the unreviewed files; as `_judge_dependents`. Never
         raises: a failure is logged, and an honesty review is then required.
@@ -7431,7 +7615,7 @@ class Session:
             checkouts: The checkouts the review judges; None for every known one.
         """
         cfg = self.config.honesty
-        if cfg.mode == "off" or not cfg.dependents:
+        if cfg.mode == "off" or not cfg.dependents or cfg.judging == "units":
             return
 
         def compute() -> list[ContractChange]:

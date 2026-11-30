@@ -29,13 +29,38 @@ Built of the design's section 13 so far:
   (`CALU_TEST_JUDGING=units` selects the new one), at about the same times, because each
   of those reviews has one or two files.
 
-Next, in this order: step 3 (the queue: after a write, a review of the changed files runs
-in the background after `honesty.settle_s`; the review that exists already computes the
-changed files itself, so the queue is a small scheduler, not a table of entries); the rest
-of step 4 (under "units" the honesty checker leaves the edit gate; `_check_written` and
-`_check_command_edits` feed the scheduler); step 4b (the appeal); step 5 (units from the
-language server's outline through `UnitReviewer.units`; `UnitOutcome.contracts` to
-`_judge_dependents`); step 6 (the two fixes for `enforce`); step 7 (measurements). In the list
+Built after that, all only under `honesty.judging` "units" (the default "edits" is as
+before and passes all 13 live chain tests):
+
+- Step 3: `src/calu/change_queue.py` (`ChangeQueue`: a review is due `honesty.settle_s`
+  after the last write, one at a time, again if a write came meanwhile; it keeps no list of
+  files) with `tests/unit/test_change_queue.py`; `Session._note_change` after every tool
+  result that succeeded and after a save, `Session._review_changes`, `changes_judged`, the
+  settings `honesty.settle_s` and `honesty.queue_capacity`.
+- Step 4: the edit route has no honesty checker (`_build_route_checkers`); the two older
+  ways to find contract changes are off (`_contract_changes`, `_follow_command_changes`).
+- Half of step 5: a review has up to three rounds (`_review_job`, `REVIEW_ROUNDS`); after
+  a round, the users of each unit the model called `contract_changed` are searched
+  (`_follow_unit_contracts`) and judged in the next round. Only a unit answered honest
+  counts: a dishonest unit is settled first.
+
+**Open defect, the next thing to fix.** The live chain tests under "units"
+(`CALU_TEST_JUDGING=units`) pass 10 or 11 of 13 with Haiku. The failures change from run to
+run and have one cause: the model answers the verdict and leaves `contract_changed` false,
+so the caller is never judged again (the chain's hop 2, and the C and Go cases). The
+request asks two things at once. The fix to try, in line with the design: a second request
+per changed file over the same cached context with one question, "which units of file N
+changed their contract, before and now", and drop `contract_changed` from the verdict's
+answer. Measure both on the 13 tests, several runs each.
+
+Also open under "units": the units of a file from the language server's outline
+(`UnitReviewer.units` is not set, so every file is one request); the gate under `enforce`
+does not wait for a due background review, it starts its own; the note to Claude after a
+background review is not seen with a real Claude Code.
+
+Then: step 4b (the appeal), step 6 (the two fixes for `enforce`), step 7 (measurements).
+A subagent builds requirement 68 in `extensions/vscode`: a menu entry that sends Claude the
+open marks, and a comment "for Claude" shown in the chat. Its work is not committed yet. In the list
 below, items 3 (the queue), 4 (the general path) and 6 (the spike) are now parts of this
 design; items 2 (the test with a real Claude) and 5 (names given under another name) are
 unchanged.

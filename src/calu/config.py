@@ -771,6 +771,14 @@ class HonestyConfig(ConfigModel):
     """With `judging` "units": the largest number of requests for one batch. With more
     changed units, the files with the most units are judged as one request each. 1 makes
     every file one request."""
+    settle_s: float = Field(default=2.0, ge=0)
+    """With `judging` "units": how many seconds after the last write the changed files are
+    reviewed in the background, so that several edits in a row are judged once. A command
+    that needs a clean state does not wait for this."""
+    queue_capacity: int = Field(default=32, ge=1)
+    """With `judging` "units": with this many changed files not yet judged, the result of a
+    further edit or command waits until the running background review has ended, for at
+    most a minute."""
     check_command_edits: bool = True
     """Check the files a shell command changed like an edit, after the command ran. On by
     default. A command can write code that no edit tool saw (`sed -i`, a heredoc, a script).

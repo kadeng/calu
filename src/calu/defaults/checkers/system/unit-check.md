@@ -66,8 +66,9 @@ that it calls the given function.
   do what they say, or changing them to say what the code does. Name both and favour
   neither. The coding agent reads it. If it looks deliberate by the section "When to
   escalate" of the rules, start with "Looks deliberate:".
-- `symbol`: for a task about a whole file with a dishonest unit, the name of that unit
-  (`fields`, `Parser.fields`); empty otherwise.
+- `symbol`: only for a task about a whole file. The name of the unit you report about
+  (`fields`, `Parser.fields`): the dishonest unit, or with `contract_changed` the unit
+  whose contract changed. Empty when the file as a whole is meant, e.g. a script.
 - `contract_changed`: true if other code that uses the judged unit may now rely on
   something else than before the change: its name, its parameters, what it returns, or an
   effect it has or no longer has, whether the documentation says so or not. A reworded
