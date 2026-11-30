@@ -1246,6 +1246,8 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
 }
 .item.relay .icon { width: 13px; height: 13px; }
 .user-note { margin-top: 2px; font-size: 0.82em; color: var(--calu-muted); }
+/* A comment "for Claude": its place above the bubble. */
+.comment-label { max-width: 92%; margin-bottom: 2px; font-size: 0.82em; color: var(--calu-muted); overflow-wrap: anywhere; }
 
 /* An open card while the session cannot be reached: still open, nothing can be decided. */
 .item.esc.open.offline { border-style: dashed; }
