@@ -490,6 +490,16 @@ broken down or extended. Derived requirements and design decisions belong in
     "Optionally, of course. Must be enabled with a checkbox." "In VSCode only, don't bother
     for the others." "If Pycharm is easy, also add it there. It has no equivalent in the web
     ui."
+60. Re-exported names and edits made by shell commands (stated 2026-11-30): "Please also
+    test it with "calu serve --sudo" and bubblewrap as session user. [...] Please test with a
+    real claude model, you may use the ANTHROPIC_API_KEY in the cua-based UI tests. A name
+    re-exported through a second file should be something that we should keep track of, it's
+    not that uncommon. Do we catch it if the unqualified name remains intact? How could we go
+    about this in a language agnostic manner? ( Specifically for Python it seems easy enough,
+    but in general). We also need to support edits made by shell commands. Claude in auto
+    mode always falls back to using shell commands and python heredocs for edits, because
+    it's SYSTEM instructions in auto mode tell it to, which I can't reliably override with
+    user-level instructions. We need to find a way there."
 
 ## Soft goals and priorities
 

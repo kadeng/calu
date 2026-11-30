@@ -2,7 +2,7 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D305, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D307, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
 ## Pick up here
@@ -110,7 +110,51 @@ server under `calu serve --sudo` (root starts bubblewrap as the session's user),
 but basedpyright and TypeScript's, and all of this with a real Claude Code. The owner tests
 by hand next; he needs the reinstall, a restart of `calu serve` and the new `.vsix`.
 
-Open, in this order:
+**2026-11-30: the plan for requirement 60 (PLAN D307). Nothing of it is built; start here.**
+Since the paragraph above, built and pushed: the restore of a reattached chat (D306),
+"Review now" answering at once, the chip naming code to judge again, the token limits raised
+by half (migration 0004). The owner reverted his `src/calu/tokens.py` edit.
+
+Measured on 2026-11-30 (a probe in `/tmp`, word search and a sandboxed basedpyright): a name
+re-exported under the SAME name through a second file (`pkg/__init__.py`: `from pkg.c import
+f`; `a.py`: `from pkg import f`) is found. Under ANOTHER name (`import f as hello`, used in a
+third file) it is missed, also with the language server.
+
+To do, in this order:
+
+1. **Edits made by shell commands** (the owner: Claude in auto mode edits with shell
+   commands and heredocs, so this is the normal case, not the exception). Plan: after the
+   tool result of a command, take the files that became unreviewed and check each like a
+   save of the user: `Session._check_human_edit` already shows a change that is written
+   (`Step.prior_text` = `HonestyState.earlier_text`, a new file has ""), applies marks and
+   verification, and finds contract changes (calu's parser for Python, the checker's
+   `contract_changed` for other languages). Make that function general
+   (`_check_written(path, before, after, note)`), call it from the tool-result path of the
+   command route in the background under the same lock, once per content (a memo like
+   `_followed`), at most about 8 files per command; more are left to the honesty review as
+   today. A setting `honesty.check_command_edits`, on by default (Claude's proposal; ask the
+   owner). `_follow_command_changes` stays for what the cap leaves over. Tests: unit (a
+   scripted `sed` and a heredoc that write a file), live with Haiku, and a Rust file.
+2. **A name given under another name through a second file**, in any language. Plan: an
+   alias is a new search target. `find_dependents` runs further rounds (depth 2, at most 5
+   aliases) with `Unit(importing file, alias, line of the binding)`: the word search for the
+   alias, the language server from that position, the judge. Where the alias comes from:
+   for Python `_aliases` (built); for every language the reference judge, which reads each
+   place anyway: a new field `alias` in `PlaceVerdict` ("the place gives the unit another
+   name under which other code can use it"), kept next to the cache, passed on in a new
+   `Referrers.aliases`. Add the case to `tests/unit/test_dependents_cases.py` (its expected
+   failure "re-export under another name through a second file" then passes) and a live
+   test in TypeScript (`export { f as hello }`).
+3. **The test the owner asked for:** `calu serve --sudo` with bubblewrap as the session's
+   user, and a real Claude model. Where: the Cua desktop (`uitest/setup-real.sh`, Haiku only,
+   the key is in the container's mode-600 file; sudo is allowed inside the container) or
+   the root box (`uitest/rootbox`). What: the manual test of 2026-11-29 (the chain in a small
+   project with `uv add --dev basedpyright`): a save by hand, the chain with Claude under
+   `enforce`, `enforce-commit`, `pgrep -af "basedpyright|bwrap"` showing the server as the
+   session's user inside bwrap, a reattach that keeps Claude's texts, "Review now". Record it
+   in `agent/records/notes/test-plan.md` as section Z.
+
+Open after that, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract
    change. Candidate: the language server where it is installed.
 2. A name re-exported through a second file; references from `pyproject.toml` and shell
