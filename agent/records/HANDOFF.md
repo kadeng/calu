@@ -2,8 +2,47 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D308, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D309, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
+
+**2026-11-30, after the compaction: the owner's goals and four rulings (PLAN D309,
+requirements 62 to 66). This is the current order of work; it replaces the order of the
+plan for requirement 60 further down, whose steps keep their details.**
+
+What the owner made clear (requirement 62 has the words):
+
+- calu relieves a person of babysitting (repeating rules, reminding of decisions), not of
+  supervising (guiding the project, reviews, manual tests and edits). A misunderstanding
+  must not grow into a large code base unnoticed.
+- Claude Code underneath is fixed for now; other harnesses may come.
+- Security is the user's choice: a reasonable default and a recommendation, nothing forced.
+- `enforce` makes it hard for an agent to cover its tracks. It is not meant to be
+  bullet-proof. Effort yes, but not at the price of complexity, inconvenience or slowness.
+
+The work, in this order:
+
+1. **Edits made by shell commands** (requirement 63). Step 1 of the plan below, widened:
+   each file a command changed goes to the edit checker and to the honesty checker after
+   the command ran. The edit checker cannot stop the write; its remark goes to Claude.
+2. **The test** under `calu serve --sudo` with bubblewrap and a real Claude (step 3 below).
+3. **A bounded queue for honesty work** (requirement 65). Claude does not wait while the
+   queue has room; a full queue makes further edits wait. Configurable capacity. Kept in
+   the database, so that the work survives the end of calu or of a subprocess. Not designed
+   yet: write a design note first (what a queue entry is, who claims it, what happens to
+   entries of a session that ended, how `enforce` waits for the queue to drain).
+4. **The general honesty path** (requirement 64): only the word search, model judges and
+   language servers. First measure what the Python-only code gives that the general path
+   does not (the 27 cases of `tests/unit/test_dependents_cases.py`, the live chain tests,
+   the timings), with Python sent through the general path. Remove the Python-only code
+   only where a replacement gives the same results. Languages a replacement must cover
+   where language servers fall short: Python, Rust, TypeScript, JavaScript, Java, Kotlin,
+   YAML (OmegaConf, Hydra).
+5. **Names given under another name** (step 2 below).
+6. **The spike D308** (step 4 below), built on the general path, not "Python first".
+7. The older work: step 6 of the temporary rules, the stop-and-resume report.
+
+Not asked yet: whether this handoff is cut down to the current state (it has grown to
+about 2,700 lines with several superseded "next" lists).
 
 ## Pick up here
 

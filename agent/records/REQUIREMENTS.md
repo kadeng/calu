@@ -512,6 +512,58 @@ broken down or extended. Derived requirements and design decisions belong in
     see if this works well and is faster. Depends on model capability, of course." And: "We
     should retain the implementation where we don't provide this info yet, but this behavior
     should be triggerable with a config setting. Let's test what works better."
+62. What calu is for, and what it is not (stated 2026-11-30, after Claude had written "not
+    the goal: unsupervised coding"): "Less supervised coding is of course a goal, it's just
+    not the assumption that *no* supervision will be neccessary. The distinction here is the
+    one of babysitting a model versus actually supervising what happens. Babysitting would be
+    to tell it over and over again the same things it should or should not do and remind it
+    of things already decided. Actual supervision is guiding the project and reviewing it's
+    state, both on a high level ( requirements, usability, methods, insights ) and on a
+    low-level ( human code reviews, manual tests, manual edits and changes ). The human and
+    the AI act as pair-programmers to each other, the human should be relieved of
+    babysitting the AI, which the human is also not good at ( so the AI will typically be
+    able to take a misunderstanding and build a 100k LoC project out of it before the human
+    notices, this needs to be prevented )."
+    - On Claude Code: "The constraint that claude remains underneath is fixed *for now*, but
+      at some point we might also support other coding harnesses."
+    - On security and convenience: "The user is empowered to increase security, but the user
+      also may prefer convenience over security, we can make a recommendation and set a
+      reasonably secure and convenient default, but we won't force the user."
+    - On how far honesty enforcement goes: "The honesty "enforce" mode makes it hard for an
+      agent to cover it's tracks, it's not bullet-proof, making it bullet-proof is
+      conceptually not possible and not aimed for here. Perfection would do more harm than
+      good. Calu can be a component in a defense-in-depth approach, but it's not the security
+      equivalent of an air-gapped system, nor can it ever be. But let's try to make an effort
+      to let it be good, but not at every price ( increased complexity, invonvenience,
+      slowness. Especially slowness can be prohibitive, we can't slow down agentic coding to
+      a degree where manual coding is faster."
+63. An edit made by a shell command is checked like an edit (stated 2026-11-30): "An edit
+    checker can stop slop not just by denying the edit, it can *tell* the coding agent that
+    it needs to change that, even if the edit was accepted. A shell or heredoc edit should
+    trigger an edit check, this is something that we should have planned, if it's not,
+    please ensure it is." Asked what calu does with such an edit, the owner chose: all edit
+    checks, afterwards (the edit checker and the honesty checker judge each changed file
+    after the command ran).
+64. No code of calu's own for one language in the honesty path (stated 2026-11-30, asked how
+    language-specific code is treated): "No python specific code, this needs to be general.
+    The LLM judge does know how to deal with language specifics, of course. It can be used
+    to judge whether a contract changed or not etc. - but in general, we only rely on
+    fulltext search, LLM judges and LSPs, not our own code. If we then identify important
+    gaps or performance issues, we can still add on Python, C/C++, Rust,
+    Javascript/Typescript specific code later." On the Python-only code that exists: "The
+    goal is to remove it, but only with a valid replacement. If LSPs don't provide this, we
+    need to have it for a selection of languages, at least Python, Rust, Typescript,
+    Javascript, Java, Kotlin, YAML ( Omegaconf, Hydra )"
+65. Honesty work never makes Claude wait, within a bound (stated 2026-11-30, asked which
+    speed limit to design against): "Never make claude wait, but use a bounded queue with
+    configurable capacity for enqueueing honesty reviews. If the queue is full, further
+    edits need to wait. This must be robust: If calu or one of it's subprocesses dies, it
+    must be able to recover. Implementing this with the help of the DB appears reasonable."
+66. The order of the work (chosen 2026-11-30): edits made by shell commands; the test with
+    `calu serve --sudo`, bubblewrap and a real Claude; the queue of requirement 65; the
+    general honesty path of requirement 64; names given under another name (requirement
+    60); the spike of requirement 61; then the older work (the temporary rules'
+    documentation, the report on stopping and resuming).
 
 ## Soft goals and priorities
 
