@@ -65,7 +65,9 @@ def test_a_file_without_named_units_is_one_task_and_a_file_with_units_one_per_un
 
 def test_too_many_units_make_the_largest_files_one_task_each():
     """With more tasks than `batch_units`, the file with the most units is judged as a
-    whole first, then the next, until the number fits."""
+    whole first, then the next, until the number fits. A file is never less than one task,
+    so with a limit below the number of files every file is one task and the limit is
+    exceeded."""
     batch = [changed("a.py"), changed("b.py"), changed("c.py")]
     names = {"a.py": ["a1", "a2", "a3", "a4"], "b.py": ["b1", "b2", "b3"], "c.py": ["c1"]}
 

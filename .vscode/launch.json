@@ -1,5 +1,8 @@
 {
-  // Every configuration that can start calu runs it away from the real installation:
+  // The three "scratch" configurations start calu or a file of yours away from the real
+  // installation. The three test configurations set only CALU_PLACE_FILE and otherwise run
+  // like `uv run pytest`: tests/conftest.py keeps the tests away from the real installation.
+  // What the scratch configurations set:
   //   CALU_PLACE_FILE  a missing file instead of /var/lib/calu/database.json (root's database)
   //   XDG_CONFIG_HOME  scratch instead of ~/.config/calu (credential store, checker keys)
   //   XDG_STATE_HOME   scratch instead of ~/.local/state/calu (logs, snapshots, locks)

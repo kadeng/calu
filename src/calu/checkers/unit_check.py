@@ -7,8 +7,9 @@ returns the same kind of result, so either can run an honesty review:
     files of the plan
       -> batches (`honesty_review.batches`)
       -> per batch one shared text (`honesty_review.batch_prompt`)
-      -> tasks: one per unit that `units` names for a file, else one for the file;
-         one per file for every file if the batch would have more than `batch_units` tasks
+      -> tasks: one per unit that `units` names for a file, else one for the file; with
+         more than `batch_units` tasks, the files with the most units become one task each,
+         the largest first, until the number fits (`tasks_of`)
       -> one model request per task: the shared text, a cache point, the task
       -> per file one `FileReview`: a finding for each task answered dishonest or unsure
 
@@ -74,8 +75,9 @@ class UnitVerdict(BaseModel):
     symbol: str = Field(
         default="",
         description=(
-            "Only for a task about a whole file: the dishonest function, method or class, "
-            "e.g. `fields` or `Parser.fields`. Empty for the file as a whole."
+            "Only for a task about a whole file: the function, method or class you report "
+            "about, e.g. `fields` or `Parser.fields`: the dishonest one, or the one whose "
+            "contract changed. Empty for the file as a whole."
         ),
     )
     contract_changed: bool = Field(
@@ -192,7 +194,8 @@ def file_reviews(
     Returns:
         (path -> the file's result: one finding for each of its tasks answered `dishonest`
         or `unsure`, the latter with a reason that begins with `UNSURE`, none if all were
-        `honest`; the units whose contract changed).
+        `honest`; the units answered `honest` whose contract changed). A changed contract
+        of a unit that is not honest is left out: that unit is settled first.
     """
     findings: dict[str, list[Finding]] = {file.path: [] for file in batch}
     contracts: list[ContractOfUnit] = []
@@ -203,7 +206,9 @@ def file_reviews(
             if answer.verdict == "unsure":
                 reason = UNSURE + reason
             findings[task.file.path].append(Finding(symbol, reason))
-        if answer.contract_changed:
+        elif answer.contract_changed:
+            # Only an honest unit has a contract its users can be judged against. A unit
+            # that is dishonest is settled first; its change is still there to see then.
             contracts.append(
                 ContractOfUnit(
                     task.file.path,

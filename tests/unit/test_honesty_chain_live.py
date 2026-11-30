@@ -188,6 +188,7 @@ async def play(
                 started = time.monotonic()
                 await session.send_chat(ChatSendParams(text="go"))
                 await rec.wait_for(TurnResult, number, timeout=TURN_TIMEOUT_S)
+                await session.changes_judged()
                 print(
                     f"\nturn {number}: {time.monotonic() - started:.1f} s; marks {marked(session)}"
                 )
@@ -320,10 +321,12 @@ async def test_live_a_reworded_doc_comment_leaves_the_callers_alone(
     commit(repo, {"src/c.py": C, "src/b.py": B})
 
     async def after(session: Session, rec: Any) -> None:
-        """Nothing is to judge again, nothing is marked, and the command runs."""
-        assert "print_something_c changed its signature or doc comment, not its contract" in (
-            logs(rec)
-        )
+        """Nothing is to judge again, nothing is marked, and the command runs. With
+        `honesty.judging` "edits" the log also says that the contract stayed the same."""
+        if JUDGING == "edits":
+            assert "changed its signature or doc comment, not its contract" in logs(rec)
+        else:
+            assert "review finished: 1 file(s) verified, 0 finding(s)" in logs(rec)
         assert "to judge again" not in logs(rec)
         assert marked(session) == set()
         assert checks(rec)[-1].decision is Decision.PASS

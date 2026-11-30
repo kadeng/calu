@@ -699,6 +699,51 @@ async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Pat
     assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
 
 
+async def test_with_judging_units_an_edit_is_not_judged_before_its_write_but_from_the_queue(
+    repo: Path,
+):
+    """`honesty.judging` "units", mode "track". Claude writes a file with an edit tool. No
+    honesty checker runs for the edit: the stand-in for it would fail the test. After the
+    write a background review judges the changed file, opens a mark, and Claude's main agent
+    gets one note about it with its next checked tool call. A second review of the same
+    content tells nothing again."""
+
+    def never(messages: list[Any], info: Any) -> Any:
+        """Fail the test: the honesty checker of an edit must not be asked."""
+        raise AssertionError("the honesty checker ran before the write")
+
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED)], [bash("ls")], [bash("ls -l")]],
+        mode="track",
+        models={
+            "honesty": FunctionModel(never),
+            "honesty-review": fake_unit_checker(
+                {"src/parser.py": [("fields", "returns the fields unsorted")]}, seen=seen
+            ),
+        },
+        judging="units",
+        settle_s=0,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        with anyio.fail_after(10):
+            while not session.honesty.open_marks:
+                await anyio.sleep(0.01)
+        for turn in (2, 3):
+            await session.send_chat(ChatSendParams(text="go"))
+            await rec.wait_for(TurnResult, turn)
+        await session.stop()
+    assert checks(rec)[0].decision is Decision.PASS
+    assert len(seen) == 1 and "Judge file 1 (src/parser.py) as a whole." in seen[0]
+    assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
+    notes = [e.text for e in rec.of(UserInput) if "judged the files that changed" in e.text]
+    assert len(notes) == 1 and "src/parser.py:fields (returns the fields unsorted)" in notes[0]
+
+
 async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Path):
     """Section 4: a review whose answer is malformed verifies nothing. The step is denied
     with the reason, and no person is asked: Claude can make the code honest and try again.

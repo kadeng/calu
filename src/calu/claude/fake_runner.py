@@ -727,7 +727,9 @@ class FakeRunner:
 
         An allowed call reports the scripted "result"; a denied call reports the denial
         message as an error result, and an allowed call with "fails" reports its "result" as an
-        error result without writing anything.
+        error result without writing anything. An allowed call with "duration" takes that
+        many seconds; if it is interrupted meanwhile it reports `INTERRUPTED_TOOL_RESULT` as
+        an error result instead.
 
         Side effect: an action with "writes" writes (or deletes) those files in the call's
         working directory, and an action with "run" runs that program there, after the gate
@@ -737,7 +739,7 @@ class FakeRunner:
         Args:
             action: The action dict with "tool", optional "input", "cwd" (the call's working
                 directory, relative to the workspace or absolute; default the workspace),
-                "writes", "run", "fails" and "result".
+                "writes", "run", "fails", "duration" and "result".
             agent: Protocol id of the calling subagent, or None for the main agent.
             gate: Decides about the call; `ask` is awaited for an ASK verdict.
             sink: Receives the events.

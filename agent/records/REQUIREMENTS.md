@@ -587,6 +587,11 @@ broken down or extended. Derived requirements and design decisions belong in
     smarter model which checks again the remaining marks. This could be triggered with a
     note to the model like 'If you disagree with the judgement, you can appeal it by
     responding with #honesty-appeal" ( or something like that, you get the idea )"
+68. Two small features of the VSCode extension (stated 2026-11-30): "Add a feature (button
+    in the honesty dropdown, at least in the VSCode extension ) that triggers a message to
+    Claude about the current honesty marks, so claude can fix them. When I right-click on a
+    line or file in VSCode and use "Add Comment for Claude" on that line, I want to see my
+    comment entering the chat as some form of message, it should not be silent."
 
 ## Soft goals and priorities
 
