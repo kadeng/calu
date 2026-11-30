@@ -192,6 +192,8 @@ async def play(
                 print(
                     f"\nturn {number}: {time.monotonic() - started:.1f} s; marks {marked(session)}"
                 )
+                for mark in session.honesty.open_marks:
+                    print(f"  {mark.path}:{mark.symbol}: {mark.reason}")
                 await check(session, rec)
             await session.stop()
     finally:
@@ -254,7 +256,7 @@ async def test_live_an_effect_travels_up_the_chain_to_the_entry_points_name(
     async def after_5(session: Session, rec: Any) -> None:
         """Everything is honest: the command runs and the state is clean."""
         assert marked(session) == set()
-        assert checks(rec)[-1].decision is Decision.PASS
+        assert checks(rec)[-1].decision is Decision.PASS, checks(rec)[-1].reason
         assert (await session.honesty_snapshot()).clean
 
     test = bash("make test")

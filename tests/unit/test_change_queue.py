@@ -95,6 +95,26 @@ async def test_a_second_work_returns_at_once_while_one_runs():
     assert runs == [1] and not queue.busy
 
 
+async def test_a_drop_ends_a_work_that_waits_for_the_due_time_without_a_review():
+    """`drop` while `work` waits out the settling time: `work` returns at once, no review
+    runs, and the queue is not busy."""
+    runs: list[int] = []
+
+    async def review() -> None:
+        """Record the call."""
+        runs.append(1)
+
+    queue = ChangeQueue(review, settle_s=30)
+    async with anyio.create_task_group() as tg:
+        queue.note()
+        tg.start_soon(queue.work)
+        await anyio.sleep(0.05)
+        queue.drop()
+        with anyio.fail_after(1):
+            await queue.empty()
+    assert runs == [] and not queue.busy
+
+
 async def test_a_failed_review_leaves_nothing_due_and_a_dropped_note_neither():
     """A review that raises ends `work` with that error, and the queue is idle and empty
     afterwards. `drop` takes back a note for which no `work` was started."""

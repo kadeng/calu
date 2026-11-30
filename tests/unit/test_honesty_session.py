@@ -674,9 +674,10 @@ async def test_a_review_with_findings_denies_the_command_with_them(repo: Path):
 
 
 async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Path):
-    """`honesty.judging` "units": two changed files are one batch and two requests. Both
-    show both files and end with a task about one of them. The honest file is verified,
-    the finding about the other denies the command and becomes a mark."""
+    """`honesty.judging` "units": two changed files are one batch and three requests: one
+    honesty task per file, and for the file that existed before the task that asks which
+    of its contracts changed. All show both files. The honest file is verified, the finding
+    about the other denies the command and becomes a mark."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
     seen: list[str] = []
@@ -687,11 +688,12 @@ async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Pat
         repo, [[bash("make test")]], models={"honesty-review": checker}, judging="units"
     )
     await run_turns(session, rec)
-    assert len(seen) == 2
+    assert len(seen) == 3
     assert all("## File 1: src/new.py" in t and "## File 2: src/parser.py" in t for t in seen)
-    assert sorted(text.rsplit("# Task", 1)[1].strip() for text in seen) == [
-        "Judge file 1 (src/new.py) as a whole.",
-        "Judge file 2 (src/parser.py) as a whole.",
+    assert sorted(text.rsplit("# Task", 1)[1].strip().split(".")[0] for text in seen) == [
+        "Judge file 1 (src/new",
+        "Judge file 2 (src/parser",
+        "Name the units of file 2 (src/parser",
     ]
     assert checks(rec)[0].decision is Decision.DENY
     assert "src/parser.py:fields (returns the fields unsorted)" in checks(rec)[0].reason
@@ -738,10 +740,34 @@ async def test_with_judging_units_an_edit_is_not_judged_before_its_write_but_fro
             await rec.wait_for(TurnResult, turn)
         await session.stop()
     assert checks(rec)[0].decision is Decision.PASS
-    assert len(seen) == 1 and "Judge file 1 (src/parser.py) as a whole." in seen[0]
+    # The honesty task, and the task that asks which contracts of the changed file changed.
+    assert len(seen) == 2 and "Judge file 1 (src/parser.py) as a whole." in seen[0]
+    assert "Name the units of file 1 (src/parser.py) whose contract changed." in seen[1]
     assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
     notes = [e.text for e in rec.of(UserInput) if "judged the files that changed" in e.text]
     assert len(notes) == 1 and "src/parser.py:fields (returns the fields unsorted)" in notes[0]
+
+
+async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_the_run(
+    repo: Path,
+):
+    """`honesty.judging` "units", mode "enforce". A file carries a mark. Claude rewrites it
+    and runs the tests in the same turn, long before the background review is due. The
+    command is not refused for the mark: the gate has the changed file judged first, the
+    mark closes, and the command runs."""
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED), bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=3,
+    )
+    mark(session)
+    await run_turns(session, rec)
+    assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
+    assert session.honesty.open_marks == []
+    assert seen and "Judge file 1 (src/parser.py) as a whole." in seen[0]
 
 
 async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Path):

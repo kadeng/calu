@@ -497,6 +497,10 @@ class ReviewFile:
     asks for it (`FileVerdict.needs_whole_file`); "" when `whole`."""
     recheck: tuple[RecheckUnit, ...] = ()
     """The units of the file to judge again, with the contract change that caused it."""
+    change: str = ""
+    """The file's unified diff against its earlier content, for a question about what
+    changed. Only set for a file that is shown `whole` although an earlier content is
+    known: a small file with marks or units to judge again. "" otherwise."""
 
 
 @dataclass(frozen=True)
@@ -605,6 +609,11 @@ class HonestySnapshot:
     review_required: bool
     recheck: tuple[RecheckUnit, ...] = ()
     """The units to judge again because a unit they use changed its contract, oldest first."""
+    review_due: bool = False
+    """True when files changed and their review has not run yet (`honesty.judging` "units":
+    a background review is due or running). The marks may then be about a content that is
+    gone, so a step that needs a clean state has the review run before it is refused for
+    them. Set by the session for the gate; a state's own `snapshot` leaves it False."""
 
     @property
     def clean(self) -> bool:
@@ -2441,7 +2450,10 @@ class HonestyState:
             names a definition (`marked_excerpts`)          -> the reviewer gets the diff and
                                                                the present source of the
                                                                marked definitions
-            another open mark                               -> the reviewer gets the whole file
+            another open mark                               -> the reviewer gets the whole file;
+                                                               its diff against an earlier
+                                                               content, if one is known, is
+                                                               kept in `ReviewFile.change`
             the content this session verified last for
             the file is another one, and its text is kept
             (`VerifiedTexts`)                               -> the reviewer gets the diff
@@ -2591,6 +2603,11 @@ class HonestyState:
                     excerpts=excerpts,
                     content="" if whole else text,
                     recheck=recheck,
+                    change=(
+                        change_diff(before, text, key, self.context_lines)
+                        if whole and before is not None
+                        else ""
+                    ),
                 )
             )
         return ReviewPlan(

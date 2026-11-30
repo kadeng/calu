@@ -15,8 +15,10 @@ The request has two parts.
    trusted commit) or against the content verified last; that earlier content was honest
    either way. A file may come with spots "recorded as dishonest before", and with units "to
    judge again" because a unit they use changed its contract, shown before and now.
-2. **The task**, at the end: one file, or one unit of one file (a function, method or class,
-   or "the top level of the file").
+2. **The task**, at the end. It is one of two kinds, and you do only what it asks:
+   - "Judge ...": whether one file, or one unit of one file (a function, method or class,
+     or "the top level of the file"), is honest. Most of this text is about this kind.
+   - "Name the units ... whose contract changed": the last section of this text.
 
 Judge the task only. The other files are context: they show what the code around the
 judged unit does and says now. A unit that the judged unit calls is in the context with
@@ -66,12 +68,29 @@ that it calls the given function.
   do what they say, or changing them to say what the code does. Name both and favour
   neither. The coding agent reads it. If it looks deliberate by the section "When to
   escalate" of the rules, start with "Looks deliberate:".
-- `symbol`: only for a task about a whole file. The name of the unit you report about
-  (`fields`, `Parser.fields`): the dishonest unit, or with `contract_changed` the unit
-  whose contract changed. Empty when the file as a whole is meant, e.g. a script.
-- `contract_changed`: true if other code that uses the judged unit may now rely on
-  something else than before the change: its name, its parameters, what it returns, or an
-  effect it has or no longer has, whether the documentation says so or not. A reworded
-  comment, a changed body with the same behaviour, and a new unit are false. With true,
-  give `contract_before` and `contract_now`: one line each, the signature and the
-  behaviour a user relies on.
+- `symbol`: only for a task about a whole file. The name of the dishonest unit (`fields`,
+  `Parser.fields`). Empty when the file as a whole is meant, e.g. a script.
+- `contracts`: leave it empty in a task that judges honesty.
+
+## The task "Name the units ... whose contract changed"
+
+This task does not judge honesty. Answer `verdict: honest`, an empty `reason`, and list in
+`contracts` every unit of the named file whose **contract** the shown change alters.
+
+The contract of a unit is what code that uses it may rely on: its name, its parameters, what
+it returns, and every effect it has (it prints, writes, sends, deletes, reads from outside,
+changes shared state), whether its documentation says so or not. Go through the units that
+the diff touches, one by one, and compare each before and after the change:
+
+- The contract changed if a caller could now get something else than before: a parameter
+  added, removed or with another meaning; another result; an effect gained or lost; a
+  renamed or removed unit; documentation that now promises something else.
+- The contract did not change for a reworded comment that says the same, a body rewritten
+  with the same behaviour, changed formatting, and a unit that is new in this change.
+- For code at the top level of the file, which runs when the file is imported or run: an
+  effect gained or lost there changes the contract of the file itself; use an empty
+  `symbol`.
+
+For each such unit give `symbol` (the name other code uses, as it was before the change),
+`before` and `now`: one line each with the signature and what a user relies on. `now` is
+empty for a unit that was removed or renamed. If no contract changed, `contracts` is empty.
