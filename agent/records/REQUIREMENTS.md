@@ -500,6 +500,18 @@ broken down or extended. Derived requirements and design decisions belong in
     mode always falls back to using shell commands and python heredocs for edits, because
     it's SYSTEM instructions in auto mode tell it to, which I can't reliably override with
     user-level instructions. We need to find a way there."
+61. One honesty check with callees and callers in it, as a spike (stated 2026-11-30): "When
+    doing a honesty check on an edit (whether through edit tool or via bash command does not
+    matter). When reviewing the change, could we not directly provide all callee signatures
+    and API docs as well, so the check has the neccessary information? Or, we could go even
+    further and, for the common case that the number of callers is very limited, add the
+    full source and API docs of callers. This would then allow not just to decide whether
+    the function remains honest, but also whether the parents need re-checking or not. It's
+    possible to determine that a change does *not* affect caller honesty, which means the
+    caller does not need a separate honesty judge invocation. It might be worth a spike to
+    see if this works well and is faster. Depends on model capability, of course." And: "We
+    should retain the implementation where we don't provide this info yet, but this behavior
+    should be triggerable with a config setting. Let's test what works better."
 
 ## Soft goals and priorities
 

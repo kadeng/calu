@@ -2,7 +2,7 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D307, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D308, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
 ## Pick up here
@@ -153,6 +153,42 @@ To do, in this order:
    `enforce`, `enforce-commit`, `pgrep -af "basedpyright|bwrap"` showing the server as the
    session's user inside bwrap, a reattach that keeps Claude's texts, "Review now". Record it
    in `agent/records/notes/test-plan.md` as section Z.
+
+4. **The spike of requirement 61 (PLAN D308): one honesty check with callees and callers
+   in it.** The owner wants both ways kept and a setting that switches between them, and a
+   comparison of which works better. Do it after step 1, because it builds its request on
+   the same code (`_check_written`, `render._new_callees`).
+
+   a. First time the stages of the caller lookup, about an hour: the word search, the
+      server's `references`, the per-place `definition` questions, the judge. Expected
+      costs, read from the code and not measured: the search reads every file again on each
+      lookup (the graph's `SearchMemo` is not used by `_dependents_index`), and
+      `NavigatorIndex.resolve` opens and closes the whole file for every single hit. Fix
+      both (reuse the memo; ask the server per file) before the comparison, so that the
+      lookup in front of the check is not what is measured.
+   b. The setting: `honesty.check_context`, a choice of
+      - `"edit"` (default): today's behaviour. The checker sees the edit, the contracts of
+        newly called units, and the units to judge again on its own file.
+      - `"callees"`: also the signature and docs of every unit the changed units call.
+      - `"callers"`: the callees, and for a changed contract with at most
+        `honesty.check_context_callers` callers (5) the full source of each caller. The
+        checker then answers per caller whether it still says what it does. A caller it
+        calls unaffected gets no entry to judge again; one it calls dishonest gets a mark;
+        one it is unsure about is judged again as today. More callers than the limit: as
+        today.
+      The names are Claude's proposal.
+   c. The answer needs one more field per file, e.g. `callers: [{path, symbol, verdict:
+      "unaffected" | "dishonest" | "unsure", reason}]`. Instruction: in doubt, "unsure".
+   d. Python first (the callers and callees come from calu's parser and the reference
+      index). Other languages only if the result is good.
+   e. Compare the three values on: the live tests of `tests/unit/test_honesty_chain_live.py`
+      (the chain, the comparator, the pointing doc, the reworded doc, the new call,
+      import-time code), the 67 cases of `honesty_cases.yaml`, and new cases where a caller
+      is NOT affected. Numbers to report: seconds per hop; wrong "unaffected" answers (must
+      be none); the score on the 67 cases (it dropped twice in the week before when the
+      instructions grew); input tokens per check. If Haiku cannot hold it, try Sonnet for
+      the `"callers"` request only (the owner's earlier idea of an advisor model).
+   f. Decide with the owner from the numbers which value becomes the default.
 
 Open after that, in this order:
 1. The slow tail of the dependents search (methods with common names) for a real contract
