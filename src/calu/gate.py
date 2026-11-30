@@ -1290,7 +1290,8 @@ class StepGate:
         Specification section 5, for a command that executes project code and for a commit.
         Before any review:
 
-        - Open marks and no review required: DENY with the marks and their reasons.
+        - Open marks, no review required and none due for changed files
+          (`HonestySnapshot.review_due`): DENY with the marks and their reasons.
         - No baseline: ESCALATE.
         - Only files whose working content is verified while the git index holds an earlier
           one: DENY with the `git add` that settles it.
@@ -1325,7 +1326,7 @@ class StepGate:
             the honesty state as it is now, None if `honesty.mode` was switched off
             meanwhile).
         """
-        if state.marks and not state.review_required:
+        if state.marks and not state.review_required and not state.review_due:
             return self._marks_denial(state, what, summary), state
         if state.baseline is None:
             return (

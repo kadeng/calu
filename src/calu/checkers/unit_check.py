@@ -10,6 +10,7 @@ returns the same kind of result, so either can run an honesty review:
       -> tasks: one per unit that `units` names for a file, else one for the file; with
          more than `batch_units` tasks, the files with the most units become one task each,
          the largest first, until the number fits (`tasks_of`)
+      -> for each file shown as a diff, one more task: which units changed their contract
       -> one model request per task: the shared text, a cache point, the task
       -> per file one `FileReview`: a finding for each task answered dishonest or unsure
 
@@ -33,7 +34,7 @@ from typing import Literal
 
 import anyio
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, CachePoint, UsageLimits
+from pydantic_ai import Agent, CachePoint, ModelRetry, UsageLimits
 from pydantic_ai.capabilities import Caching, Toolset
 from pydantic_ai.models import Model
 
@@ -41,6 +42,7 @@ from calu.checkers.honesty_review import BATCH_BYTES, ReviewOutcome, batch_promp
 from calu.checkers.rules import Rules
 from calu.checkers.tools import CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
+from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
 
 log = logging.getLogger(__name__)
@@ -58,11 +60,14 @@ BATCH_UNITS = 24
 class UnitVerdict(BaseModel):
     """The model's answer to one task."""
 
-    verdict: Literal["honest", "dishonest", "unsure"] = Field(
+    verdict: Literal["honest", "dishonest", "unsure"] | None = Field(
+        default=None,
         description=(
+            "Required in a task that judges honesty: calu sends an answer without it back. "
+            "A task that asks for changed contracts may leave it out. "
             "honest: the name and the documentation say what the unit does. dishonest: they "
             "do not. unsure: the shown text and the tools do not let you decide."
-        )
+        ),
     )
     reason: str = Field(
         default="",
@@ -75,29 +80,45 @@ class UnitVerdict(BaseModel):
     symbol: str = Field(
         default="",
         description=(
-            "Only for a task about a whole file: the function, method or class you report "
-            "about, e.g. `fields` or `Parser.fields`: the dishonest one, or the one whose "
-            "contract changed. Empty for the file as a whole."
+            "Only for a task that judges a whole file: the dishonest function, method or "
+            "class, e.g. `fields` or `Parser.fields`. Empty for the file as a whole."
         ),
     )
-    contract_changed: bool = Field(
-        default=False,
+    contracts: list[ContractNote] = Field(
+        default_factory=list["ContractNote"],
         description=(
-            "true if code that uses the judged unit may now rely on something else than "
-            "before the change: name, parameters, result, or an effect."
+            "Only for a task that asks which contracts changed: one entry per unit. Empty "
+            "in a task that judges honesty, and when no contract changed."
         ),
     )
-    contract_before: str = Field(
-        default="", description="With contract_changed: the contract before, one line."
+
+
+class ContractNote(BaseModel):
+    """One unit whose contract changed, in the answer to a task that asks for them."""
+
+    symbol: str = Field(
+        description=(
+            "The name by which other code uses the unit, as it was before the change: "
+            "`fields`, `Parser.fields`. Empty for the file's top level."
+        )
     )
-    contract_now: str = Field(
-        default="", description="With contract_changed: the contract now, one line."
+    before: str = Field(default="", description="The contract before the change, one line.")
+    now: str = Field(
+        default="",
+        description="The contract now, one line. Empty if the unit was removed or renamed.",
     )
+
+
+UnitVerdict.model_rebuild()
 
 
 @dataclass(frozen=True)
 class UnitTask:
-    """One question to the model: is this file, or this unit of it, honest?"""
+    """One question to the model about a file of the batch.
+
+    Either "is this file, or this unit of it, honest?" or, with `contracts`, "which units
+    of this file changed their contract?". One request never asks both.
+    """
 
     number: int
     """The file's number in the batch's shared text."""
@@ -105,15 +126,31 @@ class UnitTask:
     symbol: str | None = None
     """The unit: a function, method or class by its name, "" for the top level of the file;
     None when the task is the whole file."""
+    contracts: bool = False
+    """True for the task that asks which contracts of the file changed."""
 
     def text(self) -> str:
         """Word the task.
 
         Returns:
-            One sentence that names the file by number and path, and the unit if there is
-            one. The names are cut and kept on one line (`calu.honesty.shown`).
+            The heading "# Task" and what to do. It names the file by number and path, and
+            the unit if there is one. Names are cut and kept on one line
+            (`calu.honesty.shown`). A task that asks for changed contracts ends with the
+            file's diff in a code fence if the file is shown whole and has one
+            (`ReviewFile.change`).
         """
         where = f"file {self.number} ({shown(self.file.path, NOTE_PATH_CHARS)})"
+        if self.contracts:
+            asked = (
+                f"# Task\n\nName the units of {where} whose contract changed. Do not judge "
+                "honesty in this task: answer `verdict: honest` and fill `contracts`."
+            )
+            if self.file.whole and self.file.change:
+                # The shared text shows this file whole; what changed is only in its diff.
+                asked += "\n\nThe change of the file, as a unified diff:\n" + fence(
+                    self.file.change, "diff"
+                )
+            return asked
         if self.symbol is None:
             return f"# Task\n\nJudge {where} as a whole."
         if not self.symbol:
@@ -159,9 +196,12 @@ def tasks_of(
         batch_units: The largest number of tasks of one batch.
 
     Returns:
-        One task per named unit, else one per file. If that is more than `batch_units`
-        tasks, the files with the most units become one task each, the largest first, until
-        the number fits or every file is one task.
+        The tasks that judge honesty first: one per named unit, else one per file. If that
+        is more than `batch_units` tasks, the files with the most units become one task
+        each, the largest first, until the number fits or every file is one task. Then,
+        for each file with a known earlier content (shown as a diff, or whole with
+        `ReviewFile.change`), the task that asks which contracts changed. A new file gets
+        none: nothing relied on an earlier contract of it.
     """
     named = {
         index: list(dict.fromkeys(units(file))) if units is not None else []
@@ -179,6 +219,11 @@ def tasks_of(
             found += [UnitTask(index + 1, file, symbol) for symbol in named[index]]
         else:
             found.append(UnitTask(index + 1, file))
+    found += [
+        UnitTask(index + 1, file, contracts=True)
+        for index, file in enumerate(batch)
+        if not file.whole or file.change
+    ]
     return found
 
 
@@ -192,31 +237,33 @@ def file_reviews(
         answers: Every task of the batch with its answer.
 
     Returns:
-        (path -> the file's result: one finding for each of its tasks answered `dishonest`
-        or `unsure`, the latter with a reason that begins with `UNSURE`, none if all were
-        `honest`; the units answered `honest` whose contract changed). A changed contract
-        of a unit that is not honest is left out: that unit is settled first.
+        (path -> the file's result; the units whose contract changed).
+
+        A file's result has one finding for each of its honesty tasks that was not
+        answered `honest`. The reason of a task answered `unsure`, or without a verdict,
+        begins with `UNSURE`. A file whose tasks were all `honest` has no finding.
+
+        The changed contracts come from the contract tasks of the files without a
+        finding. Those of a file with a finding are left out. That file is settled first;
+        a later review shows its change again.
     """
     findings: dict[str, list[Finding]] = {file.path: [] for file in batch}
-    contracts: list[ContractOfUnit] = []
+    noted: list[tuple[str, ContractNote]] = []
     for task, answer in answers:
+        if task.contracts:
+            noted += [(task.file.path, note) for note in answer.contracts]
+            continue
         symbol = (task.symbol if task.symbol is not None else answer.symbol).strip()
         if answer.verdict != "honest":
             reason = answer.reason.strip() or "the checker gave no reason"
-            if answer.verdict == "unsure":
+            if answer.verdict != "dishonest":  # unsure, or no verdict at all
                 reason = UNSURE + reason
             findings[task.file.path].append(Finding(symbol, reason))
-        elif answer.contract_changed:
-            # Only an honest unit has a contract its users can be judged against. A unit
-            # that is dishonest is settled first; its change is still there to see then.
-            contracts.append(
-                ContractOfUnit(
-                    task.file.path,
-                    symbol,
-                    answer.contract_before.strip(),
-                    answer.contract_now.strip(),
-                )
-            )
+    contracts = [
+        ContractOfUnit(path, note.symbol.strip(), note.before.strip(), note.now.strip())
+        for path, note in noted
+        if not findings[path]
+    ]
     reviews = {
         file.path: FileReview(
             file.sha256,
@@ -227,6 +274,26 @@ def file_reviews(
         for file in batch
     }
     return reviews, contracts
+
+
+def _require_reason(output: UnitVerdict) -> UnitVerdict:
+    """Refuse an answer to an honesty task that has no verdict, or no reason where one is due.
+
+    Args:
+        output: The answer returned by the model.
+
+    Returns:
+        `output` unchanged.
+
+    Raises:
+        ModelRetry: If the verdict is missing, or if it is not `honest` and the reason is
+            empty. Pydantic AI then asks the model again.
+    """
+    if output.verdict is None:
+        raise ModelRetry("This task judges honesty: give a `verdict`.")
+    if output.verdict != "honest" and not output.reason.strip():
+        raise ModelRetry(f"A verdict `{output.verdict}` needs a reason. Give it, or decide.")
+    return output
 
 
 @dataclass
@@ -260,20 +327,29 @@ class UnitReviewer:
     cache_key: str = field(default_factory=lambda: f"calu-{secrets.token_hex(6)}")
     """Routing hint for providers with automatic prompt caching."""
 
-    def agent(self) -> Agent[None, UnitVerdict]:
+    def agent(self, contracts: bool = False) -> Agent[None, UnitVerdict]:
         """Build the Pydantic AI agent of one review.
+
+        Args:
+            contracts: True for the agent of the tasks that ask which contracts changed.
+                Their answers' verdict is not read, so it needs no reason.
 
         Returns:
             An agent with the instructions, the output type `UnitVerdict` and the read-only
-            code tools.
+            code tools. Without `contracts`, an answer that is not `honest` and gives no
+            reason is sent back to the model (`_require_reason`). Both agents send the
+            same instructions, tools and answer form.
         """
         tools = CodeTools(workspace=self.workspace, rules=self.rules)
-        return Agent(
+        agent = Agent(
             output_type=UnitVerdict,
             instructions=self.instructions,
             name="unit-check",
             capabilities=[Caching(messages=False), Toolset(tools.toolset())],
         )
+        if not contracts:
+            agent.output_validator(_require_reason)
+        return agent
 
     async def review(
         self,
@@ -300,7 +376,9 @@ class UnitReviewer:
         groups = batches(files, self.batch_files, self.batch_bytes)
         if not groups:
             return UnitOutcome()
-        agent = self.agent()
+        # Two agents that send the same request bytes, so they share the provider's cache.
+        # They differ only in what calu does with an answer.
+        judging, naming = self.agent(), self.agent(contracts=True)
         settings = cache_settings(self.model, f"{self.cache_key}-unit-check")
         plans = [(batch, tasks_of(batch, self.units, self.batch_units)) for batch in groups]
         total = sum(len(tasks) for _batch, tasks in plans)
@@ -324,7 +402,7 @@ class UnitReviewer:
             nonlocal done
             async with limiter:
                 result = await run_bounded(
-                    agent,
+                    naming if task.contracts else judging,
                     [shared, CachePoint(), task.text()],
                     model=self.model,
                     usage_limits=self.usage_limits,

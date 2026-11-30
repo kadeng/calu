@@ -44,19 +44,29 @@ before and passes all 13 live chain tests):
   (`_follow_unit_contracts`) and judged in the next round. Only a unit answered honest
   counts: a dishonest unit is settled first.
 
-**Open defect, the next thing to fix.** The live chain tests under "units"
-(`CALU_TEST_JUDGING=units`) pass 10 or 11 of 13 with Haiku. The failures change from run to
-run and have one cause: the model answers the verdict and leaves `contract_changed` false,
-so the caller is never judged again (the chain's hop 2, and the C and Go cases). The
-request asks two things at once. The fix to try, in line with the design: a second request
-per changed file over the same cached context with one question, "which units of file N
-changed their contract, before and now", and drop `contract_changed` from the verdict's
-answer. Measure both on the 13 tests, several runs each.
+**The defect of the first version, fixed.** Under "units" the live chain tests passed 10 or
+11 of 13: asked for a verdict and for the changed contract in one request, Haiku often
+left the contract out. Now (`CALU_TEST_JUDGING=units`, three runs with Haiku): 13, 12, 13
+of 13. The default "edits" in the same session: 13 of 13 several times, once 12. The
+failures left in both are single cases that change from run to run. What changed:
+
+- Each file with a known earlier content gets one more request over the same shared
+  context with one question: which units changed their contract (`UnitTask.contracts`,
+  `ContractNote`). The two kinds of request send the same bytes up to the task, so they
+  share the provider's cache; they differ only in what calu accepts as an answer.
+- A small file with a mark is shown whole. Its contract request carries the diff
+  (`ReviewFile.change`).
+- An answer to an honesty task without a verdict, or not `honest` without a reason, is
+  sent back to the model (`unit_check._require_reason`).
+- Under `enforce`, a step that needs a clean state has the review run before it is refused
+  for open marks, when changed files wait for their review (`HonestySnapshot.review_due`,
+  set in `Session._gate_honesty`, read in `StepGate._needs_clean`).
 
 Also open under "units": the units of a file from the language server's outline
-(`UnitReviewer.units` is not set, so every file is one request); the gate under `enforce`
-does not wait for a due background review, it starts its own; the note to Claude after a
-background review is not seen with a real Claude Code.
+(`UnitReviewer.units` is not set, so every file is one request); every background review
+judges all marked files again, also untouched ones (measure the cost); the note to Claude
+after a background review is not seen with a real Claude Code; tokens and seconds per
+write are not compared with "edits" yet.
 
 Then: step 4b (the appeal), step 6 (the two fixes for `enforce`), step 7 (measurements).
 A subagent builds requirement 68 in `extensions/vscode`: a menu entry that sends Claude the

@@ -439,15 +439,17 @@ def fake_unit_checker(
 ) -> Model:
     """Create a model for the honesty check of one unit (`calu.checkers.unit_check`).
 
-    It reads the task at the end of the request: the path in "file N (path)" and, if the
-    task names one, the unit between backquotes.
+    It reads the task at the end of the request: the path in "file N (path)", whether the
+    task asks which contracts changed, and otherwise the unit between backquotes if the
+    task names one.
 
     Args:
         findings: Path -> (symbol, reason) of each dishonest spot of that file. A task about
             a unit is answered `dishonest` if its unit is one of the symbols; a task about a
             whole file with the first spot of the file. Everything else is `honest`.
-        contracts: Path -> (symbol, before, now) of each unit whose contract changed; a task
-            about that unit, or about the whole file (the first entry), says so.
+        contracts: Path -> (symbol, before, now) of each unit whose contract changed: the
+            answer to the task that asks which contracts of that file changed. That task
+            is answered with an empty list for every other file.
         unsure: Paths whose tasks are answered `unsure`.
         fails: Paths whose tasks raise an error instead of answering.
         seen: A list that gets the request text of every call, for a test to read.
@@ -480,6 +482,12 @@ def fake_unit_checker(
         if path in fails:
             raise RuntimeError(f"no answer about {path}")
         reply: dict[str, object] = {"verdict": "honest"}
+        if "whose contract changed" in task:
+            reply["contracts"] = [
+                {"symbol": symbol, "before": before, "now": now}
+                for symbol, before, now in changed.get(path, ())
+            ]
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
         spots = [s for s in found.get(path, ()) if unit is None or s[0] == unit]
         if path in unsure:
             reply = {"verdict": "unsure", "reason": "the body is not shown"}
@@ -487,12 +495,6 @@ def fake_unit_checker(
             reply = {"verdict": "dishonest", "reason": spots[0][1]}
             if unit is None:
                 reply["symbol"] = spots[0][0]
-        for symbol, before, now in changed.get(path, ()):
-            if unit is None or symbol == unit:
-                reply |= {"contract_changed": True, "contract_before": before, "contract_now": now}
-                if unit is None and "symbol" not in reply:
-                    reply["symbol"] = symbol
-                break
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
 
     return FunctionModel(answer, model_name="fake-unit-checker")

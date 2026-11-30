@@ -128,7 +128,7 @@ import socket
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -1805,14 +1805,18 @@ class Session:
         - `human_diffs.enabled`: the diff is recorded, if git tracks the file in its checkout.
           It is written as it is, without redaction (`calu.human_diffs.record`).
         - `honesty.check_human_edits` (with `honesty.mode` not "off"): the save is checked for
-          honesty in the background (`_check_written`); this call does not wait for it.
+          honesty in the background. With `honesty.judging` "edits" that is a check of
+          this one save (`_check_written`), and this call does not wait for it. With
+          "units" the save makes a review of all changed files due (`_note_change`); this
+          call then waits only while the queue is full.
 
         Neither happens for a file inside calu's own output (the human diffs, the traces),
         for equal texts or for text with a NUL character.
 
         Side effects: appends a block to the file of that path, user and day; creates the
         directory with its `.gitignore`; runs the cleanup of old `*.tmp.diff` files when the
-        last one is more than a day ago; starts the honesty check as a task of the session.
+        last one is more than a day ago; starts the honesty check, or the review of the
+        changed files, as a task of the session.
 
         Args:
             path: The file, relative to the workspace, with "/" separators.
@@ -3086,7 +3090,9 @@ class Session:
 
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
-            None if the state could not be computed, because that mode stops nothing.
+            None if the state could not be computed, because that mode stops nothing. With
+            `honesty.judging` "units" the state has `review_due` set while a background
+            review of changed files is due or running.
 
         Raises:
             Exception: In the modes "enforce" and "enforce-commit", whatever
@@ -3098,8 +3104,13 @@ class Session:
         try:
             scope = await anyio.to_thread.run_sync(self.step_checkouts, step)
             if scope == list(self.checkouts.all()):
-                return await self.honesty_snapshot()  # the whole session: the clients get it
-            return await self.honesty_snapshot(scope)
+                snapshot = await self.honesty_snapshot()  # the whole session: the clients get it
+            else:
+                snapshot = await self.honesty_snapshot(scope)
+            if self._judges_units() and self._changes.busy:
+                # Files changed since the marks were recorded and are not judged yet.
+                snapshot = replace(snapshot, review_due=True)
+            return snapshot
         except Exception:
             if mode in COMMIT_ENFORCING:
                 raise
@@ -4488,10 +4499,13 @@ class Session:
         storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, and for the
         session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Stops
         the language server that `_dependents_index` or `honesty_graph` started, if one runs.
+        A background review of changed files that is due and has not started is not
+        started any more (`ChangeQueue.drop`); the next session finds those files again.
         Does nothing else if no session runs and nothing is pending. A run that ends after
         this call was ended by calu, and is not resumed automatically (`auto_resume`).
         """
         self._stops += 1
+        self._changes.drop()
         self._run_state.claude_outputs.clear()
         if not self._run_state.run_done.is_set():
             await self.desk.cancel_all("The session was stopped.")

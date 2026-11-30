@@ -109,6 +109,17 @@ The answer, per task:
   signature, documented or actual behaviour), with one line "before" and one "now";
 - `escalate`: a reason, when it looks deliberate (the honesty rules' section).
 
+**As built, different from the list above:** `contract_changed` is not part of the verdict.
+Asked for both in one request, Haiku often answered the verdict and left the contract
+out (the live chain tests passed 10 or 11 of 13, with the failures moving between runs).
+Now each file with a known earlier content gets one more request over the same shared
+context with only that question: "name the units of this file whose contract changed"
+(12 of 13 in three runs of three). Two more fixes followed. An answer without a verdict,
+or not `honest` without a reason, is sent back to the model. And under `enforce` the gate
+has the review run before it refuses a step for a mark, when changed files wait for their
+review; before, the write that fixed a marked file was not judged in time. After these:
+13, 12 and 13 of 13 in three runs.
+
 `unsure` counts as dishonest for the gate and is reported as "could not be judged". (Later,
 the owner's idea of 2026-11-27: a stronger advisor model decides an `unsure`.)
 
