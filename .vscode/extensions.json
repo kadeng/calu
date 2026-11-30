@@ -1,0 +1,18 @@
+{
+  "recommendations": [
+    // Interpreter selection, test explorer.
+    "ms-python.python",
+    // The debugger; it brings its own debugpy (debugpy is not in .venv).
+    "ms-python.debugpy",
+    // The language server (reads [tool.pyright] in pyproject.toml).
+    "detachhead.basedpyright",
+    // Formatter and linter.
+    "charliermarsh.ruff",
+    // pyproject.toml.
+    "tamasfe.even-better-toml"
+  ],
+  "unwantedRecommendations": [
+    // basedpyright is the language server here; two servers would analyse every file twice.
+    "ms-python.vscode-pylance"
+  ]
+}

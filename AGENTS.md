@@ -140,7 +140,7 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - `uv run ruff format .`, `uv run ruff check .`, `uv run pyright`
 - basedpyright is a development dependency for one purpose: a calu session on this
   repository uses its language server (`.venv/bin/basedpyright-langserver`, settings in
-  `[tool.basedpyright]`) to find the code that uses a changed unit. The type check stays
+  `[tool.pyright]`, which basedpyright reads too) to find the code that uses a changed unit. The type check stays
   `uv run pyright`.
 - `scripts/wsl-test.sh [pytest args]`: all of the above
 - Sync with `uv sync`. calu is one package without optional extras: the web interface and the full-screen terminal client are ordinary dependencies.

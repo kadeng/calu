@@ -322,9 +322,10 @@ a linter, and is configured there; calu does not depend on one. Built:
   on the path is used if there is one. This limit is Claude's; the owner had allowed an
   unsandboxed start for a server "as session user" before the server could come from the
   project.
-- calu's own repository: `basedpyright` is in the development dependencies, with a table
-  `[tool.basedpyright]` in `pyproject.toml` that also reads `scripts/` and `uitest/`. CI's
-  type check stays `uv run pyright` with `[tool.pyright]`.
+- calu's own repository: `basedpyright` is in the development dependencies and reads
+  `[tool.pyright]` in `pyproject.toml`, like CI's type check `uv run pyright`. (Until
+  2026-11-30 there was a table `[tool.basedpyright]` next to it. basedpyright 1.40 refuses a
+  file with both tables and then runs without any setting, so the table was removed.)
 - Seen on this repository: the project's own server, sandboxed, finds 30 uses of
   `RequestFailed.code`; the measurement of 2026-11-27 without the project's packages found 3.
 

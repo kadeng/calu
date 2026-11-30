@@ -21,9 +21,23 @@ What the owner made clear (requirement 62 has the words):
 
 The work, in this order:
 
-1. **Edits made by shell commands** (requirement 63). Step 1 of the plan below, widened:
-   each file a command changed goes to the edit checker and to the honesty checker after
-   the command ran. The edit checker cannot stop the write; its remark goes to Claude.
+1. **Edits made by shell commands** (requirement 63). **Built on 2026-11-30**
+   (`honesty.check_command_edits`, on by default; `Session._note_unreviewed_before`,
+   `_check_command_edits`, `_check_written`, `_remark_on_command_edit`; DOCUMENTATION.md
+   "Edits made by shell commands"). Each file a command changed goes to every checker of
+   the edit route after the command ran, in the background; remarks reach the main agent
+   with its next checked tool call. Tested: four unit tests, and one live test with Haiku
+   in Python and Rust (2 to 10 s per changed file). Open, each Claude's choice so far:
+   - An ESCALATE of the edit checker becomes a remark to Claude ("tell the user"), not an
+     escalation. Ask the owner whether it should open one.
+   - It needs `honesty.mode` on, because the honesty state tells which files changed.
+     With honesty off, a shell edit still reaches no edit checker.
+   - Not seen with a real Claude Code. Not checked: whether Claude Code calls the hook
+     after a command that failed (the check hangs on `review_write_set`).
+   - A remark waits for the next checked tool call; a turn that ends first delivers it in
+     the next turn.
+   - The check runs as a background task with one lock, not yet through the queue of
+     item 3.
 2. **The test** under `calu serve --sudo` with bubblewrap and a real Claude (step 3 below).
 3. **A bounded queue for honesty work** (requirement 65). Claude does not wait while the
    queue has room; a full queue makes further edits wait. Configurable capacity. Kept in
