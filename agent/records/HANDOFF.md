@@ -47,7 +47,7 @@ before and passes all 13 live chain tests):
 **The defect of the first version, fixed.** Under "units" the live chain tests passed 10 or
 11 of 13: asked for a verdict and for the changed contract in one request, Haiku often
 left the contract out. Now (`CALU_TEST_JUDGING=units`, three runs with Haiku): 13, 12, 13
-of 13. The default "edits" in the same session: 13 of 13 several times, once 12. The
+of 13, and on the committed tree `d58b1ec` two more runs with 13 of 13 each. The default "edits" in the same session: 13 of 13 several times, once 12. The
 failures left in both are single cases that change from run to run. What changed:
 
 - Each file with a known earlier content gets one more request over the same shared
