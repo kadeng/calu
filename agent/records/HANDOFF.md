@@ -2,8 +2,20 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D309, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D310, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
+
+**2026-11-30, evening: the change review is designed (PLAN D310). Read
+`agent/records/notes/change-review-design.md` before any honesty work.** The owner asked for
+a critical review of checking single edits and agreed to review changes against the
+checkpoint instead, with a batch as shared context and one task per unit. The design's
+section 13 is the order of building; its step 1 (a measurement) is done and is in its
+section 14: one task per file is not more precise than one request per batch, it is
+faster and costs more. The owner has not seen that result yet. Wait for the owner's word
+on it and on the proposals of the design's section 12 before building step 2. In the list
+below, items 3 (the queue), 4 (the general path) and 6 (the spike) are now parts of this
+design; items 2 (the test with a real Claude) and 5 (names given under another name) are
+unchanged.
 
 **2026-11-30, after the compaction: the owner's goals and four rulings (PLAN D309,
 requirements 62 to 66). This is the current order of work; it replaces the order of the
