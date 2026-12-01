@@ -99,6 +99,8 @@ class MemorySessionStore:
     first turn it dropped."""
     origins: dict[str, list[str]] = field(default_factory=dict)
     """What `conversation_origins` answers for a conversation, filled by a test."""
+    highest: dict[str, int] = field(default_factory=dict)
+    """What `highest_turn` answers for a conversation, filled by a test."""
     trusted_commits: dict[str, TrustedCommit] = field(default_factory=dict)
     """The trusted commits by commit id, as `certify_commit` recorded them; a test may also
     fill it to stand for a certification made elsewhere."""
@@ -347,6 +349,21 @@ class MemorySessionStore:
         if self.fork_origin is not None and claude_session_id == self.claude_session_id:
             return [self.fork_origin[0]]
         return []
+
+    async def highest_turn(self, claude_session_id: str) -> int:
+        """Return the highest turn number of a conversation.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `highest` of that conversation if a test filled it; else the highest number among
+            the turns `previous` holds for it; 0 without any.
+        """
+        if claude_session_id in self.highest:
+            return self.highest[claude_session_id]
+        turns, _summary = self.previous.get(claude_session_id, ([], ""))
+        return max((turn.index for turn in turns), default=0)
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash.

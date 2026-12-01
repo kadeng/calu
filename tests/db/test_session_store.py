@@ -869,6 +869,28 @@ async def test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point(db_ur
         await conn.close()
 
 
+async def test_the_highest_turn_of_a_conversation_spans_its_runs(db_url: str) -> None:
+    """A resume numbers its next turn after this (`Session._restore_context`): the highest
+    number over every run of the conversation, folded turns included."""
+    store, conn = await session_store(db_url)
+    try:
+        await store.start(IDENTITY)
+        await store.set_claude_session("claude-runs")
+        for i in (1, 2, 3):
+            await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"]))
+        await store.save_summary("covers 1-3", 3)
+        await store.mark_folded(3)
+        resumed = DatabaseSessionStore(Db(conn))
+        await resumed.start(IDENTITY)
+        await resumed.set_claude_session("claude-runs")
+        assert await resumed.highest_turn("claude-runs") == 3
+        await resumed.save_turn(finished(index=4, user_inputs=["turn 4"]))
+        assert await resumed.highest_turn("claude-runs") == 4
+        assert await resumed.highest_turn("claude-unknown") == 0
+    finally:
+        await conn.close()
+
+
 async def test_a_fork_inherits_a_turn_that_waits_on_a_decision(db_url: str) -> None:
     """A fork made while a turn of the original has not ended (it waits on a decision): the
     turn's row holds its input and prompt uuid only, and both the fork's context
