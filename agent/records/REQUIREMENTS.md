@@ -668,7 +668,10 @@ broken down or extended. Derived requirements and design decisions belong in
 78. How far to go before stopping (2026-12-01): "Good, continue - do not stop until you
     have completed the next high-priority todos and you have tested it fully, including
     with --sudo and bubblewrap. Use cua UI tests. Ensure the VSCode extension and web UI
-    also still work."
+    also still work." Later that night, with the run with a real Claude Code set up and not
+    yet run: "A "bridge is not running" flash is not a big deal, should be noted and fixed
+    at some point, but not with urgency. The context is getting filled, prepare for
+    compaction. Try to get to a safe spot, then update the handoff and stop for now."
 
 ## Soft goals and priorities
 
