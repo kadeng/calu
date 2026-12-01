@@ -14,40 +14,34 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-01, late evening. `git status` and `git log origin/main..HEAD` say what is
-committed and pushed; check them first.
+State: 2026-12-01, night. Everything is committed and pushed; `git status` and
+`git log origin/main..HEAD` confirm it.
 
 ## In flight
 
-1. **The owner tests by hand** in the VSCode extension against their own installation
-   (`calu serve --sudo`) and reports what they find. A fix for a report comes before the
-   list below. Their installation has a change only after
-   `sudo bash install.sh --source ~/projects/calu2 --ref main`, then `sudo calu setup`
-   (migration `0005`), a restart of `calu serve`, and the new `calu.vsix`. This chat is
-   itself the fork `b84c00d3` of the Claude session `f82f0a88`.
-2. **Everything built on 2026-12-01 is covered by unit tests only** (some also by live
-   tests with Haiku). None of it ran with a real Claude Code or was seen in an editor:
-   - a resume takes the model and thinking depth of the conversation's last run;
-   - the busy indicator of the VSCode chat and the web pane;
-   - shell edits reach the edit checker with honesty off (`calu.dirty_files`);
-   - an answer cut off at its token cap is asked for again with twice the cap;
-   - a step that needs a clean state waits for a running honesty review;
-   - a backward compatible change keeps the status of the code that uses the unit;
-   - an untracked file that is not text does not count as unreviewed;
-   - `/statusbar` (`calu.statusbar`).
-3. **The honesty work** in the order of PLAN D309, with the change review of D310
-   (`notes/change-review-design.md`; its section 13 says which steps are built). There are
-   two ways of judging, chosen by `honesty.judging`:
-   - `"edits"`, the default: stable, and what the owner uses.
-   - `"units"`, the change review: experimental. Do not make it the default before the
-     measurements of the design's section 11 and the owner's word.
-4. **Two rulings of the owner of 2026-12-01 are not built** (requirement 71, PLAN D313,
-   `notes/rulings-2026-12-01.md` sections 3 and 4). They are steps 1 and 2 below.
+1. **The run with a real Claude Code under `calu serve --sudo` was set up and then
+   stopped by the owner before its first task ran** (the context was full). Nothing of
+   2026-12-01 has met a real Claude Code yet. Step 1 below says how far the set-up got and
+   how to start it again.
+2. **The UI run with the scripted backend is done** (`test-plan.md` section AA): the
+   VSCode chat, the web chat pane and the terminal client passed every case. Changed after
+   that run and not seen in a UI: `statusbar.lines` reaching a running session, the log
+   line "the edit checker says: …", the escalation card of a shell edit without the
+   checker's note.
+3. **The owner's own installation needs** `sudo bash install.sh --source ~/projects/calu2
+   --ref main`, then `sudo calu setup` (migrations `0005` and `0006`), a restart of
+   `calu serve`, and the new `extensions/vscode/calu.vsix`. This chat is the fork
+   `b84c00d3` of the Claude session `f82f0a88`.
+4. **The honesty work** in the order of PLAN D309, with the change review of D310
+   (`notes/change-review-design.md`, section 13 for what is built). `honesty.judging`
+   "edits" is the stable default; "units" is experimental and stays off by default until
+   the measurements of the design's section 11 and the owner's word.
 
 ## To remember
 
-- **Run the whole unit layer before every push** (`uv run pytest -q -n 8`, about 70 s).
-  A selection of tests is not enough: a changed unit has users elsewhere.
+- **Run the whole unit layer before every push** (`uv run pytest -q -n 8`, about 70 s),
+  and the database layer when a migration or the store changed. A selection of tests is
+  not enough: a changed unit has users elsewhere.
 - **Real models.** The owner allowed Claude Haiku with the key in `~/.env`, for testing
   and debugging, in this session and its follow-ups, subagents included. Haiku only.
   Never print the key, and no test code may print environment values.
@@ -58,33 +52,30 @@ committed and pushed; check them first.
   `CALU_TEST_JUDGING=units` runs the same 14 tests under the change review. Under "edits"
   they pass 14 of 14; under "units" 13 or 14, with a different case failing from run to
   run.
-- **A real Claude Code** runs in the Cua desktop container only, set up by
-  `uitest/setup-real.sh`, with Haiku. `test-plan.md` section Z says how it was driven
-  (`calu start --plain` in tmux, `tmux send-keys`, a helper call ends after 120 s,
-  `claude.sandbox.weaker_nested_sandbox true`).
+- **The shipped test markers of the checkers work on this machine too.** A command of
+  mine that holds one (the "test-deny" marker of the shipped instructions) is refused by
+  the calu that supervises this session. Do not write around it. To trigger a checker in
+  the container, give that checker a rule of its own with `calu checker set <name>
+  --instructions-file`, and put the shipped file back afterwards.
 - **Off limits:** the owner's database (the container `calu-db-postgres-1`), `/etc/calu`,
   `/var/lib/calu` and `~/.config/calu` on this machine; `sudo` on this machine; sign-ins
   and agreements in the desktop.
 - **This session runs inside calu**, with `honesty.mode` "enforce-commit":
-  - Change files with the Edit and Write tools. A shell edit leaves the file unreviewed
-    and the checkers remark on it.
-  - Write a docstring in the same edit as its code. A docstring that promises what the
-    code does not do yet opens a mark, and a mark blocks every commit.
+  - Change files with the Edit and Write tools.
+  - Write a docstring in the same edit as its code. One that promises what the code does
+    not do yet opens a mark, and a mark blocks every commit.
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - A commit can find older stale docstrings: a changed unit has its users judged again.
     Correct them and commit again.
   - Database tests exactly as `scripts/db-tests.sh [pytest args]`, never in parallel.
-- **Subagents in this checkout:** tell each to write doc comments together with the code,
-  and not to commit. Their open marks block the lead's commits, and calu tells those marks
-  to the lead, not to them. Whether a subagent may get its own git worktree is asked and
-  not answered. Brief a subagent for what the owner asked, not for more: the first brief
-  for `/statusbar` was wider than the request.
+- **Subagents** work in this shared checkout, not in worktrees of their own (the owner's
+  choice). Tell each to write doc comments together with the code and not to commit;
+  their open marks block the lead's commits. Brief a subagent for what the owner asked,
+  not for more. A subagent's report can arrive after the reviewer's summary of it.
 - **Checker remarks:** weigh each one, style included, and say which were left and why.
 - **Records:** a decision is the owner's only if the owner made it. A design gets its own
   note, `PLAN.md` a short row.
-- **Questions for the owner:** one at a time, each with its context, through the question
-  tool. Say so before a long stretch of work.
 - **Code:** `session.py` has more than 7,000 lines; new code goes into modules of its own.
   No code of calu's own for one programming language in the honesty path (requirement 64).
 - **One unit test fails now and then in the whole unit layer and passes alone**
@@ -93,42 +84,52 @@ committed and pushed; check them first.
 
 ## Next steps, in this order
 
-1. **calu starts a turn when a mark arrives after Claude's turn has ended** (ruling 3),
-   with a message that is clearly not the user's. To settle while building: how the
-   message is recorded, so that no checker and no client takes it for the user's words;
-   whether a remark of the edit checker on a shell edit starts a turn too; a limit on
-   such turns.
-2. **The edit checker can escalate an edit that a shell command made** (ruling 4). Today
-   its ESCALATE becomes a note to Claude (`Session._remark_on_command_edit`). To settle:
-   what a person's "deny" does to a change that has landed.
-3. **A run with a real Claude Code** in the Cua desktop for the list of "In flight" 2,
-   and with it the test under `calu serve --sudo` with bubblewrap and a language server,
-   under the default `"edits"` (PLAN D309). That is the owner's own arrangement and was
-   never run for real.
-4. **Open from the real runs under `"units"`** (`test-plan.md` section Z): Z9, where code
+1. **The run with a real Claude Code under `calu serve --sudo`, with bubblewrap** (the
+   owner, requirement 78: test fully before stopping). In the container `calu-uitest`:
+   - Done, and still in place: `uitest/setup-real.sh` ran (key files, Haiku for every
+     role, `claude.sandbox.weaker_nested_sandbox` true); calu is installed for root in
+     `/usr/local/lib/calu` from `~/work/calu`, and root has the container's login and
+     key in `/etc/calu`; the project `~/work/chain3` is a git repository with the chain
+     `src/a.py` → `src/b.py` → `src/c.py` and basedpyright in its `.venv`.
+   - Reinstall root's calu there after any change of the Python side: run
+     `setup-real.sh` again, stop its plain server (`--stop-server`), then the
+     `uv tool install --reinstall` line of this session with `UV_TOOL_DIR=/usr/local/lib/calu`.
+   - Start: in tmux as `cua`, in `~/work`, `/usr/local/bin/calu serve --sudo` (the user's
+     own installation is refused for `--sudo`, rightly). Then in `~/work/chain3`
+     `/usr/local/bin/calu start --plain` in a second tmux session, `tmux send-keys` for
+     the prompts, and the log through `tee`. That much worked: the server ran as root with
+     `--user cua`, the session attached.
+   - To run, each with honesty off and then under "enforce": a file written by a heredoc
+     that the edit checker refuses (a rule of its own, see "To remember"), which must
+     bring calu's own turn; one that the edit checker escalates, decided with
+     `calu resolve`; a stop and a resume that keep model and effort; `/statusbar`; the
+     chain of `test-plan.md` section Z with a backward compatible change; `pgrep -af
+     "basedpyright|bwrap"` to see the language server run as `cua` inside bubblewrap.
+   - Record it in `test-plan.md` as section AB. Put the container back afterwards
+     (`honesty.mode` "enforce", the shipped edit instructions, no server).
+2. **Open from the real runs under `"units"`** (`test-plan.md` section Z): Z9, where code
    ran although two callers were not judged again (look for the log line "honesty: review:
    changed contracts named"); and the input tokens of a one-file review (16,500 to 43,000).
-5. **The rest of the change review:** units from the language server's outline, code in
+3. **The rest of the change review:** units from the language server's outline, code in
    files git ignores under `enforce`, the appeal (the design's sections 6, 9 and 15).
-6. **The measurements of the design's section 11.** Then the owner chooses the default,
+4. **The measurements of the design's section 11.** Then the owner chooses the default,
    and the old paths and the Python-only code go where the numbers show no loss.
-7. **A name re-exported under another name** (requirement 60; the plan is in
+5. **A name re-exported under another name** (requirement 60; the plan is in
    `notes/handoff-until-2026-12-01.md`, "the plan for requirement 60", step 2).
-8. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
+6. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
-Only if it happens again: one failed batch fails a whole honesty review
-(`src/calu/checkers/honesty_review.py`, `review`); a failing batch could be split.
+Not urgent (the owner, 2026-12-01): after a reload the VSCode chat says "The calu bridge
+is not running." for about a second before "Starting calu…" (`test-plan.md` AA4; the
+webview's initial state in `extensions/vscode/src/shared/viewState.ts`). To be fixed at
+some point.
 
 ## Waiting for the owner
 
-- The effort selector of the VSCode chat writes the global setting only, so a resume takes
-  the conversation's last effort: should the selector apply to a resume?
-- The busy indicator disables the session controls while a connect or an attach runs: is
-  that wanted?
-- `/statusbar`: tool calls count as interactions, and the default is every 10
-  interactions. Are both right?
-- `honesty.check_command_edits` also works with honesty off now: rename it?
-- May a subagent that works in parallel get its own git worktree?
 - The open questions Q23 to Q27 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
+- Choices of Claude's in `notes/rulings-2026-12-01.md` that the owner has not seen one by
+  one: every waiting note starts a turn of calu's own, not only a mark; at most three such
+  turns in a row; after a person refuses a shell edit, calu tells Claude to undo it and
+  does not put the text back itself; an untracked file that is not text is what "compiled
+  files" was taken to mean.
