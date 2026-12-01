@@ -14,7 +14,7 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-01, late night. Everything is committed and pushed; `git status` and
+State: 2026-12-02, early morning. Everything is committed and pushed; `git status` and
 `git log origin/main..HEAD` confirm it.
 
 ## In flight
@@ -101,9 +101,14 @@ State: 2026-12-01, late night. Everything is committed and pushed; `git status` 
    and the old paths and the Python-only code go where the numbers show no loss.
 4. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
    part is built (an alias at the top level of a file is a new search target, two rounds
-   deep). Left: the alias for every other language, from the reference judge (a field
-   `alias` in `PlaceVerdict`, passed on in `Referrers.aliases`), with a live test in
-   TypeScript (`export { f as hello }`).
+   deep). Left: the alias for every other language. The plan was the reference judge (a
+   field `alias` in `PlaceVerdict`, passed on in `Referrers.aliases`), "which reads each
+   place anyway". That premise does not hold: the judge only sees the places the word
+   search and the language server left unsettled (`calu/refindex/combined.py`,
+   `CombinedIndex.referrers`). A re-export the language server confirms never reaches it.
+   Decide the approach first, for example asking about the import and export lines among
+   the confirmed places too. Then build it, with a live test in TypeScript (`export { f as
+   hello }`).
 5. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
