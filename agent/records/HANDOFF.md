@@ -83,9 +83,6 @@ State: 2026-12-01, late night. Everything is committed and pushed; `git status` 
   note, `PLAN.md` a short row.
 - **Code:** `session.py` has more than 7,000 lines; new code goes into modules of its own.
   No code of calu's own for one programming language in the honesty path (requirement 64).
-- **One unit test fails now and then in the whole unit layer and passes alone**
-  (`notes/backlog.md`, "Reported and not investigated"):
-  `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`.
 
 ## Next steps, in this order
 
@@ -94,8 +91,11 @@ State: 2026-12-01, late night. Everything is committed and pushed; `git status` 
    under "units". It waits for the next real run under "units"; look for the log line
    "honesty: review: changed contracts named". The review's token cost is settled (most of
    it is read from the cache; Z, "Cost").
-2. **The rest of the change review:** units from the language server's outline, code in
-   files git ignores under `enforce`, the appeal (the design's sections 6, 9 and 15).
+2. **The rest of the change review:** units from the language server's outline (step 5 of
+   the design's section 13). Built since the last handoff: code in files git ignores under
+   `enforce` (step 6) and the appeal (4b, `honesty.appeal_model`, blank by default). The
+   appeal was tested live with Haiku as the judge only; a run with a real Claude Code and
+   a more capable judge is not done, and the owner chooses that model.
 3. **The measurements of the design's section 11.** Then the owner chooses the default,
    and the old paths and the Python-only code go where the numbers show no loss.
 4. **A name re-exported under another name** (requirement 60; the plan is in

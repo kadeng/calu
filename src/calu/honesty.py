@@ -2899,9 +2899,10 @@ class HonestyState:
 
     @_locked
     def clear(self, mark_id: int, by: str) -> HonestyMark | None:
-        """Close one open mark by hand: a person's override of a checker.
+        """Close one open mark without an edit.
 
-        Whether a review is required does not change.
+        For a person's override of a checker, and for the honest verdict of the appeal judge
+        (`calu.checkers.appeal`). Whether a review is required does not change.
 
         Args:
             mark_id: The mark's id, as the session reported it.

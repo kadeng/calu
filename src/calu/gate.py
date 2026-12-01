@@ -143,6 +143,7 @@ from calu.checkers import (
     Step,
     ToolPolicy,
 )
+from calu.checkers.appeal import APPEAL_HINT
 from calu.checkers.changeset import (
     STAGE_FIRST,
     Changeset,
@@ -1411,6 +1412,16 @@ class StepGate:
             )
         return decision, after
 
+    def _appeal_offered(self) -> bool:
+        """Say whether Claude can appeal marks in this session.
+
+        Returns:
+            True while `honesty.appeal_model` is set and `honesty.appeals_per_session` is
+            above 0.
+        """
+        honesty = self._config().honesty
+        return bool(honesty.appeal_model.strip()) and honesty.appeals_per_session > 0
+
     def _marks_denial(self, state: HonestySnapshot, what: str, summary: str) -> CheckDecision:
         """Build the denial of a step that needs a clean state while marks are open.
 
@@ -1421,7 +1432,7 @@ class StepGate:
 
         Returns:
             A DENY whose reason names every open mark with its reason (the first 20) and says
-            how a mark is closed.
+            how a mark is closed, and how to appeal while an appeal judge is set.
         """
         spots = "; ".join(
             f"{shown(mark.label(), NOTE_PATH_CHARS)} ({shown(mark.reason, NOTE_REASON_CHARS)})"
@@ -1436,7 +1447,8 @@ class StepGate:
                 what=what,
                 spots=spots,
                 review=HONESTY_MARKS_STAGE
-                + (HONESTY_MARKS_REVIEW if state.review_required else ""),
+                + (HONESTY_MARKS_REVIEW if state.review_required else "")
+                + (APPEAL_HINT if self._appeal_offered() else ""),
             ),
             step_summary=summary,
         )

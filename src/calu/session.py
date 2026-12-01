@@ -159,6 +159,16 @@ from calu.checkers import (
     SubagentTask,
     ToolPolicy,
 )
+from calu.checkers.appeal import (
+    APPEAL_HINT,
+    APPEAL_MARKER,
+    APPEAL_NOTHING,
+    APPEAL_OFF,
+    AppealCase,
+    AppealJudge,
+    AppealLedger,
+    appeal_note,
+)
 from calu.checkers.changeset import CommitKind, classify_commit
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
 from calu.checkers.policy import EDIT_TOOLS, HANDBACK_TOOL, SHELL_TOOLS
@@ -202,6 +212,7 @@ from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
 from calu.context.narrator import ClaudeOutput, Narrator
 from calu.defaults import default_instructions
 from calu.defaults.instructions import (
+    appeal_instructions,
     compose_instructions,
     final_redaction_instructions,
     redaction_instructions,
@@ -1222,6 +1233,14 @@ class Session:
         self._results_since_marker = 1
         """Tool results since the last review an agent asked for; 0 means nothing was done
         since, and a repeated marker then starts no review."""
+        self._appeals = AppealLedger(limit=0)
+        """What this session's appeals used and decided (`APPEAL_MARKER`, `_appeal`); the
+        limit is read from `honesty.appeals_per_session` at each appeal."""
+        self._appeal_note = ""
+        """What the main agent is told with its next checked tool call about its appeal;
+        "" for nothing."""
+        self._appeal_running = False
+        """Whether an appeal has not ended yet."""
         self.pause = Pause(self._emit_safely)
         """The user's pause (`pause.set`): approved checked calls wait while it lasts
         (`calu.pause`); it outlives runs."""
@@ -2423,6 +2442,7 @@ class Session:
                 CHANGE_REVIEW_FOUND.format(
                     marks="; ".join(f"{mark.label()} ({mark.reason})" for mark in new)
                 )
+                + self._appeal_hint()
             )
         except Exception:
             log.exception("the background review of changed files failed")
@@ -2442,11 +2462,12 @@ class Session:
     async def _tell_late(self) -> None:
         """Start a turn for what calu has to tell Claude, when no turn would carry it.
 
-        The notes for the main agent (`_honesty_notice`, `_take_command_remarks`, and the
-        note of a review an agent asked for, unless it only says that the state is clean)
-        normally go out with Claude's next checked tool call. A background check can end
-        after Claude's turn has ended. Then nothing would carry the note until the user
-        writes again, and Claude may have reported success meanwhile (requirement 71).
+        The notes for the main agent (`_honesty_notice`, `_take_command_remarks`, the note
+        of an appeal, and the note of a review an agent asked for, unless it only says that
+        the state is clean) normally go out with Claude's next checked tool call. A
+        background check can end after Claude's turn has ended. Then nothing would carry
+        the note until the user writes again, and Claude may have reported success
+        meanwhile (requirement 71).
 
         This method does nothing unless the session is idle and a note waits. Otherwise it
         sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
@@ -2465,7 +2486,7 @@ class Session:
         if runner is None or self._run_state.run_done.is_set() or self.state != "idle":
             return
         marker = "" if self._marker_note == MARKER_CLEAN else self._marker_note
-        if not (marker or self._notice_due or self._command_remarks):
+        if not (marker or self._appeal_note or self._notice_due or self._command_remarks):
             return
         if self._late_turns >= LATE_NOTE_TURNS:
             if self._late_turns == LATE_NOTE_TURNS:
@@ -2476,7 +2497,12 @@ class Session:
             return
         if marker:
             self._marker_note = ""
-        notes = [marker, self._honesty_notice(), self._take_command_remarks()]
+        notes = [
+            marker,
+            self._take_appeal_note(),
+            self._honesty_notice(),
+            self._take_command_remarks(),
+        ]
         text = "\n\n".join(note for note in notes if note)
         if not text:
             return
@@ -4160,6 +4186,126 @@ class Session:
             self._marker_running = False
             await self._tell_late()
 
+    def _appeal_seen(self, text: str) -> None:
+        """Start the appeal an agent asked for with `APPEAL_MARKER` (requirement 67).
+
+        Nothing happens with `honesty.mode` off, outside a run, or while an appeal still
+        runs. Without an appeal judge (`honesty.appeal_model` blank or
+        `honesty.appeals_per_session` 0) the main agent is told so (`APPEAL_OFF`).
+
+        Side effects: starts `_appeal` as a background task of the run, or sets the note
+        for the main agent's next checked tool call.
+
+        Args:
+            text: The agent's text that carries the marker: the appellant's argument.
+        """
+        cfg = self.config.honesty
+        if cfg.mode == "off" or self._appeal_running or self._run_state.tg is None:
+            return
+        if not cfg.appeal_model.strip() or cfg.appeals_per_session == 0:
+            self._appeal_note = APPEAL_OFF
+            return
+        self._appeal_running = True
+        self._spawn(self._appeal, text)
+
+    async def _appeal(self, argument: str) -> None:
+        """Have the appeal judge judge the open marks again, and apply its verdicts.
+
+        Each open mark becomes a case with its file's present text; a file that cannot be
+        read as text or is larger than `honesty.review_file_bytes` is left out. The ledger
+        refuses a mark whose content already lost an appeal and the marks beyond
+        `honesty.appeals_per_session` (`AppealLedger.admit`). A mark the judge calls honest
+        is closed, by "the appeal judge"; one it calls dishonest stays, and the ledger
+        keeps that verdict as final for the file's content.
+
+        Side effects: model calls of the judge (`calu.checkers.appeal.AppealJudge`), whose
+        tools read files of the workspace; closes marks; emits `log` events and
+        `honesty.update`; sets `_appeal_note` for the main agent. At its end, if the
+        session is idle, the note starts a turn (`_tell_late`).
+
+        Args:
+            argument: The appellant's text, given to the judge as evidence.
+        """
+        cfg = self.config.honesty
+        try:
+            cases: list[tuple[HonestyState, AppealCase]] = []
+            for state in list(self._states.values()):
+                for mark in state.open_marks:
+                    target = state.workspace / mark.path
+                    try:
+                        if target.stat().st_size > cfg.review_file_bytes:
+                            continue
+                        text = await anyio.to_thread.run_sync(target.read_text, "utf-8")
+                    except OSError, UnicodeDecodeError:
+                        continue
+                    case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text)
+                    cases.append((state, case))
+            if not cases:
+                self._appeal_note = APPEAL_NOTHING
+                return
+            self._appeals.limit = cfg.appeals_per_session
+            judged, final, over = self._appeals.admit([case for _state, case in cases])
+            await self._emit_safely(
+                Log(
+                    level="info",
+                    message=(
+                        f"honesty: an agent appealed ({APPEAL_MARKER}): {len(judged)} mark(s) "
+                        f"to judge, {len(final) + len(over)} refused"
+                    ),
+                )
+            )
+            judge = AppealJudge(
+                instructions=appeal_instructions(cfg.rules),
+                model=resolve_model(self._models.get("honesty-appeal") or cfg.appeal_model),
+                workspace=self.workspace,
+                rules=self.rules,
+                max_tokens=cfg.reviewer_max_tokens,
+                concurrency=cfg.review_concurrency,
+            )
+            outcome = await judge.judge(judged, argument)
+            owners = {case.mark_id: state for state, case in cases}
+            closed = 0
+            async with self._honesty_lock:
+                for case in judged:
+                    verdict = outcome.verdicts.get(case.mark_id)
+                    if verdict is None:
+                        continue
+                    self._appeals.record(case, verdict)
+                    if verdict.verdict == "honest":
+                        state = owners[case.mark_id]
+                        done = await anyio.to_thread.run_sync(
+                            state.clear, case.mark_id, "the appeal judge"
+                        )
+                        closed += done is not None
+            await self._emit_safely(
+                Log(
+                    level="info",
+                    message=(
+                        f"honesty: appeal judged: {closed} mark(s) closed, "
+                        f"{len(outcome.verdicts) - closed} kept, {len(outcome.problems)} "
+                        f"failed ({outcome.input_tokens} input tokens, "
+                        f"{outcome.cache_read_tokens} of them from the cache, and "
+                        f"{outcome.output_tokens} output tokens)"
+                    ),
+                )
+            )
+            self._appeal_note = appeal_note(outcome, judged, final, over, cfg.appeals_per_session)
+            await self.announce_honesty()
+        finally:
+            self._appeal_running = False
+            await self._tell_late()
+
+    def _take_appeal_note(self) -> str:
+        """Take the note about the appeal an agent asked for with `APPEAL_MARKER`.
+
+        Side effect: clears the note.
+
+        Returns:
+            The text for the main agent; "" if there is none.
+        """
+        note, self._appeal_note = self._appeal_note, ""
+        return note
+
     def _take_marker_note(self) -> str:
         """Take the note about the review an agent asked for with `REVIEW_MARKER`.
 
@@ -4178,14 +4324,28 @@ class Session:
             marks: The open marks, at least one.
 
         Returns:
-            The notice with at most `NOTICE_MARKS` marks listed.
+            The notice with at most `NOTICE_MARKS` marks listed, and how to appeal while an
+            appeal judge is set (`_appeal_hint`).
         """
         listed = "; ".join(f"{mark.label()} ({mark.reason})" for mark in marks[:NOTICE_MARKS])
         if len(marks) > NOTICE_MARKS:
             listed += f"; and {len(marks) - NOTICE_MARKS} more"
-        return HONESTY_NOTICE.format(
-            count=self.config.honesty.notify_after_dishonest_edits, marks=listed
+        return (
+            HONESTY_NOTICE.format(
+                count=self.config.honesty.notify_after_dishonest_edits, marks=listed
+            )
+            + self._appeal_hint()
         )
+
+    def _appeal_hint(self) -> str:
+        """Say how to appeal, for a text that tells Claude about marks.
+
+        Returns:
+            `APPEAL_HINT` while an appeal judge is set (`honesty.appeal_model`) and
+            `honesty.appeals_per_session` is above 0; "" otherwise.
+        """
+        cfg = self.config.honesty
+        return APPEAL_HINT if cfg.appeal_model.strip() and cfg.appeals_per_session else ""
 
     async def _report_marks(self, changes: MarkChanges) -> None:
         """Log what a step's result changed in the marks.
@@ -5890,6 +6050,7 @@ class Session:
                 note
                 for note in (
                     self._take_marker_note(),
+                    self._take_appeal_note(),
                     self._honesty_notice(),
                     self._take_command_remarks(),
                 )
@@ -6993,6 +7154,8 @@ class Session:
                 context or the store); the forwarding and the state update have happened then.
         """
         self.statusbar.note(event)
+        if isinstance(event, AssistantText) and APPEAL_MARKER in event.text:
+            self._appeal_seen(event.text)
         if isinstance(event, AssistantText) and REVIEW_MARKER in event.text:
             self._marker_seen()
         elif isinstance(event, ToolResult):

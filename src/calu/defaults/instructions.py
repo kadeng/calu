@@ -19,7 +19,8 @@ the shipped `honesty-rules.md`). No other checker reads the honesty rules.
 The honesty reviewer (`calu.checkers.honesty_review`) is no checker type: its prompt is the
 fixed `system/honesty-review.md`, `system/disclosure.md` and the honesty rules
 (`review_instructions`). The honesty check of one unit (`calu.checkers.unit_check`) is built
-the same way from `system/unit-check.md` (`unit_check_instructions`). The
+the same way from `system/unit-check.md` (`unit_check_instructions`), and the appeal judge
+(`calu.checkers.appeal`) from `system/honesty-appeal.md` (`appeal_instructions`). The
 redaction agent of the session traces (`calu.traces.redact`) is none either: its prompt is the
 fixed `system/trace-redaction.md` followed by `traces.redactor_instructions`, or the shipped
 `trace-redaction.md` (`redaction_instructions`, D245).
@@ -293,6 +294,24 @@ def unit_check_instructions(rules: str | None = None) -> str:
         (`DISCLOSURE_PART`), and the honesty rules.
     """
     system = _read("system/unit-check.md").strip()
+    disclosure = _read(DISCLOSURE_PART).strip()
+    return (
+        system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
+    )
+
+
+def appeal_instructions(rules: str | None = None) -> str:
+    """Put the prompt of the appeal judge together (`calu.checkers.appeal`).
+
+    Args:
+        rules: The honesty rules to include (`honesty.rules`); None or "" uses the shipped
+            ones.
+
+    Returns:
+        The fixed part `system/honesty-appeal.md`, the part on what an answer may contain
+        (`DISCLOSURE_PART`), and the honesty rules.
+    """
+    system = _read("system/honesty-appeal.md").strip()
     disclosure = _read(DISCLOSURE_PART).strip()
     return (
         system + "\n\n" + disclosure + "\n\n" + (rules if rules else honesty_rules()).strip() + "\n"
