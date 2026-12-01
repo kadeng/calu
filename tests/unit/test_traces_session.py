@@ -535,8 +535,20 @@ async def test_the_write_set_of_a_command_leaves_the_trace_directory_out(tmp_pat
     assert [entry.path for entry in later.changes] == ["a.py"]
 
 
-def test_the_honesty_state_never_lists_a_trace_file(tmp_path: Path):
+def test_the_honesty_state_lists_no_file_of_an_excluded_trace_directory(tmp_path: Path):
+    """A watched trace file counts as unreviewed until its directory is in `excluded`.
+    From then on the state and the review plan leave it out, and only the other new file
+    is left. A directory whose name merely starts the same is not left out."""
+
     def git(*arguments: str) -> str:
+        """Run git in the test's repository below `tmp_path` and return its output.
+
+        Args:
+            arguments: The git arguments.
+
+        Returns:
+            git's standard output, stripped.
+        """
         done = subprocess.run(
             ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *arguments],
             cwd=tmp_path,
