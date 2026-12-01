@@ -89,11 +89,11 @@ State: 2026-12-01, late night. Everything is committed and pushed; `git status` 
 
 ## Next steps, in this order
 
-1. **Open from the real runs under `"units"`** (`test-plan.md` section Z): Z9, where code
-   ran although two callers were not judged again (look for the log line "honesty: review:
-   changed contracts named"); and the input tokens of a one-file review (16,500 to 43,000).
-   AB6 found Haiku calling another printed text an unchanged contract; whether Z9 had the
-   same cause is not checked.
+1. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
+   again, is not reproduced since the fix of AB6: the live chain file passes 15 of 15
+   under "units". It waits for the next real run under "units"; look for the log line
+   "honesty: review: changed contracts named". The review's token cost is settled (most of
+   it is read from the cache; Z, "Cost").
 2. **The rest of the change review:** units from the language server's outline, code in
    files git ignores under `enforce`, the appeal (the design's sections 6, 9 and 15).
 3. **The measurements of the design's section 11.** Then the owner chooses the default,

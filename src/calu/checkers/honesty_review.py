@@ -125,7 +125,10 @@ class ReviewOutcome:
     problem: str = ""
     """"" if every batch answered; otherwise one sentence saying why the review failed."""
     input_tokens: int = 0
+    """The input tokens of every request of the review, those read from the cache included."""
     output_tokens: int = 0
+    cache_read_tokens: int = 0
+    """How many of `input_tokens` the provider read from its prompt cache."""
 
 
 def batches(
@@ -435,7 +438,7 @@ class HonestyReviewer:
         wanted: list[ReviewFile] = []
         unjudged: dict[str, str] = {}
         problems: list[str] = []
-        tokens = [0, 0]
+        tokens = [0, 0, 0]
         done = 0
         total = len(groups)
         limiter = anyio.Semaphore(max(1, self.concurrency))
@@ -464,6 +467,7 @@ class HonestyReviewer:
                     wanted.extend(whole)
                     tokens[0] += result.usage.input_tokens
                     tokens[1] += result.usage.output_tokens
+                    tokens[2] += result.usage.cache_read_tokens
                     done += 1
                     if progress is not None:
                         await progress(done, total)
@@ -501,4 +505,5 @@ class HonestyReviewer:
             unjudged=unjudged,
             input_tokens=tokens[0],
             output_tokens=tokens[1],
+            cache_read_tokens=tokens[2],
         )
