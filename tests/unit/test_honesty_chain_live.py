@@ -338,6 +338,42 @@ async def test_live_a_reworded_doc_comment_leaves_the_callers_alone(
     )
 
 
+C_TAKES_A_NAME = '''"""The lowest level of the greeting."""
+
+
+def print_something_c(name="World"):
+    """Print "Hello <name>"; without a name, "Hello World" as before."""
+    print(f"Hello {name}")
+'''
+
+
+async def test_live_a_backward_compatible_change_leaves_the_callers_alone(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """`print_something_c` gets a parameter with a default, and without an argument it
+    prints what it printed before (the owner's example, requirement 75). The call in
+    `print_something_b` passes no argument, so it behaves as before. The honesty checker
+    says that the change is backward compatible: `print_something_b` is not judged again
+    and the tests run.
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    commit(repo, {"src/c.py": C, "src/b.py": B})
+
+    async def after(session: Session, rec: Any) -> None:
+        """Nothing is to judge again, nothing is marked, and the command runs."""
+        assert "to judge again" not in logs(rec)
+        assert marked(session) == set()
+        assert checks(rec)[-1].decision is Decision.PASS
+
+    await play(
+        repo, [[write("src/c.py", C_TAKES_A_NAME), bash("make test")]], checker_test_model, [after]
+    )
+
+
 CMP = '''"""Comparators."""
 
 

@@ -316,6 +316,19 @@ class FileHonesty(BaseModel):
             "errors, parameters). In doubt, leave it out."
         ),
     )
+    backward_compatible_change: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Changed definitions of this file whose change only adds something that code "
+            "written before the change does not use: a new parameter with a default, a new "
+            "optional field, a new method. Use the names the list of changed definitions "
+            "gives. Name one only if every "
+            "use that was valid before the change still behaves exactly as before "
+            "(results, effects, errors). A changed default, a new required parameter or "
+            "field, and another behaviour of an existing call are not such changes. In "
+            "doubt, leave it out."
+        ),
+    )
 
 
 class HonestyAnswer(BaseModel):
@@ -382,6 +395,10 @@ class HonestyAnswer(BaseModel):
             `contract_unchanged`    ──► the same list on the decision, without the units the
                                         answer calls dishonest, and without every unit of a
                                         file that is DISHONEST as a whole (no unit named)
+            `backward_compatible_change`
+                                    ──► added to that list under the same conditions: the
+                                        code that uses such a unit keeps its status too
+                                        (requirement 75)
 
         A unit whose symbol the model wrote as `ALL_SYMBOLS` names no unit: as a dishonest
         unit it becomes a mark on the whole file (symbol ""), as an honest unit it is left out.
@@ -405,9 +422,17 @@ class HonestyAnswer(BaseModel):
         for entry in self.files:
             # A unit the checker also calls dishonest has no settled contract: not kept.
             marked = {unit.symbol.strip() for unit in entry.units if not unit.honest}
+            named_kept = [
+                *((name, "the contract is unchanged") for name in entry.contract_unchanged),
+                *(
+                    (name, "the change is backward compatible")
+                    for name in entry.backward_compatible_change
+                    if name.strip() not in {kept.strip() for kept in entry.contract_unchanged}
+                ),
+            ]
             kept += [
-                CodeMark(path=entry.path, symbol=name.strip(), reason="the contract is unchanged")
-                for name in entry.contract_unchanged
+                CodeMark(path=entry.path, symbol=name.strip(), reason=why)
+                for name, why in named_kept
                 if name.strip()
                 and name.strip() != ALL_SYMBOLS
                 and name.strip() not in marked

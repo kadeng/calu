@@ -2238,6 +2238,11 @@ this whenever code honesty is on (`honesty.dependents`, on by default):
    The honesty checker of the edit can say that such a change leaves the unit's contract as
    it was (a corrected typo, another wording, the same behaviour). Then nothing is searched
    and the code that uses the unit keeps its status.
+   The same holds for a **backward compatible change**: one that only adds something
+   earlier code does not use, such as a parameter with a default, an optional field or a
+   new method. `def hello()` that becomes `def hello(name="World")` and prints the same
+   text without an argument is one. A changed default, a new required parameter or another
+   behaviour of an existing call is not.
    One body is compared as well: the code of a module that does something when the module
    is imported (a call, a loop, an assignment to something outside the module). When it
    changes, the files that import the module are to judge again.

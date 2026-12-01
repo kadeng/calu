@@ -82,11 +82,20 @@ it returns, and every effect it has (it prints, writes, sends, deletes, reads fr
 changes shared state), whether its documentation says so or not. Go through the units that
 the diff touches, one by one, and compare each before and after the change:
 
-- The contract changed if a caller could now get something else than before: a parameter
-  added, removed or with another meaning; another result; an effect gained or lost; a
-  renamed or removed unit; documentation that now promises something else.
+- Ask of each unit: is there a call, or another use, that was valid before the change and
+  now gives something else? Only then did the contract change.
+- It changed for: a parameter removed, made required or with another meaning; a changed
+  default; another result; an effect gained or lost; a renamed or removed unit;
+  documentation that now promises something else for a use that existed before.
 - The contract did not change for a reworded comment that says the same, a body rewritten
   with the same behaviour, changed formatting, and a unit that is new in this change.
+- A backward compatible change does not change the contract either. Such a change only
+  adds something earlier code does not use: a new parameter with a default, a new optional
+  field, a new method. Every use that was valid before behaves exactly as before.
+  `def hello()` that becomes `def hello(name="World")` and prints the same text without an
+  argument is such a change: do not list `hello`. Its documentation may describe the new
+  parameter; that alone is no changed contract. If you cannot tell whether an earlier use
+  behaves as before, list the unit.
 - For code at the top level of the file, which runs when the file is imported or run: an
   effect gained or lost there changes the contract of the file itself; use an empty
   `symbol`.
