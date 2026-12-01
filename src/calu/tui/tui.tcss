@@ -132,12 +132,13 @@ Screen {
     display: block;
 }
 
-/* Claude's newest status text (`/statusbar`): shown only while it is on and has a text. */
+/* Claude's newest status text (`/statusbar`): shown only while it is on and has a text. The
+   app sets max-height to the setting `statusbar.lines`; 6 is that setting's default. */
 #claude-status {
     display: none;
     width: 100%;
     height: auto;
-    max-height: 4;
+    max-height: 6;
     background: $surface;
     border-top: hkey $panel;
     padding: 0 1;

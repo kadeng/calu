@@ -18,20 +18,27 @@ import { applyEvent, initialViewState, type ViewEvent } from '../../src/shared/v
 
 const ev = (method: string, params: Record<string, unknown>): ViewEvent => ({ method, params });
 
-const ON: StatusbarView = { enabled: true, every: 5, everySeconds: null, instructions: 'name the file', text: 'Fixing the parser.', at: '2026-12-01T10:00:00Z' };
+const ON: StatusbarView = { enabled: true, every: 5, everySeconds: null, instructions: 'name the file', text: 'Fixing the parser.', at: '2026-12-01T10:00:00Z', lines: 6 };
 
 describe('the helpers', () => {
   it('read the protocol shape and fall back to "off" for a wrong one', () => {
     expect(statusbarOf({})).toEqual(STATUSBAR_OFF);
-    expect(statusbarOf({ enabled: true, every: null, every_seconds: 120, instructions: 'x', text: 't', at: '2026-12-01T10:00:00Z' })).toEqual({
+    expect(statusbarOf({ enabled: true, every: null, every_seconds: 120, instructions: 'x', text: 't', at: '2026-12-01T10:00:00Z', lines: 3 })).toEqual({
       enabled: true,
       every: null,
       everySeconds: 120,
       instructions: 'x',
       text: 't',
       at: '2026-12-01T10:00:00Z',
+      lines: 3,
     });
-    expect(statusbarOf({ enabled: 'yes', every: -1, every_seconds: 'x', instructions: 3, text: null, at: '' })).toEqual(STATUSBAR_OFF);
+    expect(statusbarOf({ enabled: 'yes', every: -1, every_seconds: 'x', instructions: 3, text: null, at: '', lines: 'many' })).toEqual(STATUSBAR_OFF);
+  });
+
+  it('take whole lines up to 20, and the default of 6 for a number that is not positive', () => {
+    expect(statusbarOf({ lines: 0 }).lines).toBe(6);
+    expect(statusbarOf({ lines: 2.7 }).lines).toBe(2);
+    expect(statusbarOf({ lines: 500 }).lines).toBe(20);
   });
 
   it('say the interval as interactions, minutes or seconds', () => {

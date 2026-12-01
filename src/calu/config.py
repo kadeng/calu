@@ -1080,6 +1080,15 @@ class TracesConfig(ConfigModel):
         return project_relative(directory, "traces.directory")
 
 
+class StatusbarConfig(ConfigModel):
+    """The status bar of a session (`/statusbar`): a summary Claude gives on a schedule."""
+
+    lines: int = Field(default=6, ge=1, le=20)
+    """How many lines of text the status bar shows at most. Each status update asks Claude
+    for at most this many lines, and the chat and the terminal client give the bar that
+    much room. A longer text scrolls in the chat and is cut in the terminal client."""
+
+
 class HumanDiffsConfig(ConfigModel):
     """The user's own edits in the IDE, recorded as diffs inside the project (D253).
 
@@ -1268,6 +1277,8 @@ class Config(ConfigModel):
     human_diffs: HumanDiffsConfig = Field(default_factory=HumanDiffsConfig)
     """The user's own edits in the IDE, recorded as diffs inside the project, to show Claude
     later (agent/records/PLAN.md D253); off by default."""
+    statusbar: StatusbarConfig = Field(default_factory=StatusbarConfig)
+    """The status bar of a session (`/statusbar`): how many lines of text it shows."""
 
     @field_validator("hidden_env")
     @classmethod

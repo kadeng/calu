@@ -74,11 +74,12 @@ MAX_TEXT = 4000
 """The longest status text passed to the clients, in characters; a longer answer is cut."""
 
 BASIC_INSTRUCTIONS = (
-    "Status update for the user's status bar. In at most three short lines of plain text, "
+    "Status update for the user's status bar. In at most {lines} short lines of plain text, "
     "say what you are doing right now and why. If you are waiting for something or are done, "
     "say so. No Markdown, no lists, no headings, no questions."
 )
-"""The instruction every status update starts with."""
+"""The instruction every status update starts with; `{lines}` is the number of lines the
+status bar shows (`status_prompt`)."""
 
 NO_SESSION: frozenset[State] = frozenset({"starting", "stopped", "failed"})
 """States in which no update is asked: no Claude session takes a side question."""
@@ -178,18 +179,21 @@ def _instructions(text: str) -> str:
     return text
 
 
-def status_prompt(instructions: str) -> str:
+def status_prompt(instructions: str, lines: int) -> str:
     """Build the side question of one status update.
 
     Args:
         instructions: The user's own instructions; "" for none.
+        lines: How many lines the status bar shows; the question asks for at most that many.
 
     Returns:
-        `BASIC_INSTRUCTIONS`, followed by the user's instructions if there are any.
+        `BASIC_INSTRUCTIONS` with `lines`, followed by the user's instructions if there are
+        any.
     """
+    basic = BASIC_INSTRUCTIONS.format(lines=lines)
     if not instructions:
-        return BASIC_INSTRUCTIONS
-    return f"{BASIC_INSTRUCTIONS}\n\nThe user's own instructions for the status:\n{instructions}"
+        return basic
+    return f"{basic}\n\nThe user's own instructions for the status:\n{instructions}"
 
 
 def counts(event: Event) -> bool:
@@ -221,6 +225,7 @@ class Statusbar:
         ask: Callable[[str], Awaitable[str]],
         emit: Callable[[Event], Awaitable[None]],
         state: Callable[[], State],
+        lines: Callable[[], int] = lambda: 6,
     ) -> None:
         """Create a session's status bar, switched off.
 
@@ -228,10 +233,13 @@ class Statusbar:
             ask: Asks Claude Code a side question and returns the answer; raises on failure.
             emit: Sends an event to every client of the session; must not raise.
             state: Returns the session's state now.
+            lines: Returns how many lines the status bar shows now (`statusbar.lines`). Each
+                update asks for at most that many, and `info` passes the number on.
         """
         self._ask = ask
         self._emit = emit
         self._state = state
+        self._lines = lines
         self.settings = StatusbarSettings()
         self._text = ""
         self._at: datetime | None = None
@@ -250,7 +258,7 @@ class Statusbar:
         """Describe the status bar for the snapshot and the clients.
 
         Returns:
-            The settings, the newest text and when it arrived.
+            The settings, the newest text, when it arrived, and the number of lines to show.
         """
         return StatusbarInfo(
             enabled=self.settings.enabled,
@@ -259,6 +267,7 @@ class Statusbar:
             instructions=self.settings.instructions,
             text=self._text,
             at=self._at,
+            lines=self._lines(),
         )
 
     async def set(self, command: str, client: str) -> StatusbarInfo:
@@ -387,7 +396,7 @@ class Statusbar:
         self._updating = True
         self._new = 0
         try:
-            answer = await self._ask(status_prompt(self.settings.instructions))
+            answer = await self._ask(status_prompt(self.settings.instructions, self._lines()))
         except Exception as exc:
             self._failures += 1
             log.warning("the status update failed: %s", exc)

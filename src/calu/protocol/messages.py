@@ -311,6 +311,9 @@ class StatusbarInfo(BaseModel):
     """The newest status text, plain text; "" before the first update of the session."""
     at: datetime | None = None
     """When the newest status text arrived (UTC); None before the first update."""
+    lines: int = 6
+    """How many lines of text the status bar shows at most (the setting `statusbar.lines`).
+    Claude is asked for at most that many, and a client gives the bar that much room."""
 
 
 # --- code honesty: requests (kept together; see also `HonestyInfo` and `HonestyUpdate`) ---

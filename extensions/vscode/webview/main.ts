@@ -1422,6 +1422,10 @@ function renderStatusbar(attached: boolean): void {
   statusbarEl.hidden = line === null;
   if (line === null) return;
   const [timeEl, textEl] = Array.from(statusbarEl.children);
+  // The bar's height follows the setting `statusbar.lines` (chat.css reads the variable).
+  if (statusbarEl.style.getPropertyValue('--statusbar-lines') !== String(s.lines)) {
+    statusbarEl.style.setProperty('--statusbar-lines', String(s.lines));
+  }
   const at = s.at ? new Date(s.at) : null;
   const time = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   if (timeEl.textContent !== time) timeEl.textContent = time;

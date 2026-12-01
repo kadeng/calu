@@ -938,6 +938,10 @@ subsection of the client you use.
   | `/statusbar <N>m [text]`, `/statusbar <N>s [text]` | switch it on, renewed every N minutes or seconds (30 seconds to 24 hours) |
   | `/statusbar` | show the settings |
 
+  The bar shows up to six lines; `calu config set statusbar.lines 3` changes that (1 to 20).
+  Claude is asked for at most that many lines. A longer text scrolls in the chat and is cut
+  in the terminal client.
+
   Four things count as interactions: a message to Claude, a text of Claude, a thinking block
   and a tool call. Those of subagents count too. A form with a number and no text keeps your earlier
   instructions. Switching it on, or changing it while it is on, asks for one update at once.

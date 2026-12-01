@@ -1079,6 +1079,7 @@ export interface StatusbarInfo {
   every?: number | null;
   every_seconds?: number | null;
   instructions?: string;
+  lines?: number;
   text?: string;
 }
 /**
@@ -1380,6 +1381,7 @@ export interface StatusbarUpdate {
   every?: number | null;
   every_seconds?: number | null;
   instructions?: string;
+  lines?: number;
   seq?: number;
   text?: string;
 }
