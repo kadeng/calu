@@ -27,10 +27,12 @@ export interface StatusbarView {
   text: string;
   /** When the newest status text arrived (ISO time); `null` before the first one. */
   at: string | null;
+  /** How many lines of text the bar shows at most (the setting `statusbar.lines`); more scrolls. */
+  lines: number;
 }
 
 /** The status bar of a session that never switched it on. */
-export const STATUSBAR_OFF: StatusbarView = { enabled: false, every: 10, everySeconds: null, instructions: '', text: '', at: null };
+export const STATUSBAR_OFF: StatusbarView = { enabled: false, every: 10, everySeconds: null, instructions: '', text: '', at: null, lines: 6 };
 
 /**
  * Read the status bar from `statusbar.update` params or the snapshot's `statusbar`.
@@ -47,6 +49,7 @@ export function statusbarOf(p: Record<string, unknown>): StatusbarView {
     instructions: typeof p.instructions === 'string' ? p.instructions : '',
     text: typeof p.text === 'string' ? p.text : '',
     at: typeof p.at === 'string' && p.at ? p.at : null,
+    lines: Math.min(Math.max(Math.floor(count(p.lines) ?? STATUSBAR_OFF.lines), 1), 20),
   };
 }
 

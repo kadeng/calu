@@ -864,7 +864,8 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
 .queue-slot { max-height: 22vh; overflow-y: auto; }
 
 /* The newest text of the status bar (/statusbar): a side question's answer, never part of the
-   conversation; at most four lines, the rest scrolls. */
+   conversation. It grows with its text up to `--statusbar-lines` lines (the setting
+   `statusbar.lines`, six by default, set by the script); the rest scrolls. */
 .statusbar-line {
   display: flex;
   gap: 8px;
@@ -873,7 +874,8 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
   padding: 3px 8px;
   border-left: 2px solid var(--vscode-charts-purple, var(--calu-accent));
   font-size: 0.9em;
-  max-height: 5.6em;
+  line-height: 1.4;
+  max-height: calc(var(--statusbar-lines, 6) * 1.4em + 6px);
   overflow-y: auto;
 }
 .statusbar-line[hidden] { display: none; }

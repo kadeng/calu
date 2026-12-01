@@ -97,10 +97,14 @@ def test_too_long_instructions_are_refused():
         parse("x" * (statusbar_module.MAX_INSTRUCTIONS + 1), OFF)
 
 
-def test_the_prompt_is_the_basic_instruction_and_then_the_users():
-    assert status_prompt("") == BASIC_INSTRUCTIONS
-    prompt = status_prompt("name the test file")
-    assert prompt.startswith(BASIC_INSTRUCTIONS)
+def test_the_prompt_is_the_basic_instruction_with_the_number_of_lines_and_then_the_users():
+    """The question asks for at most as many lines as the status bar shows, and the user's
+    own instructions follow the basic one."""
+    basic = BASIC_INSTRUCTIONS.format(lines=6)
+    assert status_prompt("", 6) == basic and "at most 6 short lines" in basic
+    assert "at most 2 short lines" in status_prompt("", 2)
+    prompt = status_prompt("name the test file", 6)
+    assert prompt.startswith(basic)
     assert prompt.endswith("name the test file")
 
 
@@ -182,7 +186,7 @@ async def test_switching_it_on_asks_once_and_then_every_n_interactions():
         info = await h.bar.set("3 name the file", client="pane")
         assert info.enabled and info.every == 3 and info.instructions == "name the file"
         await wait_until(lambda: len(h.updates()) == 1)
-        assert h.questions[0] == status_prompt("name the file")
+        assert h.questions[0] == status_prompt("name the file", 6)
         h.interact(2)
         await anyio.sleep(0.05)
         assert len(h.questions) == 1
@@ -300,7 +304,8 @@ async def test_a_session_sends_status_texts_to_every_client_and_not_to_the_check
         runner = session.runner
         assert runner is not None
         question, history = runner.side_questions[-1]  # type: ignore[attr-defined]
-        assert question == status_prompt("mention the branch") and history == []
+        assert question == status_prompt("mention the branch", 6) and history == []
+        assert session.snapshot().statusbar.lines == 6
         snapshot = session.snapshot().statusbar
         assert snapshot.enabled and snapshot.text.startswith("Side answer to:")
         assert "Side answer" not in session.checker_context().recent

@@ -1147,6 +1147,7 @@ class Session:
             ask=self.ask_side,
             emit=self._emit_safely,
             state=lambda: self.state,
+            lines=lambda: self.config.statusbar.lines,
         )
         """The status bar (`statusbar.set`): side questions on a schedule whose answers go to
         every client (`calu.statusbar`); it outlives runs."""

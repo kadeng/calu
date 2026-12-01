@@ -756,12 +756,15 @@ class CaluApp(App[None]):
     def _render_claude_status(self) -> None:
         """Draw the newest text of the status bar with its time, while it is on and has one.
 
-        Control characters of the text are made visible (`calu.controls.visible`).
+        The bar is at most `StatusbarInfo.lines` lines high (the setting `statusbar.lines`);
+        a longer text is cut there. Control characters of the text are made visible
+        (`calu.controls.visible`).
         """
         widget = self.query_one("#claude-status", Lines)
         info = self.model.statusbar
         shown = info.enabled and bool(info.text)
         widget.set_class(shown, "-shown")
+        widget.styles.max_height = info.lines
         if not shown:
             widget.show([])
             return
