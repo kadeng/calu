@@ -252,6 +252,7 @@ from calu.honesty import (
     shown,
 )
 from calu.honesty_graph import NeighbourMemo, add_neighbours, build_graph
+from calu.ignored_files import ignored_named
 from calu.logfile import one_line
 from calu.models import resolve_model
 from calu.pause import Pause
@@ -3509,6 +3510,25 @@ class Session:
             return combine_snapshots(parts, labels)
         return combine_snapshots(parts)
 
+    def _watch_ignored(self, step: Step) -> None:
+        """Watch the files a shell command names that git ignores (`calu.ignored_files`).
+
+        For a worker thread. A command can write code into such a file and a later one can
+        run it; git does not list it, so without this the honesty state would not see it.
+
+        Side effects: runs git once per named file; adds the files to the watched files of
+        their checkouts' honesty states.
+
+        Args:
+            step: The shell command.
+        """
+        command = str(step.tool_input.get("command", ""))
+        roots = [self.workspace, *(checkout.root for checkout in self.checkouts.all())]
+        cwd = Path(step.cwd or self.workspace)
+        found = ignored_named(command, cwd, self.rules, roots)
+        if found:
+            self._watch_all([str(path) for path in found])
+
     def _watch_all(self, written: Collection[str]) -> None:
         """Watch files that commands wrote, each in the state of its checkout (D251).
 
@@ -3538,6 +3558,10 @@ class Session:
             step: The tool call; the state is the one of its checkouts (`step_checkouts`,
                 D251), so a mark in another worktree does not stop it.
 
+        Side effects: in the mode "enforce", a file that a shell command names and that git
+        ignores is watched from now on (`_watch_ignored`), so that it counts as unreviewed
+        until it is judged.
+
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
             None if the state could not be computed, because that mode stops nothing. The
@@ -3553,6 +3577,8 @@ class Session:
         if mode == "off":
             return None
         try:
+            if mode == "enforce" and step.tool_name in SHELL_TOOLS:
+                await anyio.to_thread.run_sync(self._watch_ignored, step)
             scope = await anyio.to_thread.run_sync(self.step_checkouts, step)
             if scope == list(self.checkouts.all()):
                 snapshot = await self.honesty_snapshot()  # the whole session: the clients get it

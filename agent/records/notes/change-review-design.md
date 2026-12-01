@@ -289,7 +289,7 @@ Each step leaves calu working and is tested before the next.
 | 4 | done (`b965613`, `d58b1ec`); the live results are below the table |
 | 4b, the appeal | not built |
 | 5 | half: the users of a unit whose contract changed are judged in further rounds of the same review (at most three); units from the outline are not built |
-| 6 | half: a command that writes code and runs it is refused under `enforce` (`61e50fd`); code in a file git ignores is not built |
+| 6 | done: a command that writes code and runs it is refused under `enforce` (`61e50fd`); a file git ignores that a command names is watched under `enforce` (`calu.ignored_files`), in both settings of `honesty.judging`. Not found: an ignored file a command reaches without naming it (an import, `python -m`) |
 | 7 | not done |
 
 The 13 live chain tests with Haiku, after step 4:
