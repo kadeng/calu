@@ -986,6 +986,22 @@ export function honestyChip(honesty: HonestyInfo | null, asked = false): { kind:
 }
 
 /**
+ * Say that the honesty mode is not enforced because no checker runs.
+ *
+ * With the supervision level "Unchecked / Claude Code only" calu runs no checker and no
+ * honesty review, so an enforcing honesty mode stops nothing.
+ *
+ * @param honesty The session's honesty state, or `null`.
+ * @param unchecked `ViewState.autoEscalate.unchecked`.
+ * @returns "not enforced (Unchecked)" for the modes "enforce" and "enforce-commit" while
+ *   `unchecked` is set; "" otherwise.
+ */
+export function honestyUncheckedNote(honesty: HonestyInfo | null, unchecked: boolean): string {
+  const enforcing = honesty?.mode === 'enforce' || honesty?.mode === 'enforce-commit';
+  return unchecked && enforcing ? 'not enforced (Unchecked)' : '';
+}
+
+/**
  * Say that calu's settings store another honesty mode than the session uses.
  *
  * A session reads a changed `honesty.mode` by itself and reports it (`honesty.update`); the

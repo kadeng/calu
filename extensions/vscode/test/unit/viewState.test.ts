@@ -8,6 +8,7 @@ import {
   applyEvents,
   honestyRowChip,
   honestyStoredNote,
+  honestyUncheckedNote,
   initialViewState,
   isAttached,
   isKnownFile,
@@ -392,6 +393,13 @@ describe('link and files', () => {
     expect(applyEvent(s, ev('ui.starting', {})).starting).toBeNull();
     expect(applyEvent(s, ev('bridge.status', { status: 'exited' })).starting).toBeNull();
     expect(applyEvent(s, ev('ui.attached', { session_id: 's1', snapshot: { state: 'idle', workspace: '/w' }, events: [] })).starting).toBeNull();
+
+    // An enforcing mode with the level "Unchecked" is not enforced, and the view says so.
+    expect(honestyUncheckedNote({ mode: 'enforce' }, true)).toBe('not enforced (Unchecked)');
+    expect(honestyUncheckedNote({ mode: 'enforce-commit' }, true)).toBe('not enforced (Unchecked)');
+    expect(honestyUncheckedNote({ mode: 'enforce' }, false)).toBe('');
+    expect(honestyUncheckedNote({ mode: 'track' }, true)).toBe('');
+    expect(honestyUncheckedNote(null, true)).toBe('');
 
     expect(honestyStoredNote(null, null)).toBe('');
     expect(honestyStoredNote(null, 'off')).toBe('');
