@@ -6848,6 +6848,11 @@ class Session:
 
         A new session (or a database error) starts with no turns and the empty summary.
 
+        A resume, and a fork that keeps the whole conversation, number their first turn after
+        the highest turn the conversation recorded (`SessionStore.highest_turn`). The restored
+        turns are only those the chat summary does not cover, and when it covers all of them
+        none is restored.
+
         A fork keeps only the turns before its fork point, and its first turn takes the number
         of the first discarded one. The fork runs under a session id of its own, and a
         conversation is read back by that id (`SessionStore.load_previous`): the caller
@@ -6924,7 +6929,18 @@ class Session:
                 else turn.model_copy(update={"ended_at": forked_at})
                 for turn in turns
             ]
-        self.context.restore(turns, next_index=before)
+        next_index = before
+        if resume_id is not None and before is None:
+            # After the highest turn the conversation recorded, not after the highest one
+            # restored: with every turn folded none is restored, and the number 1 again would
+            # give two turns of one conversation the same number.
+            highest = 0
+            try:
+                highest = await self.store.highest_turn(resume_id)
+            except Exception:
+                log.exception("reading the highest turn of %s failed", resume_id)
+            next_index = max([highest, *(turn.index for turn in turns)]) + 1
+        self.context.restore(turns, next_index=next_index)
         self.context.summary = summary or EMPTY_CHAT_SUMMARY
         return turns if fork is not None or unknown_to_store else []
 

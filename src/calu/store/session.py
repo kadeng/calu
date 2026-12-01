@@ -548,6 +548,18 @@ class SessionStore(Protocol):
         """
         ...
 
+    async def highest_turn(self, claude_session_id: str) -> int:
+        """Return the highest turn number recorded for a conversation.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The highest number among the turns of every session row of the conversation,
+            folded or not; 0 if it has none.
+        """
+        ...
+
     async def open_escalation(
         self, reason: str, context: dict[str, Any], step_id: int | None = None
     ) -> int:
@@ -1582,6 +1594,25 @@ class DatabaseSessionStore:
         async with self._db.exclusive() as conn:
             hops = await lineage.lineage(conn, claude_session_id)
         return [hop.claude_session_id for hop in hops[1:]]
+
+    async def highest_turn(self, claude_session_id: str) -> int:
+        """Return the highest turn number of a conversation (see `SessionStore.highest_turn`).
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The highest number over the turns of all its session rows; 0 if it has none.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        value = await self._db.scalar(
+            "SELECT coalesce(max(t.number), 0) FROM turns t JOIN sessions s ON s.id = t.session_id"
+            " WHERE s.claude_session_id = %s",
+            (claude_session_id,),
+        )
+        return int(value or 0)
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash (see `SessionStore.add_client_token`).

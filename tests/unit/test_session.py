@@ -1413,6 +1413,26 @@ async def test_a_fork_says_when_the_summary_covers_what_it_discards(tmp_path: Pa
         tg.cancel_scope.cancel()
 
 
+async def test_a_resume_whose_turns_are_all_folded_continues_their_numbers(tmp_path: Path):
+    """The bug of 2026-12-01. A resume restores only the turns the chat summary does not
+    cover. When a fold had taken every turn (one long turn is over `max_recent_chars` by
+    itself), none was restored and the next turn got the number 1 again. Two turns of one
+    conversation then had the same number, and the history showed old turns in place of
+    new ones. Now the next turn continues after the highest turn the conversation recorded,
+    also in a fork that keeps the whole conversation."""
+    session, _rec, store = make_session(tmp_path, [])
+    store.previous["claude-1"] = ([], "what turns 1 to 7 did")
+    store.highest["claude-1"] = 7
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id="claude-1")
+        assert session.context.turn_number == 8
+        await session.stop()
+        await session.start(tg, resume_id="claude-1", fork=Fork(), session_id="whole-fork")
+        assert session.context.turn_number == 8
+        await session.stop()
+        tg.cancel_scope.cancel()
+
+
 async def test_a_chosen_session_id_names_a_new_conversation_and_never_a_resumed_one(
     tmp_path: Path,
 ):
