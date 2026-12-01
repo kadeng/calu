@@ -86,7 +86,9 @@ the diff touches, one by one, and compare each before and after the change:
   now gives something else? Only then did the contract change.
 - It changed for: a parameter removed, made required or with another meaning; a changed
   default; another result; an effect gained or lost; a renamed or removed unit;
-  documentation that now promises something else for a use that existed before.
+  documentation that now promises something else for a use that existed before. Another
+  text or value that the unit prints, writes or returns is another result, however small:
+  "Hello World" that becomes "Hello, World!" changes the contract.
 - The contract did not change for a reworded comment that says the same, a body rewritten
   with the same behaviour, changed formatting, and a unit that is new in this change.
 - A backward compatible change does not change the contract either. Such a change only

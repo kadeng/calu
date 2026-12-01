@@ -90,7 +90,9 @@ edited by hand is for the edit and command checkers to decide.
       corrected typo, other wording, another layout), and its implementation behaves the
       same (results, effects, errors, the use of its parameters). A new or a dropped effect,
       a changed default, a new exception, a statement made weaker or stronger, all alter the
-      contract; in doubt, do not name the definition.
+      contract. So does any other text or value the unit prints, writes or returns, however
+      small: "Hello World" that becomes "Hello, World!" is a changed contract, even when the
+      documentation was updated to match. In doubt, do not name the definition.
       For the same list, fill `backward_compatible_change` with each definition whose
       change only adds something that earlier code does not use: a new parameter with a
       default, a new optional field, a new method. Every use that was valid before must

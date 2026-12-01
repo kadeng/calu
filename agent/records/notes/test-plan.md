@@ -1542,3 +1542,36 @@ the step has no notes now); calu's message after an accepted change ended "Act o
 Seen and left: "Refresh" in the session dropdown shows no busy text; "Starting a session…"
 warns "No answer yet" after 3 s while the scripted server needs 4 s; after a new status
 text the bar keeps its scroll position, so the time can be out of view.
+
+### AB. What was built on 2026-12-01, with a real Claude Code under `calu serve --sudo` (2026-12-01, night)
+
+Where: the Cua desktop container. calu was installed for root in `/usr/local/lib/calu` from
+the working tree, and `/usr/local/bin/calu serve --sudo` ran in tmux as `cua`, so the
+server ran as root with `--user cua` and Claude Code ran as `cua`. Claude Code 2.1.332 used
+its sandbox (bubblewrap, `claude.sandbox.weaker_nested_sandbox` true). Claude Haiku 5.5 was
+used for Claude Code and every checker. The project was `~/work/chain3`: `a.py` → `b.py` →
+`c.py`, basedpyright in its `.venv`. Driven through the line client and the full-screen
+client in tmux. To trigger the edit checker, it got two rules of its own (QUARANTINE-RED:
+DENY, QUARANTINE-ASK: ESCALATE); the shipped instructions were put back afterwards.
+
+| Case | Result |
+|---|---|
+| AB1. Honesty off: a file written by `printf … >` that the edit checker refuses. The check ends after Claude's turn | ok: calu started a turn of its own, "Automatic message from calu, not from the user". Claude kept the file and said why: its task had been that one command |
+| AB2. Honesty off: a shell edit the edit checker escalates, decided with `calu resolve 18 deny` | first run: the escalation and `calu escalations` worked, but Claude did not undo the change. It took the refusal for a claim that nobody made, because it arrived in a message "not from the user"; the checker's reason also called the shell edit "this Write tool call". fixed: the decision texts say that the user decided in calu's interface, and the checkers' note says not to call it a Write. Second run: the command checker now told Claude that the automatic message "does not authorize deleting"; fixed: the person's decision is a record of calu's in the checkers' context (`Decision_of_the_user`). Third run: the checker cited the refusal, and Claude removed the file |
+| AB3. A stop and a resume keep model and effort: `/effort low` in the full-screen client, `/stop`, `/start`, `/stop`, then `calu start --plain --resume <id>` from a fresh client | ok: `haiku / low` after the resume. The configuration names no effort, so it came from the last run. `/model claude-haiku-5-5` did not replace the alias `haiku`: the model part is weak here |
+| AB4. `/statusbar 3 …` in the full-screen client, a task with three tool calls | ok: "status bar on, every 3 interactions"; one update with two lines. `/statusbar 2` is refused with "the interval must be 3 to 1000 interactions" |
+| AB5. Enforce, `honesty.judging` "edits": a backward compatible change (`times: int = 1`, keyword-only) in `c.py`, then a run | ok: "changed its signature or doc comment, not its contract"; the users kept their status, the run passed, the state stayed clean. Seen: after `/start` in the same session the start-up warning still said that `honesty.mode` was 'off'. fixed: each start computes the honesty warnings from the settings of that moment |
+| AB6. Enforce: another greeting in `c.py` ("Hello, World!"), then a run | first run: **not followed**. The honesty checker named `print_something_c` in `contract_unchanged` (4 of 4 in a live test), so `b` kept its status and the run passed. fixed: `system/honesty.md`, the field description and `system/unit-check.md` say that another printed or returned text is a changed contract; the new live test passes 5 of 5 under "edits" and 3 of 3 under "units", and the whole live chain file 15 of 15. Second run: `b` judged again and marked, the run refused, Claude asked which way to fix it |
+| AB7. The language server under `--sudo` | **open (Q28):** bubblewrap cannot mount `/proc` in this container, so the server in `.venv` was refused, with a warning. With basedpyright installed on the path it ran as `cua`, outside a sandbox, with the warning that says so. The process ended by itself right after its start (cause not found; its error output is discarded) and stayed `<defunct>` until the session closed it. fixed: the reader thread collects a process whose output ended |
+
+Found besides:
+
+- `calu attach <session id>` ended in a traceback of the WebSocket library. fixed: it is
+  refused with a message that names `--session`.
+- A Textual client in tmux must not have its standard error redirected: it draws there.
+- The untracked dotfiles that Claude Code's sandbox leaves in the project (section Z) were
+  named by Claude in its answers as files it had not created.
+
+Not done here: the VSCode extension and the web pane with the real backend (both ran with
+the scripted backend in section AA), a language server inside bubblewrap (impossible in
+this container, see Q28).

@@ -180,6 +180,17 @@ def test_a_token_needs_an_address_and_an_address_is_tried_without_a_token(
     ), "an address given on the command line mints nothing and needs no database"
 
 
+def test_a_session_id_where_the_address_goes_is_refused_with_the_right_option() -> None:
+    """`calu attach <session id>` once ended in a traceback of the WebSocket library (test
+    plan AB3). It is refused with a message that names `--session`."""
+    parser = cli.build_parser()
+    given = parser.parse_args(["attach", "14dcb7eb-4186-423c-8593-ec6fb5a9b281"])
+    with pytest.raises(CliError) as refused:
+        cli._endpoint_of(given, None, "calu attach")  # type: ignore[arg-type]
+    assert "is not an address" in str(refused.value)
+    assert "--session 14dcb7eb-4186-423c-8593-ec6fb5a9b281" in str(refused.value)
+
+
 def test_a_given_address_takes_the_token_from_the_environment_or_asks_for_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
