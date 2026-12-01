@@ -86,10 +86,10 @@ def test_calu_web_refuses_a_reachable_address_before_asking_for_a_password(
 ) -> None:
     """The one wiring of `calu web` worth a test: which interface it binds (D121).
 
-    The web interface has no login, so binding a reachable address hands everything the `admin`
-    credential can do to whoever finds the port. The refusal has to come **before** the
-    credential is read, or a user who mistyped `--host` is first asked for a password and then
-    refused.
+    One password protects everything the web interface can do, so `calu web` serves the
+    loopback interface only and refuses a reachable address. The refusal has to come
+    **before** a password is asked for, or a user who mistyped `--host` is first asked for
+    one and then refused.
     """
     from calu import cli
     from calu.credentials import CredentialStore

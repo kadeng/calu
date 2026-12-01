@@ -501,7 +501,11 @@ async def test_u7_a_copy_of_a_verified_worktree_file_is_verified_without_a_head_
 async def test_files_of_an_outside_worktree_count_only_with_a_persons_certification(
     repo: Path,
 ) -> None:
-    """The owner's decision: with honesty on, an outside worktree needs "user" trust."""
+    """The owner's decision: with honesty on, an outside worktree needs "user" trust.
+
+    The test adds a worktree on a new branch `out` in the directory `outside` beside the
+    test repository, with `git worktree add`. Both lie below pytest's temporary directory.
+    """
     import anyio
 
     from calu.protocol.messages import ChatSendParams, EscalationRequest, TurnResult
