@@ -159,6 +159,13 @@ What the webview shows:
   - the dot of the dropdown button pulses (`dot connecting`).
 - The host drops such a message while one runs and says so with `HostUi.flash`.
 - A failed restore of the history is a warning notice in the chat.
+- Time limit: an action other than `history` that still runs after `BUSY_LIMIT_MS` (60 s)
+  is released. The host dispatches `ui.busy {id}`, so the controls work again, and one
+  warning notice (`busyTimeoutText`): `No answer after 60 seconds: "<text>". The session
+  controls can be used again. The request was not cancelled; if its answer still comes, it is
+  handled then.` The bridge request is not cancelled. When it ends later, the host dispatches
+  nothing for it. A run of the same id started after the release has its own entry. A later
+  step of the old run (`say`) does not change that entry. `history` has no time limit.
 
 ### Messages webview → host (`WebviewMessage` in `src/shared/messages.ts`)
 

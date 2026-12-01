@@ -21,7 +21,7 @@
 import type { IdeAttachResult } from '../bridgeProtocol';
 import type { ChatSendParams } from '../protocol.generated';
 import { commentMessageText, type SentComment } from '../shared/commentMessage';
-import { BUSY_TEXT, BusyTracker, changesSession, sessionChangeBusy } from '../shared/busy';
+import { BUSY_TEXT, type BusyHandle, BusyTracker, changesSession, sessionChangeBusy } from '../shared/busy';
 import { buildHints } from '../shared/hints';
 import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
@@ -145,6 +145,8 @@ export class ChatHost implements Disposable {
   readonly sessions: Sessions;
   /** Shows the slow actions in the chat (`ui.busy`); shared with `sessions`. */
   private readonly busy: BusyTracker;
+  /** The run of `busy` "password" while an entered password is checked. */
+  private passwordCheck: BusyHandle | undefined;
   private nextSideId = 1;
   /** Time (ms) of the last `usage.get` request. */
   private lastUsageAt = 0;
@@ -229,10 +231,12 @@ export class ChatHost implements Disposable {
         }
       }),
       this.bridge.onLockedChange(() => this.updateHints()),
-      // An entered password is checked by a database login: say so until the answer came.
-      this.bridge.onPasswordCheck((checking) =>
-        this.dispatch({ method: 'ui.busy', params: checking ? { id: 'password', text: BUSY_TEXT.password } : { id: 'password' } }),
-      ),
+      // An entered password is checked by a database login: say so until the answer came, or
+      // until the time limit of `BusyTracker` released the controls.
+      this.bridge.onPasswordCheck((checking) => {
+        this.passwordCheck?.end();
+        this.passwordCheck = checking ? this.busy.hold('password', BUSY_TEXT.password) : undefined;
+      }),
       this.bridge.onNotification((notification) => {
         if (notification.method === 'session.event') {
           const method = notification.params.method;
@@ -259,12 +263,14 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Stop the timer and the subscriptions.
+   * Stop the timers (the refresh timer and the busy indicator's time limits) and the
+   * subscriptions.
    *
    * @returns Nothing.
    */
   dispose(): void {
     if (this.timer !== undefined) clearInterval(this.timer);
+    this.busy.dispose();
     for (const s of this.subscriptions.splice(0)) s.dispose();
   }
 
@@ -608,20 +614,20 @@ export class ChatHost implements Disposable {
    * @returns A promise that resolves when all of it was tried (never rejects).
    */
   async connectWorkspace(mayAsk: boolean): Promise<void> {
-    await this.busy.run('connect', BUSY_TEXT.checking, async () => {
+    await this.busy.run('connect', BUSY_TEXT.checking, async (say) => {
       const status = await this.sessions.refreshStatus();
       this.bridge.noteStatusLocked(status?.locked === true);
       if (status?.locked && mayAsk && this.chat.isVisible && !this.askedAtStart) {
         this.askedAtStart = true;
-        this.busy.say('connect', BUSY_TEXT.waitingPassword);
+        say(BUSY_TEXT.waitingPassword);
         if (!(await this.bridge.unlock().catch(() => false))) return;
-        this.busy.say('connect', BUSY_TEXT.checking);
+        say(BUSY_TEXT.checking);
         await this.sessions.refreshStatus();
       }
       const before = this.sessions.lastAttachedId;
       const afterSeq = before !== null && this.chat.state.session.sessionId === before ? this.chat.state.lastSeq : 0;
       if (!(await this.sessions.reattach(afterSeq))) await this.sessions.attach(null, true);
-      this.busy.say('connect', BUSY_TEXT.list);
+      say(BUSY_TEXT.list);
       await this.sessions.refresh();
     });
   }
