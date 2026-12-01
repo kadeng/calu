@@ -17,7 +17,9 @@ verify. What is read from it is therefore handed to the checkers as a report abo
 conversation, never as words of the user that calu witnessed.
 """
 
+import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -160,18 +162,98 @@ def user_inputs(session_id: str, directory: Path) -> list[str]:
     ]
 
 
-def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> list[TurnText]:
+@dataclass(frozen=True)
+class _Entry:
+    """A user or assistant entry of the main conversation of a transcript."""
+
+    type: str
+    uuid: str
+    message: dict[str, Any]
+
+
+def _whole_conversation(session_id: str, directory: Path) -> list[Any]:
+    """Read the user and assistant entries of a conversation's transcript, compactions included.
+
+    Claude Code's public reader (`get_session_messages`) follows the conversation from its
+    end back to its last compaction only. What came before a compaction is still in the
+    file, but not in its answer, so a long conversation would lose most of its turns. This
+    reads the whole file, line by line. File order is the order in which Claude Code wrote
+    the entries. The file is found by the Agent SDK's own lookup
+    (`_resolve_session_file_path`, which the SDK does not export). If a later SDK lacks it,
+    the public reader is used, with its limit.
+
+    Left out: entries of subagents (`isSidechain`) and teams, and Claude Code's own notes
+    (`isMeta`).
+
+    Args:
+        session_id: The Claude session id.
+        directory: The project directory the conversation belongs to.
+
+    Returns:
+        The entries, each with `type`, `uuid` and `message`; empty if there is no transcript.
+
+    Raises:
+        OSError: If the file cannot be read.
+        ValueError: If the file is not UTF-8 text, or the public reader refuses the session id.
+    """
+    try:
+        from claude_agent_sdk._internal.sessions import _resolve_session_file_path
+    except ImportError:
+        from claude_agent_sdk import get_session_messages
+
+        return list(get_session_messages(session_id, directory=str(directory)))
+    path = _resolve_session_file_path(session_id, str(directory))
+    if path is None:
+        return []
+    found: list[Any] = []
+    with path.open(encoding="utf-8") as lines:
+        for line in lines:
+            # Most lines are requests and other records of Claude Code; they are not parsed.
+            if '"user"' not in line and '"assistant"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                not isinstance(entry, dict)
+                or entry.get("type") not in ("user", "assistant")
+                or not isinstance(entry.get("uuid"), str)
+                or entry.get("isSidechain")
+                or entry.get("isMeta")
+                or entry.get("teamName")
+            ):
+                continue
+            message = entry.get("message")
+            found.append(
+                _Entry(entry["type"], entry["uuid"], message if isinstance(message, dict) else {})
+            )
+    return found
+
+
+def turn_texts(
+    session_id: str,
+    prompt_uuids: list[str],
+    directory: Path,
+    last_entries: Mapping[str, str] | None = None,
+) -> list[TurnText]:
     """Read what Claude wrote and thought in some turns of a conversation, from its transcript.
 
-    A turn starts at the user entry whose uuid is one of `prompt_uuids` and ends before the
-    next such entry. Every text block and every thinking block with readable text of the main
-    agent's answers in between is taken, in order. Each one is tied to the tool call that came
-    next in the turn, so that a client can show it before that call.
+    The whole transcript is read, also what came before a compaction (`_whole_conversation`;
+    with an SDK that lacks the lookup it uses, only what came after the last one). A turn
+    starts at the user entry whose uuid is one of `prompt_uuids`. It ends after its
+    last entry, if `last_entries` names it, else before the next of the `prompt_uuids`. Every
+    text block and every thinking block with readable text of the main agent's answers in
+    between is taken, in order. Each one is tied to the tool call that came next in the turn,
+    so that a client can show it before that call.
 
     Args:
         session_id: The Claude session id.
         prompt_uuids: The prompt uuids of the turns (`TurnRecord.prompt_uuid`).
         directory: The project directory the conversation belongs to.
+        last_entries: Prompt uuid -> the uuid of the turn's last assistant entry
+            (`TurnRecord.last_entry_uuid`). With it, what follows a turn in the transcript
+            and is not one of the wanted turns (a turn a fork dropped) is not taken.
 
     Returns:
         The texts, oldest first, at most `MAX_TEXTS` (the latest ones). Empty if there is no
@@ -180,10 +262,9 @@ def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> lis
     wanted = {uuid for uuid in prompt_uuids if uuid}
     if not wanted:
         return []
+    ends = {prompt: last for prompt, last in (last_entries or {}).items() if last}
     try:
-        from claude_agent_sdk import get_session_messages
-
-        messages = get_session_messages(session_id, directory=str(directory))
+        messages = _whole_conversation(session_id, directory)
     except (OSError, ValueError) as exc:
         log.warning("reading the transcript of %s failed: %s", session_id, exc)
         return []
@@ -226,6 +307,10 @@ def turn_texts(session_id: str, prompt_uuids: list[str], directory: Path) -> lis
             elif kind == "tool_use":
                 flush(str(block.get("id", "")) or None, calls)
                 calls += 1
+        if ends.get(turn) == entry.uuid:
+            # The turn's last entry: what follows until the next wanted prompt is not its.
+            flush(None, None)
+            turn = None
     flush(None, None)
     return found[-MAX_TEXTS:]
 

@@ -1,6 +1,7 @@
 """The web interface against a real database: the pages, resolving, minting, editing."""
 
 import socket
+from datetime import UTC, datetime
 
 import httpx
 import psycopg
@@ -828,6 +829,88 @@ async def test_a_fork_point_spans_the_runs_of_one_conversation(db_url: str) -> N
         assert point.resume_at == "a1" and point.drops_turn == "p2"
         # The session page of the second run offers it as well.
         assert [p.turn for p in await herd.fork_points(db, second_id)] == [2]
+    finally:
+        await conn.close()
+
+
+async def test_the_page_of_a_fork_shows_the_conversation_it_inherited(db_url: str) -> None:
+    """The bug of 2026-12-01: the page of a fork showed only the turns the fork copied for
+    its checkers, so a long conversation was all but gone.
+
+    The fork's page shows every turn below the fork point with its tool calls, also the
+    turns folded into the chat summary, and none the fork dropped. The page of a resumed
+    conversation's second run shows the first run's turns too. A checker run is shown with
+    the step it judged, although `seq` repeats across the rows."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        origin = DatabaseSessionStore(db)
+        await origin.start(IDENTITY)
+        await origin.set_claude_session("claude-long")
+        for number in (1, 2, 3):
+            await origin.save_turn(
+                TurnRecord(
+                    index=number,
+                    user_inputs=[f"request {number}"],
+                    answer="ok",
+                    prompt_uuid=f"p{number}",
+                    last_entry_uuid=f"a{number}",
+                    ended_at=datetime.now(UTC),
+                )
+            )
+            step_id = await origin.add_step(
+                StepRow(
+                    seq=1 if number == 1 else number,
+                    turn=number,
+                    tool_name="Bash",
+                    tool_input={"command": f"command {number}"},
+                )
+            )
+            await origin.decide_step(
+                step_id, StepDecision(decision="pass", summary=f"what step {number} does")
+            )
+        await origin.save_summary("covers 1", 1)
+        await origin.mark_folded(1)
+        await origin.end("stopped")
+
+        # A fork before turn 3, as `Session.start` makes it: only turn 2 is copied.
+        fork = DatabaseSessionStore(db)
+        fork_id = await fork.start(IDENTITY)
+        turns, _ = await fork.load_previous("claude-long")
+        await fork.set_claude_session("claude-fork")
+        await fork.set_fork_origin("claude-long", 3)
+        for turn in turns:
+            if turn.index < 3:
+                await fork.save_turn(turn)
+        await fork.save_turn(
+            TurnRecord(
+                index=3,
+                user_inputs=["another way"],
+                answer="done",
+                prompt_uuid="f3",
+                ended_at=datetime.now(UTC),
+            )
+        )
+        own = await fork.add_step(
+            StepRow(seq=1, turn=3, tool_name="Bash", tool_input={"command": "own command"})
+        )
+        await fork.decide_step(own, StepDecision(decision="pass", summary="what the fork does"))
+        await fork.add_checker_run(
+            own,
+            CheckerRun(checker_name="command", checker_version=1, model="test", decision="pass"),
+        )
+
+        async with await client_for(db) as client:
+            page = (await client.get(f"/sessions/{fork_id}?detail=full")).text
+            assert "request 1" in page, "the folded turn of the origin is missing"
+            assert "request 2" in page
+            assert "request 3" not in page, "the fork dropped turn 3"
+            assert "what step 1 does" in page and "what step 2 does" in page
+            assert "what step 3 does" not in page
+            assert "what the fork does" in page
+            # The fork's step has seq 1 like the origin's first step; its run is still its own.
+            assert page.count("judged by") == 1 and '/checkers/command"' in page
     finally:
         await conn.close()
 

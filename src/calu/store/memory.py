@@ -94,6 +94,11 @@ class MemorySessionStore:
     """Which agent started which; None means the main agent."""
     history: SessionHistoryResult | None = None
     """What `load_history` returns; None builds it from the stored turns."""
+    fork_origin: tuple[str, int | None] | None = None
+    """What `set_fork_origin` recorded: the conversation this session is a fork of, and the
+    first turn it dropped."""
+    origins: dict[str, list[str]] = field(default_factory=dict)
+    """What `conversation_origins` answers for a conversation, filled by a test."""
     trusted_commits: dict[str, TrustedCommit] = field(default_factory=dict)
     """The trusted commits by commit id, as `certify_commit` recorded them; a test may also
     fill it to stand for a certification made elsewhere."""
@@ -326,6 +331,22 @@ class MemorySessionStore:
             turns=[self.turns[number] for number in sorted(self.turns)],
             chat_summary=self.summaries[-1][0] if self.summaries else "",
         )
+
+    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+        """Name the conversations a conversation was forked from.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `origins` of that conversation if a test filled it; else, for this session's own
+            conversation, the origin `set_fork_origin` recorded; else nothing.
+        """
+        if claude_session_id in self.origins:
+            return list(self.origins[claude_session_id])
+        if self.fork_origin is not None and claude_session_id == self.claude_session_id:
+            return [self.fork_origin[0]]
+        return []
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash.

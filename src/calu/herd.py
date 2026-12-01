@@ -36,10 +36,25 @@ from calu.claude.transcripts import Transcript, transcripts, user_inputs
 from calu.context.foreign import own_words
 from calu.context.turns import TurnRecord
 from calu.db import Db
+from calu.store import lineage
 from calu.store.session import turn_record
 from calu.tokens import new_token, token_hash
 
 log = logging.getLogger(__name__)
+
+HISTORY_TURN_COLUMNS = (
+    b"t.number, t.user_inputs, t.steps, t.answer, t.narrated_answer, t.narrated,"
+    b" t.started_at, t.ended_at"
+)
+"""The columns of a turn that the history page reads (`turns`), in the order of
+`turn_record`."""
+
+HISTORY_STEP_COLUMNS = (
+    b"st.seq, st.turn, st.tool_name, st.decision, coalesce(st.reason, ''),"
+    b" coalesce(st.summary, ''), coalesce(st.result_summary, ''), st.created_at, st.agent_id,"
+    b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id"
+)
+"""The columns of a step that the history page reads (`steps`), in the order of `StepRow`."""
 
 STALE_AFTER_S = 60.0
 """Silence after which a session is called stale (agent/records/PLAN.md D56, D237).
@@ -994,10 +1009,45 @@ class StepRow:
     tool_input: dict[str, Any] = field(default_factory=dict)
     narration: str = ""
     """Claude's thinking and text before the step, in indirect speech ("" if not narrated)."""
+    id: int = 0
+    """The `steps` row's id; `seq` repeats across the rows of one conversation."""
+
+
+async def _history_scope(conn: psycopg.AsyncConnection, session_id: str) -> lineage.Scope:
+    """Name the rows of the conversation a session saw, for its history page.
+
+    These are the session's own row and the earlier rows of its conversation (a resume opens
+    a new row), and for a fork the rows of its origins up to the fork point
+    (`calu.store.lineage`). Rows of the conversation that started after this one are left
+    out.
+
+    Args:
+        conn: A connection with read access to `sessions`.
+        session_id: Id of the `sessions` row.
+
+    Returns:
+        The rows with their bounds; the session's own row alone if it has no Claude session
+        id.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    own = lineage.Scope([session_id], [0], [None], [None])
+    cur = await conn.execute(
+        b"SELECT claude_session_id, started_at FROM sessions WHERE id = %s::uuid", (session_id,)
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return own
+    found = await lineage.scope(conn, str(row[0]), until=row[1])
+    return found if session_id in found.session_ids else own
 
 
 async def steps(db: Db, session_id: str, limit: int = 200) -> list[StepRow]:
-    """Read the recorded steps of one session, oldest first.
+    """Read the recorded steps of the conversation a session saw, oldest first.
+
+    The rows are those of `_history_scope`: a resumed conversation shows the steps of its
+    earlier runs, and a fork those it inherited.
 
     Args:
         db: The connection.
@@ -1005,19 +1055,15 @@ async def steps(db: Db, session_id: str, limit: int = 200) -> list[StepRow]:
         limit: Maximum number of steps; the newest ones are kept if there are more.
 
     Returns:
-        The steps, oldest first.
+        The steps, oldest first, ordered by the time they were recorded.
 
     Raises:
         psycopg.Error: On database errors.
     """
-    found = await db.all(
-        "SELECT seq, turn, tool_name, decision, coalesce(reason, ''), coalesce(summary, ''),"
-        " coalesce(result_summary, ''), created_at, agent_id, wrote, tool_input,"
-        " coalesce(narration, '')"
-        " FROM steps WHERE session_id = %s::uuid ORDER BY seq DESC LIMIT %s",
-        (session_id, limit),
-    )
-    return [StepRow(*row) for row in reversed(found)]
+    async with db.exclusive() as conn:
+        rows = await _history_scope(conn, session_id)
+        found = await lineage.step_rows(conn, rows, HISTORY_STEP_COLUMNS, limit)
+    return [StepRow(*row) for row in found]
 
 
 @dataclass(frozen=True)
@@ -1126,12 +1172,15 @@ async def fork_points(db: Db, session_id: str) -> list[ForkPoint]:
 
 
 async def turns(db: Db, session_id: str, limit: int = 50) -> list[TurnRecord]:
-    """Read the recorded turns of one session, oldest first.
+    """Read the recorded turns of the conversation a session saw, oldest first.
 
     A turn is the conversation as the **checkers** see it: the user's messages verbatim, one
     record per step, and Claude's answer (narrated in indirect speech if narration was on).
     `TurnRecord.render()` turns it into the Markdown a checker reads, which is what the web
     interface shows as the "narrated summary" level of detail.
+
+    The rows are those of `_history_scope`: a resumed conversation shows the turns of its
+    earlier runs, and a fork those it inherited, also the ones folded into the chat summary.
 
     Args:
         db: The connection.
@@ -1139,18 +1188,33 @@ async def turns(db: Db, session_id: str, limit: int = 50) -> list[TurnRecord]:
         limit: Maximum number of turns; the newest ones are kept if there are more.
 
     Returns:
-        The turns, oldest first.
+        The turns, oldest first, one per turn number.
 
     Raises:
         psycopg.Error: On database errors.
     """
-    rows = await db.all(
-        "SELECT number, user_inputs, steps, answer, narrated_answer, narrated,"
-        " started_at, ended_at FROM turns WHERE session_id = %s::uuid"
-        " ORDER BY number DESC LIMIT %s",
-        (session_id, limit),
-    )
-    return [turn_record(row) for row in reversed(rows)]
+    async with db.exclusive() as conn:
+        rows = await _history_scope(conn, session_id)
+        found = await lineage.turn_rows(conn, rows, HISTORY_TURN_COLUMNS, limit)
+    return [turn_record(row) for row in found]
+
+
+async def turn_count(db: Db, session_id: str) -> int:
+    """Count the turns of the conversation a session saw (`_history_scope`).
+
+    Args:
+        db: The connection.
+        session_id: Id of the `sessions` row.
+
+    Returns:
+        The number of different turn numbers.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    async with db.exclusive() as conn:
+        rows = await _history_scope(conn, session_id)
+        return await lineage.turn_count(conn, rows)
 
 
 @dataclass(frozen=True)
@@ -1472,28 +1536,29 @@ async def escalation_context(db: Db, escalation_id: int) -> dict[str, Any]:
     return context if isinstance(context, dict) else {}
 
 
-async def checker_runs(db: Db, session_id: str, limit: int = 200) -> dict[int, list[str]]:
-    """Read which checkers judged which step of a session.
+async def checker_runs(db: Db, step_ids: Sequence[int]) -> dict[int, list[str]]:
+    """Read which checkers judged some steps.
 
     Args:
         db: The connection.
-        session_id: Id of the `sessions` row.
-        limit: Maximum number of rows to read.
+        step_ids: Ids of `steps` rows (`StepRow.id`).
 
     Returns:
-        For each step sequence number, the checker names that ran for it, in order.
+        For each of the steps that a checker judged, by its id, the checker names that ran
+        for it, in order.
 
     Raises:
         psycopg.Error: On database errors.
     """
+    if not step_ids:
+        return {}
     rows = await db.all(
-        "SELECT s.seq, r.checker_name FROM checker_runs r JOIN steps s ON s.id = r.step_id"
-        " WHERE s.session_id = %s::uuid ORDER BY r.id LIMIT %s",
-        (session_id, limit),
+        "SELECT step_id, checker_name FROM checker_runs WHERE step_id = ANY(%s) ORDER BY id",
+        (list(step_ids),),
     )
     found: dict[int, list[str]] = {}
-    for seq, name in rows:
-        found.setdefault(int(seq), []).append(str(name))
+    for step_id, name in rows:
+        found.setdefault(int(step_id), []).append(str(name))
     return found
 
 

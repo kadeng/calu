@@ -713,7 +713,9 @@ async def test_the_history_of_a_fork_holds_the_turns_it_inherited(db_url: str) -
     `session.history`. The fork stores the turns it inherited under its own row (D36).
 
     Each turn keeps its steps as the turn records hold them (tool, decision, summary) and the
-    prompt uuids that a client forks by. The `steps` rows are those the fork ran itself.
+    prompt uuids that a client forks by. This fork records no origin (as one made before
+    migration 0034), so the `steps` rows are those it ran itself. With an origin, the history
+    also reads the origin's (`test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point`).
     """
     store, conn = await session_store(db_url)
     try:
@@ -762,6 +764,107 @@ async def test_the_history_of_a_fork_holds_the_turns_it_inherited(db_url: str) -
             (3, "another way"),
         ]
         assert [(s.turn, s.tool_input["command"]) for s in after.steps] == [(3, "new")]
+    finally:
+        await conn.close()
+
+
+async def fork_of(
+    conn: psycopg.AsyncConnection, origin: str, before: int | None, fork_id: str
+) -> DatabaseSessionStore:
+    """Start a fork as `Session.start` does, and store the turns it copies.
+
+    The fork reads its origin's context (`load_previous`, which also claims the origin's id
+    for the moment), keeps the turns below the fork point, takes its own Claude session id,
+    records its origin and stores the kept turns under its own row.
+
+    Args:
+        conn: The test's connection (the user login).
+        origin: The Claude session id that is forked.
+        before: The first turn the fork drops; None keeps them all.
+        fork_id: The fork's own Claude session id.
+
+    Returns:
+        The fork's store.
+    """
+    fork = DatabaseSessionStore(Db(conn))
+    await fork.start(IDENTITY)
+    turns, _ = await fork.load_previous(origin)
+    kept = [turn for turn in turns if before is None or turn.index < before]
+    await fork.set_claude_session(fork_id)
+    await fork.set_fork_origin(origin, before)
+    for turn in kept:
+        await fork.save_turn(turn)
+    return fork
+
+
+async def test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point(db_url: str) -> None:
+    """The bug of 2026-12-01: after a fork of a long conversation the chat and the history
+    page showed almost nothing of it.
+
+    A fork copies only the turns its checkers still read, not those folded into the chat
+    summary, and none of the step rows. The history for a person therefore reads the origin
+    up to the fork point: every turn below it, folded or not, with its steps. It leaves out
+    the turns the fork dropped and what the origin recorded after the fork was made. A fork
+    of the fork reads both origins, with the lower fork point."""
+    store, conn = await session_store(db_url)
+    try:
+        await store.start(IDENTITY)
+        await store.set_claude_session("claude-origin")
+        for i in (1, 2, 3, 4):
+            await store.save_turn(finished(index=i, user_inputs=[f"turn {i}"], prompt_uuid=f"u{i}"))
+            await store.add_step(
+                StepRow(seq=i, turn=i, tool_name="Bash", tool_input={"command": f"step {i}"})
+            )
+        await store.save_summary("covers 1-2", 2)
+        await store.mark_folded(2)
+
+        fork = await fork_of(conn, "claude-origin", 4, "claude-fork")
+        # The origin goes on after the fork was made: none of this is the fork's.
+        await store.save_turn(finished(index=5, user_inputs=["turn 5"], prompt_uuid="u5"))
+        await store.add_step(
+            StepRow(seq=5, turn=5, tool_name="Bash", tool_input={"command": "step 5"})
+        )
+        # The fork's own turn takes the number of the first dropped one.
+        await fork.save_turn(finished(index=4, user_inputs=["another way"], prompt_uuid="f4"))
+        await fork.add_step(StepRow(seq=1, turn=4, tool_name="Bash", tool_input={"command": "new"}))
+
+        history = await fork.load_history()
+        assert [(t.index, t.user_inputs[0]) for t in history.turns] == [
+            (1, "turn 1"),
+            (2, "turn 2"),
+            (3, "turn 3"),
+            (4, "another way"),
+        ]
+        assert [s.tool_input["command"] for s in history.steps] == [
+            "step 1",
+            "step 2",
+            "step 3",
+            "new",
+        ]
+        assert history.chat_summary == "covers 1-2"
+        assert await fork.conversation_origins("claude-fork") == ["claude-origin"]
+
+        # A fork of the fork, before its turn 3.
+        second = await fork_of(conn, "claude-fork", 3, "claude-second")
+        await second.save_turn(finished(index=3, user_inputs=["third way"], prompt_uuid="s3"))
+        history = await second.load_history()
+        assert [(t.index, t.user_inputs[0]) for t in history.turns] == [
+            (1, "turn 1"),
+            (2, "turn 2"),
+            (3, "third way"),
+        ]
+        assert [s.tool_input["command"] for s in history.steps] == ["step 1", "step 2"]
+        assert await second.conversation_origins("claude-second") == [
+            "claude-fork",
+            "claude-origin",
+        ]
+
+        # A fork that keeps everything ends where the origin was when the fork was made.
+        whole = await fork_of(conn, "claude-origin", None, "claude-whole")
+        await store.save_turn(finished(index=6, user_inputs=["turn 6"], prompt_uuid="u6"))
+        history = await whole.load_history()
+        assert [t.index for t in history.turns] == [1, 2, 3, 4, 5]
+        assert "turn 6" not in [t.user_inputs[0] for t in history.turns]
     finally:
         await conn.close()
 

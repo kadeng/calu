@@ -79,7 +79,7 @@ session shows the real thinking as it streams.</p>
 <p class="empty">Nothing has been recorded for this session yet.</p>
 {% endif %}
 {% if turn_count > turns | length %}
-<p class="notice">This session has {{ turn_count }} turns; the newest {{ turns | length }} are shown
+<p class="notice">This conversation has {{ turn_count }} turns; the newest {{ turns | length }} are shown
   (turns {{ turns[0].index }} to {{ turns[-1].index }}), with at most {{ steps | length }} of the newest tool calls.</p>
 {% endif %}
 
@@ -127,9 +127,9 @@ session shows the real thinking as it streams.</p>
             {% if s.wrote.undeclared %}<strong class="count">(undeclared: {{ s.wrote.undeclared | join(', ') }})</strong>{% endif %}
           </p>
           {% endif %}
-          {% if runs.get(s.seq) %}
+          {% if runs.get(s.id) %}
           <p class="muted">judged by
-            {% for name in runs.get(s.seq, []) %}<a href="{{ url_for('checker', name=name) }}">{{ name }}</a>{{ ', ' if not loop.last }}{% endfor %}
+            {% for name in runs.get(s.id, []) %}<a href="{{ url_for('checker', name=name) }}">{{ name }}</a>{{ ', ' if not loop.last }}{% endfor %}
           </p>
           {% endif %}
           {% if s.wrote and s.wrote.overlapping %}<p class="muted">overlapping calls: these paths cannot be attributed to this step alone</p>{% endif %}

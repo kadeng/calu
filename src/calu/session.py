@@ -131,7 +131,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import anyio
 from anyio.abc import TaskGroup
@@ -809,6 +809,33 @@ class SessionError(Exception):
     """A request cannot be served in the current state (reported to the client)."""
 
 
+class TranscriptTexts(Protocol):
+    """Reads Claude's texts and thinking summaries of some turns from a transcript.
+
+    It is `calu.claude.transcripts.turn_texts` with the project directory given, and may
+    block.
+    """
+
+    def __call__(
+        self,
+        session_id: str,
+        prompt_uuids: list[str],
+        *,
+        last_entries: Mapping[str, str] | None = None,
+    ) -> list[TurnText]:
+        """Read the texts.
+
+        Args:
+            session_id: The Claude session id of the conversation.
+            prompt_uuids: The prompt uuids of the turns.
+            last_entries: Prompt uuid -> the uuid of the turn's last entry, where known.
+
+        Returns:
+            The texts, oldest first.
+        """
+        ...
+
+
 def session_os_user() -> str:
     """Name the OS user a session works for, for its `sessions` row.
 
@@ -841,7 +868,7 @@ class Session:
         startup_warnings: Sequence[str] = (),
         snapshot_root: Path | None = None,
         transcript_inputs: Callable[[str], list[str]] | None = None,
-        transcript_texts: Callable[[str, list[str]], list[TurnText]] | None = None,
+        transcript_texts: TranscriptTexts | None = None,
         secret_env: Collection[str] = (),
         auto_resume: bool = False,
     ) -> None:
@@ -871,8 +898,8 @@ class Session:
                 because it was started without calu (agent/records/PLAN.md D209); None starts such a
                 session without that context.
             transcript_texts: Reads Claude's texts and thinking summaries of some turns from
-                Claude Code's transcript, by Claude session id and the turns' prompt uuids
-                (`calu.claude.transcripts.turn_texts`; it may block). None leaves them out of
+                Claude Code's transcript, by Claude session id, the turns' prompt uuids and
+                their last entries (`TranscriptTexts`; it may block). None leaves them out of
                 `history`.
             secret_env: Names of environment variables whose values are secret (the ones calu
                 hides from Claude Code, `calu.config.load_secrets`). A session trace never
@@ -4220,30 +4247,62 @@ class Session:
     async def _with_texts(self, result: SessionHistoryResult) -> SessionHistoryResult:
         """Add Claude's texts and thinking summaries of the recorded turns to a history.
 
-        They come from Claude Code's transcript of the conversation (`transcript_texts`), by
-        the turns' prompt uuids, and are meant for the user's view only.
+        They come from Claude Code's transcripts (`transcript_texts`), by the turns' prompt
+        uuids and last entries. They are meant for the user's view only.
 
-        Side effects: reads the transcript in a worker thread.
+        The conversation's own transcript is read first. A fork's transcript holds a copy of
+        its origin only from the origin's last compaction on. The turns not found there are
+        looked up in the transcript of each origin (`SessionStore.conversation_origins`),
+        nearest first, until every turn was found.
+
+        Side effects: reads the transcripts in a worker thread; asks the store for the
+        origins.
 
         Args:
             result: The history from the store.
 
         Returns:
             The history with `texts`; unchanged without a transcript reader, without a Claude
-            session id, or if reading fails (the error is logged).
+            session id, or if reading the conversation's own transcript fails. A failure is
+            logged; one of an origin's transcript only leaves its turns without texts.
         """
         if self.transcript_texts is None or not result.claude_session_id or not result.turns:
             return result
         by_uuid = {turn.prompt_uuid: turn.index for turn in result.turns if turn.prompt_uuid}
+        ends = {
+            turn.prompt_uuid: turn.last_entry_uuid
+            for turn in result.turns
+            if turn.prompt_uuid and turn.last_entry_uuid
+        }
+        read = functools.partial(self.transcript_texts, last_entries=ends)
         try:
-            texts = await anyio.to_thread.run_sync(
-                self.transcript_texts, result.claude_session_id, list(by_uuid)
-            )
+            texts = await anyio.to_thread.run_sync(read, result.claude_session_id, list(by_uuid))
         except Exception:
             log.exception(
                 "reading the texts of %s from its transcript failed", result.claude_session_id
             )
             return result
+        missing = set(by_uuid) - {text.prompt_uuid for text in texts}
+        origins: list[str] = []
+        if missing:
+            try:
+                origins = await self.store.conversation_origins(result.claude_session_id)
+            except Exception:
+                log.exception("reading the origins of %s failed", result.claude_session_id)
+        for origin in origins:
+            if not missing:
+                break
+            try:
+                # Every prompt uuid, so that the turns end where they do in this transcript.
+                found = await anyio.to_thread.run_sync(read, origin, list(by_uuid))
+            except Exception:
+                log.exception("reading the texts of %s from its transcript failed", origin)
+                continue
+            taken = [text for text in found if text.prompt_uuid in missing]
+            texts += taken
+            missing -= {text.prompt_uuid for text in taken}
+        # In the order of the turns, as one transcript gives them.
+        texts.sort(key=lambda text: by_uuid.get(text.prompt_uuid, 0))
         return result.model_copy(
             update={
                 "texts": [

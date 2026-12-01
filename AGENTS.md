@@ -72,7 +72,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `src/calu/temp_rules.py` | Temporary rules for the command, edit and changeset checkers (`agent/records/notes/temporary-rules-design.md`): durations of 1m to 7d, scopes (session = one conversation, project, global), adding, listing and removing them in the table `temporary_rules` (migration 0002), and the part of the checkers' prompt that lists the rules that apply now |
 | `src/calu/steps.py` | Stateless helpers about one tool call: its paths relative to the project directory, the file an edit targets, the summary of its result |
 | `src/calu/run_state.py` | What the session knows about one run (`RunState`) and about one tool call (`PerCall`); a start replaces it, so each run begins from the defaults |
-| `src/calu/store/` | The database as the session sees it: configuration in (`config.py`), history and escalations out (`session.py`), in-memory twin for tests (`memory.py`), trusted commits and trusted file contents (`trust.py`) |
+| `src/calu/store/` | The database as the session sees it: which rows make up a conversation's history across resumes and forks (`lineage.py`, used by the session's replay and the web's session page), configuration in (`config.py`), history and escalations out (`session.py`), in-memory twin for tests (`memory.py`), trusted commits and trusted file contents (`trust.py`) |
 | `src/calu/herd.py` | `calu sessions`, `calu list-sessions`, `calu escalations`, `calu resolve`, `calu token` (database only) |
 | `src/calu/admin.py` | `calu project`, `calu config`, `calu checker`, `calu rules`: changing what steers the checkers |
 | `src/calu/evals/` | `calu evals`: evaluation cases, checker runs and their metrics |
