@@ -2584,3 +2584,69 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
     await run_turns(session, rec)
     assert seen == []
     assert "build/tool.py" not in rec.of(HonestyUpdate)[-1].unreviewed
+
+
+class OutliningIndex:
+    """A stand-in for a language server's index: every line lies in the unit `fields`."""
+
+    def __init__(self) -> None:
+        """Start with no question asked."""
+        self.asked: list[tuple[str, int]] = []
+
+    async def units_around(self, places: Sequence[tuple[str, int]]) -> list[str | None]:
+        """Name `fields` for each place and keep the places.
+
+        Args:
+            places: (file, line) per changed line.
+
+        Returns:
+            "fields" per place.
+        """
+        self.asked += places
+        return ["fields" for _place in places]
+
+
+async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The change-review design, section 6: the language server's outline, cut with the
+    changed lines, names the unit `fields`, and the review judges that unit, not the whole
+    file. The changed line of the diff is the one asked about."""
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+    )
+    index = OutliningIndex()
+    monkeypatch.setattr(session, "_navigator_for", lambda path, keep=False: index)
+    await run_turns(session, rec)
+    tasks = sorted(text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen)
+    assert tasks[0].startswith("Judge the unit `fields` of file 1 (src/parser.py)")
+    assert not any(task.startswith("Judge file 1") for task in tasks)
+    changed = [n for n, line in enumerate(CHANGED.splitlines(), 1) if 'line.split(",")' in line]
+    assert index.asked == [("src/parser.py", changed[0])]
+    assert checks(rec)[0].decision is Decision.PASS
+
+
+@pytest.mark.skipif(not REAL_SERVER.is_file(), reason="basedpyright is not installed")
+async def test_a_real_language_server_names_the_changed_unit_for_its_own_task(repo: Path):
+    """The change-review design, section 6, with basedpyright's real language server and no
+    model: the change of `fields` makes the review judge the unit `fields`, not the whole
+    file. Starts that process inside bubblewrap where a sandbox can be started, else bare;
+    takes some seconds."""
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        dependents_navigator=[str(REAL_SERVER), "--stdio"],
+    )
+    await run_turns(session, rec)
+    tasks = [text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen]
+    assert any(task.startswith("Judge the unit `fields` of file 1") for task in tasks), tasks
+    assert not any(task.startswith("Judge file 1") for task in tasks), tasks
