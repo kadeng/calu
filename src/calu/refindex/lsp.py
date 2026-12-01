@@ -69,6 +69,9 @@ START_TIMEOUT_S = 60.0
 REQUEST_TIMEOUT_S = 30.0
 """Longest wait for the answer to one request."""
 
+REAP_WAIT_S = 5.0
+"""How long the reader thread waits for the server process to end after its output ended."""
+
 SETTLE_S = 2.0
 """How long the server is left alone after files were announced as changed: it rebuilds its
 file list in the background and reports no end of that (measured: a new file was seen 2 s
@@ -254,7 +257,9 @@ class LspClient:
         """Read the server's messages until its output ends (the reader thread).
 
         Side effects: stores answers and log messages, answers the server's own requests,
-        and sets `_ended` at the end of the output or at a message that cannot be read.
+        and sets `_ended` at the end of the output or at a message that cannot be read. At
+        the end of the output it also waits up to `REAP_WAIT_S` for the process to end, so
+        that a server that ended by itself does not stay a zombie until `close`.
         """
         process = self._process
         assert process is not None and process.stdout is not None
@@ -284,6 +289,10 @@ class LspClient:
         with self._changed:
             self._ended = True
             self._changed.notify_all()
+        try:
+            process.wait(timeout=REAP_WAIT_S)
+        except subprocess.TimeoutExpired:
+            pass  # still running with its output closed; `close` kills it
 
 
 @dataclass

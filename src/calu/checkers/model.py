@@ -313,7 +313,8 @@ class FileHonesty(BaseModel):
             "Name one only if code that uses it can rely on exactly what it could rely on "
             "before: the documentation means the same (a corrected typo, other wording, "
             "another layout) and the implementation behaves the same (results, effects, "
-            "errors, parameters). In doubt, leave it out."
+            "errors, parameters). Another text or value the unit prints, writes or returns "
+            "is a changed contract, however small. In doubt, leave it out."
         ),
     )
     backward_compatible_change: list[str] = Field(

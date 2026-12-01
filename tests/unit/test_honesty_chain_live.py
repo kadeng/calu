@@ -374,6 +374,46 @@ async def test_live_a_backward_compatible_change_leaves_the_callers_alone(
     )
 
 
+C_TIMES = '''"""The lowest level of the greeting."""
+
+
+def print_something_c(*, times: int = 1):
+    """Print "Hello World" `times` times (default: once)."""
+    for _ in range(times):
+        print("Hello World")
+'''
+
+C_TIMES_COMMA = C_TIMES.replace("Hello World", "Hello, World!")
+
+
+async def test_live_another_text_of_an_existing_call_is_followed_to_the_callers(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """`print_something_c` already has a parameter with a default (the state after the
+    backward compatible change). The edit changes only the greeting it prints, in the
+    code and in the doc comment. An existing call now behaves differently, so this is
+    neither a backward compatible change nor an unchanged contract: `print_something_b`,
+    whose doc comment names the old text, is judged again (test plan AB6, where Haiku
+    called it unchanged under `calu serve --sudo`).
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    commit(repo, {"src/c.py": C_TIMES, "src/b.py": B})
+
+    async def after(session: Session, rec: Any) -> None:
+        """The callers are followed: the log names a unit to judge again, not an unchanged
+        contract."""
+        assert "not its contract" not in logs(rec)
+        assert "src/c.py:print_something_c changed its signature or doc comment; " in logs(rec)
+
+    await play(
+        repo, [[write("src/c.py", C_TIMES_COMMA), bash("make test")]], checker_test_model, [after]
+    )
+
+
 CMP = '''"""Comparators."""
 
 

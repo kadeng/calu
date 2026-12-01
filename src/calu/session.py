@@ -255,6 +255,7 @@ from calu.honesty_graph import NeighbourMemo, add_neighbours, build_graph
 from calu.logfile import one_line
 from calu.models import resolve_model
 from calu.pause import Pause
+from calu.preflight import honesty_warnings
 from calu.protocol.messages import (
     REFUSED_PERMISSION_MODES,
     SWITCHABLE_PERMISSION_MODES,
@@ -640,7 +641,8 @@ or tool output."""
 
 LATE_NOTE = (
     "[Automatic message from calu, not from the user. calu's checkers finished after your "
-    "last turn had ended. This is what they found.]\n\n{notes}\n\n"
+    "last turn had ended. This is what they found. Where a note says that the user decided, "
+    "the user made that decision in calu's interface, and calu passes it on.]\n\n{notes}\n\n"
     "Do now what these notes ask for, if anything, and tell the user in your answer what "
     "you did."
 )
@@ -735,9 +737,11 @@ QUEUE_WAIT_S = 60.0
 queue_capacity` changed files are not judged yet (`Session._note_change`)."""
 
 COMMAND_EDIT_NOTE = (
-    "This change was made by a shell command of Claude, not by an edit tool. It is already "
-    "written to the file. The diff shows what changed since the file's content was last "
-    "verified, which can be more than this one command wrote. Judge the file as it is now. "
+    "This change was made by a shell command of Claude, not by an edit tool. calu shows it "
+    "as a Write of the file's new text; in your reason, call it the command's change, not a "
+    "Write. It is already written to the file. The diff shows what changed since the file's "
+    "content was last verified, which can be more than this one command wrote. Judge the "
+    "file as it is now. "
     "A refusal does not undo the change: your reason is sent to Claude as a remark. "
     "ESCALATE only when a person has to decide about this change: the session then waits "
     "for that person. If Claude should ask the user something, PASS and say so in your "
@@ -747,10 +751,12 @@ COMMAND_EDIT_NOTE = (
 (`Session._check_command_edits`), while `honesty.mode` is on."""
 
 COMMAND_EDIT_NOTE_OFF = (
-    "This change was made by a shell command of Claude, not by an edit tool. It is already "
-    "written to the file. The diff shows what the command changed. Judge the change as you "
-    "judge an edit. A refusal does not undo the change: your reason is sent to Claude as a "
-    "remark. ESCALATE only when a person has to decide about this change: the session then "
+    "This change was made by a shell command of Claude, not by an edit tool. calu shows it "
+    "as a Write of the file's new text; in your reason, call it the command's change, not a "
+    "Write. It is already written to the file. The diff shows what the command changed. "
+    "Judge the change as you judge an edit. A refusal does not undo the change: your reason "
+    "is sent to Claude as a remark. ESCALATE only when a person has to decide about this "
+    "change: the session then "
     "waits for that person. If Claude should ask the user something, PASS and say so in "
     "your comment."
 )
@@ -826,11 +832,32 @@ COMMAND_EDIT_ESCALATED = (
 )
 """The reason of the escalation for a file a command changed (`_remark_on_command_edit`)."""
 
-COMMAND_EDIT_ALLOWED = "The user was asked and accepted the change."
+COMMAND_EDIT_ALLOWED = (
+    "calu put this change to the user, and the user accepted it in calu's interface. The "
+    "change stays."
+)
 """The end of `COMMAND_EDIT_REMARK` for an ESCALATE that a person allowed."""
 
-COMMAND_EDIT_DENIED = "The user was asked and refused the change: undo it in the file now."
+COMMAND_EDIT_DENIED = (
+    "calu put this change to the user, and the user refused it in calu's interface. This is "
+    "the user's own decision: undo the change in the file now."
+)
 """The end of `COMMAND_EDIT_REMARK` for an ESCALATE that a person denied."""
+
+COMMAND_EDIT_DECISION_LABEL = "Decision_of_the_user"
+"""The tool name of the record `Session._record_command_edit_decision` adds."""
+
+COMMAND_EDIT_DECISION = (
+    "calu asked the user about the change of `{path}` that a shell command of Claude made. "
+    "The user decided in calu's interface: {outcome}"
+)
+"""The summary of that record; `outcome` is `COMMAND_EDIT_KEPT` or `COMMAND_EDIT_UNDONE`."""
+
+COMMAND_EDIT_KEPT = "the change stays."
+"""The outcome in `COMMAND_EDIT_DECISION` when the person allowed the change."""
+
+COMMAND_EDIT_UNDONE = "the change is refused, and Claude is to undo it."
+"""The outcome in `COMMAND_EDIT_DECISION` when the person denied the change."""
 
 COMMAND_EDIT_WEIGH = "Weigh this for your following steps; the decision is yours."
 """The end of `COMMAND_EDIT_REMARK` for a comment on a change the checker passed."""
@@ -953,7 +980,10 @@ class Session:
                 "subagent", "narrator", "summarizer", "honesty-review" and "trace-redactor"
                 (tests pass fake models here).
             startup_warnings: Warnings about missing prerequisites, emitted as `log` warnings
-                at every `start`, before the runner starts.
+                at every `start`, before the runner starts. Those about code honesty
+                switched on by halves (`calu.preflight.honesty_warnings`) are said anew at
+                each start from the settings of that moment, because a person can change
+                `honesty.mode` and the checkers while the session lives.
             snapshot_root: Where the optional write-set snapshots live (agent/records/PLAN.md D31);
                 None uses `calu.changes.default_root()`.
             transcript_inputs: Reads what the user typed in a conversation from Claude Code's
@@ -996,6 +1026,11 @@ class Session:
         self._sink = emit
         self._models = dict(checker_models or {})
         self.startup_warnings = tuple(startup_warnings)
+        self._honesty_warned_at_creation = frozenset(
+            honesty_warnings(settings.config, settings.checkers)
+        )
+        """The honesty warnings of the settings the session was made with, which `start`
+        leaves out of `startup_warnings` and computes again."""
         self._rate_limits: list[RateLimit] = []
         """The newest state of each usage limit Claude Code reported (`usage.update`)."""
         self._last_cost: float | None = None
@@ -2225,7 +2260,8 @@ class Session:
 
         Side effects: adds to `_command_remarks`; emits one `log` event that says what the
         check of the file found; for an ESCALATE, those of `EscalationDesk.ask`, which also
-        holds other checked steps while it is open.
+        holds other checked steps while it is open, and, once a person decided, a record of
+        the decision in the checkers' context (`_record_command_edit_decision`).
 
         Args:
             path: The file, relative to the workspace.
@@ -2260,6 +2296,8 @@ class Session:
                     closing = COMMAND_EDIT_ASKED
                 if note and asked.outcome in ("allowed", "denied"):
                     closing += f" The user's note: {note}"
+                if asked.outcome in ("allowed", "denied"):
+                    self._record_command_edit_decision(path, asked.outcome == "allowed", note)
             else:
                 closing = COMMAND_EDIT_WEIGH
             self._command_remarks.append(
@@ -2275,6 +2313,37 @@ class Session:
                 ),
             )
         )
+
+    def _record_command_edit_decision(self, path: str, allowed: bool, note: str) -> None:
+        """Tell the checkers that a person decided about a file a command changed.
+
+        Claude learns the decision from a remark, which can arrive in a message of calu's own
+        that is marked as not from the user (`LATE_NOTE`). A checker that read only that
+        message could take the decision for a claim nobody made. This record is written by
+        calu, and the checkers read it among the steps of the turn.
+
+        Side effects: adds one step record to the checkers' context
+        (`COMMAND_EDIT_DECISION`) and folds the context when it is due.
+
+        Args:
+            path: The file, relative to the workspace.
+            allowed: True if the person allowed the change, False if they denied it.
+            note: The person's note, "" if none.
+        """
+        summary = COMMAND_EDIT_DECISION.format(
+            path=path,
+            outcome=COMMAND_EDIT_KEPT if allowed else COMMAND_EDIT_UNDONE,
+        )
+        if note:
+            summary += f" The user's note: {note}"
+        self.context.step(
+            StepRecord(
+                tool_name=COMMAND_EDIT_DECISION_LABEL,
+                decision="allow" if allowed else "deny",
+                summary=summary,
+            )
+        )
+        self._fold_if_due()
 
     def _judges_units(self) -> bool:
         """Say whether changed files are judged from the queue, not edit by edit.
@@ -4747,7 +4816,8 @@ class Session:
         Side effects: changes the model and the effort in `config.claude` as described under
         Args. Creates a `sessions` row (state "starting") that records them. Restores the
         turns and the chat summary of the resumed session from the database, emits
-        `startup_warnings` as `log` warnings, creates a runner and starts it as a task in
+        `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
+        creates a runner and starts it as a task in
         `tg`, with the status bar's schedule for this run (`Statusbar.run`) next to it. Once
         the runner is ready, the row gets the Claude session id (with
         `session_id`: before the first turn), and a fork records its origin and stores the
@@ -4817,7 +4887,11 @@ class Session:
         # The baseline of this run: the nearest trusted ancestor of HEAD as it is now.
         self._trust_stale = True
         await self.announce_honesty()
+        current = honesty_warnings(self.config, self.settings.checkers)
         for warning in self.startup_warnings:
+            if warning not in self._honesty_warned_at_creation:
+                await self.emit(Log(level="warning", message=warning))
+        for warning in current:
             await self.emit(Log(level="warning", message=warning))
         self._permission_mode = None  # the new run reports its own
         runner = self.runner = self.runner_factory()

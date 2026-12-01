@@ -6,6 +6,7 @@ from a JSON file and reads no project file.
 
 import json
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 from calu.refindex import Place, Unit
-from calu.refindex.lsp import lsp_index
+from calu.refindex.lsp import LspClient, lsp_index
 from calu.refindex.model import Resolution
 from calu.refindex.navigator import NavigatorIndex, OutlineUnit, Position, name_column
 
@@ -275,3 +276,19 @@ def test_a_name_is_looked_for_only_on_an_existing_line(tmp_path: Path) -> None:
     assert name_column(tmp_path, "a.py", 1, "save") == 4
     assert name_column(tmp_path, "a.py", 0, "save") is None
     assert name_column(tmp_path, "a.py", 2, "save") is None
+
+
+def test_a_server_that_ends_by_itself_does_not_stay_a_zombie(tmp_path: Path) -> None:
+    """A server process that exits right after its start ends its output. The reader thread
+    then collects the process, so it does not stay a zombie until `close` (test plan AB6,
+    where a language server under `calu serve --sudo` stayed `<defunct>`). The test starts
+    a Python process that prints nothing and exits."""
+    client = LspClient((sys.executable, "-c", "pass"), tmp_path)
+    client.start()
+    process = client._process  # pyright: ignore[reportPrivateUsage]
+    assert process is not None
+    deadline = time.monotonic() + 10
+    while process.returncode is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert process.returncode == 0
+    client.close()

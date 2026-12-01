@@ -20,6 +20,7 @@ from pydantic_ai.models.function import FunctionModel
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.config import ChangesConfig, Config, HonestyConfig
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
+from calu.preflight import honesty_warnings
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import (
     ChatSendParams,
@@ -2351,8 +2352,8 @@ async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calu
 @pytest.mark.parametrize(
     ("decision", "expected"),
     [
-        ("allow", "The user was asked and accepted the change."),
-        ("deny", "The user was asked and refused the change: undo it in the file now."),
+        ("allow", "the user accepted it in calu's interface. The change stays."),
+        ("deny", "the user refused it in calu's interface. This is the user's own decision"),
     ],
 )
 async def test_the_edit_checker_can_put_a_command_edit_to_a_person(
@@ -2361,7 +2362,8 @@ async def test_the_edit_checker_can_put_a_command_edit_to_a_person(
     """The edit checker answers ESCALATE for a file a heredoc wrote. An escalation opens
     and names the file and that the change is written. After the person's decision the
     file is as the command left it, and Claude's main agent reads the outcome with the
-    person's note in the remark."""
+    person's note in the remark. The checkers' context holds calu's record of the
+    decision, so that a checker does not take calu's message for a claim nobody made."""
     text = CHANGED + "# calu:escalate\n"
     session, rec, _store = await session_on(
         repo,
@@ -2384,6 +2386,11 @@ async def test_the_edit_checker_can_put_a_command_edit_to_a_person(
     assert (repo / "src/parser.py").read_text(encoding="utf-8") == text
     (late,) = [e.text for e in rec.of(UserInput) if e.source == "system"]
     assert expected in late and "The user's note: my note" in late
+    # The checkers read the decision as calu's record, not only in calu's message.
+    seen = session.context.recent()
+    assert "[Decision_of_the_user, " + decision + "]" in seen
+    assert "calu asked the user about the change of `src/parser.py`" in seen
+    assert "The user's note: my note" in seen
 
 
 async def test_calu_starts_no_more_than_three_turns_in_a_row_for_its_findings(repo: Path):
@@ -2524,3 +2531,25 @@ async def test_a_mark_by_hand_needs_a_file_of_the_project(repo: Path):
     session, _rec, _store = await session_on(repo, [], mode="track")
     with pytest.raises(SessionError, match="no mark was opened"):
         await session.mark_by_hand("src/missing.py", "", "nothing here")
+
+
+async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: Path):
+    """The session is made with `honesty.mode` "off" and the honesty checker enabled, and
+    its start-up warnings hold the warning about that, as `calu.run` computes them once.
+    The first start says it. A person then sets the mode to "enforce" while the session
+    lives; the next start says the warning no more (test plan AB5, where a `/start` repeated
+    it after the change)."""
+    session, rec, _store = await session_on(repo, [], mode="off")
+    half = honesty_warnings(session.settings.config, session.settings.checkers)
+    assert len(half) == 1
+    session.startup_warnings = (*half, "another warning")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.stop()
+        assert logs(rec).count(half[0]) == 1
+        enforcing = Config(honesty=HonestyConfig(mode="enforce", dependents_navigator_auto=False))
+        session.apply_settings(default_settings(repo, enforcing, honesty=True))
+        await session.start(tg)
+        await session.stop()
+    assert logs(rec).count(half[0]) == 1
+    assert logs(rec).count("another warning") == 2

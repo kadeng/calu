@@ -4274,6 +4274,10 @@ def _with_shared_password(database: Target | None) -> Target | None:
     return database.model_copy(update={"auth": shared.auth})
 
 
+ADDRESS_SCHEMES = ("ws://", "wss://", "unix:")
+"""How the address of a session or a relay begins (`_endpoint_of`)."""
+
+
 def _endpoint_of(
     args: argparse.Namespace, store: CredentialStore, label: str, may_ask: bool = True
 ) -> Endpoint:
@@ -4294,12 +4298,19 @@ def _endpoint_of(
         The endpoint; `token_id` is set only when a token was minted here.
 
     Raises:
-        CliError: If a token was given without an address, or if no single session of this
-            directory is running. An address without a token is tried without one (D227).
+        CliError: If a token was given without an address, if the address is not one
+            (it starts neither with `ws://` nor `wss://` nor `unix:`, e.g. a session id put
+            where the address goes), or if no single session of this directory is running.
+            An address without a token is tried without one (D227).
     """
     _token_from_file(args)
     if args.token and not args.address:
         raise CliError("--token names the session's address too, e.g. ws://127.0.0.1:8765")
+    if args.address and not args.address.startswith(ADDRESS_SCHEMES):
+        raise CliError(
+            f"{args.address!r} is not an address (ws://..., wss://... or unix:...). To "
+            f"attach to a session by its id, use --session {args.address}"
+        )
     if args.address:
         # Without `--token` the client tries `CALU_TOKEN`, then none: a session started with
         # `--insecure` lets a local client in (D227); any other refuses, and on a terminal

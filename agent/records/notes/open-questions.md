@@ -71,3 +71,27 @@ whether it was set.
 - **Human diffs did not show up for the owner** (PLAN D253). Not diagnosed. The owner was
   asked which file, which VSCode folder and whether a session was attached, and was
   offered a log line per save that says why a save was not recorded. No answer yet.
+
+## Q28. The language server's sandbox where `/proc` cannot be mounted
+
+In a Docker container, bubblewrap cannot mount a new `/proc` ("Can't mount proc on
+/newroot/proc: Operation not permitted"; Docker masks `/proc`). Claude Code's own sandbox
+has the same limit there and works with `claude.sandbox.weaker_nested_sandbox`.
+calu's sandbox for the language server (`calu.refindex.launch.sandbox_prefix`) always asks
+for `--proc /proc`. So in such a container (test plan AB6):
+
+- a language server from the project's own tools (`.venv/bin`) is refused, because the
+  agent can write that file;
+- one from the path runs as the session's user and without calu's keys, but outside any
+  sandbox, with a warning;
+- without either, the word search alone finds the users of a changed unit (slower, more
+  model calls, nothing lost).
+
+A way out: when `--proc` fails, start the server with the host's `/proc` bound read-only
+(what Claude Code's weaker sandbox does too). The cost: the server can then read the
+`/proc` entries of other processes of the same user, among them `/proc/<pid>/environ`.
+Under `calu serve --sudo` calu runs as root and the server as the user, so calu's own
+environment stays out of reach; where calu runs as the same user as the server, it does
+not. Claude's recommendation: offer it only where calu runs as another user than the
+server, and only when `claude.sandbox.weaker_nested_sandbox` is on. Left as it is until
+the owner decides.
