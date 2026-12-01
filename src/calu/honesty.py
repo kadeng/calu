@@ -610,10 +610,10 @@ class HonestySnapshot:
     recheck: tuple[RecheckUnit, ...] = ()
     """The units to judge again because a unit they use changed its contract, oldest first."""
     review_due: bool = False
-    """True when files changed and their review has not run yet (`honesty.judging` "units":
-    a background review is due or running). The marks may then be about a content that is
-    gone, so a step that needs a clean state has the review run before it is refused for
-    them. Set by the session for the gate; a state's own `snapshot` leaves it False."""
+    """True when a review may still change the marks: an honesty review runs, or (with
+    `honesty.judging` "units") files changed and their background review is due. A step
+    that needs a clean state then waits for the review before it is refused for a mark.
+    Set by the session for the gate; a state's own `snapshot` leaves it False."""
 
     @property
     def clean(self) -> bool:
