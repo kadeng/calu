@@ -2553,3 +2553,34 @@ async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: 
         await session.stop()
     assert logs(rec).count(half[0]) == 1
     assert logs(rec).count("another warning") == 2
+
+
+async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_runs_it(
+    repo: Path,
+):
+    """The change-review design, section 9: `build/` is ignored, and `build/tool.py` was
+    written outside calu's view. A command that names it and runs project code makes it a
+    watched file, so the review judges it before the command runs. Under "track" the
+    command does not make it watched."""
+    (repo / "build").mkdir()
+    (repo / "build" / "tool.py").write_text("print('tool')\n", encoding="utf-8")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test build/tool.py")]],
+        models={"honesty-review": fake_reviewer(seen=seen)},
+    )
+    await run_turns(session, rec)
+    assert len(seen) == 1 and "build/tool.py" in seen[0]
+    assert checks(rec)[0].decision is Decision.PASS
+
+    seen.clear()
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test build/tool.py")]],
+        "track",
+        models={"honesty-review": fake_reviewer(seen=seen)},
+    )
+    await run_turns(session, rec)
+    assert seen == []
+    assert "build/tool.py" not in rec.of(HonestyUpdate)[-1].unreviewed
