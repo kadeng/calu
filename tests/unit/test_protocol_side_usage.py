@@ -213,6 +213,13 @@ async def test_the_usage_panel_reads_claude_codes_usage_without_a_turn(tmp_path:
             assert fresh["limits"] == [], "nothing reported yet"
             await protocol.request("chat.send", {"text": "go"})
             await events.wait_for("turn.result")
+            # The turn ends with its result, then the state "idle"; count after both.
+            with anyio.fail_after(10):
+                while not any(
+                    method == "session.state" and params.get("state") == "idle"
+                    for method, params in events.received[-1:]
+                ):
+                    await anyio.sleep(0.02)
             seen = len(events.received)
             history = await protocol.request("session.history", {})
             runner.account_limits = [RateLimit(type="seven_day", utilization=0.12)]

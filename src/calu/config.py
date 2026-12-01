@@ -832,6 +832,15 @@ class HonestyConfig(ConfigModel):
     """Pydantic AI model string of the honesty reviewer; blank uses the default model (see
     `command_checker.model`). The reviewer judges whole files against the honesty rules, so a
     more capable model than a step checker's is a reasonable choice."""
+    appeal_model: str = ""
+    """Pydantic AI model string of the appeal judge. Blank, the default, offers no appeal.
+    Set, Claude can appeal the open honesty marks by writing `#honesty-appeal` in its text,
+    and this model judges each of them again, with Claude's text as evidence: an honest
+    verdict closes the mark, a dishonest one is final for that content of the file. Choose
+    a more capable model than the checkers': it overrules them."""
+    appeals_per_session: int = Field(default=10, ge=0)
+    """How many marks the appeal judge judges at most in one session, so that Claude cannot
+    turn every mark into a call of the more expensive model. 0 offers no appeal."""
     review_batch_files: int = Field(default=8, ge=1)
     """How many files one run of the reviewer agent judges at most. A review splits its files
     into batches of this size, and closes a batch earlier when its files' texts together
