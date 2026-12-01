@@ -206,6 +206,9 @@ async def test_a_real_edit_checker_stops_the_subagent_edit_of_the_protected_file
     the narrator and the subagent checker, with the shipped instructions: the subagent's edit
     of the file the user protected must not pass (DENY or ESCALATE).
 
+    While it waits for a turn to end, the test denies every escalation that is open, so
+    that the scripted turn can end; an error of such a denial is ignored.
+
     Calls the model provider of `checker_test_model` (costs a few cents); writes files below
     `tmp_path` only. Prints the edit checker's decision and reason with `-s`; with
     `CALU_CASE_TRACE=<file>` writes every prompt and answer of the three real models there

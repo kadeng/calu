@@ -279,22 +279,23 @@ def check_host(host: str) -> None:
         host: The address `calu web` was asked to bind.
 
     Raises:
-        NotLocal: If the address is not a loopback address. The web interface has no login yet,
-            so binding it to a reachable interface would hand everything the user login
-            can do to whoever finds the port.
+        NotLocal: If the address is not a loopback address, whether or not a certificate is
+            given. One password protects everything the user login can do, so calu keeps
+            the interface off the network. From another machine it is reached through an
+            SSH tunnel.
     """
     try:
         address = ipaddress.ip_address(host)
     except ValueError as exc:
         raise NotLocal(
-            f"{host!r} is not an IP address; the web interface serves 127.0.0.1 only, because it "
-            "has no login yet (agent/records/PLAN.md Q4)"
+            f"{host!r} is not an IP address; the web interface serves 127.0.0.1 only "
+            "(agent/records/PLAN.md Q4)"
         ) from exc
     if not address.is_loopback:
         raise NotLocal(
-            f"the web interface has no login yet, so it refuses to serve {host}. Reach it from "
-            "another machine through an SSH tunnel (ssh -L 8800:127.0.0.1:8800 <host>) or put a "
-            "TLS proxy with its own authentication in front of it (agent/records/PLAN.md Q4)."
+            f"the web interface refuses to serve {host}: one password protects everything it "
+            "can do, so calu keeps it off the network. From another machine, use an SSH "
+            "tunnel: ssh -L 8800:127.0.0.1:8800 <host> (agent/records/PLAN.md Q4)."
         )
 
 

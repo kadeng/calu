@@ -165,7 +165,14 @@ def test_as_root_the_user_must_be_named(monkeypatch):
     assert build_parser().parse_args(["serve", "--user", "1000:1000"]).user == "1000:1000"
 
 
-def test_root_started_through_sudo_always_uses_the_system_directories():
+def test_root_uses_the_system_directories_and_keeps_only_one_it_chose_without_sudo():
+    """Three cases of `use_system_directories`:
+
+    - root through sudo: both directories become the system's, also one that was set (it
+      may be the invoking user's);
+    - root without sudo: a directory that is set is kept, the other becomes the system's;
+    - not root: nothing changes.
+    """
     through_sudo = {"SUDO_UID": "1000", "XDG_CONFIG_HOME": "/home/ada/.config"}
     asuser.use_system_directories(through_sudo, 0)
     assert (
