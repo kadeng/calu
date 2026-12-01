@@ -32,6 +32,52 @@ async def test_migrate_is_idempotent(db_url: str) -> None:
         await conn.close()
 
 
+async def test_migration_6_moves_the_stored_command_edits_setting(db_url: str) -> None:
+    """`honesty.check_command_edits` became `changes.check_command_edits`. The migration is
+    run once more over three settings rows written in the old form: one with other
+    `changes` settings, one without, and one that never held the old key.
+
+    - The value moves, and the other settings of both sections stay.
+    - A row without the old key is left as it is.
+    """
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        rows = {
+            ("global", ""): {
+                "honesty": {"mode": "track", "check_command_edits": False},
+                "changes": {"snapshot": True},
+            },
+            ("project", "one"): {"honesty": {"check_command_edits": True}},
+            ("project", "two"): {"honesty": {"mode": "enforce"}},
+        }
+        for (scope, scope_id), value in rows.items():
+            await conn.execute(
+                "INSERT INTO config (scope, scope_id, key, value) VALUES (%s, %s, 'settings', %s)",
+                (scope, scope_id, json.dumps(value)),
+            )
+        (sixth,) = [m for m in migrations() if m.version == 6]
+        await conn.execute(sixth.sql.encode())
+        cur = await conn.execute(
+            "SELECT scope, scope_id, value FROM config WHERE key = 'settings'"
+            " ORDER BY scope, scope_id"
+        )
+        assert await cur.fetchall() == [
+            (
+                "global",
+                "",
+                {
+                    "honesty": {"mode": "track"},
+                    "changes": {"snapshot": True, "check_command_edits": False},
+                },
+            ),
+            ("project", "one", {"honesty": {}, "changes": {"check_command_edits": True}}),
+            ("project", "two", {"honesty": {"mode": "enforce"}}),
+        ]
+    finally:
+        await conn.close()
+
+
 async def test_a_database_of_the_replaced_migrations_is_refused_until_it_is_reset(
     db_url: str,
 ) -> None:

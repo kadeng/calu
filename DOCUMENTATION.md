@@ -2213,7 +2213,7 @@ before it is written. Calu therefore checks it afterwards. With `honesty.mode` o
 | What a checker can do | Nothing is undone. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
 | When a checker escalates | An ESCALATE of the edit checker opens an escalation, and you decide. The change stays written either way: "allow" accepts it, "deny" tells Claude to undo it. A checker that only wants Claude to ask you something says so in a comment instead |
 | When Claude's turn has ended | The check can end after Claude's turn. Calu then starts a turn with the note, as a message marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
-| Switch | `honesty.check_command_edits` (on by default) |
+| Switch | `changes.check_command_edits` (on by default; until 2026-12-01 it was `honesty.check_command_edits`, and a stored value moves with the update) |
 
 With `honesty.mode` `off`, the same switch applies and three things differ:
 
@@ -2226,7 +2226,7 @@ With `honesty.mode` `off`, the same switch applies and three things differ:
 Not covered in either case: a deleted file, and a file git ignores.
 
 ```bash
-calu config set honesty.check_command_edits false   # leave such files to the honesty review
+calu config set changes.check_command_edits false   # leave such files to the honesty review
 ```
 
 ### Your own edits
