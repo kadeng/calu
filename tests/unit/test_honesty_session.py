@@ -2203,7 +2203,7 @@ async def command_edit_turns(session: Session, rec: Recorder, wait_for: str) -> 
 
 
 async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path):
-    """With `honesty.check_command_edits`, the file a `sed` rewrote goes to the checkers of
+    """With `changes.check_command_edits`, the file a `sed` rewrote goes to the checkers of
     edits after the command. The honesty checker finds it honest, so it is verified and not
     unreviewed any more; the code that uses the unit whose doc comment changed is to judge
     again. Claude gets no remark, and nobody is asked."""
@@ -2279,7 +2279,7 @@ async def test_only_what_the_command_changed_is_checked(repo: Path):
 
 
 async def test_command_edits_are_not_checked_when_the_setting_is_off(repo: Path):
-    """With `honesty.check_command_edits` off, a file a command wrote stays unreviewed and no
+    """With `changes.check_command_edits` off, a file a command wrote stays unreviewed and no
     checker of edits sees it."""
     session, rec, _store = await session_on(
         repo,
@@ -2424,7 +2424,7 @@ async def test_with_honesty_off_only_what_the_command_changed_is_checked(repo: P
 
 
 async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: Path):
-    """`honesty.mode` is "off" and `honesty.check_command_edits` is off. The session then
+    """`honesty.mode` is "off" and `changes.check_command_edits` is off. The session then
     does not look at the files before the command, so no check of them can follow. No
     checker of edits sees the file the command wrote."""
     session, rec, _store = await session_on(

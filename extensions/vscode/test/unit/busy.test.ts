@@ -1,7 +1,8 @@
 // The busy indicator: the `ui.busy` reducer case, the pure helpers of shared/busy.ts and what
-// the setup cards, the session dropdown and its button show while a slow action runs.
-import { describe, expect, it } from 'vitest';
-import { BusyTracker, busyText, changesSession, sessionChangeBusy } from '../../src/shared/busy';
+// the setup cards, the session dropdown and its button show while a slow action runs, and the
+// time limit that releases a blocking action.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BUSY_LIMIT_MS, BusyTracker, busyText, busyTimeoutText, changesSession, sessionChangeBusy } from '../../src/shared/busy';
 import { BUSY_CARD, sessionLabel, sessionMenu, setupCards } from '../../src/shared/chatModel';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
@@ -54,20 +55,117 @@ describe('ui.busy', () => {
 });
 
 describe('BusyTracker', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('shows an action while its work runs and clears it after the outermost run, also on failure', async () => {
     const events: Record<string, unknown>[] = [];
     const tracker = new BusyTracker((e) => events.push(e.params));
-    await tracker.run('connect', 'a', async () => {
+    let late: ((text: string) => void) | undefined;
+    await tracker.run('connect', 'a', async (say) => {
       await tracker.run('connect', 'a', async () => undefined);
-      tracker.say('connect', 'b');
+      say('b');
+      late = say;
     });
     expect(events).toEqual([{ id: 'connect', text: 'a' }, { id: 'connect', text: 'a' }, { id: 'connect', text: 'b' }, { id: 'connect' }]);
     events.length = 0;
     await expect(tracker.run('attach', 'x', async () => Promise.reject(new Error('no')))).rejects.toThrow('no');
     expect(events).toEqual([{ id: 'attach', text: 'x' }, { id: 'attach' }]);
     events.length = 0;
-    tracker.say('attach', 'not running');
+    late?.('not running');
     expect(events).toEqual([]);
+  });
+
+  /** A tracker on vitest's fake timers that records the chat's events and its busy state. */
+  function tracked(): { tracker: BusyTracker; events: ViewEvent[]; state: () => ViewState; notices: () => unknown[] } {
+    vi.useFakeTimers();
+    const events: ViewEvent[] = [];
+    const tracker = new BusyTracker((e) => events.push(e));
+    return {
+      tracker,
+      events,
+      state: () => applyEvents(initialViewState(), events),
+      notices: () => events.filter((e) => e.method === 'ui.notice').map((e) => e.params),
+    };
+  }
+
+  it('shows no notice for an action that ends within the limit', async () => {
+    const { tracker, state, notices } = tracked();
+    const done = tracker.run('attach', 'Attaching to x…', () => new Promise<void>((resolve) => setTimeout(resolve, BUSY_LIMIT_MS - 1)));
+    await vi.advanceTimersByTimeAsync(BUSY_LIMIT_MS - 1);
+    await done;
+    await vi.advanceTimersByTimeAsync(BUSY_LIMIT_MS);
+    expect(notices()).toEqual([]);
+    expect(state().busy).toEqual([]);
+  });
+
+  it('releases the controls after the limit with one notice, and ignores the late answer', async () => {
+    const { tracker, events, state, notices } = tracked();
+    let answer: () => void = () => undefined;
+    let say: (text: string) => void = () => undefined;
+    const done = tracker.run('attach', 'Attaching to x…', (s) => {
+      say = s;
+      return new Promise<void>((resolve) => (answer = resolve));
+    });
+    await vi.advanceTimersByTimeAsync(BUSY_LIMIT_MS - 1);
+    expect(sessionChangeBusy(state())).toBe('Attaching to x…');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sessionChangeBusy(state())).toBeNull();
+    expect(busyText(state())).toBeNull();
+    expect(notices()).toEqual([{ level: 'warning', text: busyTimeoutText('Attaching to x…', BUSY_LIMIT_MS) }]);
+    expect(busyTimeoutText('Attaching to x…', BUSY_LIMIT_MS)).toContain('No answer after 60 seconds: "Attaching to x…"');
+    await vi.advanceTimersByTimeAsync(5 * BUSY_LIMIT_MS);
+    expect(notices()).toHaveLength(1);
+    const before = events.length;
+    say('a later step');
+    answer();
+    await done;
+    expect(events.length).toBe(before);
+  });
+
+  it('keeps a newer run of the same id when the released run answers late', async () => {
+    const { tracker, state, notices } = tracked();
+    let answerOld: () => void = () => undefined;
+    let sayOld: (text: string) => void = () => undefined;
+    const old = tracker.run('connect', 'Checking the setup…', (s) => {
+      sayOld = s;
+      return new Promise<void>((resolve) => (answerOld = resolve));
+    });
+    await vi.advanceTimersByTimeAsync(BUSY_LIMIT_MS);
+    let answerNew: () => void = () => undefined;
+    const newer = tracker.run('connect', 'Checking the setup again…', () => new Promise<void>((resolve) => (answerNew = resolve)));
+    expect(busyText(state())).toBe('Checking the setup again…');
+    sayOld('Listing the sessions…');
+    answerOld();
+    await old;
+    expect(busyText(state())).toBe('Checking the setup again…');
+    expect(sessionChangeBusy(state())).toBe('Checking the setup again…');
+    answerNew();
+    await newer;
+    expect(state().busy).toEqual([]);
+    expect(notices()).toHaveLength(1);
+  });
+
+  it('gives the restore of the history no time limit, and a held password check one', async () => {
+    const { tracker, state, notices } = tracked();
+    const history = tracker.hold('history', 'Restoring the conversation…');
+    const password = tracker.hold('password', 'Checking the password…');
+    await vi.advanceTimersByTimeAsync(BUSY_LIMIT_MS);
+    expect(state().busy.map((b) => b.id)).toEqual(['history']);
+    expect(notices()).toHaveLength(1);
+    password.end();
+    history.end();
+    expect(state().busy).toEqual([]);
+  });
+
+  it('starts no release after dispose', async () => {
+    const { tracker, state, notices } = tracked();
+    tracker.hold('attach', 'Attaching to x…');
+    tracker.dispose();
+    await vi.advanceTimersByTimeAsync(2 * BUSY_LIMIT_MS);
+    expect(notices()).toEqual([]);
+    expect(state().busy.map((b) => b.id)).toEqual(['attach']);
   });
 });
 

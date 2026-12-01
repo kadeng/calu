@@ -53,7 +53,10 @@ empty.
   "Attaching to <name>…", "Listing the sessions…", "Restoring the conversation…"). The session
   dropdown shows the same text, and its button's dot pulses. While calu connects or attaches,
   the controls that would start another attach, start or fork are disabled until the step
-  ends. Restoring the conversation alone disables no control. If the
+  ends, for at most 60 seconds. A step that has not answered by then no longer blocks them:
+  the chat says which step did not answer and that the controls work again. The step itself
+  is not cancelled; a late answer is still handled. Restoring the conversation alone disables
+  no control and has no time limit. If the
   earlier turns cannot be read, the chat says so.
 - **New session** shows at once that the calu server is asked, with **Cancel**; after three
   seconds without an answer it says that no server may be running and offers **Start calu
