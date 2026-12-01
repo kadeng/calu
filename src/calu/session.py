@@ -3143,7 +3143,8 @@ class Session:
                     f"honesty: review finished: {len(store)} file(s) verified, "
                     f"{len(changes.opened)} finding(s), {len(left)} file(s) not judged, "
                     f"{len(changes.dropped)} changed meanwhile "
-                    f"({outcome.input_tokens} input and {outcome.output_tokens} output tokens)"
+                    f"({outcome.input_tokens} input tokens, {outcome.cache_read_tokens} of "
+                    f"them from the cache, and {outcome.output_tokens} output tokens)"
                 ),
             )
         )

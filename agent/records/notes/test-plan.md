@@ -1486,7 +1486,7 @@ session, because the key is in that environment and the log is read afterwards.
 | Z7. After the answer: docstrings of `c`, `b`, `a` | ok: `b` and then `a` were marked in turn as users of a changed unit; for `a` the checker said that the name `print_hello_world` misleads, and Claude renamed it |
 | Z8. The last run after the rename | first run: denied twice with "Not verified: nothing is named", until Claude wrote `#do-honesty-review`. Cause: the call in the same file was recorded as to judge again although that file had just been judged honest, the further round was skipped as a repeat, and the refusal did not name units to judge again. fixed (all three); not run again with a real Claude |
 
-| Z9. The same task again after the fixes, in the open session of the second run | **open:** after Claude fixed `c`'s docstring the run was allowed at once; `b` and `a`, whose docstrings still promised only a greeting, were not judged again. The log of that time did not say which contracts the review named. Asked directly with the same file, Haiku named the changed contract in 8 of 8 tries. Not explained |
+| Z9. The same task again after the fixes, in the open session of the second run | **open:** after Claude fixed `c`'s docstring the run was allowed at once; `b` and `a`, whose docstrings still promised only a greeting, were not judged again. The log of that time did not say which contracts the review named. Asked directly with the same file, Haiku named the changed contract in 8 of 8 tries. Not explained. After the fix of AB6 (another printed text is a changed contract) the live chain file passed 15 of 15 twice under "units", where it passed 13 or 14 of 14 before; not run again with a real Claude |
 | Z10. The whole task in one prompt, a fresh session, after a log line for the named contracts was added | ok: `c` marked, fixed, contract named; `b` marked, fixed, contract named; `a` marked, fixed; then the run. Three refusals of the run on the way, each for a named mark. Here the checker accepted `print_hello_world` with a docstring that names the extra output; in Z7 it called the name misleading |
 
 Found besides:
@@ -1502,7 +1502,10 @@ Found besides:
 - **A mark that is replaced by one with other words** is told to Claude again.
 - **Cost:** a review of one changed file was two requests with about 16,500 input tokens
   together, most of it the instructions and the honesty rules; later reviews of one file
-  showed 25,000 to 43,000. Not looked into.
+  showed 25,000 to 43,000. Measured on 2026-12-01 at night, after the log line got the
+  cache reads: most of it is read from the provider's prompt cache, which costs a tenth.
+  A review of one file under "edits": 16,921 input tokens, 9,093 from the cache; under
+  "units": 17,093 with 16,689 from the cache, and 8,552 with 8,187. No cost problem.
 - Claude Code's sandbox left empty files in the project directory (`.bashrc`, `.gitconfig`,
   `.claude/` and others, untracked). They did not count as unreviewed.
 
