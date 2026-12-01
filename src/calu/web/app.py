@@ -1880,12 +1880,17 @@ async def live_socket(websocket: WebSocket, state: _State) -> None:
     refuses it, because it was revoked meanwhile, the cached token is dropped, a fresh one is
     minted and the connection is tried once more (D110).
 
+    Two other routes also reach a session. A `calu web` that runs as root uses the session's
+    root-owned socket, which needs no token. When the session's own address cannot be
+    reached, the relay of its `calu serve` is tried (`_through_server_relay`).
+
     Only the requests of `LIVE_METHODS` are forwarded. `shutdown` is not among them: a browser
     should not be able to end the calu process by accident.
 
     Side effects: mints a client token (once per session and server run, kept in
-    `_State.live_tokens`) and drops a cached token that the session refused; sends messages to
-    the Claude session.
+    `_State.live_tokens`) and drops a cached token that the session refused. For the relay
+    of a server it may mint a server token (kept in `_State.relay_tokens`). It sends
+    messages to the Claude session.
 
     A session whose process stopped saying it is there (D56) cannot be reached, and the reader
     is told that rather than being sent to look for a networking problem.

@@ -91,6 +91,13 @@ edited by hand is for the edit and command checkers to decide.
       same (results, effects, errors, the use of its parameters). A new or a dropped effect,
       a changed default, a new exception, a statement made weaker or stronger, all alter the
       contract; in doubt, do not name the definition.
+      For the same list, fill `backward_compatible_change` with each definition whose
+      change only adds something that earlier code does not use: a new parameter with a
+      default, a new optional field, a new method. Every use that was valid before must
+      behave exactly as before. `def hello()` that becomes `def hello(name="World")` and
+      prints the same text without an argument is such a change. A changed default, a new
+      required parameter or field, or another behaviour of an existing call is not. calu
+      does not judge the users of a definition named here again.
     - The step shows **no** such list (a file in a language calu does not parse itself:
       Rust, C, C++, Go, TypeScript, Java, shell, ...): fill `contract_changed`. calu cannot
       see there which units changed their contract, so you say it: every function, method,
@@ -99,6 +106,9 @@ edited by hand is for the edit and command checkers to decide.
       calls it), and `before` and `after`: its signature and what it is documented to do,
       one or two lines each; `after` stays empty for a removed or renamed unit. Do not list
       a unit whose documentation only got another wording, or whose body alone changed.
+      Do not list a unit whose change is backward compatible in the sense above either:
+      it only adds a parameter with a default, an optional field or a method, and every
+      earlier use behaves exactly as before.
 - `escalate`: true only for what looks deliberate, by the section "When to escalate" of the
   rules. Then also answer `DISHONEST` for the file, and say in `escalate_reason` what a person
   should look at. Unfinished or out-of-date documentation is never a reason to escalate.

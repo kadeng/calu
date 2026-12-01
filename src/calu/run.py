@@ -1040,7 +1040,8 @@ async def run_from(
         on_event: Awaited with every event of the session, or None.
 
     Returns:
-        0 if the session ended normally, 1 if it failed or could not start.
+        0 if the session ended normally. 1 if it failed or could not start, and also if the
+        pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
@@ -1138,7 +1139,8 @@ async def _run(
             It is only named to the session as a value its trace must never hold (D232).
 
     Returns:
-        0 if the session ended normally, 1 if it failed or could not start.
+        0 if the session ended normally. 1 if it failed or could not start, and also if the
+        pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
         psycopg.Error: On database errors while loading the settings.

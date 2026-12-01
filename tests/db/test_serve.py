@@ -322,6 +322,12 @@ async def test_a_session_survives_a_restart_of_the_server_and_comes_back_on_atta
 
 @pytest.mark.slow
 async def test_calu_start_without_a_server_says_what_to_do(db_url: str, tmp_path: Path):
+    """With no `calu serve` running, `calu start --no-attach` fails, names the missing
+    server and withdraws its request.
+
+    The test runs calu's command line as a subprocess against the test database, with a
+    credentials file below `tmp_path`, and reads the `session_requests` row it left.
+    """
     user_url = await prepare(db_url, tmp_path)
     config = tmp_path / "config"
     CredentialStore(config / "calu" / "credentials.json").save("user", user_url, None)

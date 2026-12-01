@@ -56,6 +56,39 @@ def test_unchanged_contracts_are_taken_only_for_units_the_answer_does_not_call_d
     assert [(mark.path, mark.symbol) for mark in kept] == [("a.py", "fields"), ("b.py", "save")]
 
 
+def test_a_backward_compatible_change_keeps_the_status_of_its_users_like_an_unchanged_contract():
+    """`backward_compatible_change` reaches the decision in the same list as
+    `contract_unchanged`, under the same conditions: not for a unit the answer calls
+    dishonest, not for a file that is dishonest as a whole. A name in both lists counts
+    once, as unchanged."""
+    given = answer(
+        files=[
+            FileHonesty(
+                path="a.py",
+                verdict="HONEST",
+                contract_unchanged=["fields"],
+                backward_compatible_change=["hello", "fields", "*"],
+            ),
+            FileHonesty(
+                path="b.py",
+                verdict="DISHONEST",
+                reason="r",
+                units=[UnitHonesty(symbol="load", honest=False, reason="r")],
+                backward_compatible_change=["load", "save"],
+            ),
+            FileHonesty(
+                path="c.py", verdict="DISHONEST", reason="r", backward_compatible_change=["run"]
+            ),
+        ]
+    )
+    kept = given.decision().contract_unchanged
+    assert [(mark.path, mark.symbol, mark.reason) for mark in kept] == [
+        ("a.py", "fields", "the contract is unchanged"),
+        ("a.py", "hello", "the change is backward compatible"),
+        ("b.py", "save", "the change is backward compatible"),
+    ]
+
+
 def test_a_dishonest_file_never_stops_the_step_and_names_its_units():
     given = answer(
         files=[
