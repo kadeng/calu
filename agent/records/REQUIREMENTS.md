@@ -649,6 +649,26 @@ broken down or extended. Derived requirements and design decisions belong in
     on with the given custom instructions, /statusbar <NUMBER> <some-instructions> toggles
     it to update every <NUMBER> interactions, /statusbar <NUMBER>m/s <some-instructions>
     toggles it to update every <NUMBER> minutes or seconds (depending on m or s)."
+    On its size (2026-12-01): "The statusbar needs to be a bit larger vertically so that it
+    can fit up to 6 lines. Make the number of lines of text of the statusbar configurable."
+    On an earlier, wider brief of Claude's for it: "I was expecting the statusbar to be a
+    comparatively small task given that /btw already exists and has almost entirely all the
+    functionality I asked for." and "Don't revert it if it's good, but maybe check for
+    overengineering."
+77. Five choices (2026-12-01, each chosen from options Claude offered):
+    - A resumed conversation and the effort selector of the VSCode chat: "Last run wins".
+      A resume takes the conversation's last effort and model; the selector affects new
+      conversations only.
+    - The busy indicator that disables the session controls: "Disable, with a timeout".
+    - What counts for `/statusbar`, and how often: "With tool calls, every 10".
+    - The setting `honesty.check_command_edits`, which now also works with honesty off:
+      "Rename".
+    - A git worktree of its own for a subagent that works in parallel: "No, shared
+      checkout".
+78. How far to go before stopping (2026-12-01): "Good, continue - do not stop until you
+    have completed the next high-priority todos and you have tested it fully, including
+    with --sudo and bubblewrap. Use cua UI tests. Ensure the VSCode extension and web UI
+    also still work."
 
 ## Soft goals and priorities
 

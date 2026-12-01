@@ -203,6 +203,8 @@ class FakeRunner:
             tuple[str | None, list[ChatImage]]
         ](100)
         self._next_queue: list[tuple[str, list[ChatImage]]] = []
+        self._own_notes: list[str] = []
+        """Texts queued by `send_note` whose turn has not started yet."""
         self._cancel: anyio.CancelScope | None = None
         self._interrupted = False
         self._interrupt_seen = anyio.Event()
@@ -310,10 +312,13 @@ class FakeRunner:
                 self._ready.set()
                 async for text, images in self._receive:
                     if text is not None:
+                        own = text in self._own_notes
+                        if own:
+                            self._own_notes.remove(text)
                         await sink(
                             UserInput(
                                 text=text,
-                                source=user_message_source(text),
+                                source=NOT_FROM_USER if own else user_message_source(text),
                                 images=images,
                                 uuid=self._uuid(),
                             )
@@ -349,6 +354,22 @@ class FakeRunner:
             self._next_queue.append((text, list(images)))
         else:
             await self._send.send((text, list(images)))
+
+    async def send_note(self, text: str) -> None:
+        """Queue a message of calu itself, reported with `NOT_FROM_USER`.
+
+        During a turn it is reported at once. Otherwise it starts its own turn after the
+        current one, as a message of the user does, and that turn plays the next entry of
+        the script.
+
+        Args:
+            text: calu's text for Claude.
+        """
+        if self._in_turn and self._sink is not None:
+            await self._sink(UserInput(text=text, source=NOT_FROM_USER))
+            return
+        self._own_notes.append(text)
+        await self._send.send((text, []))
 
     async def interrupt(self) -> None:
         """Skip the remaining actions of the current turn; its result becomes "interrupted".

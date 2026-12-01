@@ -364,6 +364,17 @@ class ClaudeRunner(Protocol):
         """
         ...
 
+    async def send_note(self, text: str) -> None:
+        """Send a message of calu itself to the main agent, not of the user.
+
+        While no turn runs, the message starts one. The runner reports its replay as
+        `UserInput` with `NOT_FROM_USER`, so no checker takes it for the user's words.
+
+        Args:
+            text: calu's text for Claude.
+        """
+        ...
+
     async def interrupt(self) -> None:
         """Stop Claude's current turn. The session stays usable."""
         ...

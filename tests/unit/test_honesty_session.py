@@ -2319,6 +2319,94 @@ async def test_with_honesty_off_a_command_edit_still_reaches_the_edit_checker(re
     assert rec.of(EscalationRequest) == []
 
 
+async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calus_own(repo: Path):
+    """The turn of the command ends before the check of its file does. Nothing would carry
+    the edit checker's remark, so calu starts a turn with it (requirement 71). The message
+    says that it is calu's, and it is reported as not from the user. The user sent one
+    message only; the second turn of the script is the one calu started."""
+    text = CHANGED + "# calu:deny\n"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("cat > src/parser.py <<'EOF'\n...\nEOF", writes={"src/parser.py": text})],
+            [bash("ls")],
+        ],
+        mode="off",
+        check_command_edits=True,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    inputs = [(event.source, event.text) for event in rec.of(UserInput)]
+    assert [source for source, _text in inputs] == ["user", "system"]
+    late = inputs[1][1]
+    assert late.startswith("[Automatic message from calu, not from the user.")
+    assert "from the edit checker about `src/parser.py`" in late
+    assert "As an edit this would have been refused" in late
+
+
+@pytest.mark.parametrize(
+    ("decision", "expected"),
+    [
+        ("allow", "The user was asked and accepted the change."),
+        ("deny", "The user was asked and refused the change: undo it in the file now."),
+    ],
+)
+async def test_the_edit_checker_can_put_a_command_edit_to_a_person(
+    repo: Path, decision: str, expected: str
+):
+    """The edit checker answers ESCALATE for a file a heredoc wrote. An escalation opens
+    and names the file and that the change is written. After the person's decision the
+    file is as the command left it, and Claude's main agent reads the outcome with the
+    person's note in the remark."""
+    text = CHANGED + "# calu:escalate\n"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("cat > src/parser.py <<'EOF'\n...\nEOF", writes={"src/parser.py": text})],
+            [bash("ls")],
+        ],
+        mode="off",
+        check_command_edits=True,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "asks for your decision about `src/parser.py`" in request.reason
+        assert "The change is already written." in request.reason
+        await session.decide_escalation(request.escalation_id, decision, "my note")
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == text
+    (late,) = [e.text for e in rec.of(UserInput) if e.source == "system"]
+    assert expected in late and "The user's note: my note" in late
+
+
+async def test_calu_starts_no_more_than_three_turns_in_a_row_for_its_findings(repo: Path):
+    """Each turn of the script changes a file that the edit checker would refuse, and no
+    user writes in between. After three turns that calu started, the fourth finding waits
+    and a log line says so."""
+    turns = [
+        [bash(f"echo {n} > src/f{n}.py", writes={f"src/f{n}.py": f"x = {n}  # calu:deny\n"})]
+        for n in range(5)
+    ]
+    session, rec, _store = await session_on(repo, turns, mode="off", check_command_edits=True)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 4)
+        with anyio.fail_after(10):
+            while "turns in a row for its checkers' findings" not in logs(rec):
+                await anyio.sleep(0.01)
+        await session.stop()
+    sources = [event.source for event in rec.of(UserInput)]
+    assert sources == ["user", "system", "system", "system"]
+    assert len(rec.of(TurnResult)) == 4
+
+
 async def test_with_honesty_off_only_what_the_command_changed_is_checked(repo: Path):
     """`honesty.mode` is "off". A file that somebody changed before the command, and that
     the command left alone, is not checked after it. The file the command wrote is."""
