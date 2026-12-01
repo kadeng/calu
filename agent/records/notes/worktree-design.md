@@ -16,7 +16,7 @@
 3. *Simple first:* trade-offs over perfectionism; the cross-checkout rule (point 3) is a
    checker rule for obvious cases only.
 
-Answers the eight questions of HANDOFF "Worktree support (needed, owner 2026-11-20)" with the
+Answers the eight questions of "Worktree support" in `handoff-until-2026-12-01.md` with the
 measured facts of `agent/records/notes/spike-results.md`, "Worktrees, 2026-11-20". The owner's rulings it follows:
 no prompt for ordinary worktree use; a dishonest worktree does not block the others; the
 checkers escalate a step in which code of one checkout **obviously** imports or runs code of

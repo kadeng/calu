@@ -592,6 +592,41 @@ broken down or extended. Derived requirements and design decisions belong in
     Claude about the current honesty marks, so claude can fix them. When I right-click on a
     line or file in VSCode and use "Add Comment for Claude" on that line, I want to see my
     comment entering the chat as some form of message, it should not be silent."
+69. Tests with a real Claude Code come first (stated 2026-11-30, evening): "Good, continue
+    in this. Priorize testing against real claude code with ANTHROPIC_API_KEY right now.
+    Always use Haiku for testing in these cases."
+70. The level Unchecked and honesty enforcement (stated 2026-12-01): "I just noticed, if I
+    set the mode to "Unchecked" and set "Honesty" to an enforcement mode, nothing gets
+    enforced. This is ok, it should just be visible that disabling checking also disables
+    honesty enforcement."
+71. Four rulings on checking, after the first runs with a real Claude Code (stated
+    2026-12-01, each the answer to a question Claude asked):
+    - A mark that a review finds after Claude's turn has ended, of which Claude hears only
+      in its next turn: "Calu should start a turn for that, yes, but it must be clear that
+      it's not a user message."
+    - Compiled files, such as `__pycache__/*.pyc` in a project without `.gitignore`, which
+      stop every run under `enforce`: "Compiled files should be left out, yes. I don't
+      quite understand the mechanism: These are not source files, why is this blocking
+      anything?"
+    - An edit checker that wants a person for an edit a shell command made, which today
+      becomes a note to Claude: "The edit checker should have a way to escalate, but just
+      telling the model to ask the user about something is not neccessarily an escalation,
+      the model can use the question tool to clarify requirements or something like that.
+      It should be possible and not an automatic escalation."
+    - Edits made by shell commands while honesty is off, which reach no edit checker:
+      "Edits should always reach the edit checker, even with honesty off. This has high
+      priority."
+72. What a handoff is (stated 2026-12-01): "The handoff length got completely out of hand.
+    A handoff should tell the next session about what was in flight in the last session,
+    what needs to be remembered for the next steps and what the immediate next steps are,
+    everything else belongs in other docs. It's an extended short term memory document in
+    a sense. Never a changelog."
+73. Two small reports (stated 2026-12-01, "can be handed to Opus subagents to fix"):
+    "When resuming a session, model choice and thinking depth seem not to be restored
+    with it, or am I mistaken there?" And: "In the VSCode UI at least, connecting or
+    reconnecting the db or restoring a chat can take a while, especially for long
+    sessions. We need some "busy" indicator, otherwise it looks as if the clicks are
+    ignored until they take effect after maybe 10 seconds."
 
 ## Soft goals and priorities
 

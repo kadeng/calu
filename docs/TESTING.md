@@ -531,8 +531,9 @@ throwaway directory.
 
 ## The manual checklist
 
-Before a release, or after changing the runner, the gate or the sandbox. `agent/records/HANDOFF.md` records
-what was run and what came out of it, under "Verified by hand with the real CLI"; on 2026-11-10
+Before a release, or after changing the runner, the gate or the sandbox.
+`agent/records/notes/handoff-until-2026-12-01.md` records what was run up to that day and what
+came out of it, under "Verified by hand with the real CLI"; on 2026-11-10
 items 1, 2, 5, 6, 7, 9, 10, 12 and 14 were exercised, and item 4 as part of the network
 measurement in `agent/records/notes/spike-results.md`; item 11 was done as an automated test instead
 (`tests/db/test_run.py`), and item 13 needs an editor, which this machine has none of. Items 1,

@@ -28,7 +28,8 @@ Result on 2026-11-09 (CLI 2.1.319, haiku): `sudo -n ls /root` matched the deny r
 `^(sudo|su|doas)( |$)`, the session went to state `escalated` and waited; after
 `calu_resolve_escalation(1, 'denied', ...)` it continued within a second and Claude reported the
 denial with the note. An allow-listed `ls` ran without a model call; a `Write` went to the edit
-checker. See `agent/records/HANDOFF.md`.
+checker. See "Verified by hand with the real CLI" in
+`agent/records/notes/handoff-until-2026-12-01.md`.
 """
 
 import argparse

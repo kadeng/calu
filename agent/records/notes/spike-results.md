@@ -1224,7 +1224,7 @@ reports them; not yet measured on a subscription account (TESTING item 44).
 
 ## Worktrees, 2026-11-20 (CLI 2.1.327, calu at 8e57814, haiku)
 
-**Why it matters.** The HANDOFF section "Worktree support" asks eight questions about git
+**Why it matters.** The section "Worktree support" of `handoff-until-2026-12-01.md` asks eight questions about git
 worktrees (Claude Code's `EnterWorktree`, `Agent` with `isolation: "worktree"`, plain `git
 worktree add`). This spike measures what Claude Code and today's calu do; it decides nothing.
 

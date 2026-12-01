@@ -6,8 +6,8 @@ stay-in-the-loop (sitl).
 
 ## Status
 
-Implementation in progress; see `agent/records/HANDOFF.md` for the current state and
-`agent/records/PLAN.md` §12 for the phases.
+Implementation in progress; see `agent/records/HANDOFF.md` for what is in flight and the
+next steps, and `agent/records/PLAN.md` §12 for the phases.
 
 `agent/` holds what the coding agents write and maintain for themselves: the system of records
 in `agent/records/` (requirements, plan, handoff, and `notes/` with specs, research, the test
@@ -23,8 +23,12 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `DOCUMENTATION.md` | The user documentation: commands, credentials, sandbox, remote access, web interface, ACP, checkers |
 | `agent/records/REQUIREMENTS.md` | The owner's requirements and priorities, only as stated by the owner. Do not add derived requirements; those belong in `agent/records/PLAN.md`. |
 | `agent/records/PLAN.md` | Design, decisions, threat model, database sketch, CLI, open questions, phases. A decision that is built, fixed or superseded is a stub or a short row there; its full text, word for word, is in `agent/records/notes/plan-archive.md` under the same number |
-| `agent/records/HANDOFF.md` | State of the work and next steps, for the next session |
+| `agent/records/HANDOFF.md` | Short-term memory for the next session: what was in flight, what to remember for the next steps, the immediate next steps. Rewritten at the end of a session, never appended to, never a changelog; everything else goes into the other records |
 | `agent/records/notes/` | Specs, research notes, the test plan (`test-plan.md`), reports, evaluations and their screenshots |
+| `agent/records/notes/working-here.md` | The rules the owner set for the work, what is off limits, how things are run, facts about the development machine |
+| `agent/records/notes/backlog.md` | Work and ideas that are not scheduled |
+| `agent/records/notes/open-questions.md` | The detail of the questions that wait for the owner (`PLAN.md` §11) |
+| `agent/records/notes/handoff-until-2026-12-01.md` | The handoff as it stood until that day: a record, nothing in it is current |
 | `docs/TESTING.md` | The four test layers, the manual scripts and the manual checklist |
 | `docs/CONFIGURATION.md` | Every setting with its type, default and meaning -- **generated** from `calu.config` by `calu.configdoc`; a test fails when the two disagree |
 | `LICENSE` | A short notice (what the GPL covers, the public-domain exception for the shipped checker instructions, LICENSE.md applies), then the GPL-2.0 text verbatim -- the GPL text itself is never edited |

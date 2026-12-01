@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Worktree spike (HANDOFF "Worktree support", questions 1-8; results in agent/records/notes/spike-results.md,
+# Worktree spike ("Worktree support" in agent/records/notes/handoff-until-2026-12-01.md,
+# questions 1-8; results in agent/records/notes/spike-results.md,
 # section "Worktrees, 2026-11-20"). Runs INSIDE the container `calu-uitest` as user `cua`,
 # with the real Claude Code on Haiku and the key set up by uitest/setup-real.sh.
 #

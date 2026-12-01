@@ -1,8 +1,9 @@
 # Change review: one way to check what changed
 
 Design of 2026-11-30 (PLAN D310). It replaces four separate checks of changed code by one.
-Nothing of it is built. The owner agreed to the direction on that day; section 12 lists what
-is the owner's and what is Claude's proposal.
+It is built in part, behind `honesty.judging` = "units"; section 13 says which steps. The
+owner agreed to the direction on that day; section 12 lists what is the owner's and what
+is Claude's proposal.
 
 ## 1. What this is for
 
@@ -277,6 +278,31 @@ Each step leaves calu working and is tested before the next.
    `contract_changed`.
 6. The two fixes for `enforce`.
 7. Measurements 2 to 5; the owner decides the default; then the old paths are removed.
+
+**State on 2026-12-01:**
+
+| Step | State |
+|---|---|
+| 1 | done (section 14) |
+| 2 | done (`4436872`); one request per file, since step 5's outline is missing |
+| 3 | done (`b965613`). As built the queue keeps no entries: it only knows that a review is due, and the review computes the changed files itself |
+| 4 | done (`b965613`, `d58b1ec`); the live results are below the table |
+| 4b, the appeal | not built |
+| 5 | half: the users of a unit whose contract changed are judged in further rounds of the same review (at most three); units from the outline are not built |
+| 6 | half: a command that writes code and runs it is refused under `enforce` (`61e50fd`); code in a file git ignores is not built |
+| 7 | not done |
+
+The 13 live chain tests with Haiku, after step 4:
+
+- under "units": 13, 12, 13, 13 and 13 passed in five runs;
+- under "edits": 13 in several runs, 12 in one.
+
+Different from section 10, as built: the edit checkers' look at a shell edit is not fed
+from the queue. It runs as its own background task after the command, in both settings
+(`Session._check_command_edits`).
+
+The runs with a real Claude Code are in `test-plan.md`, section Z. Open from them: Z9 (code
+ran although two callers were not judged again) and the input tokens of a review.
 
 New code goes into modules of its own with one purpose each. `session.py` only wires them:
 it has grown to more than 7,000 lines and must not grow further for this.
