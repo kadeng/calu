@@ -205,6 +205,7 @@ export class BridgeCore {
   private readonly notificationEmitter = new Emitter<RpcEvent>();
   private readonly statusEmitter = new Emitter<BridgeStatusEvent>();
   private readonly lockedEmitter = new Emitter<boolean>();
+  private readonly passwordCheckEmitter = new Emitter<boolean>();
   private running: Running | undefined;
   private starting: Promise<IdeInitializeResult> | undefined;
   private currentStatus: BridgeStatus = 'stopped';
@@ -219,6 +220,12 @@ export class BridgeCore {
   readonly onStatus: Listen<BridgeStatusEvent> = this.statusEmitter.event;
   /** Fires with the new value when `locked` changes. The payload never contains a password. */
   readonly onLockedChange: Listen<boolean> = this.lockedEmitter.event;
+  /**
+   * Fires `true` when a password the user entered is sent with `ide.unlock`, and `false` when
+   * the answer (or an error) came. Not for the remembered password at start-up. The payload
+   * never contains a password.
+   */
+  readonly onPasswordCheck: Listen<boolean> = this.passwordCheckEmitter.event;
 
   /**
    * @param log Where lifecycle messages and the bridge's stderr go.
@@ -435,6 +442,7 @@ export class BridgeCore {
     this.notificationEmitter.dispose();
     this.statusEmitter.dispose();
     this.lockedEmitter.dispose();
+    this.passwordCheckEmitter.dispose();
   }
 
   /**
@@ -656,12 +664,16 @@ export class BridgeCore {
    * @throws (rejects) Every other error of the request.
    */
   private async tryPassword(running: Running, password: string, attempt: number): Promise<RoundStep> {
+    // `ide.unlock` logs in to the database, which can take seconds: `onPasswordCheck` says so.
+    this.passwordCheckEmitter.fire(true);
     try {
       const result = await running.rpc.request<IdeUnlockResult>('ide.unlock', { password });
       return onUnlockResult(running.unlock, unlockFacts(result));
     } catch (error) {
       if (!isNeedsPassword(error)) throw error;
       return onUnlockRefused(running.unlock, errorText(error), attempt);
+    } finally {
+      this.passwordCheckEmitter.fire(false);
     }
   }
 

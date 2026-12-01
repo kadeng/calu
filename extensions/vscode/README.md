@@ -48,6 +48,13 @@ empty.
   with `/rename`.
 - **A message to a background subagent** (written in its tab) is shown in that tab; Main only
   notes "Sent to subagent <name>". The main agent relays the text.
+- **Slow steps say what they do** from the click on: a spinner line names the step
+  ("Checking the setup…", "Checking the password and connecting to the database…",
+  "Attaching to <name>…", "Listing the sessions…", "Restoring the conversation…"). The session
+  dropdown shows the same text, and its button's dot pulses. While calu connects or attaches,
+  the controls that would start another attach, start or fork are disabled until the step
+  ends. Restoring the conversation alone disables no control. If the
+  earlier turns cannot be read, the chat says so.
 - **New session** shows at once that the calu server is asked, with **Cancel**; after three
   seconds without an answer it says that no server may be running and offers **Start calu
   server** while the request keeps waiting.

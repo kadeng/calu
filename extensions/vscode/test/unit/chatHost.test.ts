@@ -368,6 +368,73 @@ describe('ChatHost', () => {
     }
   });
 
+  it('shows the attach and the restore of the conversation while they run, then clears them', async () => {
+    const { bridge, view, host } = await started();
+    view.dispatch({ method: 'ui.sessions', params: { running: [{ id: 's2', name: 'refactor', directory: '/w', state: 'idle', open_escalations: 0, here: true, stale: false }] } });
+    const busy: unknown[] = [];
+    const apply = view.dispatch.bind(view);
+    view.dispatch = (event) => {
+      if (event.method === 'ui.busy') busy.push(event.params);
+      apply(event);
+    };
+    await host.handle({ type: 'switchSession', sessionId: 's2' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(bridge.last('ide.attach')).toMatchObject({ session: 's2' });
+    expect(busy).toContainEqual({ id: 'attach', text: 'Attaching to refactor…' });
+    expect(busy).toContainEqual({ id: 'history', text: 'Restoring the conversation…' });
+    expect(busy).toContainEqual({ id: 'history' });
+    expect(view.state.busy).toEqual([]);
+    host.dispose();
+  });
+
+  it('drops a second session change while one runs, and says why', async () => {
+    const flashed: string[] = [];
+    const { bridge, view, host } = await started();
+    (host as unknown as { ui: HostUi }).ui.flash = (text) => flashed.push(text);
+    view.dispatch({ method: 'ui.sessions', params: { running: [{ id: 's2', name: '', directory: '/w', state: 'idle', open_escalations: 0, here: true, stale: false }] } });
+    view.dispatch({ method: 'ui.busy', params: { id: 'attach', text: 'Attaching to w…' } });
+    const before = bridge.requests.length;
+    await host.handle({ type: 'switchSession', sessionId: 's2' });
+    await host.handle({ type: 'newSession' });
+    expect(bridge.requests.length).toBe(before);
+    expect(flashed).toEqual([expect.stringContaining('Attaching to w…'), expect.stringContaining('Attaching to w…')]);
+    // Restoring the conversation blocks nothing.
+    view.dispatch({ method: 'ui.busy', params: { id: 'attach' } });
+    view.dispatch({ method: 'ui.busy', params: { id: 'history', text: 'Restoring the conversation…' } });
+    await host.handle({ type: 'switchSession', sessionId: 's2' });
+    expect(bridge.last('ide.attach')).toMatchObject({ session: 's2' });
+    host.dispose();
+  });
+
+  it('says in the chat when the earlier turns could not be restored', async () => {
+    const { view, host } = await started({
+      'session.call': (p) => {
+        if (p.method === 'session.history') throw new Error('the database did not answer');
+        return {};
+      },
+    });
+    const notices = (view.state.items.main ?? []).filter((i) => i.kind === 'notice').map((i) => (i.kind === 'notice' ? i.text : ''));
+    expect(notices).toContainEqual(expect.stringContaining('the database did not answer'));
+    expect(view.state.busy).toEqual([]);
+    host.dispose();
+  });
+
+  it('reports when an entered password is checked', async () => {
+    const bridge = new ScriptedBridge({ 'ide.initialize': () => ({ bridge_version: '1', workspace: '/w' }), 'ide.unlock': () => ({ unlocked: ['user'] }) });
+    const core = new BridgeCore({ line: () => undefined, append: () => undefined, warn: () => undefined }, 't', '0', bridge, {
+      ask: async () => 'secret',
+      stored: async () => undefined,
+      store: async () => undefined,
+      forget: async () => undefined,
+      offerRemember: async () => false,
+    });
+    const checks: boolean[] = [];
+    core.onPasswordCheck((checking) => checks.push(checking));
+    expect(await core.unlock()).toBe(true);
+    expect(checks).toEqual([true, false]);
+    core.dispose();
+  });
+
   it('leaves the platform its own messages', async () => {
     const handled: string[] = [];
     const { host } = await started();

@@ -21,6 +21,7 @@
 import type { IdeAttachResult } from '../bridgeProtocol';
 import type { ChatSendParams } from '../protocol.generated';
 import { commentMessageText, type SentComment } from '../shared/commentMessage';
+import { BUSY_TEXT, BusyTracker, changesSession, sessionChangeBusy } from '../shared/busy';
 import { buildHints } from '../shared/hints';
 import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
@@ -141,6 +142,8 @@ export interface HostUi {
 export class ChatHost implements Disposable {
   /** The session commands. */
   readonly sessions: Sessions;
+  /** Shows the slow actions in the chat (`ui.busy`); shared with `sessions`. */
+  private readonly busy: BusyTracker;
   private nextSideId = 1;
   /** Time (ms) of the last `usage.get` request. */
   private lastUsageAt = 0;
@@ -178,6 +181,7 @@ export class ChatHost implements Disposable {
     remember: (sessionId: string | null) => void = () => undefined,
     remembered?: string,
   ) {
+    this.busy = new BusyTracker((event) => this.dispatch(event));
     this.sessions = new Sessions(
       bridge,
       (event) => this.dispatch(event),
@@ -190,6 +194,7 @@ export class ChatHost implements Disposable {
         return id === chat.state.session.sessionId ? sessionTitle({ id, name: '', directory: chat.state.session.workspace ?? '' }) : undefined;
       },
       remember,
+      this.busy,
     );
     if (remembered) this.sessions.lastAttachedId = remembered;
   }
@@ -198,7 +203,8 @@ export class ChatHost implements Disposable {
    * Subscribe to the bridge and start the refresh timer. Call once.
    *
    * Side effects: on "running" the setup is checked and the workspace's session attached; on
-   * "missing" calu's installation is offered once; notifications go to the view.
+   * "missing" calu's installation is offered once; notifications go to the view; while an
+   * entered password is checked, the chat shows it (`ui.busy` "password").
    *
    * @returns Nothing.
    */
@@ -222,6 +228,10 @@ export class ChatHost implements Disposable {
         }
       }),
       this.bridge.onLockedChange(() => this.updateHints()),
+      // An entered password is checked by a database login: say so until the answer came.
+      this.bridge.onPasswordCheck((checking) =>
+        this.dispatch({ method: 'ui.busy', params: checking ? { id: 'password', text: BUSY_TEXT.password } : { id: 'password' } }),
+      ),
       this.bridge.onNotification((notification) => {
         if (notification.method === 'session.event') {
           const method = notification.params.method;
@@ -317,11 +327,20 @@ export class ChatHost implements Disposable {
    * Do what a validated message of the chat view asks (`WEBVIEW_CONTRACT.md` lists every
    * message). Failures are shown in the chat; nothing is thrown.
    *
+   * While an action that changes the session runs (`sessionChangeBusy`), a message that would
+   * start another one (`changesSession`) is dropped, and `HostUi.flash` says what still runs.
+   * The webview disables those controls too; this covers a click that came before its update.
+   *
    * @param message The message.
    * @returns A promise that resolves when the message was handled.
    */
   async handle(message: WebviewMessage): Promise<void> {
     const state = this.chat.state;
+    const running = changesSession(message.type) ? sessionChangeBusy(state) : null;
+    if (running) {
+      this.ui.flash(`calu: still busy (${running}). Try again when it has finished.`);
+      return;
+    }
     switch (message.type) {
       case 'ready':
       case 'stateReport':
@@ -544,7 +563,9 @@ export class ChatHost implements Disposable {
 
   /**
    * Ask the attached session for its recorded conversation and put the turns that the replayed
-   * events do not cover above the transcript (`ui.history`). Failures are logged only.
+   * events do not cover above the transcript (`ui.history`). Until the answer was applied, the
+   * chat shows "Restoring the conversation…" (`ui.busy` "history"). A failure is logged and,
+   * while the session is still attached, shown as a notice in the chat.
    *
    * @param sessionId The session the attach was for; the answer is dropped if another one is
    *   attached when it arrives.
@@ -552,11 +573,14 @@ export class ChatHost implements Disposable {
    */
   private async loadHistory(sessionId: string): Promise<void> {
     try {
-      const history = await this.bridge.session('session.history', { limit: HISTORY_STEPS });
-      if (this.sessions.attachedId !== sessionId) return;
-      this.dispatch({ method: 'ui.history', params: { session_id: sessionId, history: history as unknown as Record<string, unknown> } });
+      await this.busy.run('history', BUSY_TEXT.history, async () => {
+        const history = await this.bridge.session('session.history', { limit: HISTORY_STEPS });
+        if (this.sessions.attachedId !== sessionId) return;
+        this.dispatch({ method: 'ui.history', params: { session_id: sessionId, history: history as unknown as Record<string, unknown> } });
+      });
     } catch (error) {
       this.ui.log(`[calu] the recorded conversation was not loaded: ${errorText(error)}`);
+      if (this.sessions.attachedId === sessionId) this.notice('warning', `The earlier turns of the conversation were not loaded: ${errorText(error)}`);
     }
   }
 
@@ -567,21 +591,30 @@ export class ChatHost implements Disposable {
    * bridge reports that it is locked and the chat is visible, the calu user password is asked
    * for (once per bridge).
    *
+   * While it runs, the chat says which step runs (`ui.busy` "connect"): "Checking the setup…",
+   * "Waiting for the calu user password…", "Listing the sessions…"; the attach shows its own
+   * text (`Sessions.attach`, `Sessions.reattach`).
+   *
    * @param mayAsk False to skip the password prompt (after the user dismissed it).
    * @returns A promise that resolves when all of it was tried (never rejects).
    */
   async connectWorkspace(mayAsk: boolean): Promise<void> {
-    const status = await this.sessions.refreshStatus();
-    this.bridge.noteStatusLocked(status?.locked === true);
-    if (status?.locked && mayAsk && this.chat.isVisible && !this.askedAtStart) {
-      this.askedAtStart = true;
-      if (!(await this.bridge.unlock().catch(() => false))) return;
-      await this.sessions.refreshStatus();
-    }
-    const before = this.sessions.lastAttachedId;
-    const afterSeq = before !== null && this.chat.state.session.sessionId === before ? this.chat.state.lastSeq : 0;
-    if (!(await this.sessions.reattach(afterSeq))) await this.sessions.attach(null, true);
-    await this.sessions.refresh();
+    await this.busy.run('connect', BUSY_TEXT.checking, async () => {
+      const status = await this.sessions.refreshStatus();
+      this.bridge.noteStatusLocked(status?.locked === true);
+      if (status?.locked && mayAsk && this.chat.isVisible && !this.askedAtStart) {
+        this.askedAtStart = true;
+        this.busy.say('connect', BUSY_TEXT.waitingPassword);
+        if (!(await this.bridge.unlock().catch(() => false))) return;
+        this.busy.say('connect', BUSY_TEXT.checking);
+        await this.sessions.refreshStatus();
+      }
+      const before = this.sessions.lastAttachedId;
+      const afterSeq = before !== null && this.chat.state.session.sessionId === before ? this.chat.state.lastSeq : 0;
+      if (!(await this.sessions.reattach(afterSeq))) await this.sessions.attach(null, true);
+      this.busy.say('connect', BUSY_TEXT.list);
+      await this.sessions.refresh();
+    });
   }
 
   /**
@@ -882,12 +915,13 @@ export class ChatHost implements Disposable {
    * @param turn The turn as the view counted it (`UserItem.turn`).
    * @param uuid Claude Code's id of the message, if known.
    * @returns The `index` of the recorded turn whose prompt has `uuid` (`session.history`); if
-   *   none is found or the history cannot be read, `turn`.
+   *   none is found or the history cannot be read, `turn`. While the history is read, the chat
+   *   shows "Finding the message in the conversation…" (`ui.busy` "fork").
    */
   private async conversationTurn(turn: number, uuid: string | undefined): Promise<number> {
     if (!uuid) return turn;
     try {
-      const history = await this.bridge.session('session.history', { limit: 1000 });
+      const history = await this.busy.run('fork', BUSY_TEXT.fork, () => this.bridge.session('session.history', { limit: 1000 }));
       const found = (history.turns ?? []).find((t) => t.prompt_uuid === uuid);
       return found ? found.index : turn;
     } catch (error) {
@@ -1082,11 +1116,24 @@ export class ChatHost implements Disposable {
    * the card.
    *
    * @param retry True for the Retry button: the attach is tried even if the status cannot
-   *   tell, and a failed look is shown with its time on the card.
+   *   tell, and a failed look is shown with its time on the card. The chat shows "Looking for
+   *   the calu server…" (`ui.busy` "retry") until the look is over. A look started by the
+   *   timer shows no busy state.
    * @returns A promise that resolves when the look is over (never rejects).
    */
   async lookForServer(retry: boolean): Promise<void> {
     if (!this.serverStopped || this.lookingForServer) return;
+    if (retry) await this.busy.run('retry', BUSY_TEXT.retry, () => this.lookOnce(true));
+    else await this.lookOnce(false);
+  }
+
+  /**
+   * The body of `lookForServer`, after its checks.
+   *
+   * @param retry As for `lookForServer`.
+   * @returns A promise that resolves when the look is over (never rejects).
+   */
+  private async lookOnce(retry: boolean): Promise<void> {
     this.lookingForServer = true;
     try {
       const check = serverCheck(await this.sessions.refreshStatus());

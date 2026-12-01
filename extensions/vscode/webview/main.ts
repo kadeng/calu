@@ -360,7 +360,11 @@ function buildSessionMenu(): HTMLElement {
   for (const entry of sessionMenu(view)) {
     if (entry.kind === 'heading') menu.append(el('div', 'menu-heading', entry.label, { role: 'presentation' }));
     else if (entry.kind === 'note') menu.append(el('div', 'menu-note', entry.label, { role: 'presentation' }));
-    else if (entry.kind === 'session') {
+    else if (entry.kind === 'busy') {
+      const line = el('div', 'menu-note busy-note', entry.label, { role: 'status', 'data-testid': 'session-menu-busy' });
+      line.prepend(el('span', 'spinner', undefined, { 'aria-hidden': 'true' }));
+      menu.append(line);
+    } else if (entry.kind === 'session') {
       const b = actionButton('', 'switchSession', {
         class: 'menu-item session-entry',
         role: 'menuitemradio',
@@ -375,6 +379,7 @@ function buildSessionMenu(): HTMLElement {
       if (entry.stale) first.append(el('span', 'chip', 'stale'));
       if (entry.attached) first.append(icon('check'));
       b.append(first, el('span', 'entry-directory', entry.directory));
+      b.disabled = entry.blocked;
       menu.append(b);
     } else {
       if (!footer) {
@@ -875,6 +880,7 @@ function buildSetupCard(card: SetupCard): HTMLElement {
       first.append(el('span', `dot ${entry.stale ? 'off' : entry.phase}`), el('span', 'entry-title', entry.title));
       if (entry.openEscalations > 0) first.append(el('span', 'badge', String(entry.openEscalations)));
       b.append(first, el('span', 'entry-directory', entry.directory));
+      b.disabled = entry.blocked;
       pick.append(b);
     }
     const more = all.length - listed.length;
@@ -887,10 +893,14 @@ function buildSetupCard(card: SetupCard): HTMLElement {
   }
   const row = el('div', 'setup-actions');
   if (card.primary) {
-    row.append(actionButton(card.primary.label, 'postJson', { class: 'primary', 'data-message': JSON.stringify(card.primary.message), 'data-testid': `hint-action-${card.id}` }));
+    const b = actionButton(card.primary.label, 'postJson', { class: 'primary', 'data-message': JSON.stringify(card.primary.message), 'data-testid': `hint-action-${card.id}` });
+    b.disabled = card.primary.disabled === true;
+    row.append(b);
   }
   for (const action of card.secondary) {
-    row.append(actionButton(action.label, 'postJson', { class: 'secondary', 'data-message': JSON.stringify(action.message) }));
+    const b = actionButton(action.label, 'postJson', { class: 'secondary', 'data-message': JSON.stringify(action.message) });
+    b.disabled = action.disabled === true;
+    row.append(b);
   }
   if (row.childElementCount > 0) box.append(row);
   return box;
@@ -898,12 +908,19 @@ function buildSetupCard(card: SetupCard): HTMLElement {
 
 /**
  * Build a hint as one line: the start of its message (the whole text is the tooltip), its
- * action as a link, and "Dismiss". Used for hints that stay while a session is attached.
+ * action as a link, and "Dismiss". Used for hints that stay while a session is attached. A
+ * busy card (`busyCard`) becomes a spinner and its text, without a link or "Dismiss".
  *
  * @param card The card (`compact`).
  * @returns The element, with `data-testid="hint-<id>"`.
  */
 function buildCompactCard(card: SetupCard): HTMLElement {
+  if (card.busy) {
+    // A slow action: a spinner and its text, nothing to click or dismiss.
+    const line = el('div', `setup-line ${card.level} busy`, undefined, { 'data-testid': `hint-${card.id}`, role: 'status' });
+    line.append(el('span', 'spinner', undefined, { 'aria-hidden': 'true' }), el('span', 'setup-line-text', card.message, { title: card.message }));
+    return line;
+  }
   const box = el('div', `setup-line ${card.level}`, undefined, { 'data-testid': `hint-${card.id}`, role: 'note' });
   box.append(icon('warning'), el('span', 'setup-line-text', card.short ?? card.message, { title: card.message }));
   if (card.primary) {
