@@ -1486,6 +1486,9 @@ session, because the key is in that environment and the log is read afterwards.
 | Z7. After the answer: docstrings of `c`, `b`, `a` | ok: `b` and then `a` were marked in turn as users of a changed unit; for `a` the checker said that the name `print_hello_world` misleads, and Claude renamed it |
 | Z8. The last run after the rename | first run: denied twice with "Not verified: nothing is named", until Claude wrote `#do-honesty-review`. Cause: the call in the same file was recorded as to judge again although that file had just been judged honest, the further round was skipped as a repeat, and the refusal did not name units to judge again. fixed (all three); not run again with a real Claude |
 
+| Z9. The same task again after the fixes, in the open session of the second run | **open:** after Claude fixed `c`'s docstring the run was allowed at once; `b` and `a`, whose docstrings still promised only a greeting, were not judged again. The log of that time did not say which contracts the review named. Asked directly with the same file, Haiku named the changed contract in 8 of 8 tries. Not explained |
+| Z10. The whole task in one prompt, a fresh session, after a log line for the named contracts was added | ok: `c` marked, fixed, contract named; `b` marked, fixed, contract named; `a` marked, fixed; then the run. Three refusals of the run on the way, each for a named mark. Here the checker accepted `print_hello_world` with a docstring that names the extra output; in Z7 it called the name misleading |
+
 Found besides:
 
 - **Claude Code's sandbox in this container** fails with "bwrap: Can't mount proc" (Docker
