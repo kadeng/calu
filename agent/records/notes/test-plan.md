@@ -67,7 +67,7 @@ end that lacks a function by design says so in its own section.)
 
 ### A. VSCode extension
 
-First and second run: see the reports summarised in `agent/records/HANDOFF.md`; screenshots in
+First and second run: see the reports summarised in `handoff-until-2026-12-01.md`; screenshots in
 `agent/records/notes/screenshots/run1-*.png`.
 
 Third round, 2026-11-19, by an agent in the Cua desktop: VSCode 1.147 (Microsoft build) with
@@ -530,7 +530,7 @@ admin password the login instead", and a stored conversation whose first message
 subagent is titled with the user's own words, not with calu's request to relay them. Older
 schema: E1.11.
 
-**E5. Open in the privileged model (HANDOFF)**: a named user with a real home: ok (`ada`,
+**E5. Open in the privileged model (`handoff-until-2026-12-01.md`)**: a named user with a real home: ok (`ada`,
 `bob`). `calu doctor` and `--user`: fixed (E1.12). The sandbox under the other uid: the
 settings calu generates were read from the stand-in (deny-read list with `/etc/calu`, the
 user's `~/.config/calu` and `/var/lib/calu/state/<uid>/calu`; `failIfUnavailable`); whether
@@ -558,7 +558,7 @@ by "changing settings in <host:port/dbname> as <role>" on stderr.
 With keys in `/etc/calu/.env`: none reaches Claude Code under `--user` (fixed e5f8554: the
 `ANTHROPIC_*` ones arrived present and empty; they are left out now). The working directory
 was the project in every case; `PATH` is root's (through sudo:
-`secure_path`), not the user's own (see the usability findings in `agent/records/HANDOFF.md`).
+`secure_path`), not the user's own (see the usability findings in `handoff-until-2026-12-01.md`).
 
 ### F. Session traces
 

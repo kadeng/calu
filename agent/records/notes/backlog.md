@@ -1,0 +1,77 @@
+# Backlog
+
+Work and ideas that are not in the next steps of `agent/records/HANDOFF.md`. Each entry
+says who asked, when, and where the detail is. "Record" below means
+`handoff-until-2026-12-01.md`, the handoff as it stood until that day; the quoted section
+names are its headings.
+
+## Scheduled after the honesty work
+
+1. **Temporary rules, step 6: the documentation.** Steps 1 to 5 are built and tried in the
+   Cua desktop. `DOCUMENTATION.md` still lacks the `/rule` commands, `calu rule`, the
+   settings pane and card, the rule field of the escalation dialogs and
+   `built_in_rules.*`; the extension specs lack the new protocol fields. Design:
+   `temporary-rules-design.md`.
+2. **Stopping and resuming sessions** (the owner's report of 2026-11-27): "Did you test
+   and improve session stop and resume behavior? Both if an escalation times out or when a
+   calu serve process was ended and started again, sessions in the IDE had issues to
+   resume. I sometimes got this to work, but it was not smooth, and it's not clear to me
+   why some methods worked while others refused to. There are a lot of ways to resume
+   sessions, and this is also confusing."
+   - The web session list has "history", "chat", "live" and "resume". The difference
+     between "chat" and "live" is not clear, and "resume" never worked for the owner.
+   - In the IDE a session is picked from a dropdown by its id. The IDE offers to start the
+     server, which the owner does not want there: their `calu serve` runs in tmux.
+   - To do: test an escalation timeout (D282) and a restarted `calu serve` in the Cua
+     desktop with the VSCode chat and the web interface; reduce the ways to resume to few
+     that always work; name sessions so that a person recognises them; never offer to
+     start the server where one runs or is started by hand.
+
+## Asked for by the owner, not scheduled
+
+| What | When | Detail |
+|---|---|---|
+| Subagent task notifications and result handbacks shown as formatted text, not as XML; the whole context after a compaction stays visible | 2026-11-27 | Record, "Backlog (the owner, 2026-11-27): subagent messages as formatted text" |
+| A stronger advisor model for honesty the small model is unsure about (HONEST, DISHONEST or UNSURE, with a budget) | 2026-11-27 | Record, "a stronger advisor model"; the appeal of requirement 67 is the related, scheduled piece |
+| Tool documentation for the checkers: a description of each tool and its parameters, treated as untrusted text | 2026-11-20 | Record, "Tool documentation for the checkers" |
+| Claude Code as a whole inside namespaces, as hardening without root; three spikes first | 2026-11-19 | Record, "Claude Code as a whole inside namespaces" |
+| macOS support | 2026-11-19 | Record, "macOS support", lists what ties calu to Linux |
+| Checker instructions per project, with a global default | 2026-11-20 | The owner: later, after everything works |
+| Development channels between agents on one machine | 2026-11-12 | Decided against for now; record, item 11 of "What was done, item by item" |
+| A git browser bundled with the web interface (today it links into the project's own git browser); a schema per database user | 2026-11-12 | `REQUIREMENTS.md`, soft goals 6 and 7 |
+
+**An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them
+first): capability requests instead of an all-or-nothing sandbox, with nono as a candidate
+engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox".
+
+## Reported and not investigated
+
+- An empty calu user password made `calu web` ask for a separate password and
+  `calu serve --sudo --web` fail to start (the owner, 2026-11-26).
+- `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`
+  fails now and then with an extra `session.state` event.
+- Three browser tests failed once each under load and pass alone. They assert right after
+  a click without waiting for a condition. Record, item 7 of "What was done, item by item".
+
+## Built, never run for real
+
+- RDS with IAM authentication (`docs/TESTING.md` item 26); rootless Docker; the Bedrock
+  path of the automatic model choice.
+- `calu acp` driven by a real editor (Zed, JetBrains).
+- Publishing to PyPI: `release.yml` is inert until the owner creates the PyPI project and
+  the `pypi` GitHub environment.
+- The hand checks of `docs/TESTING.md` that only a person can do. The record lists which
+  were open on 2026-11-20 (items 30 to 32, 46, 48, 49).
+
+## Smaller work that needs no decision
+
+- `src/calu/cli.py` should become a package with one module per command group.
+- A checker's model and limits live in two stores (the configuration for the four route
+  checkers, the `checker_types` row for the others).
+- The terminal clients and the PyCharm plugin have no pause button, no "Send now" and
+  "Retract", no honesty graph and no list of the code to judge again.
+- `/trust` for a worktree in the web interface; a checker cannot mark files of a worktree
+  outside the project.
+- The length guard of the checker instructions has allowances for the generated-code
+  sections and the owner's AI-slop rule. A checker suggested shortening the sections
+  instead; not weighed yet.
