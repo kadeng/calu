@@ -24,6 +24,7 @@ SILENT_IN_THE_TERMINAL = {
     "ChatQueue",  # the queue of waiting messages
     "AgentsUpdate",  # the subagent list
     "StepHeld",  # a held step; the `log` line before it says the same in words
+    "StatusbarUpdate",  # the status bar's summary; the `log` line says when it is switched
 }
 """Events a line-based terminal deliberately does not print (`calu.run.format_event`)."""
 
@@ -35,6 +36,7 @@ NOT_CARRIED_BY_ACP = {
     "usage.update",  # ACP has no shape for the usage limits of the agent's account
     "step.held",  # ACP has no state of a tool call that waits for another one's decision
     "pause.changed",  # ACP has no pause; a held call is a tool call in progress there
+    "statusbar.update",  # ACP has no status line; the editor's own agent panel shows the work
 }
 """Events the ACP adapter deliberately drops, because the protocol has nowhere to put them."""
 

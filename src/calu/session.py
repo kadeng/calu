@@ -318,6 +318,7 @@ from calu.refindex.search import SearchMemo
 from calu.refindex.servers import ServerKind, kind_for, locate
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
+from calu.statusbar import Statusbar
 from calu.steps import files_before as files_before
 from calu.steps import result_summary
 from calu.steps import workspace_relative_input as workspace_relative_input
@@ -1142,6 +1143,13 @@ class Session:
         self.pause = Pause(self._emit_safely)
         """The user's pause (`pause.set`): approved checked calls wait while it lasts
         (`calu.pause`); it outlives runs."""
+        self.statusbar = Statusbar(
+            ask=self.ask_side,
+            emit=self._emit_safely,
+            state=lambda: self.state,
+        )
+        """The status bar (`statusbar.set`): side questions on a schedule whose answers go to
+        every client (`calu.statusbar`); it outlives runs."""
         self.gate = StepGate(
             workspace,
             self.desk,
@@ -4351,6 +4359,7 @@ class Session:
             honesty=self._honesty_sent.model_copy(update={"mode": self.config.honesty.mode}),
             rate_limits=list(self._rate_limits),
             pause=self.pause.info(),
+            statusbar=self.statusbar.info(),
         )
 
     async def set_pause(
@@ -4583,7 +4592,8 @@ class Session:
         Args. Creates a `sessions` row (state "starting") that records them. Restores the
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings, creates a runner and starts it as a task in
-        `tg`. Once the runner is ready, the row gets the Claude session id (with
+        `tg`, with the status bar's schedule for this run (`Statusbar.run`) next to it. Once
+        the runner is ready, the row gets the Claude session id (with
         `session_id`: before the first turn), and a fork records its origin and stores the
         turns it keeps under its own row (`_restore_context`). A start that is rejected
         because a session runs writes nothing. A start whose runner fails or is not ready in
@@ -4661,6 +4671,7 @@ class Session:
         if self.config.human_diffs.enabled:
             tg.start_soon(self._clean_human_diffs)
         tg.start_soon(self._run, runner, resume_id, fork, chosen)
+        tg.start_soon(self.statusbar.run, self._run_state.run_done)
 
         ready = anyio.Event()
 
@@ -6713,7 +6724,8 @@ class Session:
         (`_release_held`, D283).
 
         A text of an agent that holds `REVIEW_MARKER` starts an honesty review in the
-        background (`_marker_seen`, D293), and every tool result is counted for it.
+        background (`_marker_seen`, D293), and every tool result is counted for it. The
+        status bar counts the interactions among the events (`Statusbar.note`).
 
         Args:
             event: The event from the runner.
@@ -6722,6 +6734,7 @@ class Session:
             Exception: Whatever the handling of the event itself raised (recording it in the
                 context or the store); the forwarding and the state update have happened then.
         """
+        self.statusbar.note(event)
         if isinstance(event, AssistantText) and REVIEW_MARKER in event.text:
             self._marker_seen()
         elif isinstance(event, ToolResult):

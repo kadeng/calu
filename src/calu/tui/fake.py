@@ -15,7 +15,8 @@ It answers the requests the way a session does where the client depends on it: `
 puts the message into the queue, `escalation.decide` resolves the escalation, `interrupt`
 cancels the open escalations and ends the turn, `auto_escalate.set` and `permission_mode.set`
 announce the change,
-`side.ask` returns a scripted answer and changes nothing else. A
+`side.ask` returns a scripted answer and changes nothing else, `statusbar.set` parses its
+command as the session does and sends one scripted status text when it is on. A
 method listed in `fail` is refused with that message, which is how a test sees the client's
 error handling. `drop` closes the connections with a close code.
 """
@@ -24,6 +25,7 @@ import socket
 from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import anyio
@@ -35,8 +37,10 @@ from calu.protocol.messages import (
     REFUSED_PERMISSION_MODES,
     REQUESTS,
     SWITCHABLE_PERMISSION_MODES,
+    StatusbarInfo,
 )
 from calu.session_requests import SessionRequest
+from calu.statusbar import StatusbarError, StatusbarSettings, parse
 from calu.tui.adminaccess import (
     CONFLICT_HELP,
     NO_CREDENTIAL,
@@ -503,6 +507,10 @@ class FakeSession:
         """Side question -> the answer to give; other questions get a fixed sentence."""
         self.side_gate: anyio.Event | None = None
         """If set, a side question is answered only once this event is set."""
+        self.statusbar: dict[str, Any] = StatusbarInfo().model_dump(mode="json")
+        """The status bar as `state.get` reports it; `statusbar.set` changes it."""
+        self.status_text = "(scripted) Claude is working on the task."
+        """The status text `statusbar.set` sends at once when it switches the status bar on."""
         self.events: list[tuple[str, dict[str, Any]]] = []
         """Every event sent so far, with its `seq`, for replay."""
         self.requests: list[tuple[str, dict[str, Any]]] = []
@@ -551,6 +559,7 @@ class FakeSession:
             "honesty_marks": [dict(mark) for mark in self.honesty_marks],
             **({"honesty": dict(self.honesty_extra)} if self.honesty_extra else {}),
             "rate_limits": [dict(limit) for limit in self.rate_limits],
+            "statusbar": dict(self.statusbar),
         }
 
     def record(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -814,11 +823,46 @@ class FakeSession:
                 if self.state in {"stopped", "failed", "starting"}:
                     raise self._refuse("no Claude session is running (send session.start first)")
                 self.model = params.get("model")
+            case "statusbar.set":
+                return await self._statusbar_set(str(params.get("command") or ""))
             case "shutdown":
                 self.drop(1000, "calu is shutting down")
             case _:
                 return self.results.get(method, {})
         return {}
+
+    async def _statusbar_set(self, command: str) -> dict[str, Any]:
+        """Change the status bar with the session's own parser (`calu.statusbar.parse`).
+
+        Side effects: unless `command` is empty, emits `statusbar.update` with the new settings.
+        If the status bar is on afterwards, emits a second `statusbar.update` with
+        `status_text` at once, as the first update of a real session would.
+
+        Args:
+            command: The text after `/statusbar`.
+
+        Returns:
+            The status bar as it is now (`StatusbarInfo` as a dict).
+
+        Raises:
+            RequestFailed: If the session's parser refuses the command.
+        """
+        if not command.strip():
+            return dict(self.statusbar)
+        info = StatusbarInfo.model_validate(self.statusbar)
+        current = StatusbarSettings(info.enabled, info.every, info.every_seconds, info.instructions)
+        try:
+            settings = parse(command, current)
+        except StatusbarError as error:
+            raise self._refuse(str(error)) from error
+        info = info.model_copy(update=vars(settings))
+        self.statusbar = info.model_dump(mode="json")
+        await self.emit("statusbar.update", dict(self.statusbar))
+        if settings.enabled:
+            at = datetime.now(UTC).isoformat()
+            self.statusbar.update({"text": self.status_text, "at": at})
+            await self.emit("statusbar.update", dict(self.statusbar))
+        return info.model_dump(mode="json")
 
     async def _chat_send(self, params: dict[str, Any]) -> dict[str, Any]:
         """Queue a chat message.

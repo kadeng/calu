@@ -110,6 +110,7 @@ from calu.protocol.messages import (
     SessionState,
     SideAskParams,
     SideAskResult,
+    StatusbarSetParams,
 )
 from calu.session import Session, SessionError
 from calu.tokens import token_hash
@@ -1361,6 +1362,9 @@ class Client:
                 return await session.set_pause(
                     params.paused, params.minutes, client=self.name or "unknown"
                 )
+            case "statusbar.set":
+                assert isinstance(params, StatusbarSetParams)
+                return await session.statusbar.set(params.command, client=self.name or "unknown")
             case "honesty.clear":
                 assert isinstance(params, HonestyClearParams)
                 await session.clear_mark(params.mark_id, client=self.name or "unknown")

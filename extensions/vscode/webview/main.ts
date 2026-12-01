@@ -63,6 +63,7 @@ import {
   type WebviewMessage,
 } from '../src/shared/messages';
 import { allCommands, completions, resolveSlash, type Completion, type SlashUiAction } from '../src/shared/slashCommands';
+import { statusbarLine, statusbarTitle, toggleCommand } from '../src/shared/statusbar';
 import {
   MAIN,
   applyEvent,
@@ -231,6 +232,10 @@ let pauseButton!: HTMLButtonElement;
 let pauseTimer: ReturnType<typeof setTimeout> | undefined;
 let attachButton!: HTMLButtonElement;
 let sideButton!: HTMLButtonElement;
+/** Switches the session's status bar on and off (`setStatusbar` "on" / "off"). */
+let statusbarButton!: HTMLButtonElement;
+/** The newest status text of the status bar, above the activity line. */
+let statusbarEl!: HTMLElement;
 let fileInput!: HTMLInputElement;
 let hintEl!: HTMLElement;
 let announcer!: HTMLElement;
@@ -271,6 +276,9 @@ function buildSkeleton(): void {
   queueSlot = el('div', 'queue-slot', undefined, { 'data-testid': 'queue' });
   activityEl = el('div', 'activity idle', undefined, { 'data-testid': 'activity', 'aria-hidden': 'true' });
   activityEl.append(el('span', 'activity-icon'), el('span', 'activity-label', 'Idle'), el('span', 'activity-elapsed'));
+  statusbarEl = el('div', 'statusbar-line', undefined, { 'data-testid': 'statusbar-line', role: 'status' });
+  statusbarEl.append(el('span', 'statusbar-time'), el('span', 'statusbar-text'));
+  statusbarEl.hidden = true;
 
   composer = el('div', 'composer');
   completionBox = el('div', 'completions', undefined, { id: 'completions', role: 'listbox', 'aria-label': 'Commands' });
@@ -294,6 +302,11 @@ function buildSkeleton(): void {
     'aria-pressed': 'false',
     title: 'Side question: ask about the running work without becoming part of the conversation',
   });
+  statusbarButton = iconButton('statusbar', 'Status bar', 'toggleStatusbar', {
+    class: 'quiet',
+    'data-testid': 'statusbar-toggle',
+    'aria-pressed': 'false',
+  });
   interruptButton = iconButton('stop', 'Interrupt', 'post', { class: 'secondary round', 'data-type': 'interrupt', 'data-testid': 'input-interrupt', title: "Interrupt Claude's running turn" });
   pauseButton = iconButton('pause', 'Pause', 'togglePause', { class: 'secondary round', 'data-testid': 'input-pause', title: PAUSE_TITLE });
   sendButton = iconButton('send', 'Send', 'send', { class: 'primary round', 'data-testid': 'input-send' });
@@ -301,11 +314,11 @@ function buildSkeleton(): void {
   // Pause and interrupt come first. Pause shows while a session is attached; interrupt shows
   // only while Claude works. Placed first, interrupt moves no other button, so a click on the
   // side-question button never stops the turn.
-  buttons.append(pauseButton, interruptButton, attachButton, sideButton, sendButton);
+  buttons.append(pauseButton, interruptButton, attachButton, statusbarButton, sideButton, sendButton);
   footer.append(footerSlot, buttons);
   composer.append(completionBox, thumbsSlot, input, footer, fileInput);
   hintEl = el('div', 'hint', undefined, { 'data-testid': 'input-hint' });
-  dock.append(stripSlot, sideSlot, queueSlot, activityEl, composer, hintEl);
+  dock.append(stripSlot, sideSlot, queueSlot, statusbarEl, activityEl, composer, hintEl);
 
   announcer = el('div', 'sr-only', undefined, { 'aria-live': 'polite', role: 'status' });
   app.append(header, tabsSlot, setupSlot, wrap, graphSlot, dock, announcer);
@@ -1387,6 +1400,39 @@ function pausedNow(): boolean {
 }
 
 /**
+ * Show the status bar's toggle button as on or off, and its newest status text above the
+ * activity line.
+ *
+ * The line shows only while a session is attached, the status bar is on and it has a text
+ * (`statusbarLine`). It shows the local time of the text; its tooltip says how old the text was
+ * at this render (`ageText`).
+ *
+ * @param attached Whether a session is attached.
+ * @returns Nothing. Side effect: changes the button and the line in place.
+ */
+function renderStatusbar(attached: boolean): void {
+  const s = view.statusbar;
+  statusbarButton.disabled = !attached;
+  statusbarButton.setAttribute('aria-pressed', String(s.enabled));
+  statusbarButton.classList.toggle('on', s.enabled);
+  const title = statusbarTitle(s);
+  if (statusbarButton.title !== title) statusbarButton.title = title;
+  const now = Date.now();
+  const line = attached ? statusbarLine(s, now) : null;
+  statusbarEl.hidden = line === null;
+  if (line === null) return;
+  const [timeEl, textEl] = Array.from(statusbarEl.children);
+  const at = s.at ? new Date(s.at) : null;
+  const time = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  if (timeEl.textContent !== time) timeEl.textContent = time;
+  // The status text is Claude's answer: shown as plain text, with bidirectional controls made visible.
+  const text = shown(line.text);
+  if (textEl.textContent !== text) textEl.textContent = text;
+  const tip = `${line.age ? `Status from ${line.age}. ` : ''}A side question: not part of the conversation, Claude does not see it.`;
+  if (statusbarEl.title !== tip) statusbarEl.title = tip;
+}
+
+/**
  * Show the pause button as pause or play, and schedule a render for when the shown pause
  * ends by itself (`pauseTimer`).
  *
@@ -1448,6 +1494,7 @@ function renderComposer(): void {
   sideButton.classList.toggle('on', ui.side);
   const waiting = view.side.filter((s) => s.answer === undefined && s.error === undefined).length;
   sideButton.classList.toggle('has-waiting', waiting > 0);
+  renderStatusbar(attached);
 
   setSection(footerSlot, JSON.stringify([view.session.model, view.session.effort, view.usage, attached, busy]), buildFooterControls);
   if (openPopupId() === 'usage') refreshPopup('usage', buildUsagePopover());
@@ -2067,6 +2114,9 @@ function onClick(event: MouseEvent): void {
       return;
     case 'togglePause':
       vscode.postMessage({ type: 'setPause', paused: !pausedNow() });
+      return;
+    case 'toggleStatusbar':
+      vscode.postMessage({ type: 'setStatusbar', command: toggleCommand(view.statusbar) });
       return;
     case 'sessionMenu':
       toggleSessionMenu();

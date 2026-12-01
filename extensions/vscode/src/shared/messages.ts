@@ -140,6 +140,12 @@ export type WebviewMessage =
   /** Pause the session, or end its pause (`pause.set`): approved checked steps wait meanwhile. */
   | { type: 'setPause'; paused: boolean }
   /**
+   * Change the session's status bar (`statusbar.set`): `command` is the text after
+   * `/statusbar` ("on", "off", "<N> text", "<N>m text", "<N>s text", "text"; "" changes
+   * nothing). The session parses it; the host shows the new settings as a notice.
+   */
+  | { type: 'setStatusbar'; command: string }
+  /**
    * Open a file by absolute path; the host accepts only paths it knows from tool file links.
    * `line` (1-based) puts the cursor there.
    */
@@ -233,6 +239,8 @@ export type HostMessage =
 export const MAX_UNIT_TEXT = 1000;
 /** Most entries of `honestyDismiss.recheckIds`. */
 export const MAX_RECHECK_IDS = 1000;
+/** Longest `setStatusbar.command`, in characters (`StatusbarSetParams.command` of the protocol). */
+export const STATUSBAR_COMMAND_MAX = 4000;
 
 /** Display settings of the chat view (from the `calu.chat.*` settings). */
 export interface ChatSettings {
@@ -405,6 +413,10 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return LEVEL_IDS.includes(m.level as LevelId) ? { type: 'setLevel', level: m.level as LevelId } : undefined;
     case 'setPause':
       return typeof m.paused === 'boolean' ? { type: 'setPause', paused: m.paused } : undefined;
+    case 'setStatusbar':
+      return typeof m.command === 'string' && m.command.length <= STATUSBAR_COMMAND_MAX
+        ? { type: 'setStatusbar', command: m.command.trim() }
+        : undefined;
     case 'setPermissionMode':
       return PERMISSION_MODES.includes(m.mode as PermissionModeId)
         ? { type: 'setPermissionMode', mode: m.mode as PermissionModeId }

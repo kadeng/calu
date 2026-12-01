@@ -113,6 +113,15 @@ empty.
   with the time of the report or "not reported yet by Claude Code", the plan's limits when
   Claude Code can read them, Claude Code's own `/usage` text, the cost and the context fill.
   The request makes no model call and starts no turn. **Ask again** repeats it.
+- **Status bar** (off by default): the session asks Claude on a schedule what it is doing
+  right now and why. The toggle button next to the side-question button switches it, and so
+  does `/statusbar`. The newest answer shows above the activity line with its time. `/statusbar on` and
+  `/statusbar off` switch it; `/statusbar <text>` switches it on with your own instructions;
+  `/statusbar 5 <text>` renews it after every 5 interactions (messages, Claude's texts,
+  thinking blocks and tool calls), `/statusbar 2m <text>` or `/statusbar 30s <text>` every 2
+  minutes or 30 seconds. Each update is a side question: it costs one model call over the
+  conversation, and Claude and the checkers never see it. `DOCUMENTATION.md` has the bounds
+  and the rules of the schedule.
 - **Images**: up to 4 per message, at most 5 MB each (what a session accepts); a larger one is
   refused with a message and nothing is sent. A click on a thumbnail shows the image large.
 - **Text direction**: invisible characters that reorder text (right-to-left override and the

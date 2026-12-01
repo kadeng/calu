@@ -248,6 +248,24 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it('sends the text after /statusbar with statusbar.set and says what the session made of it, or why it refused', async () => {
+    const { bridge, view, host } = await started({
+      'session.call': (p) => {
+        if (p.method !== 'statusbar.set') return {};
+        const command = (p.params as { command: string }).command;
+        if (command === '2') throw new Error('the interval must be 3 to 1000 interactions, not 2');
+        return { enabled: true, every: 5, every_seconds: null, instructions: 'name the file', text: '', at: null };
+      },
+    });
+    await host.handle({ type: 'setStatusbar', command: '5 name the file' });
+    expect(bridge.last('session.call')).toEqual({ method: 'statusbar.set', params: { command: '5 name the file' } });
+    await host.handle({ type: 'setStatusbar', command: '2' });
+    const notices = (view.state.items.main ?? []).map((i) => (i.kind === 'notice' ? i.text : ''));
+    expect(notices).toContain('Status bar on, every 5 interactions: name the file.');
+    expect(notices).toContainEqual(expect.stringContaining('the interval must be 3 to 1000 interactions'));
+    host.dispose();
+  });
+
   it('puts a message back into the input when it could not be sent', async () => {
     const { view, host } = await started({
       'session.call': (p) => {

@@ -132,6 +132,21 @@ Screen {
     display: block;
 }
 
+/* Claude's newest status text (`/statusbar`): shown only while it is on and has a text. */
+#claude-status {
+    display: none;
+    width: 100%;
+    height: auto;
+    max-height: 4;
+    background: $surface;
+    border-top: hkey $panel;
+    padding: 0 1;
+}
+
+#claude-status.-shown {
+    display: block;
+}
+
 #composer-head {
     width: 100%;
     height: auto;

@@ -1088,6 +1088,7 @@ def test_every_request_is_either_read_only_or_checked_against_the_token():
         "escalation.decide",
         "auto_escalate.set",
         "pause.set",
+        "statusbar.set",
         "honesty.clear",
         "honesty.trust",
         "honesty.review",

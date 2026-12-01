@@ -38,6 +38,7 @@ import type {
   UserInput,
 } from '../protocol.generated';
 import { parseCommentMessage, sameComment } from './commentMessage';
+import { STATUSBAR_OFF, statusbarOf, type StatusbarView } from './statusbar';
 import { historyEntries, type HistoryEntry } from './history';
 import type { AutoEscalateFlags } from './levels';
 import { MAX_IMAGE_BASE64 } from './messages';
@@ -524,6 +525,11 @@ export interface ViewState {
    * approved checked tool calls wait. `until` is the ISO time it ends by itself.
    */
   pause: { paused: boolean; until: string | null };
+  /**
+   * The session's status bar with its newest status text (`statusbar.update`, the snapshot's
+   * `statusbar`); off until the session says otherwise.
+   */
+  statusbar: StatusbarView;
   /** Code honesty state of the session; `null` before the first report. */
   honesty: HonestyInfo | null;
   /**
@@ -734,6 +740,7 @@ export function initialViewState(): ViewState {
     autoEscalate: { commands: false, edits: false, subagents: false, unchecked: false },
     permissionMode: null,
     pause: { paused: false, until: null },
+    statusbar: STATUSBAR_OFF,
     honesty: null,
     honestyStored: null,
     reviewAsked: false,
@@ -2031,6 +2038,8 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
     }
     case 'pause.changed':
       return { ...state, pause: pauseOf(p) };
+    case 'statusbar.update':
+      return { ...state, statusbar: statusbarOf(p) };
     case 'permission_mode.changed':
       return typeof p.mode === 'string' && p.mode ? { ...state, permissionMode: p.mode } : state;
     case 'honesty.update':
@@ -2108,7 +2117,7 @@ export function applyEvents(state: ViewState, events: readonly ViewEvent[]): Vie
 }
 
 /** Methods of recorded events that describe the live session and are taken from the snapshot. */
-const NOT_REPLAYED = new Set(['session.state', 'log', 'chat.queue', 'auto_escalate.changed', 'pause.changed', 'permission_mode.changed', 'honesty.update', 'usage.update']);
+const NOT_REPLAYED = new Set(['session.state', 'log', 'chat.queue', 'auto_escalate.changed', 'pause.changed', 'statusbar.update', 'permission_mode.changed', 'honesty.update', 'usage.update']);
 
 /**
  * Read the pause from `pause.changed` params or the snapshot's `pause`.
@@ -2185,7 +2194,12 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
   if (Array.isArray(snapshot.agents)) next = applyEvent(next, { method: 'agents.update', params: { agents: snapshot.agents } });
   next = applyEvent(next, { method: 'chat.queue', params: { messages: Array.isArray(snapshot.queue) ? snapshot.queue : [] } });
   next = applyEvent(next, { method: 'auto_escalate.changed', params: { settings: obj(snapshot.auto_escalate) } });
-  next = { ...next, permissionMode: str(snapshot.permission_mode), pause: pauseOf(obj(snapshot.pause)) };
+  next = {
+    ...next,
+    permissionMode: str(snapshot.permission_mode),
+    pause: pauseOf(obj(snapshot.pause)),
+    statusbar: statusbarOf(obj(snapshot.statusbar)),
+  };
 
   const snapshotSeq = typeof snapshot.last_seq === 'number' ? snapshot.last_seq : 0;
   const stateName = typeof snapshot.state === 'string' ? (snapshot.state as SessionStateName) : 'idle';

@@ -1065,7 +1065,21 @@ export interface SessionSnapshot {
   queue?: QueuedMessage[];
   rate_limits?: RateLimit[];
   state: "starting" | "idle" | "running" | "checking" | "tool_call" | "escalated" | "stopped" | "failed";
+  statusbar?: StatusbarInfo;
   workspace: string;
+}
+/**
+ * The session's status bar: its settings and the newest status text (`statusbar.set`).
+ *
+ * Exactly one of `every` and `every_seconds` is set.
+ */
+export interface StatusbarInfo {
+  at?: string | null;
+  enabled?: boolean;
+  every?: number | null;
+  every_seconds?: number | null;
+  instructions?: string;
+  text?: string;
 }
 /**
  * Start a Claude session, or resume the session `resume_id`.
@@ -1331,6 +1345,45 @@ export interface SideAskResult {
   answer: string;
 }
 /**
+ * `statusbar.set`: switch the session's status bar on or off, or change it.
+ *
+ * The status bar is a side question (`side.ask`) that the session asks on a schedule, with a
+ * fixed basic instruction and the user's own instructions after it (`calu.statusbar`). Each
+ * answer goes to every client as `statusbar.update`. Result: `StatusbarInfo`.
+ *
+ * `command` is the text after `/statusbar`, parsed by the session (`calu.statusbar.parse`):
+ *
+ * - "off", "on": switch it off or on and keep the interval and the instructions.
+ * - "<N> <text>": update every N interactions (user messages, Claude's texts, thinking
+ *   blocks and tool calls).
+ * - "<N>m <text>", "<N>s <text>": update every N minutes or seconds.
+ * - "<text>": switch it on with these instructions and keep the interval.
+ * - "": change nothing; the result is the current state.
+ *
+ * A form with a number and no text keeps the earlier instructions. An interval outside the
+ * bounds is an error.
+ */
+export interface StatusbarSetParams {
+  command?: string;
+}
+/**
+ * The status bar changed: new settings, or a new status text (`StatusbarInfo`).
+ *
+ * Sent to every client when a client changes the settings (`statusbar.set`) and after each
+ * scheduled update. The status text is an answer to a side question: it is not part of the
+ * conversation, Claude never sees it, the checkers never see it, and it is not recorded in
+ * the history.
+ */
+export interface StatusbarUpdate {
+  at?: string | null;
+  enabled?: boolean;
+  every?: number | null;
+  every_seconds?: number | null;
+  instructions?: string;
+  seq?: number;
+  text?: string;
+}
+/**
  * A tool call starts or stops waiting because a decision about another step is open.
  *
  * While a human decides about one step, calu approves no other step of the session (the hold,
@@ -1502,6 +1555,7 @@ export interface RequestParams {
   'shutdown': EmptyParams;
   'side.ask': SideAskParams;
   'state.get': EmptyParams;
+  'statusbar.set': StatusbarSetParams;
   'usage.get': EmptyParams;
   'usage.panel': EmptyParams;
 }
@@ -1524,6 +1578,7 @@ export interface RequestResults {
   'session.list': SessionListResult;
   'side.ask': SideAskResult;
   'state.get': SessionSnapshot;
+  'statusbar.set': StatusbarInfo;
   'usage.get': UsageResult;
   'usage.panel': UsagePanelResult;
 }
@@ -1545,6 +1600,7 @@ export interface EventParams {
   'pause.changed': PauseChanged;
   'permission_mode.changed': PermissionModeChanged;
   'session.state': SessionState;
+  'statusbar.update': StatusbarUpdate;
   'step.held': StepHeld;
   'tool.files': ToolFiles;
   'tool.result': ToolResult;
