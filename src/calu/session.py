@@ -637,6 +637,22 @@ REVIEW_MARKER = "#do-honesty-review"
 counts anywhere in a text message of the main agent or a subagent, not in thinking, tool input
 or tool output."""
 
+LATE_NOTE = (
+    "[Automatic message from calu, not from the user. calu's checkers finished after your "
+    "last turn had ended. This is what they found.]\n\n{notes}\n\n"
+    "Act on it now, and tell the user in your answer what you changed."
+)
+"""The message that starts a turn for notes no tool call would carry (`Session._tell_late`)."""
+
+LATE_NOTE_TURNS = 3
+"""How many turns in a row calu starts for its own notes before it waits for the user."""
+
+LATE_NOTE_LIMIT = (
+    "calu started {limit} turns in a row for its checkers' findings. Further findings wait "
+    "for Claude's next tool call, which needs a message of yours."
+)
+"""The log line when `LATE_NOTE_TURNS` is reached (`Session._tell_late`)."""
+
 MARKER_CLEAN = (
     "The honesty review you asked for with #do-honesty-review ran. The honesty state is clean."
 )
@@ -720,7 +736,10 @@ COMMAND_EDIT_NOTE = (
     "This change was made by a shell command of Claude, not by an edit tool. It is already "
     "written to the file. The diff shows what changed since the file's content was last "
     "verified, which can be more than this one command wrote. Judge the file as it is now. "
-    "A refusal does not undo the change: your reason is sent to Claude as a remark."
+    "A refusal does not undo the change: your reason is sent to Claude as a remark. "
+    "ESCALATE only when a person has to decide about this change: the session then waits "
+    "for that person. If Claude should ask the user something, PASS and say so in your "
+    "comment."
 )
 """The note the checkers of edits get with a file a command changed
 (`Session._check_command_edits`), while `honesty.mode` is on."""
@@ -729,10 +748,16 @@ COMMAND_EDIT_NOTE_OFF = (
     "This change was made by a shell command of Claude, not by an edit tool. It is already "
     "written to the file. The diff shows what the command changed. Judge the change as you "
     "judge an edit. A refusal does not undo the change: your reason is sent to Claude as a "
-    "remark."
+    "remark. ESCALATE only when a person has to decide about this change: the session then "
+    "waits for that person. If Claude should ask the user something, PASS and say so in "
+    "your comment."
 )
 """The same note while `honesty.mode` is "off". The checkers then compare the file with its
 content before the command ran (`Session._check_dirty_edits`)."""
+
+DIRTY_RETRY_S = 300.0
+"""For how long the session does not ask git for the changed files after git could not be
+asked (`Session._dirty_look`, `honesty.mode` "off")."""
 
 COMMAND_EDIT_FILES = 8
 """How many files one command changed are checked like edits (`Session._check_command_edits`).
@@ -787,10 +812,23 @@ COMMAND_EDIT_REFUSED = (
 """The end of `COMMAND_EDIT_REMARK` for a DENY."""
 
 COMMAND_EDIT_ASKED = (
-    "As an edit this would have waited for the user's decision: tell the user about it in "
-    "your answer."
+    "As an edit this would have waited for the user's decision, and nobody decided: tell "
+    "the user about it in your answer."
 )
-"""The end of `COMMAND_EDIT_REMARK` for an ESCALATE."""
+"""The end of `COMMAND_EDIT_REMARK` for an ESCALATE that ended without a person's decision."""
+
+COMMAND_EDIT_ESCALATED = (
+    "The {name} checker asks for your decision about `{path}`, which a shell command of "
+    "Claude changed. The change is already written. {text} Allow keeps the change; deny "
+    "tells Claude to undo it."
+)
+"""The reason of the escalation for a file a command changed (`_remark_on_command_edit`)."""
+
+COMMAND_EDIT_ALLOWED = "The user was asked and accepted the change."
+"""The end of `COMMAND_EDIT_REMARK` for an ESCALATE that a person allowed."""
+
+COMMAND_EDIT_DENIED = "The user was asked and refused the change: undo it in the file now."
+"""The end of `COMMAND_EDIT_REMARK` for an ESCALATE that a person denied."""
 
 COMMAND_EDIT_WEIGH = "Weigh this for your following steps; the decision is yours."
 """The end of `COMMAND_EDIT_REMARK` for a comment on a change the checker passed."""
@@ -1115,6 +1153,9 @@ class Session:
         """The texts of the files in `_dirty_before`, by content hash."""
         self._dirty_too_many_told = False
         """True after `COMMAND_EDITS_TOO_MANY` was logged, until a look works again."""
+        self._dirty_failed_at: float | None = None
+        """`anyio.current_time()` of the last look at which git could not be asked; None
+        after a look that worked (`_dirty_look`)."""
         self._changes = ChangeQueue(self._review_changes, self.config.honesty.settle_s)
         """When the changed files are reviewed in the background (`honesty.judging`
         "units"; `_note_change`)."""
@@ -1130,6 +1171,9 @@ class Session:
         self._command_remarks: list[str] = []
         """What the checkers said about files that commands changed, waiting for the main
         agent's next checked tool call (`_take_command_remarks`)."""
+        self._late_turns = 0
+        """How many turns calu started in a row for its own notes (`_tell_late`); a message
+        of the user sets it to 0."""
         self._judge: MatchJudge | None = None
         """The reference judge of `_judge_dependents`, with its cache of answers."""
         self._marker_note = ""
@@ -1983,13 +2027,14 @@ class Session:
 
         The change is shown to checkers of the edit route as a Write of the new text, with
         the text before it (`Step.prior_text`) and a note that says who wrote it and that it
-        is written. Nothing is blocked, undone or asked of a person.
+        is written. Nothing is blocked or undone.
 
-        - A save of the user goes to the honesty checkers only.
+        - A save of the user goes to the honesty checkers only. Nobody is asked.
         - A file a command changed goes to every checker of the edit route. What a checker
           other than the honesty checker says (a comment, or the reason of a DENY or an
           ESCALATE) and what the honesty checker found are kept as remarks for Claude's main
-          agent (`_take_command_remarks`).
+          agent (`_take_command_remarks`). For an ESCALATE of such a checker a person is
+          asked first, and this call waits for the decision (`_remark_on_command_edit`).
 
         Then, for the honesty checkers' answers, as after a tool call of Claude:
 
@@ -2048,7 +2093,7 @@ class Session:
                     for checker in checkers:
                         with anyio.fail_after(CHECKER_DEADLINE_S):
                             answers.append((checker, await checker.run(plain, context)))
-                    await self._remark_on_command_edit(path, answers)
+                    await self._remark_on_command_edit(path, answers, plain)
                     return
                 state = await anyio.to_thread.run_sync(self._state_for_path, target)
                 snapshot = await anyio.to_thread.run_sync(state.snapshot)
@@ -2072,7 +2117,7 @@ class Session:
                 runs = [(checker, run) for checker, run in every if checker.judges_honesty]
                 if not runs:
                     if by_command:
-                        await self._remark_on_command_edit(path, every)
+                        await self._remark_on_command_edit(path, every, step)
                     return
                 passed = all(run.decision.decision is Decision.PASS for _checker, run in runs)
 
@@ -2142,7 +2187,7 @@ class Session:
                 if by_command:
                     # After the marks are recorded, so that the log line and the remark
                     # never speak of a state that is not there yet.
-                    await self._remark_on_command_edit(path, every)
+                    await self._remark_on_command_edit(path, every, step)
                 if pending.contracts:
                     await self._judge_dependents(pending.contracts)
             except Exception as exc:
@@ -2156,7 +2201,7 @@ class Session:
                 )
 
     async def _remark_on_command_edit(
-        self, path: str, runs: Sequence[tuple[Checker, CheckOutcome]]
+        self, path: str, runs: Sequence[tuple[Checker, CheckOutcome]], step: Step
     ) -> None:
         """Keep what the checkers said about a file a command changed, for Claude.
 
@@ -2164,12 +2209,26 @@ class Session:
         honesty checker) named dishonest units. Each such answer becomes one remark
         (`COMMAND_EDIT_REMARK`), which the main agent gets with its next checked tool call.
 
+        An ESCALATE of a checker other than the honesty checker is put to a person first
+        (requirement 71): an escalation opens and this call waits for the decision, as an
+        escalation before a tool call does. The change is written and stays written
+        whatever the answer. The remark then ends with the outcome:
+
+            allowed        `COMMAND_EDIT_ALLOWED`: the person accepted the change
+            denied         `COMMAND_EDIT_DENIED`: Claude is told to undo it
+            nobody decided `COMMAND_EDIT_ASKED`: Claude is told to tell the user
+
+        A checker that only wants Claude to ask the user says so in a comment and passes;
+        that stays a remark (`COMMAND_EDIT_NOTE` tells the checkers so).
+
         Side effects: adds to `_command_remarks`; emits one `log` event that says what the
-        check of the file found.
+        check of the file found; for an ESCALATE, those of `EscalationDesk.ask`, which also
+        holds other checked steps while it is open.
 
         Args:
             path: The file, relative to the workspace.
             runs: The checkers of the edit route with their answers about the file.
+            step: The change as the checkers saw it, for the escalation.
         """
         said: list[str] = []
         for checker, run in runs:
@@ -2183,7 +2242,20 @@ class Session:
             elif decision.decision is Decision.DENY:
                 closing = COMMAND_EDIT_REFUSED
             elif decision.decision is Decision.ESCALATE:
-                closing = COMMAND_EDIT_ASKED
+                asked = await self.desk.ask(
+                    step,
+                    COMMAND_EDIT_ESCALATED.format(name=checker.name, path=path, text=text),
+                    "checker",
+                )
+                note = asked.answer.note.strip()
+                if asked.outcome == "allowed":
+                    closing = COMMAND_EDIT_ALLOWED
+                elif asked.outcome == "denied":
+                    closing = COMMAND_EDIT_DENIED
+                else:
+                    closing = COMMAND_EDIT_ASKED
+                if note and asked.outcome in ("allowed", "denied"):
+                    closing += f" The user's note: {note}"
             else:
                 closing = COMMAND_EDIT_WEIGH
             self._command_remarks.append(
@@ -2256,7 +2328,8 @@ class Session:
         and that Claude was not told about becomes part of one note for the main agent's
         next checked tool call.
 
-        Side effects: as `_run_review`; adds to `_command_remarks` and `_marks_told`. Never
+        Side effects: as `_run_review`; adds to `_command_remarks` and `_marks_told`. At its
+        end, if the session is idle, the waiting notes start a turn (`_tell_late`). Never
         raises: a failure is logged.
         """
         try:
@@ -2279,6 +2352,7 @@ class Session:
             )
         except Exception:
             log.exception("the background review of changed files failed")
+        await self._tell_late()
 
     def _take_command_remarks(self) -> str:
         """Take the remarks about files that commands changed (`_remark_on_command_edit`).
@@ -2290,6 +2364,55 @@ class Session:
         """
         remarks, self._command_remarks = self._command_remarks, []
         return "\n\n".join(remarks)
+
+    async def _tell_late(self) -> None:
+        """Start a turn for what calu has to tell Claude, when no turn would carry it.
+
+        The notes for the main agent (`_honesty_notice`, `_take_command_remarks`, and the
+        note of a review an agent asked for, unless it only says that the state is clean)
+        normally go out with Claude's next checked tool call. A background check can end
+        after Claude's turn has ended. Then nothing would carry the note until the user
+        writes again, and Claude may have reported success meanwhile (requirement 71).
+
+        This method does nothing unless the session is idle and a note waits. Otherwise it
+        sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
+        starts a turn. The message says that it is not from the user, and the runner
+        reports it with `NOT_FROM_USER`, so no checker takes it for the user's words.
+
+        At most `LATE_NOTE_TURNS` such turns start in a row. A message of the user starts
+        the count again. Beyond the limit the notes wait for the next checked tool call, as
+        before, and one `log` line says so.
+
+        Side effects: takes the notes; writes to the runner; marks the session busy; may
+        emit a `log` event. Never raises: a failed write is logged, and the notes it took
+        are lost.
+        """
+        runner = self.runner
+        if runner is None or self._run_state.run_done.is_set() or self.state != "idle":
+            return
+        marker = "" if self._marker_note == MARKER_CLEAN else self._marker_note
+        if not (marker or self._notice_due or self._command_remarks):
+            return
+        if self._late_turns >= LATE_NOTE_TURNS:
+            if self._late_turns == LATE_NOTE_TURNS:
+                self._late_turns += 1
+                await self._emit_safely(
+                    Log(level="warning", message=LATE_NOTE_LIMIT.format(limit=LATE_NOTE_TURNS))
+                )
+            return
+        if marker:
+            self._marker_note = ""
+        notes = [marker, self._honesty_notice(), self._take_command_remarks()]
+        text = "\n\n".join(note for note in notes if note)
+        if not text:
+            return
+        self._late_turns += 1
+        try:
+            await runner.send_note(LATE_NOTE.format(notes=text))
+        except Exception:
+            log.exception("sending a late note to Claude failed")
+            return
+        await self._mark_busy()
 
     def _unreviewed_now(self, checkouts: Sequence[Checkout]) -> dict[str, str]:
         """Name the unreviewed files of some checkouts with their contents' hashes.
@@ -2390,19 +2513,32 @@ class Session:
 
         Side effects: as `_dirty_now`, in a worker thread. When too many files differ, emits
         the `log` event `COMMAND_EDITS_TOO_MANY`, unless it was the last thing this method
-        reported. Never raises: a failure of git is logged.
+        reported. Never raises. When git cannot be asked (the directory is no git
+        repository, for example), one line is logged and git is not asked again for
+        `DIRTY_RETRY_S` seconds, so that a session outside a repository does not start git
+        for every command.
 
         Args:
             checkouts: The checkouts of a step.
 
         Returns:
-            The look; None if too many files differ or git could not be asked.
+            The look; None if too many files differ, git could not be asked, or it is not
+            asked at the moment.
         """
+        now = anyio.current_time()
+        if self._dirty_failed_at is not None and now - self._dirty_failed_at < DIRTY_RETRY_S:
+            return None
         try:
             seen = await anyio.to_thread.run_sync(self._dirty_now, checkouts)
+        except GitError as exc:
+            log.info("the files a command changes are not looked at: %s", exc)
+            self._dirty_failed_at = now
+            return None
         except Exception:
             log.exception("listing the files that differ from the last commit failed")
+            self._dirty_failed_at = now
             return None
+        self._dirty_failed_at = None
         if seen is None and not self._dirty_too_many_told:
             await self._emit_safely(
                 Log(
@@ -2449,7 +2585,8 @@ class Session:
         Another call may change a file while the command runs. That change counts as the
         command's.
 
-        Side effects: as `_dirty_look` and `_check_written`. Never raises.
+        Side effects: as `_dirty_look` and `_check_written`. At its end, if the session is
+        idle, the waiting notes start a turn (`_tell_late`). Never raises.
 
         Args:
             step: The command, after its tool result.
@@ -2482,6 +2619,7 @@ class Session:
             )
         for path, earlier, text in files:
             await self._check_written(path, earlier, text, by_command=True)
+        await self._tell_late()
 
     async def _check_command_edits(self, step: Step) -> None:
         """Check the files a finished shell command changed like edits (requirement 63).
@@ -2501,7 +2639,8 @@ class Session:
         may change an unreviewed file while the command runs. That change counts as the
         command's.
 
-        Side effects: as `_check_written` for each file. Never raises.
+        Side effects: as `_check_written` for each file. At its end, if the session is idle,
+        the waiting notes start a turn (`_tell_late`). Never raises.
 
         Args:
             step: The command, after its tool result.
@@ -2556,6 +2695,7 @@ class Session:
             )
         for path, earlier, text in files:
             await self._check_written(path, earlier, text, by_command=True)
+        await self._tell_late()
 
     async def honesty_review(
         self,
@@ -3873,7 +4013,9 @@ class Session:
         review; the main agent is told so (`MARKER_UNCHANGED`).
 
         Side effects: starts `_marker_review` as a background task of the run, or sets the
-        note for the main agent's next checked tool call.
+        note for the main agent's next checked tool call. When that review ends while the
+        session is idle and leaves marks or a problem, its note starts a turn
+        (`_tell_late`).
         """
         if self.config.honesty.mode == "off" or self._marker_running:
             return
@@ -3898,7 +4040,8 @@ class Session:
 
         Side effects: as `_run_review`; sets `_marker_note` (`MARKER_CLEAN`, `MARKER_OPEN`
         with the state, or `MARKER_NOT_RUN` with the reason), which the main agent reads with
-        its next checked tool call; emits a `log` line.
+        its next checked tool call; emits a `log` line. At its end, if the session is idle,
+        a note other than `MARKER_CLEAN` starts a turn (`_tell_late`).
         """
         try:
             await self._emit_safely(
@@ -3915,6 +4058,7 @@ class Session:
                 self._marker_note = MARKER_OPEN.format(state=snapshot.note())
         finally:
             self._marker_running = False
+            await self._tell_late()
 
     def _take_marker_note(self) -> str:
         """Take the note about the review an agent asked for with `REVIEW_MARKER`.
@@ -6722,7 +6866,8 @@ class Session:
         raised, and a client sink that raises is logged and changes nothing. After a
         `turn.result` the session is therefore never left "running" with a finished Claude,
         and the messages calu held during the turn are written to Claude Code then
-        (`_release_held`, D283).
+        (`_release_held`, D283). If none was held and a note of calu's checkers waits, that
+        note starts a turn of its own (`_tell_late`).
 
         A text of an agent that holds `REVIEW_MARKER` starts an honesty review in the
         background (`_marker_seen`, D293), and every tool result is counted for it. The
@@ -6754,6 +6899,8 @@ class Session:
                 case UserInput() if event.source != "user":
                     self._record_cross_session(event.text, event.source)
                 case UserInput():
+                    # The user wrote: calu may start turns for late notes again (`_tell_late`).
+                    self._late_turns = 0
                     # The checkers judge by the user's words. An image is part of what the
                     # user said and they do not see it, so they are told that there was one.
                     seen = event.text
@@ -6852,6 +6999,9 @@ class Session:
                     await self._refresh_state()
                     # The turn is over: what the user queued meanwhile goes to Claude now (D283).
                     await self._release_held()
+                    # A note that arrived during the turn's last moments has no tool call
+                    # left to travel with: it starts a turn, unless a queued message did.
+                    await self._tell_late()
                 elif not isinstance(event, (UsageUpdate, Log)):
                     # A report about the account's limits is no work of Claude, nor is a
                     # diagnostic line: the one that follows a switch of the permission mode

@@ -1443,6 +1443,19 @@ class SdkRunner:
             stderr=lambda line: log.debug("claude stderr: %s", line),
         )
 
+    async def send_note(self, text: str) -> None:
+        """Write a message of calu itself to Claude's input (see `ClaudeRunner.send_note`).
+
+        Precondition: `wait_ready` has returned and `run` is still active.
+
+        The text is not remembered as a human's, so its replay on the stream is reported
+        with `NOT_FROM_USER`. While no turn runs, Claude Code starts one for it.
+
+        Args:
+            text: calu's text for Claude.
+        """
+        await self._write(text, "next")
+
     async def _send_note(self, note: str, human: bool = False) -> None:
         """Send `note` as a priority "next" message; empty notes and send errors are ignored.
 
