@@ -94,11 +94,10 @@ committed and pushed; check them first.
    (`calu.models.run_bounded`), and the reviewer's cap is the setting
    `honesty.reviewer_max_tokens` (12,000). Open, and only worth building if a review
    fails again in use: split a batch that fails and try its halves.
-2. **`/statusbar`** (requirement 76): a side question on a schedule, shown to every
-   client. An Opus subagent builds it in this checkout and does not commit
-   (`src/calu/statusbar.py`, the protocol, the terminal client, the VSCode chat). When it
-   reports: review, run the checks, commit its paths, tell the owner what was not tested.
-   If no subagent runs and `git status` shows that work, it is unfinished.
+2. **`/statusbar` needs a run with a real Claude Code** (requirement 76, built in
+   `571a107`: `src/calu/statusbar.py`, the protocol, the terminal client, the VSCode
+   chat). Only unit tests cover it. For the owner to say: whether tool calls count as
+   interactions (they do), and the default of every 10 interactions.
 3. **calu starts a turn when a mark arrives after Claude's turn has ended** (ruling 3),
    with a message that is clearly not the user's. To settle while building: how the
    message is recorded, so that no checker and no client takes it for the user's words;
