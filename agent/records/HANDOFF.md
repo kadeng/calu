@@ -81,8 +81,8 @@ committed and pushed; check them first.
   tool. Say so before a long stretch of work.
 - **Code:** `session.py` has more than 7,000 lines; new code goes into modules of its own.
   No code of calu's own for one programming language in the honesty path (requirement 64).
-- **Known flaky test** (it fails now and then in the whole unit layer; alone it passed
-  six runs of six):
+- **One unit test fails in the whole unit layer and passes alone**
+  (`notes/backlog.md`, "Reported and not investigated"; not caused by this day's work):
   `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`.
 
 ## Next steps, in this order
