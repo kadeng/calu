@@ -69,6 +69,7 @@ import {
   formatAnswer,
   honestyChip,
   honestyStoredNote,
+  honestyUncheckedNote,
   initialViewState,
   isAttached,
   messageTarget,
@@ -457,6 +458,12 @@ function buildQuickRow(): HTMLElement[] {
   });
   honesty.append(icon('shield'), el('span', '', chip.kind === 'off' ? 'Honesty: off' : chip.label));
   if (stored) honesty.append(el('span', 'chip stored-mode', stored));
+  // With the level "Unchecked" no checker and no review runs: the mode stops nothing.
+  const unenforced = honestyUncheckedNote(view.honesty, view.autoEscalate.unchecked);
+  if (unenforced) {
+    honesty.append(el('span', 'chip stored-mode', unenforced, { 'data-testid': 'honesty-unenforced' }));
+    honesty.title = `Not enforced: the supervision level is "Unchecked / Claude Code only", so no checker and no honesty review runs. ${honesty.title}`;
+  }
   const graphButton = buildGraphButton(attached);
   const level = levelOf(view.autoEscalate);
   const options: [string, string][] = LEVELS.map((l) => [l.id, l.name]);
@@ -580,6 +587,16 @@ function buildHonestyMenu(): HTMLElement {
   if (h && mode !== 'off') {
     const chip = honestyChip(h, view.reviewAsked);
     menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), el('div', 'menu-heading', chip.label, { role: 'presentation' }));
+    if (honestyUncheckedNote(h, view.autoEscalate.unchecked)) {
+      menu.append(
+        el(
+          'div',
+          'menu-note',
+          'Not enforced now: with the supervision level "Unchecked / Claude Code only" calu runs no checker and no honesty review. Choose another level to enforce this mode.',
+          { role: 'presentation', 'data-testid': 'honesty-unenforced-note' },
+        ),
+      );
+    }
     for (const mark of h.marks ?? []) {
       const row = el('div', 'mark');
       const text = el('div', 'mark-text');
