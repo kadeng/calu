@@ -3317,9 +3317,10 @@ class Session:
 
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
-            None if the state could not be computed, because that mode stops nothing. With
-            `honesty.judging` "units" the state has `review_due` set while a background
-            review of changed files is due or running.
+            None if the state could not be computed, because that mode stops nothing. The
+            state has `review_due` set while an honesty review runs, whoever started it
+            (requirement 74), and with `honesty.judging` "units" also while a background
+            review of changed files is due.
 
         Raises:
             Exception: In the modes "enforce" and "enforce-commit", whatever
@@ -3336,6 +3337,9 @@ class Session:
                 snapshot = await self.honesty_snapshot(scope)
             if self._judges_units() and self._changes.busy:
                 # Files changed since the marks were recorded and are not judged yet.
+                snapshot = replace(snapshot, review_due=True)
+            if self._review_running or self._marker_running:
+                # The running review may close the marks: the step waits for it.
                 snapshot = replace(snapshot, review_due=True)
             return snapshot
         except Exception:

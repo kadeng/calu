@@ -627,6 +627,18 @@ broken down or extended. Derived requirements and design decisions belong in
     reconnecting the db or restoring a chat can take a while, especially for long
     sessions. We need some "busy" indicator, otherwise it looks as if the clicks are
     ignored until they take effect after maybe 10 seconds."
+74. A running review delays a commit (stated 2026-12-01): "A running honesty review should
+    delay a commit until it's complete, not deny it."
+75. Changes that keep earlier behaviour (asked 2026-12-01, as a question): "Can we treat an
+    edit to a unit as backward compatible, if it changes behavior only when a new parameter
+    is passed, and the original behavior remains intact? Let's say I have a function def
+    hello(): print("Hello World!") and now I change it to def hello(name='World'):
+    print(f"Hello {name}!") - this edit is guaranteed to not break preexisting callers,
+    since the behavior literally remains identical. A typical coding pattern for heavily
+    used methods and functions is to add functionality that's only changing default
+    behavior when something new is passed. Let's call it "backward_compatible_change" and
+    allow an edit checker to determine a change was backward compatible. Is that
+    reasonable, would it likely catch many cases?"
 
 ## Soft goals and priorities
 

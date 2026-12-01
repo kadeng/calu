@@ -1322,7 +1322,7 @@ class StepGate:
         Specification section 5, for a command that executes project code and for a commit.
         Before any review:
 
-        - Open marks, no review required and none due for changed files
+        - Open marks, no review required, none running and none due for changed files
           (`HonestySnapshot.review_due`): DENY with the marks and their reasons.
         - No baseline: ESCALATE.
         - Only files whose working content is verified while the git index holds an earlier

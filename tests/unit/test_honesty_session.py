@@ -2351,6 +2351,26 @@ async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: P
     assert "changed by a command" not in logs(rec)
 
 
+async def test_a_step_that_needs_a_clean_state_waits_for_a_running_review(repo: Path):
+    """While an honesty review runs, the state the gate gets says that a review is due
+    (`review_due`). The gate then waits for that review before it refuses a commit for an
+    open mark (requirement 74). Without a running review the state does not say so."""
+    session, _rec, _store = await session_on(repo, [], mode="enforce-commit")
+    step = Step(tool_name="Bash", tool_input={"command": "git commit -m x"}, cwd=str(repo))
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        quiet = await session._gate_honesty(step)
+        session._review_running = True
+        running = await session._gate_honesty(step)
+        session._review_running = False
+        session._marker_running = True
+        asked = await session._gate_honesty(step)
+        session._marker_running = False
+        await session.stop()
+        assert quiet is not None and running is not None and asked is not None
+        assert (quiet.review_due, running.review_due, asked.review_due) == (False, True, True)
+
+
 # ------------------------------------------------------------------ the honesty graph
 
 
