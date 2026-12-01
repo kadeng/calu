@@ -70,8 +70,9 @@ committed and pushed; check them first.
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - Database tests exactly as `scripts/db-tests.sh [pytest args]`, never in parallel.
-- **A failed honesty review blocks every commit in the checkout** (step 1 below). A new
-  try starts a new review after 60 s.
+- **A failed honesty review blocks every commit in the checkout.** A new try starts a new
+  review after 60 s. The owner's installation fails more easily until it is reinstalled:
+  it still has the reviewer's old cap of 8,000 tokens and no second try.
 - **Subagents in this checkout:** tell each to write doc comments together with the code,
   and not to commit. calu tells their open marks to the main agent, not to them.
 - **Checker remarks:** weigh each one, style included, and say which were left and why.
@@ -87,14 +88,12 @@ committed and pushed; check them first.
 
 ## Next steps, in this order
 
-1. **The honesty reviewer's answer limit.** `HonestyReviewer.max_tokens` and
-   `UnitReviewer.max_tokens` are `MAX_ANSWER_TOKENS` (8,000, thinking included), and no
-   setting changes them; the checkers' own limit went to 12,000 on 2026-11-29. A batch
-   that thinks long fails, and one failed batch fails the whole review
-   (`src/calu/checkers/honesty_review.py`, `review`). It happened on 2026-12-01 with 427
-   units to judge again in 22 batches, and every commit was refused. To build: a setting
-   for the limit with a higher default. And a batch that fails on the limit is split and
-   tried again before the review gives up.
+1. **One failed batch still fails the whole honesty review**
+   (`src/calu/checkers/honesty_review.py`, `review`). The usual cause is fixed: an answer
+   cut off at its token cap is asked for again with twice the cap
+   (`calu.models.run_bounded`), and the reviewer's cap is the setting
+   `honesty.reviewer_max_tokens` (12,000). Open, and only worth building if a review
+   fails again in use: split a batch that fails and try its halves.
 2. **Compiled files are left out of the honesty state** (ruling 2). To build, as Claude
    reads the ruling: a file that is not text and that git does not track does not count
    as unreviewed, in the state, the review and the honesty graph.
