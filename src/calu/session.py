@@ -2722,7 +2722,8 @@ class Session:
         (`_contracts_followed`). The users are found and recorded as to judge again by
         `_judge_dependents`.
 
-        Side effects: as `_judge_dependents`; adds to `_contracts_followed`.
+        Side effects: as `_judge_dependents`; adds to `_contracts_followed`; emits a `log`
+        event that names the units the review called changed, or "none".
 
         Args:
             outcome: The outcome of a review that ran.
@@ -2733,6 +2734,10 @@ class Session:
         """
         if not isinstance(outcome, UnitOutcome) or not self.config.honesty.dependents:
             return False
+        named = ", ".join(f"{c.path}:{c.symbol}" for c in outcome.contracts) or "none"
+        await self._emit_safely(
+            Log(level="info", message=f"honesty: review: changed contracts named: {named}")
+        )
         changes: list[ContractChange] = []
         for contract in outcome.contracts:
             # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.

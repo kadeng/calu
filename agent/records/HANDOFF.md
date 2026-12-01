@@ -74,7 +74,11 @@ What it showed and what is fixed since: the whole chain works with a real Claude
 one line is refused under "enforce" (`runs_what_it_writes`, `WRITE_THEN_RUN`; confirmed in
 a second real run); a user in a file the same review judged honest is not recorded as to
 judge again; a further round is not skipped as a repeat; the refusal names units to judge
-again. Open from it: a mark found after the turn ended reaches Claude only in the next
+again. A third real run (test plan Z10) went through the whole chain in one turn. One
+real run in between (Z9) allowed the code to run with `b` and `a` not judged again, and
+is not explained; the log now says which contracts a review named ("honesty: review:
+changed contracts named: ..."), so look for that line when it happens again. Open from
+it: a mark found after the turn ended reaches Claude only in the next
 turn; compiled files in a project without `.gitignore`; the cost of a review (16,500 input
 tokens for one file).
 
