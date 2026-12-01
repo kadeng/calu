@@ -36,6 +36,7 @@ from calu.protocol.messages import (
     SessionListResult,
     SessionSnapshot,
     SideAskResult,
+    StatusbarInfo,
     UsagePanelResult,
     UsageResult,
 )
@@ -69,6 +70,7 @@ def protocol_schema() -> dict[str, Any]:
         HonestyGraphResult,
         HonestyReviewResult,
         SideAskResult,
+        StatusbarInfo,
         ChatRetractResult,
         UsageResult,
         UsagePanelResult,
@@ -102,6 +104,7 @@ def protocol_schema() -> dict[str, Any]:
             "files.user_edit": refs[FilesUserEditResult, "validation"],
             "human_diffs.add": refs[HumanDiffAddResult, "validation"],
             "side.ask": refs[SideAskResult, "validation"],
+            "statusbar.set": refs[StatusbarInfo, "validation"],
             "chat.retract": refs[ChatRetractResult, "validation"],
             "usage.get": refs[UsageResult, "validation"],
             "usage.panel": refs[UsagePanelResult, "validation"],

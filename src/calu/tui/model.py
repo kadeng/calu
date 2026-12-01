@@ -70,6 +70,7 @@ HANDLED: frozenset[str] = frozenset(
         "edit.diff",
         "auto_escalate.changed",
         "pause.changed",
+        "statusbar.update",
         "permission_mode.changed",
         "honesty.update",
         "usage.update",
@@ -986,6 +987,8 @@ class SessionModel:
         self.honesty = Honesty()
         self.queue: list[Queued] = []
         self.usage = Usage()
+        self.statusbar = m.StatusbarInfo()
+        """The session's status bar with its newest text (`statusbar.update`)."""
         self.blocks = BlockList()
         self.own_interrupt = False
         """Set by the client before it sends `interrupt`, so that steps the interrupt cancels
@@ -1287,9 +1290,10 @@ class SessionModel:
         """Take over the result of `state.get`.
 
         The snapshot replaces every value it carries: state, ids, model, effort, agents, queue,
-        switches and honesty marks. An open escalation the model does not know yet becomes a
-        decision (with a step block if its tool call was never seen); a decision the snapshot
-        no longer lists has ended while this client was away and is closed as "resolved".
+        switches, honesty marks and the status bar. An open escalation the model does not know
+        yet becomes a decision (with a step block if its tool call was never seen); a decision
+        the snapshot no longer lists has ended while this client was away and is closed as
+        "resolved".
 
         Args:
             raw: The snapshot as the session returned it.
@@ -1321,6 +1325,7 @@ class SessionModel:
         self.marks = [Mark(k.id, k.path, k.symbol, k.reason, "") for k in snapshot.honesty_marks]
         self.honesty = honesty_from(raw)
         self.usage.limits = self._limits(snapshot.rate_limits)
+        self.statusbar = snapshot.statusbar
         listed = {request.escalation_id for request in snapshot.escalations}
         for escalation_id in [key for key in self.decisions if key not in listed]:
             self._close(escalation_id, "resolved", None, change)
@@ -1555,6 +1560,9 @@ class SessionModel:
                     else:
                         text = "pause ended"
                     change.notices.append(Notice(text))
+            case m.StatusbarUpdate():
+                self.statusbar = m.StatusbarInfo.model_validate(event.model_dump())
+                change.status = True
             case m.PermissionModeChanged():
                 self.permission_mode = event.mode
                 change.status = True

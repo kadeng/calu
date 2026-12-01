@@ -144,6 +144,14 @@ COMMANDS: tuple[Command, ...] = (
         about="Asked beside the work; not part of the conversation.",
     ),
     Command(
+        "statusbar",
+        "Status bar: a side question on a schedule",
+        "",
+        "/statusbar [on|off|<N>|<N>m|<N>s] [instructions]",
+        group="Agents and messages",
+        about="Every N interactions, minutes or seconds; the answer shows above the composer.",
+    ),
+    Command(
         "comment",
         "Comment on lines of a project file",
         "",

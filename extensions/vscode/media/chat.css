@@ -862,6 +862,23 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
 .side-answer.error { color: var(--calu-err); }
 
 .queue-slot { max-height: 22vh; overflow-y: auto; }
+
+/* The newest text of the status bar (/statusbar): a side question's answer, never part of the
+   conversation; at most four lines, the rest scrolls. */
+.statusbar-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  padding: 3px 8px;
+  border-left: 2px solid var(--vscode-charts-purple, var(--calu-accent));
+  font-size: 0.9em;
+  max-height: 5.6em;
+  overflow-y: auto;
+}
+.statusbar-line[hidden] { display: none; }
+.statusbar-time { color: var(--calu-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.statusbar-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .queued {
   display: flex;
   flex-direction: column;

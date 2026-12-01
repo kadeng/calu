@@ -16,6 +16,7 @@ from calu.acp.modes import settings_for
 from calu.config import AutoEscalate
 from calu.controls import visible, visible_in
 from calu.protocol.client import RequestFailed
+from calu.protocol.messages import StatusbarInfo
 from calu.tui.connection import Link
 from calu.tui.model import MAIN, Diff, SessionModel
 
@@ -301,6 +302,38 @@ class Actions:
             outcome.data = exchange.answer
         else:
             exchange.error = outcome.message or "no answer"
+        return outcome
+
+    async def set_statusbar(self, command: str) -> Outcome:
+        """Switch the session's status bar on or off, or change it (`statusbar.set`).
+
+        Side effects: on success, the model's status bar takes the settings of the result. It
+        keeps its own status text if that is newer than the result's: a `statusbar.update`
+        can arrive before the result.
+
+        Args:
+            command: The text after `/statusbar`; the session parses it.
+
+        Returns:
+            The outcome, with a sentence about the new settings as its message.
+        """
+        outcome = await self.request("statusbar.set", {"command": command.strip()})
+        if outcome.ok and isinstance(outcome.data, dict):
+            info = StatusbarInfo.model_validate(outcome.data)
+            old = self.model.statusbar
+            if old.at is not None and (info.at is None or old.at > info.at):
+                info = info.model_copy(update={"text": old.text, "at": old.at})
+            self.model.statusbar = info
+            if not info.enabled:
+                outcome.message = "status bar off"
+            else:
+                every = (
+                    f"every {info.every_seconds} s"
+                    if info.every_seconds is not None
+                    else f"every {info.every} interactions"
+                )
+                custom = f": {info.instructions}" if info.instructions else ""
+                outcome.message = f"status bar on, {every}{custom}"
         return outcome
 
     async def refresh_usage(self) -> Outcome:

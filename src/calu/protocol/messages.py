@@ -271,6 +271,48 @@ class PauseInfo(BaseModel):
     """When the pause ends by itself (UTC); None when not paused."""
 
 
+class StatusbarSetParams(BaseModel):
+    """`statusbar.set`: switch the session's status bar on or off, or change it.
+
+    The status bar is a side question (`side.ask`) that the session asks on a schedule, with a
+    fixed basic instruction and the user's own instructions after it (`calu.statusbar`). Each
+    answer goes to every client as `statusbar.update`. Result: `StatusbarInfo`.
+
+    `command` is the text after `/statusbar`, parsed by the session (`calu.statusbar.parse`):
+
+    - "off", "on": switch it off or on and keep the interval and the instructions.
+    - "<N> <text>": update every N interactions (user messages, Claude's texts, thinking
+      blocks and tool calls).
+    - "<N>m <text>", "<N>s <text>": update every N minutes or seconds.
+    - "<text>": switch it on with these instructions and keep the interval.
+    - "": change nothing; the result is the current state.
+
+    A form with a number and no text keeps the earlier instructions. An interval outside the
+    bounds is an error.
+    """
+
+    command: str = Field(default="", max_length=4000)
+
+
+class StatusbarInfo(BaseModel):
+    """The session's status bar: its settings and the newest status text (`statusbar.set`).
+
+    Exactly one of `every` and `every_seconds` is set.
+    """
+
+    enabled: bool = False
+    every: int | None = 10
+    """Update after this many interactions; None when the interval is a time."""
+    every_seconds: int | None = None
+    """Update every this many seconds; None when the interval is a count of interactions."""
+    instructions: str = ""
+    """The user's own instructions, added after the basic one; "" for none."""
+    text: str = ""
+    """The newest status text, plain text; "" before the first update of the session."""
+    at: datetime | None = None
+    """When the newest status text arrived (UTC); None before the first update."""
+
+
 # --- code honesty: requests (kept together; see also `HonestyInfo` and `HonestyUpdate`) ---
 
 
@@ -982,6 +1024,8 @@ class SessionSnapshot(BaseModel):
     """The newest state of each usage limit Claude Code reported (`usage.update`)."""
     pause: PauseInfo = Field(default_factory=PauseInfo)
     """The user's pause (`pause.set`, `pause.changed`)."""
+    statusbar: StatusbarInfo = Field(default_factory=StatusbarInfo)
+    """The status bar with its newest text (`statusbar.set`, `statusbar.update`)."""
 
 
 class CheckerContextResult(BaseModel):
@@ -1015,6 +1059,7 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "checkers.get": EmptyParams,
     "auto_escalate.set": AutoEscalateSetParams,
     "pause.set": PauseSetParams,
+    "statusbar.set": StatusbarSetParams,
     "honesty.clear": HonestyClearParams,
     "honesty.trust": HonestyTrustParams,
     "honesty.review": EmptyParams,
@@ -1563,6 +1608,18 @@ class UsageUpdate(Event):
     rate_limits: list[RateLimit]
 
 
+class StatusbarUpdate(Event, StatusbarInfo):
+    """The status bar changed: new settings, or a new status text (`StatusbarInfo`).
+
+    Sent to every client when a client changes the settings (`statusbar.set`) and after each
+    scheduled update. The status text is an answer to a side question: it is not part of the
+    conversation, Claude never sees it, the checkers never see it, and it is not recorded in
+    the history.
+    """
+
+    method: ClassVar[str] = "statusbar.update"
+
+
 EVENTS: list[type[Event]] = [
     SessionState,
     AssistantText,
@@ -1582,6 +1639,7 @@ EVENTS: list[type[Event]] = [
     EditDiff,
     AutoEscalateChanged,
     PauseChanged,
+    StatusbarUpdate,
     PermissionModeChanged,
     HonestyUpdate,
     UsageUpdate,

@@ -88,6 +88,10 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('settings', 'calu', "Open calu's settings"),
   command('interrupt', 'calu', "Interrupt Claude's running turn"),
   command('btw', 'calu', 'Ask a side question beside the running work: /btw [question]'),
+  command('statusbar', 'calu', 'A summary of the work on a schedule: /statusbar on | off | [N | Nm | Ns] [instructions]', [
+    { value: 'on', description: 'Switch the status bar on (every 10 interactions unless set otherwise)' },
+    { value: 'off', description: 'Switch the status bar off' },
+  ]),
   command('rule', 'calu', 'Add a temporary rule for the checkers: /rule [3d] [--project | --global] text (1m to 7d, default 1d, this session)'),
   command('rules', 'calu', 'List the active temporary rules'),
   command('rule-remove', 'calu', 'Remove a temporary rule: /rule-remove <id>'),
@@ -252,6 +256,9 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       // Never chat text: as a chat message it would wait in the queue until the turn ends.
       if (!arg) return { kind: 'ui', action: 'side' };
       return needsSession({ type: 'sideAsk', question: arg });
+    case 'statusbar':
+      // The session parses the text ("" only reports the settings); never chat text.
+      return needsSession({ type: 'setStatusbar', command: arg });
     case 'rule':
       // Never chat text: the chat host stores the rule through the bridge (`ruleAdd` in
       // chatHost.ts, `ide.rules.add`). No attached session is required here, because a rule

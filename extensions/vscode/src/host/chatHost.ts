@@ -27,6 +27,7 @@ import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
 import { lostCause, serverCheck, serverStoppedAfterLoss } from '../shared/serverLoss';
 import { rulesNotice, trustArgs } from '../shared/slashCommands';
+import { describeStatusbar, statusbarOf } from '../shared/statusbar';
 import { isAttached, own, sessionTitle, sideHistory, type ViewEvent, type ViewState } from '../shared/viewState';
 import { errorText, type BridgeCore } from './bridgeCore';
 import type { Disposable } from './emitter';
@@ -479,6 +480,14 @@ export class ChatHost implements Disposable {
       case 'setPause':
         // The session answers every client with `pause.changed`; the button follows it.
         await this.run(message.paused ? 'Pausing' : 'Resuming', () => this.bridge.session('pause.set', { paused: message.paused }));
+        return;
+      case 'setStatusbar':
+        // The session answers every client with `statusbar.update`; the toggle and the status
+        // line follow it. The notice says what the command did; a refusal says why.
+        await this.run('Setting the status bar', async () => {
+          const info = await this.bridge.session('statusbar.set', { command: message.command });
+          this.notice('info', describeStatusbar(statusbarOf(info as Record<string, unknown>)));
+        });
         return;
       case 'unlock':
         await this.unlock();

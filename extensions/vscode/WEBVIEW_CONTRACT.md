@@ -97,6 +97,7 @@ Use `applyEvent` from `src/shared/viewState.ts` unchanged; never mutate the stat
 | `tools[toolUseId]: ToolView` | `name, input, check {route, decision, reason, summary, comment, checkerRoute}, result, diffPath, editRange, gitHead, files, stored`. `menuFor`, `toolKind`, `fileLinkAction` in `itemMenu.ts` give the context menu. An `Agent`/`Task` tool item links to the tab `toolUseId` |
 | `escalations[key]: EscalationView` | `status` open/allow/deny/cancelled/answered, `pending`, `reason`, `rendered` (Markdown), `toolInput` (show literally with `literalToolInput`), `questions[]`, `answer`, `note`, `openedAt`. A card stays `open` when the bridge or the connection is lost (that is no decision); while `isAttached(state)` is false it shows "connection lost" and its buttons are disabled; once `transcriptEnded(state)` (link lost with `cause` "unreachable") it is one closed line "Session ended", and the transcript is greyed under "Session ended". The "Waiting for you" timer counts from the oldest open card's `openedAt` (`waitingSince`) `cancelled` is set by the session's end, a detach, or an attach whose snapshot no longer lists it |
 | `side: SideExchangeView[]` | side questions of this client (`id, question, answer?, error?`); no answer and no error = waiting |
+| `statusbar: StatusbarView` | the session's status bar (`enabled, every, everySeconds, instructions, text, at`), from the snapshot's `statusbar` and each `statusbar.update` (not replayed from the history); off until the session says otherwise. `statusbarLine(statusbar, now)` gives the line above the activity line (`null` while off or without a text), `toggleCommand` what the toggle button sends, `statusbarTitle` its tooltip (`src/shared/statusbar.ts`) |
 | `lastSeq`, `nextId` | bookkeeping |
 
 Read `items`, `tools`, `escalations`, `subagents` with `own(map, key)` (keys such as
@@ -170,6 +171,7 @@ What the webview shows:
 | `retractQueued` | `id` (as above) | `chat.retract`; its result's text comes back as `retracted {text}`. Refused (a notice, nothing back) once Claude Code has the message |
 | `why` | `escalationId` | opens the escalation's stored context as a read-only document |
 | `sideAsk` | `question` | `ui.sideAsk`, `side.ask` with the earlier answers as history, then `ui.sideAnswer` |
+| `setStatusbar` | `command` (the text after `/statusbar`, at most 4000 characters; the toggle button sends "on" or "off") | `statusbar.set`; an info notice with the new settings (`describeStatusbar`), or an error notice with the session's refusal. The session sends `statusbar.update` to every client |
 | `attach` | | session QuickPick (attach, new, resume, fork) |
 | `newSession` | | `ide.start` at once; nothing is asked |
 | `switchSession` | `sessionId` (from `sessions.list`) | `ide.attach` → `reset` |

@@ -57,6 +57,7 @@ from textual.widgets import Static
 from calu import asuser, herd
 from calu.acp.modes import LADDER, PERMISSION_NAMES
 from calu.checkouts import WORKTREES, checkout_name
+from calu.controls import visible
 from calu.homes import short_path
 from calu.protocol.messages import (
     ENDED_WITH_SESSION,
@@ -405,7 +406,8 @@ class CaluApp(App[None]):
         Yields:
             Status bar, agent tabs, the body (transcript, the messages that wait in the
             queue and the decision card, beside the side panel), the list of slash commands
-            (shown while one is typed), the composer with its header, and the line of keys.
+            (shown while one is typed), Claude's status text (shown while `/statusbar` is
+            on), the composer with its header, and the line of keys.
         """
         yield StatusLine("", id="status")
         yield AgentTabs(id="tabs")
@@ -421,6 +423,7 @@ class CaluApp(App[None]):
                 yield PanelList(id="panel-lines")
                 yield Lines(id="side-lines")
         yield Lines(id="slash")
+        yield Lines(id="claude-status")
         yield Lines(id="composer-head")
         with Horizontal(id="composer-row"):
             yield Static(">", id="prompt")
@@ -744,10 +747,28 @@ class CaluApp(App[None]):
         self._render_panel()
         self._render_side()
         self._render_slash()
+        self._render_claude_status()
         self._render_head()
         self._render_footer()
         self._render_below()
         self.call_after_refresh(self._fit_overlay)
+
+    def _render_claude_status(self) -> None:
+        """Draw the newest text of the status bar with its time, while it is on and has one.
+
+        Control characters of the text are made visible (`calu.controls.visible`).
+        """
+        widget = self.query_one("#claude-status", Lines)
+        info = self.model.statusbar
+        shown = info.enabled and bool(info.text)
+        widget.set_class(shown, "-shown")
+        if not shown:
+            widget.show([])
+            return
+        when = f"{info.at.astimezone():%H:%M:%S} " if info.at is not None else ""
+        lines = visible(info.text).splitlines() or [""]
+        first = Text(f"status {when}", style="dim") + Text(lines[0])
+        widget.show([first, *(Text(line) for line in lines[1:])])
 
     def _render_status(self) -> None:
         """Draw the status bar."""
@@ -2935,6 +2956,14 @@ class CaluApp(App[None]):
         self.mode = "side" if self.side_open else "chat"
         self._breakpoints()
         self.composer.focus()
+
+    def _cmd_statusbar(self, rest: str) -> None:
+        """Switch the status bar on or off, or change it (`/statusbar ...`, `statusbar.set`).
+
+        Args:
+            rest: The text after `/statusbar`; the session parses it. Empty shows the settings.
+        """
+        self._request(self.actions.set_statusbar(rest))
 
     def _cmd_comment(self, rest: str) -> None:
         """Comment on lines of a project file (`/comment <path> <from> <to> <text>`).

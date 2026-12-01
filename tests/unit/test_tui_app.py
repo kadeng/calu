@@ -607,6 +607,29 @@ async def test_a_side_question_is_answered_in_the_side_panel_and_sends_no_chat_m
         assert run.app.side_open and "And the tests?" in run.line("side-lines")
 
 
+async def test_statusbar_shows_the_status_text_above_the_composer_until_switched_off() -> None:
+    """The scripted session parses the command with the session's parser and sends one text."""
+    async with running("simple_turn") as run:
+        assert run.line("claude-status") == ""
+        await run.type("/statusbar 5 name the file")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert run.session.sent("statusbar.set") == [{"command": "5 name the file"}]
+        assert "status bar on, every 5 interactions: name the file" in run.line("composer-head")
+        shown = run.line("claude-status")
+        assert shown.startswith("status ") and "Claude is working on the task." in shown
+        assert run.session.sent("chat.send") == [], "the command is no chat message"
+        await run.type("/statusbar 2")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert "interval" in run.line("composer-head"), "the refusal is shown"
+        await run.type("/statusbar off")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert run.line("claude-status") == ""
+        assert "status bar off" in run.line("composer-head")
+
+
 async def test_a_session_without_side_questions_says_so() -> None:
     session = FakeSession()
     snapshot = session.snapshot

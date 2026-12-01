@@ -921,6 +921,32 @@ subsection of the client you use.
   of any agent is checked as usual and, if approved, waits until you click the button again
   (▶) or `pause_timeout_s` (10 minutes) has passed. A step the checkers deny or escalate is
   answered at once. The terminal clients show when a pause begins and ends.
+- Show a **status bar** (the VSCode chat, the chat pane of the web interface and the
+  full-screen terminal client): a short summary of what Claude is doing and why, renewed on a
+  schedule. Each update is a side question (as `/btw`) with a fixed instruction ("say in at
+  most three short lines what you are doing right now and why") and your own instructions after
+  it. It is off by default. The VSCode chat and the chat pane of the web interface have a
+  toggle button next to the side-question button and show the newest text with its time above
+  the composer; the full-screen terminal client shows it above the composer too. A client of
+  the protocol sends `statusbar.set`; every client gets each new text as `statusbar.update`.
+
+  | Command | Effect |
+  |---|---|
+  | `/statusbar on`, `/statusbar off` | switch it on or off; the interval and the instructions stay |
+  | `/statusbar <text>` | switch it on with `<text>` as your instructions |
+  | `/statusbar <N> [text]` | switch it on, renewed after every N interactions (3 to 1000; 10 by default) |
+  | `/statusbar <N>m [text]`, `/statusbar <N>s [text]` | switch it on, renewed every N minutes or seconds (30 seconds to 24 hours) |
+  | `/statusbar` | show the settings |
+
+  Four things count as interactions: a message to Claude, a text of Claude, a thinking block
+  and a tool call. Those of subagents count too. A form with a number and no text keeps your earlier
+  instructions. Switching it on, or changing it while it is on, asks for one update at once.
+  At most one update runs at a time; one that falls due meanwhile is skipped. No update is
+  asked while no Claude session runs, nor while the session is idle with nothing new since the
+  last update. The status texts are not part of the conversation: Claude does not see them,
+  the checkers do not see them, and they are not recorded. **Cost:** each update is one model
+  call of the session's model over the whole conversation, mostly read from the provider's
+  prompt cache, plus an answer of a few lines.
 - Switch the supervision level and Claude Code's permission mode.
 
 **Example prompts**
@@ -1119,6 +1145,7 @@ listed slash command completes it.
 | `ctrl+o`, `/agent <part of a name>` | go to an agent by name |
 | Tab | change where the next message goes: the next turn, into the running turn, or a running background subagent |
 | `/btw <question>`, `f3` | a side question |
+| `/statusbar on \| off \| [N \| Nm \| Ns] [text]` | the status bar above the composer, a side question on a schedule ([details](#working-day-to-day)) |
 | `f4`, `/git` | hand the terminal to gitui in the project directory |
 
 When the row cannot fit every agent tab, it shows the tabs around the selected one. A marker at
@@ -3869,6 +3896,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |
 | `/btw <question>`, `f3` | a side question |
+| `/statusbar on \| off \| [N \| Nm \| Ns] [text]` | the status bar, a side question on a schedule |
 | `/git`, `f4` | gitui in the project directory |
 | `/search`, `/export` | search in the transcript; the transcript as Markdown |
 | `/rename [name]` | name the session |
