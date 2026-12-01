@@ -2,8 +2,16 @@
 
 State on 2026-11-27, late evening (the section "Pick up here" is current; older sections
 below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.md` and
-`PLAN.md` (decisions D1-D310, open questions §11, phases §12; the full text of a shortened
+`PLAN.md` (decisions D1-D311, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
+
+**2026-12-01: the history of a fork (PLAN D311), fixed.** The owner forked this huge
+session and saw none of the old transcript in the chat or on the history page. This
+session itself now runs in that fork (Claude session `b84c00d3`, forked from `f82f0a88`).
+The four causes and the fix are in D311. Tested by unit and database tests only; not seen in
+the owner's VSCode, which needs the reinstall and a restart of `calu serve` (no new `.vsix`:
+the extension did not change). Not covered: the steps of a huge conversation are cut at the
+newest `limit` (3,000 for the chat, 300 for the page), as before.
 
 **2026-11-30, evening: the change review is designed (PLAN D310). Read
 `agent/records/notes/change-review-design.md` before any honesty work.** The owner asked for

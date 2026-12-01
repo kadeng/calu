@@ -1344,8 +1344,10 @@ async def _session_view(
     detail = request.query_params.get("detail", "compact")
     if detail not in DETAIL_LEVELS:
         detail = "compact"
+    # The conversation as this session saw it: its earlier runs, and for a fork the turns it
+    # inherited (`herd._history_scope`).
     steps = await herd.steps(state.db, session_id, MAX_STEPS)
-    runs = await herd.checker_runs(state.db, session_id)
+    runs = await herd.checker_runs(state.db, [step.id for step in steps])
     project = await herd.project_of(state.db, session_id)
     remote = project[1] if project else ""
     turns = await herd.turns(state.db, session_id, MAX_TURNS)
@@ -1358,12 +1360,7 @@ async def _session_view(
         running = step.turn is None or (step.turn not in recorded and step.turn > newest)
         by_turn.setdefault(None if running else step.turn, []).append(step)
     agents = await herd.agents(state.db, session_id)
-    turn_count = int(
-        await state.db.scalar(
-            "SELECT count(*) FROM turns WHERE session_id = %s::uuid", (session_id,)
-        )
-        or 0
-    )
+    turn_count = await herd.turn_count(state.db, session_id)
     return _render(
         request,
         "session.html",

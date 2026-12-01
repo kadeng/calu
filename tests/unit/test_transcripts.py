@@ -1,6 +1,7 @@
 """Conversations started with `claude` itself: listed, and reported to the checkers (D209)."""
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,12 +13,14 @@ from calu import herd
 from calu.claude.transcripts import (
     MAX_INPUTS,
     Transcript,
+    TurnText,
     transcripts,
     turn_texts,
     unwitnessed_turn,
     user_inputs,
 )
-from calu.protocol.messages import ChatSendParams, Log, TurnResult
+from calu.context.turns import TurnRecord
+from calu.protocol.messages import ChatSendParams, Log, SessionHistoryResult, TurnResult
 from tests.unit.test_session import make_session
 
 SESSION = "5dfebbb5-c6e2-4a80-b6ab-664eb3048e8f"
@@ -122,6 +125,119 @@ def test_the_texts_and_thinking_of_a_turn_are_tied_to_the_tool_call_after_them(
     ]
     assert turn_texts(SESSION, [], project) == []
     assert turn_texts("00000000-0000-4000-8000-000000000000", ["p1"], project) == []
+
+
+def write_transcript(tmp_path: Path, lines: list[dict]) -> None:
+    """Replace the conversation of the `project` fixture by other entries.
+
+    Args:
+        tmp_path: The test's directory, which holds the fixture's Claude configuration.
+        lines: The entries, written one per line.
+    """
+    store = next((tmp_path / "claude-config" / "projects").iterdir())
+    (store / f"{SESSION}.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+
+
+def test_the_texts_of_a_turn_before_a_compaction_are_read_too(project: Path, tmp_path: Path):
+    """Claude Code's public reader follows a conversation back to its last compaction only.
+    `turn_texts` reads the whole file, so a turn before the compaction keeps its texts. The
+    compaction's own entries (the boundary and the summary Claude Code writes as a user entry)
+    belong to no turn."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "fix the parser"),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Before the compaction."}]),
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "uuid": "c1",
+                "parentUuid": None,
+                "logicalParentUuid": "b1",
+                "isSidechain": False,
+                "sessionId": SESSION,
+                "content": "Conversation compacted",
+            },
+            entry("user", "s1", "c1", "Summary of the conversation so far", isCompactSummary=True),
+            entry("user", "p2", "s1", "now add tests"),
+            entry("assistant", "b2", "p2", [{"type": "text", "text": "After it."}]),
+        ],
+    )
+    found = turn_texts(SESSION, ["p1", "p2"], project, last_entries={"p1": "b1"})
+    assert [(t.prompt_uuid, t.text) for t in found] == [
+        ("p1", "Before the compaction."),
+        ("p2", "After it."),
+    ]
+
+
+def test_a_turn_ends_at_its_last_entry_when_that_is_known(project: Path, tmp_path: Path):
+    """Without its last entry, a turn reaches to the next wanted prompt, so it takes the texts
+    of a turn that follows it in the transcript and is not asked for (a turn a fork
+    dropped). With `last_entries` it ends after its own last entry."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "first"),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Kept."}]),
+            entry("user", "p2", "b1", "dropped by the fork"),
+            entry("assistant", "b2", "p2", [{"type": "text", "text": "Dropped."}]),
+        ],
+    )
+    assert [t.text for t in turn_texts(SESSION, ["p1"], project)] == ["Kept.", "Dropped."]
+    ended = turn_texts(SESSION, ["p1"], project, last_entries={"p1": "b1"})
+    assert [t.text for t in ended] == ["Kept."]
+
+
+@pytest.mark.anyio
+async def test_the_texts_a_forks_transcript_lacks_come_from_its_origin(tmp_path: Path):
+    """A fork's history holds turns it inherited. Claude Code copied only the end of the
+    origin into the fork's transcript, so here that transcript has the fork's own turn only.
+
+    The other turn is read from the origin's transcript. That read gets every prompt uuid and
+    the turns' last entries, so that the turns end where they do there. A turn found in the
+    fork's transcript is not taken again from the origin."""
+    session, _rec, store = make_session(tmp_path, [])
+    store.history = SessionHistoryResult(
+        claude_session_id="fork",
+        turns=[
+            TurnRecord(index=1, user_inputs=["old"], prompt_uuid="u1", last_entry_uuid="e1"),
+            TurnRecord(index=2, user_inputs=["new"], prompt_uuid="u2", last_entry_uuid="e2"),
+        ],
+    )
+    store.origins = {"fork": ["origin"]}
+    asked: list[tuple[str, list[str], dict[str, str]]] = []
+    texts = {
+        "fork": [TurnText("u2", "text", "in the fork", None)],
+        "origin": [
+            TurnText("u1", "text", "in the origin", None),
+            TurnText("u2", "text", "the origin's copy", None),
+        ],
+    }
+
+    def read(
+        session_id: str, prompt_uuids: list[str], *, last_entries: Mapping[str, str] | None = None
+    ) -> list[TurnText]:
+        """Answer from `texts` and note what was asked."""
+        asked.append((session_id, sorted(prompt_uuids), dict(last_entries or {})))
+        return list(texts[session_id])
+
+    session.transcript_texts = read
+    history = await session.history()
+    assert [(text.turn, text.text) for text in history.texts] == [
+        (1, "in the origin"),
+        (2, "in the fork"),
+    ]
+    assert asked == [
+        ("fork", ["u1", "u2"], {"u1": "e1", "u2": "e2"}),
+        ("origin", ["u1", "u2"], {"u1": "e1", "u2": "e2"}),
+    ]
+
+    # When the fork's own transcript has every turn, no origin is read.
+    texts["fork"].append(TurnText("u1", "text", "copied into the fork", None))
+    asked.clear()
+    history = await session.history()
+    assert [text.text for text in history.texts] == ["copied into the fork", "in the fork"]
+    assert [item[0] for item in asked] == ["fork"]
 
 
 def test_the_report_for_the_checkers_is_no_user_input():

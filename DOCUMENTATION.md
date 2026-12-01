@@ -2994,6 +2994,10 @@ calu start --resume <session id>                       # the same three through 
 - A fork starts with everything the original has. Both can be continued independently, and
   each is listed on its own. `calu sessions` and the web interface show a fork beside the
   conversation it branched from.
+- The history of a fork, in a chat, the terminal client and the session page, shows the
+  original conversation up to the fork point: every turn with its tool calls, also those
+  the chat summary folded. Claude's texts and thinking are read from Claude Code's
+  transcripts of the fork and of the original, also from before a compaction.
 - For `--fork-before-turn N`, N is 2 or more. The checkers of the fork read only the turns it
   kept. If the chat summary already describes a turn that the fork discards, Calu says so at
   the start; correct the summary with `calu summary <session> --edit`.

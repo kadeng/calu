@@ -51,7 +51,7 @@ from calu.protocol.messages import (
     State,
     StoredStep,
 )
-from calu.store import trust
+from calu.store import lineage, trust
 from calu.store.trust import TrustSource
 
 EscalationState = Literal["open", "allowed", "denied", "answered", "cancelled"]
@@ -62,6 +62,20 @@ neither ran nor was refused, and the note holds the answer (agent/records/PLAN.m
 
 SESSION_ENDED_NOTE = "the session ended before anybody answered"
 """Note of an escalation that was still open when its session ended (`SessionStore.end`)."""
+
+HISTORY_TURNS = (
+    b"t.number, t.user_inputs, t.steps, t.answer, t.narrated_answer, t.narrated,"
+    b" t.started_at, t.ended_at, t.prompt_uuid, t.last_entry_uuid"
+)
+"""The columns of a turn that a replay reads (`load_history`), in the order of
+`turn_record`."""
+
+HISTORY_STEPS = (
+    b"st.seq, st.turn, st.agent_id, st.tool_use_id, st.tool_name, st.tool_input, st.decision,"
+    b" st.reason, st.summary, st.result_summary, st.created_at"
+)
+"""The columns of a step that a replay reads (`load_history`), in the order of `StoredStep`'s
+construction there."""
 
 NUL_SIGN = "␀"
 """What a NUL character is stored as (the sign ␀). PostgreSQL holds no NUL in `text` or
@@ -518,7 +532,19 @@ class SessionStore(Protocol):
 
         Returns:
             Its turns, steps and chat summary, oldest first; empty fields for a session that
-            the database does not know.
+            the database does not know. For a fork, also the turns and steps it inherited.
+        """
+        ...
+
+    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+        """Name the conversations a conversation was forked from, nearest first.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The Claude session id of its origin, of the origin's origin and so on; empty for
+            a conversation that is no fork.
         """
         ...
 
@@ -1455,12 +1481,21 @@ class DatabaseSessionStore:
     ) -> SessionHistoryResult:
         """Read the recorded conversation for a replay (see `SessionStore.load_history`).
 
-        The turns, the steps and the chat summary are those of the whole conversation, over
-        every session row it ran in (agent/records/PLAN.md D65, D306). Turn numbers continue
-        across a resume, so a step's `turn` places it in the conversation. A step's `seq` starts
-        again at 1 in every session, so two steps of one result can have the same `seq`: a
-        client identifies a step by its `tool_use_id`, and by `seq` only for a step that has no
-        id (the ACP adapter does). The steps are ordered by the time they were recorded.
+        What is read (`calu.store.lineage`):
+
+        - the turns and the steps of every session row the conversation ran in
+          (agent/records/PLAN.md D65, D306);
+        - for a fork, also those of the conversation it was forked from, up to the fork
+          point, and so on back through a fork of a fork. The fork's own rows hold only the
+          turns its checkers read, and no steps;
+        - the chat summary of the conversation's own rows only, which is the one its
+          checkers read.
+
+        Turn numbers continue across a resume and a fork, so a step's `turn` places it in the
+        conversation. A step's `seq` starts again at 1 in every session, so two steps of one
+        result can have the same `seq`: a client identifies a step by its `tool_use_id`, and
+        by `seq` only for a step that has no id (the ACP adapter does). The steps are ordered
+        by the time they were recorded.
 
         Side effect: with `claude_session_id`, that conversation is recorded in this session's
         `sessions` row when the row has none (`_claim_conversation`).
@@ -1494,23 +1529,16 @@ class DatabaseSessionStore:
             row = await cur.fetchone()
             claude_id = row[0] if row else None
             # Every session of the conversation, so that a resume does not cut the replay
-            # short: the turns before it were recorded by another session row (D65).
-            conversation = [session_id]
-            if claude_id is not None:
-                cur = await conn.execute(
-                    b"SELECT id FROM calu_conversation_sessions(%s)", (claude_id,)
-                )
-                conversation = [row[0] for row in await cur.fetchall()] or conversation
-            turns = await self._conversation_turns(conn, conversation)
-            # The steps of every session of the conversation: a resume opens a new row, and the
-            # turns before it keep their steps under the earlier rows. Ordered by time, since
-            # `seq` counts per row.
-            cur = await conn.execute(
-                b"SELECT seq, turn, agent_id, tool_use_id, tool_name, tool_input, decision,"
-                b" reason, summary, result_summary, created_at FROM steps"
-                b" WHERE session_id = ANY(%s::uuid[]) ORDER BY created_at DESC, seq DESC LIMIT %s",
-                ([str(item) for item in conversation], limit),
-            )
+            # short: the turns before it were recorded by another session row (D65). For a
+            # fork also its origins up to the fork point: the fork copied only the turns its
+            # checkers read, and no steps (`calu.store.lineage`).
+            own_row = lineage.Scope([str(session_id)], [0], [None], [None])
+            rows = own_row if claude_id is None else await lineage.scope(conn, claude_id)
+            if not rows.session_ids:
+                rows = own_row
+            turns = [turn_record(row) for row in await lineage.turn_rows(conn, rows, HISTORY_TURNS)]
+            # Ordered by time, since `seq` counts per row.
+            found = await lineage.step_rows(conn, rows, HISTORY_STEPS, limit)
             steps = [
                 StoredStep(
                     seq=row[0],
@@ -1525,9 +1553,12 @@ class DatabaseSessionStore:
                     result_summary=row[9] or "",
                     created_at=row[10],
                 )
-                for row in reversed(await cur.fetchall())
+                for row in found
             ]
-            summary, _ = await self._conversation_summary(conn, conversation)
+            own = [
+                item for item, rank in zip(rows.session_ids, rows.ranks, strict=True) if rank == 0
+            ]
+            summary, _ = await self._conversation_summary(conn, own)
         return SessionHistoryResult(
             calu_session_id=session_id,
             claude_session_id=claude_id,
@@ -1535,6 +1566,22 @@ class DatabaseSessionStore:
             turns=turns,
             steps=steps,
         )
+
+    async def conversation_origins(self, claude_session_id: str) -> list[str]:
+        """Name the conversations a conversation was forked from (`calu.store.lineage`).
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The Claude session ids of its origins, nearest first; empty for no fork.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        async with self._db.exclusive() as conn:
+            hops = await lineage.lineage(conn, claude_session_id)
+        return [hop.claude_session_id for hop in hops[1:]]
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash (see `SessionStore.add_client_token`).
