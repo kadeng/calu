@@ -131,6 +131,8 @@ class SessionIdentity:
     git_commit: str | None = None
     project: str | None = None
     model: str | None = None
+    effort: str | None = None
+    """Reasoning effort of Claude Code in this run; None for Claude Code's default."""
     machine: str = ""
     """In which process table the session runs (`calu.machine.Machine.text`); "" records
     none, and `calu sessions` then judges such a session by its host name alone."""
@@ -560,6 +562,29 @@ class SessionStore(Protocol):
         """
         ...
 
+    async def set_model(self, model: str | None) -> None:
+        """Record the model the running session changed to (`model.set`).
+
+        Args:
+            model: The new model; None for Claude Code's default model.
+        """
+        ...
+
+    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+        """Return the model and the effort of the newest run of a conversation.
+
+        Needs no `start`: a session asks before its new row exists.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            (model, effort) of the newest `sessions` row of the conversation. Each is None
+            when the row recorded none (Claude Code's default, or a row from before the effort
+            was stored); both are None when the conversation has no row.
+        """
+        ...
+
     async def open_escalation(
         self, reason: str, context: dict[str, Any], step_id: int | None = None
     ) -> int:
@@ -800,7 +825,7 @@ class DatabaseSessionStore:
 
         Side effects: registers the SHA-256 of this store's session key with the new row and
         binds the connection to the row (`_bind`); writes the address of an earlier
-        `set_address` into the new row.
+        `set_address` and the identity's effort into the new row.
 
         Args:
             identity: Where the session runs.
@@ -861,6 +886,12 @@ class DatabaseSessionStore:
                 await conn.execute(
                     b"UPDATE sessions SET address = %s WHERE id = %s",
                     (self._address, self.session_id),
+                )
+            if identity.effort is not None:
+                # `calu_start_session` takes no effort (it predates migration 0005).
+                await conn.execute(
+                    b"UPDATE sessions SET effort = %s WHERE id = %s",
+                    (identity.effort, self.session_id),
                 )
         return self.session_id
 
@@ -1613,6 +1644,44 @@ class DatabaseSessionStore:
             (claude_session_id,),
         )
         return int(value or 0)
+
+    async def set_model(self, model: str | None) -> None:
+        """Write the model of the running session into its row (see `SessionStore.set_model`).
+
+        Args:
+            model: The new model; None stores NULL (Claude Code's default model).
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        await self._db.execute(
+            "UPDATE sessions SET model = %s WHERE id = %s", (model, self._require_session())
+        )
+
+    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+        """Read the model and effort of a conversation's newest row (see `SessionStore`).
+
+        The newest row is the one started last among the rows with this Claude session id.
+        A fork's row carries the id of the fork, so a fork's first run reads its origin's
+        rows when it is given the origin's id.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            (model, effort) of that row; (None, None) if the conversation has no row.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        async with self._db.exclusive() as conn:
+            cur = await conn.execute(
+                b"SELECT model, effort FROM sessions WHERE claude_session_id = %s"
+                b" ORDER BY started_at DESC LIMIT 1",
+                (claude_session_id,),
+            )
+            row = await cur.fetchone()
+        return (row[0], row[1]) if row else (None, None)
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash (see `SessionStore.add_client_token`).

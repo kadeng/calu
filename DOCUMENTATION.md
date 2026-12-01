@@ -2166,7 +2166,7 @@ starts by itself never certifies a commit.
 
 Claude often changes a file with a shell command instead of an edit tool: `sed -i`, a
 heredoc (`cat > file <<'EOF'`), a small script. No checker of edits sees such a change
-before it is written. With `honesty.mode` on, Calu therefore checks it afterwards:
+before it is written. Calu therefore checks it afterwards. With `honesty.mode` on:
 
 | | |
 |---|---|
@@ -2174,9 +2174,17 @@ before it is written. With `honesty.mode` on, Calu therefore checks it afterward
 | Which files | Those the command changed: files whose content nobody verified, and that were not in that state with the same content before the command. At most 8 per command, text only, up to 200,000 bytes each. The rest stays unreviewed for the honesty review |
 | Who checks | Every checker of edits, the honesty checker included. Each sees the change since the file was last verified |
 | What a checker can do | Nothing is undone and nobody is asked. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
-| Switch | `honesty.check_command_edits` (on by default). It needs `honesty.mode` other than `off`, because the honesty state tells which files changed |
+| Switch | `honesty.check_command_edits` (on by default) |
 
-Not covered: a deleted file, and a file git ignores.
+With `honesty.mode` `off`, the same switch applies and three things differ:
+
+| | |
+|---|---|
+| Which files | The files that git's status lists as changed or new, and whose content differs after the command from before it. The same limits apply. No review follows for the rest |
+| Who checks | The checkers of edits other than the honesty checker. Each sees what the command changed in the file |
+| What it needs | A git repository. With more than 2,000 files that differ from the last commit, Calu does not look, and says so once in the session's log |
+
+Not covered in either case: a deleted file, and a file git ignores.
 
 ```bash
 calu config set honesty.check_command_edits false   # leave such files to the honesty review
@@ -3845,7 +3853,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 
 | Command or key | Effect |
 |---|---|
-| `/model`, `/effort` | the model for the session; an effort applies at the next start |
+| `/model`, `/effort` | the model for the session; an effort applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
 | `/level [name]` | the supervision level |
 | `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |

@@ -209,8 +209,10 @@ class Actions:
 
         Args:
             resume_id: The Claude session id to resume; None starts a new conversation.
-            model: A model alias or id for this and later starts; None keeps the setting.
-            effort: An effort for this and later starts; None keeps the setting.
+            model: A model alias or id for this and later starts. With None, a new
+                conversation keeps the setting, and a resumed one takes the model of its
+                last run if that run recorded one.
+            effort: An effort for this and later starts. None works as for `model`.
 
         Returns:
             The outcome.
@@ -315,15 +317,23 @@ class Actions:
     async def set_model(self, name: str | None) -> Outcome:
         """Change the model: in the running session (`model.set`), or by starting a stopped one.
 
+        A stopped session is started, or resumed if it had a conversation. A start cannot
+        ask for the default model: without a model it keeps the setting, and a resume takes
+        the model of the conversation's last run. When the default model is asked for, this
+        method therefore sends `model.set` without a model after the start.
+
         Args:
             name: A Claude Code alias or model id; None or "default" for the default model.
 
         Returns:
-            The outcome, with a confirmation as its message.
+            The outcome, with a confirmation as its message. When the start worked and the
+            `model.set` after it failed, the outcome is that failure.
         """
         model = None if name in (None, "", "default") else name
         if self.model.state in {"stopped", "failed"}:
             outcome = await self.start(self.model.claude_session_id, model=model)
+            if outcome.ok and model is None:
+                outcome = await self.request("model.set", {"model": None})
             done = f"session started with the model {model or 'default'}"
         else:
             outcome = await self.request("model.set", {"model": model})

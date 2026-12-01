@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import psycopg
@@ -887,6 +888,26 @@ async def test_the_highest_turn_of_a_conversation_spans_its_runs(db_url: str) ->
         await resumed.save_turn(finished(index=4, user_inputs=["turn 4"]))
         assert await resumed.highest_turn("claude-runs") == 4
         assert await resumed.highest_turn("claude-unknown") == 0
+    finally:
+        await conn.close()
+
+
+async def test_the_model_and_effort_of_the_newest_run_come_back(db_url: str) -> None:
+    """A resume runs as the conversation ran last (`Session.start`): the newest row of the
+    conversation holds the effort of its start and the model of its last `model.set`."""
+    store, conn = await session_store(db_url)
+    try:
+        assert await store.last_run_settings("claude-settings") == (None, None)
+        await store.start(replace(IDENTITY, model="opus", effort="high"))
+        await store.set_claude_session("claude-settings")
+        assert await store.last_run_settings("claude-settings") == ("opus", "high")
+        resumed = DatabaseSessionStore(Db(conn))
+        await resumed.start(replace(IDENTITY, model="opus", effort="low"))
+        await resumed.set_claude_session("claude-settings")
+        await resumed.set_model("haiku")
+        assert await store.last_run_settings("claude-settings") == ("haiku", "low")
+        await resumed.set_model(None)
+        assert await store.last_run_settings("claude-settings") == (None, "low")
     finally:
         await conn.close()
 
