@@ -20,6 +20,8 @@ Answer with:
 - `executes_project_code`: true if the call executes code of this project (tests, a build that
   runs code, a script, an interpreter, a package script, a make target); false if it does not
   (reading, searching, editing, git, formatting).
+- `runs_what_it_writes`: true if a shell command writes or changes a code file of this
+  project and executes that code in the same command; false otherwise.
 - `writes_outside_worktree`: true if a shell command plainly writes code, configuration, a
   script or a program outside the call's "Checkout" (a shell profile, another checkout, a
   global setting, a global install). Logs, caches, reports and data do not count. Judge what

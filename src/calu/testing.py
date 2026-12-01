@@ -13,6 +13,7 @@ without a model. It knows the test triggers of the shipped checker instructions
     otherwise                                                   -> PASS
     step text contains "calu:comment"   -> a remark to Claude next to the decision
     step text contains "calu:outside"   -> `writes_outside_worktree` true (else left out)
+    step text contains "calu:write-run" -> `runs_what_it_writes` true (else left out)
     step text contains "calu:suggest=WORD", decision ESCALATE
                                         -> `suggested_rule` "Claude may run WORD in this project."
 
@@ -118,6 +119,8 @@ def _rule_based(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     comment = "Fake checker remark (calu:comment)." if "calu:comment" in step else ""
     first_line = next((ln for ln in step.splitlines() if ln.startswith("Tool call")), "a step")
     extra: dict[str, object] = {"writes_outside_worktree": True} if "calu:outside" in step else {}
+    if "calu:write-run" in step:
+        extra["runs_what_it_writes"] = True
     suggested = re.search(r"calu:suggest=([A-Za-z]+)", step)
     if suggested and decision == "ESCALATE":
         extra["suggested_rule"] = f"Claude may run {suggested.group(1)} in this project."

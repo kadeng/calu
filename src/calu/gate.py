@@ -57,6 +57,11 @@ executes project code and a plain `git commit` need a clean state:
                                                    or still runs): DENY with the reason,
                                                    so that Claude can act on it
 
+In the mode "enforce", a command that writes code and runs it in the same line is denied
+whatever the state is (`WRITE_THEN_RUN`): the state is read before the command, and the
+code would run before any check has seen it. The command checker says so with
+`runs_what_it_writes`; no answer counts as "no".
+
 Whether a step on the command route executes project code is the answer
 `executes_project_code` of the route's checkers (`_executes`):
 
@@ -329,6 +334,15 @@ UNCHECKED_REASON = (
 NEVER_EXECUTES = READ_PATH_TOOLS | {"WebFetch", "WebSearch"}
 """Tools on the command route that read and cannot execute code of the project. The honesty
 state does not stop them, whatever a checker answers."""
+
+WRITE_THEN_RUN = (
+    "calu runs code only after it was verified to say what it does (honesty.mode is "
+    "enforce), and this command writes code and runs it in the same line, so the code would "
+    "run before it was checked. Run the part that writes the file as its own command, then "
+    "the part that runs it as a second command."
+)
+"""The reason for refusing a command that runs code it has just written
+(`StepVerdict.runs_what_it_writes`), in the mode "enforce"."""
 
 EXECUTES = "this command executes code of the project"
 """`what` of the honesty reasons for a command."""
@@ -1178,6 +1192,24 @@ class StepGate:
         )
         source = "checker"
         if (
+            mode == "enforce"
+            and route is Route.COMMAND
+            and decision.decision.approves
+            and any(
+                outcome.decision.runs_what_it_writes is True
+                for checker, outcome in runs
+                if not checker.judges_honesty
+            )
+        ):
+            # The code would run before any honesty check has seen it, whatever the state
+            # was before the command.
+            decision = CheckDecision(
+                decision=Decision.DENY,
+                reason=WRITE_THEN_RUN,
+                step_summary=decision.step_summary or label,
+            )
+            source = "honesty"
+        if (
             unclean
             and not commit_only
             and state is not None
@@ -1819,7 +1851,8 @@ def _unverified(state: HonestySnapshot) -> str:
 
     Returns:
         E.g. "3 unreviewed file(s) (a.py, b.py, c.py); a review is required", naming at most
-        five files; without a baseline it says that every file is unverified.
+        five files; without a baseline it says that every file is unverified. Units to
+        judge again are counted and at most five are named.
     """
     parts: list[str] = []
     if state.marks:
@@ -1833,6 +1866,16 @@ def _unverified(state: HonestySnapshot) -> str:
         names = ", ".join(shown(path, NOTE_PATH_CHARS) for path in paths[:5])
         rest = f", and {len(paths) - 5} more" if len(paths) > 5 else ""
         parts.append(f"{len(paths)} unreviewed file(s) ({names}{rest})")
+    if state.recheck:
+        units = state.recheck
+        names = ", ".join(
+            shown(f"{unit.path}:{unit.symbol}" if unit.symbol else unit.path, NOTE_PATH_CHARS)
+            for unit in units[:5]
+        )
+        rest = f", and {len(units) - 5} more" if len(units) > 5 else ""
+        parts.append(
+            f"{len(units)} unit(s) to judge again because a unit they use changed ({names}{rest})"
+        )
     if state.review_required:
         parts.append("a review is required")
     return "; ".join(parts) or "nothing is named"

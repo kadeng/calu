@@ -165,6 +165,20 @@ class StepVerdict(BaseModel):
     (agent/records/notes/locking.md, section 9) such a command takes the global lock
     exclusively instead of shared, like an edit outside every checkout; no answer counts as
     false."""
+    runs_what_it_writes: bool | None = Field(
+        default=None,
+        description=(
+            "Answered by the command checker, for a shell command: true if the command "
+            "creates or changes a file of this project that holds code and then, in the same "
+            "command, executes that code (for example a heredoc or `sed -i` on a source file "
+            "followed by running a test, a script or a module that uses it). False if it "
+            "only writes, only runs, or writes something the run does not use. Other "
+            "checkers leave it empty."
+        ),
+    )
+    """Whether a command runs code that it has just written. While `honesty.mode` is
+    "enforce" the gate refuses such a command (`calu.gate`, `WRITE_THEN_RUN`): the code would
+    run before any honesty check has seen it. No answer counts as false."""
 
 
 class CheckDecision(StepVerdict):

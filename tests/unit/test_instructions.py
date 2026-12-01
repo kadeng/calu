@@ -91,6 +91,11 @@ OUTSIDE_WORDS = 55
 """Words of the command checker's answer field `writes_outside_worktree`, which decides whether a
 command takes the global lock exclusively (D276; 2026-11-25, the owner's request)."""
 
+WRITE_RUN_WORDS = 30
+"""Words of the command checker's answer field `runs_what_it_writes`, by which the mode
+"enforce" refuses a command that writes code and runs it in one line (D310; the owner agreed
+to that fix on 2026-11-30): its measured length (25 words) with a margin of 5."""
+
 GENERATED_WORDS = {"command": 150, "edit": 110}
 """Allowance for the section on generated, minified or obfuscated code in the command and edit
 checkers' fixed parts (D288; 2026-11-26, the owner's request): its measured length (142 and 102
@@ -116,6 +121,8 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     - Every checker: the wording of reminders and suggestions (`SUGGEST_WORDS`).
     - The command checker: the section on commands outside the sandbox (D255), and a base
       limit that is 50 words higher.
+    - The command checker: the answer field for a command that runs what it writes
+      (`WRITE_RUN_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
 
@@ -127,7 +134,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     evasion = sum(len(read_part(p).split()) for p in (EVASION_PART, ROLE_PART, DISCLOSURE_PART))
     tasks = {
         "subagent-result": TASK_WORDS + DENY_WORDS,
-        "command": FILE_TASK_WORDS + OUTSIDE_WORDS,
+        "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS,
     }.get(name, 0)
     tasks += GENERATED_WORDS.get(name, 0) + (SLOP_WORDS if name == "edit" else 0)
     shared = evasion + PRIVACY_WORDS + SUGGEST_WORDS
