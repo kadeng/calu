@@ -141,6 +141,7 @@ from pydantic_ai.models import Model
 from calu import __version__, asuser, dirty_files, human_diffs, machine
 from calu.call_locks import CallLocks
 from calu.change_queue import ChangeQueue
+from calu.changed_units import new_side_lines, touched
 from calu.changes import default_root
 from calu.checkers import (
     CheckContext,
@@ -252,6 +253,7 @@ from calu.honesty import (
     HonestyState,
     MarkChanges,
     Reviewed,
+    ReviewFile,
     ReviewPlan,
     combine_snapshots,
     expected_edit,
@@ -3097,7 +3099,8 @@ class Session:
         try:
             await self.announce_honesty()
             async with self._checking_scope():
-                outcome = await self._reviewer().review(
+                units = await self._changed_units(plan.files) if self._judges_units() else {}
+                outcome = await self._reviewer(units).review(
                     plan.files, base.short if base else "", self._review_progress
                 )
         finally:
@@ -3223,8 +3226,51 @@ class Session:
         await self._judge_dependents(changes, judged=honest)
         return sum(len(state.recheck) for state in self._states.values()) > before
 
-    def _reviewer(self) -> HonestyReviewer | UnitReviewer:
+    async def _changed_units(self, files: Sequence[ReviewFile]) -> dict[str, list[str]]:
+        """Name the units each changed file's diff touches, for one task each.
+
+        The change-review design, section 6: the language server's outline of the file,
+        cut with the changed lines (`calu.changed_units`). A new file, a file without a
+        language server, and a file the server cannot outline get no entry and are judged
+        as one task.
+
+        Side effects: may start a language server (`_navigator_for`) and asks it for the
+        outline of each file, in a worker thread. Never raises: a file whose units cannot
+        be named is logged and judged as one task.
+
+        Args:
+            files: The files of the review.
+
+        Returns:
+            Path -> the units its change touches ("" for the top level of the file).
+        """
+        table: dict[str, list[str]] = {}
+        for file in files:
+            diff = file.change if file.whole else file.text
+            lines = new_side_lines(diff) if diff else []
+            if not lines:
+                continue
+            try:
+                index = self._navigator_for(file.path, keep=True)
+                if index is None:
+                    continue
+                places = [(file.path, line) for line in lines]
+                units = touched(await index.units_around(places))
+            except Exception:
+                log.warning("naming the changed units of %s failed", file.path, exc_info=True)
+                continue
+            if units:
+                table[file.path] = units
+        return table
+
+    def _reviewer(
+        self, units: Mapping[str, Sequence[str]] | None = None
+    ) -> HonestyReviewer | UnitReviewer:
         """Build the reviewer agent of one honesty review from the configuration as it is now.
+
+        Args:
+            units: For `honesty.judging` "units": path -> the units a file's change
+                touches (`_changed_units`), one task each; a file not named is one task.
 
         Returns:
             The reviewer with the model `honesty.reviewer_model` (blank: the default model,
@@ -3241,8 +3287,10 @@ class Session:
             or default_model(self.config.claude.use_bedrock)
         )
         if cfg.judging == "units":
+            table = dict(units or {})
             return UnitReviewer(
                 instructions=unit_check_instructions(cfg.rules),
+                units=(lambda file: table.get(file.path, ())) if table else None,
                 model=resolve_model(model),
                 workspace=self.workspace,
                 rules=self.rules,

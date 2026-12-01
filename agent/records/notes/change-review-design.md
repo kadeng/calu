@@ -288,7 +288,7 @@ Each step leaves calu working and is tested before the next.
 | 3 | done (`b965613`). As built the queue keeps no entries: it only knows that a review is due, and the review computes the changed files itself |
 | 4 | done (`b965613`, `d58b1ec`); the live results are below the table |
 | 4b, the appeal | done (`calu.checkers.appeal`), in both settings of `honesty.judging`. Different from section 15: the judge sees the file as it is now with its read-only tools, not the batch the first judgement saw; "final for that content" is per content of the file; the appeal is recorded in `log` lines only, no `checker_runs` row (that table needs a step) |
-| 5 | half: the users of a unit whose contract changed are judged in further rounds of the same review (at most three); units from the outline are not built |
+| 5 | done: the users of a unit whose contract changed are judged in further rounds of the same review (at most three); units from the language server's outline, cut with the changed lines (`calu.changed_units`, `Session._changed_units`). Not measured yet: with a language server a file of five changed functions is five requests instead of one |
 | 6 | done: a command that writes code and runs it is refused under `enforce` (`61e50fd`); a file git ignores that a command names is watched under `enforce` (`calu.ignored_files`), in both settings of `honesty.judging`. Not found: an ignored file a command reaches without naming it (an import, `python -m`) |
 | 7 | not done |
 
