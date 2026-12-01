@@ -5,6 +5,13 @@ below keep the state of their day). Read this, then `AGENTS.md`, `REQUIREMENTS.m
 `PLAN.md` (decisions D1-D311, open questions §11, phases §12; the full text of a shortened
 decision is in `agent/records/notes/plan-archive.md`).
 
+**2026-12-01: repeated turn numbers (PLAN D312).** After the fork fix the owner's restored
+chat ended on 2026-11-27. Cause: a resume after a fold of every turn numbered from 1 again,
+so this conversation's turn numbers repeat. Fixed for new turns; existing records are
+repaired by `calu db renumber-turns` (dry run) and `--apply`. The owner runs both on their
+database after the reinstall, with `calu serve` stopped. Neither was run on the owner's
+database: it is off limits to agents.
+
 **2026-12-01: the history of a fork (PLAN D311), fixed.** The owner forked this huge
 session and saw none of the old transcript in the chat or on the history page. This
 session itself now runs in that fork (Claude session `b84c00d3`, forked from `f82f0a88`).

@@ -113,7 +113,7 @@ from calu.config import (
 )
 from calu.configdoc import setting_rows
 from calu.credentials import CredentialError, CredentialStore, WrongPassword, wipe
-from calu.db import Db, EarlierSchema, LoginRefused, migrate
+from calu.db import Db, EarlierSchema, LoginRefused, migrate, renumber
 from calu.db import local as local_db
 from calu.db import place as db_place
 from calu.db import rds as rds_auth
@@ -357,18 +357,21 @@ def _only_reads(args: argparse.Namespace | None) -> bool:
     """Tell whether a settings command only reads the database.
 
     Args:
-        args: The parsed arguments (`command`, `action`, `edit`), or None for a caller that
-            has none.
+        args: The parsed arguments (`command`, `action`, `edit`, `db_command`, `apply`), or
+            None for a caller that has none.
 
     Returns:
-        True for the actions in `_READ_ONLY_ACTIONS` and for `calu summary` without
-        `--edit`; False for everything else, also where it is not known.
+        True for the actions in `_READ_ONLY_ACTIONS`, for `calu summary` without `--edit`
+        and for `calu db renumber-turns` without `--apply`; False for everything else, also
+        where it is not known.
     """
     if args is None:
         return False
     command = getattr(args, "command", "")
     if command == "summary":
         return not getattr(args, "edit", False)
+    if command == "db" and getattr(args, "db_command", "") == "renumber-turns":
+        return not getattr(args, "apply", False)
     return getattr(args, "action", None) in _READ_ONLY_ACTIONS.get(command, frozenset())
 
 
@@ -822,6 +825,50 @@ def cmd_db_migrate(args: argparse.Namespace, store: CredentialStore) -> None:
     finally:
         wipe(url)
     print(f"migrations applied: {count}")
+
+
+def cmd_db_renumber_turns(args: argparse.Namespace, store: CredentialStore) -> None:
+    """Repair turn numbers that repeat within one conversation (PLAN D312).
+
+    Without `--apply` it only reports which conversations repeat turn numbers and what the
+    repair would change (`calu.db.renumber.plan`). With `--apply` it writes that in one
+    transaction (`calu.db.renumber.apply`), with the user login.
+
+    Args:
+        args: Parsed arguments (`apply`).
+        store: The credential store.
+
+    Side effects: asks for the user password if the `user` entry has one; with `--apply`,
+    changes the stored turns, steps, comments, chat summaries and fork points of those
+    conversations.
+
+    Raises:
+        CliError: As `_user_target`, or if a session of a conversation to repair runs.
+        psycopg.Error: On database errors.
+    """
+
+    async def work(db: Db) -> str:
+        """Plan the repair, and apply it if asked.
+
+        Args:
+            db: The connection.
+
+        Returns:
+            The report.
+
+        Raises:
+            CliError: If a session of a conversation to repair runs.
+        """
+        found = await renumber.plan(db)
+        if not args.apply:
+            return found.report(applied=False)
+        try:
+            await renumber.apply(db, found)
+        except renumber.RepairRefused as exc:
+            raise CliError(str(exc)) from exc
+        return found.report(applied=True)
+
+    _admin_command(store, work, args)
 
 
 RESET_PHRASE = "yes delete the db"
@@ -7068,6 +7115,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_db_up)
     db.add_parser("down", help="stop the local PostgreSQL").set_defaults(handler=cmd_db_down)
     db.add_parser("migrate", help="apply schema migrations").set_defaults(handler=cmd_db_migrate)
+    p = db.add_parser(
+        "renumber-turns",
+        help="find conversations whose stored turns repeat a number (a resume after every "
+        "turn was folded numbered from 1 again) and say what a repair changes; --apply "
+        "repairs them",
+    )
+    p.add_argument(
+        "--apply",
+        action="store_true",
+        help="write the repair, in one transaction; the sessions of those conversations "
+        "must not run",
+    )
+    p.set_defaults(handler=cmd_db_renumber_turns)
     db.add_parser(
         "reset",
         help="delete the whole database (sessions, rules, instructions, settings) and create "

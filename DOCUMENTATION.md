@@ -4625,6 +4625,23 @@ calu db migrate               # new schema versions (`calu setup` applies them t
 - `calu setup` reports shipped checker instructions that are out of date
   ([updates](#updates-of-the-shipped-instructions)).
 
+**Repair repeated turn numbers (once, after upgrading from a Calu older than 2026-12-01).**
+An older Calu numbered the turns of a resumed conversation from 1 again when every earlier
+turn had been folded into the chat summary. Such a conversation shows its history in the
+wrong order, its checkers can read an old chat summary, and a fork before a turn can branch
+off at the wrong place.
+
+```bash
+calu db renumber-turns            # which conversations repeat turn numbers; changes nothing
+calu db renumber-turns --apply    # renumber them in the order their turns ran
+```
+
+- The new numbers follow the order in which the turns ran. The tool calls, comments, chat
+  summaries and fork points of those conversations are changed to match, in one
+  transaction.
+- `--apply` refuses while a session of such a conversation runs: stop it, or `calu serve`,
+  first. In the root arrangement, run it with `sudo`.
+
 **Start over.** `calu db reset` drops every table and creates the database again in the state
 that a fresh `calu setup` produces. Sessions, steps, escalations, projects, rules, checker
 instructions and all settings are gone. The stored credentials keep working.
