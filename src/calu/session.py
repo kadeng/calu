@@ -2508,6 +2508,9 @@ class Session:
                     outcome, self._review_outcome = self._review_outcome, None
                     if outcome is None or not await self._follow_unit_contracts(outcome):
                         break
+                    # The files are the same as in the round before; what changed is the
+                    # units to judge again, so this round must not be skipped as a repeat.
+                    run.again = True
                     run.result = await self._review_once(run)
             if run.result is None:
                 run.stopped = True
@@ -2745,7 +2748,9 @@ class Session:
         if not changes:
             return False
         before = sum(len(state.recheck) for state in self._states.values())
-        await self._judge_dependents(changes)
+        # A file this review found honest was judged with the changed units in its context.
+        honest = {path for path, review in outcome.results.items() if not review.findings}
+        await self._judge_dependents(changes, judged=honest)
         return sum(len(state.recheck) for state in self._states.values()) > before
 
     def _reviewer(self) -> HonestyReviewer | UnitReviewer:
@@ -7853,14 +7858,18 @@ class Session:
         self._navigators.clear()
 
     async def _judge_dependents(
-        self, changes: Sequence[ContractChange], deadline: float | None = None
+        self,
+        changes: Sequence[ContractChange],
+        deadline: float | None = None,
+        judged: Collection[str] = (),
     ) -> None:
         """Record the code that uses each changed unit as to judge again.
 
         For each change: the combined index finds the places that use the unit, within
         `honesty.dependents_timeout_s`, and not beyond `deadline` if one is given. If that
         runs out or fails, the word search alone is asked, and every hit counts. The units
-        around the places are recorded in the honesty state (`HonestyState.add_recheck`).
+        around the places are recorded in the honesty state (`HonestyState.add_recheck`),
+        except those in a file of `judged`.
 
         Side effects: reads the project's files, may ask a language server and make model
         calls, changes the honesty state, emits `log` events and `honesty.update`. The agent
@@ -7872,6 +7881,8 @@ class Session:
                 whose code that runs at import changed.
             deadline: The time (`anyio.current_time`) after which no language server and no
                 model is asked any more, for all changes together; None for no such limit.
+            judged: Files, relative to the session directory, whose units are not recorded:
+                the same review judged them honest with the changed units in its context.
         """
         cfg = self.config.honesty
         try:
@@ -7897,12 +7908,13 @@ class Session:
                         SearchIndex(self.workspace), self.workspace, change
                     )
                 await self._warn_unconfined()
+                units = [unit for unit in found.units if unit[0] not in judged]
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(
                         self._state_for_path, self.workspace / change.path
                     )
                     added = await anyio.to_thread.run_sync(
-                        state.add_recheck, change.cause, change.before, change.after, found.units
+                        state.add_recheck, change.cause, change.before, change.after, units
                     )
                 message = (
                     f"honesty: {change.cause} {change.what}; {len(added)} unit(s) to judge again"

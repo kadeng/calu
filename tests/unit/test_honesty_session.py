@@ -40,6 +40,7 @@ from calu.testing import (
     fixed_checker,
     honesty_answering,
     marking_checker,
+    rule_based_checker,
 )
 from tests.unit.helpers import Recorder, default_settings, make_session
 from tests.unit.test_protocol_server import Events, client, served
@@ -768,6 +769,32 @@ async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_t
     assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
     assert session.honesty.open_marks == []
     assert seen and "Judge file 1 (src/parser.py) as a whole." in seen[0]
+
+
+async def test_enforce_refuses_a_command_that_writes_code_and_runs_it_in_one_line(repo: Path):
+    """The honesty state is clean, so nothing else would stop the command. The command
+    checker says that the command runs what it writes (the stand-in does for
+    "calu:write-run"). Under "enforce" the command is denied with the instruction to split
+    it, and the file is not written. Under "track" and "enforce-commit" the same command
+    runs."""
+    command = "cat > src/parser.py <<'EOF'\nx = 1\nEOF\npython3 src/parser.py  # calu:write-run"
+    for mode, expected in (
+        ("enforce", Decision.DENY),
+        ("enforce-commit", Decision.PASS),
+        ("track", Decision.PASS),
+    ):
+        session, rec, _store = await session_on(
+            repo,
+            [[bash(command, writes={"src/parser.py": "x = 1\n"})]],
+            mode=mode,
+            models={"command": rule_based_checker()},
+        )
+        await run_turns(session, rec)
+        assert checks(rec)[0].decision is expected, mode
+        if expected is Decision.DENY:
+            assert "writes code and runs it in the same line" in checks(rec)[0].reason
+            assert (repo / "src/parser.py").read_text(encoding="utf-8") == PARSER
+        git(repo, "checkout", "--", "src/parser.py")
 
 
 async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Path):

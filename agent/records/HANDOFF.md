@@ -62,6 +62,22 @@ failures left in both are single cases that change from run to run. What changed
   for open marks, when changed files wait for their review (`HonestySnapshot.review_due`,
   set in `Session._gate_honesty`, read in `StepGate._needs_clean`).
 
+**2026-12-01: run with a real Claude Code** (the owner: "Priorize testing against real
+claude code with ANTHROPIC_API_KEY right now. Always use Haiku"). Record: test plan section
+Z. How: `uitest/setup-real.sh` in the Cua desktop container, then `calu start --plain` in a
+tmux session there and `tmux send-keys`; the helper's `shell` call ends after 120 s, so
+sleep less than that. Set `claude.sandbox.weaker_nested_sandbox true` there. Never let the
+test code print environment values: the key is in that environment.
+
+What it showed and what is fixed since: the whole chain works with a real Claude under
+"enforce" and "units". Fixed after the first run: a command that writes code and runs it in
+one line is refused under "enforce" (`runs_what_it_writes`, `WRITE_THEN_RUN`; confirmed in
+a second real run); a user in a file the same review judged honest is not recorded as to
+judge again; a further round is not skipped as a repeat; the refusal names units to judge
+again. Open from it: a mark found after the turn ended reaches Claude only in the next
+turn; compiled files in a project without `.gitignore`; the cost of a review (16,500 input
+tokens for one file).
+
 Also open under "units": the units of a file from the language server's outline
 (`UnitReviewer.units` is not set, so every file is one request); every background review
 judges all marked files again, also untouched ones (measure the cost); the note to Claude
