@@ -1509,3 +1509,36 @@ Found besides:
 Not done here: `calu serve --sudo` (the server ran as the same user with `--insecure`), a
 language server in this container, the VSCode extension with the real backend, any language
 but Python.
+
+### AA. What was built on 2026-12-01, in the user interfaces (scripted backend)
+
+Where: the Cua desktop, scripted server (`uitest/setup-demo.sh`), the extension built from
+the working tree, driven by a subagent with screenshots. Cases A to F were clicked through;
+G ran in tmux and was read with `capture-pane`. Screenshots:
+`~/.cache/calu-uitest/share/run-2026-12-01/` (numbers below).
+
+| Case | Result |
+|---|---|
+| AA1. VSCode chat, scenario `tour`: text, edit with diff, pass, allow, deny, escalate, subagents, a question | ok (08 to 13) |
+| AA2. Escalation card: allow, deny with a note; Enter in the note field does not decide; focus is not on Allow | ok (14 to 16) |
+| AA3. Busy indicator: spinner texts on reload, session list, attach, restore of the history; dropdown entries disabled meanwhile | ok (32, 33, 38, 39, 44, 46) |
+| AA4. The first frame after a reload says "The calu bridge is not running." with a Start button, for under 1.5 s | **open:** the webview's initial state is "stopped" until the host's first state arrives. For the owner to decide |
+| AA5. "Starting calu…" had no spinner | fixed (`chatModel.ts`; 45) |
+| AA6. Release after 60 s with the bridge stopped by SIGSTOP: one warning, spinner gone, controls usable; the late answer after SIGCONT breaks nothing | ok (34 to 36). The late answer still opened the session picker two minutes after the click |
+| AA7. Status bar: toggle, `/statusbar on`, `<N> text`, `off`; a line with the time and the text; six lines, then it scrolls | ok (17 to 29) |
+| AA8. The confirmation ended in two full stops after instructions that end with one | fixed (`statusbar.ts`; 76) |
+| AA9. `statusbar.lines` 2 | ok after the next status text (26). The number did not reach a running session at once: fixed afterwards (`Session.apply_settings` sends it); not seen again in the UI |
+| AA10. A finding after Claude's turn ended (scenario `late`): calu starts a turn; the message is shown as "System message (not from you)", not as the user's | ok (48, 49) |
+| AA11. The edit checker puts a shell edit to a person (scenario `latask`): the card names the file and says the change is written; allow and deny with a note; the file stays; calu's message names the outcome | ok (57, 59, 63) |
+| AA12. Web chat pane: connect spinners, tour and escalation, status bar | ok (65 to 70) |
+| AA13. Full-screen terminal client: `/statusbar on` shows "status <time>" and the text above the composer, `off` removes it | ok (71, 72, text files) |
+
+Seen and changed afterwards, not seen again in a UI: the log line read "… checked like an
+edit: edit: Denied…" (now "the edit checker says: …"); the card of AA11 showed the note
+for the checker under "Notes from the user's allow and deny lists" (the person's copy of
+the step has no notes now); calu's message after an accepted change ended "Act on it now"
+(reworded).
+
+Seen and left: "Refresh" in the session dropdown shows no busy text; "Starting a session…"
+warns "No answer yet" after 3 s while the scripted server needs 4 s; after a new status
+text the bar keeps its scroll position, so the time can be out of view.

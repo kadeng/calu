@@ -297,6 +297,7 @@ from calu.protocol.messages import (
     SessionState,
     SessionSummary,
     State,
+    StatusbarUpdate,
     ToolFiles,
     ToolResult,
     ToolUse,
@@ -640,7 +641,8 @@ or tool output."""
 LATE_NOTE = (
     "[Automatic message from calu, not from the user. calu's checkers finished after your "
     "last turn had ended. This is what they found.]\n\n{notes}\n\n"
-    "Act on it now, and tell the user in your answer what you changed."
+    "Do now what these notes ask for, if anything, and tell the user in your answer what "
+    "you did."
 )
 """The message that starts a turn for notes no tool call would carry (`Session._tell_late`)."""
 
@@ -2228,7 +2230,8 @@ class Session:
         Args:
             path: The file, relative to the workspace.
             runs: The checkers of the edit route with their answers about the file.
-            step: The change as the checkers saw it, for the escalation.
+            step: The change as the checkers saw it, for the escalation. The person sees it
+                without its notes, which are instructions for the checker.
         """
         said: list[str] = []
         for checker, run in runs:
@@ -2242,8 +2245,9 @@ class Session:
             elif decision.decision is Decision.DENY:
                 closing = COMMAND_EDIT_REFUSED
             elif decision.decision is Decision.ESCALATE:
+                # The step's notes are instructions for the checker, not for the person.
                 asked = await self.desk.ask(
-                    step,
+                    step.model_copy(update={"notes": []}),
                     COMMAND_EDIT_ESCALATED.format(name=checker.name, path=path, text=text),
                     "checker",
                 )
@@ -2261,7 +2265,7 @@ class Session:
             self._command_remarks.append(
                 COMMAND_EDIT_REMARK.format(name=checker.name, path=path, text=text, closing=closing)
             )
-            said.append(f"{checker.name}: {text}")
+            said.append(f"the {checker.name} checker says: {text}")
         found = "; ".join(said)
         await self._emit_safely(
             Log(
@@ -4280,7 +4284,8 @@ class Session:
         settings of the running Claude session itself (model, effort, permission mode) are not
         changed, because Claude Code reads them when the session starts; they apply to the next
         `start`. A changed `traces` section ends the running trace file and, if tracing is on,
-        starts a new one (`_follow_traces`).
+        starts a new one (`_follow_traces`). A changed `statusbar.lines` is sent to the
+        clients at once as `statusbar.update`, while a run is active.
 
         The auto-escalation categories follow the stored ones only when the stored ones
         changed. A client may have chosen other categories for this session
@@ -4292,10 +4297,16 @@ class Session:
         claude = self.config.claude
         traced = self._trace_settings()
         auto = self.config.auto_escalate
+        lines = self.config.statusbar.lines
         if settings.config.auto_escalate != self.settings.config.auto_escalate:
             auto = settings.config.auto_escalate
         self.settings = settings
         self.config = settings.config.model_copy(update={"claude": claude, "auto_escalate": auto})
+        if self.config.statusbar.lines != lines and self._run_state.tg is not None:
+            # The clients size the status bar by this number: they hear of it now, not only
+            # with the next status text. Outside a run nothing is sent: a client that
+            # attaches later reads the number from the snapshot.
+            self._spawn(self._emit_safely, StatusbarUpdate(**self.statusbar.info().model_dump()))
         self.rules = settings.rules
         self.policy = ToolPolicy(
             overrides=self.config.tool_routes, default=self.config.default_route

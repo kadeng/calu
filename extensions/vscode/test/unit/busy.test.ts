@@ -179,6 +179,11 @@ describe('what the chat shows while busy', () => {
     expect(setupCards(stateOf(running, noSession, locked)).every((c) => !c.primary?.disabled)).toBe(true);
   });
 
+  it('shows a spinner while the bridge starts', () => {
+    const starting: ViewEvent = { method: 'bridge.status', params: { status: 'starting' } };
+    expect(setupCards(stateOf(starting))).toMatchObject([{ id: 'starting', busy: true, message: 'Starting calu…' }]);
+  });
+
   it('shows the restore of the history as one line above an attached transcript and keeps the controls', () => {
     const cards = setupCards(stateOf(running, sessions, attached, busy('history', 'Restoring the conversation…')));
     expect(cards[0]).toMatchObject({ id: BUSY_CARD, compact: true, busy: true });
