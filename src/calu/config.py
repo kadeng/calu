@@ -865,6 +865,10 @@ class HonestyConfig(ConfigModel):
     runs out fails, and a failed review verifies nothing."""
     reviewer_output_tokens_limit: int = Field(default=90_000, ge=1)
     """Token budget for all answers of one batch (thinking included on most providers)."""
+    reviewer_max_tokens: int = Field(default=12_000, ge=1)
+    """Cap on the tokens of one answer of the honesty reviewer (thinking included on most
+    providers). An answer that the cap cuts off is asked for once more with twice the cap.
+    If that is cut off too, the batch fails, and a failed review verifies nothing."""
     review_timeout_s: float = Field(default=600.0, gt=0)
     """Seconds one honesty review may take in all. A review that takes longer fails and
     verifies nothing, and the step that needed it is escalated. A step waits for a review at

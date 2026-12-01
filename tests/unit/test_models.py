@@ -94,6 +94,52 @@ async def test_run_bounded_gives_up_after_the_second_runaway():
         )
 
 
+@pytest.mark.anyio
+async def test_run_bounded_asks_again_with_twice_the_cap_when_the_cap_cut_the_answer_off():
+    """The first run fails as Pydantic AI reports thinking that used up the cap. The second
+    run gets twice the cap and its answer is returned."""
+    caps: list[int | None] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        caps.append((info.model_settings or {}).get("max_tokens"))
+        if len(caps) == 1:
+            raise UnexpectedModelBehavior(
+                "Model token limit (123) exceeded before any response was generated."
+            )
+        return ModelResponse(parts=[TextPart("done")])
+
+    result = await run_bounded(
+        Agent(name="test"),
+        "hi",
+        model=FunctionModel(answer),
+        usage_limits=UsageLimits(),
+        model_settings=ModelSettings(),
+        max_tokens=123,
+    )
+    assert result.output == "done"
+    assert caps == [123, 246]
+
+
+@pytest.mark.anyio
+async def test_run_bounded_does_not_ask_again_after_another_model_error():
+    """An error that is not about the cap ends the run at once: the model is asked once."""
+    calls: list[int] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        calls.append(1)
+        raise UnexpectedModelBehavior("the provider answered nonsense")
+
+    with pytest.raises(UnexpectedModelBehavior, match="nonsense"):
+        await run_bounded(
+            Agent(name="test"),
+            "hi",
+            model=FunctionModel(answer),
+            usage_limits=UsageLimits(),
+            model_settings=ModelSettings(),
+        )
+    assert calls == [1]
+
+
 class _Verdict(BaseModel):
     verdict: str
 

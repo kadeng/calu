@@ -100,9 +100,15 @@ async def run_bounded[T](
     """Run `agent`; run it once more if its answer runs too long, then give up.
 
     Each answer is capped at `max_tokens` (model setting `max_tokens`), so a runaway answer
-    stops at the provider. A cut-off structured answer (`IncompleteToolCall`) or a run over
-    `usage_limits` (`UsageLimitExceeded`) is retried once with a fresh run; such runaways are
-    usually random, e.g. a model repeating a sentence. The retry is logged as a warning.
+    stops at the provider. Two kinds of failure are retried once with a fresh run, and the
+    retry is logged as a warning:
+
+    - A run over `usage_limits` (`UsageLimitExceeded`). Such runaways are usually random,
+      e.g. a model repeating a sentence. The second run has the same cap.
+    - An answer that the cap cut off (`cut_off`): a structured answer that ends in the
+      middle, or thinking that used the whole cap before any answer. The second run has
+      twice the cap, because a long input can need that much thinking every time.
+
     Within each run, an answer that fails validation is sent back up to `OUTPUT_RETRIES`
     times; when those run out, the answers are logged (`describe_messages`).
 
@@ -112,13 +118,14 @@ async def run_bounded[T](
         model: The model for this run.
         usage_limits: Limits per run (each of the at most two runs gets them in full).
         model_settings: Settings for the run; `max_tokens` is added to a copy.
-        max_tokens: Cap on the output tokens of one answer.
+        max_tokens: Cap on the output tokens of one answer of the first run.
 
     Returns:
         The result of the first run that finished within the limits.
 
     Raises:
-        IncompleteToolCall: If the answer of the second run was cut off as well.
+        UnexpectedModelBehavior: If the answer of the second run was cut off as well
+            (`IncompleteToolCall` is one such error).
         UsageLimitExceeded: If the second run exceeded `usage_limits` as well.
         Exception: Any other error of `agent.run`, raised at once (no retry).
     """
@@ -126,9 +133,36 @@ async def run_bounded[T](
     settings["max_tokens"] = max_tokens
     try:
         return await _run_logged(agent, prompt, model, usage_limits, settings)
-    except (IncompleteToolCall, UsageLimitExceeded) as exc:
+    except UsageLimitExceeded as exc:
         log.warning("%s: answer too long, asking once more (%s)", agent.name, exc)
+    except UnexpectedModelBehavior as exc:
+        if not cut_off(exc):
+            raise
+        settings["max_tokens"] = 2 * max_tokens
+        log.warning(
+            "%s: answer cut off at %d tokens, asking once more with %d (%s)",
+            agent.name,
+            max_tokens,
+            2 * max_tokens,
+            exc,
+        )
     return await _run_logged(agent, prompt, model, usage_limits, settings)
+
+
+def cut_off(error: UnexpectedModelBehavior) -> bool:
+    """Tell whether a run failed because an answer reached the cap on its output tokens.
+
+    Pydantic AI reports that in two ways: `IncompleteToolCall` for a structured answer that
+    ends in the middle, and a plain `UnexpectedModelBehavior` whose message names the
+    model's token limit when the cap was used up before any answer (by thinking).
+
+    Args:
+        error: The error of the run.
+
+    Returns:
+        True for those two; False for every other error, e.g. output retries that ran out.
+    """
+    return isinstance(error, IncompleteToolCall) or "token limit" in str(error).lower()
 
 
 async def _run_logged[T](
