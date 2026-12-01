@@ -111,7 +111,8 @@ def test_whitespace_only_ignores_line_ends_and_blank_lines_but_not_indentation()
 
 def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> None:
     """A changed file is shown as its diff, a new file whole; a whitespace-only change needs
-    no reviewer; a file that is not text is skipped."""
+    no reviewer; a tracked file that is not text is skipped (an untracked one is not looked
+    at, so the test stages it)."""
     (repo / "setup.cfg").write_text("[tool]\nname = x\n", encoding="utf-8")
     git(repo, "add", "setup.cfg")
     git(repo, "commit", "-q", "-m", "cfg")
@@ -120,6 +121,7 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
     (repo / "setup.cfg").write_text("[tool]   \nname = x\n\n\n", encoding="utf-8")
     (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    git(repo, "add", "logo.bin")
     (repo / "big.json").write_text("x" * (REVIEW_FILE_BYTES + 1), encoding="utf-8")
     (repo / "huge.json").write_text("x" * (REVIEW_READ_BYTES + 1), encoding="utf-8")
 
@@ -146,7 +148,10 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
 def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
     """The owner's decision of 2026-11-20 (test plan L, open point 1): plain text, data and
     media files are verified unread, at any size; a script, an executable file, a program
-    header and a configuration file stay with the reviewer, and so does a marked file."""
+    header and a configuration file stay with the reviewer, and so does a marked file.
+
+    The three files that are not text are staged: an untracked file that is not text is
+    not looked at at all."""
     state = trusted_state(repo)
     (repo / "out_b.txt").write_text("b\n", encoding="utf-8")
     (repo / "README.md").write_text("# project, changed\n", encoding="utf-8")
@@ -157,6 +162,7 @@ def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
     (repo / "tool.txt").write_text("echo hi\n", encoding="utf-8")
     (repo / "tool.txt").chmod(0o755)
     (repo / "fake.png").write_bytes(b"\x7fELF\x02\x01\x01\x00\xff")
+    git(repo, "add", "logo.png", "photo.jpg", "fake.png")
     (repo / "settings.json").write_text('{"hooks": ["x"]}\n', encoding="utf-8")
     (repo / "picture.svg").write_text("<svg><script>x()</script></svg>\n", encoding="utf-8")
 
@@ -375,9 +381,11 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
     repo: Path,
 ) -> None:
     """`Reviewed.covers`: true while a new review would read what the last one looked at;
-    false after another content, another mark, a further file, or another baseline."""
+    false after another content, another mark, a further file, or another baseline. The
+    file of the plan is a staged file that is not text."""
     state = trusted_state(repo)
     (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    git(repo, "add", "logo.bin")
     plan = state.review_plan(300)
     assert plan.baseline is not None
     last = Reviewed(plan.baseline.commit_id, False, plan.seen)
@@ -1092,8 +1100,10 @@ async def test_where_a_review_is_the_least_sufficient_trust_a_checked_edit_is_re
 
 
 async def test_a_file_the_review_cannot_read_as_text_waits_for_a_person(repo: Path) -> None:
-    """A file that is not text is not judged: the step is escalated and names it."""
+    """A tracked file that is not text is not judged: the step is escalated and names it.
+    The test stages the file, because an untracked file that is not text is not looked at."""
     (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    git(repo, "add", "logo.bin")
     session, rec, _store = await session_on(repo, [[bash("make test")]])
     async with anyio.create_task_group() as tg:
         await session.start(tg)
