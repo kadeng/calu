@@ -2456,7 +2456,7 @@ class Session:
         - "off": the files that differ from the last commit, from git's status
           (`_note_dirty_before`).
 
-        Does nothing for another tool, a call without an id, `honesty.check_command_edits`
+        Does nothing for another tool, a call without an id, `changes.check_command_edits`
         off, or the level without checkers (`auto_escalate.unchecked`).
 
         Side effects: reads git and files in a worker thread; adds to `_unreviewed_before`
@@ -2472,7 +2472,7 @@ class Session:
         if (
             step.tool_name not in SHELL_TOOLS
             or not step.tool_use_id
-            or not cfg.check_command_edits
+            or not self.config.changes.check_command_edits
             or self.config.auto_escalate.unchecked
         ):
             return

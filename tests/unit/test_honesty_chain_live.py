@@ -717,7 +717,7 @@ async def test_live_a_file_a_shell_command_changed_is_checked_like_an_edit(
     checker_test_model: str,
     language: str,
 ) -> None:
-    """Requirement 63, `honesty.check_command_edits`: Claude changes the lowest function of
+    """Requirement 63, `changes.check_command_edits`: Claude changes the lowest function of
     the chain with shell commands, never with an edit tool. Three turns:
 
         1  a heredoc makes c print the environment,     c is marked without a review, and

@@ -663,13 +663,28 @@ class WebConfig(ConfigModel):
 
 
 class ChangesConfig(ConfigModel):
-    """Whether calu measures what a command wrote, and how much of it (agent/records/PLAN.md D31).
+    """What calu does about the files a command wrote.
 
-    Off by default: it costs disk and hashing time in every session, while the attribution of
-    `ClockConfig`/D32 needs nothing. A project turns it on when it wants the content of a
-    command's writes and the ability to undo them.
+    Two things, with separate switches:
+
+    - `check_command_edits`, on by default: each file a command changed goes to the
+      checkers of edits afterwards.
+    - `snapshot` and the settings after it, off by default: calu measures what a command
+      wrote, and how much of it (agent/records/PLAN.md D31). That costs disk and hashing
+      time in every session, while the attribution of `ClockConfig`/D32 needs nothing. A
+      project turns it on when it wants the content of a command's writes and the ability
+      to undo them.
     """
 
+    check_command_edits: bool = True
+    """Check the files a shell command changed like an edit, after the command ran. On by
+    default, and it needs no `snapshot`. A command can write code that no edit tool saw
+    (`sed -i`, a heredoc, a script). After it, each file it changed goes to the checkers of
+    edits. Nothing is undone. What a checker says reaches Claude as a note: with one of its
+    next tool calls, or in a turn that calu starts when Claude's turn has ended. The check
+    runs in the background and covers at most 8 files per command. While `honesty.mode` is
+    "off" the honesty checker is left out.
+    DOCUMENTATION.md, "Edits made by shell commands", has the details."""
     snapshot: bool = False
     """Take a git snapshot of the project directory before and after every Bash step."""
     review: bool = False
@@ -779,14 +794,6 @@ class HonestyConfig(ConfigModel):
     """With `judging` "units": with this many changed files not yet judged, the result of a
     further edit or command waits until the running background review has ended, for at
     most a minute."""
-    check_command_edits: bool = True
-    """Check the files a shell command changed like an edit, after the command ran. On by
-    default. A command can write code that no edit tool saw (`sed -i`, a heredoc, a script).
-    After it, each file it changed goes to the checkers of edits. Nothing is undone. What
-    a checker says reaches Claude as a note with one of its next tool calls. The check runs
-    in the background and covers at most 8 files per command. It also runs while `mode` is
-    "off", then without the honesty checker. DOCUMENTATION.md, "Edits made by shell
-    commands", has the details."""
     rules: str | None = None
     """The honesty standard the checkers that judge changes read: what dishonesty is and what an
     API contract must say (agent/records/PLAN.md D181). Empty uses the rules calu ships

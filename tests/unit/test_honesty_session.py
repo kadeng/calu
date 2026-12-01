@@ -127,7 +127,8 @@ async def session_on(
             (enabled here, key "honesty") calls an edited file HONEST unless the step carries
             `calu.testing.DISHONEST_MARKER`, the others pass.
         snapshots: Whether `changes.snapshot` is on (write sets, D31).
-        honesty: Further `honesty.*` settings.
+        honesty: Further `honesty.*` settings, and `check_command_edits` for
+            `changes.check_command_edits` (off here unless a test asks for it).
 
     Returns:
         The session, the event recorder and the store.
@@ -135,10 +136,10 @@ async def session_on(
     # No language server of the machine is started by a test, unless the test asks for it.
     honesty.setdefault("dependents_navigator_auto", False)
     # A file a command wrote stays unreviewed, unless the test asks for the check of it.
-    honesty.setdefault("check_command_edits", False)
+    command_edits = bool(honesty.pop("check_command_edits", False))
     config = Config(
         honesty=HonestyConfig(mode=mode, **honesty),  # type: ignore[arg-type]
-        changes=ChangesConfig(snapshot=snapshots),
+        changes=ChangesConfig(snapshot=snapshots, check_command_edits=command_edits),
     )
     session, rec, store = make_session(
         root,
