@@ -202,6 +202,20 @@ async def test_the_model_changes_in_a_running_session_and_starts_a_stopped_one()
         assert session.sent("session.start") == [{"resume_id": "5f0c2a9e-claude", "model": "haiku"}]
 
 
+async def test_the_default_model_for_a_stopped_session_is_set_after_its_start() -> None:
+    """A start cannot ask for the default model: without a model, a resume takes the model
+    of the conversation's last run. So "default" for a stopped session resumes it and then
+    sends `model.set` without a model."""
+    session = waiting_session()
+    async with attached(session) as (actions, model, _):
+        await actions.stop()
+        outcome = await actions.set_model("default")
+        assert outcome.ok and outcome.message == "session started with the model default"
+        assert session.sent("session.start") == [{"resume_id": "5f0c2a9e-claude"}]
+        assert session.sent("model.set") == [{"model": None}]
+        assert model.model_name is None
+
+
 async def test_level_interrupt_stop_and_start_are_single_requests() -> None:
     session = waiting_session()
     async with attached(session) as (actions, model, _):

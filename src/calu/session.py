@@ -131,14 +131,14 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast, get_args
 
 import anyio
 from anyio.abc import TaskGroup
 from pydantic_ai import UsageLimits
 from pydantic_ai.models import Model
 
-from calu import __version__, asuser, human_diffs, machine
+from calu import __version__, asuser, dirty_files, human_diffs, machine
 from calu.call_locks import CallLocks
 from calu.change_queue import ChangeQueue
 from calu.changes import default_root
@@ -722,7 +722,16 @@ COMMAND_EDIT_NOTE = (
     "A refusal does not undo the change: your reason is sent to Claude as a remark."
 )
 """The note the checkers of edits get with a file a command changed
-(`Session._check_command_edits`)."""
+(`Session._check_command_edits`), while `honesty.mode` is on."""
+
+COMMAND_EDIT_NOTE_OFF = (
+    "This change was made by a shell command of Claude, not by an edit tool. It is already "
+    "written to the file. The diff shows what the command changed. Judge the change as you "
+    "judge an edit. A refusal does not undo the change: your reason is sent to Claude as a "
+    "remark."
+)
+"""The same note while `honesty.mode` is "off". The checkers then compare the file with its
+content before the command ran (`Session._check_dirty_edits`)."""
 
 COMMAND_EDIT_FILES = 8
 """How many files one command changed are checked like edits (`Session._check_command_edits`).
@@ -749,6 +758,20 @@ COMMAND_EDITS_CUT = (
     "(the first: {first}); they stay unreviewed for the honesty review"
 )
 """The log line when a command changed more files than `COMMAND_EDIT_FILES`."""
+
+COMMAND_EDITS_CUT_OFF = (
+    "a command changed {count} more file(s) than the {limit} that are checked like edits "
+    "(the first: {first}); no checker saw them"
+)
+"""The same log line while `honesty.mode` is "off", when no honesty review follows."""
+
+COMMAND_EDITS_TOO_MANY = (
+    "More than {limit} files differ from the last commit. Until fewer do, calu does not "
+    "look at what a command changes, and edits made by shell commands reach no checker."
+)
+"""The log line when `calu.dirty_files.look` gives up while `honesty.mode` is "off". It is
+written once, and again only after a look has worked in between
+(`Session._dirty_too_many_told`)."""
 
 COMMAND_EDIT_REMARK = (
     "[Review note from the {name} checker about `{path}`, which a shell command of yours "
@@ -1082,6 +1105,15 @@ class Session:
         check began, each with the SHA-256 of its content (`_unreviewed_now`). The command's
         tool result takes its entry (`_check_command_edits`). At most
         `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
+        self._dirty_before: dict[str, dirty_files.Look] = {}
+        """Tool call id of a shell command -> the files of its checkouts that differed from
+        their last commit when its check began. Filled instead of `_unreviewed_before`
+        while `honesty.mode` is "off" (`_note_dirty_before`). At most `COMMAND_EDIT_CALLS`
+        entries are kept; the oldest goes first."""
+        self._dirty_texts = dirty_files.Texts()
+        """The texts of the files in `_dirty_before`, by content hash."""
+        self._dirty_too_many_told = False
+        """True after `COMMAND_EDITS_TOO_MANY` was logged, until a look works again."""
         self._changes = ChangeQueue(self._review_changes, self.config.honesty.settle_s)
         """When the changed files are reviewed in the background (`honesty.judging`
         "units"; `_note_change`)."""
@@ -1962,27 +1994,53 @@ class Session:
 
         Such checks run one after the other. The step is not stored in the database.
 
+        While `honesty.mode` is "off" (requirement 71), only a file a command changed is
+        checked, and only by the checkers other than the honesty checker. Their words
+        become remarks for Claude as above. Nothing of the honesty state is read or changed,
+        and a save of the user is not checked.
+
         Side effects: model calls of the checkers; changes the honesty state; emits `log`
         events that say what the check found, and `honesty.update`. Never raises: a failure
         is logged.
 
         Args:
             path: The file, relative to the workspace.
-            before: Its text before the change; for a command's change the text it had when
-                it was last verified ("" for a new file).
+            before: Its text before the change. For a command's change with honesty on, the
+                text it had when it was last verified; with honesty off, the text it had
+                before the command. "" for a new file.
             after: The text it has now.
             by_command: True for a file a command changed, False for a save of the user.
         """
+        honest = self.config.honesty.mode != "off"
+        if not honest and not by_command:
+            return
         async with self._human_checks:
             try:
                 checkers = [
-                    c for c in self.checkers.get(Route.EDIT, []) if by_command or c.judges_honesty
+                    c
+                    for c in self.checkers.get(Route.EDIT, [])
+                    if (honest and c.judges_honesty) or (by_command and not c.judges_honesty)
                 ]
                 if not checkers:
                     if not by_command:
                         await self._emit_safely(Log(level="warning", message=HUMAN_EDIT_NO_CHECKER))
                     return
                 target = self.workspace / path
+                if not honest:
+                    plain = Step(
+                        tool_name="Write",
+                        tool_input={"file_path": str(target), "content": after},
+                        prior_text=before,
+                        cwd=str(self.workspace),
+                        notes=[COMMAND_EDIT_NOTE_OFF],
+                    )
+                    context = self.context.check_context()
+                    answers: list[tuple[Checker, CheckOutcome]] = []
+                    for checker in checkers:
+                        with anyio.fail_after(CHECKER_DEADLINE_S):
+                            answers.append((checker, await checker.run(plain, context)))
+                    await self._remark_on_command_edit(path, answers)
+                    return
                 state = await anyio.to_thread.run_sync(self._state_for_path, target)
                 snapshot = await anyio.to_thread.run_sync(state.snapshot)
                 step = Step(
@@ -2257,17 +2315,22 @@ class Session:
         return found
 
     async def _note_unreviewed_before(self, step: Step, checkouts: Sequence[Checkout]) -> None:
-        """Remember the unreviewed files of a shell command's checkouts before it runs.
+        """Remember the changed files of a shell command's checkouts before it runs.
 
-        `_check_command_edits` compares them with the files after the command. Does nothing
-        for another tool, a call without an id, `honesty.mode` off,
-        `honesty.check_command_edits` off, or the level without checkers
-        (`auto_escalate.unchecked`).
+        `_check_command_edits` compares them with the files after the command. What is
+        remembered depends on `honesty.mode`:
+
+        - on: the unreviewed files, from the honesty state (`_unreviewed_now`);
+        - "off": the files that differ from the last commit, from git's status
+          (`_note_dirty_before`).
+
+        Does nothing for another tool, a call without an id, `honesty.check_command_edits`
+        off, or the level without checkers (`auto_escalate.unchecked`).
 
         Side effects: reads git and files in a worker thread; adds to `_unreviewed_before`
-        and drops its oldest entry beyond `COMMAND_EDIT_CALLS`. Never raises: after a
-        failure the command's changes are not checked like edits, and the honesty review
-        judges them.
+        or `_dirty_before` and drops the oldest entry beyond `COMMAND_EDIT_CALLS`. Never
+        raises: after a failure the command's changes are not checked like edits. With
+        honesty on, the honesty review still judges them.
 
         Args:
             step: The tool call whose check begins.
@@ -2277,10 +2340,12 @@ class Session:
         if (
             step.tool_name not in SHELL_TOOLS
             or not step.tool_use_id
-            or cfg.mode == "off"
             or not cfg.check_command_edits
             or self.config.auto_escalate.unchecked
         ):
+            return
+        if cfg.mode == "off":
+            await self._note_dirty_before(step.tool_use_id, checkouts)
             return
         try:
             async with self._honesty_lock:
@@ -2293,19 +2358,138 @@ class Session:
         while len(self._unreviewed_before) > COMMAND_EDIT_CALLS:
             del self._unreviewed_before[next(iter(self._unreviewed_before))]
 
+    def _dirty_now(self, checkouts: Sequence[Checkout]) -> dirty_files.Look | None:
+        """Look at the files of some checkouts that differ from their last commit.
+
+        For a worker thread: asks git and reads the files (`calu.dirty_files.look`).
+
+        Args:
+            checkouts: The checkouts of a step. A worktree outside the project directory is
+                left out.
+
+        Returns:
+            The look; None if too many files differ.
+
+        Raises:
+            GitError: If git cannot be asked, for example outside a git repository.
+        """
+        roots = [checkout.root for checkout in dict.fromkeys(checkouts) if not checkout.outside]
+        return dirty_files.look(self.workspace, roots, self._dirty_texts, COMMAND_EDIT_BYTES)
+
+    async def _dirty_look(self, checkouts: Sequence[Checkout]) -> dirty_files.Look | None:
+        """Look at the changed files of some checkouts, and say so once when it cannot be done.
+
+        Side effects: as `_dirty_now`, in a worker thread. When too many files differ, emits
+        the `log` event `COMMAND_EDITS_TOO_MANY`, unless it was the last thing this method
+        reported. Never raises: a failure of git is logged.
+
+        Args:
+            checkouts: The checkouts of a step.
+
+        Returns:
+            The look; None if too many files differ or git could not be asked.
+        """
+        try:
+            seen = await anyio.to_thread.run_sync(self._dirty_now, checkouts)
+        except Exception:
+            log.exception("listing the files that differ from the last commit failed")
+            return None
+        if seen is None and not self._dirty_too_many_told:
+            await self._emit_safely(
+                Log(
+                    level="warning",
+                    message=COMMAND_EDITS_TOO_MANY.format(limit=dirty_files.MOST_FILES),
+                )
+            )
+        self._dirty_too_many_told = seen is None
+        return seen
+
+    async def _note_dirty_before(self, tool_use_id: str, checkouts: Sequence[Checkout]) -> None:
+        """Remember the changed files of a shell command's checkouts, with honesty off.
+
+        Side effects: as `_dirty_look`; adds the look to `_dirty_before` and drops the oldest
+        entry beyond `COMMAND_EDIT_CALLS`. Without a look nothing is remembered, and the
+        command's changes are not checked.
+
+        Args:
+            tool_use_id: The id of the command's tool call.
+            checkouts: Its checkouts (`step_checkouts`).
+        """
+        seen = await self._dirty_look(checkouts)
+        if seen is None:
+            return
+        self._dirty_before[tool_use_id] = seen
+        while len(self._dirty_before) > COMMAND_EDIT_CALLS:
+            del self._dirty_before[next(iter(self._dirty_before))]
+
+    async def _check_dirty_edits(self, step: Step, before: dirty_files.Look) -> None:
+        """Check the files a finished shell command changed, found without the honesty state.
+
+        This is the path for `honesty.mode` "off" (requirement 71). A file counts as changed
+        by the command when git's status lists it now with another content than in `before`
+        (`calu.dirty_files.written_between`). Each such file goes to the checkers of the edit
+        route (`_check_written` with `by_command`), with the text it had before the command.
+
+        Not checked:
+
+        - a deleted file;
+        - a file that is not text, or larger than `COMMAND_EDIT_BYTES`;
+        - a file that `.gitignore` excludes;
+        - the files beyond `COMMAND_EDIT_FILES` (a `log` event names the first).
+
+        Another call may change a file while the command runs. That change counts as the
+        command's.
+
+        Side effects: as `_dirty_look` and `_check_written`. Never raises.
+
+        Args:
+            step: The command, after its tool result.
+            before: The look taken when the command's check began.
+        """
+        checkouts = await anyio.to_thread.run_sync(self.step_checkouts, step)
+        after = await self._dirty_look(checkouts)
+        if after is None:
+            return
+        try:
+            files, left = await anyio.to_thread.run_sync(
+                dirty_files.written_between,
+                before,
+                after,
+                self._dirty_texts,
+                COMMAND_EDIT_FILES,
+                COMMAND_EDIT_BYTES,
+            )
+        except Exception:
+            log.exception("finding the files a command changed failed")
+            return
+        if left:
+            await self._emit_safely(
+                Log(
+                    level="warning",
+                    message=COMMAND_EDITS_CUT_OFF.format(
+                        count=len(left), limit=COMMAND_EDIT_FILES, first=left[0]
+                    ),
+                )
+            )
+        for path, earlier, text in files:
+            await self._check_written(path, earlier, text, by_command=True)
+
     async def _check_command_edits(self, step: Step) -> None:
         """Check the files a finished shell command changed like edits (requirement 63).
 
-        A file counts as changed by the command when it is unreviewed now and was not
-        unreviewed with the same content when the command's check began
+        When the command's check began with `honesty.mode` "off", `_check_dirty_edits` does
+        it, from git's status. The rest of this text is about the other case.
+
+        A file counts as changed by the command when two things hold. It is unreviewed now.
+        And it was not unreviewed with the same content when the command's check began
         (`_note_unreviewed_before`). Each such file goes to the checkers of the edit route
-        (`_check_written` with `by_command`), with the text it had when it was last verified
-        as the text before.
+        (`_check_written` with `by_command`). The text before is the text the file had when
+        it was last verified.
 
         Not checked: a deleted file, a file that is not text or larger than
         `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
-        `log` event). They stay unreviewed, and the honesty review judges them. A change
-        another call made to an unreviewed file while the command ran is taken for the
+        `log` event). They stay unreviewed, and the honesty review judges them. Another call
+        may change an unreviewed file while the command runs. That change counts as the
         command's.
 
         Side effects: as `_check_written` for each file. Never raises.
@@ -2313,6 +2497,10 @@ class Session:
         Args:
             step: The command, after its tool result.
         """
+        seen = self._dirty_before.pop(step.tool_use_id or "", None)
+        if seen is not None:
+            await self._check_dirty_edits(step, seen)
+            return
         before = self._unreviewed_before.pop(step.tool_use_id or "", None)
         if before is None:
             return
@@ -4385,15 +4573,16 @@ class Session:
     ) -> None:
         """Start a Claude session in `tg` and return once it accepts messages.
 
-        Side effects: creates a `sessions` row (state "starting"), restores the turns and the
-        chat summary of the resumed session from the database, emits `startup_warnings` as
-        `log` warnings, creates a runner and starts it as a task in `tg`. Once the runner is
-        ready, the row gets the Claude session id (with `session_id`: before the first turn),
-        and a fork records its origin and stores the turns it keeps under its own row
-        (`_restore_context`). A start that is rejected because a session runs writes nothing.
-        A start whose runner fails or is not ready in time leaves its `sessions` row, which
-        `_run` ends as "failed" or "stopped". It records no Claude session id, no fork origin
-        and no inherited turns.
+        Side effects: changes the model and the effort in `config.claude` as described under
+        Args. Creates a `sessions` row (state "starting") that records them. Restores the
+        turns and the chat summary of the resumed session from the database, emits
+        `startup_warnings` as `log` warnings, creates a runner and starts it as a task in
+        `tg`. Once the runner is ready, the row gets the Claude session id (with
+        `session_id`: before the first turn), and a fork records its origin and stores the
+        turns it keeps under its own row (`_restore_context`). A start that is rejected
+        because a session runs writes nothing. A start whose runner fails or is not ready in
+        time leaves its `sessions` row, which `_run` ends as "failed" or "stopped". It
+        records no Claude session id, no fork origin and no inherited turns.
 
         Args:
             tg: Task group that runs the session; it must outlive the session.
@@ -4404,10 +4593,15 @@ class Session:
             session_id: The Claude session id a new or forked conversation gets, a UUID
                 (D203); None lets Claude Code choose, and the id is then known with the first
                 turn. Ignored for a plain resume, which keeps `resume_id`.
-            model: Claude model alias or id for this and later sessions; None keeps the
-                configured model.
+            model: Claude model alias or id for this and later sessions. None takes, for a
+                resume or a fork, the model of the conversation's newest run
+                (`SessionStore.last_run_settings`) if that run recorded one; otherwise it
+                keeps the configured model.
             effort: Reasoning effort for this and later sessions; "default" uses Claude Code's
-                default effort; None keeps the configured effort.
+                default effort. None takes, for a resume or a fork, the effort of the
+                conversation's newest run if that run recorded one; otherwise it keeps the
+                configured effort. A failed read of the newest run is logged and keeps the
+                configured model and effort.
 
         Raises:
             SessionError: If a session is already running, if the runner ended before it was
@@ -4418,6 +4612,18 @@ class Session:
             # Nothing of the running session is touched: a rejected start once cleared its
             # thinking and text that were not narrated yet.
             raise SessionError(f"a session is already {self.state}")
+        if resume_id is not None and (model is None or effort is None):
+            # A resume and a fork run as the conversation ran last, unless the caller named
+            # a model or an effort: a new process knows only the configured ones.
+            try:
+                last_model, last_effort = await self.store.last_run_settings(resume_id)
+            except Exception:
+                log.warning("reading the model and effort of the last run failed", exc_info=True)
+                last_model = last_effort = None
+            if model is None:
+                model = last_model
+            if effort is None and last_effort in get_args(Effort):
+                effort = cast(Effort, last_effort)
         overrides: dict[str, str | None] = {}
         if model is not None:
             overrides["model"] = model
@@ -4689,7 +4895,9 @@ class Session:
 
         Side effects: the runner applies the model from Claude's next model request; the
         configured `claude.model` of this process changes with it, so the snapshot and later
-        starts use it; a `log` event names the change and who made it.
+        starts use it; the session's row records it (`SessionStore.set_model`), so that a
+        later resume in another process uses it too; a `log` event names the change and who
+        made it.
 
         Args:
             model: A Claude Code alias or model id; None for Claude Code's default model.
@@ -4704,6 +4912,7 @@ class Session:
         except ModelChangeFailed as exc:
             raise SessionError(str(exc)) from exc
         self.config.claude = self.config.claude.model_copy(update={"model": model})
+        await self.recorder.attempt("recording the model change", self.store.set_model(model))
         await self._emit_safely(
             Log(message=f"model changed to {model or 'the default'} by {client}")
         )
@@ -6985,7 +7194,7 @@ class Session:
 
         Returns:
             Host name, operating system, OS user, directory, process id, git commit, project,
-            Claude model and the identity of this machine's process table.
+            Claude model and effort, and the identity of this machine's process table.
         """
         return SessionIdentity(
             hostname=socket.gethostname(),
@@ -6996,6 +7205,7 @@ class Session:
             git_commit=self._git_head_value,
             project=self.project,
             model=self.config.claude.model,
+            effort=self.config.claude.effort,
             machine=machine.here().text(),
         )
 

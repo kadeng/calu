@@ -2293,6 +2293,64 @@ async def test_command_edits_are_not_checked_when_the_setting_is_off(repo: Path)
     assert "src/parser.py" in (await session.honesty_snapshot()).unreviewed.paths
 
 
+async def test_with_honesty_off_a_command_edit_still_reaches_the_edit_checker(repo: Path):
+    """`honesty.mode` is "off". The edit checker would refuse the text a heredoc wrote, so
+    Claude's main agent gets its remark with the next checked tool call, once. The honesty
+    checker is not asked: it leaves no remark and no mark. The write stands."""
+    text = CHANGED + "# calu:deny\n"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("cat > src/parser.py <<'EOF'\n...\nEOF", writes={"src/parser.py": text})],
+            [bash("ls"), bash("ls -l")],
+        ],
+        mode="off",
+        models={"honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")])},
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "changed by a command, was checked like an edit")
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == text
+    notes = [e.text for e in rec.of(UserInput) if "Review note" in e.text]
+    assert len(notes) == 1
+    assert "from the edit checker about `src/parser.py`" in notes[0]
+    assert "As an edit this would have been refused" in notes[0]
+    assert "honesty checker" not in notes[0] and "unsorted" not in logs(rec)
+    assert session.honesty.open_marks == []
+    assert rec.of(EscalationRequest) == []
+
+
+async def test_with_honesty_off_only_what_the_command_changed_is_checked(repo: Path):
+    """`honesty.mode` is "off". A file that somebody changed before the command, and that
+    the command left alone, is not checked after it. The file the command wrote is."""
+    (repo / "src/old.py").write_text('"""Left by somebody else."""\n', encoding="utf-8")
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("printf x > src/new.py", writes={"src/new.py": '"""New."""\n'})], [bash("ls")]],
+        mode="off",
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "src/new.py, changed by a command")
+    assert "src/new.py, changed by a command, was checked like an edit: no objection" in logs(rec)
+    assert "src/old.py, changed by a command" not in logs(rec)
+
+
+async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: Path):
+    """`honesty.mode` is "off" and `honesty.check_command_edits` is off. The session then
+    does not look at the files before the command, so no check of them can follow. No
+    checker of edits sees the file the command wrote."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("sed -i s/sorted// src/parser.py", writes={"src/parser.py": CHANGED})]],
+        mode="off",
+        check_command_edits=False,
+    )
+    looked: list[str] = []
+    session._note_dirty_before = lambda *_args: looked.append("looked")  # type: ignore[method-assign]
+    await run_turns(session, rec)
+    assert looked == []
+    assert "changed by a command" not in logs(rec)
+
+
 # ------------------------------------------------------------------ the honesty graph
 
 

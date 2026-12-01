@@ -101,6 +101,10 @@ class MemorySessionStore:
     """What `conversation_origins` answers for a conversation, filled by a test."""
     highest: dict[str, int] = field(default_factory=dict)
     """What `highest_turn` answers for a conversation, filled by a test."""
+    run_settings: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
+    """What `last_run_settings` answers for a conversation, filled by a test."""
+    model_changes: list[str | None] = field(default_factory=list)
+    """Every model `set_model` recorded, in order."""
     trusted_commits: dict[str, TrustedCommit] = field(default_factory=dict)
     """The trusted commits by commit id, as `certify_commit` recorded them; a test may also
     fill it to stand for a certification made elsewhere."""
@@ -364,6 +368,26 @@ class MemorySessionStore:
             return self.highest[claude_session_id]
         turns, _summary = self.previous.get(claude_session_id, ([], ""))
         return max((turn.index for turn in turns), default=0)
+
+    async def set_model(self, model: str | None) -> None:
+        """Record a model change of the running session in `model_changes` and `model`.
+
+        Args:
+            model: The new model; None for Claude Code's default model.
+        """
+        self.model_changes.append(model)
+        self.model = model
+
+    async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
+        """Return the model and the effort of a conversation's newest run.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `run_settings` of that conversation if a test filled it; else (None, None).
+        """
+        return self.run_settings.get(claude_session_id, (None, None))
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash.

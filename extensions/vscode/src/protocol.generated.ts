@@ -785,8 +785,10 @@ export interface Log {
  * The change applies from the next request Claude Code sends to the model, also inside a
  * running turn, and to later sessions of this calu process (as `session.start {model}` does).
  * `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku") or a model id; None
- * switches back to Claude Code's default model. The effort is fixed when a session starts
- * (`session.start {effort}`).
+ * switches back to Claude Code's default model. The session's record keeps a named
+ * model, so a later resume of the conversation uses it too, also in another process.
+ * After None the record names no model, and a later resume uses the configured one. The
+ * effort is fixed when a session starts (`session.start {effort}`).
  */
 export interface ModelSetParams {
   model?: string | null;
@@ -1073,9 +1075,10 @@ export interface SessionSnapshot {
  * client that attached with a minted token needs a token of its own (`ENDED_WITH_SESSION`).
  *
  * `model` and `effort` replace the configured `claude.model` / `claude.effort` for this and
- * later sessions of the core process; None keeps the configured value. `model` is a Claude
- * Code alias ("fable", "opus", "sonnet", "haiku": the latest version) or a model id. `effort`
- * "default" switches back to Claude Code's default effort.
+ * later sessions of the core process. With None, a new conversation keeps the configured
+ * value, and a resumed one takes the value of its newest run if that run recorded one.
+ * `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku": the latest version)
+ * or a model id. `effort` "default" switches back to Claude Code's default effort.
  */
 export interface SessionStartParams {
   effort?: ("low" | "medium" | "high" | "xhigh" | "max" | "default") | null;

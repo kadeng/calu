@@ -782,14 +782,11 @@ class HonestyConfig(ConfigModel):
     check_command_edits: bool = True
     """Check the files a shell command changed like an edit, after the command ran. On by
     default. A command can write code that no edit tool saw (`sed -i`, a heredoc, a script).
-    After such a command, each file whose content nobody verified goes to the checkers of
-    edits, the honesty checker included, as the change since the file was last verified.
-    The write has happened and is not undone: a checker's remark or refusal is sent to
-    Claude as a note with one of its next tool calls, and marks are opened and closed as
-    after an edit. The check runs in the background and does not hold the command's result.
-    At most 8 files are checked per command; the rest stays unreviewed for the honesty
-    review. It needs `mode` other than "off", because the honesty state is what tells
-    which files changed."""
+    After it, each file it changed goes to the checkers of edits. Nothing is undone. What
+    a checker says reaches Claude as a note with one of its next tool calls. The check runs
+    in the background and covers at most 8 files per command. It also runs while `mode` is
+    "off", then without the honesty checker. DOCUMENTATION.md, "Edits made by shell
+    commands", has the details."""
     rules: str | None = None
     """The honesty standard the checkers that judge changes read: what dishonesty is and what an
     API contract must say (agent/records/PLAN.md D181). Empty uses the rules calu ships
