@@ -638,7 +638,17 @@ broken down or extended. Derived requirements and design decisions belong in
     used methods and functions is to add functionality that's only changing default
     behavior when something new is passed. Let's call it "backward_compatible_change" and
     allow an edit checker to determine a change was backward compatible. Is that
-    reasonable, would it likely catch many cases?"
+    reasonable, would it likely catch many cases?" After Claude's answer: "Good, do that."
+76. A status bar (stated 2026-12-01): "Add a /statusbar <N> <custom-status-instructions>
+    command. It's supposed to work like /btw, but updates every <N> messages / thinking
+    blocks. Under the hood it's going to be implemented as /btw <basic-status-instructions>
+    <custom-status-instructions> being run on a schedule, so that the user is always able
+    to see a summary of what is happening. This can be implemented by an Opus subagent. It
+    should also be possible to toggle this with a toggle button (off by default ).
+    /statusbar off/on should toggle it, /statusbar <some-text> without a number toggles it
+    on with the given custom instructions, /statusbar <NUMBER> <some-instructions> toggles
+    it to update every <NUMBER> interactions, /statusbar <NUMBER>m/s <some-instructions>
+    toggles it to update every <NUMBER> minutes or seconds (depending on m or s)."
 
 ## Soft goals and priorities
 

@@ -1139,6 +1139,36 @@ def holds_no_code(name: str, head: bytes, mode: int) -> bool:
     return not head.startswith(PROGRAM_MAGIC)
 
 
+TEXT_PROBE_BYTES = 8_000
+"""How many bytes from the start of a file `holds_no_text` reads; git looks at as many to
+tell a binary file from text."""
+
+
+def holds_no_text(path: Path) -> bool:
+    """Tell whether a file is not text, from a NUL byte near its start.
+
+    Compiled files (`.pyc`, `.class`, `.o`), archives and most serialised data hold one;
+    source code in any usual encoding but UTF-16 and UTF-32 does not.
+
+    Args:
+        path: The file; a symbolic link or anything but a regular file is not followed.
+
+    Returns:
+        True if the first `TEXT_PROBE_BYTES` bytes hold a NUL byte. False for text, for an
+        empty file, and for a path that is no regular file or cannot be read.
+    """
+    opened = _open_regular(path)
+    if opened is None:
+        return False
+    descriptor, _status = opened
+    try:
+        return b"\x00" in os.read(descriptor, TEXT_PROBE_BYTES)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+
+
 def no_code_sha256(path: Path) -> str | None:
     """Hash a file of any size that holds no code (`holds_no_code`), from one read.
 
@@ -3036,7 +3066,10 @@ class HonestyState:
         files inside it are not looked at. A directory that git names as one entry and the
         baseline does not record as a submodule is unreviewed. Not looked at: other ignored
         files, other files outside the repository, deleted files, and the files of the
-        `excluded` directories (calu's own session traces).
+        `excluded` directories (calu's own session traces). Not looked at either: a file
+        that git does not track and that is not text (`holds_no_text`), such as compiled
+        output in a project without a `.gitignore`. A tracked file that is not text stays
+        looked at.
 
         A commit records what the index holds, so a path is also unreviewed when its staged
         content is not reviewed. A staged content is reviewed when it is
@@ -3070,6 +3103,8 @@ class HonestyState:
             return Unreviewed(everything=True, problem=str(exc))
         found: set[str] = set()
         listed: set[str] = set()
+        tracked: set[str] = set()
+        """The paths the index holds, relative to the repository's top directory."""
         stale: dict[str, ContentIds] = {}
         """Path -> the working file's content, where the index holds another, unverified one."""
         for record in staged.split(b"\0"):
@@ -3078,6 +3113,7 @@ class HonestyState:
             if not tab or len(parts) != 3:
                 continue
             inside = os.fsdecode(name)
+            tracked.add(inside)
             blob, stage = parts[1].decode(), parts[2]
             entry = base.get(inside)
             if stage == b"0" and entry is not None and entry[1] == blob:
@@ -3110,6 +3146,12 @@ class HonestyState:
                 if not at_baseline:
                     found.add(key)
                 continue
+            if (
+                inside not in tracked
+                and stat.S_ISREG(status.st_mode)
+                and holds_no_text(top / inside)
+            ):
+                continue  # compiled output and other data nobody tracks: requirement 71
             ids = self._content(key)
             if ids is None:
                 found.add(key)

@@ -2019,6 +2019,12 @@ commit with the same content keeps its trust.
 The state is **clean** when there is a baseline, no open mark, no unreviewed file, and no
 review is required.
 
+**Which files count.** Calu looks at the files git tracks and at untracked files that no
+`.gitignore` excludes. An untracked file that is not text is left out: compiled output such
+as `__pycache__/*.pyc` in a project without a `.gitignore` does not make the state unclean.
+Nobody reads such a file, so code in it runs unchecked, as code in an ignored file does.
+A tracked file that is not text still counts when it changes.
+
 **Normal work stays clean without a review.** An `Edit`, `Write` or `MultiEdit` makes its file
 count as verified, with the content the edit wrote, when three conditions hold: (a) the honesty
 checker judged the edit without leaving a mark, (b) every checker of the edit route approved,

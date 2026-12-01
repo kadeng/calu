@@ -41,8 +41,8 @@ committed and pushed; check them first.
    - `"edits"`, the default: stable, and what the owner uses.
    - `"units"`, the change review: experimental. Do not make it the default before the
      measurements of the design's section 11 and the owner's word.
-4. **Three rulings of the owner of 2026-12-01 are not built** (requirement 71, PLAN D313,
-   `notes/rulings-2026-12-01.md` sections 2 to 4). They are steps 2 to 4 below.
+4. **Two rulings of the owner of 2026-12-01 are not built** (requirement 71, PLAN D313,
+   `notes/rulings-2026-12-01.md` sections 3 and 4). They are steps 3 and 4 below.
 
 ## To remember
 
@@ -94,9 +94,11 @@ committed and pushed; check them first.
    (`calu.models.run_bounded`), and the reviewer's cap is the setting
    `honesty.reviewer_max_tokens` (12,000). Open, and only worth building if a review
    fails again in use: split a batch that fails and try its halves.
-2. **Compiled files are left out of the honesty state** (ruling 2). To build, as Claude
-   reads the ruling: a file that is not text and that git does not track does not count
-   as unreviewed, in the state, the review and the honesty graph.
+2. **`/statusbar`** (requirement 76): a side question on a schedule, shown to every
+   client. An Opus subagent builds it in this checkout and does not commit
+   (`src/calu/statusbar.py`, the protocol, the terminal client, the VSCode chat). When it
+   reports: review, run the checks, commit its paths, tell the owner what was not tested.
+   If no subagent runs and `git status` shows that work, it is unfinished.
 3. **calu starts a turn when a mark arrives after Claude's turn has ended** (ruling 3),
    with a message that is clearly not the user's. To settle while building: how the
    message is recorded, so that no checker and no client takes it for the user's words;

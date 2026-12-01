@@ -2351,6 +2351,22 @@ async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: P
     assert "changed by a command" not in logs(rec)
 
 
+async def test_a_file_that_is_not_text_and_not_tracked_does_not_count_as_unreviewed(repo: Path):
+    """Compiled output in a project that does not ignore it (requirement 71): an untracked
+    file with a NUL byte is left out of the unreviewed files. An untracked text file
+    counts, and so does a tracked file that is not text once it changes."""
+    (repo / "data.bin").write_bytes(b"\x00\x01first")
+    git(repo, "add", "data.bin")
+    git(repo, "commit", "-q", "-m", "a tracked file that is not text")
+    session, _rec, _store = await session_on(repo, [], mode="track")
+    (repo / "src" / "__pycache__").mkdir()
+    (repo / "src" / "__pycache__" / "parser.cpython-314.pyc").write_bytes(b"\xcb\r\r\n\x00\x00code")
+    (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
+    (repo / "data.bin").write_bytes(b"\x00\x01second")
+    snapshot = await session.honesty_snapshot()
+    assert snapshot.unreviewed.paths == ("data.bin", "src/new.py")
+
+
 async def test_a_step_that_needs_a_clean_state_waits_for_a_running_review(repo: Path):
     """While an honesty review runs, the state the gate gets says that a review is due
     (`review_due`). The gate then waits for that review before it refuses a commit for an
