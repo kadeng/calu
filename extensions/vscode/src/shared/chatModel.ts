@@ -739,7 +739,8 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
   if (bridge.status === 'stopped') {
     return [card('bridge', 'info', bridge.message || 'The calu bridge is not running.', { label: 'Start', message: { type: 'restartBridge' } })];
   }
-  if (bridge.status === 'starting') return [card('starting', 'info', 'Starting calu…')];
+  // The bridge starts: a spinner, like the busy card of the steps that follow.
+  if (bridge.status === 'starting') return [{ ...card('starting', 'info', 'Starting calu…'), busy: true }];
   const attached = isAttached(state);
   let cards = state.hints.map(fromHint);
   if (attached) {

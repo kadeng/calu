@@ -74,6 +74,13 @@ answered with "Echo: <message>".
                  subagents: the checker denies the task of the first, so it never starts;
                  it remarks on the result of the second; it denies the report the third
                  hands back. Nothing waits for a person.
+    late         a shell command writes `notes_deny.py` with a text the fake edit checker refuses
+                 (`changes.check_command_edits`); the turn ends first, so calu starts a turn
+                 of its own with the finding. turn 2 answers that message. Needs a git
+                 repository as the project.
+    latask       as `late`, but the command writes `notes_ask.py` and the edit checker puts
+                 the change to a person: an escalation card, then calu's own message with
+                 the decision.
 
 A message that begins with "/" is answered with a line that names the command: Claude Code's
 own commands (`/compact`, `/usage`, `/clear`) are not played.
@@ -484,6 +491,68 @@ def rule(_workspace: Path) -> FakeScript:
             [bash("make lint", "clean"), {"text": "Lint is clean."}],
         ]
     )
+
+
+LATE_FILES = {"deny": "notes_deny.py", "escalate": "notes_ask.py"}
+"""The file the scenario of each marker writes with a shell command (`late`, `latask`)."""
+
+_late_runs = itertools.count(1)
+"""Numbers the runs of `late` and `latask`, so that each run writes a text the file had not."""
+
+
+def late_finding(marker: str) -> FakeScript:
+    """Build a script whose shell command writes a file the edit checker objects to late.
+
+    Turn 1 writes the file `LATE_FILES[marker]` with a heredoc and ends at once. The command
+    itself carries no marker, so the command checker passes it. The written text carries
+    `marker`, so the fake edit checker of `changes.check_command_edits` refuses it ("deny")
+    or puts it to a person ("escalate") after the turn has ended; calu then starts a turn of
+    its own with the finding. Turn 2 is the scripted answer to that message.
+
+    The text names the run, so a second run in the same project still changes the file. Each
+    marker has its own file, so the diff never shows the other marker in a removed line (the
+    fake checker would answer to that one).
+
+    Args:
+        marker: "deny" or "escalate": the fake edit checker's decision.
+
+    Returns:
+        The script: two turns.
+    """
+    path = LATE_FILES[marker]
+    run = next(_late_runs)
+    text = f'"""Notes, run {run}."""\n\nNOTE = "written by a heredoc"  # calu:{marker}\n'
+    write = bash(f"cat > {path} <<'EOF'\n...\nEOF", "", writes={path: text})
+    return FakeScript(
+        turns=[
+            [{"text": f"I write `{path}` with a shell command."}, write, {"text": "Done."}],
+            [{"text": "calu reported a finding about my change; I look at it.", "stream": True}],
+        ]
+    )
+
+
+def late(_workspace: Path) -> FakeScript:
+    """Build the scenario `late`: the edit checker refuses a shell edit after the turn ended.
+
+    Args:
+        _workspace: The project directory of the session; unused.
+
+    Returns:
+        The script of `late_finding` with the marker "deny".
+    """
+    return late_finding("deny")
+
+
+def latask(_workspace: Path) -> FakeScript:
+    """Build the scenario `latask`: the edit checker puts a shell edit to a person.
+
+    Args:
+        _workspace: The project directory of the session; unused.
+
+    Returns:
+        The script of `late_finding` with the marker "escalate".
+    """
+    return late_finding("escalate")
 
 
 def tasks(_workspace: Path) -> FakeScript:
@@ -937,6 +1006,8 @@ SCENARIOS: dict[str, Callable[[Path], FakeScript]] = {
     "graph": graph,
     "rule": rule,
     "tasks": tasks,
+    "late": late,
+    "latask": latask,
 }
 """The scenarios by the name a first message `scenario: <name>` chooses."""
 

@@ -70,11 +70,13 @@ export function intervalText(s: StatusbarView): string {
  *
  * @param s The status bar.
  * @returns "Status bar off." or, for example, "Status bar on, every 5 interactions: name the file."
+ *   No period is added after instructions that already end with ".", "!" or "?".
  */
 export function describeStatusbar(s: StatusbarView): string {
   if (!s.enabled) return 'Status bar off.';
   const custom = s.instructions ? `: ${s.instructions}` : '';
-  return `Status bar on, ${intervalText(s)}${custom}.`;
+  const end = /[.!?]$/.test(custom) ? '' : '.';
+  return `Status bar on, ${intervalText(s)}${custom}${end}`;
 }
 
 /**

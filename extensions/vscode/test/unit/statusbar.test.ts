@@ -47,6 +47,9 @@ describe('the helpers', () => {
     expect(intervalText({ ...ON, every: null, everySeconds: 45 })).toBe('every 45 s');
     expect(describeStatusbar(ON)).toBe('Status bar on, every 5 interactions: name the file.');
     expect(describeStatusbar({ ...ON, instructions: '' })).toBe('Status bar on, every 5 interactions.');
+    expect(describeStatusbar({ ...ON, instructions: 'Name the file.' })).toBe(
+      'Status bar on, every 5 interactions: Name the file.',
+    );
     expect(describeStatusbar(STATUSBAR_OFF)).toBe('Status bar off.');
   });
 
