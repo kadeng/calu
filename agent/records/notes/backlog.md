@@ -49,7 +49,10 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - An empty calu user password made `calu web` ask for a separate password and
   `calu serve --sudo --web` fail to start (the owner, 2026-11-26).
 - `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`
-  fails now and then with an extra `session.state` event.
+  fails with an extra `session.state` event when it runs after other tests. Alone it
+  passes. `uv run pytest tests/unit -q -k pane -p no:randomly` fails every time, also on
+  the commit `8306387` of 2026-12-01, so the cause is the order of the tests, not timing
+  and not a change of that day.
 - Three browser tests failed once each under load and pass alone. They assert right after
   a click without waiting for a condition. Record, item 7 of "What was done, item by item".
 
