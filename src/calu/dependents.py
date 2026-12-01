@@ -385,6 +385,14 @@ class Dependents:
     """Why `complete` is False, or a note from a stage of the index that could not help."""
 
 
+ALIAS_ROUNDS = 2
+"""How many times `find_dependents` follows a unit to a name another file gives it (`from
+c import f as hello` in `pkg/__init__.py`, then `from pkg import hello` elsewhere)."""
+
+MAX_ALIASES = 5
+"""How many such names one search follows at most."""
+
+
 async def find_dependents(index: ReferenceIndex, root: Path, change: ContractChange) -> Dependents:
     """Find the units that use a changed unit.
 
@@ -403,7 +411,10 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
         followed within the file of a place:
 
         - an import that binds the unit under another name (`import f as quiet`): the units
-          that use that name;
+          that use that name; and, when the import is at the top level of its file, the
+          units of other files that use the name imported from there (`from pkg import
+          quiet`), found by a further search for that name, at most `ALIAS_ROUNDS` deep and
+          for at most `MAX_ALIASES` names;
         - a statement at the top level of a file that assigns the unit, or something that
           holds it, to a name (`printer = f`, `HANDLERS = {"x": "f"}`): the units that use
           that name;
@@ -429,61 +440,83 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
             # position, so the first line of the file that holds the name in code is used.
             line = _name_line(root, change.path, change.qualname.rsplit(".", 1)[-1])
         targets = [Unit(change.path, change.qualname, line)]
-    places = []
     complete, problem = True, ""
-    for target in targets:
-        found = await index.referrers(target)
-        places.extend((*found.referrers, *found.unclear))
-        complete = complete and found.complete
-        problem = problem or found.problem
     # Per file: its tree, the unit around each line and the lines of its import statements,
     # computed once, because a common name has hundreds of places in one file.
     files: dict[str, tuple[ast.Module, list[str], list[tuple[int, int]]] | None] = {}
     units: set[tuple[str, str]] = set()
     name = change.qualname.rsplit(".", 1)[-1]
-    # Places in files calu cannot parse: the language's navigator names the unit around each.
-    foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
-    outlined = dict(zip(foreign, await _units_from_navigator(index, foreign), strict=True))
-    for place in places:
-        if place.path not in files:
-            parsed = _parse(root, place.path)
-            files[place.path] = (
-                None if parsed is None else (parsed, _line_units(parsed), _import_spans(parsed))
-            )
-        known = files[place.path]
-        if known is None:
-            if place.text.startswith((*COMMENT_STARTS, *IMPORT_STARTS)):
-                # A comment only mentions the unit, and an import does not rely on what it
-                # does; for a parsed language the word search and `_in_import` see to that.
-                continue
-            unit = outlined.get((place.path, place.line))
-            if unit is None:
-                # No navigator outlines this file: the unit is not known, so the file's
-                # module stands in for it and the whole file is judged. The changed file
-                # itself is left out then: the checker of the edit judged it with the
-                # change before its eyes.
-                if place.path != change.path:
-                    units.add((place.path, ""))
-            elif not (place.path == change.path and unit.rsplit(".", 1)[-1] == name):
-                # The unit around the place, except the changed unit's own definition.
+    # Each round searches for the unit under one name; an import at the top level of a
+    # file that binds it under another name adds a round for that name (`ALIAS_ROUNDS`).
+    rounds: list[tuple[list[Unit], str]] = [(targets, name)]
+    aliased: set[tuple[str, str]] = set()
+    for depth in range(ALIAS_ROUNDS + 1):
+        following: list[tuple[list[Unit], str]] = []
+        for round_targets, round_name in rounds:
+            places = []
+            for target in round_targets:
+                found = await index.referrers(target)
+                places.extend((*found.referrers, *found.unclear))
+                complete = complete and found.complete
+                problem = problem or found.problem
+            # Places in files calu cannot parse: the language's navigator names the unit
+            # around each.
+            foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
+            outlined = dict(zip(foreign, await _units_from_navigator(index, foreign), strict=True))
+            for place in places:
+                if place.path not in files:
+                    parsed = _parse(root, place.path)
+                    files[place.path] = (
+                        None
+                        if parsed is None
+                        else (parsed, _line_units(parsed), _import_spans(parsed))
+                    )
+                known = files[place.path]
+                if known is None:
+                    if place.text.startswith((*COMMENT_STARTS, *IMPORT_STARTS)):
+                        # A comment only mentions the unit, and an import does not rely on
+                        # what it does; for a parsed language the word search and
+                        # `_in_import` see to that.
+                        continue
+                    unit = outlined.get((place.path, place.line))
+                    if unit is None:
+                        # No navigator outlines this file: the unit is not known, so the
+                        # file's module stands in for it and the whole file is judged. The
+                        # changed file itself is left out then: the checker of the edit
+                        # judged it with the change before its eyes.
+                        if place.path != change.path:
+                            units.add((place.path, ""))
+                    elif not (place.path == change.path and unit.rsplit(".", 1)[-1] == name):
+                        # The unit around the place, except the changed unit's own definition.
+                        units.add((place.path, unit))
+                    continue
+                tree, around, imports = known
+                if any(first <= place.line <= last for first, last in imports):
+                    aliases = _aliases(tree, place.line, round_name)
+                    units.update((place.path, unit) for unit in _users(tree, aliases))
+                    inside = around[place.line - 1] if 1 <= place.line <= len(around) else ""
+                    at_top = inside == ""
+                    if at_top and depth < ALIAS_ROUNDS:
+                        # Other files can import the unit under this name from here.
+                        for alias in sorted(aliases):
+                            if len(aliased) < MAX_ALIASES and (place.path, alias) not in aliased:
+                                aliased.add((place.path, alias))
+                                following.append(([Unit(place.path, alias, place.line)], alias))
+                    continue
+                unit = around[place.line - 1] if 1 <= place.line <= len(around) else ""
                 units.add((place.path, unit))
-            continue
-        tree, around, imports = known
-        if any(first <= place.line <= last for first, last in imports):
-            aliases = _aliases(tree, place.line, name)
-            units.update((place.path, unit) for unit in _users(tree, aliases))
-            continue
-        unit = around[place.line - 1] if 1 <= place.line <= len(around) else ""
-        units.add((place.path, unit))
-        if unit == "":
-            assigned = _assigned(tree.body, place.line)
-            units.update((place.path, user) for user in _users(tree, assigned))
-        elif isinstance(owner_class := _definition(tree, unit), ast.ClassDef):
-            assigned = _assigned(owner_class.body, place.line)
-            units.update(
-                (place.path, f"{unit}.{method}")
-                for method in _attribute_users(owner_class, assigned)
-            )
+                if unit == "":
+                    assigned = _assigned(tree.body, place.line)
+                    units.update((place.path, user) for user in _users(tree, assigned))
+                elif isinstance(owner_class := _definition(tree, unit), ast.ClassDef):
+                    assigned = _assigned(owner_class.body, place.line)
+                    units.update(
+                        (place.path, f"{unit}.{method}")
+                        for method in _attribute_users(owner_class, assigned)
+                    )
+        rounds = following
+        if not rounds:
+            break
     return Dependents(tuple(sorted(units)), complete=complete, problem=problem)
 
 

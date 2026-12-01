@@ -192,6 +192,17 @@ CASES: dict[str, Case] = {
         C_AFTER,
         {("a.py", "greet")},
     ),
+    "re-export renamed twice through two files": (
+        {
+            "pkg/__init__.py": "from pkg.c import print_something_c as hello\n",
+            "api.py": "from pkg import hello as greet_all\n",
+            "a.py": 'from api import greet_all\n\n\ndef greet():\n    """Print Hello World."""\n    greet_all()\n',
+        },
+        "pkg/c.py",
+        C_BEFORE,
+        C_AFTER,
+        {("a.py", "greet")},
+    ),
     "chain inside one file": (
         {},
         "chain.py",
@@ -272,7 +283,6 @@ CASES: dict[str, Case] = {
 }
 
 NOT_FOUND_YET = {
-    "re-export under another name through a second file": "a name is followed in one file only",
     "console script entry in pyproject.toml, renamed": "the search stays within Python files",
     "shell script that runs the module": "the search stays within Python files",
 }

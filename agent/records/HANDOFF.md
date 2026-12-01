@@ -99,8 +99,11 @@ State: 2026-12-01, late night. Everything is committed and pushed; `git status` 
    judge, which is the owner's choice of model.
 3. **The measurements of the design's section 11.** Then the owner chooses the default,
    and the old paths and the Python-only code go where the numbers show no loss.
-4. **A name re-exported under another name** (requirement 60; the plan is in
-   `notes/handoff-until-2026-12-01.md`, "the plan for requirement 60", step 2).
+4. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
+   part is built (an alias at the top level of a file is a new search target, two rounds
+   deep). Left: the alias for every other language, from the reference judge (a field
+   `alias` in `PlaceVerdict`, passed on in `Referrers.aliases`), with a live test in
+   TypeScript (`export { f as hello }`).
 5. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
