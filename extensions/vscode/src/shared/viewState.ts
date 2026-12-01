@@ -435,6 +435,40 @@ export interface UsageView {
   context: { tokens: number; maxTokens: number; percent: number; model: string } | null;
 }
 
+/**
+ * The slow actions of the host that the chat shows while they run (`ViewState.busy`):
+ *
+ *     connect   checking the setup and attaching after the bridge started, was unlocked or a
+ *               server was found again (`ChatHost.connectWorkspace`)
+ *     password  an entered calu user password is checked (`ide.unlock`, a database login)
+ *     retry     looking for a calu server that stopped ("Retry")
+ *     list      listing the sessions for the session picker
+ *     attach    attaching to a session (dropdown, "Attach again", attach at start-up)
+ *     fork      finding the turn of a message before "Rewind" or "Fork from here"
+ *     history   reading the recorded conversation after an attach (`session.history`)
+ */
+export const BUSY_IDS = ['connect', 'password', 'retry', 'list', 'attach', 'fork', 'history'] as const;
+
+/** Id of a slow action (see `BUSY_IDS`). */
+export type BusyId = (typeof BUSY_IDS)[number];
+
+/** One slow action that runs now, with the text the chat shows for it. */
+export interface BusyAction {
+  id: BusyId;
+  /** What happens, e.g. "Restoring the conversation…". */
+  text: string;
+}
+
+/**
+ * Tell whether a value is one of the `BUSY_IDS`.
+ *
+ * @param value Any value.
+ * @returns True for a known id.
+ */
+export function isBusyId(value: unknown): value is BusyId {
+  return typeof value === 'string' && (BUSY_IDS as readonly string[]).includes(value);
+}
+
 /** The complete chat view state (JSON-serialisable). */
 export interface ViewState {
   /** The bridge process. `version` is calu's version once it runs. */
@@ -514,6 +548,12 @@ export interface ViewState {
    * is set after a few seconds without an answer: no server may be running.
    */
   starting: { title: string; slow: boolean } | null;
+  /**
+   * The slow actions of the host that run now (`ui.busy`), oldest first, at most one per id:
+   * connecting, attaching, listing the sessions, restoring the conversation. The chat shows
+   * the newest one with a spinner (`shared/busy.ts`).
+   */
+  busy: BusyAction[];
   usage: UsageView;
   /** The usage panel's request and answer (`usage.panel`); `null` before the first click. */
   usagePanel: UsagePanelView | null;
@@ -575,6 +615,8 @@ export interface ViewState {
  * - `ui.honestyStored` `{mode}`: `honesty.mode` as calu's settings store it (`null` = unknown);
  * - `ui.checkHumanEdits` `{value}`: `honesty.check_human_edits` as calu's settings store it (`null` = unknown);
  * - `ui.starting` `{title, slow}` or `{}`: a session request waits for the server / is over;
+ * - `ui.busy` `{id, text}` or `{id}`: a slow action of the host (`BUSY_IDS`) runs with that
+ *   text / is over; an unknown id is ignored;
  * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open;
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
  * - `ui.serverHelp` `{command, tool, detach, note}` or `{}`: set or clear `serverHelp`;
@@ -697,6 +739,7 @@ export function initialViewState(): ViewState {
     reviewAsked: false,
     checkHumanEdits: null,
     starting: null,
+    busy: [],
     usage: { rateLimits: [], costUsd: null, numTurns: 0, context: null },
     usagePanel: null,
     focus: null,
@@ -1621,6 +1664,17 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return { ...state, checkHumanEdits: typeof p.value === 'boolean' ? p.value : null };
     case 'ui.starting':
       return { ...state, starting: str(p.title) ? { title: p.title, slow: p.slow === true } : null };
+    case 'ui.busy': {
+      if (!isBusyId(p.id)) return state;
+      const id = p.id;
+      const others = state.busy.filter((b) => b.id !== id);
+      // A new text for a running action keeps its place; a new action goes last (newest).
+      if (!str(p.text) || !p.text) return others.length === state.busy.length ? state : { ...state, busy: others };
+      const text = p.text;
+      const at = state.busy.findIndex((b) => b.id === id);
+      const busy = at < 0 ? [...state.busy, { id, text }] : state.busy.map((b) => (b.id === id ? { id, text } : b));
+      return { ...state, busy };
+    }
     case 'ui.detached': {
       const next = finishStreaming(cancelOpenEscalations(state));
       return {

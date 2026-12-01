@@ -32,7 +32,8 @@ variables of `pane/theme.css` are defined in the pane: a new `--vscode-*` variab
   `escalation-allow-<key>`, `escalation-deny-<key>`, `escalation-answer-<key>`,
   `escalation-why-<key>`, `input-text`, `input-send`, `input-interrupt`, `side-toggle`,
   `hint-<hintId>`, `hint-action-<hintId>` (also `hint-starting-session` for a waiting session
-  request), `server-help`, `queue-<id>`, `header-model`,
+  request and `hint-busy` for a slow action), `session-menu-busy`, `server-help`,
+  `queue-<id>`, `header-model`,
   `header-effort`, `header-level`, `header-honesty`, `header-honesty-graph`, `header-usage`
   (model, effort and usage sit in the composer footer and keep these ids), `header-settings`,
   `input-hint`, `chat-list`,
@@ -84,6 +85,7 @@ Use `applyEvent` from `src/shared/viewState.ts` unchanged; never mutate the stat
 | `honesty: HonestyInfo` or `null` | code honesty state; `honestyChip(honesty)` gives the header chip (`off` = show nothing) |
 | `honestyStored` | `honesty.mode` as calu's settings store it (`null` = unknown). `honestyStoredNote(honesty, honestyStored)` gives "stored: track" while it differs from the session's mode; the chip then shows both |
 | `starting {title, slow}` or `null` | a session request (`ide.start`) that waits for the server. `setupCards` puts `startingCard` first: progress with "Cancel" (`cancelStart`), and with `slow` (after 3 s) the hint that no server may be running with "Start calu server" |
+| `busy: {id, text}[]` | the slow actions of the host that run now (`ui.busy`, `BUSY_IDS` in `viewState.ts`), oldest first, one per id: `connect`, `password`, `retry`, `list`, `attach`, `fork`, `history`. See "Busy indicator" below |
 | `usage {rateLimits, costUsd, numTurns, context}` | account limits (`type, status, utilization, resets_at`), cost, context window (`tokens, maxTokens, percent, model`; `null` until asked) |
 | `focus {tab, seq}` or `null` | switch to `tab` once per new `seq` (set by a new escalation) |
 | `queue: QueuedView[]` | messages sent but not taken in yet (`id, text, delivery, to`), shown above the input |
@@ -123,6 +125,39 @@ or why nobody can. `formatAnswer(questions, choices)` builds the answer text of 
   `resumed: true`; the reducer then keeps the transcript and applies only the new events. With
   a gap in the replay the host attaches with `after_seq: 0` (a full rebuild). Only if that
   session is gone does it fall back to the session of the workspace or the list.
+
+### Busy indicator (`ui.busy`, `src/shared/busy.ts`)
+
+Connecting, attaching and restoring a long conversation can take seconds. The host dispatches
+`ui.busy {id, text}` when such an action starts (for a click: before its first request) and
+`ui.busy {id}` when it ended, with success or failure (`BusyTracker`):
+
+| id | when | text |
+|---|---|---|
+| `connect` | after the bridge started, Unlock, or a server found again (`connectWorkspace`) | "Checking the setup…", "Waiting for the calu user password…", "Listing the sessions…" |
+| `password` | an entered password is sent with `ide.unlock` (`BridgeCore.onPasswordCheck`) | "Checking the password and connecting to the database…" |
+| `retry` | Retry on "The calu server stopped" | "Looking for the calu server…" |
+| `list` | `ide.sessions` before the session picker opens | "Listing the sessions…" |
+| `attach` | every `ide.attach` (dropdown, start-up, "Attach again") | "Attaching to <name>…", "Attaching to the session again…", "Connecting to the database and looking for this folder's session…" |
+| `fork` | `session.history` before Rewind / Fork from here | "Finding the message in the conversation…" |
+| `history` | `session.history` after an attach | "Restoring the conversation…" |
+
+What the webview shows:
+
+- `setupCards` puts a `busy` card first: a spinner and the newest text. Above an attached
+  transcript it is one line; in the empty view it is a card. While a session request waits,
+  the `ui.starting` card takes its place.
+- While an action other than `history` runs, or a session request waits (`sessionChangeBusy`),
+  the session controls wait:
+  - the "no-session" card is left out;
+  - card buttons whose message changes the session are disabled (`changesSession`: attach,
+    newSession, switchSession, retryServer, unlock, rewindBefore, forkBefore,
+    forkConversation);
+  - the session dropdown starts with the text and a spinner, and disables its session rows,
+    "New session…", "Resume…" and "Fork";
+  - the dot of the dropdown button pulses (`dot connecting`).
+- The host drops such a message while one runs and says so with `HostUi.flash`.
+- A failed restore of the history is a warning notice in the chat.
 
 ### Messages webview → host (`WebviewMessage` in `src/shared/messages.ts`)
 
@@ -200,8 +235,8 @@ absolute paths that a tool call named. The node menu sends `honestyClear` (once 
 Events of the extension itself (all handled by `applyEvent`): `bridge.status`, `ui.link`,
 `ui.detached`, `ui.sessions`, `ui.serverHelp`, `ui.hints`, `ui.model`, `ui.usage`, `ui.notice`,
 `ui.clear`, `ui.decisionPending`, `ui.decisionFailed`, `ui.sideAsk`, `ui.sideAnswer`,
-`ui.honestyStored`, `ui.starting`, `ui.commentSent` (`ViewEvent` in `viewState.ts` lists their
-params).
+`ui.honestyStored`, `ui.starting`, `ui.busy`, `ui.commentSent` (`ViewEvent` in
+`viewState.ts` lists their params).
 `ui.attached` and `ui.history` reach the webview as a `reset`.
 
 The honesty menu's "Ask Claude to fix the marks" sends an ordinary `send` (delivery "queued",

@@ -201,6 +201,8 @@ button.chip.decision:hover { background: var(--calu-hover); }
 .dot.busy, .dot.starting { background: var(--calu-accent); }
 .dot.waiting, .dot.reconnecting { background: var(--calu-warn); }
 .dot.failed, .dot.lost { background: var(--calu-err); }
+/* The session button while calu connects or attaches (`sessionChangeBusy`). */
+.dot.connecting { background: var(--calu-accent); animation: pulse 1.2s ease-in-out infinite; }
 
 .label {
   margin-top: 6px;
@@ -1298,6 +1300,10 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
 .setup-line-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-line a.link { flex: none; white-space: nowrap; }
 .setup-line .icon-button { flex: none; padding: 1px; }
+/* A slow action (`busyCard`): the spinner sits in the line, the text in the normal colour. */
+.setup-line.busy { color: var(--vscode-foreground); border-left-color: var(--calu-accent); }
+.setup-line.busy > .spinner, .busy-note > .spinner { flex: none; margin-right: 0; }
+.menu-note.busy-note { display: flex; align-items: center; gap: 6px; }
 .quiet-button .chip.stored-mode { color: var(--calu-warn); border-color: currentColor; font-size: 0.78em; }
 
 /* ---- Attached images ------------------------------------------------------------------------- */

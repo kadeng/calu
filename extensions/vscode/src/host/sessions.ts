@@ -14,6 +14,8 @@
  *                     (cancelStart() ──► ide.start.cancel) and, after `SLOW_START_MS`, that no
  *                     server may be running, with "Start calu server"
  *     ide.start error -32013 (no server answered) ──► showServerHelp()
+ *     ide.sessions for pick(), every ide.attach ──► `ui.busy` "list" / "attach" while it runs
+ *                     (the chat shows a spinner with "Listing the sessions…", "Attaching to …")
  *
  * Every successful attach or start is reported with `onAttached(result)`; the caller turns it
  * into the `ui.attached` view event. The list of running sessions is reported with `ui.sessions`.
@@ -24,6 +26,7 @@
  */
 
 import { BridgeError, type IdeAttachResult, type IdeSessionsResult, type IdeStartParams, type IdeStatusResult } from '../bridgeProtocol';
+import { BUSY_TEXT, BusyTracker, attachText } from '../shared/busy';
 import type { ServerHelp } from '../shared/serverCommand';
 import { buildSessionPicks, derivedSessionName, validateSessionName, type SessionChoice, type SessionPick } from '../shared/sessionPick';
 import type { ViewEvent } from '../shared/viewState';
@@ -139,6 +142,8 @@ export class Sessions {
    *   its directory's last segment), or `undefined` if the session is not known.
    * @param remember Stores the id of the last attached session (or null) where the next
    *   start finds it; called whenever `lastAttachedId` changes.
+   * @param busy Shows the slow actions in the chat (`ui.busy` "list" and "attach"); default: a
+   *   tracker of its own on `dispatch`.
    */
   constructor(
     protected readonly bridge: BridgeCore,
@@ -148,6 +153,7 @@ export class Sessions {
     protected readonly ui: SessionsUi,
     private readonly sessionName: (sessionId: string) => string | undefined = () => undefined,
     private readonly remember: (sessionId: string | null) => void = () => undefined,
+    private readonly busy: BusyTracker = new BusyTracker(dispatch),
   ) {}
 
   /**
@@ -175,8 +181,11 @@ export class Sessions {
   async pick(): Promise<void> {
     let sessions: IdeSessionsResult;
     try {
-      await this.bridge.ensureStarted();
-      sessions = await this.bridge.request('ide.sessions', {});
+      // The chat says "Listing the sessions…" until the picker opens.
+      sessions = await this.busy.run('list', BUSY_TEXT.list, async () => {
+        await this.bridge.ensureStarted();
+        return this.bridge.request('ide.sessions', {});
+      });
     } catch (error) {
       this.dispatch({ method: 'ui.sessions', params: { error: errorText(error) } });
       this.ui.error(`calu: the sessions could not be listed: ${errorText(error)}`);
@@ -266,7 +275,8 @@ export class Sessions {
    * A session that no longer runs (its `calu serve` was stopped) is resumed by the bridge
    * through the running server (D280): the result then names another session, whose
    * transcript is loaded whole. While the bridge waits longer than `RESUME_NOTICE_MS`, the
-   * chat shows "Resuming the session".
+   * chat shows "Resuming the session". Before that, and while it runs, the chat shows
+   * "Attaching to the session again…" (`ui.busy` "attach").
    *
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
    * @returns True if that session, or the session that resumed it, is attached; false if
@@ -275,6 +285,18 @@ export class Sessions {
   async reattach(afterSeq: number): Promise<boolean> {
     const session = this.lastAttachedId;
     if (!session) return false;
+    return this.busy.run('attach', BUSY_TEXT.reattach, () => this.reattachSession(session, afterSeq));
+  }
+
+  /**
+   * The body of `reattach`, for one session.
+   *
+   * @param session Id of the session that was attached before.
+   * @param afterSeq Sequence number of the last event the chat view applied for that session.
+   * @returns True if that session, or the session that resumed it, is attached; false otherwise
+   *   (`lastAttachedId` is cleared then).
+   */
+  private async reattachSession(session: string, afterSeq: number): Promise<boolean> {
     const notice = setTimeout(
       () => this.dispatch({ method: 'ui.starting', params: { title: 'Resuming the session', slow: false } }),
       RESUME_NOTICE_MS,
@@ -308,12 +330,17 @@ export class Sessions {
    * @param session Id or id prefix of the session; null = the session of the workspace.
    * @param quiet True for the attempt at start-up: no password prompt, and no error message
    *   when no session matches, several match or the database cannot be asked.
-   * @returns True if a session is attached afterwards.
+   * @returns True if a session is attached afterwards. While `ide.attach` runs, the chat shows
+   *   "Attaching to <name>…", or for `null` that the database is asked for this folder's
+   *   session (`ui.busy` "attach").
    */
   async attach(session: string | null, quiet = false): Promise<boolean> {
     try {
-      await this.bridge.ensureStarted();
-      const result = await this.bridge.request('ide.attach', { session, after_seq: 0 }, !quiet);
+      const text = session === null ? BUSY_TEXT.findSession : attachText(this.sessionName(session));
+      const result = await this.busy.run('attach', text, async () => {
+        await this.bridge.ensureStarted();
+        return this.bridge.request('ide.attach', { session, after_seq: 0 }, !quiet);
+      });
       this.attached(result);
       return true;
     } catch (error) {
@@ -348,8 +375,10 @@ export class Sessions {
    *   session refuses the token (its own code); nothing is shown to the user.
    */
   async attachEndpoint(address: string, token: string): Promise<void> {
-    await this.bridge.ensureStarted();
-    const result = await this.bridge.request('ide.attach', { session: null, after_seq: 0, address, token }, false);
+    const result = await this.busy.run('attach', attachText(undefined), async () => {
+      await this.bridge.ensureStarted();
+      return this.bridge.request('ide.attach', { session: null, after_seq: 0, address, token }, false);
+    });
     this.attached(result);
     this.endpoint = { sessionId: result.session_id, address, token };
   }

@@ -19,6 +19,7 @@
  */
 
 import { sessionPhase, type SessionPhase } from './activity';
+import { busyText, changesSession, sessionChangeBusy } from './busy';
 import { formatAge } from './sessionPick';
 import { sessionEnded } from './serverLoss';
 import { IMAGE_MEDIA_TYPES, MAX_IMAGE_BASE64, MAX_IMAGES, type ImageMediaType, type WebviewMessage } from './messages';
@@ -267,8 +268,12 @@ export type SessionMenuEntry =
       openEscalations: number;
       stale: boolean;
       attached: boolean;
+      /** True while a slow action changes the session (`sessionChangeBusy`): the row is disabled. */
+      blocked: boolean;
     }
   | { kind: 'note'; label: string }
+  /** The slow action that changes the session now, shown with a spinner at the top. */
+  | { kind: 'busy'; label: string }
   | { kind: 'action'; id: SessionMenuAction; label: string; enabled: boolean };
 
 /** Actions at the bottom of the session dropdown. */
@@ -288,6 +293,10 @@ export type SessionMenuAction = 'new' | 'resume' | 'fork' | 'rename' | 'refresh'
  *
  * Within each group the sessions whose process seems gone (`stale`) come last.
  *
+ * While a slow action changes the session (`sessionChangeBusy`), a "busy" row with its text
+ * comes first, and the session rows, "New session…", "Resume a stored conversation…" and
+ * "Fork conversation" are disabled.
+ *
  * @param state The view state.
  * @param now The current time in milliseconds since the epoch (for "started … ago").
  * @returns The rows. "Fork conversation" needs an attached session with a conversation;
@@ -296,6 +305,8 @@ export type SessionMenuAction = 'new' | 'resume' | 'fork' | 'rename' | 'refresh'
 export function sessionMenu(state: ViewState, now: number = Date.now()): SessionMenuEntry[] {
   const entries: SessionMenuEntry[] = [];
   const attachedId = state.sessions.attachedId;
+  const busy = sessionChangeBusy(state);
+  if (busy) entries.push({ kind: 'busy', label: busy });
   // Unnamed sessions of one directory share their title; the start and the id tell them apart.
   const titles = new Map<string, number>();
   for (const s of state.sessions.list) titles.set(sessionTitle(s), (titles.get(sessionTitle(s)) ?? 0) + 1);
@@ -315,6 +326,7 @@ export function sessionMenu(state: ViewState, now: number = Date.now()): Session
       openEscalations: s.openEscalations,
       stale: s.stale,
       attached: s.id === attachedId,
+      blocked: busy !== null,
     };
   };
   // Sessions whose process seems gone go last: they can rarely be attached, and they kept
@@ -330,9 +342,9 @@ export function sessionMenu(state: ViewState, now: number = Date.now()): Session
   }
   const attached = attachedId !== null;
   entries.push(
-    { kind: 'action', id: 'new', label: 'New session…', enabled: true },
-    { kind: 'action', id: 'resume', label: 'Resume a stored conversation…', enabled: true },
-    { kind: 'action', id: 'fork', label: 'Fork conversation', enabled: attached && state.session.claudeSessionId !== null },
+    { kind: 'action', id: 'new', label: 'New session…', enabled: !busy },
+    { kind: 'action', id: 'resume', label: 'Resume a stored conversation…', enabled: !busy },
+    { kind: 'action', id: 'fork', label: 'Fork conversation', enabled: !busy && attached && state.session.claudeSessionId !== null },
     { kind: 'action', id: 'rename', label: 'Rename session…', enabled: attached },
     { kind: 'action', id: 'refresh', label: 'Refresh', enabled: true },
     { kind: 'action', id: 'detach', label: 'Detach', enabled: attached },
@@ -371,12 +383,26 @@ export function sessionActionMessage(action: SessionMenuAction, attachedId: stri
  * @returns `label`: the attached session's name, else the last segment of its directory, else
  *   "No session"; `title`: the full directory and state for the tooltip; `dot`: the CSS
  *   modifier of the state dot ("off" while the bridge does not run, "detached", "lost",
- *   "reconnecting", or the session's phase).
+ *   "reconnecting", or the session's phase). While a slow action changes the session
+ *   (`sessionChangeBusy`), `dot` is "connecting" and `title` ends with the action's text.
  */
 export function sessionLabel(state: ViewState): { label: string; title: string; dot: string } {
   if (state.bridge.status !== 'running') {
     return { label: 'calu', title: `The calu bridge is ${state.bridge.status}.`, dot: state.bridge.status === 'starting' ? 'starting' : 'off' };
   }
+  const label = idleSessionLabel(state);
+  const busy = sessionChangeBusy(state);
+  return busy ? { ...label, title: `${label.title}\n${busy}`, dot: 'connecting' } : label;
+}
+
+/**
+ * Return the text and state of the session dropdown's button while the bridge runs, without a
+ * slow action (the rest of `sessionLabel`).
+ *
+ * @param state The view state.
+ * @returns `label`, `title` and `dot` as `sessionLabel` describes them.
+ */
+function idleSessionLabel(state: ViewState): { label: string; title: string; dot: string } {
   const id = state.sessions.attachedId;
   if (!id || state.link.status === 'detached') return { label: 'No session', title: 'No session is attached. Choose or start one.', dot: 'detached' };
   const entry = state.sessions.list.find((s) => s.id === id);
@@ -574,6 +600,8 @@ export function otherOpenEscalations(state: ViewState, active: string): StripEnt
 export interface CardAction {
   label: string;
   message: WebviewMessage;
+  /** True while the button waits for a slow action to end (`sessionChangeBusy`). */
+  disabled?: boolean;
 }
 
 /** One card of the empty / error state: one sentence, one primary action. */
@@ -653,6 +681,10 @@ export function hintAction(hint: SetupHint): CardAction | undefined {
  *     attached                         -> the hints that still apply (e.g. "claude-missing"),
  *                                         as one dismissible line each (`compact`)
  *     a session request waits          -> `startingCard` first; the "no-session" card is left out
+ *     else a slow action runs          -> `busyCard` first (one line while attached); while it
+ *                                         changes the session, the "no-session" card is left out
+ *     a session request or a slow action that changes the session runs
+ *                                      -> the buttons that change the session are disabled
  *
  * @param state The view state.
  * @param dismissed Ids of compact cards the user dismissed; they are left out.
@@ -725,7 +757,38 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
     cards.unshift(card('link-lost', 'warning', `The connection to the session was lost${state.link.message ? `: ${state.link.message}` : '.'}`));
   }
   if (state.starting) cards = [startingCard(state.starting), ...cards.filter((c) => c.id !== 'no-session')];
-  return cards;
+  else {
+    const busy = busyText(state);
+    // While calu connects or attaches, "No session is attached" is not true yet: that card is
+    // left out, as for a waiting session request.
+    if (busy) cards = [busyCard(busy, attached), ...(sessionChangeBusy(state) ? cards.filter((c) => c.id !== 'no-session') : cards)];
+  }
+  return sessionChangeBusy(state) ? cards.map(blockSessionActions) : cards;
+}
+
+/** Id of the card of a slow action (`ViewState.busy`). */
+export const BUSY_CARD = 'busy';
+
+/**
+ * Build the card of the newest slow action: a spinner and its text, without buttons.
+ *
+ * @param text The text (`busyText`).
+ * @param compact True while a session is attached: the card is one line above the transcript.
+ * @returns The card.
+ */
+export function busyCard(text: string, compact: boolean): SetupCard {
+  return { id: BUSY_CARD, level: 'info', message: text, secondary: [], serverHelp: false, sessionList: false, busy: true, compact };
+}
+
+/**
+ * Disable the buttons of a card that change the attached session (`changesSession`).
+ *
+ * @param card A card.
+ * @returns A copy whose such actions have `disabled: true`; the other actions are unchanged.
+ */
+function blockSessionActions(card: SetupCard): SetupCard {
+  const block = (action: CardAction): CardAction => (changesSession(action.message.type) ? { ...action, disabled: true } : action);
+  return { ...card, ...(card.primary ? { primary: block(card.primary) } : {}), secondary: card.secondary.map(block) };
 }
 
 /**
