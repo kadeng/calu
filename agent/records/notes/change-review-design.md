@@ -201,7 +201,10 @@ cheap; neither makes it impossible to get around.
   instruction to write first and run in a second command, like the rule for `git commit`.
 - **Code in a file git ignores.** The honesty state looks at the files git lists. Fix:
   under `enforce`, a file that a command names to run and that git does not list is
-  watched from then on, and counts as changed until it is judged.
+  watched from then on, and counts as changed until it is judged. So is one that a
+  command names and writes, as the shell parser sees it (`sed -i`, a redirect, `tee`). A
+  command that only reads such a file records nothing
+  (`cases/honesty-mark-on-read-ignored-file.md`, built on 2026-12-02).
 
 ## 10. What stays, what goes
 
