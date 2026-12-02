@@ -725,6 +725,23 @@ broken down or extended. Derived requirements and design decisions belong in
     should ask for 3 status lines: 1.) Last completed task(s). 2.) Ongoing work. 3.) What
     requires my attention? ( If nothing: Next step)" And: "These should be the replaceable
     instructions, so if the user asks for something else, they should be replaced."
+85. Several root folders in the VSCode extension (stated 2026-12-02): "Is it possible to
+    support workspaces with more than one root folder? Ideally I would think that each root
+    folder should have up to one calu session that the VSCode extension associates as
+    primary session for that folder. But we should also have the option of working in
+    multiple folders with multiple agent sessions more or less in parallel. When one of them
+    needs attention, a notification bubble should show and allow to switch to it." Then:
+    "How about just having multiple calu ide sessions, one per root folder, easily and
+    quickly switchable?" "A switch between sessions takes up to 20 seconds with a long chat
+    history, so having multiple calu ide "tabs" or panes simultaneous with fast switching is
+    preferable than sending the chat state from the host to let it re-render everything and
+    populate the IDE." "Can't this just be two independent panes?" "I mean, depending on
+    which root folder is visible, one of them is shown, automatically switched depending on
+    what is selected in the Explorer and/or open file." "Maybe a tabbed view is best.." "In
+    doubt, just add a tab selector at the bottom below the textarea" "Ideally, when a tab
+    requires attention, the tab could be blinking to obtain attention. I think I would like
+    to have tabs at the bottom." "Let's go for 8 tabs, though. Some people might want that
+    many chats in parallel."
 
 ## Soft goals and priorities
 
