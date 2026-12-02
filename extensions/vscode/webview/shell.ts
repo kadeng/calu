@@ -23,6 +23,7 @@
 import type { FolderTab } from '../src/shared/folderTabs';
 import type { HostMessage, ShellHostMessage, ShellMessage, WebviewMessage } from '../src/shared/messages';
 import {
+  hostHandlesKey,
   keepPanes,
   keyEventInit,
   paneState,
@@ -157,14 +158,44 @@ function copyTheme(frame: Frame): void {
  * Pass a key event of a frame on to the shell's document, where VSCode reads its key
  * bindings, unless the chat handled it (`keyEventInit`).
  *
+ * A key whose work VSCode does itself (`hostHandlesKey`: select all, copy, paste and the
+ * like) is cancelled in the frame first, as VSCode cancels it in a webview's own document.
+ * VSCode then runs its edit command, and `frameExecCommand` passes it into the frame. So the
+ * work is done once.
+ *
  * @param event A keydown or keyup event of a frame, at the frame's window (after the chat's
  *   own handlers).
  * @returns Nothing.
  */
 function forwardKey(event: KeyboardEvent): void {
   const init = keyEventInit(event);
-  if (init) document.dispatchEvent(new KeyboardEvent(event.type, init));
+  if (!init) return;
+  if (event.type === 'keydown' && hostHandlesKey(event)) event.preventDefault();
+  document.dispatchEvent(new KeyboardEvent(event.type, init));
 }
+
+/** The shell document's own `execCommand`, for commands that are not meant for a frame. */
+const shellExecCommand = document.execCommand.bind(document);
+
+/**
+ * Run an edit command where the keyboard focus is. VSCode does select all, copy, cut, paste,
+ * undo and redo by calling `execCommand` on the webview's own document, which is the shell.
+ * While the focus is in a frame, the command runs in that frame's document instead, so it
+ * acts on the chat's text area or selection; otherwise in the shell's document.
+ *
+ * @param command The command id, e.g. "paste".
+ * @param showUi Passed on to `execCommand`.
+ * @param value Passed on to `execCommand`.
+ * @returns What `execCommand` returned.
+ */
+function frameExecCommand(command: string, showUi?: boolean, value?: string): boolean {
+  const active = document.activeElement;
+  for (const frame of frames.values()) {
+    if (frame.iframe === active && frame.iframe.contentDocument) return frame.iframe.contentDocument.execCommand(command, showUi, value);
+  }
+  return shellExecCommand(command, showUi, value);
+}
+document.execCommand = frameExecCommand;
 
 /**
  * Fill a frame once its skeleton loaded: theme, VSCode's default styles, the chat's
@@ -235,6 +266,26 @@ function setShown(frame: Frame, shown: boolean): void {
 }
 
 /**
+ * Build the pin's icon: an inline SVG drawing of a pin, 16x16, stroked with the current text
+ * colour and hidden from screen readers (the button carries the label). A drawing, not an
+ * emoji, so that it looks the same without an emoji font.
+ *
+ * @returns The `<svg>` element with the class `pin-icon`.
+ */
+function pinIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'pin-icon');
+  const path = document.createElementNS(ns, 'path');
+  // The head, the body widening to the base, and the needle.
+  path.setAttribute('d', 'M5.5 2h5M6.5 2v4.5L4.5 9.5h7L9.5 6.5V2M8 9.5V14');
+  svg.append(path);
+  return svg;
+}
+
+/**
  * Draw the tab strip from `tabs` and `pinned` (`stripView`): nothing with one pane; else one
  * button per folder and the pin.
  *
@@ -272,7 +323,7 @@ function renderStrip(): void {
   pin.setAttribute('aria-label', view.pin.label);
   pin.title = view.pin.label;
   pin.dataset.pin = 'toggle';
-  pin.textContent = '\u{1F4CC}';
+  pin.append(pinIcon());
   stripEl.replaceChildren(...buttons, pin);
 }
 
