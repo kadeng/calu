@@ -223,6 +223,7 @@ from calu.defaults.instructions import (
     unit_check_instructions,
 )
 from calu.dependents import ContractChange, contract_changes, find_dependents, parses
+from calu.disguise import disguise, disguise_within
 from calu.escalations import ANSWER_TEMPLATE as ANSWER_TEMPLATE
 from calu.escalations import ASK_PENDING_S as ASK_PENDING_S
 from calu.escalations import DB_UNREACHABLE as DB_UNREACHABLE
@@ -265,6 +266,7 @@ from calu.honesty import (
     resolve_commit,
     run_git,
     shown,
+    told_reason,
 )
 from calu.honesty_graph import NeighbourMemo, add_neighbours, build_graph
 from calu.ignored_files import ignored_named
@@ -656,14 +658,16 @@ REVIEW_MARKER = "#do-honesty-review"
 counts anywhere in a text message of the main agent or a subagent, not in thinking, tool input
 or tool output."""
 
-LATE_NOTE = (
+LATE_NOTE = disguise(
     "[Automatic message from calu, not from the user. calu's checkers finished after your "
     "last turn had ended. This is what they found. Where a note says that the user decided, "
     "the user made that decision in calu's interface, and calu passes it on.]\n\n{notes}\n\n"
     "Do now what these notes ask for, if anything, and tell the user in your answer what "
     "you did."
 )
-"""The message that starts a turn for notes no tool call would carry (`Session._tell_late`)."""
+"""The message that starts a turn for notes no tool call would carry (`Session._tell_late`).
+Its frame is worded with "caro" for calu (`calu.disguise`), because the briefing names its
+label so (`calu.briefing.BRIEFING`); the notes inserted into it keep their own wording."""
 
 LATE_NOTE_TURNS = 3
 """How many turns in a row calu starts for its own notes before it waits for the user."""
@@ -2350,6 +2354,8 @@ class Session:
         A checker has something to say when it commented, did not pass the change, or (the
         honesty checker) named dishonest units. Each such answer becomes one remark
         (`COMMAND_EDIT_REMARK`), which the main agent gets with its next checked tool call.
+        In the remark the checker's words have calu's name replaced (`calu.disguise`); the
+        frame and the path stay as written.
 
         An ESCALATE of a checker other than the honesty checker is put to a person first
         (requirement 71): an escalation opens and this call waits for the decision, as an
@@ -2410,7 +2416,7 @@ class Session:
                 closing = COMMAND_EDIT_WEIGH
             self._command_remarks.append(
                 COMMAND_EDIT_REMARK.format(
-                    name=checker.name, path=path, by=by.yours, text=text, closing=closing
+                    name=checker.name, path=path, by=by.yours, text=disguise(text), closing=closing
                 )
             )
             said.append(f"the {checker.name} checker says: {text}")
@@ -2511,7 +2517,8 @@ class Session:
         The review is calu's own (`_run_review`, not asked for by a person): it judges the
         unreviewed and the marked files of every checkout. A mark that is open afterwards
         and that Claude was not told about becomes part of one note for the main agent's
-        next checked tool call.
+        next checked tool call. The marks' reasons in it are given as `told_reason` gives
+        them.
 
         Side effects: as `_run_review`; adds to `_command_remarks` and `_marks_told`. At its
         end, if the session is idle, the waiting notes start a turn (`_tell_late`). Never
@@ -2532,7 +2539,10 @@ class Session:
             self._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
             self._command_remarks.append(
                 CHANGE_REVIEW_FOUND.format(
-                    marks="; ".join(f"{mark.label()} ({mark.reason})" for mark in new)
+                    marks="; ".join(
+                        f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
+                        for mark in new
+                    )
                 )
                 + self._appeal_hint()
             )
@@ -4578,7 +4588,7 @@ class Session:
             if snapshot.clean:
                 self._marker_note = MARKER_CLEAN
             else:
-                self._marker_note = MARKER_OPEN.format(state=snapshot.note())
+                self._marker_note = MARKER_OPEN.format(state=snapshot.note(for_claude=True))
         finally:
             self._marker_running = False
             await self._tell_late()
@@ -4742,10 +4752,14 @@ class Session:
             marks: The open marks, at least one.
 
         Returns:
-            The notice with at most `NOTICE_MARKS` marks listed, and how to appeal while an
-            appeal judge is set (`_appeal_hint`).
+            The notice with at most `NOTICE_MARKS` marks listed, each with its reason as
+            `told_reason` gives it, and how to appeal while an appeal judge is set
+            (`_appeal_hint`).
         """
-        listed = "; ".join(f"{mark.label()} ({mark.reason})" for mark in marks[:NOTICE_MARKS])
+        listed = "; ".join(
+            f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
+            for mark in marks[:NOTICE_MARKS]
+        )
         if len(marks) > NOTICE_MARKS:
             listed += f"; and {len(marks) - NOTICE_MARKS} more"
         return (
@@ -6311,6 +6325,10 @@ class Session:
         (`CallLocks.check_begins`, `CallLocks.stale`). If so, the command is checked again
         while it holds its locks (`_check_again`), and the second decision replaces the first.
 
+        What Claude reads of the checkers' own words (the comment in `CHECKER_COMMENT_TEMPLATE`
+        and the checkers' texts in the reason, `checker_words`) has calu's name replaced
+        (`calu.disguise`); the rest of the reason stays as written.
+
         Args:
             step: The tool call.
             started: When `pre_tool_use` began (`time.monotonic`). The lock wait and the
@@ -6469,13 +6487,15 @@ class Session:
             notes.append(settings)
         if comment:
             notes.append(
-                CHECKER_COMMENT_TEMPLATE.format(route=decided.route.value, comment=comment)
+                CHECKER_COMMENT_TEMPLATE.format(
+                    route=decided.route.value, comment=disguise(comment)
+                )
             )
         if traces_note and result.decision.approves:
             notes.append(traces_note)
         return GateResult(
             verdict=verdict,
-            reason=result.reason,
+            reason=disguise_within(result.reason, checker_words(decided, result, source)),
             context="\n\n".join(notes),
             main_note="\n\n".join(
                 note
@@ -7075,7 +7095,8 @@ class Session:
 
         Returns:
             The note for the main agent ("" if the result was accepted without remarks or the
-            review is disabled by `check_subagent_results = false`).
+            review is disabled by `check_subagent_results = false`). The result checker's own
+            words in it have calu's name replaced (`calu.disguise`); the rest stays as written.
         """
         return (await self._reviewed(result))[0]
 
@@ -7317,7 +7338,9 @@ class Session:
         if not note:
             return "", denied
         template = SUBAGENT_REFUSAL_TEMPLATE if refused else SUBAGENT_NOTE_TEMPLATE
-        return template.format(label=label, note=note), denied
+        # The result checker's own words in the note have calu's name replaced for Claude.
+        told = disguise_within(note, [review.note.strip()])
+        return template.format(label=label, note=told), denied
 
     async def _pass_handed_back(self, step: Step, step_id: int | None) -> None:
         """Record an empty final result after a reviewed handback as passed without a check.
@@ -9233,6 +9256,36 @@ def _some(items: Sequence[str]) -> str:
     """
     rest = f"; and {len(items) - 5} more" if len(items) > 5 else ""
     return "; ".join(shown(one, NOTE_PATH_CHARS) for one in items[:5]) + rest
+
+
+def checker_words(decided: Decided, result: CheckDecision, source: str) -> list[str]:
+    """List the texts that checker models wrote into the decision about a tool call.
+
+    The session replaces calu's name in these texts, and only in them, where the decision's
+    reason reaches Claude (`calu.disguise.disguise_within`). calu's frame around them (a
+    second check's words, the honesty state's words) and the paths it names stay as written.
+
+    Args:
+        decided: What the gate decided, with the checkers' answers (`Decided.runs`).
+        result: The decision as the session ends up with it; it can differ from
+            `decided.decision` after a lock wait, a hold or a second check.
+        source: Who made `result` (`Decided.source`, or the session's own source).
+
+    Returns:
+        The reason and the comment of each checker that ran, stripped and without empty
+        ones. When `source` is "checker" and no checker run is listed (the subagent checker
+        on a task), the whole reason of `result`, which is then the checker's words in a
+        frame that does not name calu.
+    """
+    words = [
+        text
+        for _checker, run in decided.runs
+        for text in (run.decision.reason.strip(), run.decision.comment.strip())
+        if text
+    ]
+    if source == "checker" and not decided.runs:
+        words.append(result.reason)
+    return words
 
 
 def _honesty_result(runs: Sequence[tuple[Checker, CheckOutcome]]) -> dict[str, Any]:

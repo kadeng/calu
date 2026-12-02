@@ -89,6 +89,11 @@ class ProtocolClient:
         close frame (the process died, the network dropped)."""
         self.close_reason = ""
         """The reason text the other side gave with the close, once `closed` is set."""
+        self.close_detail = ""
+        """How the connection ended, in the words of the websockets library, once `closed` is
+        set; empty if it ended without an error. It names a close this client started itself,
+        e.g. "sent 1009 (message too big) ...", which `close_code` (then 1006) and
+        `close_reason` (then empty) do not show."""
         self.initialize: dict[str, Any] = {}
         """The result of the `initialize` request, once `connect` has sent it."""
         self.complete = True
@@ -133,7 +138,8 @@ class ProtocolClient:
             tg.cancel_scope.cancel()
         self._pending.pop(request_id, None)
         if not box:
-            raise ConnectionError("the connection closed before the response arrived")
+            detail = f" ({self.close_detail})" if self.close_detail else ""
+            raise ConnectionError(f"the connection closed before the response arrived{detail}")
         response = box[0]
         if "error" in response:
             raise RequestFailed(response["error"])
@@ -142,7 +148,8 @@ class ProtocolClient:
     async def _read(self) -> None:
         """Read messages until the connection closes, dispatching responses and events.
 
-        Side effects at the end: records `close_code` and `close_reason`, sets `closed` and
+        Side effects at the end: records `close_code`, `close_reason` and, for a connection that
+        ended with an error, `close_detail`; sets `closed` and
         wakes every waiting `request`.
         """
         try:
@@ -155,8 +162,8 @@ class ProtocolClient:
                     continue
                 if isinstance(data, dict):
                     await self._dispatch(data)
-        except ConnectionClosed:
-            pass
+        except ConnectionClosed as exc:
+            self.close_detail = str(exc)
         finally:
             self.close_code = self.connection.close_code
             self.close_reason = self.connection.close_reason or ""

@@ -205,19 +205,20 @@ class NamingGate(AllowAll):
         return GateResult(
             Verdict.DENY,
             reason="calu refuses this: the checker says Calu's rule applies",
-            context="A remark of calu's edit checker.",
+            context="A remark about src/calu/session.py.",
         )
 
 
 @pytest.mark.anyio
-async def test_a_checkers_reason_and_remark_reach_claude_with_calus_name_replaced(tmp_path: Path):
-    """The owner, 2026-12-02: what a checker or calu says reaches Claude with "caro" for
-    calu's name, in the refusal's reason and in the context of the call."""
+async def test_the_runner_passes_the_reason_and_the_context_on_unchanged(tmp_path: Path):
+    """Requirement 82 as narrowed on 2026-12-02: the runner replaces nothing; the session
+    disguises a checker's words where it composes them (`calu.disguise`), so a path such as
+    `src/calu/session.py` in calu's own text reaches Claude as written."""
     out = await run_hook(tmp_path, NamingGate(), "auto")
     assert out["permissionDecisionReason"] == (
-        "caro refuses this: the checker says Caro's rule applies"
+        "calu refuses this: the checker says Calu's rule applies"
     )
-    assert out["additionalContext"] == "A remark of caro's edit checker."
+    assert out["additionalContext"] == "A remark about src/calu/session.py."
 
 
 @pytest.mark.anyio
@@ -607,7 +608,9 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
 def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Path) -> None:
     """Unset, the SDK passes `--system-prompt ""`, which leaves Claude without Claude Code's
     prompt; the preset keeps it and appends the sentence on source references, and after it
-    the briefing about calu when the runner has one, with calu's name replaced."""
+    the briefing about calu when the runner has one, exactly as the runner got it. The
+    runner replaces no name: the real briefing is disguised where it is defined
+    (`calu.briefing.BRIEFING`), and this test hands the runner a briefing that is not."""
     from calu.claude.sdk_runner import CLAUDE_APPEND
 
     options = SdkRunner(tmp_path, ClaudeConfig())._options(AllowAll(), None)
@@ -621,8 +624,8 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
     assert briefed._options(AllowAll(), None).system_prompt == {
         "type": "preset",
         "preset": "claude_code",
-        "append": CLAUDE_APPEND + "\n\n# Supervision by caro",
-    }, "Claude reads calu's name as caro (calu.disguise)"
+        "append": CLAUDE_APPEND + "\n\n# Supervision by calu",
+    }, "the runner replaces nothing"
 
 
 # Background subagents: Claude Code's default, and what its tool result reports (2026-11-25)

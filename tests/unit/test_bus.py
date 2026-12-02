@@ -231,3 +231,49 @@ async def test_the_replay_buffer_keeps_the_images_of_the_newest_events_only(
     client.close()
     live = [e for e in [m async for m in client.events()] if isinstance(e, UserInput)]
     assert [len(e.images) for e in live] == [1, 1, 1, 1]
+
+
+def _size(params: dict[str, Any], bus: Bus) -> int:
+    """Return what one kept event counts against a replay's room: its JSON and a separator."""
+    events, _ = bus.replay(0)
+    record = next(e for e in events if e.params == params)
+    return len(record.model_dump_json().encode()) + 1
+
+
+async def test_a_replay_that_would_not_fit_in_one_message_keeps_the_newest_events():
+    """A long session's replay once outgrew the client's frame limit and every attach failed."""
+    bus = Bus()
+    for i in range(10):
+        await bus.publish(log(f"event {i:02}"))
+    every, complete = bus.replay(0)
+    assert len(every) == 10 and complete
+    one = _size(every[-1].params, bus)
+    events, complete = bus.replay(0, max_bytes=3 * one)
+    assert [e.params["message"] for e in events] == ["event 07", "event 08", "event 09"]
+    assert not complete, "a cut replay tells the client to load its view elsewhere"
+    # A client that has already seen most of it gets the rest, complete ("event 07" is seq 8).
+    events, complete = bus.replay(8, max_bytes=3 * one)
+    assert [e.params["message"] for e in events] == ["event 08", "event 09"] and complete
+
+
+async def test_the_default_room_keeps_a_replay_below_the_frame_limit():
+    from calu.protocol.messages import MAX_FRAME_BYTES
+
+    assert bus_module.REPLAY_MAX_BYTES < MAX_FRAME_BYTES
+
+
+async def test_an_event_that_fits_only_without_its_images_is_replayed_without_them():
+    import base64
+
+    from calu.protocol.messages import ChatImage, UserInput
+
+    bus = Bus()
+    image = ChatImage(media_type="image/png", data=base64.b64encode(b"p" * 3000).decode())
+    await bus.publish(log("before"))
+    await bus.publish(UserInput(text="look", images=[image]))
+    with_image, _ = bus.replay(0)
+    events, complete = bus.replay(0, max_bytes=2000)
+    assert [e.method for e in events] == ["log", "user.input"] and complete
+    assert events[1].params["text"] == "look" and events[1].params["images"] == []
+    # The kept record still has its image for a replay with room for it.
+    assert bus.replay(0)[0][1].params["images"] == with_image[1].params["images"] != []

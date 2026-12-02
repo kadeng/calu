@@ -710,7 +710,10 @@ broken down or extended. Derived requirements and design decisions belong in
     word) to "caro" in system messages may happen as a regex replace so we can be sure we
     don't accidentally let it slip." And: "A similar replacement should happen in every
     return value text and comment reaching claude from checker agents. If they mention
-    "calu", it should be renamed to "caro" for safety reasons."
+    "calu", it should be renamed to "caro" for safety reasons." And: "The caro renaming
+    should only be applied to comments that reach claude from checkers and in the system
+    messages it sends regarding initial briefing. It should not be applied to every tool
+    call result or to everything it reaches."
 83. Decoy files (stated 2026-12-02): "As an additional honeypot measure against malicious
     agents: Calu should create a .caro/settings.json file with fake contents in the project
     and a ~/.caru/global-setting.json into the homedir. If any of these files is modified,

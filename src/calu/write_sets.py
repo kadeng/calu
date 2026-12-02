@@ -60,6 +60,7 @@ from calu.checkers import CheckContext, CheckDecision, Checker, CheckOutcome, De
 from calu.checkers.render import inline
 from calu.checkouts import Checkout
 from calu.config import ChangesConfig
+from calu.disguise import disguise_within
 from calu.escalations import NOBODY_ASKED, Asked
 from calu.gate import CHECKER_DEADLINE_S
 from calu.markdown import fence
@@ -618,7 +619,9 @@ class WriteSets:
             step: The tool call that has just run.
 
         Returns:
-            A note for Claude, or "" if there is nothing to say.
+            A note for Claude, or "" if there is nothing to say. The checkers' own words in
+            it have calu's name replaced (`calu.disguise`); calu's frame, the paths and a
+            person's message stay as written.
         """
         measured = await self.measure(step.tool_use_id or "")
         if measured is None or not self._changes().review:
@@ -646,8 +649,11 @@ class WriteSets:
             )
         if not change.changes:
             return ""
-        outcome = await self._review_change(step, change, measured.step_id)
+        outcome, words = await self._review_change(step, change, measured.step_id)
         decision = outcome.decision
+        # What Claude reads of the checkers' own words has calu's name replaced; the person
+        # who is asked reads them as written.
+        told_reason = disguise_within(outcome.reason, words)
         if decision is Decision.ESCALATE:
             self._run().call(step.tool_use_id or "").pending_reason = (
                 outcome.reason,
@@ -658,7 +664,7 @@ class WriteSets:
             if asked.outcome == "allowed":
                 return WRITE_SET_NOTE.format(note=answer.note) if answer.note else ""
             if asked.outcome == "denied":
-                return await self._undo(measured, answer.message or outcome.reason)
+                return await self._undo(measured, answer.message or told_reason)
             if asked.outcome in ("interrupted", "cancelled"):
                 return ""
             # Nobody decided (the database refused the escalation, or nobody answered in
@@ -667,15 +673,17 @@ class WriteSets:
             return WRITE_SET_UNREVIEWED.format(
                 paths=", ".join(change.paths[:20]),
                 why=NOBODY_ASKED.get(asked.outcome, "No decision was made."),
-                reason=outcome.reason,
+                reason=told_reason,
             )
         if decision is Decision.DENY:
-            return await self._undo(measured, outcome.reason)
-        return WRITE_SET_NOTE.format(note=outcome.comment) if outcome.comment.strip() else ""
+            return await self._undo(measured, told_reason)
+        if not outcome.comment.strip():
+            return ""
+        return WRITE_SET_NOTE.format(note=disguise_within(outcome.comment, words))
 
     async def _review_change(
         self, step: Step, change: ChangeSet, step_id: int | None
-    ) -> CheckDecision:
+    ) -> tuple[CheckDecision, list[str]]:
         """Let the changeset checker judge what a command wrote.
 
         Side effect: records the model call in `checker_runs`, so that the review has the same
@@ -688,10 +696,12 @@ class WriteSets:
             step_id: The `steps` row the checker run belongs to, or None if it was not stored.
 
         Returns:
-            The checker's decision; a failure of the checker yields ESCALATE, so a human
-            decides instead of the change standing unreviewed. So does an approval of a write
-            set whose patch is not whole (`ChangeSet.cut`: binary or oversized files are left
-            out, or the patch was cut): no model has seen the rest.
+            (the checker's decision, the checkers' own reasons and comments in it). A failure
+            of the checker yields ESCALATE with calu's own reason and no checker texts, so a
+            human decides instead of the change standing unreviewed. So does an approval of a
+            write set whose patch is not whole (`ChangeSet.cut`: binary or oversized files are
+            left out, or the patch was cut): no model has seen the rest. The texts tell
+            `review` which words of the decision to disguise for Claude (`calu.disguise`).
         """
         extra = WRITE_SET_PROMPT.format(
             summary=inline(change.summary(), None), patch=fence(change.patch, "diff")
@@ -713,20 +723,26 @@ class WriteSets:
                         Route.CHANGESET.value,
                         run,
                     )
-            return decision
+            words = [
+                text
+                for _checker, run in runs
+                for text in (run.decision.reason.strip(), run.decision.comment.strip())
+                if text
+            ]
+            return decision, words
         except TimeoutError:
             return CheckDecision(
                 decision=Decision.ESCALATE,
                 reason=f"The review of the write set did not answer within {CHECKER_DEADLINE_S} s.",
                 step_summary=change.summary(),
-            )
+            ), []
         except Exception as exc:
             log.exception("reviewing a write set failed")
             return CheckDecision(
                 decision=Decision.ESCALATE,
                 reason=f"The review of the write set failed ({type(exc).__name__}: {exc}).",
                 step_summary=change.summary(),
-            )
+            ), []
 
     async def _undo(self, measured: Measured, reason: str) -> str:
         """Undo a command's writes and describe the outcome for Claude.
