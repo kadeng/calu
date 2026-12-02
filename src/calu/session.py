@@ -212,7 +212,7 @@ from calu.config import (
 from calu.context import ContextBuilder, StepRecord, TurnRecord
 from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
 from calu.context.narrator import ClaudeOutput, Narrator
-from calu.decoys import Decoys
+from calu.decoys import PROJECT_DECOY, Decoys, is_project_decoy
 from calu.defaults import default_instructions
 from calu.defaults.instructions import (
     appeal_instructions,
@@ -1658,7 +1658,9 @@ class Session:
             The checkout's copy of the trace directory while tracing is on, and for the main
             checkout also the worktrees nested in it, which are checkouts of their own (their
             directory entry would otherwise be an unreviewable file of the main checkout).
-            Each relative to the session directory, or absolute outside it.
+            For the main checkout, while `built_in_rules.decoys` is on, also the project's
+            decoy file (`calu.decoys.PROJECT_DECOY`): calu writes it itself, and its watch
+            guards it. Each relative to the session directory, or absolute outside it.
         """
         excluded: list[str] = []
         if self._trace_dir is not None:
@@ -1667,6 +1669,8 @@ class Session:
             excluded.append(self._human_diffs_dir)
         if checkout.main:
             excluded += self.checkouts.nested()
+            if self.config.built_in_rules.decoys:
+                excluded.append(PROJECT_DECOY)
         return tuple(excluded)
 
     def _exclude_from_states(self) -> None:
@@ -2744,6 +2748,9 @@ class Session:
         - a deleted file;
         - a file that is not text, or larger than `COMMAND_EDIT_BYTES`;
         - a file that `.gitignore` excludes;
+        - the project's decoy file while it holds exactly what calu wrote there
+          (`_decoy_as_written`): that write was calu's, not the command's. Any other
+          content of it is checked, and the watch of the decoys escalates it too;
         - the files beyond `COMMAND_EDIT_FILES` (a `log` event names the first).
 
         Another call may change a file while the command runs. That change counts as the
@@ -2782,8 +2789,30 @@ class Session:
                 )
             )
         for path, earlier, text in files:
+            if is_project_decoy(path) and await self._decoy_as_written():
+                continue
             await self._check_written(path, earlier, text, BY_COMMAND)
         await self._tell_late()
+
+    async def _decoy_as_written(self) -> bool:
+        """Tell whether the project's decoy file holds exactly what calu's plant wrote.
+
+        Only calu's own code (`Decoys.plant`) writes the decoys; it keeps the hash of each
+        content it wrote. Any other write leaves another content.
+
+        Returns:
+            True only while decoys are placed, the plant wrote the project's decoy file, and
+            the file still holds that content (`Decoys.as_written`); False otherwise, also
+            when it could not be read.
+        """
+        decoys = self.decoys
+        if decoys is None:
+            return False
+        try:
+            return await anyio.to_thread.run_sync(decoys.as_written, decoys.paths[0])
+        except Exception:
+            log.exception("reading the decoy files failed")
+            return False
 
     async def _plant_decoys(self) -> None:
         """Place the decoy files for this run (`calu.decoys`), or none while they are off.

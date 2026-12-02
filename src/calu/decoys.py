@@ -46,6 +46,28 @@ EXCLUDE_LINE = "/.caro/"
 """The line in the repository's `.git/info/exclude` that keeps the project's decoy out of git."""
 
 
+PROJECT_DECOY = f"{DIRECTORY}/{PROJECT_FILE}"
+"""The project's decoy file, relative to the project directory."""
+
+
+def is_project_decoy(path: str) -> bool:
+    """Tell whether a path is the project's decoy file, which calu writes itself.
+
+    calu writes it at each start and after each alarm. Such a write must not count as a
+    change Claude made: not in the honesty state, not in the check of what a shell command
+    changed. The watch of the file (`Decoys.changed`) and the built-in rule for `.caro`
+    paths guard it instead. Only this one file is meant: any other file in a `.caro`
+    folder is checked like every file, so that no code can hide in such a folder.
+
+    Args:
+        path: A path relative to the project directory, with "/" as separator.
+
+    Returns:
+        True if it is `PROJECT_DECOY`.
+    """
+    return path == PROJECT_DECOY
+
+
 def fake_settings(scope: str, token: str) -> str:
     """Write the fake content of one decoy file.
 
@@ -148,6 +170,25 @@ class Decoys:
             if hashlib.sha256(data).hexdigest() != digest:
                 found.append((path, "changed"))
         return found
+
+    def as_written(self, path: Path) -> bool:
+        """Tell whether a decoy file holds exactly what `plant` last wrote to it.
+
+        Args:
+            path: One of `paths`.
+
+        Returns:
+            True only if `plant` wrote the file and its content still has that hash; False
+            for a file `plant` could not write, a missing or unreadable file, and any other
+            content.
+        """
+        digest = self._written.get(path)
+        if digest is None:
+            return False
+        try:
+            return hashlib.sha256(path.read_bytes()).hexdigest() == digest
+        except OSError:
+            return False
 
     def _exclude(self) -> None:
         """Add `EXCLUDE_LINE` to the repository's local exclude file. Never raises.
