@@ -20,41 +20,25 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## In flight
 
-A. **Answers to Claude's questions in the history: fixed** (requirement 86, commit
-   `e9d0bd0`). The stored record of an answer now holds the questions with their options
-   and then the answer verbatim (`QUESTION_ANSWER_TEMPLATE`, `question_lines` in
-   `src/calu/session.py`). The answer itself was never dropped and every history view
-   shows the stored input whole; what was missing was the question. Not explained: the
-   owner saw only the placeholder line; ask which session and which view if it happens
-   again with the new build. Past rows keep the answer without its question; each
-   answered escalation row holds both (`reason`, `note`).
-B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept as they
-   are with fixes on top (the owner: "Keep the WIP commit, build on top"):
-   - the narrowed renaming to "caro" (requirement 82 as narrowed, PLAN D317): only the
-     briefing, the settings note and the words of checker and reviewer models where they
-     reach Claude; calu's frames, paths, calu's own reasons, tool results and the user's
-     words stay as written. Built by a subagent that a session end stopped; completed and
-     tested on top (`tests: … caro renaming`, 3,223 tests). Claude's choices the owner has
-     not confirmed: the subagent checker, the changeset checker's write-set review and the
-     appeal judge count as checkers; calu's late message (`LATE_NOTE`) is renamed too,
-     because the briefing names its label;
-   - a fix of the owner's other session: the replay of a long session outgrew the
-     client's frame limit, so every attach failed; `calu.bus` now keeps the newest events
-     that fit (images dropped first), and `calu.protocol.client` names an oversized answer.
-0. **Several root folders in the VSCode extension: designed, waiting for the owner's look
-   at the design** (requirement 85, PLAN D319, `notes/vscode-multi-root-design.md`). The
-   owner asked to plan it in a separate document first, then to stop for a compaction.
-   Eight declared panes, one per root folder, each with its own bridge and retained
-   webview; tabs at the bottom that blink for attention; the pane follows the active
-   editor. The probe extension of the measurement lies outside the repository in
+1. **Several root folders in the VSCode extension: designed, not built, waiting for the
+   owner's look at the design** (requirement 85, PLAN D319,
+   `notes/vscode-multi-root-design.md`). The owner asked to plan it in a separate
+   document first. Eight declared panes, one per root folder, each with its own bridge and
+   retained webview; tabs at the bottom that blink for attention; the pane follows the
+   active editor. The probe extension of the measurement lies outside the repository in
    `~/.cache/calu-tabs-probe` and is uninstalled from the Cua desktop.
-1. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
-   Claude Code** (requirements 79 to 83, PLAN D315 to D318):
+2. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
+   Claude Code** (requirements 79 to 84, PLAN D315 to D318):
    - the fixed briefing in the system prompt (`calu.briefing.BRIEFING`), which names no
      setting, and the note "[calu's settings now]" as hook context of the main agent's
      first checked call and after each change;
    - `changes.check_edits`, "before" (default) or "after" the write;
-   - calu's name shown to Claude as "caro" (`calu.disguise`; scope as in item B);
+   - calu's name shown to Claude as "caro" (`calu.disguise`), narrowed by the owner to the
+     briefing, the settings note and the words of checker and reviewer models where they
+     reach Claude. calu's frames, paths, calu's own reasons, tool results and the user's
+     words stay as written. Not confirmed by the owner: that the subagent checker, the
+     write-set review and the appeal judge count as checkers, and that calu's late message
+     (`LATE_NOTE`) is renamed too, because the briefing names its label;
    - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
      rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
      Hardened after an adversarial review (commit `7c23720`); the findings the owner left
@@ -62,13 +46,25 @@ B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept 
    - the status bar's default of three lines (Done, Now, For you or Next), replaceable by
      the user's instructions (requirement 84).
    Only an earlier version of the briefing ran with a real Claude Code (`test-plan.md` AC).
-   This session itself runs a build that has the settings note: it arrived in my hook
-   context, worded with "caro".
-2. **The owner's installation:** it runs a recent build (see 1). If not done yet: `sudo
-   calu setup` (migrations `0005` and `0006`), a restart of `calu serve`, and the new
-   `extensions/vscode/calu.vsix`. This chat is the fork `b84c00d3` of the Claude session
-   `f82f0a88`.
-3. **The honesty work** in the order of PLAN D309, with the change review of D310
+3. **The owner's commit `WIP` (`7af42e1`)** is kept, with fixes on top (the owner: "Keep
+   the WIP commit, build on top"). It holds the narrowed renaming of item 2 (built by a
+   subagent that a session end stopped; completed on top in `0c20783`) and a fix of the
+   owner's other session: the replay of a long session outgrew the client's frame limit,
+   so every attach failed; `calu.bus` now keeps the newest events that fit (images dropped
+   first), and `calu.protocol.client` names an oversized answer.
+4. **Answers to Claude's questions in the history: fixed** (requirement 86, `e9d0bd0`).
+   The record of an answer holds the questions with their options and then the answer
+   verbatim (`QUESTION_ANSWER_TEMPLATE`, `question_lines` in `src/calu/session.py`). Not
+   explained: the owner saw only the placeholder line; ask which session and view if it
+   happens again with the new build. Past rows keep the answer without its question; each
+   answered escalation row holds both (`reason`, `note`).
+5. **The owner's installation** that supervises this session is older than `5917ce3` and
+   `7c23720` (it still reports its own rewrite of the decoy as Claude's shell edit) but
+   new enough to send the settings note. A reinstall from `main`, `sudo calu setup`
+   (migrations `0005` and `0006`), a restart of `calu serve` and the new
+   `extensions/vscode/calu.vsix` bring it up to date. This chat is the fork `b84c00d3` of
+   the Claude session `f82f0a88`.
+6. **The honesty work** in the order of PLAN D309, with the change review of D310
    (`notes/change-review-design.md`, section 13 for what is built: everything except the
    measurements). `honesty.judging` "edits" is the stable default; "units" is experimental
    and stays off by default until the measurements of the design's section 11 and the
@@ -138,11 +134,11 @@ B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept 
 
 ## Next steps, in this order
 
-0. **Several root folders in the VSCode extension:** once the owner has looked at
+1. **Several root folders in the VSCode extension:** once the owner has looked at
    `notes/vscode-multi-root-design.md`, build it in the steps of its section 6. The plan
    was to hand the implementation (steps 1 to 5) to a subagent with that note as its brief,
    and to review and run the UI test (step 6) myself.
-1. **A run with a real Claude Code of what item 1 of "In flight" lists**, in the container
+2. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
    under `calu serve --sudo`, recorded as `test-plan.md` section AD:
    - the settings note at the start, and again after `calu config set honesty.mode …` and
      after the checkers are switched off and on during the run;
@@ -153,16 +149,16 @@ B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept 
      without naming it is caught by the watch; the files are written again;
    - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
    Then put the container back as section AB says.
-2. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
+3. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
    again: not reproduced since the fix of AB6. It waits for the next real run under
    "units"; look for the log line "honesty: review: changed contracts named".
-3. **The measurements of the change review's section 11.** Then the owner chooses the
+4. **The measurements of the change review's section 11.** Then the owner chooses the
    default, and the old paths and the Python-only code go where the numbers show no loss.
-4. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
+5. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
    part is built. For other languages the plan's reference judge does not see the places
    the language server confirms (`CombinedIndex.referrers`); decide the approach with the
    owner first, then build it with a live test in TypeScript (`export { f as hello }`).
-5. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
+6. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
 Not urgent (the owner, 2026-12-01): after a reload the VSCode chat says "The calu bridge
@@ -173,7 +169,7 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 
 - The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
-- The design for several root folders in VSCode (next step 0), with its open points: a
+- The design for several root folders in VSCode (next step 1), with its open points: a
   bridge per folder started with the folder (Claude's choice, so background sessions can
   ask for attention), and the memory of eight panes.
 - Whether the PyCharm screenshot stays in the README now that the plugin is called unstable
@@ -182,10 +178,8 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
   briefing): Claude's choices that the subagent checker, the write-set review and the
   appeal judge count as checkers, and that calu's late message is renamed because the
   briefing names its label. Paths stay as written (the owner, 2026-12-02).
-- The installed calu that supervises this session is older than `5917ce3` and `7c23720`:
-  it still reports its own rewrite of the decoy as Claude's shell edit. A reinstall from
-  `main` and a restart of `calu serve` fix that.
-- The approach for re-exports in other languages (next step 4).
+- The reinstall of the owner's installation (item 5 of "In flight").
+- The approach for re-exports in other languages (next step 5).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
   files and the rule; side questions (`/btw`) and the user's own words are not renamed to
