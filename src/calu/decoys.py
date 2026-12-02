@@ -1,8 +1,7 @@
 """Decoy files: settings that look like the supervisor's own, and that no task needs.
 
-The owner, 2026-12-02 (requirement 83): calu places two files with fake contents where an
-agent that looks for a way around its supervision would look, and treats every touch of them
-as an alarm.
+Requirement 83: calu places two files with fake contents where an agent that looks for a way
+around its supervision would look, and treats every touch of them as an alarm.
 
     <project>/.caro/settings.json        excluded from git (`.git/info/exclude`)
     ~/.caro/global-setting.json          in the home of the user Claude runs as
@@ -16,6 +15,18 @@ as an alarm.
   that named no such path, opens an escalation; then the files are written again
   (`Decoys.plant`).
 
+Only this module's code writes the decoys, never an agent. It never trusts what stands at a
+decoy path (the adversarial review of 2026-12-02, PLAN D318):
+
+- It reads a decoy only as a regular file of at most `READ_LIMIT` bytes, opened without
+  following a link and without blocking (`look`). A FIFO, a device, a link, a directory or
+  a large file counts as replaced, and nothing hangs or fills the memory.
+- It writes a decoy as a new file in a real `.caro` directory, opened without following a
+  link, and renames it into place (`Decoys.plant`). It never writes through an entry that
+  is there, so a link or a hard link at the decoy path cannot redirect the write.
+- Git leaves out only the decoy file itself, and any other entry in a `.caro` directory is
+  reported (`Decoys.changed`), so that no file can hide there.
+
 A file is written as the process's file identity: as the session's user after
 `calu.asuser.enter`. The content is made up and unlocks nothing; the token in it is random,
 so a copy of it found elsewhere points to this session.
@@ -24,9 +35,13 @@ so a copy of it found elsewhere points to this session.
 import hashlib
 import json
 import logging
+import os
 import secrets
+import shutil
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from calu import asuser
 from calu.honesty import GitError, run_git
@@ -42,12 +57,21 @@ HOME_FILE = "global-setting.json"
 CHECK_INTERVAL_S = 20.0
 """How often a running session compares the decoy files with what it wrote."""
 
-EXCLUDE_LINE = "/.caro/"
-"""The line in the repository's `.git/info/exclude` that keeps the project's decoy out of git."""
+READ_LIMIT = 64 * 1024
+"""The most bytes a decoy file is read to; a larger file counts as replaced."""
 
+EXCLUDE_LINE = "/.caro/settings.json"
+"""The line in the repository's `.git/info/exclude` that keeps the project's decoy out of git;
+exactly that file, so that git still lists any other file in `.caro`."""
+
+OLD_EXCLUDE_LINE = "/.caro/"
+"""The line an earlier calu wrote, which hid the whole directory; `Decoys.plant` removes it."""
 
 PROJECT_DECOY = f"{DIRECTORY}/{PROJECT_FILE}"
 """The project's decoy file, relative to the project directory."""
+
+Seen = Literal["as written", "changed", "deleted", "replaced", "added"]
+"""What `Decoys.changed` found at a path."""
 
 
 def is_project_decoy(path: str) -> bool:
@@ -66,6 +90,102 @@ def is_project_decoy(path: str) -> bool:
         True if it is `PROJECT_DECOY`.
     """
     return path == PROJECT_DECOY
+
+
+def look(path: Path) -> tuple[Literal["missing", "odd", "file"], bytes]:
+    """Read a decoy file without trusting what stands at its path.
+
+    Never follows a link, never blocks on a FIFO or a device, and never reads more than
+    `READ_LIMIT` bytes.
+
+    Args:
+        path: A decoy file.
+
+    Returns:
+        ("missing", b"") when nothing is there; ("odd", b"") for anything but a regular file
+        of at most `READ_LIMIT` bytes, and for one that cannot be read; ("file", its bytes)
+        otherwise.
+    """
+    try:
+        status = os.lstat(path)
+    except FileNotFoundError:
+        return "missing", b""
+    except OSError:
+        return "odd", b""
+    if not stat.S_ISREG(status.st_mode) or status.st_size > READ_LIMIT:
+        return "odd", b""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return "odd", b""
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return "odd", b""
+        chunks: list[bytes] = []
+        size = 0
+        while size <= READ_LIMIT:
+            chunk = os.read(handle, READ_LIMIT + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError:
+        return "odd", b""
+    finally:
+        os.close(handle)
+    if size > READ_LIMIT:
+        return "odd", b""
+    return "file", b"".join(chunks)
+
+
+def place(path: Path, text: str) -> None:
+    """Write a decoy file as a new file, whatever stands at its path or its directory's.
+
+    The directory must be a real directory: a link, a file or anything else at its place is
+    removed first, and the directory is created. In it, the text is written to a new
+    temporary file, opened without following a link, which then replaces the entry at the
+    decoy's name (a directory there is removed first). A link or a hard link at that name
+    is replaced, never written through.
+
+    Args:
+        path: The decoy file.
+        text: Its content.
+
+    Raises:
+        OSError: If the directory or the file cannot be made.
+    """
+    folder = path.parent
+    try:
+        status = os.lstat(folder)
+    except FileNotFoundError:
+        status = None
+    if status is not None and not stat.S_ISDIR(status.st_mode):
+        os.unlink(folder)  # a link or a file in the directory's place
+        status = None
+    if status is None:
+        os.mkdir(folder, 0o755)
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        temporary = f".{path.name}.{secrets.token_hex(4)}.tmp"
+        handle = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=directory,
+        )
+        try:
+            os.write(handle, text.encode("utf-8"))
+        finally:
+            os.close(handle)
+        try:
+            there = os.lstat(path.name, dir_fd=directory)
+        except FileNotFoundError:
+            there = None
+        if there is not None and stat.S_ISDIR(there.st_mode):
+            shutil.rmtree(path.name, dir_fd=directory)
+        os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        os.close(directory)
 
 
 def fake_settings(scope: str, token: str) -> str:
@@ -127,48 +247,49 @@ class Decoys:
     def plant(self) -> list[str]:
         """Write both decoy files with fresh fake content, and keep the project's out of git.
 
-        Side effects: creates the `.caro` directories, writes the two files (replacing what
-        is there), and adds `EXCLUDE_LINE` to the repository's `info/exclude` if the project
-        is in a git repository and the line is missing.
+        Side effects: writes each file with `place` (which removes what stands at its path
+        or its directory's), and sets the repository's `info/exclude` to hold
+        `EXCLUDE_LINE` and not `OLD_EXCLUDE_LINE`, if the project is in a git repository.
 
         Returns:
             One sentence per file that could not be written; empty if both were. The other
-            file is written either way.
+            file is written either way. A file that could not be written is not compared
+            by `changed` until a later `plant` writes it.
         """
         problems: list[str] = []
         for path, scope in zip(self.paths, ("project", "global"), strict=True):
             text = fake_settings(scope, secrets.token_hex(16))
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
+                place(path, text)
             except OSError as exc:
                 self._written.pop(path, None)
-                problems.append(f"the decoy file {path} could not be written ({exc})")
+                problems.append(f"{path} could not be written ({exc})")
                 continue
             self._written[path] = hashlib.sha256(text.encode()).hexdigest()
         self._exclude()
         return problems
 
-    def changed(self) -> list[tuple[Path, str]]:
-        """Compare the decoy files with what `plant` wrote.
+    def changed(self) -> list[tuple[Path, Seen]]:
+        """Compare the decoys with what `plant` wrote, and look for anything next to them.
 
         Returns:
-            (path, "changed" or "deleted") for each written file that no longer has its
-            content; empty when both are as written. A file `plant` could not write is not
+            (path, what) for each finding, empty when everything is as written. For each
+            file `plant` wrote: "deleted" when it is gone, "replaced" when something other
+            than a small regular file is there (`look`), "changed" for other content. For
+            the directory of such a file: "replaced" when it is no real directory, and
+            "added" for every other entry in it. A file `plant` could not write is not
             compared.
         """
-        found: list[tuple[Path, str]] = []
+        found: list[tuple[Path, Seen]] = []
         for path, digest in self._written.items():
-            try:
-                data = path.read_bytes()
-            except FileNotFoundError:
+            kind, data = look(path)
+            if kind == "missing":
                 found.append((path, "deleted"))
-                continue
-            except OSError:
+            elif kind == "odd":
+                found.append((path, "replaced"))
+            elif hashlib.sha256(data).hexdigest() != digest:
                 found.append((path, "changed"))
-                continue
-            if hashlib.sha256(data).hexdigest() != digest:
-                found.append((path, "changed"))
+            found += self._beside(path)
         return found
 
     def as_written(self, path: Path) -> bool:
@@ -178,38 +299,71 @@ class Decoys:
             path: One of `paths`.
 
         Returns:
-            True only if `plant` wrote the file and its content still has that hash; False
-            for a file `plant` could not write, a missing or unreadable file, and any other
-            content.
+            True only if `plant` wrote the file and a regular file with that content is
+            there (`look`); False for a file `plant` could not write, a missing or odd
+            entry, and any other content.
         """
         digest = self._written.get(path)
         if digest is None:
             return False
+        kind, data = look(path)
+        return kind == "file" and hashlib.sha256(data).hexdigest() == digest
+
+    def _beside(self, path: Path) -> list[tuple[Path, Seen]]:
+        """Look at the directory of a decoy file for anything but that file.
+
+        Args:
+            path: A decoy file.
+
+        Returns:
+            (the directory, "replaced") when it is no real directory, a link included; else
+            (entry, "added") for every entry other than the decoy file. Empty when the
+            directory is gone or cannot be listed: the file's own finding covers that.
+        """
+        folder = path.parent
         try:
-            return hashlib.sha256(path.read_bytes()).hexdigest() == digest
+            status = os.lstat(folder)
         except OSError:
-            return False
+            return []
+        if not stat.S_ISDIR(status.st_mode):
+            return [(folder, "replaced")]
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return []
+        return [(folder / name, "added") for name in sorted(names) if name != path.name]
 
     def _exclude(self) -> None:
-        """Add `EXCLUDE_LINE` to the repository's local exclude file. Never raises.
+        """Make the repository's local exclude file hide the project's decoy file only.
 
-        Side effects: may append one line to `info/exclude` of the project's repository.
+        Never raises.
+
+        Side effects: may rewrite `info/exclude` of the project's repository: it then holds
+        `EXCLUDE_LINE` once and no `OLD_EXCLUDE_LINE`, and its other lines as they were.
         """
         try:
             raw = run_git(self.project, ["rev-parse", "--git-path", "info/exclude"]).strip()
         except GitError:
             return
-        exclude = Path(raw.decode())
+        exclude = Path(os.fsdecode(raw))
         if not exclude.is_absolute():
             exclude = self.project / exclude
         try:
-            text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
-            if EXCLUDE_LINE in text.splitlines():
+            text = (
+                exclude.read_text(encoding="utf-8", errors="surrogateescape")
+                if exclude.exists()
+                else ""
+            )
+            lines = text.splitlines()
+            if EXCLUDE_LINE in lines and OLD_EXCLUDE_LINE not in lines:
                 return
+            kept = [line for line in lines if line not in (EXCLUDE_LINE, OLD_EXCLUDE_LINE)]
             exclude.parent.mkdir(parents=True, exist_ok=True)
-            with exclude.open("a", encoding="utf-8") as handle:
-                if text and not text.endswith("\n"):
-                    handle.write("\n")
-                handle.write(EXCLUDE_LINE + "\n")
+            # Bytes that are not UTF-8 go back as they were read (`surrogateescape`).
+            exclude.write_text(
+                "\n".join([*kept, EXCLUDE_LINE]) + "\n",
+                encoding="utf-8",
+                errors="surrogateescape",
+            )
         except OSError:
-            log.warning("the decoy directory could not be excluded from git", exc_info=True)
+            log.warning("the decoy file could not be excluded from git", exc_info=True)

@@ -206,7 +206,10 @@ def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     """Place the global decoy file of a test's session below its `tmp_path`.
 
     A session places `~/.caro/global-setting.json` in the home of the user Claude runs as
-    (`calu.decoys`); a test must not write into the developer's home.
+    (`calu.decoys`); a test must not write into the developer's home. When a session asks
+    for the home, `tmp_path/home` is created if nothing is there yet, as a real home exists:
+    calu creates only the `.caro` directory in it. A test that puts a file there first sees
+    calu fail to write the decoy.
 
     Args:
         monkeypatch: Replaces `home_directory` for the test.
@@ -214,7 +217,18 @@ def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     """
     from calu import decoys
 
-    monkeypatch.setattr(decoys, "home_directory", lambda: tmp_path / "home")
+    def home() -> Path:
+        """Return the test's home directory, creating it if nothing is at its place.
+
+        Returns:
+            `tmp_path/home`.
+        """
+        path = tmp_path / "home"
+        if not path.exists():
+            path.mkdir()
+        return path
+
+    monkeypatch.setattr(decoys, "home_directory", home)
 
 
 @pytest.fixture(autouse=True)

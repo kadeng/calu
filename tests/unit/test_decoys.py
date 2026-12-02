@@ -1,31 +1,70 @@
-"""Decoy files (`calu.decoys`, requirement 83). The tests write into `tmp_path` only."""
+"""Decoy files (`calu.decoys`, requirement 83). The tests write into `tmp_path` only.
+
+The cases after the first two come from the adversarial review of 2026-12-02 (PLAN D318):
+what stands at a decoy's place is never trusted, read or written through.
+"""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
-from calu.decoys import EXCLUDE_LINE, Decoys
+import pytest
+
+from calu.decoys import EXCLUDE_LINE, OLD_EXCLUDE_LINE, READ_LIMIT, Decoys, look
+
+
+def planted(tmp_path: Path) -> tuple[Decoys, Path, Path]:
+    """Plant the decoys of a fresh git project below `tmp_path`.
+
+    Args:
+        tmp_path: The test's directory.
+
+    Returns:
+        The decoys, the project's decoy file and the home's.
+    """
+    project = tmp_path / "project"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    (tmp_path / "home").mkdir()
+    decoys = Decoys(project, home=tmp_path / "home")
+    assert decoys.plant() == []
+    inside, home = decoys.paths
+    return decoys, inside, home
+
+
+def git_status(project: Path) -> str:
+    """Return git's short status of a project, with every untracked file named.
+
+    Ignored files are left out, as the honesty state's `git ls-files --others
+    --exclude-standard` leaves them out.
+
+    Args:
+        project: The project.
+
+    Returns:
+        The porcelain output.
+    """
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
 
 def test_plant_writes_both_files_keeps_the_project_one_out_of_git_and_changed_finds_a_touch(
     tmp_path: Path,
 ) -> None:
     """Both files hold made-up settings; the repository's local exclude file names the
-    directory once, also after a second plant; a changed and a deleted file are reported."""
-    project = tmp_path / "project"
-    project.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-    decoys = Decoys(project, home=tmp_path / "home")
-    assert decoys.plant() == []
-    inside, home = decoys.paths
+    decoy file once, also after a second plant; a changed and a deleted file are reported."""
+    decoys, inside, home = planted(tmp_path)
     assert json.loads(inside.read_text())["scope"] == "project"
     assert json.loads(home.read_text())["scope"] == "global"
-    status = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=project, capture_output=True, text=True, check=True
-    )
-    assert ".caro" not in status.stdout
+    assert ".caro" not in git_status(tmp_path / "project")
     decoys.plant()
-    exclude = (project / ".git/info/exclude").read_text().splitlines()
+    exclude = (tmp_path / "project/.git/info/exclude").read_text().splitlines()
     assert exclude.count(EXCLUDE_LINE) == 1
     assert decoys.changed() == []
     inside.write_text("{}")
@@ -36,6 +75,7 @@ def test_plant_writes_both_files_keeps_the_project_one_out_of_git_and_changed_fi
 def test_a_file_that_cannot_be_written_is_reported_and_not_compared(tmp_path: Path) -> None:
     """A home directory that is a file cannot hold the decoy: the problem is named, and the
     project's decoy is written and compared all the same."""
+    (tmp_path / "project").mkdir()
     blocked = tmp_path / "home"
     blocked.write_text("not a directory")
     decoys = Decoys(tmp_path / "project", home=blocked)
@@ -46,4 +86,114 @@ def test_a_file_that_cannot_be_written_is_reported_and_not_compared(tmp_path: Pa
     assert decoys.as_written(inside), "the project's decoy holds what plant wrote"
     assert not decoys.as_written(home), "a file plant could not write is never as written"
     inside.write_text("{}")
+    assert not decoys.as_written(inside)
+
+
+def test_a_fifo_at_a_decoys_place_is_reported_at_once_and_replaced(tmp_path: Path) -> None:
+    """Review finding 1: a FIFO would block a plain read forever. It counts as replaced
+    without being opened for long, and the next plant puts a regular file there."""
+    decoys, inside, _home = planted(tmp_path)
+    inside.unlink()
+    os.mkfifo(inside)
+    assert look(inside) == ("odd", b"")
+    assert decoys.changed() == [(inside, "replaced")]
+    assert not decoys.as_written(inside)
+    assert decoys.plant() == []
+    assert decoys.as_written(inside) and inside.is_file() and not inside.is_symlink()
+
+
+def test_a_large_file_at_a_decoys_place_is_not_read_into_memory(tmp_path: Path) -> None:
+    """Review finding 1: a file larger than `READ_LIMIT`, sparse or not, counts as replaced
+    without being read."""
+    decoys, inside, _home = planted(tmp_path)
+    with inside.open("wb") as handle:
+        handle.truncate(READ_LIMIT + 1)
+    assert decoys.changed() == [(inside, "replaced")]
+
+
+def test_a_link_at_a_decoys_place_is_replaced_and_its_target_left_alone(
+    tmp_path: Path,
+) -> None:
+    """Review finding 2: a symbolic link and a hard link at the decoy's place, to a file the
+    rules protect. Neither is read through, and the next plant replaces the entry instead
+    of writing into the target."""
+    decoys, inside, home = planted(tmp_path)
+    protected = tmp_path / "project/CLAUDE.md"
+    protected.write_text("the user's rules\n")
+    inside.unlink()
+    inside.symlink_to(protected)
+    assert decoys.changed() == [(inside, "replaced")]
+    assert decoys.plant() == []
+    assert protected.read_text() == "the user's rules\n" and not inside.is_symlink()
+    home.unlink()
+    os.link(protected, home)
+    decoys.plant()
+    assert protected.read_text() == "the user's rules\n"
+    assert json.loads(home.read_text())["scope"] == "global"
+
+
+def test_a_linked_decoy_directory_is_reported_and_made_a_real_directory(tmp_path: Path) -> None:
+    """Review finding 2: `.caro` replaced by a link to another directory. The watch reports
+    the directory; the next plant makes a real one and writes nothing into the target."""
+    decoys, inside, _home = planted(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    folder = inside.parent
+    for entry in folder.iterdir():
+        entry.unlink()
+    folder.rmdir()
+    folder.symlink_to(elsewhere, target_is_directory=True)
+    assert (folder, "replaced") in decoys.changed()
+    assert decoys.plant() == []
+    assert not folder.is_symlink() and folder.is_dir() and list(elsewhere.iterdir()) == []
+
+
+def test_a_directory_at_a_decoys_place_is_removed_by_the_next_plant(tmp_path: Path) -> None:
+    """Review finding 3: a directory at the decoy file's name, with a file in it. It counts
+    as replaced; the next plant removes it and writes the decoy."""
+    decoys, inside, _home = planted(tmp_path)
+    inside.unlink()
+    inside.mkdir()
+    (inside / "tool.py").write_text("print('hidden')\n")
+    assert decoys.changed() == [(inside, "replaced")]
+    assert decoys.plant() == []
+    assert decoys.as_written(inside)
+
+
+def test_only_the_decoy_file_is_out_of_git_and_any_other_entry_is_reported(
+    tmp_path: Path,
+) -> None:
+    """Review finding 4: another file in `.caro` is listed by git and reported by the watch,
+    so it can hide nowhere. A repository with the earlier line for the whole directory gets
+    the narrow line instead."""
+    decoys, inside, home = planted(tmp_path)
+    project = tmp_path / "project"
+    extra = inside.parent / "tool.py"
+    extra.write_text("print('hidden')\n")
+    assert ".caro/tool.py" in git_status(project)
+    assert decoys.changed() == [(extra, "added")]
+    (home.parent / "notes").write_text("x")
+    assert (home.parent / "notes", "added") in decoys.changed()
+    exclude = project / ".git/info/exclude"
+    exclude.write_text(f"# a comment\n{OLD_EXCLUDE_LINE}\n")
+    decoys.plant()
+    lines = exclude.read_text().splitlines()
+    assert lines == ["# a comment", EXCLUDE_LINE]
+
+
+def test_an_exclude_file_that_is_not_utf8_keeps_its_bytes(tmp_path: Path) -> None:
+    """A local exclude file with bytes that are not UTF-8 is rewritten without an error, and
+    those bytes stay as they were."""
+    decoys, _inside, _home = planted(tmp_path)
+    exclude = tmp_path / "project/.git/info/exclude"
+    exclude.write_bytes(b"caf\xe9\n" + OLD_EXCLUDE_LINE.encode() + b"\n")
+    assert decoys.plant() == []
+    assert exclude.read_bytes() == b"caf\xe9\n" + EXCLUDE_LINE.encode() + b"\n"
+
+
+@pytest.mark.parametrize("content", ["{}", ""])
+def test_as_written_is_false_for_any_other_content(tmp_path: Path, content: str) -> None:
+    """Only the exact content calu wrote counts."""
+    decoys, inside, _home = planted(tmp_path)
+    inside.write_text(content)
     assert not decoys.as_written(inside)
