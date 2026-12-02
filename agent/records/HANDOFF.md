@@ -15,8 +15,8 @@ changelog. Everything else has its own place:
 | What was built and when | `git log` |
 
 State: 2026-12-02, evening. Everything is committed and pushed; `git status` and
-`git log origin/main..HEAD` confirm it. Untracked: `.idea/`, which PyCharm writes while the
-owner has the project open; leave it alone until the owner decides about `.gitignore`.
+`git log origin/main..HEAD` confirm it. PyCharm's `.idea/` is part of the repository (the
+owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## In flight
 
@@ -154,8 +154,11 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 - The design for several root folders in VSCode (next step 0), with its open points: a
   bridge per folder started with the folder (Claude's choice, so background sessions can
   ask for attention), and the memory of eight panes.
-- Whether `.idea/` goes into `.gitignore`; whether the PyCharm screenshot stays in the
-  README now that the plugin is called unstable there.
+- Whether the PyCharm screenshot stays in the README now that the plugin is called unstable
+  there.
+- The renaming to "caro" also changes paths in what Claude reads: in calu's own repository
+  a remark names `src/caro/session.py` for `src/calu/session.py` and `caro.iml` for
+  `calu.iml`. Whether paths should be left alone is the owner's call.
 - The approach for re-exports in other languages (next step 4).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
