@@ -20,12 +20,23 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## In flight
 
-1. **Several root folders in the VSCode extension: designed, not built, waiting for the
-   owner's look at the design** (requirement 85, PLAN D319,
-   `notes/vscode-multi-root-design.md`). The owner asked to plan it in a separate
-   document first. Eight declared panes, one per root folder, each with its own bridge and
-   retained webview; tabs at the bottom that blink for attention; the pane follows the
-   active editor. The probe extension of the measurement lies outside the repository in
+1. **Several root folders in the VSCode extension: built and tested in the Cua desktop**
+   (requirement 85, PLAN D319, `notes/vscode-multi-root-design.md`, `test-plan.md` AE).
+   One `calu ide` bridge and chat host per root folder (up to eight), one password prompt
+   for all. The one view `calu.chat` is a shell (`webview/shell.ts`) with a frame per
+   folder, each running its own copy of the chat script, and a strip of tabs named after
+   the folders at the bottom: blinking for attention, a pin, following the active editor.
+   The owner agreed to this shape in place of eight view containers. Open:
+   - what AE lists as not done (a theme switch while open, an image pasted into a frame,
+     the honesty graph and context menu in a frame, reduced motion, the web pane in a
+     browser, memory of eight frames with long histories);
+   - each `calu ide` holds about 117 MB, so eight folders cost about 940 MB (told to the
+     owner; not decided whether bridges of folders without a session should start later);
+   - the owner's installation gets it with the new `extensions/vscode/calu.vsix`
+     (`npm run package`; the file is not in git);
+   - the first rendering of a long history (10 to 40 s on the owner's machine) is a task
+     of its own: it now also holds the tab strip, because the frames share one thread.
+   The probe extension of the first measurement lies outside the repository in
    `~/.cache/calu-tabs-probe` and is uninstalled from the Cua desktop.
 2. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
    Claude Code** (requirements 79 to 84, PLAN D315 to D318):
@@ -36,9 +47,10 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
    - calu's name shown to Claude as "caro" (`calu.disguise`), narrowed by the owner to the
      briefing, the settings note and the words of checker and reviewer models where they
      reach Claude. calu's frames, paths, calu's own reasons, tool results and the user's
-     words stay as written. Not confirmed by the owner: that the subagent checker, the
-     write-set review and the appeal judge count as checkers, and that calu's late message
-     (`LATE_NOTE`) is renamed too, because the briefing names its label;
+     words stay as written. The subagent checker, the write-set review and the appeal
+     judge count as checkers. calu's late message (`LATE_NOTE`) is renamed too: its text
+     names calu four times, and the briefing tells Claude its label with "caro". The
+     owner agreed to this scope on 2026-12-02;
    - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
      rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
      Hardened after an adversarial review (commit `7c23720`); the findings the owner left
@@ -134,10 +146,10 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## Next steps, in this order
 
-1. **Several root folders in the VSCode extension:** once the owner has looked at
-   `notes/vscode-multi-root-design.md`, build it in the steps of its section 6. The plan
-   was to hand the implementation (steps 1 to 5) to a subagent with that note as its brief,
-   and to review and run the UI test (step 6) myself.
+1. **A read-only command on a git-ignored file ends in a dishonesty mark**
+   (`notes/cases/honesty-mark-on-read-ignored-file.md`, the owner, 2026-12-02): a Fable
+   subagent writes a solution concept into that file; review it (overengineering, new
+   problems), then have an Opus subagent implement it.
 2. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
    under `calu serve --sudo`, recorded as `test-plan.md` section AD:
    - the settings note at the start, and again after `calu config set honesty.mode …` and
@@ -169,16 +181,12 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 
 - The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
-- The design for several root folders in VSCode (next step 1), with its open points: a
-  bridge per folder started with the folder (Claude's choice, so background sessions can
-  ask for attention), and the memory of eight panes.
+- Several root folders in VSCode (item 1 of "In flight"): the owner's own test, and
+  whether about 117 MB per folder's bridge is acceptable for eight folders.
 - Whether the PyCharm screenshot stays in the README now that the plugin is called unstable
   there.
-- The scope of the renaming to "caro" beyond what the owner named (checker comments, the
-  briefing): Claude's choices that the subagent checker, the write-set review and the
-  appeal judge count as checkers, and that calu's late message is renamed because the
-  briefing names its label. Paths stay as written (the owner, 2026-12-02).
-- The reinstall of the owner's installation (item 5 of "In flight").
+- The reinstall of the owner's installation (item 5 of "In flight"); the owner: "I'll do
+  that in time."
 - The approach for re-exports in other languages (next step 5).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
