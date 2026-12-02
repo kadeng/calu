@@ -18,7 +18,7 @@ import {
   parseGitQuery,
   type CommentInput,
 } from './commentPayload';
-import { bridgeWorkspaceFolder, errorText, type Bridge } from './bridge';
+import { errorText, type Bridge } from './bridge';
 import { parseDiffUri } from './diffView';
 import type { CommentAddParams, CommentAddResult } from './protocol.generated';
 
@@ -173,7 +173,8 @@ export interface CommentCommandResult {
  * Side effects: shows an input box (via `askText`), sends one request to the attached session,
  * shows a status bar message on success and an error message on failure.
  *
- * @param bridge The bridge; a session must be attached.
+ * @param bridge The bridge of the pane the comment goes to; a session must be attached. Paths
+ *   are made relative to its root folder (`Bridge.folder`).
  * @param askText Asks the user for the comment text.
  * @returns The sent params and the session's result; `undefined` if there is no editor, the user
  *   cancelled, or the request failed (the error was shown to the user).
@@ -189,7 +190,7 @@ export async function addCommentCommand(
   }
   try {
     const tabInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-    const folder = bridgeWorkspaceFolder();
+    const folder = bridge.folder;
     if (!folder) throw new Error('Open a folder to use calu.');
     const { input, description } = await collectCommentInput(editor, tabInput, folder.uri.fsPath);
     const text = await askText(description);

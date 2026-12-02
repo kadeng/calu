@@ -35,6 +35,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private bellPending = false;
   private nextReportId = 1;
   private readonly reports = new Map<number, (state: unknown) => void>();
+  /** The listeners on the resolved webview; disposed when it is let go or disposed. */
+  private readonly viewListeners: vscode.Disposable[] = [];
   private readyEmitter = new vscode.EventEmitter<void>();
 
   /** Fires each time the webview has loaded its script and received the state. */
@@ -167,20 +169,52 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * @returns Nothing.
    */
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.releaseView();
     this.view = view;
     this.webviewReady = false;
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
     const dist = vscode.Uri.joinPath(this.extensionUri, 'dist');
     view.webview.options = { enableScripts: true, localResourceRoots: [media, dist] };
     view.webview.html = renderHtml(view.webview, this.extensionUri);
-    view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw));
-    view.onDidChangeVisibility(() => this.onVisibility(view.visible));
-    view.onDidDispose(() => {
-      if (this.view === view) this.view = undefined;
-      this.onVisibility(false);
-    });
+    this.viewListeners.push(
+      view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw)),
+      view.onDidChangeVisibility(() => this.onVisibility(view.visible)),
+      view.onDidDispose(() => {
+        if (this.view !== view) return;
+        this.view = undefined;
+        this.disposeListeners();
+        this.onVisibility(false);
+      }),
+    );
     this.updateBadge();
     this.onResolved();
+  }
+
+  /**
+   * Let go of the webview without disposing it, so that another provider can take it over
+   * with `resolveWebviewView` (the pane group hands the one view `calu.chat` to the first
+   * pane, requirement 85). Removes this provider's listeners and badge from the view. Does
+   * nothing if no webview is resolved.
+   *
+   * @returns The webview that was let go, or `undefined`.
+   */
+  releaseView(): vscode.WebviewView | undefined {
+    const view = this.view;
+    if (!view) return undefined;
+    this.view = undefined;
+    this.webviewReady = false;
+    this.disposeListeners();
+    view.badge = undefined;
+    return view;
+  }
+
+  /**
+   * Dispose the listeners this provider put on its webview.
+   *
+   * @returns Nothing.
+   */
+  private disposeListeners(): void {
+    for (const listener of this.viewListeners.splice(0)) listener.dispose();
   }
 
   /**

@@ -744,7 +744,15 @@ broken down or extended. Derived requirements and design decisions belong in
     doubt, just add a tab selector at the bottom below the textarea" "Ideally, when a tab
     requires attention, the tab could be blinking to obtain attention. I think I would like
     to have tabs at the bottom." "Let's go for 8 tabs, though. Some people might want that
-    many chats in parallel."
+    many chats in parallel." On the design (2026-12-02): "Multi-root design: Agreed, but
+    when multiple bridges start at the same time, ask for the calu password only once and
+    pass to each." "Ensure everything is well tested, including UI tests in the end. You
+    may use sudo inside the container and real claude sessions for test purposes." "The
+    tabs on the bottom corresponding to different folders in the same workspace (if any)
+    should be named after the folders." On one view with a frame per folder instead of
+    eight view containers: "Separate containers was chosen for speed. A single view
+    repopulating from history takes 10 to 40 seconds depending on history length." "Good,
+    as long as fast switching can be ensured I'll go with your recommendation here."
 86. Answers to Claude's questions are kept (stated 2026-12-02): "I notice that in the
     "history" view of the web UI, the results to questions asked by Claude just show up as
     "[The user's answer to a question Claude asked in this turn]" -> The answers are

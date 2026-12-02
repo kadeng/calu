@@ -4,15 +4,16 @@
  * The client itself -- JSON-RPC, `ide.initialize`, the password flow, the status -- is
  * `host/bridgeCore.ts`, which the browser pane of `calu web` uses as well. This file adds what
  * only the extension host can do: find calu (`calu.command`, PATH), start `calu ide` as a child
- * process in the workspace folder, pass its stderr to the "calu" output channel, and end the
- * process tree.
+ * process in the root folder it is given, pass its stderr to the "calu" output channel, and end
+ * the process tree. A window with several root folders has one bridge per folder (requirement
+ * 85, `paneGroup.ts`).
  *
  *     Bridge = BridgeCore + ProcessLauncher (spawn `calu ide`, end it with SIGTERM/SIGKILL)
  *
- * The password store that `extension.ts` passes in is a variable of the extension host (spec
- * section 10): the password lives until the window closes, so a restarted bridge is unlocked
- * again without asking. `calu ide` never starts sessions and never prompts; the extension asks
- * for the password (`inputBoxPasswordDeps`).
+ * The password store that `paneGroup.ts` passes in is shared by all bridges of the window
+ * (`shared/sharedPassword.ts`, spec section 10): the password lives in the extension host until
+ * the window closes, so a restarted or a new bridge is unlocked without asking. `calu ide` never
+ * starts sessions and never prompts; the extension asks for the password (`inputBoxPasswordDeps`).
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -80,25 +81,29 @@ export function resolveCaluCommandForHost(): ResolveResult {
 }
 
 /**
- * Starts `calu ide` as a child process in the workspace folder (see the module comment).
+ * Starts `calu ide` as a child process in one root folder (see the module comment).
  */
 class ProcessLauncher implements Launcher {
   /**
    * @param output Receives the bridge's stderr and the start line.
+   * @param folder The root folder the bridge runs in; `undefined` if the window has none.
    */
-  constructor(private readonly output: vscode.OutputChannel) {}
+  constructor(
+    private readonly output: vscode.OutputChannel,
+    private readonly folder: vscode.WorkspaceFolder | undefined,
+  ) {}
 
   /**
-   * Find calu and spawn `calu ide` in the workspace folder.
+   * Find calu and spawn `calu ide` in the launcher's folder.
    *
    * @param onData Called with each chunk of the process's stdout.
    * @param onEnd Called once when the process exits or cannot run.
    * @returns The connection to the process.
-   * @throws LaunchError "error" without a workspace folder or when spawning fails; "missing"
-   *   when calu is not found.
+   * @throws LaunchError "error" without a folder or when spawning fails; "missing" when calu
+   *   is not found.
    */
   launch(onData: (chunk: string) => void, onEnd: (description: string) => void): Launched {
-    const folder = bridgeWorkspaceFolder();
+    const folder = this.folder;
     if (!folder) throw new LaunchError('error', 'Open a folder to use calu.');
     const resolved = resolveCaluCommandForHost();
     if (!resolved.ok) throw new LaunchError('missing', resolved.message);
@@ -154,15 +159,25 @@ class ProcessLauncher implements Launcher {
   }
 }
 
-/** Owner of the bridge process. Create one per extension activation; dispose on deactivate. */
+/**
+ * Owner of one bridge process, which runs in one root folder. Create one per pane
+ * (`paneGroup.ts`); dispose it with the pane.
+ */
 export class Bridge extends BridgeCore implements vscode.Disposable {
   /**
    * @param output Channel that receives the bridge's stderr and lifecycle messages.
    * @param clientVersion Version string sent in `ide.initialize`.
+   * @param folder The root folder the bridge runs in; `undefined` if the window has none
+   *   (then every start fails with "Open a folder to use calu.").
    * @param passwords The password prompt and the secret storage; members that are left out
    *   come from `inputBoxPasswordDeps()` (input box, nothing remembered).
    */
-  constructor(output: vscode.OutputChannel, clientVersion: string, passwords: Partial<PasswordDeps> = {}) {
+  constructor(
+    output: vscode.OutputChannel,
+    clientVersion: string,
+    readonly folder: vscode.WorkspaceFolder | undefined,
+    passwords: Partial<PasswordDeps> = {},
+  ) {
     super(
       {
         line: (text) => output.appendLine(text),
@@ -171,7 +186,7 @@ export class Bridge extends BridgeCore implements vscode.Disposable {
       },
       'vscode',
       clientVersion,
-      new ProcessLauncher(output),
+      new ProcessLauncher(output, folder),
       { ...inputBoxPasswordDeps(), ...passwords },
     );
   }
@@ -198,15 +213,6 @@ export function inputBoxPasswordDeps(): PasswordDeps {
     forget: () => Promise.resolve(),
     offerRemember: () => Promise.resolve(false),
   };
-}
-
-/**
- * Return the workspace folder the bridge runs in: the first folder with a `file:` URI.
- *
- * @returns The folder, or `undefined` if no such folder is open.
- */
-export function bridgeWorkspaceFolder(): vscode.WorkspaceFolder | undefined {
-  return vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === 'file');
 }
 
 /**

@@ -1040,6 +1040,11 @@ you, it shows their number, for example "calu: 2 waiting".
   a terminal with the server command; you type passwords there.
 - **Remote workspaces.** With Remote-SSH, WSL or a dev container everything runs on the
   remote machine: the extension host, `calu ide`, the server and the sessions.
+- **Several root folders.** Each local root folder of the workspace, up to eight, gets its own
+  `calu ide`, which runs in that folder and attaches to its session. The chat shows the first
+  folder's session; the other folders' chats are not shown yet. Adding or removing a root
+  folder starts or stops its bridge. All bridges share one password prompt: you are asked
+  once, and a bridge started later uses the password you entered.
 - **Subagents** are tabs. A message written in a subagent's tab goes to that subagent.
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the

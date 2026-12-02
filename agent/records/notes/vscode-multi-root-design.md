@@ -1,6 +1,7 @@
 # Several root folders in the VSCode extension: one chat pane per folder
 
-Requirement 85 (the owner, 2026-12-02), PLAN D319. A design, not built yet.
+Requirement 85 (the owner, 2026-12-02), PLAN D319. The owner agreed to the design on
+2026-12-02, with one addition: one password prompt for all bridges (section 3).
 
 ## 1. What the owner wants
 
@@ -38,19 +39,62 @@ test of step 6 checks it.
 VSCode reads views and containers from `package.json` at installation; an extension cannot
 add one while it runs. So the panes are declared in advance and shown as needed.
 
+## 2b. Frames inside one webview (measured 2026-12-02)
+
+A second throwaway probe in the same desktop: one webview view whose page (the shell)
+holds two frames and a row of two buttons below them.
+
+| Question | Result |
+|---|---|
+| A frame built with `srcdoc` whose script and stylesheet are referenced by URL | neither loads; no policy violation is reported |
+| A frame that gets the same script and stylesheet as inline text with the page's nonce (the shell fetched the text; `connect-src` allows the webview's origin) | runs |
+| The frame's origin | the shell's own, so the shell and the frame reach each other's documents directly |
+| A frame's script state while another frame is shown | kept: after 13 minutes and several switches its counter had run on and its text area held the typed text |
+| A message from the frame to the extension host and back, relayed by the shell | works |
+| `acquireVsCodeApi` inside a frame | not defined |
+| VSCode's colour variables | set on the shell's document only; readable from a frame through `parent` |
+| A `style` attribute set by script | refused by the policy (`style-src-attr`) |
+| `ctrl+shift+p` with the focus in a frame's text area | nothing happens; with the frame passing each key event on to the shell's document, the command palette opens |
+
 ## 3. Design
 
-    root folder 1 ── bridge 1 (calu ide, cwd folder 1) ── ChatHost 1 ── view calu.chat  (container calu)
-    root folder 2 ── bridge 2 (calu ide, cwd folder 2) ── ChatHost 2 ── view calu.chat2 (container calu2)
-    ...                                                                   ... up to calu.chat8
+Revised on 2026-12-02 (the owner: "as long as fast switching can be ensured I'll go with
+your recommendation here"). The first design declared eight view containers, one per
+folder. It was replaced because VSCode then shows a second row of tabs at the top with the
+fixed labels "calu", "calu 2", ..., and because following the active editor would have to
+move VSCode's own side bar (reopen it when closed, replace another view shown in it, and
+possibly take the keyboard focus). Section 2b has the measurement the new design rests on.
 
-- **Eight panes declared.** `package.json` declares eight view containers in the secondary
-  side bar, `calu` (the existing one, title "calu") and `calu2` ... `calu8` (titles "calu 2"
-  ... "calu 8"), each with one webview view, `calu.chat` ... `calu.chat8`. Pane n belongs to
-  the n-th root folder with a `file:` URI. The views of panes 2 to 8 have the `when` clause
-  `calu.folderCount >= n`; the extension sets the context key `calu.folderCount`. A pane
-  whose folder exists is never hidden by `when` (section 2: that would dispose its chat);
-  only unused panes are.
+    root folder 1 ── bridge 1 (calu ide, cwd folder 1) ── ChatHost 1 ──┐
+    root folder 2 ── bridge 2 (calu ide, cwd folder 2) ── ChatHost 2 ──┤  view calu.chat
+    ... up to 8                                                        │  (one webview)
+                                                                       ▼
+                      shell (webview/shell.ts): frame 1 │ frame 2 │ ... │ tab strip
+                      each frame: its own copy of the chat script (webview/main.ts)
+
+- **One view, one frame per folder.** `package.json` keeps the one view `calu.chat`. Its
+  webview document is a shell. With one root folder the shell holds one frame and no strip.
+  With several it holds one frame per folder, stacked, and shows one of them; the others
+  stay rendered but invisible (`visibility: hidden`, so layout and scroll positions are
+  kept). A switch changes which frame is visible and nothing else: no VSCode command, no
+  re-render. A frame is created when its pane is first shown, which is the one-time cost of
+  a long history, as after a reload today.
+- **How a frame gets its code.** The shell fetches the text of the chat's script and
+  stylesheet once and puts it into each frame as an inline script and style with the
+  page's nonce (section 2b: a frame that references them by URL does not load them). The
+  frame is same-origin with the shell, so before the script runs the shell sets the
+  function `acquireVsCodeApi` in the frame, as the browser pane does (`pane/setup.ts`):
+  `postMessage` goes to the extension host with the pane's number, `getState`/`setState`
+  keep one state per pane inside the shell's state, and `onHostMessage` receives the
+  pane's messages directly, so a frame listens to no `window` message event.
+- **Theme.** VSCode sets its colour variables and classes on the shell's document only.
+  The shell copies them into each frame through the CSS object model (a `style` attribute
+  is refused by the content security policy), copies VSCode's default stylesheet, and
+  repeats that when they change (a `MutationObserver`).
+- **One thread.** The frames of one webview share one script thread. A frame that is not
+  shown therefore skips rendering and catches up when shown, and the first rendering of a
+  long history holds the strip for that time. With separate webviews VSCode would have
+  given each its own process; that is the price of this design.
 - **One pane per folder, all alike.** Each pane has its own bridge, `ChatHost` and view state
   — what `extension.ts` holds once today (`bridge`, `host`, `chat`). A pane group replaces
   these globals; a command that acts on "the session" acts on the pane of its view, or on
@@ -61,67 +105,88 @@ add one while it runs. So the panes are declared in advance and shown as needed.
   removing a root folder (`onDidChangeWorkspaceFolders`) starts or stops its bridge. The
   webview of a pane is built when the pane is first shown; it then gets the host's state in
   one `reset` (as after a reload today) — the one-time cost of a long history.
+- **One password prompt for all bridges** (the owner, 2026-12-02: "when multiple bridges
+  start at the same time, ask for the calu password only once and pass to each"). The
+  panes share one password store (the window's held password, as today) and one prompt:
+  while a prompt is open, every other bridge that needs the password waits for it instead
+  of opening its own, and each then unlocks with the password the user entered. A bridge
+  that starts later unlocks with the held password without a prompt. A cancelled prompt
+  counts for every bridge that waited for it.
 - **Primary session per folder.** Each bridge runs in its folder, so it finds the folder's
   session as the single bridge does today. The last session attached per folder is kept in
   the workspace state, keyed by the folder's URI.
-- **The tab strip at the bottom.** Below the text area of every pane, shown only with two or
-  more root folders: one tab per folder, named after the folder, the pane's own tab marked.
-  A click reveals that folder's pane (`<viewId>.focus`). A pin keeps the current pane in front
-  while the active editor shows files of other folders. Each pane's webview gets the list of
-  folders and their attention state from the extension host (a new message type of
-  `src/shared/messages.ts`).
+- **The tab strip at the bottom.** Part of the shell, below the frames and so below the
+  text area, shown only with two or more root folders: one tab per folder, named after the
+  folder (two folders of the same name get their parent's name added), the tab of the pane
+  in view marked. A click shows that folder's frame. A pin keeps the current pane in view
+  while the active editor shows files of other folders. The shell gets the list of folders,
+  their attention state, the pane in view and the pin from the extension host (new message
+  types of `src/shared/messages.ts`); the extension host keeps that state, so it survives
+  a reload of the webview.
 - **Attention.** A pane needs the user while its session has an open escalation, Claude's
-  question included. Then: its tab in the strip blinks (CSS animation in `media/chat.css`;
-  with `prefers-reduced-motion` a steady highlight instead); its view's `badge` shows the
-  count, so VSCode's tab at the top shows it too; and while the pane is not in view, a
-  notification "calu: the session in `<folder>` needs you" with "Show" (the existing
-  `announceEscalation` in `src/host/chatHost.ts`, per pane). Resolving it clears all three.
+  question included. Then: its tab in the strip blinks (CSS animation; with
+  `prefers-reduced-motion` a steady highlight instead); the view's `badge` shows the count
+  of all panes; and while the pane is not in view, a notification "calu: the session in
+  `<folder>` needs you" with "Show" (the existing `announceEscalation` in
+  `src/host/chatHost.ts`, per pane). Resolving it clears all three.
 - **Following the active editor.** On `window.onDidChangeActiveTextEditor`,
-  `workspace.getWorkspaceFolder(uri)` names the folder; its pane comes to the front unless
-  the current pane is pinned. A file outside every root folder, or no editor, keeps the pane
-  in front. To be checked in the build: whether `<viewId>.focus` takes the keyboard focus
-  from the editor; if it does, use `WebviewView.show(true)` (keeps the focus) for a pane
-  that was resolved, and give the focus back to the editor otherwise.
+  `workspace.getWorkspaceFolder(uri)` names the folder; the extension host tells the shell
+  to show its frame unless the current pane is pinned. A file outside every root folder, or
+  no editor, changes nothing. VSCode's side bar and the keyboard focus are never touched: a
+  closed side bar stays closed, and the pane that belongs to the editor is in view when the
+  user opens it.
+- **Keys.** VSCode forwards the keys of a webview's own document to its key bindings.
+  A frame passes each key event on to the shell's document for that (section 2b).
+- **Panes that are locked and not in view** never prompt by themselves. When one bridge's
+  unlock accepts a password, the pane group unlocks every other locked bridge with it.
 - **One root folder:** one pane, no tab strip; as today.
 - **More than eight root folders:** the first eight get a pane; a one-time notice says so.
 
 ## 4. What does not change
 
 - The Python side (`calu ide`), the protocol and the database.
-- The webview's chat script (`webview/main.ts`) apart from the tab strip: each pane runs its
-  own copy, so its module-level state needs no restructuring.
+- The webview's chat script (`webview/main.ts`), apart from skipping its rendering while
+  its frame is not shown: each pane runs its own copy, so its module-level state needs no
+  restructuring.
 - The web interface's chat pane, which bundles the same webview code
-  (`npm run build:pane` writes `src/calu/web/static/pane/`): it shows no tab strip, because
-  it is given no folder list.
+  (`npm run build:pane` writes `src/calu/web/static/pane/`): it has no shell and no strip.
+- `package.json`: still the one view `calu.chat`.
 
 ## 5. Files
 
 | File | Change |
 |---|---|
-| `extensions/vscode/package.json` | containers `calu2`..`calu8`, views `calu.chat2`..`calu.chat8` with `when`, menus of the views for every pane (`view =~ /^calu\.chat\d?$/`) |
-| `extensions/vscode/src/extension.ts` | the pane group instead of the globals `bridge`, `host`, `chat`; folder changes; the active editor |
-| `extensions/vscode/src/bridge.ts` | `bridgeWorkspaceFolder()` replaced by a folder passed in |
-| `extensions/vscode/src/chatView.ts` | one provider per pane; the folder list and attention state to the webview; badge |
-| `extensions/vscode/src/host/chatHost.ts` | attention per pane, notification with "Show" for the pane |
-| a new pure module, e.g. `src/shared/folderTabs.ts` | which folder belongs to which pane, which pane follows the editor, the attention state: no `vscode` import, unit-tested |
-| `extensions/vscode/src/shared/messages.ts`, `webview/main.ts`, `media/chat.css` | the tab strip, its click, the blinking |
-| `extensions/vscode/README.md`, `DOCUMENTATION.md` | several root folders |
-| `extensions/vscode/test/unit/` | the pure module, the messages, the pane group with a fake bridge |
+| `extensions/vscode/src/shared/folderTabs.ts` (built) | pure: which folders get a pane, which panes start and stop, the pane in view and the pin, whether the editor brings another pane into view, the tabs and their labels |
+| `extensions/vscode/src/shared/sharedPassword.ts` (built) | pure: one prompt and one held password for all bridges |
+| `extensions/vscode/src/paneGroup.ts` (built, without the display) | one bridge, `ChatHost` and view state per folder; folder changes; the pane in view, the pin, the editor |
+| `extensions/vscode/src/bridge.ts` (built) | the folder is passed in |
+| `extensions/vscode/src/extension.ts` (built) | the pane group instead of the globals `bridge`, `host`, `chat` |
+| `extensions/vscode/src/chatView.ts` | a pane's messages go through the group's one webview, tagged with the pane; the badge counts all panes |
+| `extensions/vscode/src/host/chatHost.ts` | the notification names the folder; "Show" brings the pane into view |
+| `extensions/vscode/webview/shell.ts`, `media/shell.css` (new) | the shell: frames, the strip, theme copy, key forwarding, per-pane state |
+| `extensions/vscode/src/shared/messages.ts` | the messages between the extension host and the shell |
+| `extensions/vscode/webview/main.ts` | no rendering while its frame is not shown |
+| `extensions/vscode/README.md`, `DOCUMENTATION.md` | several root folders, the tabs, the pin |
+| `extensions/vscode/test/unit/` | the pure modules; the shell's pure parts |
 
 ## 6. Steps
 
-1. The pure module `folderTabs.ts` and its tests.
-2. The pane group in the extension host, with one pane, and nothing visible changed
-   (the existing unit tests pass; a single-folder workspace works as before).
-3. Eight panes in `package.json`, the context key, folders added and removed.
+1. The pure module `folderTabs.ts` and its tests. Built.
+2. The shared password prompt, the bridge with its folder, the pane group with the one
+   view showing the first pane. Built.
+3. The shell with one frame per pane; the messages tagged with the pane; theme and keys.
+   A single-folder workspace looks and works as before.
 4. The tab strip, the attention state, the blinking, the badge, the notification.
 5. Following the active editor, the pin.
-6. UI test in the Cua desktop with the scripted backend (`uitest/setup-demo.sh`): a
-   workspace with two and with three root folders, one scripted session each; a long
-   history in one (the scenario `many`), and a timed switch; an escalation in a pane that is
-   not in view (blinking tab, badge, notification, "Show"); a file of the other folder opened
-   from the Explorer; the pin; a folder added and removed; one folder (no strip); the web
-   chat pane unchanged. Record as a section of `test-plan.md`.
+6. UI test in the Cua desktop with the scripted backend (`uitest/setup-demo.sh`): one
+   folder (no strip, the chat as before, theme, key bindings, copy and paste, an image
+   pasted); a workspace with two and with three root folders, one scripted session each;
+   one password prompt for all; a long history in one (the scenario `many`), and a timed
+   switch; an escalation in a pane that is not in view (blinking tab, badge, notification,
+   "Show"); a file of the other folder opened from the Explorer, with the side bar open and
+   with it closed; the pin; a folder added and removed; a window reload; the web chat pane
+   unchanged. Then two folders with a real Claude Code. Record as a section of
+   `test-plan.md`.
 
 Each step leaves the extension working and passes `npm run check-types`, `npm run
 test:unit`, `npm run build`, and, after a change of the webview, `npm run build:pane` with
@@ -129,9 +194,8 @@ the pane test.
 
 ## 7. Open points
 
-- Whether a container with its only view hidden by `when` disappears from the top tabs
-  (step 6 checks; if not, unused panes show an empty tab "calu n", and the next fallback is
-  a placeholder text in it).
-- Whether `<viewId>.focus` steals the keyboard focus (section 3).
-- Memory with eight panes: eight `calu ide` processes and up to eight retained webviews.
+- How long the first rendering of a long history holds the shell (one thread, section 3).
+  To be measured in step 6. Rendering a long history in parts would shorten it, and the
+  wait after every reload too; that is a task of its own.
+- Memory with eight panes: eight `calu ide` processes and eight frames in one webview.
   To be measured in step 6.
