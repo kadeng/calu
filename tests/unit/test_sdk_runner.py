@@ -586,7 +586,8 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
 
 def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Path) -> None:
     """Unset, the SDK passes `--system-prompt ""`, which leaves Claude without Claude Code's
-    prompt; the preset keeps it and appends the sentence on source references."""
+    prompt; the preset keeps it and appends the sentence on source references, and after it
+    the briefing about calu when the runner has one."""
     from calu.claude.sdk_runner import CLAUDE_APPEND
 
     options = SdkRunner(tmp_path, ClaudeConfig())._options(AllowAll(), None)
@@ -596,6 +597,12 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
         "append": CLAUDE_APPEND,
     }
     assert "src/app.py:12" in CLAUDE_APPEND
+    briefed = SdkRunner(tmp_path, ClaudeConfig(), briefing="# Supervision by calu")
+    assert briefed._options(AllowAll(), None).system_prompt == {
+        "type": "preset",
+        "preset": "claude_code",
+        "append": CLAUDE_APPEND + "\n\n# Supervision by calu",
+    }
 
 
 # Background subagents: Claude Code's default, and what its tool result reports (2026-11-25)

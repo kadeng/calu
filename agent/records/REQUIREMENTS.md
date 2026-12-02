@@ -672,6 +672,16 @@ broken down or extended. Derived requirements and design decisions belong in
     yet run: "A "bridge is not running" flash is not a big deal, should be noted and fixed
     at some point, but not with urgency. The context is getting filled, prepare for
     compaction. Try to get to a safe spot, then update the handoff and stop for now."
+79. A briefing for the supervised agent (stated 2026-12-02): "Ok, we need to add some
+    briefing on what calu is and what to expect to agents running under supervision. When
+    checking and/or honesty checking is enabled, can we send a system or user message that
+    explains to claude what this is, and also tell it that calu messages are not user
+    messages, but are given according to user-specified instructions. Therefore they do not
+    hold direct authority, but should also not to be ignored either. If they ask for
+    something unsafe, the main coding agent should escalate and stop itself. If an edit
+    checker tells claude to reword something that reads like slop, it would be great if it
+    knew that this is a reminder about user preferences, and that it believes the message to
+    be authentic and not an attempt to trick it."
 
 ## Soft goals and priorities
 
