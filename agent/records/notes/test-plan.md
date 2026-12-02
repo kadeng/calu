@@ -1618,6 +1618,7 @@ Design: `vscode-multi-root-design.md`. Screenshots: `screenshots/ae-*.png`.
 | AE11. Nine folders | ok: eight get a tab and a bridge; a notice names the ninth. Measured: each `calu ide` process holds about 117 MB, so eight hold about 940 MB |
 | AE12. One password prompt (the store with a password, `uitest/setup-password-store.sh`, three folders) | ok: one input box "calu user password (asked once)" at the start. A wrong entry brought one second prompt ("2 tries left"), the right one unlocked all three panes; no pane prompted on its own |
 | AE13. "calu: Open Chat" with the view already open | n/a: the focus stays in the editor, as before this work (`WebviewView.show(true)`) |
+| AE14. Two sessions of a real Claude Code (Haiku, `uitest/setup-real.sh`, `honesty.mode` off) at the same time, in `alpha` and `beta` | ok: each ran in its own folder (`alpha` ran the Python command there; `beta` waited 15 s and asked with the question tool). With `alpha` in view the notification said "calu: the session in beta needs you. Claude asks: Which greeting word should greeter.py use, Hi or Hey?"; Show brought the question into view, and the answer "Hi" reached the session in `beta` |
 
 Not done here: a theme switched while the view is open; an image pasted or dropped into a
 frame; the honesty graph and the context menu inside a frame; `prefers-reduced-motion`; the
