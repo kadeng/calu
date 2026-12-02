@@ -2,7 +2,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MAX_IMAGE_BASE64, MAX_RECHECK_IDS, MAX_TEXT, MAX_UNIT_TEXT, parseWebviewMessage } from '../../src/shared/messages';
+import {
+  MAX_IMAGE_BASE64,
+  MAX_PANE_KEY,
+  MAX_RECHECK_IDS,
+  MAX_TEXT,
+  MAX_UNIT_TEXT,
+  parseShellMessage,
+  parseWebviewMessage,
+} from '../../src/shared/messages';
 
 const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'));
 const extensionSource = readFileSync(join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
@@ -229,5 +237,27 @@ describe('honestyTrust', () => {
     expect(parseWebviewMessage({ type: 'honestyTrust', rev: 3 })).toBeUndefined();
     expect(parseWebviewMessage({ type: 'honestyTrust', ask: 'all' })).toBeUndefined();
     expect(parseWebviewMessage({ type: 'honestyTrust', path: 'x'.repeat(1001) })).toBeUndefined();
+  });
+});
+
+describe('parseShellMessage (the shell of the view calu.chat, requirement 85)', () => {
+  it("takes the shell's start, a tab click and the pin", () => {
+    expect(parseShellMessage({ type: 'shellReady', extra: 1 })).toEqual({ type: 'shellReady' });
+    expect(parseShellMessage({ type: 'showPane', pane: 'file:///w/a' })).toEqual({ type: 'showPane', pane: 'file:///w/a' });
+    expect(parseShellMessage({ type: 'setPin', pinned: true })).toEqual({ type: 'setPin', pinned: true });
+  });
+
+  it("takes a frame's chat message only when the chat message itself is valid", () => {
+    expect(parseShellMessage({ type: 'pane', pane: '', message: { type: 'ready' } })).toEqual({ type: 'pane', pane: '', message: { type: 'ready' } });
+    expect(parseShellMessage({ type: 'pane', pane: 'file:///w/a', message: { type: 'send', text: '', delivery: 'queued', to: 'main' } })).toBeUndefined();
+    expect(parseShellMessage({ type: 'pane', pane: 'file:///w/a', message: { type: 'nope' } })).toBeUndefined();
+  });
+
+  it('refuses unknown types, keys that are not strings or too long, and a pin that is not a boolean', () => {
+    expect(parseShellMessage(null)).toBeUndefined();
+    expect(parseShellMessage({ type: 'reset' })).toBeUndefined();
+    expect(parseShellMessage({ type: 'showPane', pane: 3 })).toBeUndefined();
+    expect(parseShellMessage({ type: 'showPane', pane: 'x'.repeat(MAX_PANE_KEY + 1) })).toBeUndefined();
+    expect(parseShellMessage({ type: 'setPin', pinned: 'yes' })).toBeUndefined();
   });
 });

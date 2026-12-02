@@ -13,9 +13,14 @@
  * The extension validates every incoming message with `parseWebviewMessage` and drops invalid
  * ones; the webview is treated as untrusted input. `WEBVIEW_CONTRACT.md` describes what the
  * host does for each message.
+ *
+ * In VSCode these messages travel between a frame of the shell and the host, wrapped in the
+ * shell's own messages (`ShellMessage`, `ShellHostMessage`, `parseShellMessage`, at the end of
+ * this file).
  */
 
 import type { HonestyGraphResult } from '../protocol.generated';
+import type { FolderTab } from './folderTabs';
 import type { ItemActionId } from './itemMenu';
 import { LEVEL_IDS, PERMISSION_MODES, type LevelId, type PermissionModeId } from './levels';
 import type { ViewEvent, ViewState } from './viewState';
@@ -475,6 +480,86 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     }
     case 'stateReport':
       return typeof m.requestId === 'number' ? { type: 'stateReport', requestId: m.requestId, state: m.state } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+// ---------------------------------------------------------------- the shell of the view calu.chat
+
+/*
+ * In VSCode the view `calu.chat` holds a shell (`webview/shell.ts`) with one frame per root
+ * folder, each running the chat script (requirement 85, agent/records/notes/vscode-multi-root-design.md,
+ * section 3). The chat's own messages travel inside `pane` messages, tagged with the folder's
+ * pane key; the rest is the shell's.
+ *
+ *     shell                                   extension host (PaneGroup)
+ *     shellReady ------------------------->   panes {tabs, inView, pinned}
+ *     pane {pane, message: WebviewMessage} ->  that pane's ChatViewProvider / ChatHost
+ *                  <-------------------------  pane {pane, message: HostMessage}
+ *     showPane {pane} (a tab was clicked) -->  panes {...} with the new pane in view
+ *     setPin {pinned} -------------------->   panes {...}
+ */
+
+/** Longest pane key the host accepts (a folder's URI), in characters. */
+export const MAX_PANE_KEY = 4096;
+
+/** Messages from the shell to the extension host. */
+export type ShellMessage =
+  /** The shell loaded (also after a reload of the webview): the host answers with `panes`. */
+  | { type: 'shellReady' }
+  /** A message of the chat in the frame of the pane `pane`. */
+  | { type: 'pane'; pane: string; message: WebviewMessage }
+  /** The user clicked the tab of the pane `pane`. */
+  | { type: 'showPane'; pane: string }
+  /** The user switched the pin of the pane in view on or off. */
+  | { type: 'setPin'; pinned: boolean };
+
+/** Messages from the extension host to the shell. */
+export type ShellHostMessage =
+  /**
+   * The panes, the pane in view and the pin; sent after `shellReady` and after every change.
+   * `tabs` has one entry per pane, in order, also with one pane (the shell shows the strip
+   * only with two or more). `inView` is the key of the pane whose frame is shown.
+   */
+  | { type: 'panes'; tabs: FolderTab[]; inView: string; pinned: boolean }
+  /** A message for the chat in the frame of the pane `pane`. */
+  | { type: 'pane'; pane: string; message: HostMessage };
+
+/**
+ * Check a pane key from the shell.
+ *
+ * @param raw Any JSON value.
+ * @returns True for a string of at most `MAX_PANE_KEY` characters ("" names the pane of a
+ *   window without a folder).
+ */
+function paneKey(raw: unknown): raw is string {
+  return typeof raw === 'string' && raw.length <= MAX_PANE_KEY;
+}
+
+/**
+ * Validate a message received from the shell.
+ *
+ * @param raw The value passed to `onDidReceiveMessage` (any JSON value).
+ * @returns The typed message with only the known fields, or `undefined` if the type is
+ *   unknown, a field has the wrong type, or the chat message inside `pane` is not valid
+ *   (`parseWebviewMessage`). Never throws.
+ */
+export function parseShellMessage(raw: unknown): ShellMessage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const m = raw as Record<string, unknown>;
+  switch (m.type) {
+    case 'shellReady':
+      return { type: 'shellReady' };
+    case 'pane': {
+      if (!paneKey(m.pane)) return undefined;
+      const message = parseWebviewMessage(m.message);
+      return message ? { type: 'pane', pane: m.pane, message } : undefined;
+    }
+    case 'showPane':
+      return paneKey(m.pane) ? { type: 'showPane', pane: m.pane } : undefined;
+    case 'setPin':
+      return typeof m.pinned === 'boolean' ? { type: 'setPin', pinned: m.pinned } : undefined;
     default:
       return undefined;
   }

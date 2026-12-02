@@ -2,9 +2,12 @@
  * One chat pane per root folder of the workspace (requirement 85,
  * agent/records/notes/vscode-multi-root-design.md, section 3).
  *
- *     root folder 1 ── Bridge 1 (calu ide in folder 1) ── ChatHost 1 ── ChatViewProvider 1
- *     root folder 2 ── Bridge 2 (calu ide in folder 2) ── ChatHost 2 ── ChatViewProvider 2
- *     ...                                         (up to MAX_PANES, `shared/folderTabs.ts`)
+ *     root folder 1 ── Bridge 1 (calu ide in folder 1) ── ChatHost 1 ── ChatViewProvider 1 ──┐
+ *     root folder 2 ── Bridge 2 (calu ide in folder 2) ── ChatHost 2 ── ChatViewProvider 2 ──┤
+ *     ...                                         (up to MAX_PANES, `shared/folderTabs.ts`)  │
+ *                                                                                            ▼
+ *     view calu.chat: one webview, the shell (webview/shell.ts) with one frame per pane and the
+ *     tab strip; messages in both directions are tagged with the pane's key (`ShellMessage`)
  *     all bridges ── one SharedPassword: one prompt, one held password (`shared/sharedPassword.ts`)
  *
  * A folder's bridge starts when the folder is in the workspace, not when its chat is first
@@ -12,24 +15,30 @@
  * folder starts or stops its pane. A window without a local folder has one pane without a
  * folder, whose bridge says "Open a folder to use calu." (as before requirement 85).
  *
- * How the panes are shown is not decided yet (design section 7). Until it is, the one view
- * `calu.chat` shows the first pane, and the first pane is the pane in front that the commands
- * act on (`front`). The other panes run without a view.
+ * The group keeps which pane is in view and the pin, saves both in the workspace state, and
+ * sends them with the tabs and their attention state to the shell after every change. The
+ * pane in view is `front`, which the commands act on. It changes when the user clicks a tab,
+ * when a notification's "Show" asks for a pane, and when the active editor moves to a file of
+ * another folder (`followEditor`), unless the pin is on. Following the editor only chooses
+ * which frame the shell shows: it never opens the view and never moves the keyboard focus.
  *
  * The decisions are in `shared/folderTabs.ts`; this file connects them to VSCode.
  */
 
 import * as vscode from 'vscode';
 import { Bridge, inputBoxPasswordDeps } from './bridge';
-import { CHAT_VIEW_ID, ChatViewProvider } from './chatView';
+import { CHAT_VIEW_ID, ChatViewProvider, renderShellHtml, type ChatOutlet } from './chatView';
 import { ChatHost, type HostUi } from './host/chatHost';
 import { vscodeSessionsUi } from './sessions';
-import { folderChanges, paneFolders, type FolderRef } from './shared/folderTabs';
-import type { ChatSettings } from './shared/messages';
+import { folderChanges, followEditor, frontAfterChange, paneFolders, paneTabs, tabNames, type FolderRef, type FrontState } from './shared/folderTabs';
+import { parseShellMessage, type ChatSettings, type HostMessage, type ShellHostMessage } from './shared/messages';
 import { SharedPassword, type PasswordClient } from './shared/sharedPassword';
 
 /** Key of the workspace state that held the last attached session before requirement 85. */
 const LEGACY_SESSION_KEY = 'calu.lastAttachedSession';
+
+/** Key of the workspace state that holds the pane in view and the pin (`FrontState`). */
+const FRONT_KEY = 'calu.paneInView';
 
 /** The name of the pane of a window without a local folder. */
 const NO_FOLDER = '';
@@ -45,6 +54,17 @@ function sessionKey(folderKey: string): string {
   return folderKey === NO_FOLDER ? LEGACY_SESSION_KEY : `${LEGACY_SESSION_KEY}:${folderKey}`;
 }
 
+/**
+ * Read the saved pane in view and pin defensively.
+ *
+ * @param saved What the workspace state holds under `FRONT_KEY`.
+ * @returns The state; no pane and no pin for anything of another shape.
+ */
+function savedFront(saved: unknown): FrontState {
+  const s = saved as { front?: unknown; pinned?: unknown } | undefined;
+  return { front: typeof s?.front === 'string' ? s.front : undefined, pinned: s?.pinned === true };
+}
+
 /** What the pane group needs from `extension.ts`. */
 export interface PaneGroupDeps {
   /** Root of the extension (for the webview's files). */
@@ -53,7 +73,7 @@ export interface PaneGroupDeps {
   output: vscode.OutputChannel;
   /** The extension's version, sent in `ide.initialize`. */
   version: string;
-  /** The workspace state, where each pane keeps the id of its last attached session. */
+  /** The workspace state: each pane's last attached session, the pane in view and the pin. */
   workspaceState: vscode.Memento;
   /**
    * Build the platform side of a pane's `ChatHost`. Called once per pane, in its constructor,
@@ -66,9 +86,10 @@ export interface PaneGroupDeps {
   /** Returns the current display settings of the chat (`calu.chat.*`). */
   chatSettings(): ChatSettings;
   /**
-   * Called after each change of a pane's view state.
+   * Called after each change of a pane's view state, and with the new pane in view after it
+   * changed.
    *
-   * @param pane The pane whose state changed.
+   * @param pane The pane.
    */
   onStateChange(pane: Pane): void;
 }
@@ -81,7 +102,7 @@ export class Pane implements vscode.Disposable {
   readonly passwords: PasswordClient;
   /** The bridge, running `calu ide` in the folder. */
   readonly bridge: Bridge;
-  /** The view state and, while it has one, the webview. */
+  /** The view state; its frame in the shell is reached through the group. */
   readonly chat: ChatViewProvider;
   /** What the chat's messages and the bridge's events do. */
   readonly host: ChatHost;
@@ -91,23 +112,27 @@ export class Pane implements vscode.Disposable {
    * the background if the pane has a folder.
    *
    * @param folder The root folder; `undefined` for the pane of a window without a folder.
+   * @param ref The folder as the tabs name it (`NO_FOLDER` without a folder).
+   * @param outlet The way to the pane's frame in the group's webview.
    * @param deps What the group got from `extension.ts`.
    * @param shared The password prompt and store of all panes.
-   * @param first True for the first pane: it reads the session that the window attached
-   *   before requirement 85 (`LEGACY_SESSION_KEY`) if its folder has none stored yet.
+   * @param first True for the first pane. It reads the session the window attached before
+   *   requirement 85 (`LEGACY_SESSION_KEY`) if its folder has none stored yet.
    */
   constructor(
     readonly folder: vscode.WorkspaceFolder | undefined,
+    readonly ref: FolderRef,
+    outlet: ChatOutlet,
     deps: PaneGroupDeps,
     shared: SharedPassword,
     first: boolean,
   ) {
-    this.key = folder ? folder.uri.toString() : NO_FOLDER;
+    this.key = ref.uri;
     this.passwords = shared.client();
     const bridge = new Bridge(deps.output, deps.version, folder, this.passwords);
     this.bridge = bridge;
     this.chat = new ChatViewProvider(
-      deps.extensionUri,
+      outlet,
       (message) => void this.host.handle(message),
       () => void bridge.ensureStarted().catch(() => {}),
       (visible) => {
@@ -138,25 +163,25 @@ export class Pane implements vscode.Disposable {
   }
 
   /**
-   * End the pane at once: let go of its webview, stop the host's timers and kill the bridge
-   * without the shutdown handshake (the window closes). Sessions keep running in the server.
+   * End the pane at once: stop the host's timers and kill the bridge without the shutdown
+   * handshake (the window closes). Sessions keep running in the server.
    *
    * @returns Nothing.
    */
   dispose(): void {
-    this.chat.releaseView();
+    this.chat.frameGone();
     this.host.dispose();
     this.bridge.dispose();
   }
 
   /**
-   * End the pane after its folder left the workspace: let go of its webview, stop the host,
-   * and stop the bridge with the shutdown handshake. Sessions keep running in the server.
+   * End the pane after its folder left the workspace: stop the host, and stop the bridge with
+   * the shutdown handshake. Sessions keep running in the server.
    *
    * @returns A promise that resolves once the bridge is gone (never rejects).
    */
   async close(): Promise<void> {
-    this.chat.releaseView();
+    this.chat.frameGone();
     this.host.dispose();
     await this.bridge.stop();
     this.bridge.dispose();
@@ -165,10 +190,22 @@ export class Pane implements vscode.Disposable {
 
 /** The panes of the window, one per root folder (see the module comment). */
 export class PaneGroup implements vscode.Disposable {
-  /** The panes in the order of the workspace's folders; never empty. */
+  /** The panes in the order of the workspace's folders; never empty after the constructor. */
   private current: Pane[] = [];
-  /** The webview of `calu.chat` while it is resolved; it shows the first pane. */
+  /** The webview of `calu.chat` (the shell) while it is resolved. */
   private view: vscode.WebviewView | undefined;
+  /** The listeners on `view`. */
+  private viewListeners: vscode.Disposable[] = [];
+  /** The pane in view and the pin; saved in the workspace state. */
+  private frontState: FrontState;
+  /** The root folder of the last active editor in a root folder (`FollowInput.lastEditorFolder`). */
+  private lastEditorFolder: string | undefined;
+  /** The `panes` message sent to the shell last, as JSON; "" forces the next one. */
+  private lastPanes = '';
+  /** The badge value set last; -1 forces the next one. */
+  private lastBadge = -1;
+  /** The keys of the panes whose chat counted as visible at the last check. */
+  private visibleKeys = new Set<string>();
   /** True once the notice about folders beyond `MAX_PANES` was shown. */
   private droppedShown = false;
   /** The password prompt and the held password of all panes. */
@@ -176,9 +213,9 @@ export class PaneGroup implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[] = [];
 
   /**
-   * Make the panes of the workspace's folders now, and follow later changes of the folders.
-   * Registers the provider of the view `calu.chat` and the listener of folder changes; both
-   * are disposed with the group.
+   * Make the panes of the workspace's folders now, and follow later changes of the folders
+   * and of the active editor. Registers the provider of the view `calu.chat` and the
+   * listeners; all are disposed with the group.
    *
    * @param deps What the panes need from `extension.ts`.
    */
@@ -188,12 +225,15 @@ export class PaneGroup implements vscode.Disposable {
       (problem, left) => ask(problem, left),
       () => this.unlockWaiting(),
     );
+    this.frontState = savedFront(deps.workspaceState.get(FRONT_KEY));
+    this.lastEditorFolder = this.editorFolder(vscode.window.activeTextEditor);
     this.sync();
     this.subscriptions.push(
       vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, { resolveWebviewView: (view) => this.resolve(view) }, {
         webviewOptions: { retainContextWhenHidden: true },
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.sync()),
+      vscode.window.onDidChangeActiveTextEditor((editor) => this.follow(editor)),
     );
   }
 
@@ -202,12 +242,9 @@ export class PaneGroup implements vscode.Disposable {
     return this.current;
   }
 
-  /**
-   * The pane the commands act on. Until the panes are shown on their own (module comment),
-   * this is the first pane, which the view `calu.chat` shows.
-   */
+  /** The pane in view: the one the shell shows and the commands act on. */
   get front(): Pane {
-    return this.current[0];
+    return this.current.find((p) => p.key === this.frontState.front) ?? this.current[0];
   }
 
   /**
@@ -224,34 +261,49 @@ export class PaneGroup implements vscode.Disposable {
   }
 
   /**
+   * Name a pane as its tab does, for texts that must say which folder they mean.
+   *
+   * @param pane The pane.
+   * @returns The tab's text (`tabNames`) while there are two or more panes; `undefined` with
+   *   one pane.
+   */
+  tabText(pane: Pane): string | undefined {
+    if (this.current.length < 2) return undefined;
+    const index = this.current.indexOf(pane);
+    return index < 0 ? undefined : tabNames(this.current.map((p) => p.ref))[index];
+  }
+
+  /**
    * End every pane at once (the window closes) and remove the registrations.
    *
    * @returns Nothing.
    */
   dispose(): void {
     for (const s of this.subscriptions.splice(0)) s.dispose();
+    for (const s of this.viewListeners.splice(0)) s.dispose();
     for (const pane of this.current.splice(0)) pane.dispose();
   }
+
+  // ---------------------------------------------------------------- folders
 
   /**
    * Bring the panes in line with the workspace's folders (`paneFolders`, `folderChanges`):
    * start the panes of new folders, close those of removed ones, and keep the others with
-   * their chats. If the first pane changed, the view `calu.chat` is handed to the new first
-   * pane, whose webview then loads its state. Folders beyond `MAX_PANES` are named in a
-   * notice, once per window.
+   * their chats. The pane in view stays if its folder stays (`frontAfterChange`). The shell
+   * gets the new list and drops the frames of removed panes. Folders beyond `MAX_PANES` are
+   * named in a notice, once per window.
    *
    * @returns Nothing.
    */
   private sync(): void {
     const workspace = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file');
-    const refs: FolderRef[] = workspace.map((f) => ({ uri: f.uri.toString(), name: f.name }));
+    const refs: FolderRef[] = workspace.map((f) => ({ uri: f.uri.toString(), name: f.name, path: f.uri.fsPath }));
     const { panes, dropped } = paneFolders(refs);
-    const wanted: FolderRef[] = panes.length > 0 ? panes : [{ uri: NO_FOLDER, name: '' }];
+    const wanted: FolderRef[] = panes.length > 0 ? panes : [{ uri: NO_FOLDER, name: '', path: '' }];
     const { start, stop } = folderChanges(
       this.current.map((p) => p.key),
       wanted,
     );
-    const before = this.current[0];
     for (const key of stop) {
       const pane = this.current.find((p) => p.key === key);
       if (pane) void pane.close();
@@ -262,12 +314,9 @@ export class PaneGroup implements vscode.Disposable {
       const old = kept.get(ref.uri);
       if (old && !starting.has(ref.uri)) return old;
       const folder = workspace.find((f) => f.uri.toString() === ref.uri);
-      return new Pane(folder, this.deps, this.passwords, index === 0);
+      return new Pane(folder, ref, this.outlet(ref.uri), this.deps, this.passwords, index === 0);
     });
-    if (this.view && this.current[0] !== before) {
-      before?.chat.releaseView();
-      this.current[0].chat.resolveWebviewView(this.view);
-    }
+    this.setFront(frontAfterChange(this.frontState, this.current.map((p) => p.key)));
     if (dropped.length > 0 && !this.droppedShown) {
       this.droppedShown = true;
       void vscode.window.showInformationMessage(
@@ -276,20 +325,232 @@ export class PaneGroup implements vscode.Disposable {
     }
   }
 
+  // ---------------------------------------------------------------- the pane in view
+
   /**
-   * Take the webview of `calu.chat` (WebviewViewProvider contract) and give it to the first
-   * pane.
+   * Take a new pane in view and pin, save them in the workspace state, and tell the shell, the
+   * chats whose visibility changed, and `deps.onStateChange` (with the pane in view).
+   *
+   * @param next The new state.
+   * @returns Nothing.
+   */
+  private setFront(next: FrontState): void {
+    const changed = next.front !== this.frontState.front || next.pinned !== this.frontState.pinned;
+    this.frontState = next;
+    if (changed) void this.deps.workspaceState.update(FRONT_KEY, next);
+    this.sendPanes();
+    this.updateVisibility();
+    const front = this.front;
+    if (front) this.deps.onStateChange(front);
+  }
+
+  /**
+   * Find the root folder of an editor's file.
+   *
+   * @param editor The editor, or `undefined`.
+   * @returns The folder's URI as a string; `undefined` without an editor or for a file outside
+   *   every root folder.
+   */
+  private editorFolder(editor: vscode.TextEditor | undefined): string | undefined {
+    if (!editor) return undefined;
+    return vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.toString();
+  }
+
+  /**
+   * Follow the active editor (`followEditor`): bring the pane of its folder into view unless
+   * the pin is on or the editor stayed in its folder. Only the shell's frame changes; the view
+   * is not opened and the focus stays where it is.
+   *
+   * @param editor The new active editor, or `undefined`.
+   * @returns Nothing.
+   */
+  private follow(editor: vscode.TextEditor | undefined): void {
+    const editorFolder = this.editorFolder(editor);
+    const target = followEditor({
+      state: this.frontState,
+      panes: this.current.map((p) => p.key),
+      editorFolder,
+      lastEditorFolder: this.lastEditorFolder,
+    });
+    if (editorFolder !== undefined) this.lastEditorFolder = editorFolder;
+    if (target !== undefined) this.setFront({ front: target, pinned: this.frontState.pinned });
+  }
+
+  /**
+   * Make a pane's chat visible without moving the keyboard focus if possible
+   * (`ChatOutlet.reveal`). A resolved view is shown with `WebviewView.show(preserveFocus =
+   * true)`; a view that was never resolved is opened with the `calu.chat.focus` command
+   * (VSCode then moves the focus to it).
+   *
+   * @param key The pane's key.
+   * @param bringIntoView True to bring the pane into view first; false to do nothing unless it
+   *   is in view.
+   * @returns A promise that resolves when the request was made (never rejects).
+   */
+  private async reveal(key: string, bringIntoView: boolean): Promise<void> {
+    if (bringIntoView) {
+      if (this.current.some((p) => p.key === key)) this.setFront({ front: key, pinned: this.frontState.pinned });
+    } else if (this.front?.key !== key) {
+      return;
+    }
+    try {
+      if (this.view) this.view.show(true);
+      else await vscode.commands.executeCommand(`${CHAT_VIEW_ID}.focus`);
+    } catch {
+      // The view container may be unavailable (e.g. during shutdown).
+    }
+  }
+
+  // ---------------------------------------------------------------- the webview
+
+  /**
+   * Make the way from a pane's chat to its frame.
+   *
+   * @param key The pane's key.
+   * @returns The outlet: `post` wraps the message for the shell; `visible` is true while the
+   *   pane is in view and the view is visible; `reveal` is `PaneGroup.reveal`; `stateChanged`
+   *   updates the strip and the badge.
+   */
+  private outlet(key: string): ChatOutlet {
+    const group = this;
+    return {
+      post: (message: HostMessage) => this.post({ type: 'pane', pane: key, message }),
+      get visible(): boolean {
+        return group.view?.visible === true && group.front?.key === key;
+      },
+      reveal: (bringIntoView: boolean) => this.reveal(key, bringIntoView),
+      stateChanged: () => this.sendPanes(),
+    };
+  }
+
+  /**
+   * Send a message to the shell if the view is resolved; drop it otherwise.
+   *
+   * @param message The message.
+   * @returns Nothing.
+   */
+  private post(message: ShellHostMessage): void {
+    void this.view?.webview.postMessage(message);
+  }
+
+  /**
+   * Send the tabs, the pane in view and the pin to the shell if they changed since the last
+   * time, and set the view's badge to the open decisions of all panes.
+   *
+   * @returns Nothing.
+   */
+  private sendPanes(): void {
+    const waiting: Record<string, number> = Object.create(null) as Record<string, number>;
+    let total = 0;
+    for (const pane of this.current) {
+      waiting[pane.key] = pane.chat.waiting;
+      total += pane.chat.waiting;
+    }
+    const front = this.front;
+    if (!front) return;
+    const message: ShellHostMessage = {
+      type: 'panes',
+      tabs: paneTabs(
+        this.current.map((p) => p.ref),
+        front.key,
+        waiting,
+      ),
+      inView: front.key,
+      pinned: this.frontState.pinned,
+    };
+    const text = JSON.stringify(message);
+    if (text !== this.lastPanes && this.view) {
+      this.lastPanes = text;
+      this.post(message);
+    }
+    if (this.view && total !== this.lastBadge) {
+      this.lastBadge = total;
+      this.view.badge = total ? { value: total, tooltip: `${total} step(s) wait for your decision` } : undefined;
+    }
+  }
+
+  /**
+   * Tell each pane's chat whose visibility (`ChatOutlet.visible`) changed since the last
+   * check.
+   *
+   * @returns Nothing.
+   */
+  private updateVisibility(): void {
+    for (const pane of this.current) {
+      const visible = pane.chat.isVisible;
+      if (visible === this.visibleKeys.has(pane.key)) continue;
+      if (visible) this.visibleKeys.add(pane.key);
+      else this.visibleKeys.delete(pane.key);
+      pane.chat.visibilityChanged(visible);
+    }
+  }
+
+  /**
+   * Take the webview of `calu.chat` (WebviewViewProvider contract): load the shell into it and
+   * listen to it. The frames of an earlier webview are gone.
    *
    * @param view The view VSCode resolved.
    * @returns Nothing.
    */
   private resolve(view: vscode.WebviewView): void {
+    for (const s of this.viewListeners.splice(0)) s.dispose();
+    for (const pane of this.current) pane.chat.frameGone();
     this.view = view;
-    view.onDidDispose(() => {
-      if (this.view === view) this.view = undefined;
-    });
-    this.front.chat.resolveWebviewView(view);
+    this.lastPanes = '';
+    this.lastBadge = -1;
+    const media = vscode.Uri.joinPath(this.deps.extensionUri, 'media');
+    const dist = vscode.Uri.joinPath(this.deps.extensionUri, 'dist');
+    view.webview.options = { enableScripts: true, localResourceRoots: [media, dist] };
+    view.webview.html = renderShellHtml(view.webview, this.deps.extensionUri);
+    this.viewListeners.push(
+      view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw)),
+      view.onDidChangeVisibility(() => this.updateVisibility()),
+      view.onDidDispose(() => {
+        if (this.view !== view) return;
+        this.view = undefined;
+        for (const s of this.viewListeners.splice(0)) s.dispose();
+        for (const pane of this.current) pane.chat.frameGone();
+        this.updateVisibility();
+      }),
+    );
+    this.sendPanes();
+    this.updateVisibility();
   }
+
+  /**
+   * Handle a message of the shell (validated with `parseShellMessage`; invalid ones are
+   * dropped).
+   *
+   *     shellReady       the shell (re)loaded: every frame is new; the panes are sent again
+   *     pane             to that pane's chat (`ChatViewProvider.receive`)
+   *     showPane         a tab click: that pane comes into view
+   *     setPin           the pin is switched
+   *
+   * @param raw The message as received.
+   * @returns Nothing.
+   */
+  private receive(raw: unknown): void {
+    const message = parseShellMessage(raw);
+    if (!message) return;
+    switch (message.type) {
+      case 'shellReady':
+        for (const pane of this.current) pane.chat.frameGone();
+        this.lastPanes = '';
+        this.sendPanes();
+        return;
+      case 'pane':
+        this.current.find((p) => p.key === message.pane)?.chat.receive(message.message);
+        return;
+      case 'showPane':
+        if (this.current.some((p) => p.key === message.pane)) this.setFront({ front: message.pane, pinned: this.frontState.pinned });
+        return;
+      case 'setPin':
+        this.setFront({ front: this.frontState.front, pinned: message.pinned });
+        return;
+    }
+  }
+
+  // ---------------------------------------------------------------- passwords
 
   /**
    * After a password was accepted: unlock, with that password and without a prompt, every
