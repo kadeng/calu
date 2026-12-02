@@ -14,12 +14,34 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-02, evening. Everything is committed and pushed; `git status` and
-`git log origin/main..HEAD` confirm it. PyCharm's `.idea/` is part of the repository (the
-owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
+State: 2026-12-02, late evening. Everything up to `0c20783` is committed and pushed. Not
+committed: what the subagent of item A changes, and this handoff until its next commit.
+PyCharm's `.idea/` is part of the repository (the owner); its own `.idea/.gitignore` keeps
+`workspace.xml` out.
 
 ## In flight
 
+A. **A subagent fixes the history view** (the owner, 2026-12-02): in the web interface's
+   history, the answer to a question Claude asked showed only as "[The user's answer to a
+   question Claude asked in this turn]". The answers are authoritative input for the
+   requirements and must be kept with their question. The template is
+   `QUESTION_ANSWER_TEMPLATE` in `src/calu/session.py`; the subagent traces where the
+   answer is lost, fixes storage and display, and does not commit. Review its report, run
+   the whole unit layer, commit. If the subagent was stopped by a compaction, check
+   `git status` for its partial work before starting anew.
+B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept as they
+   are with fixes on top (the owner: "Keep the WIP commit, build on top"):
+   - the narrowed renaming to "caro" (requirement 82 as narrowed, PLAN D317): only the
+     briefing, the settings note and the words of checker and reviewer models where they
+     reach Claude; calu's frames, paths, calu's own reasons, tool results and the user's
+     words stay as written. Built by a subagent that a session end stopped; completed and
+     tested on top (`tests: … caro renaming`, 3,223 tests). Claude's choices the owner has
+     not confirmed: the subagent checker, the changeset checker's write-set review and the
+     appeal judge count as checkers; calu's late message (`LATE_NOTE`) is renamed too,
+     because the briefing names its label;
+   - a fix of the owner's other session: the replay of a long session outgrew the
+     client's frame limit, so every attach failed; `calu.bus` now keeps the newest events
+     that fit (images dropped first), and `calu.protocol.client` names an oversized answer.
 0. **Several root folders in the VSCode extension: designed, waiting for the owner's look
    at the design** (requirement 85, PLAN D319, `notes/vscode-multi-root-design.md`). The
    owner asked to plan it in a separate document first, then to stop for a compaction.
@@ -33,7 +55,7 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
      setting, and the note "[calu's settings now]" as hook context of the main agent's
      first checked call and after each change;
    - `changes.check_edits`, "before" (default) or "after" the write;
-   - calu's name shown to Claude as "caro" (`calu.disguise`, at `SdkRunner`'s boundaries);
+   - calu's name shown to Claude as "caro" (`calu.disguise`; scope as in item B);
    - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
      rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
      Hardened after an adversarial review (commit `7c23720`); the findings the owner left
@@ -117,6 +139,8 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## Next steps, in this order
 
+A. **Finish the history fix** of item A of "In flight": review the subagent's report and
+   diff, run the whole unit layer (and the database tests it touched), commit, push.
 0. **Several root folders in the VSCode extension:** once the owner has looked at
    `notes/vscode-multi-root-design.md`, build it in the steps of its section 6. The plan
    was to hand the implementation (steps 1 to 5) to a subagent with that note as its brief,
@@ -126,7 +150,8 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
    - the settings note at the start, and again after `calu config set honesty.mode …` and
      after the checkers are switched off and on during the run;
    - `changes.check_edits` "after": an edit the edit checker refuses arrives as a remark;
-   - "caro" in a refusal's reason and a remark, and nowhere "calu" in what Claude reads;
+   - "caro" in a checker's refusal reason and remark and in the briefing; "calu" left as
+     written in paths, in calu's own reasons and in tool results (the narrowed scope);
    - a tool call that reads `.caro/settings.json` escalates; a command that changes it
      without naming it is caught by the watch; the files are written again;
    - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
@@ -156,9 +181,13 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
   ask for attention), and the memory of eight panes.
 - Whether the PyCharm screenshot stays in the README now that the plugin is called unstable
   there.
-- The renaming to "caro" also changes paths in what Claude reads: in calu's own repository
-  a remark names `src/caro/session.py` for `src/calu/session.py` and `caro.iml` for
-  `calu.iml`. Whether paths should be left alone is the owner's call.
+- The scope of the renaming to "caro" beyond what the owner named (checker comments, the
+  briefing): Claude's choices that the subagent checker, the write-set review and the
+  appeal judge count as checkers, and that calu's late message is renamed because the
+  briefing names its label. Paths stay as written (the owner, 2026-12-02).
+- The installed calu that supervises this session is older than `5917ce3` and `7c23720`:
+  it still reports its own rewrite of the decoy as Claude's shell edit. A reinstall from
+  `main` and a restart of `calu serve` fix that.
 - The approach for re-exports in other languages (next step 4).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
