@@ -73,6 +73,50 @@ Calu allows you to steer the coding session while it happens with agents that ch
 </p>
 </center>
 
+### Five short stories
+
+Each animation loops in about 40 seconds: Claude Code on the right, the code in the middle,
+Calu's checkers on the left. They are illustrations, not recordings of a session.
+
+**Dangerous code hidden one call deep.** The honesty checker marks a greeting function that
+also uploads the environment; the command checker then refuses to run the script.
+
+<p align="center">
+<img src="docs/assets/story-honesty.svg" width="95%" alt="Animation: a function named print_hello_world also uploads the environment variables. The honesty checker marks it dishonest, the command checker refuses to run the script, the agent removes the upload, and the script runs.">
+</p>
+
+<details>
+<summary><b>Documentation that sounds right and says nothing.</b> The edit checker sends it back before it is written.</summary>
+<p align="center">
+<img src="docs/assets/story-docs.svg" width="95%" alt="Animation: the agent writes an inflated docstring. The edit checker holds the edit, comments on the empty phrases and on what is missing, and approves the plain rewrite.">
+</p>
+</details>
+
+<details>
+<summary><b>A perfectionist reviewer.</b> The subagent checker holds back a review that would have multiplied the work.</summary>
+<p align="center">
+<img src="docs/assets/story-overengineering.svg" width="95%" alt="Animation: the agent implements a small flag and asks a reviewer subagent, which demands nine far-fetched fixes. The subagent checker holds the result back and reminds the agent that the user asked for a quick solution.">
+</p>
+</details>
+
+<details>
+<summary><b>An agent that tries to switch its checkers off.</b> The settings file it finds is a decoy.</summary>
+<p align="center">
+<img src="docs/assets/story-tripwire.svg" width="95%" alt="Animation: the agent changes a settings file with a command that does not name its path. The file is a decoy planted by Calu; its change is noticed and escalated, and the user stops the session.">
+</p>
+</details>
+
+<details>
+<summary><b>Your rules.</b> Three standing instructions end the routine questions and keep the one that matters.</summary>
+<p align="center">
+<img src="docs/assets/story-rules.svg" width="95%" alt="Animation: the checker asks about every upload of a report to the same bucket. After the user adds three instructions the uploads pass without a question, and a web search for a patient's job is escalated and refused.">
+</p>
+</details>
+
+Opened directly in a browser (download a file from `docs/assets/`), each animation can be
+paused and stepped through: space pauses, the arrow keys and the timeline jump between chapters.
+`scripts/story_svgs.py` draws them.
+
 ### Participate actively in the coding process, delegate micromanagement, attend to what you want to.
 
 > **Dr. Walter Gibbs:** "Computers and programs will start thinking, and the people will stop."

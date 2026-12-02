@@ -36,6 +36,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `pyproject.toml` | Package, dependencies, ruff, pyright and pytest settings |
 | `docker-compose.yml`, `docker/dev.Dockerfile` | Development system `dev` and test database `caludb` |
 | `scripts/wsl-test.sh` | Format check, lint, type check and tests in WSL |
+| `scripts/story_svgs.py` | Draws the README's five animated stories, `docs/assets/story-*.svg` (SMIL animations that play inside `<img>` on GitHub; an embedded script adds pause and chapter controls when a file is opened directly). The SVG files are generated: change the script and run `uv run python scripts/story_svgs.py` |
 | `scripts/db-tests.sh` | The database layer (`uv run pytest -m 'db and not live and not browser'`, extra pytest arguments passed on); the form a sandboxed Calu session can run outside the sandbox (DOCUMENTATION.md, "Developing Calu inside Calu") |
 | `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, and the installed wheel |
 | `.github/workflows/release.yml` | Builds the wheel for a `v*` tag and publishes it to PyPI; needs a one-time PyPI and environment setup, described at the top of the file |

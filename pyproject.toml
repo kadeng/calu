@@ -91,6 +91,8 @@ convention = "google"
 # Tests and the manual scripts may block briefly on file system access and poll with sleep.
 # Test functions document themselves by name; helpers in tests still need contracts by convention.
 "tests/**" = ["async-function-with-timeout", "async-busy-wait", "blocking-path-method-in-async-function", "run-process-in-async-function", "D", "DOC"]
+# The story generator writes SVG markup in long f-strings and draws "×" and "✓" on purpose.
+"scripts/story_svgs.py" = ["line-too-long", "ambiguous-unicode-character-string"]
 "scripts/manual/**" = ["async-busy-wait", "blocking-open-call-in-async-function", "blocking-path-method-in-async-function", "D", "DOC", "module-import-not-at-top-of-file", "line-too-long"]
 
 [tool.pytest.ini_options]
