@@ -443,5 +443,5 @@ def test_a_slow_scan_lengthens_the_wait_within_bounds():
 
 
 def test_the_capabilities_name_what_the_specification_defines():
-    assert files.CAPABILITIES == ("cwd", "ping", "paths", "fs", "fs.watch")
+    assert files.CAPABILITIES == ("cwd", "ping", "paths", "fs", "fs.watch", "question")
     assert [files.PATH_REFUSED, files.NO_MANIFEST] == [-32030, -32039]

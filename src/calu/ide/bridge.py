@@ -11,13 +11,19 @@
                                                           │     calu.ide.database)
           ide.status ─────────────────────────────────────┼─► calu.doctor, PATH
                                                           │
-          ide.paths, ide.fs.* ────────────────────────────┴─► FileSync (calu.ide.filesync):
-                                                                the project's files, for an
-                                                                editor that works on a copy
+          ide.paths, ide.fs.* ────────────────────────────┼─► FileSync (calu.ide.filesync):
+                                                          │     the project's files, for an
+                                                          │     editor that works on a copy
+                                                          │
+          ide.question.* ─────────────────────────────────┴─► QuestionDesk (calu.ide.question):
+                                                                read-only Claude Code sessions
+                                                                that answer questions about
+                                                                the code, beside calu's sessions
 
 The method table, the error codes and the notifications are specified in
 `agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
-`agent/records/notes/jetbrains-sync-spec.md`. One session is attached at a time: an attach
+`agent/records/notes/jetbrains-sync-spec.md`, those of the code questions in
+`agent/records/notes/code-question-design.md`. One session is attached at a time: an attach
 while one is attached detaches first. The bridge never asks on a terminal; a credential that
 needs a password is the error `NEEDS_PASSWORD`, and the request is repeated with `password`.
 
@@ -63,6 +69,7 @@ from calu.ide.files import CAPABILITIES
 from calu.ide.filesync import FileSync
 from calu.ide.link import Endpoint, SessionLink
 from calu.ide.presets import model_of, presets
+from calu.ide.question import OpenEngine, QuestionDesk, claude_engine
 from calu.protocol.client import RequestFailed, first_set, probe
 from calu.protocol.messages import PROTOCOL_VERSION
 from calu.session_requests import SessionRequest
@@ -245,6 +252,7 @@ class Bridge:
         start_wait_s: float | None = None,
         hostname: str | None = None,
         user: str | None = None,
+        question_engine: OpenEngine = claude_engine,
         **file_options: Any,
     ) -> None:
         """Create the bridge; `Peer` calls `handle` and `after_response`.
@@ -260,6 +268,8 @@ class Bridge:
                 `calu.session_requests.START_WAIT_S`.
             hostname: The host `ide.start` asks a session for; None uses this host's name.
             user: The OS user `ide.start` asks a session for; None uses this process's.
+            question_engine: Opens the read-only session of a code question
+                (`calu.ide.question.QuestionDesk`); the default starts Claude Code.
             **file_options: Further arguments of `calu.ide.filesync.FileSync` (`poll_s`,
                 `quiet_s`, `upload_idle_s`, `max_file_bytes`).
         """
@@ -285,8 +295,11 @@ class Bridge:
             self.workspace, self.notify, tasks, self._report_user_edit, **file_options
         )
         """The file requests (`ide.paths`, `ide.fs.*`) and the change notifications."""
+        self.questions = QuestionDesk(self.workspace, self.notify, tasks, question_engine)
+        """The code questions (`ide.question.*`): read-only sessions in the workspace."""
         self._handlers: dict[str, Handler] = {
             **self.files.handlers,
+            **self.questions.handlers,
             "ide.ping": self._ping,
             "ide.initialize": self._initialize,
             "ide.status": self._status,
@@ -354,18 +367,21 @@ class Bridge:
         """Send a notification to the editor.
 
         Args:
-            method: "session.event", "ide.link", "ide.log" or "ide.fs.changed".
+            method: "session.event", "ide.link", "ide.log", "ide.fs.changed",
+                "ide.question.event" or "ide.question.lookup".
             params: Its params.
         """
         if self.peer is not None:
             await self.peer.notify(method, params)
 
     async def close(self) -> None:
-        """End the bridge's work: detach from the session and end the file requests.
+        """End the bridge's work: detach from the session, end the file requests and questions.
 
         Side effects: revokes a minted token; removes the temporary files of uploads that
-        were still open and stops the file watcher.
+        were still open and stops the file watcher; ends the read-only sessions of the code
+        questions.
         """
+        await self.questions.close()
         await self.files.close()
         async with self._attaching:
             await self._detach()
