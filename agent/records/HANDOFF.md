@@ -14,11 +14,19 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-02, afternoon. Everything is committed and pushed; `git status` and
-`git log origin/main..HEAD` confirm it.
+State: 2026-12-02, evening. Everything is committed and pushed; `git status` and
+`git log origin/main..HEAD` confirm it. Untracked: `.idea/`, which PyCharm writes while the
+owner has the project open; leave it alone until the owner decides about `.gitignore`.
 
 ## In flight
 
+0. **Several root folders in the VSCode extension: designed, waiting for the owner's look
+   at the design** (requirement 85, PLAN D319, `notes/vscode-multi-root-design.md`). The
+   owner asked to plan it in a separate document first, then to stop for a compaction.
+   Eight declared panes, one per root folder, each with its own bridge and retained
+   webview; tabs at the bottom that blink for attention; the pane follows the active
+   editor. The probe extension of the measurement lies outside the repository in
+   `~/.cache/calu-tabs-probe` and is uninstalled from the Cua desktop.
 1. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
    Claude Code** (requirements 79 to 83, PLAN D315 to D318):
    - the fixed briefing in the system prompt (`calu.briefing.BRIEFING`), which names no
@@ -28,6 +36,10 @@ State: 2026-12-02, afternoon. Everything is committed and pushed; `git status` a
    - calu's name shown to Claude as "caro" (`calu.disguise`, at `SdkRunner`'s boundaries);
    - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
      rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
+     Hardened after an adversarial review (commit `7c23720`); the findings the owner left
+     open are deliberately not written into the repository;
+   - the status bar's default of three lines (Done, Now, For you or Next), replaceable by
+     the user's instructions (requirement 84).
    Only an earlier version of the briefing ran with a real Claude Code (`test-plan.md` AC).
    This session itself runs a build that has the settings note: it arrived in my hook
    context, worded with "caro".
@@ -70,8 +82,11 @@ State: 2026-12-02, afternoon. Everything is committed and pushed; `git status` a
   `~/.caro/` in a home directory. `tests/conftest.py` sends the home below each test's
   `tmp_path`; a harness that starts a session outside pytest must switch
   `built_in_rules.decoys` off (as `extensions/vscode/test/integration/scripted_session.py`
-  does). Never touch a `.caro` folder on this machine: the owner's instruction, and the
-  built-in rule escalates it.
+  does). Never touch a `.caro` folder on this machine, and do not name one in a command
+  (I did once with an `ls`): the owner's instruction, and the built-in rule escalates it.
+- **Files written by the owner's IDE during my commands** (PyCharm's `.idea/`, a saved
+  file) are attributed to my command by the check of shell edits, which sends a remark for
+  each. A known limit of that check; say so, and leave the files alone.
 - **The shipped test markers of the checkers work on this machine too.** A command of
   mine that holds one (the "test-deny" marker of the shipped instructions) is refused by
   the calu that supervises this session. Do not write around it. To trigger a checker in
@@ -102,6 +117,10 @@ State: 2026-12-02, afternoon. Everything is committed and pushed; `git status` a
 
 ## Next steps, in this order
 
+0. **Several root folders in the VSCode extension:** once the owner has looked at
+   `notes/vscode-multi-root-design.md`, build it in the steps of its section 6. The plan
+   was to hand the implementation (steps 1 to 5) to a subagent with that note as its brief,
+   and to review and run the UI test (step 6) myself.
 1. **A run with a real Claude Code of what item 1 of "In flight" lists**, in the container
    under `calu serve --sudo`, recorded as `test-plan.md` section AD:
    - the settings note at the start, and again after `calu config set honesty.mode …` and
@@ -132,6 +151,11 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 
 - The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
+- The design for several root folders in VSCode (next step 0), with its open points: a
+  bridge per folder started with the folder (Claude's choice, so background sessions can
+  ask for attention), and the memory of eight panes.
+- Whether `.idea/` goes into `.gitignore`; whether the PyCharm screenshot stays in the
+  README now that the plugin is called unstable there.
 - The approach for re-exports in other languages (next step 4).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
