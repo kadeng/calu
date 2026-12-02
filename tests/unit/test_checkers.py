@@ -303,11 +303,13 @@ def test_cache_points_reuse_the_previous_check(tmp_path: Path):
 
 
 def test_the_guide_names_every_tool_a_checker_has(tmp_path: Path) -> None:
-    """DOCUMENTATION.md claims a checker has exactly five tools, all reads (D123).
+    """DOCUMENTATION.md names every tool a checker has, all reads (D123): three reading tools
+    for every checker, and two more for the changeset checker (the step times and the changed
+    files).
 
     That claim is part of the security argument -- "a checker cannot edit your code, run a
     command or send your source anywhere" -- so it must not be able to go stale quietly. Adding
-    a tool to `calu.checkers.tools` fails this test until the guide says so.
+    a tool to `calu.checkers.tools` fails this test until the guide names it and its counts.
     """
     from calu.checkers.tools import CodeTools, StepTime
 
