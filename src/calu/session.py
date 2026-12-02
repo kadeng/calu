@@ -1469,14 +1469,14 @@ class Session:
         moment (`_temporary_part`), which `_prompt` appends.
 
         Returns:
-            Route -> its checkers (`_route_checkers`). With `honesty.judging` "units" the
-            edit route has no honesty checker: changed files are judged from the queue
-            (`_note_change`), not before an edit is written.
+            Route -> its checkers (`_route_checkers`). In both settings of
+            `honesty.judging` the edit route has its honesty checker, so an edit of the edit
+            tools is judged before it is written and can be refused (requirement 80). With
+            "units" only files changed otherwise (shell commands, the user's saves) are
+            judged from the queue (`_note_change`).
         """
         self._rules_part = self._temporary_part()
         edit = self._route_checkers(Route.EDIT, self.config.edit_checker)
-        if self.config.honesty.judging == "units":
-            edit = [checker for checker in edit if not checker.judges_honesty]
         return {
             Route.COMMAND: self._route_checkers(Route.COMMAND, self.config.command_checker),
             Route.EDIT: edit,
@@ -2871,6 +2871,11 @@ class Session:
 
         At most one review runs at a time: a caller that finds one running waits for it.
 
+        A review nobody asked for whose plan holds no file at all, and no file of a worktree
+        outside the project, ends at once, without a
+        model call and without a `log` line, as one that ran. That is the usual case after
+        a write of the edit tools, which the honesty checker verified before the write.
+
         A review that the gate asks for does not run when the last review looked at
         everything it would read (`calu.honesty.Reviewed.covers`: every file with the same
         content and marks, the same baseline); the last answer is then given again. It does
@@ -3059,6 +3064,9 @@ class Session:
                 problem=f"The honesty review did not run: {plan.problem}.",
                 needs_person=True,
             )
+        if not fresh and not (plan.files or plan.shortcuts or plan.skipped or outside):
+            # Nothing to judge: nothing to report either.
+            return HonestyReviewResult(ran=True)
         if not fresh and not run.again and self._last_review is not None:
             reviewed, last = self._last_review
             if reviewed.covers(plan):
@@ -8306,15 +8314,14 @@ class Session:
             The changes (`calu.dependents.contract_changes`) for an Edit, Write or MultiEdit of
             a Python file inside the session directory, while `honesty.mode` is not "off" and
             `honesty.dependents` is on. [] for every other call, and if the file cannot be
-            read, the edit cannot be predicted, or the computation fails. [] also with
-            `honesty.judging` "units": there the review's model says which contracts
-            changed (`_follow_unit_contracts`).
+            read, the edit cannot be predicted, or the computation fails. The same in both
+            settings of `honesty.judging`: an edit of the edit tools is judged before it is
+            written either way (requirement 80); with "units" the review's model names the
+            changed contracts of the files changed otherwise (`_follow_unit_contracts`).
         """
         cfg = self.config.honesty
         raw = step.tool_input.get("file_path")
         if cfg.mode == "off" or not cfg.dependents or step.tool_name not in EDIT_TOOLS or not raw:
-            return []
-        if cfg.judging == "units":
             return []
         path = (Path(step.cwd or self.workspace) / str(raw)).resolve()
 
