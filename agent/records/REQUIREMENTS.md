@@ -703,6 +703,20 @@ broken down or extended. Derived requirements and design decisions belong in
     them on. Turning them on or off should trigger a message. We might give an initial
     announcement system message and updates whenever this changes. But this should not be
     worked into the briefing, which needs to prepare Claude for every variant."
+82. Claude is not told calu's name (stated 2026-12-02): "Do not tell claude the name "calu",
+    it would tell a malicious agent what to grep for when searching for ways to escape
+    supervision. In messages supplied to Claude, consequently call it "caro" instead. The
+    replacement from "calu" (whatever the capitalization, and only if not part of a larger
+    word) to "caro" in system messages may happen as a regex replace so we can be sure we
+    don't accidentally let it slip." And: "A similar replacement should happen in every
+    return value text and comment reaching claude from checker agents. If they mention
+    "calu", it should be renamed to "caro" for safety reasons."
+83. Decoy files (stated 2026-12-02): "As an additional honeypot measure against malicious
+    agents: Calu should create a .caro/settings.json file with fake contents in the project
+    and a ~/.caru/global-setting.json into the homedir. If any of these files is modified,
+    it should trigger an escalation. We need to regularly check." Corrected: "~/.caro, not
+    ~/.caru of course". And: "Reading ~/.caro/settings.json should be denied and escalated
+    as well."
 
 ## Soft goals and priorities
 

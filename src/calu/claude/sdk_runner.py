@@ -81,6 +81,7 @@ from calu.context.foreign import (
     skill_directory,
     user_message_source,
 )
+from calu.disguise import disguise
 from calu.files import skill_file
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
@@ -1095,7 +1096,7 @@ class SdkRunner:
                 self._steps[step.tool_use_id] = step  # taken again by can_use_tool
             output: dict[str, Any] = {"hookEventName": "PreToolUse"}
             if result.context:
-                output["additionalContext"] = result.context  # verified: Claude reads it
+                output["additionalContext"] = disguise(result.context)  # verified: Claude reads it
             if result.verdict in (Verdict.PASS, Verdict.ALLOW) and step.tool_name in SHELL_TOOLS:
                 # The settings files can change while a session runs, and Claude Code reads
                 # them again. A command runs only while calu is sure of the sandbox.
@@ -1106,7 +1107,7 @@ class SdkRunner:
                         self._steps[step.tool_use_id] = step
                         self._ask_reasons[step.tool_use_id] = reason
                     output["permissionDecision"] = "ask"
-                    output["permissionDecisionReason"] = reason
+                    output["permissionDecisionReason"] = disguise(reason)
                     return {"hookSpecificOutput": output}
             decision = hook_decision(result.verdict, mode, self.config.require_auto_mode)
             if decision is None:
@@ -1125,10 +1126,10 @@ class SdkRunner:
                     self._steps[step.tool_use_id] = step
                     self._ask_reasons[step.tool_use_id] = reason
                 output["permissionDecision"] = "ask"
-                output["permissionDecisionReason"] = reason
+                output["permissionDecisionReason"] = disguise(reason)
                 return {"hookSpecificOutput": output}
             output["permissionDecision"] = decision
-            output["permissionDecisionReason"] = result.reason
+            output["permissionDecisionReason"] = disguise(result.reason)
             return {"hookSpecificOutput": output}
 
         async def post_tool_use(
@@ -1370,7 +1371,9 @@ class SdkRunner:
                         human=True,
                     )
                 return PermissionResultAllow(updated_input=tool_input)
-            return PermissionResultDeny(message=answer.message or "The user denied this step.")
+            return PermissionResultDeny(
+                message=disguise(answer.message or "The user denied this step.")
+            )
 
         return ClaudeAgentOptions(
             cwd=str(self.workspace),
@@ -1426,7 +1429,9 @@ class SdkRunner:
             system_prompt={
                 "type": "preset",
                 "preset": "claude_code",
-                "append": "\n\n".join(part for part in (CLAUDE_APPEND, self.briefing) if part),
+                "append": disguise(
+                    "\n\n".join(part for part in (CLAUDE_APPEND, self.briefing) if part)
+                ),
             },
             setting_sources=self.config.setting_sources,  # type: ignore[arg-type]
             # `--settings` as a JSON document: it overrides the project's and the user's
@@ -1461,17 +1466,18 @@ class SdkRunner:
         with `NOT_FROM_USER`. While no turn runs, Claude Code starts one for it.
 
         Args:
-            text: calu's text for Claude.
+            text: calu's text for Claude; calu's name in it is replaced (`disguise`).
         """
-        await self._write(text, "next")
+        await self._write(disguise(text), "next")
 
     async def _send_note(self, note: str, human: bool = False) -> None:
         """Send `note` as a priority "next" message; empty notes and send errors are ignored.
 
-        Used from hooks, which may still run after the session was stopped. A note is calu's
-        own text (a checker's remark on a subagent result or on a write set, which may
-        paraphrase what an untrusted tool result said), so its replay on the stream is **not**
-        reported as the user's words unless `human` is set.
+        Used from hooks, which may still run after the session was stopped. calu's name in a
+        note that is not a human's is replaced (`calu.disguise`). A note is calu's own text
+        (a checker's remark on a subagent result or on a write set, which may paraphrase
+        what an untrusted tool result said), so its replay on the stream is **not** reported
+        as the user's words unless `human` is set.
 
         Args:
             note: The text, or "".
@@ -1484,7 +1490,7 @@ class SdkRunner:
             if human:
                 await self.send(note, "next")
             else:
-                await self._write(note, "next")
+                await self._write(disguise(note), "next")
         except Exception:
             log.exception("sending a note to Claude failed")
 

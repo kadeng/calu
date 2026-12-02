@@ -494,6 +494,12 @@ appeal is offered. It goes with Claude's first checked tool call of a run, and a
 next one after any of these changed, whoever changed it. The texts are in
 `src/calu/briefing.py`.
 
+**Claude does not read the name "Calu".** In everything Calu or its checkers tell Claude (the
+briefing, the reasons of refused calls, remarks, notes and Calu's own messages) the word
+"calu", in any capitalization and not as part of a longer word, is replaced by "caro". An
+agent that looks for a way around its supervision should not learn what to search for. Your
+own messages are passed on as you wrote them. The replacement is in `src/calu/disguise.py`.
+
 Two further models support the checkers. Neither decides anything:
 
 - The **narrator** retells Claude's text and thinking in indirect speech.

@@ -200,6 +200,26 @@ async def test_auto_mode_decides_after_a_checker_pass(tmp_path: Path):
         assert out["permissionDecision"] == verdict.value
 
 
+class NamingGate(AllowAll):
+    async def pre_tool_use(self, step):
+        return GateResult(
+            Verdict.DENY,
+            reason="calu refuses this: the checker says Calu's rule applies",
+            context="A remark of calu's edit checker.",
+        )
+
+
+@pytest.mark.anyio
+async def test_a_checkers_reason_and_remark_reach_claude_with_calus_name_replaced(tmp_path: Path):
+    """The owner, 2026-12-02: what a checker or calu says reaches Claude with "caro" for
+    calu's name, in the refusal's reason and in the context of the call."""
+    out = await run_hook(tmp_path, NamingGate(), "auto")
+    assert out["permissionDecisionReason"] == (
+        "caro refuses this: the checker says Caro's rule applies"
+    )
+    assert out["additionalContext"] == "A remark of caro's edit checker."
+
+
 @pytest.mark.anyio
 async def test_an_explicit_allow_overrules_the_classifier(tmp_path: Path):
     """ALLOW is the deliberate exception: the step runs whatever auto mode would say (D21)."""
@@ -587,7 +607,7 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
 def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Path) -> None:
     """Unset, the SDK passes `--system-prompt ""`, which leaves Claude without Claude Code's
     prompt; the preset keeps it and appends the sentence on source references, and after it
-    the briefing about calu when the runner has one."""
+    the briefing about calu when the runner has one, with calu's name replaced."""
     from calu.claude.sdk_runner import CLAUDE_APPEND
 
     options = SdkRunner(tmp_path, ClaudeConfig())._options(AllowAll(), None)
@@ -601,8 +621,8 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
     assert briefed._options(AllowAll(), None).system_prompt == {
         "type": "preset",
         "preset": "claude_code",
-        "append": CLAUDE_APPEND + "\n\n# Supervision by calu",
-    }
+        "append": CLAUDE_APPEND + "\n\n# Supervision by caro",
+    }, "Claude reads calu's name as caro (calu.disguise)"
 
 
 # Background subagents: Claude Code's default, and what its tool result reports (2026-11-25)
