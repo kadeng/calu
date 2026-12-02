@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FolderTab } from '../../src/shared/folderTabs';
 import {
   keepPanes,
+  hostHandlesKey,
   keyEventInit,
   paneState,
   shellState,
@@ -71,6 +72,24 @@ describe('keyEventInit', () => {
 
   it('passes on nothing the chat already handled', () => {
     expect(keyEventInit({ ...ctrlShiftP, defaultPrevented: true })).toBeUndefined();
+  });
+});
+
+describe('hostHandlesKey', () => {
+  const key = (k: string, over: Partial<KeyLike> = {}) => ({ key: k, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...over });
+
+  it('names the keys VSCode handles itself: select all, copy, cut, paste, undo, redo, find, save, print', () => {
+    for (const k of ['a', 'c', 'x', 'v', 'z', 'y', 'f', 's', 'p', 'A', 'V']) expect(hostHandlesKey(key(k))).toBe(true);
+    expect(hostHandlesKey(key('v', { ctrlKey: false, metaKey: true }))).toBe(true);
+    expect(hostHandlesKey(key('Insert', { ctrlKey: false, shiftKey: true }))).toBe(true);
+  });
+
+  it('leaves other keys to the frame: plain letters, other shortcuts, alt combinations', () => {
+    expect(hostHandlesKey(key('a', { ctrlKey: false }))).toBe(false);
+    expect(hostHandlesKey(key('k'))).toBe(false);
+    expect(hostHandlesKey(key('c', { altKey: true }))).toBe(false);
+    expect(hostHandlesKey(key('Insert', { ctrlKey: false }))).toBe(false);
+    expect(hostHandlesKey(key('Enter'))).toBe(false);
   });
 });
 

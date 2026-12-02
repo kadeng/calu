@@ -43,10 +43,12 @@ body {
   visibility: hidden;
 }
 
-/* One row of tabs, one per folder, and the pin at the end. */
+/* The tabs, one per folder, and the pin at the end. Tabs that do not fit in one row go on
+   the next, so that a folder's name stays readable in a narrow side bar. */
 #strip {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 2px;
   padding: 2px 4px;
@@ -70,10 +72,10 @@ body {
   cursor: pointer;
 }
 
+/* A tab keeps the width of its name; only a name longer than 14em is cut with an ellipsis. */
 .pane-tab {
-  flex: 0 1 auto;
-  min-width: 2.5em;
-  max-width: 14em;
+  flex: 0 0 auto;
+  max-width: min(14em, 100%);
   overflow: hidden;
 }
 
@@ -112,27 +114,56 @@ body {
   border-color: var(--vscode-focusBorder);
 }
 
-/* A folder whose session needs the user: the tab blinks. */
+/* The pin's drawing: lines in the button's text colour; filled while the pin is on. */
+.pin-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pane-pin.on .pin-icon {
+  fill: currentColor;
+}
+
+/* A folder whose session needs the user: the tab blinks between an outline in the warning
+   colour and a tab filled with it. */
 .pane-tab.attention {
-  color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
-  animation: pane-attention 1.2s ease-in-out infinite;
+  color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+  border-color: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
+  font-weight: 600;
+  animation: pane-attention 1.2s steps(1, end) infinite;
 }
 
 @keyframes pane-attention {
   0%,
   100% {
+    color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
     background: transparent;
   }
   50% {
-    background: var(--vscode-inputValidation-warningBackground, var(--vscode-editorWarning-foreground));
+    color: var(--vscode-editor-background, #000);
+    background: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
   }
 }
 
-/* Without motion: a steady highlight. */
+/* The tab of the chat in view does not blink: the user sees that chat. It keeps the border of
+   the current tab, so it can be told from the others, and the warning colour for its text. */
+.pane-tab.current.attention {
+  animation: none;
+  border-color: var(--vscode-focusBorder);
+  background: var(--vscode-tab-activeBackground, transparent);
+}
+
+/* Without motion: steadily filled. */
 @media (prefers-reduced-motion: reduce) {
-  .pane-tab.attention {
+  .pane-tab.attention:not(.current) {
     animation: none;
-    background: var(--vscode-inputValidation-warningBackground, var(--vscode-editorWarning-foreground));
-    border-color: var(--vscode-inputValidation-warningBorder, var(--vscode-editorWarning-foreground));
+    color: var(--vscode-editor-background, #000);
+    background: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
   }
 }

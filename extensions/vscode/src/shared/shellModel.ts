@@ -129,6 +129,23 @@ export function keyEventInit(event: KeyLike): KeyCopyInit | undefined {
   };
 }
 
+/**
+ * Tell whether VSCode does a key's work itself in a webview and keeps the browser from doing
+ * it: select all, copy, cut, paste (also shift+insert), undo, redo, find, save and print.
+ * VSCode cancels these keys in the webview's own document and runs an edit command on that
+ * document instead. A frame must cancel them too, or its browser default would do the work a
+ * second time (design section 2b; the shell passes the edit command into the frame in view).
+ *
+ * @param event A keydown event.
+ * @returns True for ctrl or cmd, without alt, with one of a, c, x, v, z, y, f, s, p in either
+ *   case, and for shift+insert.
+ */
+export function hostHandlesKey(event: Pick<KeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): boolean {
+  if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Insert') return true;
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  return ['a', 'c', 'x', 'v', 'z', 'y', 'f', 's', 'p'].includes(event.key.toLowerCase());
+}
+
 /** One button of the strip. */
 export interface StripTab {
   /** The pane's key, sent with `showPane` on a click. */
