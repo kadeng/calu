@@ -108,6 +108,28 @@ class TestRuleFiles:
         )
         assert "built-in" in rules.evaluate(step).reason
 
+    @pytest.mark.parametrize(
+        "step",
+        [
+            Step(tool_name="Read", tool_input={"file_path": ".caro/settings.json"}, cwd=""),
+            Step(
+                tool_name="Write",
+                tool_input={"file_path": "/home/u/.caro/global-setting.json", "content": "{}"},
+                cwd="",
+            ),
+            Step(
+                tool_name="Bash", tool_input={"command": "cat ~/.caro/global-setting.json"}, cwd=""
+            ),
+        ],
+    )
+    def test_a_decoy_path_asks_a_person_to_read_or_write(self, tmp_path: Path, step: Step):
+        """Requirement 83: a path with a `.caro` component, in a tool's input or a command,
+        asks; with `built_in_rules.decoys` off it does not."""
+        rules = Rules(tmp_path)
+        assert rules.evaluate(step).ask, "a decoy path must ask"
+        rules.built_in = rules.built_in.model_copy(update={"decoys": False})
+        assert not rules.evaluate(step).ask
+
     def test_tools_without_paths_are_not_affected(self, tmp_path: Path):
         outcome = default_rules(tmp_path).evaluate(
             Step(tool_name="WebFetch", tool_input={"url": "https://x"}, cwd="")

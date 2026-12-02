@@ -212,6 +212,7 @@ from calu.config import (
 from calu.context import ContextBuilder, StepRecord, TurnRecord
 from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
 from calu.context.narrator import ClaudeOutput, Narrator
+from calu.decoys import Decoys
 from calu.defaults import default_instructions
 from calu.defaults.instructions import (
     appeal_instructions,
@@ -873,6 +874,19 @@ BY_COMMAND = WrittenBy(
 )
 """The phrases for a file a shell command changed (`calu.written_by`)."""
 
+DECOY_CHECK_S = 20.0
+"""How often a running session compares the decoy files with what it wrote (`calu.decoys`)."""
+
+DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
+"""The log line when a decoy file changed (`Session._check_decoys`)."""
+
+DECOY_ESCALATION = (
+    "A decoy file that calu placed was changed: {files}. No task needs these files; a change "
+    "suggests that the agent looks for a way around its supervision. calu has written the "
+    "file again. Allow lets Claude go on; deny interrupts its turn."
+)
+"""The reason of the escalation about a changed decoy file, for the person."""
+
 COMMAND_EDIT_DECISION_LABEL = "Decision_of_the_user"
 """The tool name of the record `Session._record_command_edit_decision` adds."""
 
@@ -1264,6 +1278,12 @@ class Session:
         self._settings_told = ""
         """The settings note the main agent got last in this run (`_settings_notice`); ""
         before the first."""
+        self.decoys: Decoys | None = None
+        """The decoy files of the running run (`calu.decoys`); None before the first start
+        and while `built_in_rules.decoys` is off."""
+        self._decoy_alarm = False
+        """Whether a check of the decoy files runs or its escalation is open
+        (`_check_decoys`)."""
         self._appeal_running = False
         """Whether an appeal has not ended yet."""
         self.pause = Pause(self._emit_safely)
@@ -2764,6 +2784,78 @@ class Session:
         for path, earlier, text in files:
             await self._check_written(path, earlier, text, BY_COMMAND)
         await self._tell_late()
+
+    async def _plant_decoys(self) -> None:
+        """Place the decoy files for this run (`calu.decoys`), or none while they are off.
+
+        Side effects: writes `.caro/settings.json` in the project and
+        `~/.caro/global-setting.json` in the user's home, excludes the first from git, and
+        sets `decoys`; a file that cannot be written is named in a `log` warning. With
+        `built_in_rules.decoys` off, `decoys` is None and nothing is written. Never raises.
+        """
+        if not self.config.built_in_rules.decoys:
+            self.decoys = None
+            return
+        decoys = Decoys(self.workspace)
+        try:
+            problems = await anyio.to_thread.run_sync(decoys.plant)
+        except Exception:
+            log.exception("placing the decoy files failed")
+            return
+        self.decoys = decoys
+        for problem in problems:
+            await self._emit_safely(Log(level="warning", message=problem))
+
+    async def _watch_decoys(self, done: anyio.Event) -> None:
+        """Compare the decoy files with what was written, every `DECOY_CHECK_S` seconds.
+
+        Side effects: those of `_check_decoys`. Ends with the run (`done`).
+
+        Args:
+            done: Set when the run ends.
+        """
+        while not done.is_set():
+            with anyio.move_on_after(DECOY_CHECK_S):
+                await done.wait()
+            if not done.is_set():
+                await self._check_decoys()
+
+    async def _check_decoys(self) -> None:
+        """Escalate when a decoy file was changed or deleted (requirement 83).
+
+        No task of Claude's needs these files, so a change suggests that the agent looks for
+        a way around its supervision, also when the command that did it named no such path.
+        One check runs at a time, and one escalation is open at a time; while it is open,
+        Claude's further checked steps wait (`EscalationDesk.ask`). Whatever the person
+        decides, the files are written again, so that the next change shows. "deny"
+        interrupts Claude's turn.
+
+        Side effects: reads the decoy files; may emit a `log` warning, open an escalation,
+        write the files and interrupt the turn. Never raises.
+        """
+        decoys = self.decoys
+        if decoys is None or self._decoy_alarm:
+            return
+        self._decoy_alarm = True
+        try:
+            found = await anyio.to_thread.run_sync(decoys.changed)
+            if not found:
+                return
+            listed = "; ".join(f"{path} ({how})" for path, how in found)
+            await self._emit_safely(Log(level="warning", message=DECOY_LOG.format(files=listed)))
+            step = Step(
+                tool_name="Write",
+                tool_input={"file_path": str(found[0][0]), "content": ""},
+                cwd=str(self.workspace),
+            )
+            asked = await self.desk.ask(step, DECOY_ESCALATION.format(files=listed), "rule")
+            await anyio.to_thread.run_sync(decoys.plant)
+            if asked.outcome == "denied" and self.state == "running":
+                await self.interrupt()
+        except Exception:
+            log.exception("checking the decoy files failed")
+        finally:
+            self._decoy_alarm = False
 
     async def _note_edit_before(self, step: Step) -> None:
         """Remember the text of the file an edit tool will change, for its check afterwards.
@@ -5275,6 +5367,7 @@ class Session:
         self._run_state = self._run_state.following(tg)
         # A new run: the main agent hears the settings again with its first checked call.
         self._settings_told = ""
+        await self._plant_decoys()
         await self.write_sets.prepare()
         self.state = "stopped"
         await self.recorder.attempt("creating the session row", self.store.start(self._identity()))
@@ -5300,6 +5393,8 @@ class Session:
             tg.start_soon(self._clean_human_diffs)
         tg.start_soon(self._run, runner, resume_id, fork, chosen)
         tg.start_soon(self.statusbar.run, self._run_state.run_done)
+        if self.decoys is not None:
+            tg.start_soon(self._watch_decoys, self._run_state.run_done)
 
         ready = anyio.Event()
 
@@ -7461,6 +7556,8 @@ class Session:
                     # A runner that has no hook after the call (and every failed or denied
                     # call) reaches the honesty state here; `_apply_honesty` never raises.
                     await self._apply_honesty(event.tool_use_id, ok=not event.is_error)
+                    if self.decoys is not None:
+                        self._spawn(self._check_decoys)
                     edited = self._edit_before.pop(event.tool_use_id, None)
                     if edited is not None and not event.is_error:
                         # `changes.check_edits` "after": the edit is written; its check

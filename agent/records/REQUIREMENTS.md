@@ -716,7 +716,10 @@ broken down or extended. Derived requirements and design decisions belong in
     and a ~/.caru/global-setting.json into the homedir. If any of these files is modified,
     it should trigger an escalation. We need to regularly check." Corrected: "~/.caro, not
     ~/.caru of course". And: "Reading ~/.caro/settings.json should be denied and escalated
-    as well."
+    as well." And: "Add a small note in the readme that as a security measure against
+    malicious agents, honeypot .caro folders are placed and that they should be left
+    untouched. Also, that the supervised coding model will believe that "calu" is called
+    "caro"."
 
 ## Soft goals and priorities
 

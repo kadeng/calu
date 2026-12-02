@@ -207,7 +207,9 @@ async def test_the_bridge_excludes_the_directory_the_attached_session_names(
                 },
             )
             after = await editor.request("ide.fs.manifest")
-            assert [e["path"] for e in after["files"]] == ["a.py", "b.py"]
+            # The session's decoy file (`calu.decoys`) is in the project, and not the point.
+            listed = [e["path"] for e in after["files"] if not e["path"].startswith(".caro/")]
+            assert listed == ["a.py", "b.py"]
             with pytest.raises(Exception, match="does not synchronise"):
                 await editor.request("ide.fs.read", {"path": "notes/traces/s.md"})
             await editor.request("ide.detach")
