@@ -254,6 +254,10 @@ class FakeRunner:
         self.hook_answers: list[tuple[str, str | None]] = []
         """(tool name, `permissionDecision`) the hook gave each scripted tool call, None for
         no decision (`calu.claude.runner.hook_decision`), for tests."""
+        self.hook_contexts: list[tuple[str, str]] = []
+        """(tool name, `additionalContext`) of each scripted tool call whose gate result
+        carried context (`GateResult.context`), as the SDK runner's hook passes it on; for
+        tests."""
         self._sink: EventSink | None = None
 
     async def run(
@@ -814,6 +818,8 @@ class FakeRunner:
             (whether the call runs, the message for a refused call).
         """
         gate_result = await gate.pre_tool_use(step)
+        if gate_result.context:
+            self.hook_contexts.append((step.tool_name, gate_result.context))
         if gate_result.main_note:
             # As the SDK runner's hook: the note for the main agent goes out before the answer.
             await sink(UserInput(text=gate_result.main_note, source=NOT_FROM_USER))

@@ -696,6 +696,13 @@ broken down or extended. Derived requirements and design decisions belong in
     they run )." Then, while that was built: "Let's make it configurable whether edits are
     checked before they hit the disk or afterwards, checking them afterwards (if done
     asynchronously / backgrounded ) might be prefereable for coding speed."
+81. The briefing names no setting (stated 2026-12-02): "the briefing should not tell claude
+    which mode applies. The typical usage scenario is that the user changes this during the
+    course of a session. So anything that's announced just once is likely wrong. Let's not
+    prime it to believe checkers are off, when the first thing the user might do is turn
+    them on. Turning them on or off should trigger a message. We might give an initial
+    announcement system message and updates whenever this changes. But this should not be
+    worked into the briefing, which needs to prepare Claude for every variant."
 
 ## Soft goals and priorities
 

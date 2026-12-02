@@ -18,6 +18,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
+from calu.claude.fake_runner import FakeRunner
 from calu.config import ChangesConfig, Config, HonestyConfig
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
 from calu.preflight import honesty_warnings
@@ -2690,3 +2691,35 @@ async def test_with_check_edits_after_the_honesty_checker_marks_the_edit_afterwa
         await session.stop()
     assert "checked afterwards" in checks(rec)[0].reason
     assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
+
+
+async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_change(repo: Path):
+    """The main agent reads the settings in force as hook context of its first checked
+    tool call, not again with the second, and again once a person changed them during the
+    session. It is context of a call, not a message: Claude receives no message for it."""
+    session, rec, _store = await session_on(
+        repo, [[bash("ls"), bash("ls -a")], [bash("pwd")]], mode="track"
+    )
+
+    def told() -> list[str]:
+        """Return the settings notes in the hook context of the scripted calls, in order.
+
+        Returns:
+            The contexts that carry the note's head.
+        """
+        runner = session.runner
+        assert isinstance(runner, FakeRunner)
+        return [text for _tool, text in runner.hook_contexts if "[calu's settings now]" in text]
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        assert len(told()) == 1 and "Code honesty is tracked" in told()[0]
+        enforcing = Config(honesty=HonestyConfig(mode="enforce", dependents_navigator_auto=False))
+        session.apply_settings(default_settings(repo, enforcing, honesty=True))
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        assert len(told()) == 2 and "Code honesty is enforced" in told()[1]
+        await session.stop()
+    assert not any("[calu's settings now]" in u.text for u in rec.of(UserInput))

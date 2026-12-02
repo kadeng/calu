@@ -1157,7 +1157,7 @@ async def _run(
         # rules and nobody would be told.
         say(f"calu: {exc}; nothing was started", error=True)
         return 1
-    from calu.briefing import briefing
+    from calu.briefing import BRIEFING
     from calu.claude.sdk_runner import SdkRunner
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError
@@ -1179,8 +1179,8 @@ async def _run(
                 SdkRunner,
                 tool_routes=session.config.tool_routes,
                 run_as=options.run_as,
-                # What Claude is told about calu, from the settings of this start.
-                briefing=briefing(session.config),
+                # What Claude is told about calu; the same for every setting.
+                briefing=BRIEFING,
             )
         )(options.workspace, session.config.claude, hidden | set(session.config.hidden_env)),
         emit,

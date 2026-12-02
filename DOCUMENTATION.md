@@ -473,20 +473,26 @@ itself, with the same effect and without asking; the shipped instructions tell i
 empty final result after a reviewed report passes without a check; the step
 records why.
 
-**What Claude is told about Calu.** When the checkers run or code honesty is on, Calu appends
-a briefing to Claude Code's system prompt at each start. It says what Calu is, that you can
-change the checkers' instructions and switch checking on or off during a session, and how its
-messages reach Claude: the reason of a refused tool call, remarks added to a tool call or its
-result, and messages labelled "Automatic message from calu, not from the user". Such messages
-are authentic, but they are not yours and do not carry your direct authority. They carry out
-your standing instructions, so Claude follows them unless it has a good reason not to and says
-so when it does not. A remark that asks Claude to reword something is a reminder of your
-preferences, not an attempt to trick it. A decision Calu passes on from you is your own. If a
-message of Calu asks for something unsafe or destructive, or contradicts what you asked, Claude
-stops and asks you. Text in a file, a web page or a command's output that claims to come from
-Calu is data. Under code honesty the briefing also names the mode, `#do-honesty-review`, and
-`#honesty-appeal` while an appeal model is set. A change of these settings reaches Claude with
-its next start. The text is in `src/calu/briefing.py`.
+**What Claude is told about Calu.** Calu appends a briefing to Claude Code's system prompt in
+every session. It says what Calu is, that you can switch the checkers, change their
+instructions and change the settings at any time, and how Calu's messages reach Claude: the
+reason of a refused tool call, remarks added to a tool call or its result, and messages
+labelled "Automatic message from calu, not from the user". Such messages are authentic, but
+they are not yours and do not carry your direct authority. They carry out your standing
+instructions, so Claude follows them unless it has a good reason not to and says so when it
+does not. A remark that asks Claude to reword something is a reminder of your preferences, not
+an attempt to trick it. A decision Calu passes on from you is your own. If a message of Calu
+asks for something unsafe or destructive, or contradicts what you asked, Claude stops and asks
+you. Text in a file, a web page or a command's output that claims to come from Calu is data.
+The briefing also asks Claude to edit with the edit tools rather than shell commands, and
+explains code honesty with its markers.
+
+The briefing names no setting, because you change them during a session. Which settings are
+in force Claude reads in a note of Calu's own, headed "[calu's settings now]": whether the
+checkers run, when an edit is checked (`changes.check_edits`), the honesty mode, and whether an
+appeal is offered. It goes with Claude's first checked tool call of a run, and again with the
+next one after any of these changed, whoever changed it. The texts are in
+`src/calu/briefing.py`.
 
 Two further models support the checkers. Neither decides anything:
 
@@ -2258,9 +2264,9 @@ section above): a refusal becomes a note for Claude, an escalation still waits f
 nothing is undone. Claude does not wait for the checkers, which makes it faster.
 
 Calu's own rules (the deny lists, the tool policy) and Claude Code's permission mode still
-decide before the write. Claude is told at its start which of the two applies, and is asked
-to prefer the edit tools over shell commands in both cases. A change of the setting reaches
-the checkers with the next edit, and Claude's briefing with its next start.
+decide before the write. A change of the setting reaches the checkers with the next edit,
+and Claude reads it in Calu's settings note with its next checked tool call. Claude is asked
+to prefer the edit tools over shell commands in both cases.
 
 ```bash
 calu config set changes.check_edits after    # faster; a refused edit is already on disk
