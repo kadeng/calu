@@ -15,6 +15,12 @@ The buffer keeps the images of the newest `REPLAY_IMAGE_EVENTS` such events only
 stays in the buffer with an empty `images` list, so the buffer cannot grow to gigabytes. A client
 connected at the time got the images live; the replayed text is unchanged.
 
+A replay is the answer to one request, so it is sent as one WebSocket message, and a client
+refuses a message above `MAX_FRAME_BYTES`. `replay` therefore returns at most
+`REPLAY_MAX_BYTES` of events: the newest that fit. An event that fits only without its images
+is replayed without them. Where older events are left out for lack of room, the replay is
+marked incomplete, just as when they had left the buffer.
+
 Token streams are not written to the database (agent/records/PLAN.md D3), so the buffer is the only
 place where an event lives after it was sent; it is lost when the process ends. What a client needs
 after a restart (steps, turns, escalations) is in the database.
@@ -33,7 +39,7 @@ from itertools import count
 
 import anyio
 
-from calu.protocol.messages import Event, RecordedEvent
+from calu.protocol.messages import MAX_FRAME_BYTES, Event, RecordedEvent
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +50,9 @@ REPLAY_IMAGE_EVENTS = 20
 about 27 MB per event at most (4 images of 5 MB in base64) this bounds the images kept."""
 CLIENT_QUEUE = 1_000
 """Events a client may fall behind before it is disconnected."""
+REPLAY_MAX_BYTES = MAX_FRAME_BYTES - 1024 * 1024
+"""Largest size of the events one replay returns, as JSON. The rest of `MAX_FRAME_BYTES` is
+room for the response around them."""
 
 
 @dataclass
@@ -254,12 +263,16 @@ class Bus:
         """
         return len(self._clients)
 
-    def replay(self, after_seq: int) -> tuple[list[RecordedEvent], bool]:
-        """Return the kept events after `after_seq`, oldest first.
+    def replay(
+        self, after_seq: int, max_bytes: int = REPLAY_MAX_BYTES
+    ) -> tuple[list[RecordedEvent], bool]:
+        """Return the kept events after `after_seq`, oldest first, the newest that fit.
 
         Args:
             after_seq: The sequence number the client has already seen; 0 for everything the
                 buffer holds.
+            max_bytes: The room for the events, as JSON; the default keeps the response
+                below `MAX_FRAME_BYTES`.
 
         Returns:
             The events, and whether they continue without a gap after `after_seq`: False if
@@ -273,9 +286,53 @@ class Bus:
             this process for everything after 500 while this process has only reached 3.
             Calling that "complete" would leave the client believing it is up to date although
             it has seen nothing of this session (D80).
+
+            The events together are at most `max_bytes` of JSON (`_newest_within`). When
+            older events are left out for that reason, the result is also False.
         """
         if after_seq > self.last_seq:
             return [], False
-        events = [recorded for seq, recorded in self._recent if seq > after_seq]
+        wanted = [recorded for seq, recorded in self._recent if seq > after_seq]
+        events = _newest_within(wanted, max_bytes)
+        if len(events) < len(wanted):
+            log.info(
+                "replay after seq %d: the newest %d of %d events fit in %d bytes",
+                after_seq,
+                len(events),
+                len(wanted),
+                max_bytes,
+            )
+            return events, False
         complete = not self._recent or after_seq + 1 >= self._recent[0][0]
         return events, complete
+
+
+def _newest_within(records: list[RecordedEvent], max_bytes: int) -> list[RecordedEvent]:
+    """Return the newest of `records` whose JSON together takes at most `max_bytes`.
+
+    The records are taken from the newest back and stop at the first one that does not fit,
+    so the result is an unbroken run up to the newest record. A record with images that fits
+    only without them is taken as a copy with an empty `images` list. The records passed in
+    are not changed.
+
+    Args:
+        records: Kept events, oldest first.
+        max_bytes: The room for all of them, counted as the UTF-8 length of each record's JSON
+            plus one byte for the separator.
+
+    Returns:
+        The records that fit, oldest first.
+    """
+    taken: list[RecordedEvent] = []
+    room = max_bytes
+    for record in reversed(records):
+        size = len(record.model_dump_json().encode()) + 1
+        if size > room and record.params.get("images"):
+            record = record.model_copy(update={"params": {**record.params, "images": []}})
+            size = len(record.model_dump_json().encode()) + 1
+        if size > room:
+            break
+        taken.append(record)
+        room -= size
+    taken.reverse()
+    return taken

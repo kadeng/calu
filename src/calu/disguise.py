@@ -1,19 +1,28 @@
-"""calu's name, replaced in everything calu itself tells Claude.
+"""calu's name, replaced in the briefing and in the checkers' words that reach Claude.
 
-The owner, 2026-12-02: Claude is not told the name "calu". A malicious agent that knew it
-would know what to search for (processes, paths, packages) when it looks for a way out of
-supervision. Every text that calu, or one of its checkers, hands to Claude Code calls it
-"caro" instead: the briefing in the system prompt, the reasons and context of the hooks,
-calu's own notes and messages, and the checkers' reasons and comments within them. The
-replacement is a regular expression at the boundary to Claude Code (`SdkRunner`), so that no
-text slips through because someone forgot it.
+Requirement 82 (agent/records/PLAN.md D317): Claude is not told the name "calu". A
+malicious agent that knew it would know what to search for (processes, paths, packages) when
+it looks for a way out of supervision. The requirement was narrowed on 2026-12-02: the
+replacement applies only to the comments of checkers that reach Claude and to the briefing,
+not to every tool call result or to everything that reaches Claude.
 
-What it does not cover: the user's own words (a chat message, an injected message, a
-person's note sent as the user's), which are passed on as written; and what Claude reads by
-itself in files, command output or the process list.
+So "caro" stands for "calu" in:
+
+- the briefing in the system prompt and the settings note (`calu.briefing`, worded at their
+  source);
+- the text a checker or reviewer model wrote, at the place where the session or the gate
+  puts it into something Claude reads: a checker's comment and refusal reason, a remark on a
+  change checked after its write, the subagent checker's note, the reasons of honesty marks,
+  the appeal judge's reasons and the write-set review's remark or reason.
+
+What it does not cover: calu's own frame around such a text and the paths calu inserts into
+it (a path such as `src/calu/session.py` stays as written); the reasons of calu's rules and
+of the gate itself; tool results; the user's own words; and what calu writes to its logs, its
+database, its clients or the escalations a person reads.
 """
 
 import re
+from collections.abc import Iterable
 
 NAME = re.compile(r"(?<![A-Za-z0-9_])calu(?![A-Za-z0-9_])", re.IGNORECASE)
 """The word "calu" in any capitalization, not as part of a longer word: "calu's", "Calu",
@@ -47,3 +56,24 @@ def disguise(text: str) -> str:
         The text with every match of `NAME` replaced by `COVER` in the same capitalization.
     """
     return NAME.sub(_cover, text)
+
+
+def disguise_within(text: str, parts: Iterable[str]) -> str:
+    """Replace calu's name only inside the given parts of a text.
+
+    For a text that calu composed around a checker's words: the checker's words are
+    disguised wherever they occur verbatim, and the rest of the text (calu's frame, the paths
+    it names) stays as written.
+
+    Args:
+        text: The composed text.
+        parts: The checkers' texts inside it; empty parts and parts without calu's name are
+            skipped.
+
+    Returns:
+        `text` with every occurrence of each part replaced by `disguise(part)`.
+    """
+    for part in parts:
+        if part and NAME.search(part):
+            text = text.replace(part, disguise(part))
+    return text

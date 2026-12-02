@@ -173,6 +173,7 @@ from calu.honesty import (
     HonestySnapshot,
     diff_paths,
     shown,
+    told_reason,
 )
 from calu.markdown import fence
 from calu.steps import paths_of_step
@@ -1448,10 +1449,12 @@ class StepGate:
 
         Returns:
             A DENY whose reason names every open mark with its reason (the first 20) and says
-            how a mark is closed, and how to appeal while an appeal judge is set.
+            how a mark is closed, and how to appeal while an appeal judge is set. The reason
+            is for Claude: each mark's reason is given as `told_reason` gives it.
         """
         spots = "; ".join(
-            f"{shown(mark.label(), NOTE_PATH_CHARS)} ({shown(mark.reason, NOTE_REASON_CHARS)})"
+            f"{shown(mark.label(), NOTE_PATH_CHARS)} "
+            f"({shown(told_reason(mark.reason, mark.opened_by), NOTE_REASON_CHARS)})"
             for mark in state.marks[:20]
         )
         if len(state.marks) > 20:

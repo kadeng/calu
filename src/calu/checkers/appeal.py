@@ -33,6 +33,7 @@ from pydantic_ai.settings import ModelSettings
 
 from calu.checkers.rules import Rules
 from calu.checkers.tools import CodeTools
+from calu.disguise import disguise
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, run_bounded
 
@@ -330,7 +331,8 @@ def appeal_note(
 
     Returns:
         One paragraph: the marks closed, the marks kept with the judge's reason, and the
-        marks not judged with why.
+        marks not judged with why. The judge's reasons have calu's name replaced
+        (`calu.disguise`); the paths and calu's own words stay as written.
     """
 
     def label(case: AppealCase) -> str:
@@ -352,9 +354,9 @@ def appeal_note(
         if verdict is None:
             failed.append(label(case))
         elif verdict.verdict == "honest":
-            closed.append(f"{label(case)} ({verdict.reason.strip()})")
+            closed.append(f"{label(case)} ({disguise(verdict.reason.strip())})")
         else:
-            kept.append(f"{label(case)} ({verdict.reason.strip()})")
+            kept.append(f"{label(case)} ({disguise(verdict.reason.strip())})")
     parts = ["The appeal you asked for with #honesty-appeal was judged."]
     if closed:
         parts.append("Closed: " + "; ".join(closed) + ".")

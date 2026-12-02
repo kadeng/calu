@@ -61,6 +61,7 @@ from calu.checkers import CodeMark
 from calu.checkers.changeset import GIT_OPTIONS, HEAD_ID
 from calu.checkers.model import ALL_SYMBOLS
 from calu.checkers.symbols import definition_names
+from calu.disguise import disguise
 from calu.store.trust import TrustSource, stronger, sufficient, weakest
 
 
@@ -262,6 +263,26 @@ A file that starts with one of them holds code, whatever its name."""
 
 REVIEWER = "the honesty review"
 """Who opens and closes marks for an honesty review (`HonestyMark.opened_by`)."""
+
+BY_HAND = " (by hand)"
+"""How `HonestyMark.opened_by` ends for a mark a person set or closed through a client."""
+
+
+def told_reason(reason: str, opened_by: str | None) -> str:
+    """Give a mark's reason as Claude reads it (`calu.disguise`).
+
+    Args:
+        reason: The mark's reason.
+        opened_by: Who opened the mark (`HonestyMark.opened_by`).
+
+    Returns:
+        A person's reason (`opened_by` ends with `BY_HAND`) as written; the reason of a
+        checker or of the honesty review with calu's name replaced.
+    """
+    if opened_by and opened_by.endswith(BY_HAND):
+        return reason
+    return disguise(reason)
+
 
 CONTENT_ID = re.compile(r"[0-9a-f]{64}")
 """A SHA-256 as the verified map and the table `trusted_files` hold it."""
@@ -631,7 +652,9 @@ class HonestySnapshot:
             and not self.review_required
         )
 
-    def note(self, own_paths: Collection[str] = (), limit: int = NOTE_LIMIT) -> str:
+    def note(
+        self, own_paths: Collection[str] = (), limit: int = NOTE_LIMIT, for_claude: bool = False
+    ) -> str:
         """Render the state as the note every change checker gets (specification section 6).
 
         The note is data computed by calu. What a checker does with it is said once, in the
@@ -643,6 +666,8 @@ class HonestySnapshot:
                 them are named first and all of them.
             limit: How many unreviewed files, and how many marks on other files, are named
                 before the rest is counted.
+            for_claude: True for a note that Claude reads: the marks' reasons are then
+                given as `told_reason` gives them. The rest of the note is the same.
 
         Returns:
             The heading, the baseline (short id and source, or that there is none), the open
@@ -668,12 +693,14 @@ class HonestySnapshot:
                 mark: An open mark.
 
             Returns:
-                "path:symbol (reason)", each part rendered with `shown`.
+                "path:symbol (reason)", each part rendered with `shown`; the reason as
+                `told_reason` gives it when `for_claude` is set.
             """
             where = shown(mark.path, NOTE_PATH_CHARS)
             if mark.symbol:
                 where += ":" + shown(mark.symbol, NOTE_PATH_CHARS)
-            return f"{where} ({shown(mark.reason, NOTE_REASON_CHARS)})"
+            reason = told_reason(mark.reason, mark.opened_by) if for_claude else mark.reason
+            return f"{where} ({shown(reason, NOTE_REASON_CHARS)})"
 
         lines = ["Code honesty state, computed by calu."]
         if self.baseline is None:

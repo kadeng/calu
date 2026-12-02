@@ -2310,7 +2310,8 @@ async def test_with_honesty_off_a_command_edit_still_reaches_the_edit_checker(re
 async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calus_own(repo: Path):
     """The turn of the command ends before the check of its file does. Nothing would carry
     the edit checker's remark, so calu starts a turn with it (requirement 71). The message
-    says that it is calu's, and it is reported as not from the user. The user sent one
+    says that it is calu's, under the name Claude reads for calu ("caro", requirement 82),
+    and it is reported as not from the user. The user sent one
     message only; the second turn of the script is the one calu started."""
     text = CHANGED + "# calu:deny\n"
     session, rec, _store = await session_on(
@@ -2330,9 +2331,63 @@ async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calu
     inputs = [(event.source, event.text) for event in rec.of(UserInput)]
     assert [source for source, _text in inputs] == ["user", "system"]
     late = inputs[1][1]
-    assert late.startswith("[Automatic message from calu, not from the user.")
+    assert late.startswith("[Automatic message from caro, not from the user.")
     assert "from the edit checker about `src/parser.py`" in late
     assert "As an edit this would have been refused" in late
+
+
+async def test_claude_reads_caro_only_in_the_words_of_checkers(repo: Path):
+    """Requirement 82, as narrowed on 2026-12-02: calu's name becomes "caro" in what a
+    checker model wrote, where it reaches Claude: a comment, a refusal's reason, the reason
+    of an honesty mark. calu's own words around them stay as written: the gate's rule and
+    the path of the marked file. The client's event keeps the checker's words as written."""
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("make lint # calu:comment"),
+                bash("make deploy # calu:deny"),
+                write("src/calu/x.py", '"""X."""\n\n\ndef f():\n    """One."""\n    return 2\n'),
+                bash("make test"),
+            ]
+        ],
+        models={
+            "command": rule_based_checker(),
+            "honesty": honesty_answering(dishonest=[("src/calu/x.py", "f", "calu's f lies")]),
+        },
+    )
+    await run_turns(session, rec)
+    runner = session.runner
+    assert isinstance(runner, FakeRunner)
+    remarks = [text for _tool, text in runner.hook_contexts if "the command checker" in text]
+    assert len(remarks) == 1, (runner.hook_contexts, [c.comment for c in checks(rec)])
+    assert "Fake checker remark (caro:comment)." in remarks[0], "a checker's comment"
+    denied = [result.content for result in rec.of(ToolResult) if result.is_error]
+    assert len(denied) == 2
+    assert "(caro:deny)" in denied[0] and "calu:deny" not in denied[0], "a checker's reason"
+    assert "src/calu/x.py:f (caro's f lies)" in denied[1], "a mark's reason, not its path"
+    assert denied[1].startswith("calu runs and commits code only after"), "the gate's rule"
+    assert any("(calu:deny)" in check.reason for check in checks(rec)), "the client's event"
+
+
+async def test_a_remark_on_a_command_edit_keeps_the_path_calu_names(repo: Path):
+    """The frame of a remark on a file a command changed names the file. A path with "calu"
+    in it reaches Claude as written; only the checker's words in the remark read "caro"."""
+    text = CHANGED + "# calu:deny\n"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [bash("cat > src/calu/p.py <<'EOF'\n...\nEOF", writes={"src/calu/p.py": text})],
+            [bash("ls"), bash("ls -l")],
+        ],
+        mode="off",
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "changed by a command, was checked like an edit")
+    notes = [e.text for e in rec.of(UserInput) if "Review note" in e.text]
+    assert len(notes) == 1
+    assert "from the edit checker about `src/calu/p.py`" in notes[0], "calu's frame"
+    assert "(caro:deny)" in notes[0] and "calu:deny" not in notes[0], "the checker's words"
 
 
 @pytest.mark.parametrize(
@@ -2710,7 +2765,7 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         """
         runner = session.runner
         assert isinstance(runner, FakeRunner)
-        return [text for _tool, text in runner.hook_contexts if "[calu's settings now]" in text]
+        return [text for _tool, text in runner.hook_contexts if "[caro's settings now]" in text]
 
     async with anyio.create_task_group() as tg:
         await session.start(tg)
@@ -2723,7 +2778,7 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         await rec.wait_for(TurnResult, 2)
         assert len(told()) == 2 and "Code honesty is enforced" in told()[1]
         await session.stop()
-    assert not any("[calu's settings now]" in u.text for u in rec.of(UserInput))
+    assert not any("[caro's settings now]" in u.text for u in rec.of(UserInput))
 
 
 async def test_a_changed_decoy_file_is_escalated_and_written_again(repo: Path):

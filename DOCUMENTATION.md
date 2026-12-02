@@ -488,17 +488,26 @@ The briefing also asks Claude to edit with the edit tools rather than shell comm
 explains code honesty with its markers.
 
 The briefing names no setting, because you change them during a session. Which settings are
-in force Claude reads in a note of Calu's own, headed "[calu's settings now]": whether the
-checkers run, when an edit is checked (`changes.check_edits`), the honesty mode, and whether an
-appeal is offered. It goes with Claude's first checked tool call of a run, and again with the
-next one after any of these changed, whoever changed it. The texts are in
-`src/calu/briefing.py`.
+in force Claude reads in a note of Calu's own, headed "[caro's settings now]" (the next
+paragraph explains the name): whether the checkers run, when an edit is checked
+(`changes.check_edits`), the honesty mode, and whether an appeal is offered. It goes with
+Claude's first checked tool call of a run, and again with the next one after any of these
+changed, whoever changed it. The texts are in `src/calu/briefing.py`.
 
-**Claude does not read the name "Calu".** In everything Calu or its checkers tell Claude (the
-briefing, the reasons of refused calls, remarks, notes and Calu's own messages) the word
-"calu", in any capitalization and not as part of a longer word, is replaced by "caro". An
-agent that looks for a way around its supervision should not learn what to search for. Your
-own messages are passed on as you wrote them. The replacement is in `src/calu/disguise.py`.
+**Claude does not read the name "Calu" in the briefing or in the checkers' words.** The word
+"calu", in any capitalization and not as part of a longer word, is replaced by "caro" in two
+kinds of text:
+
+- the briefing, the settings note and the label of Calu's automatic messages;
+- what a checker or reviewer model wrote: a checker's refusal reason or remark, the subagent
+  checker's note, the reasons of honesty marks, the appeal judge's reasons and the write-set
+  review's remark.
+
+An agent that looks for a way around its supervision should not learn what to search for.
+Everything else stays as written. That includes Calu's own wording around a checker's words
+and the paths it names: a remark about `src/calu/session.py` names that path. The reasons of
+rules, tool results and your own messages are not changed either. The replacement is in
+`src/calu/disguise.py`.
 
 **Decoy files.** At each start of Claude Code a session places two files with made-up
 settings: `.caro/settings.json` in the project (listed in `.git/info/exclude`, so git does
