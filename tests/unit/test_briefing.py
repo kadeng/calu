@@ -1,7 +1,7 @@
 """What Claude is told about calu at the start of a supervised session (`calu.briefing`)."""
 
 from calu.briefing import briefing
-from calu.config import AutoEscalate, Config, HonestyConfig
+from calu.config import AutoEscalate, ChangesConfig, Config, HonestyConfig
 
 
 def flat(text: str) -> str:
@@ -58,3 +58,12 @@ def test_without_checkers_and_honesty_there_is_no_briefing() -> None:
     assert "Its checkers of tool calls are switched off" in only_honesty
     assert "Editing files" not in only_honesty, "no checker looks at an edit then"
     assert "A `git commit` needs a clean state" in only_honesty
+
+
+def test_the_briefing_says_when_an_edit_of_the_edit_tools_is_checked() -> None:
+    """`changes.check_edits` "before" and "after" each have their own sentence."""
+    before = flat(briefing(Config()))
+    assert "calu checks an edit made with these tools before it is written" in before
+    after = flat(briefing(Config(changes=ChangesConfig(check_edits="after"))))
+    assert "writes an edit made with these tools at once and checks it right afterwards" in after
+    assert "before it is written" not in after

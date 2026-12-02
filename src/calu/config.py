@@ -685,6 +685,15 @@ class ChangesConfig(ConfigModel):
     runs in the background and covers at most 8 files per command. While `honesty.mode` is
     "off" the honesty checker is left out.
     DOCUMENTATION.md, "Edits made by shell commands", has the details."""
+    check_edits: Literal["before", "after"] = "before"
+    """When the checkers of edits judge an edit of the edit tools (Edit, Write, MultiEdit).
+    "before", the default: before it is written, so a checker can refuse it. "after": the
+    edit is written at once, and the checkers judge it in the background, as they judge a
+    file a shell command changed (`check_command_edits`): a refusal becomes a remark for
+    Claude, an escalation still waits for a person, and nothing is undone. "after" is
+    faster for Claude; "before" keeps a refused edit off the disk. calu's rules (the deny
+    lists and the tool policy) and Claude Code's permission mode still decide before the
+    write. Claude is told which applies when it starts."""
     snapshot: bool = False
     """Take a git snapshot of the project directory before and after every Bash step."""
     review: bool = False

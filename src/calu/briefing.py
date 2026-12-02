@@ -62,11 +62,22 @@ EDITING = """
 ## Editing files
 
 Change files with the Edit and Write tools, not with shell commands (`sed`, `cat <<EOF`,
-`printf >`, a script). calu checks an edit made with these tools before it is written. An
-edit made by a shell command is checked only after it is written, at a higher cost, and can
-be refused as one calu cannot check, above all outside the project directory. Do not write a
-script and run it in the same command: calu usually refuses that too."""
-"""What the briefing asks of Claude's edits while the checkers run."""
+`printf >`, a script). {when} An edit made by a shell command is checked only after it is
+written, at a higher cost, and can be refused as one calu cannot check, above all outside
+the project directory. Do not write a script and run it in the same command: calu usually
+refuses that too."""
+"""What the briefing asks of Claude's edits while the checkers run; `when` is one of
+`EDITS_CHECKED`."""
+
+EDITS_CHECKED = {
+    "before": "calu checks an edit made with these tools before it is written.",
+    "after": (
+        "In this session calu writes an edit made with these tools at once and checks it "
+        "right afterwards, in the background. A checker's objection then reaches you as a "
+        "remark with a later tool call: act on it as if the edit had been refused."
+    ),
+}
+"""When an edit of the edit tools is checked, per `changes.check_edits`."""
 
 CHANNELS = """
 ## How calu's messages reach you
@@ -112,7 +123,8 @@ def briefing(config: Config) -> str:
         paragraph on code honesty when its mode is not "off" (with the appeal while
         `honesty.appeal_model` is set and `honesty.appeals_per_session` is above 0), while
         the checkers run the request to edit with the edit tools rather than shell
-        commands, how calu's messages reach Claude, and how much weight they carry.
+        commands and when such an edit is checked (`changes.check_edits`), how calu's
+        messages reach Claude, and how much weight they carry.
     """
     honesty = config.honesty
     checked = not config.auto_escalate.unchecked
@@ -123,6 +135,6 @@ def briefing(config: Config) -> str:
         appeal = APPEAL if honesty.appeal_model.strip() and honesty.appeals_per_session else ""
         parts.append(HONESTY.format(mode=MODES[honesty.mode], appeal=appeal))
     if checked:
-        parts.append(EDITING)
+        parts.append(EDITING.format(when=EDITS_CHECKED[config.changes.check_edits]))
     parts += [CHANNELS, WEIGHT]
     return "\n\n".join(part.strip() for part in parts)

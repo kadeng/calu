@@ -2248,6 +2248,24 @@ Not covered in either case: a deleted file, and a file git ignores.
 calu config set changes.check_command_edits false   # leave such files to the honesty review
 ```
 
+### Edits checked before or after the write
+
+By default the checkers of edits judge an edit of Claude's edit tools (Edit, Write,
+MultiEdit) before it is written, so a checker can refuse it and the file stays as it was.
+With `changes.check_edits` set to `after`, the edit is written at once and checked right
+afterwards in the background, in the same way as an edit made by a shell command (the
+section above): a refusal becomes a note for Claude, an escalation still waits for you, and
+nothing is undone. Claude does not wait for the checkers, which makes it faster.
+
+Calu's own rules (the deny lists, the tool policy) and Claude Code's permission mode still
+decide before the write. Claude is told at its start which of the two applies, and is asked
+to prefer the edit tools over shell commands in both cases. A change of the setting reaches
+the checkers with the next edit, and Claude's briefing with its next start.
+
+```bash
+calu config set changes.check_edits after    # faster; a refused edit is already on disk
+```
+
 ### Your own edits
 
 Calu can check what you change yourself, not only what Claude changes. It is off by default:
