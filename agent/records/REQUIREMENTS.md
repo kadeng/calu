@@ -745,6 +745,12 @@ broken down or extended. Derived requirements and design decisions belong in
     requires attention, the tab could be blinking to obtain attention. I think I would like
     to have tabs at the bottom." "Let's go for 8 tabs, though. Some people might want that
     many chats in parallel."
+86. Answers to Claude's questions are kept (stated 2026-12-02): "I notice that in the
+    "history" view of the web UI, the results to questions asked by Claude just show up as
+    "[The user's answer to a question Claude asked in this turn]" -> The answers are
+    extremely important to keep, these usually flow directly as authoritative answers into
+    the requirements, so for logging decisions and requirements they are key information
+    that must be kept."
 
 ## Soft goals and priorities
 

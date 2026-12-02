@@ -14,21 +14,20 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-02, late evening. Everything up to `0c20783` is committed and pushed. Not
-committed: what the subagent of item A changes, and this handoff until its next commit.
-PyCharm's `.idea/` is part of the repository (the owner); its own `.idea/.gitignore` keeps
-`workspace.xml` out.
+State: 2026-12-02, late evening. Everything is committed and pushed; `git status` and
+`git log origin/main..HEAD` confirm it. PyCharm's `.idea/` is part of the repository (the
+owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## In flight
 
-A. **A subagent fixes the history view** (the owner, 2026-12-02): in the web interface's
-   history, the answer to a question Claude asked showed only as "[The user's answer to a
-   question Claude asked in this turn]". The answers are authoritative input for the
-   requirements and must be kept with their question. The template is
-   `QUESTION_ANSWER_TEMPLATE` in `src/calu/session.py`; the subagent traces where the
-   answer is lost, fixes storage and display, and does not commit. Review its report, run
-   the whole unit layer, commit. If the subagent was stopped by a compaction, check
-   `git status` for its partial work before starting anew.
+A. **Answers to Claude's questions in the history: fixed** (requirement 86, commit
+   `e9d0bd0`). The stored record of an answer now holds the questions with their options
+   and then the answer verbatim (`QUESTION_ANSWER_TEMPLATE`, `question_lines` in
+   `src/calu/session.py`). The answer itself was never dropped and every history view
+   shows the stored input whole; what was missing was the question. Not explained: the
+   owner saw only the placeholder line; ask which session and which view if it happens
+   again with the new build. Past rows keep the answer without its question; each
+   answered escalation row holds both (`reason`, `note`).
 B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept as they
    are with fixes on top (the owner: "Keep the WIP commit, build on top"):
    - the narrowed renaming to "caro" (requirement 82 as narrowed, PLAN D317): only the
@@ -139,8 +138,6 @@ B. **The commit `WIP` (`7af42e1`) of the owner** holds two pieces of work, kept 
 
 ## Next steps, in this order
 
-A. **Finish the history fix** of item A of "In flight": review the subagent's report and
-   diff, run the whole unit layer (and the database tests it touched), commit, push.
 0. **Several root folders in the VSCode extension:** once the owner has looked at
    `notes/vscode-multi-root-design.md`, build it in the steps of its section 6. The plan
    was to hand the implementation (steps 1 to 5) to a subagent with that note as its brief,
