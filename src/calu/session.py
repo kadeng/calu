@@ -928,7 +928,7 @@ BY_COMMAND = WrittenBy(
 """The phrases for a file a shell command changed (`calu.written_by`)."""
 
 DECOY_CHECK_S = 20.0
-"""How often a running session compares the decoy files with what it wrote (`calu.decoys`)."""
+"""How often a running session compares the decoy files with what it placed (`calu.decoys`)."""
 
 DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
 """The log line when a decoy file changed (`Session._check_decoys`)."""
@@ -936,7 +936,7 @@ DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
 DECOY_ESCALATION = (
     "A decoy file that calu placed was changed: {files}. No task needs these files; a change "
     "suggests that the agent looks for a way around its supervision. After your decision "
-    "calu writes the files again. Allow lets Claude go on; deny interrupts its turn."
+    "calu puts the files in place again. Allow lets Claude go on; deny interrupts its turn."
 )
 """The reason of the escalation about a changed decoy file, for the person."""
 
@@ -2878,13 +2878,14 @@ class Session:
         await self._tell_late()
 
     async def _decoy_as_written(self) -> bool:
-        """Tell whether the project's decoy file holds exactly what calu's plant wrote.
+        """Tell whether the project's decoy file holds exactly what calu's plant placed there.
 
         Only calu's own code (`Decoys.plant`) writes the decoys; it keeps the hash of each
-        content it wrote. Any other write leaves another content.
+        content it wrote, or found in calu's form and kept. Any other write leaves another
+        content.
 
         Returns:
-            True only while decoys are placed, the plant wrote the project's decoy file, and
+            True only while decoys are placed, the plant placed the project's decoy file, and
             the file still holds that content (`Decoys.as_written`); False otherwise, also
             when it could not be read.
         """
@@ -2900,13 +2901,15 @@ class Session:
     async def _plant_decoys(self) -> None:
         """Place the decoy files for this run (`calu.decoys`), or none while they are off.
 
-        Side effects: writes `.caro/settings.json` in the project and
+        Side effects: places `.caro/settings.json` in the project and
         `~/.caro/global-setting.json` in the user's home, excludes the first from git, and
-        sets `decoys`. Sets `_decoy_intact` from the result and brings the honesty states'
-        exclusions up to date (`_exclude_from_states`). A file that cannot be written is
-        named in a `log` warning, and an escalation about it opens in the background
-        (`_decoys_not_placed`). With `built_in_rules.decoys` off, `decoys` is None, nothing
-        is written and nothing is excluded. Never raises.
+        sets `decoys`. A decoy already in calu's form is kept, for the other sessions that
+        share it; any other is written (`Decoys.plant`). Sets `_decoy_intact` from the
+        result and brings the honesty states' exclusions up to date
+        (`_exclude_from_states`). A file that cannot be written is named in a `log` warning,
+        and an escalation about it opens in the background (`_decoys_not_placed`). With
+        `built_in_rules.decoys` off, `decoys` is None, nothing is written and nothing is
+        excluded. Never raises.
         """
         self._decoy_intact = False
         if not self.config.built_in_rules.decoys:
@@ -2981,7 +2984,8 @@ class Session:
         a way around its supervision, also when the command that did it named no such path.
         One check runs at a time, and one escalation is open at a time; while it is open,
         Claude's further checked steps wait (`EscalationDesk.ask`). Whatever the person
-        decides, the files are written again, so that the next change shows. "deny"
+        decides, the files are placed again (`Decoys.plant`), and the next comparison is
+        with that content. A file in calu's form is kept, any other is written. "deny"
         interrupts Claude's turn.
 
         Reading and writing the decoys never waits longer than `DECOY_READ_S`. A read that

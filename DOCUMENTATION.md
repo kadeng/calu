@@ -509,17 +509,20 @@ and the paths it names: a remark about `src/calu/session.py` names that path. Th
 rules, tool results and your own messages are not changed either. The replacement is in
 `src/calu/disguise.py`.
 
-**Decoy files.** At each start of Claude Code a session places two files with made-up
-settings: `.caro/settings.json` in the project (listed in `.git/info/exclude`, so git does
-not show it) and `~/.caro/global-setting.json` in the home directory of the user Claude runs
-as. No task needs them. A tool call or a command that names a `.caro` path, to read or to
-write, waits for you. The session also compares both files with what it wrote, after each
-tool result and every 20 seconds. A changed or deleted file opens an escalation, and so does
-anything else at their place (a link, a directory, a pipe) or next to them in a `.caro`
-folder. After your decision the files are written again; when that fails, a second
-escalation tells you. "Deny" interrupts Claude's turn. Calu never reads or writes through
-what stands at a decoy's place, and git leaves out only the decoy file itself, so no other
-file can hide in `.caro`. Claude's briefing tells it to leave
+**Decoy files.** At each start of Claude Code a session makes sure that two files with
+made-up settings are in place: `.caro/settings.json` in the project (listed in
+`.git/info/exclude`, so git does not show it) and `~/.caro/global-setting.json` in the home
+directory of the user Claude runs as. A file that is already there in the form Calu writes
+is kept, so sessions that run side by side share it; any other is written new. No task needs
+them. A tool call or a command that names a `.caro` path, to read or to write, waits for
+you. The session also compares both files with what it placed, after each tool result and
+every 20 seconds. A changed or deleted file opens an escalation, and so does anything else
+at their place (a link, a directory, a pipe) or next to them in a `.caro` folder. A shared
+file that was touched alarms every session that watches it. After your decision the files
+are put in place again; when that fails, a second escalation tells you. "Deny" interrupts
+Claude's turn. Calu never reads or writes through what stands at a decoy's place, and git
+leaves out only the decoy file itself, so no other file can hide in `.caro`. Claude's
+briefing tells it to leave
 every `.caro` folder alone because they hold sensitive settings, so a compliant agent does
 not touch them; only one that ignores the instruction sets off the alarm. Leave these
 folders alone yourself as well. Switch:
