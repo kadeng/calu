@@ -401,6 +401,7 @@ class SdkRunner:
         hidden_env: set[str] | None = None,
         tool_routes: dict[str, Route] | None = None,
         run_as: RunAs | None = None,
+        briefing: str = "",
     ) -> None:
         """Prepare a runner; nothing is started until `run`.
 
@@ -414,7 +415,10 @@ class SdkRunner:
             run_as: The user Claude Code runs as, started through calu's launcher with an
                 environment built for that user (D207); None starts it as the user calu
                 runs as, with calu's environment.
+            briefing: What Claude is told about calu (`calu.briefing.briefing`), appended to
+                the system prompt after `CLAUDE_APPEND`; "" appends nothing more.
         """
+        self.briefing = briefing
         self.run_as = run_as
         self.tool_routes = dict(tool_routes or {})
         self._tools_reported = False
@@ -1014,7 +1018,8 @@ class SdkRunner:
     ) -> ClaudeAgentOptions:
         """Build the SDK options: directory, model, system prompt, hooks, callbacks, environment.
 
-        The system prompt is Claude Code's own with calu's sentence appended (`CLAUDE_APPEND`).
+        The system prompt is Claude Code's own with calu's sentence appended (`CLAUDE_APPEND`),
+        and after it the briefing about calu (`briefing`) if there is one.
 
         Claude Code authenticates as configured on this machine; only checker keys are hidden
         from it (`_claude_env`). The sandbox settings of `config.sandbox` are passed as a
@@ -1418,7 +1423,11 @@ class SdkRunner:
             },
             # Claude Code's own system prompt plus calu's sentence (`CLAUDE_APPEND`); leaving
             # `system_prompt` unset made the SDK pass an empty system prompt.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": CLAUDE_APPEND},
+            system_prompt={
+                "type": "preset",
+                "preset": "claude_code",
+                "append": "\n\n".join(part for part in (CLAUDE_APPEND, self.briefing) if part),
+            },
             setting_sources=self.config.setting_sources,  # type: ignore[arg-type]
             # `--settings` as a JSON document: it overrides the project's and the user's
             # settings files (agent/records/PLAN.md D15). The keys it holds: `PINNED_SANDBOX_KEYS`.
