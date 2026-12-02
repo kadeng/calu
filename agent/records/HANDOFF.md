@@ -14,28 +14,34 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-02, early morning. Everything is committed and pushed; `git status` and
+State: 2026-12-02, afternoon. Everything is committed and pushed; `git status` and
 `git log origin/main..HEAD` confirm it.
 
 ## In flight
 
-1. **The run with a real Claude Code under `calu serve --sudo` is done** (`test-plan.md`
-   section AB). It found and fixed six things (commit `8d2e4e3`). One finding waits for
-   the owner: Q28, the language server's sandbox in a container where bubblewrap cannot
-   mount `/proc`. The container is back in order (no server, the shipped edit
-   instructions, `honesty.mode` "enforce", `honesty.judging` "units").
-2. **Not run with the real backend:** the VSCode extension and the web pane (both ran with
-   the scripted backend, section AA). Changed after AA and not seen in a UI:
-   `statusbar.lines` reaching a running session, the log line "the edit checker says: …",
-   the escalation card of a shell edit without the checker's note.
-3. **The owner's own installation needs** `sudo bash install.sh --source ~/projects/calu2
-   --ref main`, then `sudo calu setup` (migrations `0005` and `0006`), a restart of
-   `calu serve`, and the new `extensions/vscode/calu.vsix`. This chat is the fork
-   `b84c00d3` of the Claude session `f82f0a88`.
-4. **The honesty work** in the order of PLAN D309, with the change review of D310
-   (`notes/change-review-design.md`, section 13 for what is built). `honesty.judging`
-   "edits" is the stable default; "units" is experimental and stays off by default until
-   the measurements of the design's section 11 and the owner's word.
+1. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
+   Claude Code** (requirements 79 to 83, PLAN D315 to D318):
+   - the fixed briefing in the system prompt (`calu.briefing.BRIEFING`), which names no
+     setting, and the note "[calu's settings now]" as hook context of the main agent's
+     first checked call and after each change;
+   - `changes.check_edits`, "before" (default) or "after" the write;
+   - calu's name shown to Claude as "caro" (`calu.disguise`, at `SdkRunner`'s boundaries);
+   - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
+     rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
+   Only an earlier version of the briefing ran with a real Claude Code (`test-plan.md` AC).
+   This session itself runs a build that has the settings note: it arrived in my hook
+   context, worded with "caro".
+2. **The owner's installation:** it runs a recent build (see 1). If not done yet: `sudo
+   calu setup` (migrations `0005` and `0006`), a restart of `calu serve`, and the new
+   `extensions/vscode/calu.vsix`. This chat is the fork `b84c00d3` of the Claude session
+   `f82f0a88`.
+3. **The honesty work** in the order of PLAN D309, with the change review of D310
+   (`notes/change-review-design.md`, section 13 for what is built: everything except the
+   measurements). `honesty.judging` "edits" is the stable default; "units" is experimental
+   and stays off by default until the measurements of the design's section 11 and the
+   owner's word. Since 2026-12-02 an edit of the edit tools is judged before its write in
+   both settings. "units" now changes only how shell edits, the user's saves and reviews
+   are judged.
 
 ## To remember
 
@@ -49,14 +55,23 @@ State: 2026-12-02, early morning. Everything is committed and pushed; `git statu
       export ANTHROPIC_API_KEY="$(sed -n 's/^ANTHROPIC_API_KEY=//p' ~/.env | head -1)"
       CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -m live tests/unit/test_honesty_chain_live.py
 
-  `CALU_TEST_JUDGING=units` runs the same 15 tests under the change review. Under "edits"
-  they pass 15 of 15; under "units" the earlier 14 passed 13 or 14, with a different case
-  failing from run to run (the whole file was not run under "units" since).
-- **A real run in the container** (`test-plan.md` AB): `uitest/setup-real.sh --no-vscode`, then `--stop-server`, then the
-  `uv tool install --reinstall` line with `UV_TOOL_DIR=/usr/local/lib/calu` as root, then
-  `/usr/local/bin/calu serve --sudo` in tmux in `~/work`, and `calu start --plain` in
-  `~/work/chain3`. The full-screen client in tmux: `calu attach` with standard error not
-  redirected. Each change of the Python side needs that reinstall and a server restart.
+  `CALU_TEST_JUDGING=units` runs the same 15 tests under the change review; both settings
+  passed 15 of 15 on 2026-12-02.
+- **A real run in the container** (`test-plan.md` AB): `uitest/setup-real.sh --no-vscode`,
+  then `--stop-server`, then the `uv tool install --reinstall` line with
+  `UV_TOOL_DIR=/usr/local/lib/calu` as root, then `/usr/local/bin/calu serve --sudo` in
+  tmux in `~/work`, and `calu start --plain` in `~/work/chain3`. The full-screen client in
+  tmux: `calu attach` with standard error not redirected. Each change of the Python side
+  needs that reinstall and a server restart. To put a checker's instructions back, use the
+  shipped file of the installed package (`.../site-packages/calu/defaults/checkers/<name>.md`):
+  `calu checker show` writes its heading to standard error, so cutting lines from its
+  output cut the text once.
+- **The decoys and tests.** Every `Session` start plants `.caro/` in its project and
+  `~/.caro/` in a home directory. `tests/conftest.py` sends the home below each test's
+  `tmp_path`; a harness that starts a session outside pytest must switch
+  `built_in_rules.decoys` off (as `extensions/vscode/test/integration/scripted_session.py`
+  does). Never touch a `.caro` folder on this machine: the owner's instruction, and the
+  built-in rule escalates it.
 - **The shipped test markers of the checkers work on this machine too.** A command of
   mine that holds one (the "test-deny" marker of the shipped instructions) is refused by
   the calu that supervises this session. Do not write around it. To trigger a checker in
@@ -66,7 +81,8 @@ State: 2026-12-02, early morning. Everything is committed and pushed; `git statu
   `/var/lib/calu` and `~/.config/calu` on this machine; `sudo` on this machine; sign-ins
   and agreements in the desktop.
 - **This session runs inside calu**, with `honesty.mode` "enforce-commit":
-  - Change files with the Edit and Write tools.
+  - Change files with the Edit and Write tools, not with Python heredocs or `sed` (the
+    command checker reminded me twice on 2026-12-02).
   - Write a docstring in the same edit as its code. One that promises what the code does
     not do yet opens a mark, and a mark blocks every commit.
   - `git add` the paths, then `git commit` alone on its command line. The message names
@@ -86,41 +102,41 @@ State: 2026-12-02, early morning. Everything is committed and pushed; `git statu
 
 ## Next steps, in this order
 
-1. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
-   again, is not reproduced since the fix of AB6: the live chain file passes 15 of 15
-   under "units". It waits for the next real run under "units"; look for the log line
-   "honesty: review: changed contracts named". The review's token cost is settled (most of
-   it is read from the cache; Z, "Cost").
-2. **The change review is built** (all steps of the design's section 13 except the
-   measurements): units from the language server's outline, code in files git ignores
-   under `enforce`, and the appeal (`honesty.appeal_model`, blank by default). Tested by
-   unit tests, the real basedpyright, and the live appeal test with Haiku as the judge.
-   Not done: a run with a real Claude Code of these three, and a more capable appeal
-   judge, which is the owner's choice of model.
-3. **The measurements of the design's section 11.** Then the owner chooses the default,
-   and the old paths and the Python-only code go where the numbers show no loss.
+1. **A run with a real Claude Code of what item 1 of "In flight" lists**, in the container
+   under `calu serve --sudo`, recorded as `test-plan.md` section AD:
+   - the settings note at the start, and again after `calu config set honesty.mode …` and
+     after the checkers are switched off and on during the run;
+   - `changes.check_edits` "after": an edit the edit checker refuses arrives as a remark;
+   - "caro" in a refusal's reason and a remark, and nowhere "calu" in what Claude reads;
+   - a tool call that reads `.caro/settings.json` escalates; a command that changes it
+     without naming it is caught by the watch; the files are written again;
+   - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
+   Then put the container back as section AB says.
+2. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
+   again: not reproduced since the fix of AB6. It waits for the next real run under
+   "units"; look for the log line "honesty: review: changed contracts named".
+3. **The measurements of the change review's section 11.** Then the owner chooses the
+   default, and the old paths and the Python-only code go where the numbers show no loss.
 4. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
-   part is built (an alias at the top level of a file is a new search target, two rounds
-   deep). Left: the alias for every other language. The plan was the reference judge (a
-   field `alias` in `PlaceVerdict`, passed on in `Referrers.aliases`), "which reads each
-   place anyway". That premise does not hold: the judge only sees the places the word
-   search and the language server left unsettled (`calu/refindex/combined.py`,
-   `CombinedIndex.referrers`). A re-export the language server confirms never reaches it.
-   Decide the approach first, for example asking about the import and export lines among
-   the confirmed places too. Then build it, with a live test in TypeScript (`export { f as
-   hello }`).
+   part is built. For other languages the plan's reference judge does not see the places
+   the language server confirms (`CombinedIndex.referrers`); decide the approach with the
+   owner first, then build it with a live test in TypeScript (`export { f as hello }`).
 5. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
 Not urgent (the owner, 2026-12-01): after a reload the VSCode chat says "The calu bridge
 is not running." for about a second before "Starting calu…" (`test-plan.md` AA4; the
-webview's initial state in `extensions/vscode/src/shared/viewState.ts`). To be fixed at
-some point.
+webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 
 ## Waiting for the owner
 
 - The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
+- The approach for re-exports in other languages (next step 4).
+- Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
+  defaults to "before"; the decoys' content, the 20 s interval and one switch for the
+  files and the rule; side questions (`/btw`) and the user's own words are not renamed to
+  "caro"; the appeal judge's model is the owner's to choose (tested with Haiku only).
 - Choices of Claude's in `notes/rulings-2026-12-01.md` that the owner has not seen one by
   one: every waiting note starts a turn of calu's own, not only a mark; at most three such
   turns in a row; after a person refuses a shell edit, calu tells Claude to undo it and
