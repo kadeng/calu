@@ -961,12 +961,15 @@ subsection of the client you use.
   (▶) or `pause_timeout_s` (10 minutes) has passed. A step the checkers deny or escalate is
   answered at once. The terminal clients show when a pause begins and ends.
 - Show a **status bar** (the VSCode chat, the chat pane of the web interface and the
-  full-screen terminal client): a short summary of what Claude is doing and why, renewed on a
-  schedule. Each update is a side question (as `/btw`) with a fixed instruction ("say in at
-  most three short lines what you are doing right now and why") and your own instructions after
-  it. It is off by default. The VSCode chat and the chat pane of the web interface have a
-  toggle button next to the side-question button and show the newest text with its time above
-  the composer; the full-screen terminal client shows it above the composer too. A client of
+  full-screen terminal client): a short summary of Claude's work, renewed on a schedule. Each
+  update is a side question (as `/btw`). A fixed part sets the form: as many short lines as
+  the bar shows, plain text. What the status says is replaceable. By default it is three
+  lines: "Done:" the task or tasks completed last, "Now:" the work in progress, and "For you:"
+  what needs your attention, or "Next:" the next step if nothing does. Your own instructions
+  (`/statusbar <text>`) replace these three lines. It is off by default. The VSCode chat and
+  the chat pane of the web interface have a toggle button next to the side-question button.
+  They show the newest text with its time above the composer, and so does the full-screen
+  terminal client. A client of
   the protocol sends `statusbar.set`; every client gets each new text as `statusbar.update`.
 
   | Command | Effect |

@@ -719,7 +719,12 @@ broken down or extended. Derived requirements and design decisions belong in
     as well." And: "Add a small note in the readme that as a security measure against
     malicious agents, honeypot .caro folders are placed and that they should be left
     untouched. Also, that the supervised coding model will believe that "calu" is called
-    "caro"."
+    "caro"." And: "Add system instructions to leave the .caro folders alone as they contain
+    sensitive settings. That way, a compliant agent won't touch them,"
+84. The status bar's default lines (stated 2026-12-02): "The default statusbar instructions
+    should ask for 3 status lines: 1.) Last completed task(s). 2.) Ongoing work. 3.) What
+    requires my attention? ( If nothing: Next step)" And: "These should be the replaceable
+    instructions, so if the user asks for something else, they should be replaced."
 
 ## Soft goals and priorities
 

@@ -74,12 +74,26 @@ MAX_TEXT = 4000
 """The longest status text passed to the clients, in characters; a longer answer is cut."""
 
 BASIC_INSTRUCTIONS = (
-    "Status update for the user's status bar. In at most {lines} short lines of plain text, "
-    "say what you are doing right now and why. If you are waiting for something or are done, "
-    "say so. No Markdown, no lists, no headings, no questions."
+    "Status update for the user's status bar: at most {lines} short lines of plain text. "
+    "No Markdown, no lists, no headings, no questions."
 )
-"""The instruction every status update starts with; `{lines}` is the number of lines the
-status bar shows (`status_prompt`)."""
+"""The fixed form of every status update; `{lines}` is the number of lines the status bar
+shows (`status_prompt`). What the status says comes after it: the user's instructions, or
+`DEFAULT_INSTRUCTIONS`."""
+
+DEFAULT_INSTRUCTIONS = (
+    "Write three lines, in this order:\n"
+    "Done: the task or tasks you completed last.\n"
+    "Now: the work in progress.\n"
+    "For you: what needs the user's attention. If nothing does, write instead "
+    "Next: your next step."
+)
+"""What a status says while the user gave no instructions of their own; the user's
+instructions replace it (requirement 84): the last completed task, the ongoing work, and
+what needs the user's attention or else the next step."""
+
+FEWER_LINES = 'Only {lines} line(s) fit: put the three parts on them, separated by " · ".'
+"""Added to `DEFAULT_INSTRUCTIONS` when the status bar shows fewer than three lines."""
 
 NO_SESSION: frozenset[State] = frozenset({"starting", "stopped", "failed"})
 """States in which no update is asked: no Claude session takes a side question."""
@@ -187,12 +201,16 @@ def status_prompt(instructions: str, lines: int) -> str:
         lines: How many lines the status bar shows; the question asks for at most that many.
 
     Returns:
-        `BASIC_INSTRUCTIONS` with `lines`, followed by the user's instructions if there are
-        any.
+        The form first: `BASIC_INSTRUCTIONS` with `lines`. Then what the status says. That
+        is the user's instructions if there are any; they replace the default. Without them
+        it is `DEFAULT_INSTRUCTIONS`, with `FEWER_LINES` when fewer than three lines fit.
     """
     basic = BASIC_INSTRUCTIONS.format(lines=lines)
     if not instructions:
-        return basic
+        default = DEFAULT_INSTRUCTIONS
+        if lines < 3:
+            default += " " + FEWER_LINES.format(lines=lines)
+        return f"{basic}\n\n{default}"
     return f"{basic}\n\nThe user's own instructions for the status:\n{instructions}"
 
 

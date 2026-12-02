@@ -28,6 +28,7 @@ from calu.protocol.messages import (
 from calu.statusbar import (
     BASIC_INSTRUCTIONS,
     DEFAULT_EVERY,
+    DEFAULT_INSTRUCTIONS,
     Statusbar,
     StatusbarError,
     StatusbarSettings,
@@ -98,14 +99,21 @@ def test_too_long_instructions_are_refused():
 
 
 def test_the_prompt_is_the_basic_instruction_with_the_number_of_lines_and_then_the_users():
-    """The question asks for at most as many lines as the status bar shows, and the user's
-    own instructions follow the basic one."""
+    """The question asks for at most as many lines as the status bar shows. The user's own
+    instructions replace the three default lines (requirement 84). Without them the default
+    lines follow the form. When fewer lines fit, the three parts are joined."""
     basic = BASIC_INSTRUCTIONS.format(lines=6)
-    assert status_prompt("", 6) == basic and "at most 6 short lines" in basic
-    assert "at most 2 short lines" in status_prompt("", 2)
+    assert "at most 6 short lines" in basic
+    assert status_prompt("", 6) == f"{basic}\n\n{DEFAULT_INSTRUCTIONS}"
+    for part in ("Done:", "Now:", "For you:", "Next: your next step"):
+        assert part in DEFAULT_INSTRUCTIONS
+    assert "Only" not in status_prompt("", 3)
+    two = status_prompt("", 2)
+    assert "at most 2 short lines" in two and "Only 2 line(s) fit" in two
     prompt = status_prompt("name the test file", 6)
     assert prompt.startswith(basic)
     assert prompt.endswith("name the test file")
+    assert DEFAULT_INSTRUCTIONS not in prompt
 
 
 def test_interactions_are_messages_texts_thinking_and_tool_calls():
