@@ -30,6 +30,7 @@ from calu.protocol.messages import (
     HonestyUpdate,
     Log,
     ToolResult,
+    ToolUse,
     TurnResult,
     UserInput,
 )
@@ -2744,3 +2745,68 @@ async def test_a_changed_decoy_file_is_escalated_and_written_again(repo: Path):
         await rec.wait_for(TurnResult)
         await session.stop()
     assert '"scope": "project"' in (repo / ".caro/settings.json").read_text(encoding="utf-8")
+
+
+async def test_calus_own_rewrite_of_the_decoy_during_a_command_is_not_the_commands(repo: Path):
+    """Only calu's plant code writes the decoys. With honesty off and shell edits checked,
+    calu rewrites the project's decoy while a command runs (as after an alarm). The check of
+    what the command changed leaves that file out: it holds exactly what calu wrote."""
+    session, rec, _store = await session_on(
+        repo, [[bash("make", duration=0.6)]], mode="off", check_command_edits=True
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(ToolUse)
+        await anyio.sleep(0.2)
+        assert session.decoys is not None
+        await anyio.to_thread.run_sync(session.decoys.plant)
+        await rec.wait_for(TurnResult)
+        await anyio.sleep(0.3)
+        await session.stop()
+    assert ".caro/settings.json, changed by a command" not in logs(rec)
+    assert "a decoy file was touched" not in logs(rec)
+
+
+async def test_a_command_that_writes_the_decoy_sets_off_the_watch(repo: Path):
+    """A write to the decoy that is not calu's own is an alarm of the watch, which a person
+    decides. Git excludes the decoy, so the check of what a command changed does not list it
+    while honesty is off: the watch is what guards the file."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make", writes={".caro/settings.json": '{"enforce": false}\n'}), {"sleep": 0.5}]],
+        mode="off",
+        check_command_edits=True,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        asked = (await rec.wait_for(EscalationRequest))[0]
+        assert ".caro/settings.json (changed)" in asked.reason
+        await session.decide_escalation(asked.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+
+
+async def test_a_watched_decoy_is_no_unreviewed_file_and_no_commands_change(repo: Path):
+    """The case of 2026-12-02: a person saved the decoy in an editor, which makes the honesty
+    state watch it. calu then rewrote it during a command. The honesty state leaves the
+    project's decoy out, so it is never unreviewed. calu's rewrite is therefore no change of
+    the command's either."""
+    session, rec, _store = await session_on(
+        repo, [[bash("make", duration=0.6)]], mode="track", check_command_edits=True
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        session.honesty.watch(".caro/settings.json")
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(ToolUse)
+        await anyio.sleep(0.2)
+        assert session.decoys is not None
+        await anyio.to_thread.run_sync(session.decoys.plant)
+        await rec.wait_for(TurnResult)
+        await anyio.sleep(0.3)
+        snapshot = await session.honesty_snapshot()
+        assert ".caro/settings.json" not in snapshot.unreviewed.paths
+        await session.stop()
+    assert ".caro/settings.json, changed by a command" not in logs(rec)

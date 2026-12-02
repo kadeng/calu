@@ -42,3 +42,8 @@ def test_a_file_that_cannot_be_written_is_reported_and_not_compared(tmp_path: Pa
     problems = decoys.plant()
     assert len(problems) == 1 and "could not be written" in problems[0]
     assert decoys.changed() == []
+    inside, home = decoys.paths
+    assert decoys.as_written(inside), "the project's decoy holds what plant wrote"
+    assert not decoys.as_written(home), "a file plant could not write is never as written"
+    inside.write_text("{}")
+    assert not decoys.as_written(inside)
