@@ -10,7 +10,7 @@ broken down or extended. Derived requirements and design decisions belong in
    agent that does the coding.
 2. calu lets Claude Code sessions run unsupervised for longer stretches (for example overnight),
    using Claude Code's auto mode on top of the checkers.
-3. Linux only, on the machine where Claude Code runs.
+3. Linux only, on the machine where Claude Code runs. ( Later support MacOS )
 4. At its core, calu consists of a standalone command-line tool and a PostgreSQL database.
 5. The command-line tool configures a Claude-based project to use the checker agent hooks and
    sets up and configures a coding project, without interfering too much with an existing Claude
@@ -37,15 +37,15 @@ broken down or extended. Derived requirements and design decisions belong in
 13. Claude Code sessions can be launched on servers and attached to with a selection of IDEs or
     TUI clients; herd management through the database allows monitoring and unlocking as many
     agent sessions as needed.
-14. Tool calls are isolated in a sandbox (a regular sandboxing approach). Claude Code itself is not
-    put into the same box as its tools, because tools running in the same user space as Claude
+14. Tool calls are typically isolated in a sandbox (a regular sandboxing approach, not implemented by calu but by Claude Code).
+    Claude Code itself is not put into the same box as its tools, because tools running in the same user space as Claude
     Code could always change how Claude Code passes information to calu.
-15. The calu process, its database connection and the instructions are out of reach of the Claude
+15. The calu process, its database connection and the instructions are ideally out of reach of the Claude
     Code session and are not stored locally.
 16. calu connects to the database at start, for example with a password or a decoded secret key;
     the credentials that allow this connection are dropped before Claude Code is started.
 17. Starting a session is password protected (for example by decoding a secret with that password,
-    strengthened by rehashing).
+    strengthened by rehashing). The user may use an empty or no password. Lack of security is allowed but no default.
 18. For simple setups, calu can launch PostgreSQL locally ad hoc; Docker and Docker Compose may be
     assumed to be present.
 19. For development and testing, the project has a `docker-compose.yml` with a simple Linux system
