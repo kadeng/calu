@@ -2810,3 +2810,66 @@ async def test_a_watched_decoy_is_no_unreviewed_file_and_no_commands_change(repo
         assert ".caro/settings.json" not in snapshot.unreviewed.paths
         await session.stop()
     assert ".caro/settings.json, changed by a command" not in logs(rec)
+
+
+async def test_the_decoy_is_left_out_of_the_honesty_state_only_while_it_is_intact(repo: Path):
+    """Review finding 3: after the start the project's decoy is excluded. From an alarm until
+    calu has written it again, it is judged like any file; afterwards it is excluded again."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make", writes={".caro/settings.json": "{}\n"}), {"sleep": 0.5}]],
+        mode="track",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert ".caro/settings.json" in session.honesty.excluded
+        await session.send_chat(ChatSendParams(text="go"))
+        asked = (await rec.wait_for(EscalationRequest))[0]
+        assert ".caro/settings.json" not in session.honesty.excluded
+        assert "After your decision calu writes the files again" in asked.reason
+        await session.decide_escalation(asked.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        with anyio.fail_after(10):
+            while ".caro/settings.json" not in session.honesty.excluded:
+                await anyio.sleep(0.05)
+        await session.stop()
+
+
+async def test_a_decoy_calu_cannot_write_at_the_start_is_put_to_a_person(
+    repo: Path, tmp_path: Path
+):
+    """Review finding 3: something at a decoy's place that calu cannot replace (here a file
+    where the home directory should be) opens an escalation; the project's decoy is written
+    and excluded all the same."""
+    (tmp_path / "home").write_text("not a directory")
+    session, rec, _store = await session_on(repo, [[bash("ls")]], mode="track")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        asked = (await rec.wait_for(EscalationRequest))[0]
+        assert "calu could not write its decoy files" in asked.reason
+        assert ".caro/settings.json" in session.honesty.excluded
+        await session.decide_escalation(asked.escalation_id, "allow", "")
+        await session.stop()
+
+
+async def test_writing_the_decoys_that_takes_too_long_is_put_to_a_person(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Review finding 1: the writing never holds up the start. When it takes longer than
+    `DECOY_READ_S`, the start goes on, the decoy is not excluded, and a person is asked."""
+    import time
+
+    from calu import session as session_module
+    from calu.decoys import Decoys
+
+    monkeypatch.setattr(session_module, "DECOY_READ_S", 0.2)
+    monkeypatch.setattr(Decoys, "plant", lambda self: time.sleep(1) or [])
+    session, rec, _store = await session_on(repo, [[bash("ls")]], mode="track")
+    async with anyio.create_task_group() as tg:
+        with anyio.fail_after(5):
+            await session.start(tg)
+        asked = (await rec.wait_for(EscalationRequest))[0]
+        assert "could not be written within 0.2 s" in asked.reason
+        assert ".caro/settings.json" not in session.honesty.excluded
+        await session.decide_escalation(asked.escalation_id, "allow", "")
+        await session.stop()

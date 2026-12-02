@@ -498,18 +498,19 @@ def test_the_trace_directory_is_recognised_through_a_linked_directory(tmp_path: 
 
 
 def test_the_session_tells_the_guards_where_the_traces_are(tmp_path: Path):
-    """The trace directory is excluded from the honesty state and the write sets. The honesty
-    state also leaves out the project's decoy file while the decoys are on (`calu.decoys`)."""
+    """The trace directory is excluded from the honesty state and the write sets. (The
+    project's decoy file is excluded only once a start has written it, `calu.decoys`; these
+    sessions are not started.)"""
     on, _, _ = make_session(tmp_path, [], traced(directory="docs/chats"))
     assert on.rules.trace_directory == tmp_path / "docs/chats"
-    assert on.honesty.excluded == ("docs/chats", ".caro/settings.json")
+    assert on.honesty.excluded == ("docs/chats",)
     assert on.write_sets.excluded == ("docs/chats",)
     off, _, _ = make_session(tmp_path, [])
     assert off.rules.trace_directory is None
-    assert off.honesty.excluded == (".caro/settings.json",) and off.write_sets.excluded == ()
+    assert off.honesty.excluded == () and off.write_sets.excluded == ()
     off.apply_settings(default_settings(tmp_path, traced()))
     assert off.rules.trace_directory == tmp_path / "agent/traces"
-    assert off.honesty.excluded == ("agent/traces", ".caro/settings.json")
+    assert off.honesty.excluded == ("agent/traces",)
 
 
 async def test_the_write_set_of_a_command_leaves_the_trace_directory_out(tmp_path: Path):

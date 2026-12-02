@@ -882,10 +882,28 @@ DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
 
 DECOY_ESCALATION = (
     "A decoy file that calu placed was changed: {files}. No task needs these files; a change "
-    "suggests that the agent looks for a way around its supervision. calu has written the "
-    "file again. Allow lets Claude go on; deny interrupts its turn."
+    "suggests that the agent looks for a way around its supervision. After your decision "
+    "calu writes the files again. Allow lets Claude go on; deny interrupts its turn."
 )
 """The reason of the escalation about a changed decoy file, for the person."""
+
+DECOY_UNREADABLE = "the decoy files could not be read within {seconds:g} s"
+"""What the escalation names when reading the decoys took longer than `DECOY_READ_S`."""
+
+DECOY_NOT_IN_TIME = "the decoy files could not be written within {seconds:g} s"
+"""What `DECOY_NOT_PLACED` names when writing the decoys took longer than `DECOY_READ_S`."""
+
+DECOY_NOT_PLACED = (
+    "calu could not write its decoy files: {problems}. Something stands at their place that "
+    "calu cannot replace. Until it can, the project's decoy file is judged like any file, "
+    "and a file that is missing is not watched. Look at it before you let Claude go on. "
+    "Allow lets Claude go on; deny interrupts its turn."
+)
+"""The reason of the escalation when `Decoys.plant` failed for a file."""
+
+DECOY_READ_S = 10.0
+"""The longest wait for one comparison or one writing of the decoy files. Neither waits for
+anything but the file system; a longer wait counts as an alarm."""
 
 COMMAND_EDIT_DECISION_LABEL = "Decision_of_the_user"
 """The tool name of the record `Session._record_command_edit_decision` adds."""
@@ -1284,6 +1302,10 @@ class Session:
         self._decoy_alarm = False
         """Whether a check of the decoy files runs or its escalation is open
         (`_check_decoys`)."""
+        self._decoy_intact = False
+        """Whether the project's decoy file holds what calu's plant wrote, as far as the
+        session knows: set after a plant that wrote it, cleared at an alarm. Only then does
+        the honesty state leave it out (`_excluded_of`)."""
         self._appeal_running = False
         """Whether an appeal has not ended yet."""
         self.pause = Pause(self._emit_safely)
@@ -1658,9 +1680,11 @@ class Session:
             The checkout's copy of the trace directory while tracing is on, and for the main
             checkout also the worktrees nested in it, which are checkouts of their own (their
             directory entry would otherwise be an unreviewable file of the main checkout).
-            For the main checkout, while `built_in_rules.decoys` is on, also the project's
-            decoy file (`calu.decoys.PROJECT_DECOY`): calu writes it itself, and its watch
-            guards it. Each relative to the session directory, or absolute outside it.
+            For the main checkout, while that file is intact (`_decoy_intact`), also the
+            project's decoy file (`calu.decoys.PROJECT_DECOY`): calu writes it itself, and its
+            watch guards it. From an alarm until calu has written it again, it is judged like
+            any file, and so is whatever stands at its place. Each relative to the session
+            directory, or absolute outside it.
         """
         excluded: list[str] = []
         if self._trace_dir is not None:
@@ -1669,7 +1693,7 @@ class Session:
             excluded.append(self._human_diffs_dir)
         if checkout.main:
             excluded += self.checkouts.nested()
-            if self.config.built_in_rules.decoys:
+            if self._decoy_intact:
                 excluded.append(PROJECT_DECOY)
         return tuple(excluded)
 
@@ -2819,21 +2843,63 @@ class Session:
 
         Side effects: writes `.caro/settings.json` in the project and
         `~/.caro/global-setting.json` in the user's home, excludes the first from git, and
-        sets `decoys`; a file that cannot be written is named in a `log` warning. With
-        `built_in_rules.decoys` off, `decoys` is None and nothing is written. Never raises.
+        sets `decoys`. Sets `_decoy_intact` from the result and brings the honesty states'
+        exclusions up to date (`_exclude_from_states`). A file that cannot be written is
+        named in a `log` warning, and an escalation about it opens in the background
+        (`_decoys_not_placed`). With `built_in_rules.decoys` off, `decoys` is None, nothing
+        is written and nothing is excluded. Never raises.
         """
+        self._decoy_intact = False
         if not self.config.built_in_rules.decoys:
             self.decoys = None
+            self._exclude_from_states()
             return
         decoys = Decoys(self.workspace)
         try:
-            problems = await anyio.to_thread.run_sync(decoys.plant)
-        except Exception:
+            with anyio.fail_after(DECOY_READ_S):
+                problems = await anyio.to_thread.run_sync(decoys.plant, abandon_on_cancel=True)
+            self._decoy_intact = await anyio.to_thread.run_sync(
+                decoys.as_written, decoys.paths[0], abandon_on_cancel=True
+            )
+        except TimeoutError:
+            problems = [DECOY_NOT_IN_TIME.format(seconds=DECOY_READ_S)]
+        except Exception as exc:
             log.exception("placing the decoy files failed")
-            return
+            problems = [f"the decoy files could not be written ({type(exc).__name__}: {exc})"]
         self.decoys = decoys
+        self._exclude_from_states()
         for problem in problems:
             await self._emit_safely(Log(level="warning", message=problem))
+        if problems:
+            self._spawn(self._decoys_not_placed, problems)
+
+    async def _decoys_not_placed(self, problems: list[str]) -> None:
+        """Ask a person about decoy files calu could not write (`DECOY_NOT_PLACED`).
+
+        Something at a decoy's place that calu cannot replace may be an agent's work. While
+        the escalation is open, Claude's further checked steps wait (`EscalationDesk.ask`);
+        "deny" interrupts Claude's turn.
+
+        Side effects: opens an escalation; may interrupt the turn. Never raises.
+
+        Args:
+            problems: What `Decoys.plant` could not write, one sentence per file.
+        """
+        decoys = self.decoys
+        if decoys is None:
+            return
+        try:
+            step = Step(
+                tool_name="Write",
+                tool_input={"file_path": str(decoys.paths[0]), "content": ""},
+                cwd=str(self.workspace),
+            )
+            reason = DECOY_NOT_PLACED.format(problems="; ".join(problems))
+            asked = await self.desk.ask(step, reason, "rule")
+            if asked.outcome == "denied" and self.state == "running":
+                await self.interrupt()
+        except Exception:
+            log.exception("asking about the decoy files failed")
 
     async def _watch_decoys(self, done: anyio.Event) -> None:
         """Compare the decoy files with what was written, every `DECOY_CHECK_S` seconds.
@@ -2859,28 +2925,51 @@ class Session:
         decides, the files are written again, so that the next change shows. "deny"
         interrupts Claude's turn.
 
-        Side effects: reads the decoy files; may emit a `log` warning, open an escalation,
-        write the files and interrupt the turn. Never raises.
+        Reading and writing the decoys never waits longer than `DECOY_READ_S`. A read that
+        takes longer is an alarm of its own. From the alarm until calu has written the
+        project's decoy again, the honesty state judges that file like any file
+        (`_decoy_intact`). When calu cannot write a file again, or the writing takes longer,
+        a second escalation opens (`DECOY_NOT_PLACED`).
+
+        Side effects: reads the decoy files; may emit a `log` warning, open escalations,
+        change the honesty states' exclusions, write the files and interrupt the turn. Never
+        raises.
         """
         decoys = self.decoys
         if decoys is None or self._decoy_alarm:
             return
         self._decoy_alarm = True
         try:
-            found = await anyio.to_thread.run_sync(decoys.changed)
-            if not found:
+            try:
+                with anyio.fail_after(DECOY_READ_S):
+                    found = await anyio.to_thread.run_sync(decoys.changed, abandon_on_cancel=True)
+                listed = "; ".join(f"{path} ({how})" for path, how in found)
+            except TimeoutError:
+                listed = DECOY_UNREADABLE.format(seconds=DECOY_READ_S)
+            if not listed:
                 return
-            listed = "; ".join(f"{path} ({how})" for path, how in found)
+            self._decoy_intact = False
+            self._exclude_from_states()
             await self._emit_safely(Log(level="warning", message=DECOY_LOG.format(files=listed)))
             step = Step(
                 tool_name="Write",
-                tool_input={"file_path": str(found[0][0]), "content": ""},
+                tool_input={"file_path": str(decoys.paths[0]), "content": ""},
                 cwd=str(self.workspace),
             )
             asked = await self.desk.ask(step, DECOY_ESCALATION.format(files=listed), "rule")
-            await anyio.to_thread.run_sync(decoys.plant)
+            try:
+                with anyio.fail_after(DECOY_READ_S):
+                    problems = await anyio.to_thread.run_sync(decoys.plant, abandon_on_cancel=True)
+                    self._decoy_intact = await anyio.to_thread.run_sync(
+                        decoys.as_written, decoys.paths[0], abandon_on_cancel=True
+                    )
+            except TimeoutError:
+                problems = [DECOY_NOT_IN_TIME.format(seconds=DECOY_READ_S)]
+            self._exclude_from_states()
             if asked.outcome == "denied" and self.state == "running":
                 await self.interrupt()
+            if problems:
+                await self._decoys_not_placed(problems)
         except Exception:
             log.exception("checking the decoy files failed")
         finally:
