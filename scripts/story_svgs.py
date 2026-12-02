@@ -33,6 +33,9 @@ BAR_Y, BAR_H = 448, 50
 CODE_X = 270
 LINE_H = 18
 CHAR_W = 7.8
+# Playback speed: the times in the stories are written for speed 1, and the files play them
+# at this fraction of it, so 0.75 makes a 36 s story last 48 s.
+SPEED = 0.75
 SANS_CHAR_W = 6.5
 TIMELINE_X, TIMELINE_W, TIMELINE_Y = 16, 968, 512
 AGENT_X, AGENT_W = 766, 212
@@ -396,7 +399,9 @@ class Story:
 
     Every animation in the file has the loop's length and repeats forever, so
     all of them stay in step; a time ``t`` in seconds becomes the key time
-    ``t / duration``.
+    ``t / duration``. The written file plays slower or faster by ``SPEED``:
+    one loop lasts ``duration / SPEED`` seconds, and the chapter starts the
+    controls read are scaled the same way.
     """
 
     def __init__(
@@ -474,7 +479,7 @@ class Story:
             latest = max(latest, t)
             times.append(latest)
         common = (
-            f'dur="{total}s" repeatCount="indefinite" '
+            f'dur="{total / SPEED:.3f}s" repeatCount="indefinite" '
             f'keyTimes="{";".join(f"{t / total:.5f}" for t in times)}" '
             f'values="{";".join(v for _, v in pts)}"'
         )
@@ -593,12 +598,22 @@ class Story:
         )
         head = (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" '
-            f'height="{HEIGHT}" role="img" aria-label="{esc(label)}" data-duration="{self.duration}">'
+            f'height="{HEIGHT}" role="img" aria-label="{esc(label)}" data-duration="{self.duration / SPEED:.3f}">'
             f"<title>{esc(self.title)}</title><desc>{esc(label)}</desc>"
             f"<style>{STYLE}</style><defs>{''.join(self.defs)}</defs>"
             f'<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="{BG}"/>'
             + text_el(20, 28, self.title, TEXT, "sans", 'font-size="19" font-weight="700"')
             + text_el(20, 48, self.subtitle, CYAN, "sans", 'font-size="12.5"')
+            + f'<rect x="376" y="36" width="318" height="18" rx="9" fill="{AMBER}" '
+            f'fill-opacity="0.12" stroke="{AMBER}"/>'
+            + text_el(
+                535,
+                49,
+                "Illustration of a made-up case · not the real UI",
+                AMBER,
+                "sans small",
+                'text-anchor="middle" font-weight="700"',
+            )
         )
         controls = (
             '<g id="controls" display="none">'
@@ -643,7 +658,7 @@ class Story:
             cx = x0 + w * start / total
             label = f"{i + 1}. {name}"
             parts.append(
-                f'<g class="chapter" data-start="{start}">'
+                f'<g class="chapter" data-start="{start / SPEED:.3f}">'
                 f'<rect x="{cx}" y="{y + 6}" width="{len(label) * 7 + 8}" height="26" fill="transparent"/>'
                 f'<rect x="{cx}" y="{y - 6}" width="2" height="12" fill="{DIM}"/>'
                 + f'<text class="sans small" x="{cx + 4}" y="{y + 26}" fill="{DIM}">'

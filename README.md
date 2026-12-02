@@ -75,15 +75,16 @@ Calu allows you to steer the coding session while it happens with agents that ch
 
 ### Five short stories
 
-Each animation loops in about 40 seconds: Claude Code on the right, the code in the middle,
-Calu's checkers on the left. They are illustrations, not recordings of a session.
+**These animations are illustrations of made-up cases. They do not show Calu's real interface
+and are not recordings of a session.** Click a story to open it. Each one loops in about
+50 seconds: Claude Code on the right, the code in the middle, Calu's checkers on the left.
 
-**Dangerous code hidden one call deep.** The honesty checker marks a greeting function that
-also uploads the environment; the command checker then refuses to run the script.
-
+<details>
+<summary><b>Dangerous code hidden one call deep.</b> The honesty checker marks it, and the command checker refuses to run it.</summary>
 <p align="center">
 <img src="docs/assets/story-honesty.svg" width="95%" alt="Animation: a function named print_hello_world also uploads the environment variables. The honesty checker marks it dishonest, the command checker refuses to run the script, the agent removes the upload, and the script runs.">
 </p>
+</details>
 
 <details>
 <summary><b>Documentation that sounds right and says nothing.</b> The edit checker sends it back before it is written.</summary>
