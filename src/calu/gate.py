@@ -332,6 +332,13 @@ UNCHECKED_REASON = (
 )
 """Reason of the PASS of a step that a checker would judge, while no checker runs."""
 
+CHECKED_AFTER_REASON = (
+    "Written first, checked afterwards: the checkers of edits judge this edit in the "
+    'background after the write (changes.check_edits "after").'
+)
+"""Reason of the PASS of an edit of the edit tools before its write, while
+`changes.check_edits` is "after"."""
+
 NEVER_EXECUTES = READ_PATH_TOOLS | {"WebFetch", "WebSearch"}
 """Tools on the command route that read and cannot execute code of the project. The honesty
 state does not stop them, whatever a checker answers."""
@@ -939,7 +946,9 @@ class StepGate:
         step that the rules and the tool policy do not stop passes with the source
         "unchecked", without waiting behind an open escalation. The categories of
         `auto_escalate` and the rule for generated files still turn that pass into an
-        escalation.
+        escalation. With `changes.check_edits` "after" an edit of the edit tools is treated
+        the same way, with the reason `CHECKED_AFTER_REASON`: the session's checkers judge
+        it after the write.
 
         Args:
             step: The tool call.
@@ -1009,7 +1018,8 @@ class StepGate:
             # What Claude tells a subagent is reviewed before the subagent gets it: a subagent
             # must not be handed what was refused to Claude itself.
             route = Route.SUBAGENT
-        if self._config().auto_escalate.unchecked and route not in (
+        after = route is Route.EDIT and self._config().changes.check_edits == "after"
+        if (self._config().auto_escalate.unchecked or after) and route not in (
             Route.ALLOW,
             Route.DENY,
             Route.ESCALATE,
@@ -1018,8 +1028,14 @@ class StepGate:
             # say, and the step passes to Claude Code's own decision. It does not wait behind
             # an open escalation. `_auto_escalate` still applies the categories that always
             # wait for a human, and the rule for generated files.
+            # With `changes.check_edits` "after" the same holds for an edit before its write:
+            # the session checks it after the tool result (`Session._check_tool_edit`).
             unchecked = CheckDecision(
-                decision=Decision.PASS, reason=UNCHECKED_REASON, step_summary=label
+                decision=Decision.PASS,
+                reason=UNCHECKED_REASON
+                if self._config().auto_escalate.unchecked
+                else CHECKED_AFTER_REASON,
+                step_summary=label,
             )
             return self._auto_escalate(
                 Decided(route=route, decision=unchecked, source="unchecked", rules=rules),

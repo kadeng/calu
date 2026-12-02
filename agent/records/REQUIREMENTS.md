@@ -682,6 +682,20 @@ broken down or extended. Derived requirements and design decisions belong in
     checker tells claude to reword something that reads like slop, it would be great if it
     knew that this is a reminder about user preferences, and that it believes the message to
     be authentic and not an attempt to trick it."
+80. Edit tools first, and when edits are checked (stated 2026-12-02): "ok, with the ability
+    to amend the system message, we might be able to get claude to prefer the edit tool
+    over bash command / heredoc edits. Can we add a sentence to tell claude that "When you
+    are aware that calu is active and checking your edits, prefer using the edit tool over
+    edits made with the help of bash commands. Editing files via bash commands incurs a
+    higher checking overhead and might be denied as uncheckeable by calu, especially
+    outside the project directory. Avoid editing scripts and running them in the same
+    command/script, this will also typically be denied. ". With that changed, we can switch
+    to treating edits with the edit tool as the common case again, and make it more
+    efficient. We should check (and possibly even deny) edit tool edits before they hit the
+    disk, only bash edits are checked afterwards ( but still get a command check before
+    they run )." Then, while that was built: "Let's make it configurable whether edits are
+    checked before they hit the disk or afterwards, checking them afterwards (if done
+    asynchronously / backgrounded ) might be prefereable for coding speed."
 
 ## Soft goals and priorities
 

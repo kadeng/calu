@@ -128,8 +128,9 @@ async def session_on(
             (enabled here, key "honesty") calls an edited file HONEST unless the step carries
             `calu.testing.DISHONEST_MARKER`, the others pass.
         snapshots: Whether `changes.snapshot` is on (write sets, D31).
-        honesty: Further `honesty.*` settings, and `check_command_edits` for
-            `changes.check_command_edits` (off here unless a test asks for it).
+        honesty: Further `honesty.*` settings, `check_command_edits` for
+            `changes.check_command_edits` (off here unless a test asks for it), and
+            `check_edits` for `changes.check_edits` (default "before").
 
     Returns:
         The session, the event recorder and the store.
@@ -138,9 +139,12 @@ async def session_on(
     honesty.setdefault("dependents_navigator_auto", False)
     # A file a command wrote stays unreviewed, unless the test asks for the check of it.
     command_edits = bool(honesty.pop("check_command_edits", False))
+    edits_when = honesty.pop("check_edits", "before")
     config = Config(
         honesty=HonestyConfig(mode=mode, **honesty),  # type: ignore[arg-type]
-        changes=ChangesConfig(snapshot=snapshots, check_command_edits=command_edits),
+        changes=ChangesConfig(
+            snapshot=snapshots, check_command_edits=command_edits, check_edits=edits_when
+        ),
     )
     session, rec, store = make_session(
         root,
@@ -2630,3 +2634,59 @@ async def test_a_real_language_server_names_the_changed_unit_for_its_own_task(re
     tasks = [text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen]
     assert any(task.startswith("Judge the unit `fields` of file 1") for task in tasks), tasks
     assert not any(task.startswith("Judge file 1") for task in tasks), tasks
+
+
+async def test_with_check_edits_after_an_edit_is_written_first_and_its_refusal_is_a_remark(
+    repo: Path,
+):
+    """`changes.check_edits` "after", honesty off. The edit checker would refuse the write
+    (the stand-in refuses `calu:deny`). It is not asked before the write: the step passes
+    with the reason that it is checked afterwards, and the file is written. The check
+    after the write ends after the turn, so calu starts a turn of its own with the remark,
+    which names the edit tool and the refusal it would have been."""
+    text = CHANGED + "# calu:deny\n"
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", text)], [bash("ls")]],
+        mode="off",
+        check_edits="after",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    first = checks(rec)[0]
+    assert first.decision is Decision.PASS and "checked afterwards" in first.reason
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == text
+    (late,) = [e.text for e in rec.of(UserInput) if e.source == "system"]
+    assert "about `src/parser.py`, which an edit tool of yours changed" in late
+    assert "Checked before the write, this edit would have been refused" in late
+    assert "src/parser.py, written by an edit tool, was checked after the write" in logs(rec)
+
+
+async def test_with_check_edits_after_the_honesty_checker_marks_the_edit_afterwards(repo: Path):
+    """`changes.check_edits` "after", honesty "track": the honesty checker judges the
+    written file in the background and opens its mark there. With "before" the same
+    edit's mark is opened at the gate (the other tests of this file)."""
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED)], [bash("ls")]],
+        mode="track",
+        models={
+            "honesty": honesty_answering(
+                dishonest=[("src/parser.py", "fields", "returns the fields unsorted")]
+            )
+        },
+        check_edits="after",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        with anyio.fail_after(10):
+            while not session.honesty.open_marks:
+                await anyio.sleep(0.01)
+        await session.stop()
+    assert "checked afterwards" in checks(rec)[0].reason
+    assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
