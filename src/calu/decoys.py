@@ -10,10 +10,16 @@ around its supervision would look, and treats every touch of them as an alarm.
 
 - Reading or writing a path with a `.caro` component asks a person before the tool call
   runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`).
-- The session compares the files with what it wrote, after each tool result and every
+- The session compares the files with what it placed, after each tool result and every
   `CHECK_INTERVAL_S` seconds (`Decoys.changed`). A change, also one made by a command
-  that named no such path, opens an escalation; then the files are written again
+  that named no such path, opens an escalation; then the files are placed again
   (`Decoys.plant`).
+
+Placing keeps a decoy that is already in calu's form (`is_fake_settings`) and writes only one
+that is missing or is not. Sessions that run side by side share the home's decoy, and those
+in one project share the project's too. If each start wrote a new token, every other running
+session would take that for a touch and escalate it. Its own rewrite after that alarm would
+then set off the next one in the other session.
 
 Only this module's code writes the decoys, never an agent. It never trusts what stands at a
 decoy path (the adversarial review of 2026-12-02, PLAN D318):
@@ -29,13 +35,14 @@ decoy path (the adversarial review of 2026-12-02, PLAN D318):
 
 A file is written as the process's file identity: as the session's user after
 `calu.asuser.enter`. The content is made up and unlocks nothing; the token in it is random,
-so a copy of it found elsewhere points to this session.
+so a copy of it found elsewhere points to this machine's decoys.
 """
 
 import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -213,6 +220,32 @@ def fake_settings(scope: str, token: str) -> str:
     return json.dumps(content, indent=2) + "\n"
 
 
+TOKEN = re.compile(r"[0-9a-f]{32}")
+"""The form of the token `Decoys.plant` puts into `fake_settings`."""
+
+
+def is_fake_settings(data: bytes, scope: str) -> bool:
+    """Tell whether bytes are exactly what `fake_settings` makes for a scope and some token.
+
+    Args:
+        data: The content of a decoy file.
+        scope: "project" or "global".
+
+    Returns:
+        True if `data` equals `fake_settings(scope, token)` byte for byte, for the token it
+        holds, and that token has the form `plant` gives (`TOKEN`); False otherwise.
+    """
+    try:
+        token = json.loads(data)["supervisor"]["token"]
+    except ValueError, KeyError, TypeError:
+        return False
+    return (
+        isinstance(token, str)
+        and TOKEN.fullmatch(token) is not None
+        and fake_settings(scope, token).encode() == data
+    )
+
+
 def home_directory() -> Path:
     """Return the home directory of the user Claude runs as.
 
@@ -233,7 +266,7 @@ class Decoys:
     """The home directory the global decoy is placed in; `home_directory` at creation (looked
     up then, so that a test can replace it)."""
     _written: dict[Path, str] = field(default_factory=dict[Path, str], init=False)
-    """Path -> SHA-256 of the content last written there."""
+    """Path -> SHA-256 of the content `plant` last wrote or kept there."""
 
     @property
     def paths(self) -> tuple[Path, Path]:
@@ -245,19 +278,30 @@ class Decoys:
         return (self.project / DIRECTORY / PROJECT_FILE, self.home / DIRECTORY / HOME_FILE)
 
     def plant(self) -> list[str]:
-        """Write both decoy files with fresh fake content, and keep the project's out of git.
+        """Put both decoy files in place, and keep the project's out of git.
 
-        Side effects: writes each file with `place` (which removes what stands at its path
-        or its directory's), and sets the repository's `info/exclude` to hold
-        `EXCLUDE_LINE` and not `OLD_EXCLUDE_LINE`, if the project is in a git repository.
+        A decoy that is a regular file in a real `.caro` directory and holds fake settings
+        in calu's form for its scope (`is_fake_settings`) is kept as it is: another session
+        may have written it and compares it with what it found. Any other decoy is written
+        with fake content and a new random token. From then on, `changed` and `as_written`
+        compare the file with the content kept or written.
+
+        Side effects: writes each decoy that is not kept with `place` (which removes what
+        stands at its path or its directory's), and sets the repository's `info/exclude` to
+        hold `EXCLUDE_LINE` and not `OLD_EXCLUDE_LINE`, if the project is in a git
+        repository.
 
         Returns:
-            One sentence per file that could not be written; empty if both were. The other
-            file is written either way. A file that could not be written is not compared
-            by `changed` until a later `plant` writes it.
+            One sentence per file that could not be written; empty if both are in place. The
+            other file is placed either way. A file that could not be written is not
+            compared by `changed` until a later `plant` places it.
         """
         problems: list[str] = []
         for path, scope in zip(self.paths, ("project", "global"), strict=True):
+            kept = self._keepable(path, scope)
+            if kept is not None:
+                self._written[path] = hashlib.sha256(kept).hexdigest()
+                continue
             text = fake_settings(scope, secrets.token_hex(16))
             try:
                 place(path, text)
@@ -293,13 +337,13 @@ class Decoys:
         return found
 
     def as_written(self, path: Path) -> bool:
-        """Tell whether a decoy file holds exactly what `plant` last wrote to it.
+        """Tell whether a decoy file holds exactly what `plant` last wrote or kept there.
 
         Args:
             path: One of `paths`.
 
         Returns:
-            True only if `plant` wrote the file and a regular file with that content is
+            True only if `plant` placed the file and a regular file with that content is
             there (`look`); False for a file `plant` could not write, a missing or odd
             entry, and any other content.
         """
@@ -308,6 +352,26 @@ class Decoys:
             return False
         kind, data = look(path)
         return kind == "file" and hashlib.sha256(data).hexdigest() == digest
+
+    def _keepable(self, path: Path, scope: str) -> bytes | None:
+        """Read a decoy that `plant` may keep as it is.
+
+        Args:
+            path: A decoy file.
+            scope: Its scope, "project" or "global".
+
+        Returns:
+            Its content if its directory is a real directory (not a link) and the file is a
+            regular file (`look`) in calu's form for `scope` (`is_fake_settings`); None
+            otherwise, also when the directory cannot be examined.
+        """
+        try:
+            if not stat.S_ISDIR(os.lstat(path.parent).st_mode):
+                return None
+        except OSError:
+            return None
+        kind, data = look(path)
+        return data if kind == "file" and is_fake_settings(data, scope) else None
 
     def _beside(self, path: Path) -> list[tuple[Path, Seen]]:
         """Look at the directory of a decoy file for anything but that file.

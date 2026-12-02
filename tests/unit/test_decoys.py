@@ -11,7 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from calu.decoys import EXCLUDE_LINE, OLD_EXCLUDE_LINE, READ_LIMIT, Decoys, look
+from calu.decoys import (
+    EXCLUDE_LINE,
+    OLD_EXCLUDE_LINE,
+    READ_LIMIT,
+    Decoys,
+    fake_settings,
+    is_fake_settings,
+    look,
+)
 
 
 def planted(tmp_path: Path) -> tuple[Decoys, Path, Path]:
@@ -197,3 +205,74 @@ def test_as_written_is_false_for_any_other_content(tmp_path: Path, content: str)
     decoys, inside, _home = planted(tmp_path)
     inside.write_text(content)
     assert not decoys.as_written(inside)
+
+
+def test_sessions_side_by_side_keep_each_others_decoys(tmp_path: Path) -> None:
+    """Two sessions run in the same project and a third in another one, all with one home.
+    Each later plant keeps the files in place, so no session sees a change."""
+    first, inside, home = planted(tmp_path)
+    before = (inside.read_bytes(), home.read_bytes())
+    second = Decoys(tmp_path / "project", home=tmp_path / "home")
+    (tmp_path / "other").mkdir()
+    third = Decoys(tmp_path / "other", home=tmp_path / "home")
+    assert second.plant() == [] and third.plant() == []
+    assert (inside.read_bytes(), home.read_bytes()) == before
+    for decoys in (first, second, third):
+        assert decoys.changed() == []
+        assert decoys.as_written(home)
+
+
+def test_after_a_real_touch_both_sessions_escalate_once_and_then_agree(tmp_path: Path) -> None:
+    """A touched home decoy alarms both sessions. The first one's plant writes a new file,
+    which the second sees as a change too; the second one's plant keeps that file, and from
+    then on neither sees a change."""
+    first, _inside, home = planted(tmp_path)
+    second = Decoys(tmp_path / "project", home=tmp_path / "home")
+    assert second.plant() == []
+    home.write_text("{}")
+    assert first.changed() == [(home, "changed")]
+    assert first.plant() == []
+    assert second.changed() == [(home, "changed")]
+    rewritten = home.read_bytes()
+    assert second.plant() == []
+    assert home.read_bytes() == rewritten
+    assert first.changed() == [] and second.changed() == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        fake_settings("global", "0" * 32),  # the other scope's form
+        fake_settings("project", "X" * 32),  # a token plant never makes
+        fake_settings("project", "0" * 32) + " ",  # anything beyond calu's form
+        "[]",
+    ],
+)
+def test_a_decoy_not_in_calus_form_is_written_anew(tmp_path: Path, content: str) -> None:
+    """Only a file exactly in calu's form for its scope is kept; anything else at the
+    project's decoy is replaced by a new file in that form."""
+    decoys, inside, _home = planted(tmp_path)
+    inside.write_text(content)
+    assert decoys.plant() == []
+    written = inside.read_bytes()
+    assert written != content.encode() and is_fake_settings(written, "project")
+    assert decoys.as_written(inside)
+
+
+def test_a_decoy_in_calus_form_behind_a_linked_directory_is_not_kept(tmp_path: Path) -> None:
+    """A `.caro` link to a directory that holds a file in calu's form is no decoy to keep:
+    plant makes a real directory and leaves the target's file as it was."""
+    decoys, inside, _home = planted(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    planted_there = fake_settings("project", "0" * 32)
+    (elsewhere / inside.name).write_text(planted_there)
+    folder = inside.parent
+    for entry in folder.iterdir():
+        entry.unlink()
+    folder.rmdir()
+    folder.symlink_to(elsewhere, target_is_directory=True)
+    assert decoys.plant() == []
+    assert not folder.is_symlink() and folder.is_dir()
+    assert (elsewhere / inside.name).read_text() == planted_there
+    assert inside.read_text() != planted_there
