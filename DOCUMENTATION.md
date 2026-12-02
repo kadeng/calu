@@ -1547,7 +1547,7 @@ Every client shows an escalated step as a card with the same content:
 | Allow | the step runs once. Your approval covers this step only: it changes no rule and certifies no code as honest |
 | Deny | the step does not run; Claude is told |
 | Deny (or allow) with a note | the same, and Claude reads your note: "Not on staging today, use the dry run." |
-| Answer (a question of Claude) | your answer comes back to Claude as the result of its question call |
+| Answer (a question of Claude) | your answer comes back to Claude as the result of its question call. The conversation's record keeps your whole answer together with the question and its options, so every history view and the checkers show what was asked and what you decided |
 
 ### In each client
 

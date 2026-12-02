@@ -169,6 +169,41 @@ async def test_the_fleet_page_lists_the_ten_sessions_that_ended_last_greyed(db_u
         await conn.close()
 
 
+async def test_every_level_of_the_session_page_shows_an_answer_with_its_question(
+    db_url: str,
+) -> None:
+    """The owner, 2026-12-02: the answers to Claude's questions flow into the requirements,
+    so the history keeps them whole, with the question they answer."""
+    from calu.session import QUESTION_ANSWER_TEMPLATE, question_lines
+
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        store = DatabaseSessionStore(db)
+        session_id = await store.start(IDENTITY)
+        questions = [
+            {
+                "question": "Which database should the store use?",
+                "header": "Database",
+                "options": [{"label": "PostgreSQL"}, {"label": "SQLite"}],
+            }
+        ]
+        answered = QUESTION_ANSWER_TEMPLATE.format(
+            questions=question_lines({"questions": questions}),
+            answer="PostgreSQL, and keep one schema per project",
+        )
+        await store.save_turn(TurnRecord(index=1, user_inputs=["plan it", answered]))
+        async with await client_for(db) as client:
+            for detail in ("compact", "summary", "detailed", "full"):
+                page = (await client.get(f"/sessions/{session_id}?detail={detail}")).text
+                assert "Which database should the store use?" in page, detail
+                assert "Options: PostgreSQL; SQLite" in page, detail
+                assert "PostgreSQL, and keep one schema per project" in page, detail
+    finally:
+        await conn.close()
+
+
 async def test_the_session_page_shows_every_level_of_detail(db_url: str) -> None:
     conn = await connect(db_url)
     try:
