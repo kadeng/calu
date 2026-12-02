@@ -52,14 +52,20 @@ export class SettingsPanel implements vscode.Disposable {
 
   /**
    * @param extensionUri Root of the extension (for `media/` and `dist/`).
-   * @param bridge The bridge (started on demand).
+   * @param bridgeOf Returns the bridge to ask (started on demand); called for every use, so
+   *   the panel follows the pane in front (requirement 85).
    * @param host Actions outside the panel.
    */
   constructor(
     private readonly extensionUri: vscode.Uri,
-    private readonly bridge: Bridge,
+    private readonly bridgeOf: () => Bridge,
     private readonly host: SettingsPanelHost,
   ) {}
+
+  /** The bridge `bridgeOf` returns now. */
+  private get bridge(): Bridge {
+    return this.bridgeOf();
+  }
 
   /** True while the panel exists (it may be hidden behind another tab). */
   get isOpen(): boolean {

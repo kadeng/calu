@@ -37,6 +37,11 @@ closes. Passwords the server needs (sudo, the calu user password) are typed into
 The chat itself asks for the calu user password at most once per window, and never if it is
 empty.
 
+A workspace with several root folders gets one `calu ide` per local root folder, up to eight.
+Each runs in its folder and attaches to that folder's session. The chat shows the first
+folder's session for now; the chats of the other folders are not shown yet. All of them share
+one password prompt: when several need the password at once, you are asked once.
+
 ## What the chat shows
 
 - **Earlier turns** of a resumed, forked or rewound conversation stand above the session's own

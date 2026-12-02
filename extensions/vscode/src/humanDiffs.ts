@@ -13,27 +13,60 @@
  */
 
 import * as vscode from 'vscode';
-import { bridgeWorkspaceFolder, type Bridge } from './bridge';
+import type { Bridge } from './bridge';
 import { HumanDiffGate, MAX_CHARS, SaveBases, humanDiffParams } from './shared/humanDiffs';
 
 /** Milliseconds a save waits at most for the file's old text to be read. */
 const READ_WAIT_MS = 1000;
 
+/** The pane a saved file belongs to, as `watchSaves` needs it. */
+export interface SaveTarget {
+  /** The bridge of the pane; its `folder` is the root folder that holds the file. */
+  bridge: Bridge;
+  /** True if a session is attached in the pane now. */
+  attached: boolean;
+}
+
 /**
- * Listen to saves and send `human_diffs.add` for each one while a session is attached.
+ * Listen to saves and send `human_diffs.add` for each one while a session is attached in the
+ * pane of the file's root folder.
  *
  * Side effects: keeps the base text of each open `file` document in memory (see `SaveBases`);
  * before a save of a document without a known base, the file's text on disk is read (the save
- * waits for it, at most `READ_WAIT_MS`); after the save, one `session.call` goes to the bridge.
- * Errors are logged and never shown: a save never fails because of this.
+ * waits for it, at most `READ_WAIT_MS`); after the save, one `session.call` goes to that pane's
+ * bridge. Each bridge has its own `HumanDiffGate`. Errors are logged and never shown: a save
+ * never fails because of this.
  *
- * @param bridge The bridge.
- * @param attached Tells whether a session is attached now.
+ * @param target Names the pane of a file; `undefined` if no pane's folder holds it.
  * @param log Receives one line per failed request.
  * @returns The listeners, to dispose with the extension.
  */
-export function watchSaves(bridge: Bridge, attached: () => boolean, log: (line: string) => void): vscode.Disposable {
-  const gate = new HumanDiffGate();
+export function watchSaves(target: (file: vscode.Uri) => SaveTarget | undefined, log: (line: string) => void): vscode.Disposable {
+  const gates = new WeakMap<Bridge, HumanDiffGate>();
+  /**
+   * Return the gate of a bridge, made at first use.
+   *
+   * @param bridge The bridge.
+   * @returns Its gate.
+   */
+  const gateOf = (bridge: Bridge): HumanDiffGate => {
+    let gate = gates.get(bridge);
+    if (!gate) {
+      gate = new HumanDiffGate();
+      gates.set(bridge, gate);
+    }
+    return gate;
+  };
+  /**
+   * Tell whether a save of a file is to be sent now.
+   *
+   * @param uri The file.
+   * @returns The file's pane if its session is attached and its gate is open; else `undefined`.
+   */
+  const wantedBy = (uri: vscode.Uri): SaveTarget | undefined => {
+    const pane = target(uri);
+    return pane && gateOf(pane.bridge).wanted(pane.attached, Date.now()) ? pane : undefined;
+  };
   const before = new Map<string, string>();
   const bases = new SaveBases();
   for (const document of vscode.workspace.textDocuments) {
@@ -67,7 +100,7 @@ export function watchSaves(bridge: Bridge, attached: () => boolean, log: (line: 
 
   const willSave = vscode.workspace.onWillSaveTextDocument((event) => {
     const uri = event.document.uri;
-    if (uri.scheme !== 'file' || !gate.wanted(attached(), Date.now())) return;
+    if (uri.scheme !== 'file' || !wantedBy(uri)) return;
     const base = bases.base(uri.toString());
     if (base !== undefined) {
       before.set(uri.toString(), base);
@@ -86,12 +119,14 @@ export function watchSaves(bridge: Bridge, attached: () => boolean, log: (line: 
     const old = before.get(key);
     before.delete(key);
     if (document.uri.scheme === 'file') bases.saved(key, document.getText());
-    const folder = bridgeWorkspaceFolder();
-    if (!folder || old === undefined || !gate.wanted(attached(), Date.now())) return;
+    if (old === undefined || document.uri.scheme !== 'file') return;
+    const pane = wantedBy(document.uri);
+    const folder = pane?.bridge.folder;
+    if (!pane || !folder) return;
     const params = humanDiffParams(folder.uri.fsPath, document.uri.fsPath, old, document.getText());
     if (!params) return;
-    bridge.session('human_diffs.add', params).then(
-      (answer) => gate.heard(answer.enabled, Date.now()),
+    pane.bridge.session('human_diffs.add', params).then(
+      (answer) => gateOf(pane.bridge).heard(answer.enabled, Date.now()),
       (error: unknown) => log(`[calu] human_diffs.add failed: ${error instanceof Error ? error.message : String(error)}`),
     );
   });

@@ -12,7 +12,7 @@
  */
 
 import * as vscode from 'vscode';
-import { bridgeWorkspaceFolder, hostFacts, resolveCaluCommandForHost } from './bridge';
+import { hostFacts, resolveCaluCommandForHost } from './bridge';
 import type { IdeStatusResult } from './bridgeProtocol';
 import { findExecutable } from './caluCommand';
 import type { InputOptions, SessionsUi } from './host/sessions';
@@ -56,9 +56,11 @@ export function vscodeInput(options: InputOptions): Promise<string | undefined> 
  * Build VSCode's `SessionsUi`.
  *
  * @param output The "calu" output channel.
+ * @param folder The root folder of the pane: the server's terminal starts there. `undefined`
+ *   lets VSCode choose the terminal's directory.
  * @returns The dialogs, picker, server terminal and progress of VSCode.
  */
-export function vscodeSessionsUi(output: vscode.OutputChannel): SessionsUi {
+export function vscodeSessionsUi(output: vscode.OutputChannel, folder: vscode.Uri | undefined): SessionsUi {
   const serverHelp = (status: IdeStatusResult | null): ServerHelp => {
     const config = vscode.workspace.getConfiguration('calu');
     const resolved = resolveCaluCommandForHost();
@@ -74,7 +76,7 @@ export function vscodeSessionsUi(output: vscode.OutputChannel): SessionsUi {
     });
   };
   const startServer = (help: ServerHelp): void => {
-    const terminal = vscode.window.createTerminal({ name: 'calu server', cwd: bridgeWorkspaceFolder()?.uri });
+    const terminal = vscode.window.createTerminal({ name: 'calu server', cwd: folder });
     terminal.show();
     terminal.sendText(help.command, true);
   };

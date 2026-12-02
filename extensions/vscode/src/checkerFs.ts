@@ -71,9 +71,15 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
   readonly onDidChange = this.storedChanged.event;
 
   /**
-   * @param bridge The bridge (started on demand).
+   * @param bridgeOf Returns the bridge to ask (started on demand); called for every use, so
+   *   the provider follows the pane in front (requirement 85).
    */
-  constructor(private readonly bridge: Bridge) {}
+  constructor(private readonly bridgeOf: () => Bridge) {}
+
+  /** The bridge `bridgeOf` returns now. */
+  private get bridge(): Bridge {
+    return this.bridgeOf();
+  }
 
   /**
    * Watching is not supported: the provider reports its own saves only.
