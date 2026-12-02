@@ -3,5 +3,6 @@
 !README.md
 !dist/extension.js
 !dist/webview.js
+!dist/shell.js
 !dist/settings.js
 !media/**

@@ -87,14 +87,32 @@ import { closePopup, closePopupIfOutside, openPopup, openPopupId, refreshPopup }
 
 /**
  * The API object that VSCode injects into webviews. The browser pane of `calu web` (`pane/`)
- * defines `acquireVsCodeApi` itself and adds `onHostMessage`: it hands the host's messages over
- * directly, so the pane listens to no `window` message event, which any other frame could send.
+ * and the shell of the view `calu.chat` (`webview/shell.ts`, one frame per root folder) define
+ * `acquireVsCodeApi` themselves and add `onHostMessage`: it hands the host's messages over
+ * directly, so the chat listens to no `window` message event, which any other frame could send.
+ * The shell also adds `isShown` and `onShown`: a frame that is not shown skips rendering.
  */
 interface VsCodeApi {
   postMessage(message: WebviewMessage): void;
   getState(): unknown;
   setState(state: unknown): void;
   onHostMessage?(handler: (message: HostMessage) => void): void;
+  /**
+   * Tell whether this chat's frame is the one the shell shows. Provided by `paneApi` in
+   * `webview/shell.ts`. Optional: VSCode's own API and the browser pane leave it out, and the
+   * chat then counts as shown.
+   *
+   * @returns False while another folder's chat is shown.
+   */
+  isShown?(): boolean;
+  /**
+   * Register a function that the shell calls each time this chat's frame becomes the one
+   * shown (`paneApi` and `setShown` in `webview/shell.ts`). Optional: without a shell nothing
+   * is registered.
+   *
+   * @param handler Called each time the frame becomes the one shown.
+   */
+  onShown?(handler: () => void): void;
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 
@@ -1838,15 +1856,36 @@ function imageFiles(data: DataTransfer | null): File[] {
 // ------------------------------------------------------------------ rendering
 
 /**
- * Schedule a render for the next animation frame (several events -> one render).
+ * Tell whether this chat is shown: always, except in a frame of the shell that shows another
+ * folder's chat (`VsCodeApi.isShown`).
+ *
+ * @returns True if a render now would be seen.
+ */
+function frameShown(): boolean {
+  return vscode.isShown?.() ?? true;
+}
+
+/**
+ * Schedule a render for the next animation frame (several events -> one render). While the
+ * frame is not shown, the render is only noted (`renderSkipped`). The handler registered with
+ * `vscode.onShown` schedules it when the frame is shown again, and a `reportState` request
+ * renders at once. The frames of the shell share one thread, so a hidden chat must not cost
+ * time.
  *
  * @returns Nothing.
  */
 function scheduleRender(): void {
   if (renderQueued) return;
+  if (!frameShown()) {
+    renderSkipped = true;
+    return;
+  }
   renderQueued = true;
   requestAnimationFrame(render);
 }
+
+/** True if a render was skipped while the frame was not shown. */
+let renderSkipped = false;
 
 /**
  * Re-render all dynamic parts and schedule saving the view-only state.
@@ -2544,7 +2583,10 @@ function onHostMessage(message: HostMessage): void {
       graph.receive(message);
       return;
     case 'reportState': {
-      if (renderQueued) render();
+      if (renderQueued || renderSkipped) {
+        renderSkipped = false;
+        render();
+      }
       vscode.postMessage({
         type: 'stateReport',
         requestId: message.requestId,
@@ -2630,6 +2672,13 @@ else window.addEventListener('message', (event: MessageEvent) => onHostMessage(e
 window.addEventListener('pagehide', persistNow);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) scheduleRender();
+});
+// Only where a shell provides `onShown` (`webview/shell.ts`): catch up with what changed while
+// another folder's chat was shown.
+vscode.onShown?.(() => {
+  if (!renderSkipped) return;
+  renderSkipped = false;
+  scheduleRender();
 });
 render();
 growInput();

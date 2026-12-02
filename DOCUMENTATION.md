@@ -1041,10 +1041,23 @@ you, it shows their number, for example "calu: 2 waiting".
 - **Remote workspaces.** With Remote-SSH, WSL or a dev container everything runs on the
   remote machine: the extension host, `calu ide`, the server and the sessions.
 - **Several root folders.** Each local root folder of the workspace, up to eight, gets its own
-  `calu ide`, which runs in that folder and attaches to its session. The chat shows the first
-  folder's session; the other folders' chats are not shown yet. Adding or removing a root
-  folder starts or stops its bridge. All bridges share one password prompt: you are asked
-  once, and a bridge started later uses the password you entered.
+  chat and its own `calu ide`, which runs in that folder and attaches to its session. Adding
+  or removing a root folder starts or stops its chat.
+  - Tabs below the text area are named after the folders. Two folders with the same name get
+    their parent directory's name added. A click on a tab shows that chat; switching does not
+    redraw it.
+  - The chat in view follows the active editor: a file of another folder brings that folder's
+    chat into view. This never opens the side bar or moves the keyboard focus. A chat you
+    chose with a tab stays until the editor moves to another folder.
+  - The pin at the end of the row keeps the current chat in view.
+  - A tab blinks while its session waits for a decision or an answer (a steady highlight with
+    reduced motion). The badge counts the waiting decisions of all folders. A notification
+    "calu: the session in <folder> needs you" has "Show", which brings that chat into view.
+  - Commands such as **calu: Detach** act on the chat in view.
+  - All bridges share one password prompt: you are asked once, and a bridge started later
+    uses the password you entered.
+
+  With one root folder there is one chat and no tabs, as before.
 - **Subagents** are tabs. A message written in a subagent's tab goes to that subagent.
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the

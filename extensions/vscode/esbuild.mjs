@@ -1,5 +1,6 @@
-// Bundles the extension (Node, CommonJS) and the two webview scripts (browser, IIFE) into dist/:
-// dist/extension.js, dist/webview.js (the chat) and dist/settings.js (the settings dialog).
+// Bundles the extension (Node, CommonJS) and the three webview scripts (browser, IIFE) into dist/:
+// dist/extension.js, dist/webview.js (the chat), dist/shell.js (the shell of the view calu.chat,
+// which loads the chat into one frame per root folder) and dist/settings.js (the settings dialog).
 //
 // With --pane it builds the chat pane of `calu web` instead (PLAN.md D261): pane/main.ts, minified,
 // to src/calu/web/static/pane/pane.js in the Python package, with the three style sheets it needs
@@ -50,6 +51,14 @@ const contexts = await Promise.all([
     ...common,
     entryPoints: ['webview/main.ts'],
     outfile: 'dist/webview.js',
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2022',
+  }),
+  esbuild.context({
+    ...common,
+    entryPoints: ['webview/shell.ts'],
+    outfile: 'dist/shell.js',
     format: 'iife',
     platform: 'browser',
     target: 'es2022',

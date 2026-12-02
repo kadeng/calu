@@ -37,10 +37,22 @@ closes. Passwords the server needs (sudo, the calu user password) are typed into
 The chat itself asks for the calu user password at most once per window, and never if it is
 empty.
 
-A workspace with several root folders gets one `calu ide` per local root folder, up to eight.
-Each runs in its folder and attaches to that folder's session. The chat shows the first
-folder's session for now; the chats of the other folders are not shown yet. All of them share
-one password prompt: when several need the password at once, you are asked once.
+A workspace with several root folders gets one chat per local root folder, up to eight. Each
+chat has its own `calu ide`, which runs in its folder and attaches to that folder's session.
+
+- A row of tabs below the text area names the folders. A click on a tab shows that folder's
+  chat. Switching does not redraw the chat; it stays as you left it.
+- The chat follows the active editor: open a file of another folder, and that folder's chat
+  comes into view. The side bar and the keyboard focus are left alone.
+- The pin at the end of the row keeps the current chat in view while you edit files of other
+  folders.
+- A tab blinks while its session waits for you (a steady highlight if your system reduces
+  motion). The view's badge counts the waiting decisions of all folders. A notification
+  "the session in <folder> needs you" has "Show", which brings that chat into view.
+- All chats share one password prompt: when several need the password at once, you are asked
+  once.
+
+With one root folder there is one chat and no row of tabs.
 
 ## What the chat shows
 

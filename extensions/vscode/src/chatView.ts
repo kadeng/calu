@@ -1,56 +1,73 @@
 /**
- * The sidebar chat view (`calu.chat`): a WebviewViewProvider that owns the authoritative
- * `ViewState` and mirrors it into the webview.
+ * The chat of one pane (one root folder, requirement 85): the authoritative `ViewState`, mirrored
+ * into the pane's frame of the view `calu.chat`. The view itself, its shell and the routing of
+ * messages belong to `PaneGroup` (`paneGroup.ts`); this class reaches its frame through a
+ * `ChatOutlet`.
  *
- *     dispatch(event) --> state = applyEvent(state, event) --> postMessage {type: "event"}
- *     webview "ready"  --> postMessage {type: "reset", state}   (after (re)load of the webview)
- *     webview actions  --> onMessage handler (set by the extension)
+ *     dispatch(event) --> state = applyEvent(state, event) --> outlet.post {type: "event"}
+ *     frame "ready"   --> outlet.post {type: "reset", state}   (after the frame (re)loaded)
+ *     frame actions   --> onMessage handler (set by the pane)
  *
- * Events that arrive while the webview is hidden are not lost: the state is kept here and sent
- * with the next "reset".
+ * Events that arrive while the frame does not exist are not lost: the state is kept here and
+ * sent with the next "reset".
  */
 
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { decisionsWaiting } from './shared/chatModel';
-import { parseWebviewMessage, type ChatSettings, type HostMessage, type WebviewMessage } from './shared/messages';
-import {
-  applyEvent,
-  initialViewState,
-  type ViewEvent,
-  type ViewState,
-} from './shared/viewState';
+import type { ChatSettings, HostMessage, WebviewMessage } from './shared/messages';
+import { applyEvent, initialViewState, type ViewEvent, type ViewState } from './shared/viewState';
 
 /** Id of the webview view (package.json `contributes.views`). */
 export const CHAT_VIEW_ID = 'calu.chat';
 
-/** Provider of the chat view. Register with `window.registerWebviewViewProvider`. */
-export class ChatViewProvider implements vscode.WebviewViewProvider {
-  private view: vscode.WebviewView | undefined;
+/** How a pane's chat reaches its frame in the group's one webview (`PaneGroup`). */
+export interface ChatOutlet {
+  /**
+   * Send a message to the pane's frame.
+   *
+   * @param message The message; dropped if the view or the frame does not exist.
+   */
+  post(message: HostMessage): void;
+  /** True while the pane is the one in view and the view is visible on screen. */
+  readonly visible: boolean;
+  /**
+   * Make the chat visible without moving the keyboard focus if possible.
+   *
+   * @param bringIntoView True to bring the pane into view first (the user asked for it, e.g.
+   *   "Show" in a notification). False: the view is revealed only if the pane is in view
+   *   already, so that a pane in the background never takes the view.
+   * @returns Resolves when the request was made (never rejects).
+   */
+  reveal(bringIntoView: boolean): Promise<void>;
+  /** The number of open decisions of the pane may have changed (badge, tab strip). */
+  stateChanged(): void;
+}
+
+/** The chat of one pane. The pane group passes its frame's messages to `receive`. */
+export class ChatViewProvider {
   private viewState: ViewState = initialViewState();
   private chatSettings: ChatSettings = { showThinking: true, escalationSound: true };
-  /** True once the current webview sent "ready" (messages posted earlier may be lost). */
-  private webviewReady = false;
-  /** A chime requested while no webview was ready; played after the next "ready". */
+  /** True once the current frame sent "ready" (messages are posted only then). */
+  private frameReady = false;
+  /** A chime requested while no frame was ready; played after the next "ready". */
   private bellPending = false;
   private nextReportId = 1;
   private readonly reports = new Map<number, (state: unknown) => void>();
-  /** The listeners on the resolved webview; disposed when it is let go or disposed. */
-  private readonly viewListeners: vscode.Disposable[] = [];
   private readyEmitter = new vscode.EventEmitter<void>();
 
-  /** Fires each time the webview has loaded its script and received the state. */
+  /** Fires each time the frame has loaded its script and received the state. */
   readonly onDidBecomeReady = this.readyEmitter.event;
 
   /**
-   * @param extensionUri Root of the extension (for `media/`).
-   * @param onMessage Called for every valid message from the webview (except "ready" and
+   * @param outlet The way to the pane's frame.
+   * @param onMessage Called for every valid message from the frame (except "ready" and
    *   "stateReport", which this class handles).
-   * @param onResolved Called when the view is resolved (shown for the first time or again).
-   * @param onVisibility Called when the view becomes visible or hidden.
+   * @param onResolved Called each time the frame has loaded (first shown, or after a reload).
+   * @param onVisibility Called when the chat becomes visible or hidden (`visibilityChanged`).
    */
   constructor(
-    private readonly extensionUri: vscode.Uri,
+    private readonly outlet: ChatOutlet,
     private readonly onMessage: (message: WebviewMessage) => void,
     private readonly onResolved: () => void = () => {},
     private readonly onVisibility: (visible: boolean) => void = () => {},
@@ -61,20 +78,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return this.viewState;
   }
 
-  /** True while a webview is resolved (it may still be hidden). */
+  /** True while the pane's frame is loaded (it may be hidden). */
   get isResolved(): boolean {
-    return this.view !== undefined;
+    return this.frameReady;
   }
 
-  /** True if the view is resolved and currently visible on screen. */
+  /** True if the pane is in view and the view is visible on screen. */
   get isVisible(): boolean {
-    return this.view?.visible === true;
+    return this.outlet.visible;
+  }
+
+  /** How many decisions the user can still make in this chat (`decisionsWaiting`). */
+  get waiting(): number {
+    return decisionsWaiting(this.viewState);
   }
 
   /**
-   * Send a message to the webview that is not a state change (e.g. `restoreInput`).
+   * Send a message to the frame that is not a state change (e.g. `restoreInput`).
    *
-   * @param message The message; dropped if no webview is resolved.
+   * @param message The message; dropped if no frame is loaded.
    * @returns Nothing.
    */
   send(message: HostMessage): void {
@@ -82,24 +104,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Make the chat view visible without moving the keyboard focus if possible.
-   *
-   * A resolved view is shown with `WebviewView.show(preserveFocus = true)`. A view that was never
-   * resolved is opened with the `calu.chat.focus` command (VSCode then moves the focus to it).
+   * Make the chat visible without moving the keyboard focus if possible, but only if this
+   * pane is in view: a pane in the background never takes the view (an attach at start-up
+   * reveals the chat).
    *
    * @returns A promise that resolves when the request was made (never rejects).
    */
-  async reveal(): Promise<void> {
-    try {
-      if (this.view) this.view.show(true);
-      else await vscode.commands.executeCommand(`${CHAT_VIEW_ID}.focus`);
-    } catch {
-      // The view container may be unavailable (e.g. during shutdown).
-    }
+  reveal(): Promise<void> {
+    return this.outlet.reveal(false);
   }
 
   /**
-   * Apply an event to the state and forward it to the webview, if one is resolved.
+   * Bring this pane into view and make the view visible (the user chose the chat, e.g. with
+   * "Show" or "Open" in a notification).
+   *
+   * @returns A promise that resolves when the request was made (never rejects).
+   */
+  present(): Promise<void> {
+    return this.outlet.reveal(true);
+  }
+
+  /**
+   * Apply an event to the state and forward it to the frame, if one is loaded.
    *
    * @param event A session or extension event (see `ViewEvent`).
    * @returns Nothing.
@@ -111,7 +137,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // the result, not the (large) event.
     if (event.method === 'ui.attached' || event.method === 'ui.history') this.post({ type: 'reset', state: this.viewState });
     else this.post({ type: 'event', event });
-    this.updateBadge();
+    this.outlet.stateChanged();
     if (event.method === 'escalation.request' && this.chatSettings.escalationSound) this.ringBell();
   }
 
@@ -122,18 +148,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   onStateChange: ((state: ViewState) => void) | undefined;
 
   /**
-   * Ask the webview to play the escalation chime; if no webview is ready (hidden view being
-   * restored, not opened yet), the request waits for the next "ready".
+   * Ask the frame to play the escalation chime; if no frame is ready (not loaded yet), the
+   * request waits for the next "ready".
    *
    * @returns Nothing.
    */
   private ringBell(): void {
-    if (this.view && this.webviewReady) this.post({ type: 'bell' });
+    if (this.frameReady) this.post({ type: 'bell' });
     else this.bellPending = true;
   }
 
   /**
-   * Change the display settings and send them to the webview (takes effect immediately).
+   * Change the display settings and send them to the frame (takes effect immediately).
    *
    * @param settings The new settings.
    * @returns Nothing.
@@ -149,7 +175,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Replace the whole state (used by tests) and send it to the webview.
+   * Replace the whole state (used by tests) and send it to the frame.
    *
    * @param state The new state.
    * @returns Nothing.
@@ -158,75 +184,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.viewState = state;
     this.onStateChange?.(state);
     this.post({ type: 'reset', state });
-    this.updateBadge();
+    this.outlet.stateChanged();
   }
 
   /**
-   * Set up a webview for the view (WebviewViewProvider contract). Called by VSCode when the
-   * view becomes visible for the first time and after it was disposed and shown again.
-   *
-   * @param view The view to fill.
-   * @returns Nothing.
-   */
-  resolveWebviewView(view: vscode.WebviewView): void {
-    this.releaseView();
-    this.view = view;
-    this.webviewReady = false;
-    const media = vscode.Uri.joinPath(this.extensionUri, 'media');
-    const dist = vscode.Uri.joinPath(this.extensionUri, 'dist');
-    view.webview.options = { enableScripts: true, localResourceRoots: [media, dist] };
-    view.webview.html = renderHtml(view.webview, this.extensionUri);
-    this.viewListeners.push(
-      view.webview.onDidReceiveMessage((raw: unknown) => this.receive(raw)),
-      view.onDidChangeVisibility(() => this.onVisibility(view.visible)),
-      view.onDidDispose(() => {
-        if (this.view !== view) return;
-        this.view = undefined;
-        this.disposeListeners();
-        this.onVisibility(false);
-      }),
-    );
-    this.updateBadge();
-    this.onResolved();
-  }
-
-  /**
-   * Let go of the webview without disposing it, so that another provider can take it over
-   * with `resolveWebviewView` (the pane group hands the one view `calu.chat` to the first
-   * pane, requirement 85). Removes this provider's listeners and badge from the view. Does
-   * nothing if no webview is resolved.
-   *
-   * @returns The webview that was let go, or `undefined`.
-   */
-  releaseView(): vscode.WebviewView | undefined {
-    const view = this.view;
-    if (!view) return undefined;
-    this.view = undefined;
-    this.webviewReady = false;
-    this.disposeListeners();
-    view.badge = undefined;
-    return view;
-  }
-
-  /**
-   * Dispose the listeners this provider put on its webview.
+   * Note that the frame is gone (the webview was reloaded or disposed): nothing is posted until
+   * a new frame sends "ready".
    *
    * @returns Nothing.
    */
-  private disposeListeners(): void {
-    for (const listener of this.viewListeners.splice(0)) listener.dispose();
+  frameGone(): void {
+    this.frameReady = false;
   }
 
   /**
-   * Ask the webview for its own copy of the state (integration tests use this to check what the
-   * webview rendered from).
+   * Tell the chat that it became visible or hidden (the pane came into view or left it, or the
+   * view was shown or hidden).
+   *
+   * @param visible The new value of `isVisible`.
+   * @returns Nothing.
+   */
+  visibilityChanged(visible: boolean): void {
+    this.onVisibility(visible);
+  }
+
+  /**
+   * Ask the frame for its own copy of the state (integration tests use this to check what the
+   * frame rendered from).
    *
    * @param timeoutMs Maximum wait.
-   * @returns The webview's state object.
-   * @throws (rejects) Error if no webview is resolved or it does not answer in time.
+   * @returns The frame's state object.
+   * @throws (rejects) Error if no frame is loaded or it does not answer in time.
    */
   requestWebviewState(timeoutMs = 5000): Promise<unknown> {
-    if (!this.view) return Promise.reject(new Error('the chat view is not resolved'));
+    if (!this.frameReady) return Promise.reject(new Error('the chat view is not resolved'));
     const requestId = this.nextReportId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -242,21 +233,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Handle a raw message from the webview.
+   * Handle a message of the pane's frame, already validated by the group
+   * (`parseShellMessage`).
    *
-   * @param raw Any value; invalid messages are dropped.
+   * Side effects: on "ready" the frame gets the state, the settings and a pending chime, and
+   * `onResolved` and `onDidBecomeReady` fire; "stateReport" answers `requestWebviewState`;
+   * every other message goes to `onMessage`.
+   *
+   * @param message The message.
    * @returns Nothing.
    */
-  private receive(raw: unknown): void {
-    const message = parseWebviewMessage(raw);
-    if (!message) return;
+  receive(message: WebviewMessage): void {
     if (message.type === 'ready') {
-      this.webviewReady = true;
+      this.frameReady = true;
       this.post({ type: 'reset', state: this.viewState });
       this.post({ type: 'settings', settings: this.chatSettings });
       if (this.bellPending && this.chatSettings.escalationSound) this.post({ type: 'bell' });
       this.bellPending = false;
       this.readyEmitter.fire();
+      this.onResolved();
       return;
     }
     if (message.type === 'stateReport') {
@@ -268,26 +263,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Send a message to the webview if one is resolved; drop it otherwise.
+   * Send a message to the frame if it is loaded; drop it otherwise.
    *
    * @param message The message.
    * @returns Nothing.
    */
   private post(message: HostMessage): void {
-    void this.view?.webview.postMessage(message);
-  }
-
-  /**
-   * Show the number of open escalations as the view's badge.
-   *
-   * @returns Nothing.
-   */
-  private updateBadge(): void {
-    if (!this.view) return;
-    const open = decisionsWaiting(this.viewState);
-    this.view.badge = open
-      ? { value: open, tooltip: `${open} step(s) wait for your decision` }
-      : undefined;
+    if (this.frameReady) this.outlet.post(message);
   }
 }
 
@@ -336,6 +318,53 @@ ${styles}
 <body>
 <div id="app"></div>
 <script nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`;
+}
+
+/**
+ * Build the HTML of the shell of the view `calu.chat` (`webview/shell.ts`, requirement 85,
+ * design section 2b). Its policy differs from `renderHtml` in three points, all for the frames:
+ *   - `connect-src` the webview origin: the shell fetches the chat's script and stylesheet as
+ *     text;
+ *   - `style-src` also allows the nonce: the frames get that stylesheet and VSCode's default
+ *     styles as `<style>` elements with it;
+ *   - `frame-src 'self'`: the frames (`srcdoc`), which inherit this policy and its nonce.
+ *
+ * @param webview The webview (for `asWebviewUri` and `cspSource`).
+ * @param extensionUri Root of the extension.
+ * @returns The HTML document: `media/shell.css`, the element `#shell` whose data attributes
+ *   name the chat's script and stylesheet, the frames' container, the strip, and the script
+ *   `dist/shell.js`.
+ */
+export function renderShellHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
+  const nonce = randomBytes(16).toString('base64');
+  const asUri = (...parts: string[]): vscode.Uri => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, ...parts));
+  const csp = [
+    "default-src 'none'",
+    `img-src ${webview.cspSource} data:`,
+    `media-src ${webview.cspSource} data:`,
+    `style-src ${webview.cspSource} 'nonce-${nonce}'`,
+    `font-src ${webview.cspSource}`,
+    `script-src 'nonce-${nonce}'`,
+    `connect-src ${webview.cspSource}`,
+    "frame-src 'self'",
+  ].join('; ');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link href="${asUri('media', 'shell.css')}" rel="stylesheet">
+<title>calu</title>
+</head>
+<body>
+<div id="shell" data-script="${asUri('dist', 'webview.js')}" data-style="${asUri('media', 'chat.css')}">
+<div id="frames"></div>
+<div id="strip" role="toolbar" aria-label="Chats of the root folders" hidden></div>
+</div>
+<script nonce="${nonce}" src="${asUri('dist', 'shell.js')}"></script>
 </body>
 </html>`;
 }
