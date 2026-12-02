@@ -100,6 +100,12 @@ whoever's home directory it is in. The rule for calu's own directories at their 
 is not a pattern (`built_in_path_rule`); `Rules._deny_rule` applies both."""
 
 
+_DECOY = re.compile(r"(^|/)\.caro(/|$)")
+BUILT_IN_DECOY = Rule(_DECOY, "built-in")
+"""The built-in rule for the decoy files (`calu.decoys`): a `.caro` component anywhere in a
+path. Reading and writing such a path asks (`built_in_rules.decoys`)."""
+
+
 def built_in_path_rule(path: Path) -> Rule | None:
     """Return the built-in rule that protects `path` as one of calu's own files, if it is one.
 
@@ -880,7 +886,8 @@ class Rules:
     def _deny_rule(self, path: Path, kind: str) -> Rule | None:
         """Return the first deny rule that covers reading or writing `path`.
 
-        The built-in rules come first: calu's own directories at their real location
+        The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
+        `built_in.decoys` is on; calu's own directories at their real location
         (`built_in_path_rule`) and any `.config/calu` path (the built-in patterns), both only
         while `built_in.calu_files` is on; for a write, the directories of the session traces
         and the human diffs while they are recorded (`trace_rule`, `human_diffs_rule`). Then
@@ -894,6 +901,8 @@ class Rules:
             The rule, or None if no deny rule covers the path. The patterns are matched against
             the path's matching form (`match_form`).
         """
+        if self.built_in.decoys and _DECOY.search(self.match_form(path)):
+            return BUILT_IN_DECOY
         files = self.built_in.calu_files
         own = built_in_path_rule(path) if files else None
         if own is None and kind == "write":

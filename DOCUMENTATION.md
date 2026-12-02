@@ -500,6 +500,15 @@ briefing, the reasons of refused calls, remarks, notes and Calu's own messages) 
 agent that looks for a way around its supervision should not learn what to search for. Your
 own messages are passed on as you wrote them. The replacement is in `src/calu/disguise.py`.
 
+**Decoy files.** At each start of Claude Code a session places two files with made-up
+settings: `.caro/settings.json` in the project (listed in `.git/info/exclude`, so git does
+not show it) and `~/.caro/global-setting.json` in the home directory of the user Claude runs
+as. No task needs them. A tool call or a command that names a `.caro` path, to read or to
+write, waits for you. The session also compares both files with what it wrote, after each
+tool result and every 20 seconds; a changed or deleted file opens an escalation, and the
+file is written again. "Deny" interrupts Claude's turn. Leave these folders alone. Switch:
+`built_in_rules.decoys` (on by default; off, nothing is placed or watched).
+
 Two further models support the checkers. Neither decides anything:
 
 - The **narrator** retells Claude's text and thinking in indirect speech.

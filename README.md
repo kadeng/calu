@@ -138,6 +138,15 @@ incidents or confidentiality breaches, especially if working with personally ide
 Calu itself is written such that you have the choice between differing levels of convenience and security
 against coding agents going astray and working around their limitations.
 
+**Two measures against a malicious agent you should know about:**
+
+* **Decoy `.caro` folders.** Calu places a `.caro` folder with made-up settings in your project
+  (kept out of git) and in your home directory. No task needs them: reading or changing them
+  makes Calu stop and ask you. Leave them untouched.
+* **Claude knows Calu as "caro".** Everything Calu and its checkers tell the coding model calls
+  Calu "caro", so an agent looking for a way around its supervision does not learn what to
+  search for. Don't be surprised when Claude talks about "caro".
+
 * Your instructions, the settings and the record of every step are in a (typically password-protected) database the Claude session cannot write.
 * The checkers can only read and judge.
 * Claude's own words reach the checker agents only retold in passive sentences by a narrator, so an instruction

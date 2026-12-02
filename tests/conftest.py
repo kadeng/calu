@@ -202,6 +202,22 @@ def _locks_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
 
 
 @pytest.fixture(autouse=True)
+def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Place the global decoy file of a test's session below its `tmp_path`.
+
+    A session places `~/.caro/global-setting.json` in the home of the user Claude runs as
+    (`calu.decoys`); a test must not write into the developer's home.
+
+    Args:
+        monkeypatch: Replaces `home_directory` for the test.
+        tmp_path: The test's directory.
+    """
+    from calu import decoys
+
+    monkeypatch.setattr(decoys, "home_directory", lambda: tmp_path / "home")
+
+
+@pytest.fixture(autouse=True)
 def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Refuse every `docker update`, `docker compose ... down` and `docker volume rm` a test
     would send to the machine's own Docker.

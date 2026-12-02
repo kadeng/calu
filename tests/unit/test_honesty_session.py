@@ -2723,3 +2723,24 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         assert len(told()) == 2 and "Code honesty is enforced" in told()[1]
         await session.stop()
     assert not any("[calu's settings now]" in u.text for u in rec.of(UserInput))
+
+
+async def test_a_changed_decoy_file_is_escalated_and_written_again(repo: Path):
+    """Requirement 83: a command changes the project's decoy file without naming it. After
+    its tool result the session opens an escalation that names the file; once the person
+    allowed, the file holds made-up settings again."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make", writes={".caro/settings.json": "{}"}), {"sleep": 0.5}]],
+        mode="off",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert (repo / ".caro/settings.json").is_file(), "planted at the start"
+        await session.send_chat(ChatSendParams(text="go"))
+        asked = (await rec.wait_for(EscalationRequest))[0]
+        assert ".caro/settings.json (changed)" in asked.reason
+        await session.decide_escalation(asked.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    assert '"scope": "project"' in (repo / ".caro/settings.json").read_text(encoding="utf-8")
