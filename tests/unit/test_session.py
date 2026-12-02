@@ -45,6 +45,7 @@ from calu.session import (
     Session,
     SessionError,
     combine_decisions,
+    question_lines,
 )
 from calu.store import MemorySessionStore
 from calu.store.config import CheckerDefinition
@@ -1232,7 +1233,11 @@ async def test_without_the_review_a_write_set_is_only_recorded(tmp_path: Path):
 
 
 async def test_a_question_of_the_agent_is_answered_by_the_human(tmp_path: Path):
-    """D35: AskUserQuestion is escalated without a checker, and the answer is the result."""
+    """D35: AskUserQuestion is escalated without a checker, and the answer is the result.
+
+    The answer is also recorded as user input together with the question and its options, in
+    the checkers' context and in the stored turn that the history views show.
+    """
     questions = [
         {
             "question": "Should this project indent with tabs or with spaces?",
@@ -1247,6 +1252,16 @@ async def test_a_question_of_the_agent_is_answered_by_the_human(tmp_path: Path):
     session, rec, store = make_session(
         tmp_path,
         [[{"tool": "AskUserQuestion", "input": {"questions": questions}, "result": "unused"}]],
+    )
+    # The stored turn is what every history view shows, and an answer alone ("Spaces") would
+    # not say what was decided: the record keeps the question and its options with it.
+    answered = (
+        "[The user's answer to a question Claude asked in this turn]\n"
+        "Question (Indentation): Should this project indent with tabs or with spaces?\n"
+        "Options: Tabs (tab characters); Spaces (space characters)\n"
+        "\n"
+        "The user's answer:\n"
+        "Spaces"
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
@@ -1272,12 +1287,47 @@ async def test_a_question_of_the_agent_is_answered_by_the_human(tmp_path: Path):
         # The answer is the user's own word and Claude acts on it next, so the checkers'
         # context holds it as user input (a real edit checker escalated the edit that
         # followed an answer: "the context shows the question, but not the user's answer").
-        assert session.context.turns[-1].user_inputs == [
-            "set up the project",
-            "[The user's answer to a question Claude asked in this turn]\nSpaces",
-        ]
+        # The question goes with it (`answered`).
+        assert session.context.turns[-1].user_inputs == ["set up the project", answered]
+        # The checkers' context renders all of it.
+        rendered = session.context.turns[-1].render()
+        assert "tabs or with spaces" in rendered and "    Spaces" in rendered
         await session.stop()
         tg.cancel_scope.cancel()
+    # The stored turn, which the history views read, holds it too.
+    assert store.turns[max(store.turns)].user_inputs == ["set up the project", answered]
+
+
+def test_the_record_of_an_answer_keeps_every_question_with_its_options():
+    """Several questions, a multiple choice, and entries that are not objects (Claude's input
+    is read defensively)."""
+    tool_input = {
+        "questions": [
+            {"question": "Which database?", "options": [{"label": "PostgreSQL"}, "junk"]},
+            "junk",
+            {
+                "question": "Which clients?",
+                "header": "Clients",
+                "options": [
+                    {"label": "Web", "description": "the browser"},
+                    {"label": "TUI"},
+                ],
+                "multiSelect": True,
+            },
+            {"question": "Anything else?"},
+        ]
+    }
+    assert question_lines(tool_input) == (
+        "Question: Which database?\n"
+        "Options: PostgreSQL\n"
+        "\n"
+        "Question (Clients): Which clients?\n"
+        "Options, several may be chosen: Web (the browser); TUI\n"
+        "\n"
+        "Question: Anything else?"
+    )
+    assert question_lines({}) == "Question: (not recorded)"
+    assert question_lines({"questions": "not a list"}) == "Question: (not recorded)"
 
 
 async def test_a_fork_point_reaches_the_runner_and_the_uuids_are_recorded(tmp_path: Path):

@@ -519,9 +519,58 @@ DECISION_NOTE_TEMPLATE = (
 )
 """How the note a human wrote with a decision about an escalation is recorded as user input
 in the checkers' context. `decision` is "allowed" or "denied"."""
-QUESTION_ANSWER_TEMPLATE = "[The user's answer to a question Claude asked in this turn]\n{answer}"
-"""How a human's answer to a question of the agent is recorded as user input in the checkers'
-context."""
+QUESTION_ANSWER_TEMPLATE = (
+    "[The user's answer to a question Claude asked in this turn]\n{questions}\n\n"
+    "The user's answer:\n{answer}"
+)
+"""How a human's answer to a question of the agent is recorded as user input: in the checkers'
+context and in the stored turn that every history view shows. `questions` is what Claude asked
+(`question_lines`), `answer` the user's own text (the chosen options and any free text)."""
+
+
+def question_lines(tool_input: dict[str, Any]) -> str:
+    """Render the questions of an `AskUserQuestion` call for the record of the user's answer.
+
+    An answer alone ("Spaces", "Option 2") says nothing without its question, and the answers
+    are authoritative input for the requirements. So the record keeps each question with its
+    header and its options. The input is Claude's and is read defensively: entries that are not
+    objects are skipped.
+
+    Example: one question with the header "Indentation" and two options gives
+
+        Question (Indentation): Tabs or spaces?
+        Options: Tabs (tab characters); Spaces (space characters)
+
+    Args:
+        tool_input: The input of the `AskUserQuestion` call.
+
+    Returns:
+        One "Question ..." line per question, each followed by an "Options ..." line if it has
+        options ("Options, several may be chosen: ..." for a multiple choice), the questions
+        separated by a blank line. "Question: (not recorded)" if the input holds no question.
+    """
+    questions = tool_input.get("questions")
+    blocks: list[str] = []
+    for question in questions if isinstance(questions, list) else []:
+        if not isinstance(question, dict):
+            continue
+        header = str(question.get("header") or "").strip()
+        text = str(question.get("question") or "").strip() or "(no text)"
+        lines = [f"Question ({header}): {text}" if header else f"Question: {text}"]
+        options = question.get("options")
+        shown: list[str] = []
+        for option in options if isinstance(options, list) else []:
+            if not isinstance(option, dict):
+                continue
+            label = str(option.get("label") or "").strip()
+            description = str(option.get("description") or "").strip()
+            if label:
+                shown.append(f"{label} ({description})" if description else label)
+        if shown:
+            several = ", several may be chosen" if question.get("multiSelect") is True else ""
+            lines.append(f"Options{several}: " + "; ".join(shown))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) if blocks else "Question: (not recorded)"
 
 
 REVIEW_CERTIFIER = "calu honesty review"
@@ -6938,9 +6987,14 @@ class Session:
                 )
             )
         if asked.outcome == "answered" and asked.answer.answer.strip():
-            # The same holds for the answer to a question: Claude acts on it next.
+            # The same holds for the answer to a question: Claude acts on it next. The
+            # question goes with it, because an answer alone ("Spaces") means nothing in the
+            # stored history, and these answers decide requirements.
             self.context.user_input(
-                QUESTION_ANSWER_TEMPLATE.format(answer=asked.answer.answer.strip())
+                QUESTION_ANSWER_TEMPLATE.format(
+                    questions=question_lines(step.tool_input),
+                    answer=asked.answer.answer.strip(),
+                )
             )
         if asked.answer.allow and step.tool_use_id:
             self._run_state.call(step.tool_use_id).running = True
