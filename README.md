@@ -164,7 +164,9 @@ Claude Code sessions run independently of the frontend. You can detach and attac
 and switch user interfaces or even use multiple of them in parallel.
 
 - **IDE extensions** for [VSCode](extensions/vscode) and [PyCharm](extensions/jetbrains):
-   everything you expect, a modern UI, and Calu's own features at your fingertips.
+   everything you expect, a modern UI, and Calu's own features at your fingertips. The
+   PyCharm plugin is still unstable and barely usable; use VSCode, the web interface or the
+   terminal for real work.
 - **Web interface** (`calu web`): chat, configuration, herd management, central management
    and logging of the sessions of all machines, and triage of what needs your attention.
 - **Terminal** (`calu attach`): a full-screen client, and a line client for pipes. It and the
@@ -260,9 +262,10 @@ npm ci && npm run package     # Node 22 or newer; writes calu.vsix
 - **VSCode** 1.106 or newer: "Extensions: Install from VSIX…" and choose `calu.vsix`. On WSL2,
    open your project folder in WSL first (the extension runs where the folder is). It connects
    to the running server and asks for the calu user password once per window.
-- **PyCharm** 2026.3: `cd calu/extensions/jetbrains && ./gradlew buildPlugin` (it needs a JDK
-   25, see [its README](extensions/jetbrains/README.md#building)), then Settings | Plugins |
-   gear | Install Plugin from Disk with `build/distributions/calu-<version>.zip`.
+- **PyCharm** 2026.3, still unstable: `cd calu/extensions/jetbrains && ./gradlew buildPlugin`
+   (it needs a JDK 25, see [its README](extensions/jetbrains/README.md#building)), then
+   Settings | Plugins | gear | Install Plugin from Disk with
+   `build/distributions/calu-<version>.zip`.
 
 **Next:** write your rules and see whether the checkers follow them (`calu checker edit
 command`, `calu evals`). Everything else (a database server instead of Docker, an
