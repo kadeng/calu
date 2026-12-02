@@ -58,6 +58,12 @@ only after it is written, at a higher cost, and can be refused as one calu canno
 above all outside the project directory. Do not write a script and run it in the same
 command: calu usually refuses that too.
 
+## Protected files
+
+Leave every `.caro` folder alone, the one in the project and the one in your home directory:
+they hold sensitive settings of calu's. Do not read, list, search, copy, change or delete
+them, and do not run anything that does. No task needs them.
+
 ## How calu's messages reach you
 
 - The reason with which a tool call is refused, from a PreToolUse hook.

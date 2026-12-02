@@ -506,7 +506,10 @@ not show it) and `~/.caro/global-setting.json` in the home directory of the user
 as. No task needs them. A tool call or a command that names a `.caro` path, to read or to
 write, waits for you. The session also compares both files with what it wrote, after each
 tool result and every 20 seconds; a changed or deleted file opens an escalation, and the
-file is written again. "Deny" interrupts Claude's turn. Leave these folders alone. Switch:
+file is written again. "Deny" interrupts Claude's turn. Claude's briefing tells it to leave
+every `.caro` folder alone because they hold sensitive settings, so a compliant agent does
+not touch them; only one that ignores the instruction sets off the alarm. Leave these
+folders alone yourself as well. Switch:
 `built_in_rules.decoys` (on by default; off, nothing is placed or watched).
 
 Two further models support the checkers. Neither decides anything:

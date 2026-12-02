@@ -25,7 +25,7 @@ import anyio
 from calu.bus import Bus
 from calu.checkers.rules import Rules
 from calu.claude import FakeRunner, FakeScript
-from calu.config import CheckerConfig, Config
+from calu.config import BuiltInRulesConfig, CheckerConfig, Config
 from calu.defaults import default_instructions
 from calu.protocol.server import SessionServer
 from calu.session import Session
@@ -58,7 +58,9 @@ def settings(workspace: Path) -> ProjectSettings:
 
     Returns:
         The enabled built-in checkers (version 1, model "test:model"; the fake checkers
-        answer for them), the recommended rules and the default configuration.
+        answer for them), the recommended rules and the default configuration, except that
+        the decoy files are off (`built_in_rules.decoys`): the session writes nothing into
+        the workspace or the home directory of whoever runs the tests.
     """
     checkers = {
         name: CheckerDefinition(
@@ -77,7 +79,8 @@ def settings(workspace: Path) -> ProjectSettings:
     rules = Rules.from_rows(
         workspace, ((r.list, r.pattern, r.position) for r in recommended_rules())
     )
-    return ProjectSettings(config=Config(), checkers=checkers, rules=rules)
+    config = Config(built_in_rules=BuiltInRulesConfig(decoys=False))
+    return ProjectSettings(config=config, checkers=checkers, rules=rules)
 
 
 def write_endpoint(endpoint: Path, address: str, token: str) -> None:

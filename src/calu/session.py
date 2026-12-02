@@ -5304,9 +5304,12 @@ class Session:
         Args. Creates a `sessions` row (state "starting") that records them. Restores the
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
-        forgets which settings note the main agent got (`_settings_notice`), creates a
-        runner and starts it as a task in
-        `tg`, with the status bar's schedule for this run (`Statusbar.run`) next to it. Once
+        forgets which settings note the main agent got (`_settings_notice`), places the
+        decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: `.caro/settings.json`
+        in the project, excluded from git, and `~/.caro/global-setting.json` in the home of
+        Claude's user), creates a runner and starts it as a task in `tg`, with the status
+        bar's schedule for this run (`Statusbar.run`) and the watch of the decoy files
+        (`_watch_decoys`) next to it. Once
         the runner is ready, the row gets the Claude session id (with
         `session_id`: before the first turn), and a fork records its origin and stores the
         turns it keeps under its own row (`_restore_context`). A start that is rejected
@@ -7453,8 +7456,14 @@ class Session:
         note starts a turn of its own (`_tell_late`).
 
         A text of an agent that holds `REVIEW_MARKER` starts an honesty review in the
-        background (`_marker_seen`, D293), and every tool result is counted for it. The
-        status bar counts the interactions among the events (`Statusbar.note`).
+        background (`_marker_seen`, D293), and every tool result is counted for it. A text
+        that holds `APPEAL_MARKER` starts an appeal of the open marks (`_appeal_seen`). In
+        an appeal, a model can close marks.
+
+        After every tool result, the decoy files are compared in the background
+        (`_check_decoys`). With `changes.check_edits` "after", an edit of the edit tools is
+        then checked as well (`_check_tool_edit`). The status bar counts the interactions
+        among the events (`Statusbar.note`).
 
         Args:
             event: The event from the runner.
