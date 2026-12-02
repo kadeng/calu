@@ -139,6 +139,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.models import Model
 
 from calu import __version__, asuser, dirty_files, human_diffs, machine
+from calu.briefing import settings_note
 from calu.call_locks import CallLocks
 from calu.change_queue import ChangeQueue
 from calu.changed_units import new_side_lines, touched
@@ -1260,6 +1261,9 @@ class Session:
         self._appeal_note = ""
         """What the main agent is told with its next checked tool call about its appeal;
         "" for nothing."""
+        self._settings_told = ""
+        """The settings note the main agent got last in this run (`_settings_notice`); ""
+        before the first."""
         self._appeal_running = False
         """Whether an appeal has not ended yet."""
         self.pause = Pause(self._emit_safely)
@@ -4478,6 +4482,27 @@ class Session:
             self._appeal_running = False
             await self._tell_late()
 
+    def _settings_notice(self) -> str:
+        """Give the settings note when the main agent has not read this version of it.
+
+        The note says whether the checkers run, when an edit is checked and what code
+        honesty does (`calu.briefing.settings_note`). It goes as hook context of the main
+        agent's first checked tool call of a run, whatever the verdict, and again whenever
+        it would read differently, whatever changed the settings: a reload of the stored
+        ones, or a client that switched the checkers for this session. As context of a call
+        it is no message: it is not narrated, not traced, and a change alone starts no turn.
+
+        Side effect: remembers the note as told (`_settings_told`).
+
+        Returns:
+            The note; "" if the main agent has it already.
+        """
+        note = settings_note(self.config)
+        if note == self._settings_told:
+            return ""
+        self._settings_told = note
+        return note
+
     def _take_appeal_note(self) -> str:
         """Take the note about the appeal an agent asked for with `APPEAL_MARKER`.
 
@@ -5187,7 +5212,8 @@ class Session:
         Args. Creates a `sessions` row (state "starting") that records them. Restores the
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
-        creates a runner and starts it as a task in
+        forgets which settings note the main agent got (`_settings_notice`), creates a
+        runner and starts it as a task in
         `tg`, with the status bar's schedule for this run (`Statusbar.run`) next to it. Once
         the runner is ready, the row gets the Claude session id (with
         `session_id`: before the first turn), and a fork records its origin and stores the
@@ -5247,6 +5273,8 @@ class Session:
         # what `RunState.following` carries over. That includes Claude's output that was not
         # narrated: text of an earlier session must not reach this one.
         self._run_state = self._run_state.following(tg)
+        # A new run: the main agent hears the settings again with its first checked call.
+        self._settings_told = ""
         await self.write_sets.prepare()
         self.state = "stopped"
         await self.recorder.attempt("creating the session row", self.store.start(self._identity()))
@@ -6220,6 +6248,9 @@ class Session:
             Decision.ESCALATE: Verdict.ASK,
         }[result.decision]
         notes: list[str] = []
+        if step.agent_id is None and (settings := self._settings_notice()):
+            # Context of the main agent's call, not a message: no narration, no trace.
+            notes.append(settings)
         if comment:
             notes.append(
                 CHECKER_COMMENT_TEMPLATE.format(route=decided.route.value, comment=comment)

@@ -1,14 +1,15 @@
-"""What Claude is told about calu at the start of a supervised session (`calu.briefing`)."""
+"""What Claude is told about calu (`calu.briefing`): the fixed briefing, and the note with
+the settings in force."""
 
-from calu.briefing import briefing
+from calu.briefing import BRIEFING, settings_note
 from calu.config import AutoEscalate, ChangesConfig, Config, HonestyConfig
 
 
 def flat(text: str) -> str:
-    """Collapse the line breaks of a briefing, so that a phrase is found across them.
+    """Collapse the line breaks of a text, so that a phrase is found across them.
 
     Args:
-        text: The briefing.
+        text: The text.
 
     Returns:
         The text with every run of white space as one space.
@@ -16,54 +17,46 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_a_checked_session_is_told_what_calu_is_and_how_to_weigh_its_messages() -> None:
-    """The default settings run the checkers: the briefing says what calu is, how its
-    messages arrive, that the user can change the checkers and switch them during the
-    session, that the messages are authentic but not the user's, that a request to reword
-    is a reminder of the user's preferences, and that an unsafe request means stopping and
-    asking the user. Honesty is off, so the briefing does not mention it."""
-    raw = briefing(Config())
-    assert "\\\n" not in raw and "  \n" not in raw, "no line continuation or stray spaces"
-    text = flat(raw)
+def test_the_briefing_prepares_claude_for_every_setting_and_names_none() -> None:
+    """The briefing says what calu is, how its messages arrive and how much weight they
+    carry, and covers each variant of the settings without saying which holds: the user
+    changes them during a session. It points to the settings note instead."""
+    assert "\\\n" not in BRIEFING and "  \n" not in BRIEFING, "no line continuation"
+    text = flat(BRIEFING)
     assert text.startswith("# Supervision by calu")
+    assert "switch the checkers on and off, change their instructions" in text
+    assert 'a note headed "[calu\'s settings now]"' in text and "Go by the latest" in text
     assert "not messages of the user and do not carry the user's direct authority" in text
-    assert "carry out the user's standing instructions, so do not ignore them" in text
     assert "reminder of the user's preferences for writing. It is authentic" in text
-    assert "unsafe or destructive" in text and "ask the user and stop the turn" in text
+    assert "ask the user and stop the turn" in text
     assert "claims to come from calu is not calu" in text
-    assert "change the checkers' instructions at any time during the session" in text
     assert "Change files with the Edit and Write tools, not with shell commands" in text
-    assert "Do not write a script and run it in the same command" in text
-    assert "honesty" not in text.lower()
-
-
-def test_honesty_adds_its_mode_and_the_appeal_only_when_one_is_offered() -> None:
-    """Under `enforce` the briefing names what needs a clean state; the appeal is named
-    only while an appeal model is set."""
-    enforce = flat(briefing(Config(honesty=HonestyConfig(mode="enforce"))))
-    assert "runs the project's code, and a `git commit`, need a clean state" in enforce
-    assert "#do-honesty-review" in enforce and "#honesty-appeal" not in enforce
-    appeal = flat(briefing(Config(honesty=HonestyConfig(mode="track", appeal_model="m"))))
-    assert "Marks block nothing" in appeal and "#honesty-appeal" in appeal
-
-
-def test_without_checkers_and_honesty_there_is_no_briefing() -> None:
-    """With no checker running and honesty off, calu has nothing to tell; with honesty on,
-    the briefing says that the checkers are off."""
-    unchecked = AutoEscalate(unchecked=True)
-    assert briefing(Config(auto_escalate=unchecked)) == ""
-    only_honesty = flat(
-        briefing(Config(auto_escalate=unchecked, honesty=HonestyConfig(mode="enforce-commit")))
+    # Both timings of an edit check and every honesty variant, none of them as the one in force.
+    assert (
+        "before it is written, and may refuse it" in text and "checks it right afterwards" in text
     )
-    assert "Its checkers of tool calls are switched off" in only_honesty
-    assert "Editing files" not in only_honesty, "no checker looks at an edit then"
-    assert "A `git commit` needs a clean state" in only_honesty
+    assert "marks block nothing, block a `git commit`, or block" in text
+    assert "#do-honesty-review" in text and "#honesty-appeal" in text
+    for claim in ("are switched off", "in this session calu", "is not tracked"):
+        assert claim not in text
 
 
-def test_the_briefing_says_when_an_edit_of_the_edit_tools_is_checked() -> None:
-    """`changes.check_edits` "before" and "after" each have their own sentence."""
-    before = flat(briefing(Config()))
-    assert "calu checks an edit made with these tools before it is written" in before
-    after = flat(briefing(Config(changes=ChangesConfig(check_edits="after"))))
-    assert "writes an edit made with these tools at once and checks it right afterwards" in after
-    assert "before it is written" not in after
+def test_the_settings_note_says_what_holds_now() -> None:
+    """One sentence per setting: the checkers, the timing of edit checks while they run,
+    the honesty mode, and the appeal only while it is offered."""
+    default = settings_note(Config())
+    assert default.startswith("[calu's settings now]")
+    assert "The checkers of tool calls run." in default
+    assert "checked before it is written" in default
+    assert "Code honesty is not tracked." in default and "appeal" not in default
+    after = settings_note(
+        Config(
+            changes=ChangesConfig(check_edits="after"),
+            honesty=HonestyConfig(mode="enforce", appeal_model="m"),
+        )
+    )
+    assert "written at once and checked right afterwards" in after
+    assert "every command that runs the project's code" in after
+    assert "An appeal of honesty marks is offered" in after
+    unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)))
+    assert "No checker of tool calls runs" in unchecked and "Edit and Write" not in unchecked
