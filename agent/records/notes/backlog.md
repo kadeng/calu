@@ -46,6 +46,12 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 
 ## Reported and not investigated
 
+- Under `honesty.mode` "enforce" a read-only shell command (`grep`, `sed -n`) that names a
+  git-ignored file (`node_modules/`, `.venv/`) makes calu watch the file. calu then
+  reports the file as changed by the command and records a dishonesty mark, which blocks
+  every run and commit. The owner, 2026-12-02: a bug of the honesty checking. The
+  evidence, the cause as far as the code shows it, and the regression tests to write are
+  in `cases/honesty-mark-on-read-ignored-file.md`.
 - An empty calu user password made `calu web` ask for a separate password and
   `calu serve --sudo --web` fail to start (the owner, 2026-11-26).
 - `tests/unit/test_protocol_side_usage.py::test_the_usage_panel_reads_claude_codes_usage_without_a_turn`
