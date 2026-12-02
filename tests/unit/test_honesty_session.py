@@ -20,6 +20,7 @@ from pydantic_ai.models.function import FunctionModel
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.claude.fake_runner import FakeRunner
 from calu.config import ChangesConfig, Config, HonestyConfig
+from calu.decoys import Decoys
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
 from calu.preflight import honesty_warnings
 from calu.protocol.client import RequestFailed
@@ -237,6 +238,22 @@ def logs(rec: Recorder) -> str:
         The messages, one per line.
     """
     return "\n".join(event.message for event in rec.of(Log))
+
+
+def rewrite_decoys(decoys: Decoys) -> None:
+    """Delete the project's decoy file and plant the decoys again, as calu does after an alarm.
+
+    `Decoys.plant` keeps a decoy in calu's form, so only the deletion makes it write a new
+    project decoy. Both happen in one call, before the session's watch can compare them.
+
+    Side effects: deletes and writes `.caro/settings.json` in the decoys' project; keeps or
+    writes the home's decoy (`Decoys.plant`).
+
+    Args:
+        decoys: The running session's decoys.
+    """
+    decoys.paths[0].unlink()
+    decoys.plant()
 
 
 def mark(session: Session, path: str = "src/parser.py", symbol: str = "fields") -> None:
@@ -2815,7 +2832,7 @@ async def test_calus_own_rewrite_of_the_decoy_during_a_command_is_not_the_comman
         await rec.wait_for(ToolUse)
         await anyio.sleep(0.2)
         assert session.decoys is not None
-        await anyio.to_thread.run_sync(session.decoys.plant)
+        await anyio.to_thread.run_sync(rewrite_decoys, session.decoys)
         await rec.wait_for(TurnResult)
         await anyio.sleep(0.3)
         await session.stop()
@@ -2858,7 +2875,7 @@ async def test_a_watched_decoy_is_no_unreviewed_file_and_no_commands_change(repo
         await rec.wait_for(ToolUse)
         await anyio.sleep(0.2)
         assert session.decoys is not None
-        await anyio.to_thread.run_sync(session.decoys.plant)
+        await anyio.to_thread.run_sync(rewrite_decoys, session.decoys)
         await rec.wait_for(TurnResult)
         await anyio.sleep(0.3)
         snapshot = await session.honesty_snapshot()
@@ -2881,7 +2898,7 @@ async def test_the_decoy_is_left_out_of_the_honesty_state_only_while_it_is_intac
         await session.send_chat(ChatSendParams(text="go"))
         asked = (await rec.wait_for(EscalationRequest))[0]
         assert ".caro/settings.json" not in session.honesty.excluded
-        assert "After your decision calu writes the files again" in asked.reason
+        assert "After your decision calu puts the files in place again" in asked.reason
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await rec.wait_for(TurnResult)
         with anyio.fail_after(10):
