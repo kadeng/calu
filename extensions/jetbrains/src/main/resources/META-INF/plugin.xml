@@ -4,9 +4,15 @@
     <vendor url="https://github.com/kadeng/calu">calu</vendor>
 
     <description><![CDATA[
-        Chat with Claude Code sessions that calu runs and checks: the transcript with the checkers'
-        decisions, escalations to allow or deny, and diffs of every edit. Works in a local IDE, in
-        JetBrains remote development, and with a server that is reached over SSH only.
+        <p>Calu runs Claude Code and puts independent agents in place that check and approve
+        and/or comment to Claude about every edit, every command, every tool call and even every
+        subagent invocation and result. Calu does not replace Claude Code, it augments it.</p>
+        <p>Calu allows you to steer the coding session while it happens with agents that check
+        every step and every edit of the main coding agent as it happens, according to your
+        instructions, modifiable at any time via a friendly UI right in your IDE, terminal or
+        browser.</p>
+        <p>This plugin is that UI for PyCharm. It needs a running Calu server:
+        <a href="https://github.com/kadeng/calu">github.com/kadeng/calu</a>.</p>
     ]]></description>
 
     <content>
