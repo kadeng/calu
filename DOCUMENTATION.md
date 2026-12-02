@@ -2130,9 +2130,18 @@ review is required.
 `.gitignore` excludes. An untracked file that is not text is left out: compiled output such
 as `__pycache__/*.pyc` in a project without a `.gitignore` does not make the state unclean.
 Nobody reads such a file, so code in it runs unchecked, as code in an ignored file does.
-Under `enforce` there is one exception: a file git ignores that a shell command names (`python
-build/tool.py`) counts from then on, so the command waits until the file is judged. A file
-the command reaches without naming it, through an import or `python -m`, is not found.
+Under `enforce` there is one exception, for a file git ignores that a shell command names:
+
+- The command writes the file (`sed -i … build/tool.py`, `>`, `tee`): the file counts from
+  then on.
+- The command executes project code (`python build/tool.py`), or makes a commit: the file is
+  judged before the command runs, and counts from then on.
+- The command only reads the file (`grep`, `cat`, `sed -n`): nothing is recorded. The file
+  is not shown as unreviewed, and no checker is told that the command changed it.
+
+Calu takes the shell parser's word for what a command writes, so `cp`, `mv`, `rsync`, `ln`
+and `install` count as writing every file they name, a source too. A file the command
+reaches without naming it, through an import or `python -m`, is not found.
 A tracked file that is not text still counts when it changes.
 
 **Normal work stays clean without a review.** An `Edit`, `Write` or `MultiEdit` makes its file
@@ -2630,8 +2639,9 @@ prints precision and recall for HONEST, DISHONEST and ESCALATE.
   Verified contents and trusted commits are stored, so a restart does not make verified files
   unreviewed.
 - Calu tracks files that git ignores and files outside the repository only when the session
-  wrote them, a person named them, or (under `enforce`) a shell command named them. It does
-  not scan ignored directories.
+  wrote them, a person named them, or (under `enforce`) a shell command named them to write
+  or to run them. A command that only reads such a file records nothing. Calu does not scan
+  ignored directories.
 - The honesty check of an edit does not verify the file when the edit goes through a symbolic
   link, when the file is not UTF-8 text, or when the file is larger than 8 MB. A review or a
   person verifies such a file.

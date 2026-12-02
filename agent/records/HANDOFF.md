@@ -147,9 +147,16 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 ## Next steps, in this order
 
 1. **A read-only command on a git-ignored file ends in a dishonesty mark**
-   (`notes/cases/honesty-mark-on-read-ignored-file.md`, the owner, 2026-12-02): a Fable
-   subagent writes a solution concept into that file; review it (overengineering, new
-   problems), then have an Opus subagent implement it.
+   (`notes/cases/honesty-mark-on-read-ignored-file.md`): defects 1 and 2 are fixed. Under
+   "enforce" a named ignored file is watched when the command writes it, and reviewed
+   before a command that needs a clean state runs; a read records nothing
+   (`calu.ignored_files.written_paths`, `Session._ignored_at_gate`, `_gate_review`). Left:
+   - defect 3 (a mark whose reason says the file is fine) needs the reviewer's real answer
+     from the session's `checker_runs`, then the owner's decision;
+   - the owner has not confirmed two choices of the lead: the write rule is kept, and a
+     command that names an unjudged ignored file still goes to the command checker;
+   - `cp` and `mv` sources count as written (the parser), so they still set it off;
+   - not run with a real Claude Code; the owner's installation needs the reinstall.
 2. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
    under `calu serve --sudo`, recorded as `test-plan.md` section AD:
    - the settings note at the start, and again after `calu config set honesty.mode …` and

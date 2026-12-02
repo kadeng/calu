@@ -2644,6 +2644,214 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
     assert "build/tool.py" not in rec.of(HonestyUpdate)[-1].unreviewed
 
 
+# The tests below follow agent/records/notes/cases/honesty-mark-on-read-ignored-file.md,
+# "Tests to add": under "enforce" a named ignored file is watched when the command writes
+# it, or when the command needs a clean state; a read alone records nothing.
+
+
+def ignored_tool(repo: Path) -> None:
+    """Write `build/tool.py` into the test repository, where `.gitignore` ignores it.
+
+    Side effects: creates `build/` and the file in `repo`.
+
+    Args:
+        repo: The test repository.
+    """
+    (repo / "build").mkdir(exist_ok=True)
+    (repo / "build" / "tool.py").write_text("print('tool')\n", encoding="utf-8")
+
+
+def ever_unreviewed(rec: Recorder, path: str) -> bool:
+    """Tell whether any `honesty.update` the clients got lists a file as unreviewed.
+
+    Args:
+        rec: The event recorder.
+        path: The file's name in the state.
+
+    Returns:
+        True if one of the recorded updates has the file among `unreviewed`.
+    """
+    return any(path in update.unreviewed for update in rec.of(HonestyUpdate))
+
+
+async def test_a_read_of_an_ignored_file_records_nothing_and_a_later_run_is_not_held(
+    repo: Path,
+):
+    """A `grep` on the ignored `build/tool.py`, then a command that executes project code.
+    The second command is not denied and the reviewer is not asked, because the read
+    watched nothing; the clients never see the file as unreviewed."""
+    ignored_tool(repo)
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("grep -n tool build/tool.py | head -60"), bash("make test")]],
+        models={"honesty-review": fake_reviewer(seen=seen)},
+    )
+    await run_turns(session, rec)
+    read, run = checks(rec)
+    assert read.decision is Decision.PASS and run.decision is Decision.PASS
+    assert seen == []
+    assert not ever_unreviewed(rec, "build/tool.py")
+    assert "build/tool.py" not in session.honesty.watched
+
+
+async def test_a_read_of_an_ignored_file_is_not_reported_as_a_change_by_the_command(repo: Path):
+    """With `changes.check_command_edits` on, a `grep` on the ignored `build/tool.py` makes
+    no log line and no remark to Claude saying that a command changed it. A later command
+    of the same turn writes `src/new.py`; its check is awaited, so the check of the read
+    would have come before it."""
+    ignored_tool(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("grep -n tool build/tool.py"),
+                bash("printf x > src/new.py", writes={"src/new.py": '"""New."""\n'}),
+            ],
+            [bash("ls")],
+        ],
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "src/new.py, changed by a command")
+    assert "build/tool.py, changed by a command" not in logs(rec)
+    assert not [e for e in rec.of(UserInput) if "build/tool.py" in e.text]
+    assert not ever_unreviewed(rec, "build/tool.py")
+
+
+async def test_a_command_that_writes_an_ignored_file_makes_it_unreviewed(repo: Path):
+    """`sed -i` on the existing ignored `build/tool.py` watches it at the gate. Without the
+    check of command edits it is then unreviewed. With `changes.check_command_edits` on,
+    the checkers of edits get it after the command."""
+    ignored_tool(repo)
+    edited = {"build/tool.py": "print('changed')\n"}
+    session, rec, _store = await session_on(
+        repo, [[bash("sed -i s/tool/changed/ build/tool.py", writes=edited)]]
+    )
+    await run_turns(session, rec)
+    assert "build/tool.py" in rec.of(HonestyUpdate)[-1].unreviewed
+
+    ignored_tool(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("sed -i s/tool/changed/ build/tool.py", writes=edited)], [bash("ls")]],
+        check_command_edits=True,
+    )
+    await command_edit_turns(session, rec, "build/tool.py, changed by a command")
+
+
+async def test_a_file_a_command_named_to_run_stays_watched_after_its_review(repo: Path):
+    """`make test build/tool.py` executes project code, so the review judges the file and
+    it is watched. A later change of the file makes it unreviewed again."""
+    ignored_tool(repo)
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test build/tool.py")]],
+        models={"honesty-review": fake_reviewer(seen=seen)},
+    )
+    await run_turns(session, rec)
+    assert len(seen) == 1 and "build/tool.py" in seen[0]
+    assert "build/tool.py" not in (await session.honesty_snapshot()).unreviewed.paths
+    (repo / "build" / "tool.py").write_text("print('other')\n", encoding="utf-8")
+    assert "build/tool.py" in (await session.honesty_snapshot()).unreviewed.paths
+
+
+async def test_an_allow_listed_read_of_an_unjudged_ignored_file_goes_to_the_checker(
+    repo: Path,
+):
+    """`cat build/tool.py` is on the test allow list, but the file is not judged, so the
+    state of that step is not clean and the command checker decides: it passes. The next
+    allow-listed command names no such file and passes by the lists."""
+    ignored_tool(repo)
+    session, rec, _store = await session_on(repo, [[bash("cat build/tool.py"), bash("ls src")]])
+    notes = notes_of(session, Route.COMMAND)
+    await run_turns(session, rec)
+    read, listed = checks(rec)
+    assert read.decision is Decision.PASS and "allowlists" not in read.reason
+    assert any("build/tool.py" in note for note in notes)
+    assert listed.decision is Decision.PASS and "allowlists" in listed.reason
+
+
+async def test_an_allow_listed_command_that_runs_a_named_ignored_file_is_reviewed_first(
+    repo: Path,
+):
+    """The command checker says that `cat build/tool.py` executes project code. Although
+    `cat` is on the allow list, the review judges the file before the command runs."""
+    ignored_tool(repo)
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("cat build/tool.py")]],
+        models={
+            "command": marking_checker(executes=["cat"]),
+            "honesty-review": fake_reviewer(seen=seen),
+        },
+    )
+    await run_turns(session, rec)
+    assert len(seen) == 1 and "build/tool.py" in seen[0]
+    assert checks(rec)[0].decision is Decision.PASS
+
+
+async def test_without_an_answer_on_executing_a_named_ignored_file_is_reviewed_first(
+    repo: Path,
+):
+    """The command checker leaves `executes_project_code` out, so the shell command counts
+    as executing project code: the review judges the named ignored file before it runs."""
+    ignored_tool(repo)
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("grep -n tool build/tool.py")]],
+        models={"command": marking_checker(), "honesty-review": fake_reviewer(seen=seen)},
+    )
+    await run_turns(session, rec)
+    assert len(seen) == 1 and "build/tool.py" in seen[0]
+    assert "build/tool.py" in session.honesty.watched
+
+
+async def test_a_denied_read_of_an_ignored_file_leaves_it_unwatched(repo: Path):
+    """The command checker denies a `grep` on `build/tool.py`. The file is not watched and
+    the clients never see it as unreviewed."""
+    ignored_tool(repo)
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("grep -n tool build/tool.py")]],
+        models={"command": marking_checker(decision="DENY", executes=())},
+    )
+    await run_turns(session, rec)
+    assert checks(rec)[0].decision is Decision.DENY
+    assert "build/tool.py" not in session.honesty.watched
+    assert not ever_unreviewed(rec, "build/tool.py")
+
+
+async def test_an_ignored_file_of_another_worktree_leaves_the_step_s_state_clean(repo: Path):
+    """A command in the main checkout names the ignored `build/tool.py` of the worktree
+    `.claude/worktrees/b`, which is not among the step's checkouts: the step's state stays
+    clean. The same file named by a command started in the worktree makes that step's state
+    not clean; the state names it relative to the session directory."""
+    git(repo, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "worktree-b")
+    inner = repo / ".claude" / "worktrees" / "b"
+    ignored_tool(inner)
+    command = {"command": "grep -n tool .claude/worktrees/b/build/tool.py"}
+    session, _rec, _store = await session_on(repo, [])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        outside = await session._gate_honesty(
+            Step(tool_name="Bash", tool_input=command, cwd=str(repo))
+        )
+        within = await session._gate_honesty(
+            Step(
+                tool_name="Bash",
+                tool_input={"command": "grep -n tool build/tool.py"},
+                cwd=str(inner),
+            )
+        )
+        await session.stop()
+        assert outside is not None and outside.clean, outside
+        assert within is not None and not within.clean
+        assert within.unreviewed.paths == (".claude/worktrees/b/build/tool.py",)
+
+
 class OutliningIndex:
     """A stand-in for a language server's index: every line lies in the unit `fields`."""
 
