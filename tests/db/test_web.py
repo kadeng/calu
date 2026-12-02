@@ -172,8 +172,8 @@ async def test_the_fleet_page_lists_the_ten_sessions_that_ended_last_greyed(db_u
 async def test_every_level_of_the_session_page_shows_an_answer_with_its_question(
     db_url: str,
 ) -> None:
-    """The owner, 2026-12-02: the answers to Claude's questions flow into the requirements,
-    so the history keeps them whole, with the question they answer."""
+    """Requirement 86: the answers to Claude's questions flow into the requirements, so the
+    history keeps them whole, with the question they answer."""
     from calu.session import QUESTION_ANSWER_TEMPLATE, question_lines
 
     conn = await connect(db_url)
