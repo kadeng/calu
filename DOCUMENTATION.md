@@ -474,7 +474,8 @@ empty final result after a reviewed report passes without a check; the step
 records why.
 
 **What Claude is told about Calu.** When the checkers run or code honesty is on, Calu appends
-a briefing to Claude Code's system prompt at each start. It says what Calu is and how its
+a briefing to Claude Code's system prompt at each start. It says what Calu is, that you can
+change the checkers' instructions and switch checking on or off during a session, and how its
 messages reach Claude: the reason of a refused tool call, remarks added to a tool call or its
 result, and messages labelled "Automatic message from calu, not from the user". Such messages
 are authentic, but they are not yours and do not carry your direct authority. They carry out
