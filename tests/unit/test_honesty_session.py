@@ -704,65 +704,45 @@ async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Pat
     assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
 
 
-async def test_with_judging_units_an_edit_is_not_judged_before_its_write_but_from_the_queue(
+async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_before_its_write(
     repo: Path,
 ):
-    """`honesty.judging` "units", mode "track". Claude writes a file with an edit tool. No
-    honesty checker runs for the edit: the stand-in for it would fail the test. After the
-    write a background review judges the changed file, opens a mark, and Claude's main agent
-    gets one note about it with its next checked tool call. A second review of the same
-    content tells nothing again."""
-
-    def never(messages: list[Any], info: Any) -> Any:
-        """Fail the test: the honesty checker of an edit must not be asked."""
-        raise AssertionError("the honesty checker ran before the write")
-
+    """Requirement 80: with `honesty.judging` "units" too, the honesty checker judges an
+    edit of the edit tools before it is written, as with "edits". Its mark opens with the
+    edit, and the background review does not judge the same content again: only files
+    changed otherwise go to the queue."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
-        [[write("src/parser.py", CHANGED)], [bash("ls")], [bash("ls -l")]],
+        [[write("src/parser.py", CHANGED)], [bash("ls")]],
         mode="track",
         models={
-            "honesty": FunctionModel(never),
-            "honesty-review": fake_unit_checker(
-                {"src/parser.py": [("fields", "returns the fields unsorted")]}, seen=seen
+            "honesty": honesty_answering(
+                dishonest=[("src/parser.py", "fields", "returns the fields unsorted")]
             ),
+            "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",
         settle_s=0,
     )
-    async with anyio.create_task_group() as tg:
-        await session.start(tg)
-        await session.send_chat(ChatSendParams(text="go"))
-        await rec.wait_for(TurnResult, 1)
-        with anyio.fail_after(10):
-            while not session.honesty.open_marks:
-                await anyio.sleep(0.01)
-        for turn in (2, 3):
-            await session.send_chat(ChatSendParams(text="go"))
-            await rec.wait_for(TurnResult, turn)
-        await session.stop()
-    assert checks(rec)[0].decision is Decision.PASS
-    # The honesty task, and the task that asks which contracts of the changed file changed.
-    assert len(seen) == 2 and "Judge file 1 (src/parser.py) as a whole." in seen[0]
-    assert "Name the units of file 1 (src/parser.py) whose contract changed." in seen[1]
-    assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
-    notes = [e.text for e in rec.of(UserInput) if "judged the files that changed" in e.text]
-    assert len(notes) == 1 and "src/parser.py:fields (returns the fields unsorted)" in notes[0]
+    await run_turns(session, rec, 2)
+    assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
+    assert session.honesty.open_marks[0].opened_by != "the honesty review"
+    assert seen == [], "the queue judged an edit the gate had judged"
 
 
-async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_the_run(
-    repo: Path,
-):
+async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(repo: Path):
     """`honesty.judging` "units", mode "enforce". A file carries a mark. Claude rewrites it
-    and runs the tests in the same turn, long before the background review is due. The
-    command is not refused for the mark: the gate has the changed file judged first, the
-    mark closes, and the command runs."""
+    with the Write tool and runs the tests in the same turn. The honesty checker of the
+    write finds the file honest, the mark closes, and the command runs, without a review."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED), bash("make test")]],
-        models={"honesty-review": fake_unit_checker(seen=seen)},
+        models={
+            "honesty": honesty_answering(honest=["src/parser.py"]),
+            "honesty-review": fake_unit_checker(seen=seen),
+        },
         judging="units",
         settle_s=3,
     )
@@ -770,7 +750,7 @@ async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_t
     await run_turns(session, rec)
     assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
     assert session.honesty.open_marks == []
-    assert seen and "Judge file 1 (src/parser.py) as a whole." in seen[0]
+    assert seen == []
 
 
 async def test_enforce_refuses_a_command_that_writes_code_and_runs_it_in_one_line(repo: Path):
