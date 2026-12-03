@@ -27,6 +27,25 @@ describe('package.json', () => {
     expect(binding).toEqual({ command: 'calu.addComment', key: 'ctrl+alt+k', mac: 'cmd+alt+k', when: 'editorTextFocus' });
   });
 
+  it('offers "Ask Claude About This" on ctrl+alt+a and in the editor menu for files, with opus as default model', () => {
+    const when = 'editorTextFocus && resourceScheme == file';
+    const binding = manifest.contributes.keybindings.find((k: { command: string }) => k.command === 'calu.askAboutCode');
+    expect(binding).toEqual({ command: 'calu.askAboutCode', key: 'ctrl+alt+a', mac: 'cmd+alt+a', when });
+    const menu = manifest.contributes.menus['editor/context'] as { command: string; when: string }[];
+    expect(menu.find((m) => m.command === 'calu.askAboutCode')?.when).toBe(when);
+    expect(manifest.contributes.configuration.properties['calu.codeQuestion.model'].default).toBe('opus');
+  });
+
+  it('shows the thread commands only in question threads and hides them from the palette', () => {
+    const menus = manifest.contributes.menus as Record<string, { command: string; when: string }[]>;
+    const thread = ['calu.question.reply', 'calu.question.stop', 'calu.question.close'];
+    expect(menus.commandPalette.filter((m) => m.when === 'false').map((m) => m.command)).toEqual(thread);
+    const shown = [...menus['comments/commentThread/context'], ...menus['comments/commentThread/title']];
+    expect(shown.map((m) => m.command)).toEqual(thread);
+    for (const entry of shown) expect(entry.when, entry.command).toContain('commentController == calu.question');
+    expect(shown[1].when).toContain('commentThread == running');
+  });
+
   it('declares the calu command as machine-scoped and restricted', () => {
     // Machine scope: a repository's .vscode/settings.json (which Claude can write) must not be
     // able to change which program the extension runs or what the server terminal runs.
@@ -38,6 +57,9 @@ describe('package.json', () => {
     expect(Object.keys(properties).sort()).toEqual([
       'calu.chat.escalationSound',
       'calu.chat.showThinking',
+      'calu.codeQuestion.effort',
+      'calu.codeQuestion.lookups',
+      'calu.codeQuestion.model',
       'calu.command',
       'calu.install.source',
       'calu.notifications',

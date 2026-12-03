@@ -398,6 +398,13 @@ What stands in for Claude Code and the checkers:
   as ada or bob (the command line `calu serve --sudo` builds), runs sessions that play the
   scenarios above. `fakecalu-user` is the same with the interpreter of the caller's own
   installation, for a server that runs as ada alone.
+- **`question_calu.py`** (in the desktop, not the root box) is calu's own command line with
+  a scripted session for code questions in place of Claude Code. The VSCode extension
+  reaches it with the setting `calu.command` =
+  `["<uv tool dir>/calu/bin/python", "/home/cua/work/calu/uitest/question_calu.py"]`. Words
+  in a question choose what the scripted session does: `lookup`, `outline` and `hover` ask
+  the editor's language features about `greet` in `greeter.ts`, `slow` writes for 20
+  seconds, `fail` fails. The file's docstring has the list.
 - **`claude`** on `PATH` is a stand-in that records who started it (uid, gid, groups, home,
   working directory, arguments, the names of its environment variables) in
   `/var/tmp/standin/*.json` and says nothing. A session uses it after `calu config set

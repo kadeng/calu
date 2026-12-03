@@ -100,6 +100,23 @@ one password prompt: when several need the password at once, you are asked once.
   chat as your message, with the label "Comment on <path>:<lines>" above it. It shows as soon
   as the session accepted it. Until Claude has read it, a note below it says so. A comment
   Claude has read is part of the conversation's record and is shown again after a reload.
+- **Ask Claude About This** (Ctrl+Alt+A, or the context menu of an editor): a question about
+  the selected lines, or the cursor's line, of a file in a root folder. The question is typed
+  into an input box. A thread opens at the lines, with the question and the answer, which is
+  rewritten while it grows; a line in italics says what the session does ("Reading
+  src/app.py"). A place the answer names, such as `src/app.py:12`, is a link to that line.
+  The thread's reply box sends a follow-up question. Its title has "Stop the Answer" while
+  an answer is written and "Close the Question" always.
+
+  The answer does not come from the session in the chat. `calu ide` starts a Claude Code of
+  its own that can only read (DOCUMENTATION.md, "Questions about code: a session that can
+  only read"). It needs no attached session and no `calu serve`.
+
+  | Setting | Default | Meaning |
+  |---|---|---|
+  | `calu.codeQuestion.model` | `opus` | the model that answers |
+  | `calu.codeQuestion.effort` | empty | the reasoning effort; empty is Claude Code's default |
+  | `calu.codeQuestion.lookups` | on | the session may ask VSCode's language features: definition, references, implementations, hover, symbols |
 - **Honesty graph**: "Graph" next to the Honesty chip shows the honesty state in place of the
   transcript; a second click, a click on a tab or a new approval card shows the chat again. A
   node is a unit of code. The colour and the border say what state the unit is in (table

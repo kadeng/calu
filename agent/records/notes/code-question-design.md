@@ -38,8 +38,8 @@ two keep configuration from outside away and leave no transcript.
 |---|---|
 | `--tools Read,Grep,Glob` | Claude Code has no other built-in tool in this session: no Bash, Edit, Write, WebFetch, WebSearch, Agent |
 | `--disallowedTools` | names the writing, running and network tools once more |
-| permission mode `dontAsk` | a tool call that is not approved in advance is denied, never asked |
-| PreToolUse hook (`refusal`) | calu's own decision about every call: only the three tools and the editor's lookups, only paths inside the project, no `.caro` path, no pattern that leaves the project |
+| PreToolUse hook (`refusal`) | calu's own decision about every call, and the only approval there is: only the three tools and the editor's lookups, only paths inside the project, no `.caro` path, no pattern that leaves the project |
+| permission mode `dontAsk`, no `--allowedTools` | nothing is approved in advance, so a call the hook did not allow is denied, never asked; a hook that fails denies |
 | `can_use_tool` | denies whatever still asks |
 | `--setting-sources ""`, `--strict-mcp-config` | no settings file is read, so no hook, plugin, skill or MCP server of the user or the project is loaded; the only MCP server is the in-process one with the lookups |
 | `--no-session-persistence` | Claude Code keeps no transcript of the session |
@@ -84,6 +84,22 @@ goes). A follow-up to a thread whose session ended starts a new session and give
 - `path:line` in an answer is a link to that place when the file exists in the folder.
 - Settings: `calu.codeQuestion.model` ("opus"), `calu.codeQuestion.effort` (""),
   `calu.codeQuestion.lookups` (true).
+
+## Tests
+
+- `tests/unit/test_ide_question.py`: the decision about a tool call, the environment, the
+  prompt, the lookups, the desk with scripted engines through the bridge, the options, and
+  the engine over hand-built SDK messages.
+- `tests/unit/test_ide_question_live.py` (`live`, Haiku) runs the real Claude Code with
+  these options. It reads a file and answers from it. Told to write a file, to run a
+  command and to read outside the project, it changes nothing. A lookup it is asked to
+  make reaches the editor's side, and no transcript is kept. Measured on 2026-12-02 with
+  Claude Code 2.1.319: the hook's "allow" is honoured under `dontAsk` without
+  `--allowedTools`, and `--no-session-persistence` works with the SDK's streaming input.
+- `extensions/vscode/test/unit/question.test.ts`: the thread's state and texts.
+- In the UI-testing desktop: `uitest/question_calu.py` is calu's command line with a
+  scripted session for code questions, so the thread, the progress, Stop, Close and the
+  lookups through VSCode's language features can be driven without Claude Code.
 
 ## Not built
 

@@ -53,6 +53,14 @@ export const BridgeError = {
   NO_DATABASE: -32017,
   /** `ide.start`: the editor took the request back with `ide.start.cancel`. */
   START_CANCELLED: -32018,
+  /** `ide.question.ask`: the read-only session could not be started, or the answer failed. */
+  QUESTION_FAILED: -32020,
+  /** `ide.question.ask`: the answer was stopped (`ide.question.stop` or `.close`). */
+  QUESTION_STOPPED: -32021,
+  /** `ide.question.ask`: the thread's last question has no answer yet. */
+  QUESTION_BUSY: -32022,
+  /** JSON-RPC's code for a method the bridge does not have (an older calu). */
+  METHOD_NOT_FOUND: -32601,
 } as const;
 
 /** `data` of error -32010. */
@@ -81,6 +89,11 @@ export interface IdeInitializeResult {
   protocol_version: number;
   /** The workspace folder the bridge runs in (its working directory). */
   workspace: string;
+  /**
+   * What this bridge can do beyond the first version; missing from an older calu. "question":
+   * it answers code questions (`ide.question.*`).
+   */
+  capabilities?: string[];
 }
 
 /** One line of the environment check (`ide.status`). */
@@ -321,6 +334,79 @@ export interface IdeTemporaryRule {
 }
 
 /**
+ * Params of `ide.question.ask`: a question about the code, answered by a read-only Claude Code
+ * session of the bridge (agent/records/notes/code-question-design.md).
+ */
+export interface IdeQuestionAskParams {
+  /** The user's question. */
+  question: string;
+  /** The thread the question belongs to; the bridge keeps one session per thread. */
+  question_id: string;
+  /** The file the question is about, relative to the workspace folder. */
+  path?: string;
+  /** First and last line of the selection, 1-based; equal for the cursor's line. */
+  start_line?: number;
+  end_line?: number;
+  /** The selected text, or the cursor's line. */
+  text?: string;
+  /** The thread's earlier exchanges, for a session that has to be started anew. */
+  history?: { question: string; answer: string }[];
+  /** Claude Code's model alias or id; the bridge's default is "opus". */
+  model?: string;
+  /** The reasoning effort; left out for Claude Code's default. */
+  effort?: string;
+  /** False gives the session no lookup tools (`ide.question.lookup`). */
+  lookups?: boolean;
+}
+
+/** Result of `ide.question.ask`: the complete answer. */
+export interface IdeQuestionAnswer {
+  question_id: string;
+  /** The answer, Markdown. */
+  answer: string;
+  /** The model that answered, as Claude Code names it; "" if it did not say. */
+  model: string;
+  duration_ms: number;
+  /** What Claude Code reports as the cost; null if it reports none. */
+  cost_usd: number | null;
+}
+
+/** The lookups a question session may ask the editor for (`ide.question.lookup`). */
+export type LookupKind =
+  | 'definition'
+  | 'references'
+  | 'implementations'
+  | 'hover'
+  | 'document_symbols'
+  | 'workspace_symbols';
+
+/** One place a lookup found; `path` is relative to the workspace folder if it is inside it. */
+export interface LookupLocation {
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** The line's text, trimmed. */
+  text?: string;
+}
+
+/** One symbol a lookup found. */
+export interface LookupSymbol {
+  name: string;
+  /** "class", "function", "method", ... */
+  kind: string;
+  path: string;
+  line: number;
+  /** The symbol that holds it, e.g. the class of a method. */
+  container?: string;
+}
+
+/** The result of a lookup, as the bridge writes it out for the session. */
+export type LookupResult =
+  | { locations: LookupLocation[]; truncated?: boolean }
+  | { symbols: LookupSymbol[]; truncated?: boolean }
+  | { text: string };
+
+/**
  * A parameter that requests using stored data accept. Other clients send it; the extension
  * does not: it sends `ide.unlock` once instead (see `BridgeError.NEEDS_PASSWORD`).
  */
@@ -356,6 +442,14 @@ export interface BridgeRequestParams {
   'ide.rules.remove': { id: number | string } & WithPassword;
   /** A piece of a project file (the file view of the browser pane); `path` relative to the workspace. */
   'ide.fs.read': { path: string; offset?: number; length?: number };
+  /** Answered when the answer is complete; progress comes as `ide.question.event`. */
+  'ide.question.ask': IdeQuestionAskParams;
+  /** Ends the answer a thread waits for; its `ide.question.ask` fails with -32021. */
+  'ide.question.stop': { question_id: string };
+  /** Ends a thread's session. */
+  'ide.question.close': { question_id: string };
+  /** The answer to an `ide.question.lookup` notification: `result`, or `error` (a message). */
+  'ide.question.lookup_result': { lookup_id: string; result?: LookupResult; error?: string };
   'ide.shutdown': Record<string, never>;
 }
 
@@ -387,6 +481,10 @@ export interface BridgeRequestResults {
   'ide.rules.remove': { rule: IdeTemporaryRule };
   /** `content_b64`: the bytes read; `size`: of the whole file; `eof`: the read reached its end. */
   'ide.fs.read': { content_b64: string; sha256: string; size: number; mode: number; eof: boolean };
+  'ide.question.ask': IdeQuestionAnswer;
+  'ide.question.stop': Record<string, never>;
+  'ide.question.close': Record<string, never>;
+  'ide.question.lookup_result': Record<string, never>;
   'ide.shutdown': Record<string, never>;
 }
 
@@ -403,6 +501,26 @@ export interface BridgeNotifications {
    */
   'ide.link': { state: LinkState; message: string; cause?: LostCause; session_id?: string; complete?: boolean };
   'ide.log': { level: 'debug' | 'info' | 'warning' | 'error'; message: string };
+  /**
+   * Progress of a question's answer: "status" says what the session does ("Reading src/a.py"),
+   * "text" carries the answer so far.
+   */
+  'ide.question.event': { question_id: string; type: 'status' | 'text'; text: string };
+  /**
+   * A question session asks the editor's language features. The editor answers with the
+   * request `ide.question.lookup_result`. `path`, `line` (1-based) and `symbol` come with the
+   * kinds about a place, `path` alone with "document_symbols", `query` with
+   * "workspace_symbols".
+   */
+  'ide.question.lookup': {
+    question_id: string;
+    lookup_id: string;
+    kind: LookupKind;
+    path?: string;
+    line?: number;
+    symbol?: string;
+    query?: string;
+  };
 }
 
 /** State of the connection between the bridge and the attached session. */
