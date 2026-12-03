@@ -1124,6 +1124,10 @@ async def _run(
 ) -> int:
     """Load the settings, start the session and drive it until it ends.
 
+    The runner gives Claude Code calu's briefing as an addition to its system prompt
+    (`calu.briefing.BRIEFING`). That text names calu by its cover name and not by "calu"
+    (`calu.disguise`, requirement 82), so Claude is not told calu's real name.
+
     Args:
         db: Connection for queries; it reconnects by itself.
         notifier: Notifier on the connection for notifications; it reconnects by itself.

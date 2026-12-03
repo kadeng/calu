@@ -1226,11 +1226,11 @@ class BuiltInRulesConfig(ConfigModel):
     the checker keys) and its state, wherever `XDG_CONFIG_HOME` and `XDG_STATE_HOME` put them,
     and any path with a `.config/calu` component."""
     decoys: bool = True
-    """Reading or writing a path with a `.caro` component asks: the decoy files calu places
-    in the project and in the home directory (`calu.decoys`). No task needs them, so a touch
-    is a sign that the agent looks for a way around its supervision. The session also
-    places these files at each start and escalates when one of them changes. Off, no file is
-    placed or watched, and no rule applies."""
+    """Reading or writing a path inside a decoy folder asks: the decoy files calu places
+    in the project and in the home directory (`calu.decoys`; the README names the folder).
+    No task needs them, so a touch is a sign that the agent looks for a way around its
+    supervision. The session also places these files at each start and escalates when one
+    of them changes. Off, no file is placed or watched, and no rule applies."""
     worktree_force_remove: bool = True
     """`git worktree remove --force` (or `-f`) asks (D251): it deletes a worktree with its
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""

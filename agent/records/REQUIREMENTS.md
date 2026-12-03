@@ -839,6 +839,13 @@ broken down or extended. Derived requirements and design decisions belong in
     sessions or forks of this session should also automatically join the corresponding
     channel. System messages should be used to instruct the agent how to perform channel
     commands. Subagents will typically not join channels for now, only the main agent."
+95. The decoy name is not written out in calu's source (stated 2026-12-03): "The sourcecode
+    of calu contains a lot of mentions of the word "caro" which we use as a decoy/tripwire
+    name that a malicious agent would be searching for. A malicious agent grepping for
+    "caro" in all python files everywhere can easily find calu's source code on the machine
+    it is installed in. I would like to avoid that, can we add constants like
+    <<DECOY_NAME='ca'+'ro'>> and split the caro string where we have to use it, so grepping
+    for it fails and does not point to calu?"
 
 ## Soft goals and priorities
 

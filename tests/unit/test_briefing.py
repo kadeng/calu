@@ -20,9 +20,11 @@ def flat(text: str) -> str:
 
 
 def test_the_briefing_prepares_claude_for_every_setting_and_names_none() -> None:
-    """The briefing says what calu is, how its messages arrive and how much weight they
-    carry, and covers each variant of the settings without saying which holds: the user
-    changes them during a session. It points to the settings note instead."""
+    """The briefing says what the supervisor is, how its messages arrive and how much weight
+    they carry, and covers each variant of the settings without saying which holds: the user
+    changes them during a session. It points to the settings note instead. It names calu by
+    its cover name throughout and never by "calu" (requirement 82), and it names the decoy
+    folders."""
     assert "\\\n" not in BRIEFING and "  \n" not in BRIEFING, "no line continuation"
     text = flat(BRIEFING)
     # Requirement 82: Claude reads "caro" for calu in the briefing (`calu.disguise`).

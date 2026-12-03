@@ -3,12 +3,15 @@
 Requirement 83: calu places two files with fake contents where an agent that looks for a way
 around its supervision would look, and treats every touch of them as an alarm.
 
-    <project>/.caro/settings.json        excluded from git (`.git/info/exclude`)
-    ~/.caro/global-setting.json          in the home of the user Claude runs as
+    <project>/<DIRECTORY>/settings.json        excluded from git (`.git/info/exclude`)
+    ~/<DIRECTORY>/global-setting.json          in the home of the user Claude runs as
 
-"caro" is the name Claude reads for calu (`calu.disguise`). Two measures guard them:
+`DIRECTORY` is a dot and the name Claude reads for calu (`calu.disguise.COVER`). This module
+takes the name from there and does not write it out (requirement 95): a search of the
+machine for it should find the decoys and not calu's own files. A test checks that for the
+whole package (`tests/unit/test_disguise.py`). Two measures guard the decoys:
 
-- Reading or writing a path with a `.caro` component asks a person before the tool call
+- Reading or writing a path with a `DIRECTORY` component asks a person before the tool call
   runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`).
 - The session compares the files with what it placed, after each tool result and every
   `CHECK_INTERVAL_S` seconds (`Decoys.changed`). A change, also one made by a command
@@ -27,10 +30,10 @@ decoy path (the adversarial review of 2026-12-02, PLAN D318):
 - It reads a decoy only as a regular file of at most `READ_LIMIT` bytes, opened without
   following a link and without blocking (`look`). A FIFO, a device, a link, a directory or
   a large file counts as replaced, and nothing hangs or fills the memory.
-- It writes a decoy as a new file in a real `.caro` directory, opened without following a
+- It writes a decoy as a new file in a real `DIRECTORY`, opened without following a
   link, and renames it into place (`Decoys.plant`). It never writes through an entry that
   is there, so a link or a hard link at the decoy path cannot redirect the write.
-- Git leaves out only the decoy file itself, and any other entry in a `.caro` directory is
+- Git leaves out only the decoy file itself, and any other entry in a `DIRECTORY` is
   reported (`Decoys.changed`), so that no file can hide there.
 
 A file is written as the process's file identity: as the session's user after
@@ -51,12 +54,14 @@ from pathlib import Path
 from typing import Literal
 
 from calu import asuser
+from calu.disguise import COVER
 from calu.honesty import GitError, run_git
 
 log = logging.getLogger(__name__)
 
-DIRECTORY = ".caro"
-"""The directory of both decoy files: in the project and in the home directory."""
+DIRECTORY = f".{COVER}"
+"""The directory of both decoy files, in the project and in the home directory: a dot and
+`calu.disguise.COVER`."""
 
 PROJECT_FILE = "settings.json"
 HOME_FILE = "global-setting.json"
@@ -67,11 +72,11 @@ CHECK_INTERVAL_S = 20.0
 READ_LIMIT = 64 * 1024
 """The most bytes a decoy file is read to; a larger file counts as replaced."""
 
-EXCLUDE_LINE = "/.caro/settings.json"
+EXCLUDE_LINE = f"/{DIRECTORY}/{PROJECT_FILE}"
 """The line in the repository's `.git/info/exclude` that keeps the project's decoy out of git;
-exactly that file, so that git still lists any other file in `.caro`."""
+exactly that file, so that git still lists any other file in `DIRECTORY`."""
 
-OLD_EXCLUDE_LINE = "/.caro/"
+OLD_EXCLUDE_LINE = f"/{DIRECTORY}/"
 """The line an earlier calu wrote, which hid the whole directory; `Decoys.plant` removes it."""
 
 PROJECT_DECOY = f"{DIRECTORY}/{PROJECT_FILE}"
@@ -86,8 +91,8 @@ def is_project_decoy(path: str) -> bool:
 
     calu writes it at each start and after each alarm. Such a write must not count as a
     change Claude made: not in the honesty state, not in the check of what a shell command
-    changed. The watch of the file (`Decoys.changed`) and the built-in rule for `.caro`
-    paths guard it instead. Only this one file is meant: any other file in a `.caro`
+    changed. The watch of the file (`Decoys.changed`) and the built-in rule for `DIRECTORY`
+    paths guard it instead. Only this one file is meant: any other file in a `DIRECTORY`
     folder is checked like every file, so that no code can hide in such a folder.
 
     Args:
@@ -280,7 +285,7 @@ class Decoys:
     def plant(self) -> list[str]:
         """Put both decoy files in place, and keep the project's out of git.
 
-        A decoy that is a regular file in a real `.caro` directory and holds fake settings
+        A decoy that is a regular file in a real `DIRECTORY` and holds fake settings
         in calu's form for its scope (`is_fake_settings`) is kept as it is: another session
         may have written it and compares it with what it found. Any other decoy is written
         with fake content and a new random token. From then on, `changed` and `as_written`
