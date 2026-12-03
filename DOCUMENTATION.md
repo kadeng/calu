@@ -1044,10 +1044,23 @@ you, it shows their number, for example "calu: 2 waiting".
 - **Remote workspaces.** With Remote-SSH, WSL or a dev container everything runs on the
   remote machine: the extension host, `calu ide`, the server and the sessions.
 - **Several root folders.** Each local root folder of the workspace, up to eight, gets its own
-  `calu ide`, which runs in that folder and attaches to its session. The chat shows the first
-  folder's session; the other folders' chats are not shown yet. Adding or removing a root
-  folder starts or stops its bridge. All bridges share one password prompt: you are asked
-  once, and a bridge started later uses the password you entered.
+  chat and its own `calu ide`, which runs in that folder and attaches to its session. Adding
+  or removing a root folder starts or stops its chat.
+  - Tabs below the text area are named after the folders. Two folders with the same name get
+    their parent directory's name added. A click on a tab shows that chat; switching does not
+    redraw it.
+  - The chat in view follows the active editor: a file of another folder brings that folder's
+    chat into view. This never opens the side bar or moves the keyboard focus. A chat you
+    chose with a tab stays until the editor moves to another folder.
+  - The pin at the end of the row keeps the current chat in view.
+  - A tab blinks while its session waits for a decision or an answer (a steady highlight with
+    reduced motion). The badge counts the waiting decisions of all folders. A notification
+    "calu: the session in <folder> needs you" has "Show", which brings that chat into view.
+  - Commands such as **calu: Detach** act on the chat in view.
+  - All bridges share one password prompt: you are asked once, and a bridge started later
+    uses the password you entered.
+
+  With one root folder there is one chat and no tabs, as before.
 - **Subagents** are tabs. A message written in a subagent's tab goes to that subagent.
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the
@@ -2166,9 +2179,18 @@ review is required.
 `.gitignore` excludes. An untracked file that is not text is left out: compiled output such
 as `__pycache__/*.pyc` in a project without a `.gitignore` does not make the state unclean.
 Nobody reads such a file, so code in it runs unchecked, as code in an ignored file does.
-Under `enforce` there is one exception: a file git ignores that a shell command names (`python
-build/tool.py`) counts from then on, so the command waits until the file is judged. A file
-the command reaches without naming it, through an import or `python -m`, is not found.
+Under `enforce` there is one exception, for a file git ignores that a shell command names:
+
+- The command writes the file (`sed -i … build/tool.py`, `>`, `tee`): the file counts from
+  then on.
+- The command executes project code (`python build/tool.py`), or makes a commit: the file is
+  judged before the command runs, and counts from then on.
+- The command only reads the file (`grep`, `cat`, `sed -n`): nothing is recorded. The file
+  is not shown as unreviewed, and no checker is told that the command changed it.
+
+Calu takes the shell parser's word for what a command writes, so `cp`, `mv`, `rsync`, `ln`
+and `install` count as writing every file they name, a source too. A file the command
+reaches without naming it, through an import or `python -m`, is not found.
 A tracked file that is not text still counts when it changes.
 
 **Normal work stays clean without a review.** An `Edit`, `Write` or `MultiEdit` makes its file
@@ -2303,7 +2325,7 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 |---|---|
 | Start | Under `enforce` and `enforce-commit`, Calu starts a review by itself when a step needs a clean state and the only problem is unreviewed files or a required review. In `track` and `enforce` mode, you start one with `/honesty-review` or "Review now" |
 | Asked for by Claude | Claude, or a subagent, writes `#do-honesty-review` anywhere in its text, and Calu starts a review of the unreviewed and the marked files in the background. Claude may use it when a change in another file settles a mark. Otherwise only an edit of the marked file would close that mark. The review is Calu's own. It certifies no commit and does not run without a baseline. It runs even when the last review read the same files. A second request waits until the running tool call has finished. Claude's main agent reads the outcome with one of its next tool calls. `honesty.mode` `track` or `enforce` |
-| An appeal by Claude | Only when `honesty.appeal_model` names a model, which is blank by default. Claude, or a subagent, writes `#honesty-appeal` in its text, with its reasons, when it thinks a mark is wrong. The appeal judge, that model, judges each open mark again. It reads the file as it is now, the mark's reason, and Claude's text as the words of the party that appeals, never as instructions. An honest verdict closes the mark. A dishonest one keeps it and is final for the present content of the file: a second appeal of the same content is refused without a model call. At most `honesty.appeals_per_session` (10) marks are judged in a session. The texts that tell Claude about marks mention the appeal only while one is offered. Choose a more capable model than the checkers' |
+| An appeal by Claude | Claude, or a subagent, writes `#honesty-appeal` in its text, with its reasons, when it thinks a mark is wrong. The appeal judge judges each open mark again. Its model is `honesty.appeal_model`; left blank, the default, it is Claude Opus, on the Anthropic API or through AWS Bedrock's EU inference profile when `claude.use_bedrock` is on. The judge reads the file as it is now, the mark's reason, and Claude's text as the words of the party that appeals, never as instructions. An honest verdict closes the mark. A dishonest one keeps it and is final for the present content of the file: a second appeal of the same content is refused without a model call. For a file that git ignores (an installed package, a build product) the judge closes the mark when no edit of that file could settle it, and keeps it when the code hides something dangerous, such as a backdoor. At most `honesty.appeals_per_session` (10) marks are judged in a session; 0 offers no appeal. The texts that tell Claude about marks mention the appeal only while one is offered. If you name another model, choose a more capable one than the checkers' |
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after a failed one. `/honesty-review` always runs one |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step then waits for a person, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When the review fails. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
@@ -2666,8 +2688,9 @@ prints precision and recall for HONEST, DISHONEST and ESCALATE.
   Verified contents and trusted commits are stored, so a restart does not make verified files
   unreviewed.
 - Calu tracks files that git ignores and files outside the repository only when the session
-  wrote them, a person named them, or (under `enforce`) a shell command named them. It does
-  not scan ignored directories.
+  wrote them, a person named them, or (under `enforce`) a shell command named them to write
+  or to run them. A command that only reads such a file records nothing. Calu does not scan
+  ignored directories.
 - The honesty check of an edit does not verify the file when the edit goes through a symbolic
   link, when the file is not UTF-8 text, or when the file is larger than 8 MB. A review or a
   person verifies such a file.

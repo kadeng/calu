@@ -1433,11 +1433,11 @@ class StepGate:
         """Say whether Claude can appeal marks in this session.
 
         Returns:
-            True while `honesty.appeal_model` is set and `honesty.appeals_per_session` is
-            above 0.
+            True while `honesty.appeals_per_session` is above 0. The judge's model is
+            `honesty.appeal_model`, or the default when that is blank
+            (`calu.config.default_appeal_model`).
         """
-        honesty = self._config().honesty
-        return bool(honesty.appeal_model.strip()) and honesty.appeals_per_session > 0
+        return self._config().honesty.appeals_per_session > 0
 
     def _marks_denial(self, state: HonestySnapshot, what: str, summary: str) -> CheckDecision:
         """Build the denial of a step that needs a clean state while marks are open.

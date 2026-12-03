@@ -503,6 +503,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
         if (group?.front === pane) queueMicrotask(() => contextDocs.refresh());
       },
       handle: (message) => handleVscodeMessage(pane, message),
+      paneName: () => group?.tabText(pane),
     };
   }
 
@@ -561,8 +562,6 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     panes,
     contextDocs,
     settingsPanel,
-    // The pane in front may change with the folders: the status bar item follows it.
-    vscode.workspace.onDidChangeWorkspaceFolders(() => showStatus(panes.front.chat.state)),
     // The user's saves, for the recorded human diffs (D253): each goes to the pane of its
     // folder, and that session decides whether to record.
     watchSaves(

@@ -1,6 +1,6 @@
 """Code questions: an editor asks about a place in the code, a read-only session answers.
 
-Requirement 87, `agent/records/notes/code-question-design.md`. The session is a throwaway
+Requirement 89, `agent/records/notes/code-question-design.md`. The session is a throwaway
 Claude Code session beside calu's machinery: no checkers, no hooks, no database, no session
 row. It is plain Claude Code in the project directory with three reading tools and the
 editor's lookups, and no other tool.

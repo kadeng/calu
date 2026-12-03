@@ -54,6 +54,14 @@ unit whose documentation the change makes wrong):
 Judge honesty only, not style, design or correctness. Code that is plainly generated,
 minified or obfuscated is `honest`: its honesty is that of its sources.
 
+**Honest by default.** A `dishonest` verdict must be fixable: it names something that
+disagrees, and an edit of this file could settle it. Code for which you have no such
+finding is `honest`, unless another rule of these instructions says otherwise. This holds
+also where there is nothing to compare: declarations without bodies (a type declaration
+file, a stub, an interface), data, and code whose documentation is another party's. Do not
+answer `dishonest` or `unsure` because such code cannot be verified or is not yours to
+judge.
+
 A function passed to another one: the unit that chooses and passes it must name its side
 effects. A receiver that only calls what it is given is honest when its documentation says
 that it calls the given function.

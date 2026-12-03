@@ -49,6 +49,27 @@ BEDROCK_EU_HAIKU = "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0"
 inference profile, which keeps the requests in EU regions."""
 
 
+ANTHROPIC_OPUS = "anthropic:claude-opus-5-5"
+"""The appeal judge's model when `honesty.appeal_model` is left blank: the current Opus on
+the Anthropic API (requirement 87)."""
+
+BEDROCK_EU_OPUS = "bedrock:eu.anthropic.claude-opus-5-5"
+"""The same default in Bedrock mode (`claude.use_bedrock`): the same Opus through AWS
+Bedrock's EU inference profile, the ID that AWS's model card of Claude Opus 5.5 gives."""
+
+
+def default_appeal_model(use_bedrock: bool) -> str:
+    """Return the appeal judge's model when `honesty.appeal_model` is left blank.
+
+    Args:
+        use_bedrock: Whether Bedrock mode is on (`claude.use_bedrock`).
+
+    Returns:
+        `BEDROCK_EU_OPUS` in Bedrock mode, else `ANTHROPIC_OPUS`.
+    """
+    return BEDROCK_EU_OPUS if use_bedrock else ANTHROPIC_OPUS
+
+
 def default_model(use_bedrock: bool) -> str:
     """Return the model a role uses when its model is left blank (agent/records/PLAN.md D194).
 
@@ -842,11 +863,13 @@ class HonestyConfig(ConfigModel):
     `command_checker.model`). The reviewer judges whole files against the honesty rules, so a
     more capable model than a step checker's is a reasonable choice."""
     appeal_model: str = ""
-    """Pydantic AI model string of the appeal judge. Blank, the default, offers no appeal.
-    Set, Claude can appeal the open honesty marks by writing `#honesty-appeal` in its text,
-    and this model judges each of them again, with Claude's text as evidence: an honest
-    verdict closes the mark, a dishonest one is final for that content of the file. Choose
-    a more capable model than the checkers': it overrules them."""
+    """Pydantic AI model string of the appeal judge. Blank, the default, means Claude Opus:
+    on the Anthropic API, or through AWS Bedrock's EU inference profile when
+    `claude.use_bedrock` is on. Claude can appeal the open honesty marks by writing
+    `#honesty-appeal` in its text, and this model judges each of them again, with Claude's
+    text as evidence: an honest verdict closes the mark, a dishonest one is final for that
+    content of the file. Choose a more capable model than the checkers': it overrules them.
+    `appeals_per_session` 0 offers no appeal."""
     appeals_per_session: int = Field(default=10, ge=0)
     """How many marks the appeal judge judges at most in one session, so that Claude cannot
     turn every mark into a call of the more expensive model. 0 offers no appeal."""

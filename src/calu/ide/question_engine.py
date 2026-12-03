@@ -1,4 +1,4 @@
-"""The read-only Claude Code session that answers code questions (requirement 87).
+"""The read-only Claude Code session that answers code questions (requirement 89).
 
 `calu.ide.question` runs one such session per thread of the editor; this module is the
 session itself, on the Agent SDK. It is imported with the first question, so `calu ide`

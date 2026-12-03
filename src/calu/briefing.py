@@ -136,7 +136,7 @@ HONESTY_MODES = {
 """What each `honesty.mode` means for Claude, one sentence each."""
 
 APPEAL = "An appeal of honesty marks is offered (#honesty-appeal)."
-"""The sentence while an appeal judge is set (`honesty.appeal_model`)."""
+"""The sentence while an appeal is offered (`honesty.appeals_per_session` above 0)."""
 
 
 def settings_note(config: Config) -> str:
@@ -148,9 +148,8 @@ def settings_note(config: Config) -> str:
     Returns:
         `SETTINGS_HEAD`, then one sentence each: whether the checkers run, when an edit of
         the edit tools is checked (while they run), the honesty mode, and the appeal while
-        `honesty.appeal_model` is set, `honesty.appeals_per_session` is above 0 and honesty
-        is not "off". The whole note is worded with "caro" for calu (`calu.disguise`), as
-        the briefing that names it.
+        `honesty.appeals_per_session` is above 0 and honesty is not "off". The whole note is
+        worded with "caro" for calu (`calu.disguise`), as the briefing that names it.
     """
     checked = not config.auto_escalate.unchecked
     honesty = config.honesty
@@ -158,6 +157,6 @@ def settings_note(config: Config) -> str:
     if checked:
         parts.append(EDITS[config.changes.check_edits])
     parts.append(HONESTY_MODES[honesty.mode])
-    if honesty.mode != "off" and honesty.appeal_model.strip() and honesty.appeals_per_session:
+    if honesty.mode != "off" and honesty.appeals_per_session:
         parts.append(APPEAL)
     return disguise(" ".join(parts))

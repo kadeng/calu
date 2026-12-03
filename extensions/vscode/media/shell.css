@@ -1,0 +1,169 @@
+/*
+ * The shell of the view calu.chat (webview/shell.ts, requirement 85): the frames of the root
+ * folders' chats, stacked, and the tab strip below them. Colours and fonts come from VSCode's
+ * theme variables only.
+ */
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+#shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* The frames lie on top of each other; only the one in view is visible. A hidden frame keeps
+   its layout and scroll position (visibility, not display). */
+#frames {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.pane-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.pane-frame.hidden {
+  visibility: hidden;
+}
+
+/* The tabs, one per folder, and the pin at the end. Tabs that do not fit in one row go on
+   the next, so that a folder's name stays readable in a narrow side bar. */
+#strip {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px 4px;
+  border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, transparent));
+  min-width: 0;
+}
+
+#strip[hidden] {
+  display: none;
+}
+
+.pane-tab,
+.pane-pin {
+  font: inherit;
+  font-size: 0.92em;
+  color: var(--vscode-tab-inactiveForeground, var(--vscode-foreground));
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+/* A tab keeps the width of its name; only a name longer than 14em is cut with an ellipsis. */
+.pane-tab {
+  flex: 0 0 auto;
+  max-width: min(14em, 100%);
+  overflow: hidden;
+}
+
+.pane-tab-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pane-tab:hover,
+.pane-pin:hover {
+  background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.pane-tab.current {
+  color: var(--vscode-tab-activeForeground, var(--vscode-foreground));
+  border-color: var(--vscode-focusBorder);
+  background: var(--vscode-tab-activeBackground, transparent);
+}
+
+.pane-tab:focus-visible,
+.pane-pin:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.pane-pin {
+  flex: 0 0 auto;
+  margin-left: auto;
+  opacity: 0.6;
+}
+
+.pane-pin.on {
+  opacity: 1;
+  border-color: var(--vscode-focusBorder);
+}
+
+/* The pin's drawing: lines in the button's text colour; filled while the pin is on. */
+.pin-icon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pane-pin.on .pin-icon {
+  fill: currentColor;
+}
+
+/* A folder whose session needs the user: the tab blinks between an outline in the warning
+   colour and a tab filled with it. */
+.pane-tab.attention {
+  color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+  border-color: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
+  font-weight: 600;
+  animation: pane-attention 1.2s steps(1, end) infinite;
+}
+
+@keyframes pane-attention {
+  0%,
+  100% {
+    color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+    background: transparent;
+  }
+  50% {
+    color: var(--vscode-editor-background, #000);
+    background: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
+  }
+}
+
+/* The tab of the chat in view does not blink: the user sees that chat. It keeps the border of
+   the current tab, so it can be told from the others, and the warning colour for its text. */
+.pane-tab.current.attention {
+  animation: none;
+  border-color: var(--vscode-focusBorder);
+  background: var(--vscode-tab-activeBackground, transparent);
+}
+
+/* Without motion: steadily filled. */
+@media (prefers-reduced-motion: reduce) {
+  .pane-tab.attention:not(.current) {
+    animation: none;
+    color: var(--vscode-editor-background, #000);
+    background: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
+  }
+}

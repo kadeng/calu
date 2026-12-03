@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_PANES,
   folderChanges,
-  folderTabs,
   followEditor,
   frontAfterChange,
   newlyWaiting,
   paneFolders,
+  paneTabs,
   stripShown,
+  tabNames,
   type FolderRef,
 } from '../../src/shared/folderTabs';
 
@@ -16,10 +17,11 @@ import {
  * Make a local root folder.
  *
  * @param name The folder's name.
+ * @param parent The directory that holds it.
  * @returns The folder with a `file:` URI.
  */
-function folder(name: string): FolderRef {
-  return { uri: `file:///work/${name}`, name };
+function folder(name: string, parent = 'work'): FolderRef {
+  return { uri: `file:///${parent}/${name}`, name, path: `/${parent}/${name}` };
 }
 
 const A = folder('a');
@@ -28,7 +30,7 @@ const C = folder('c');
 
 describe('paneFolders', () => {
   it('gives a pane to local folders only, in workspace order', () => {
-    const remote = { uri: 'vscode-vfs://github/x', name: 'x' };
+    const remote = { uri: 'vscode-vfs://github/x', name: 'x', path: '/x' };
     expect(paneFolders([remote, A, B])).toEqual({ panes: [A, B], dropped: [] });
   });
 
@@ -52,54 +54,67 @@ describe('folderChanges', () => {
 });
 
 describe('frontAfterChange', () => {
-  it('keeps the pane in front and its pin while its folder stays', () => {
+  it('keeps the pane in view and its pin while its folder stays', () => {
     const state = { front: B.uri, pinned: true };
-    expect(frontAfterChange(state, [A, B])).toBe(state);
+    expect(frontAfterChange(state, [A.uri, B.uri])).toBe(state);
   });
 
-  it('brings the first pane to the front and drops the pin when the front folder was removed', () => {
-    expect(frontAfterChange({ front: B.uri, pinned: true }, [A, C])).toEqual({ front: A.uri, pinned: false });
+  it('brings the first pane into view and drops the pin when the folder in view was removed', () => {
+    expect(frontAfterChange({ front: B.uri, pinned: true }, [A.uri, C.uri])).toEqual({ front: A.uri, pinned: false });
   });
 
-  it('has no pane in front without folders', () => {
+  it('has no pane in view without folders', () => {
     expect(frontAfterChange({ front: A.uri, pinned: false }, [])).toEqual({ front: undefined, pinned: false });
   });
 });
 
 describe('followEditor', () => {
-  const base = { state: { front: A.uri, pinned: false }, panes: [A, B], paneVisible: true };
+  const base = { state: { front: A.uri, pinned: false }, panes: [A.uri, B.uri], lastEditorFolder: A.uri };
 
-  it("brings the pane of the editor's folder to the front", () => {
+  it("brings the pane of the editor's folder into view when the editor moves to that folder", () => {
     expect(followEditor({ ...base, editorFolder: B.uri })).toBe(B.uri);
   });
 
-  it('never opens or changes the side bar while no calu pane is visible there', () => {
-    expect(followEditor({ ...base, paneVisible: false, editorFolder: B.uri })).toBeUndefined();
-  });
-
-  it('keeps a pinned pane in front', () => {
+  it('keeps a pinned pane in view', () => {
     expect(followEditor({ ...base, state: { front: A.uri, pinned: true }, editorFolder: B.uri })).toBeUndefined();
   });
 
-  it('keeps the pane in front for no editor, a file outside the panes, or the same folder', () => {
+  it('keeps the pane in view for no editor, a file outside the panes, or the folder in view', () => {
     expect(followEditor({ ...base, editorFolder: undefined })).toBeUndefined();
     expect(followEditor({ ...base, editorFolder: C.uri })).toBeUndefined();
-    expect(followEditor({ ...base, editorFolder: A.uri })).toBeUndefined();
+    expect(followEditor({ ...base, lastEditorFolder: B.uri, editorFolder: A.uri })).toBeUndefined();
+  });
+
+  it('keeps a pane chosen with a tab while the editor stays in its folder', () => {
+    // The user clicked the tab of B while the editor shows a file of A; another file of A opens.
+    expect(followEditor({ ...base, state: { front: B.uri, pinned: false }, editorFolder: A.uri, lastEditorFolder: A.uri })).toBeUndefined();
+    // The first file of a pane's folder in the window brings that pane into view.
+    expect(followEditor({ ...base, state: { front: B.uri, pinned: false }, editorFolder: A.uri, lastEditorFolder: undefined })).toBe(A.uri);
   });
 });
 
-describe('folderTabs', () => {
+describe('tabNames', () => {
+  it("uses the folder's name, and adds the parent's name when two folders have the same name", () => {
+    expect(tabNames([folder('app', 'client'), folder('app', 'server'), folder('docs')])).toEqual(['client/app', 'server/app', 'docs']);
+  });
+
+  it('reads Windows paths too', () => {
+    const win = (parent: string): FolderRef => ({ uri: `file:///c%3A/${parent}/app`, name: 'app', path: `c:\\${parent}\\app` });
+    expect(tabNames([win('one'), win('two')])).toEqual(['one/app', 'two/app']);
+  });
+});
+
+describe('paneTabs', () => {
   it('shows no strip with one folder or none', () => {
     expect(stripShown(0)).toBe(false);
     expect(stripShown(1)).toBe(false);
     expect(stripShown(2)).toBe(true);
-    expect(folderTabs([A], A.uri, { [A.uri]: 2 })).toEqual([]);
   });
 
-  it("marks the pane's own tab and says in the label when a folder's session needs the user", () => {
-    expect(folderTabs([A, B], B.uri, { [A.uri]: 2 })).toEqual([
-      { uri: A.uri, name: 'a', own: false, waiting: 2, label: 'a, needs you (2 waiting)' },
-      { uri: B.uri, name: 'b', own: true, waiting: 0, label: 'b' },
+  it("marks the tab of the pane in view and says in the label when a folder's session needs the user", () => {
+    expect(paneTabs([A, B], B.uri, { [A.uri]: 2 })).toEqual([
+      { uri: A.uri, text: 'a', path: '/work/a', inView: false, waiting: 2, label: 'a, needs you (2 waiting)' },
+      { uri: B.uri, text: 'b', path: '/work/b', inView: true, waiting: 0, label: 'b' },
     ]);
   });
 });
