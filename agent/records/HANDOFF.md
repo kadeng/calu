@@ -151,6 +151,13 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
      tests only; not run with a real Claude Code. The owner's installation knows the
      setting after the next reinstall. `notes/working-here.md` says what a worktree
      subagent's brief must name.
+  1b. **A defect found in the first real use** (`test-plan.md` AF6): a contract changed in
+     a worktree marked the main checkout's callers and blocked the lead and the subagent.
+     Fixed in `Session._judge_dependents` and `_nested_worktree_of`. The owner's
+     installation has the fix only after the next reinstall. **Until then the owner has
+     set `honesty.mode` to "track" for this project** (2026-12-03), so marks block
+     nothing; the owner sets it back to "enforce" after the reinstall. Two appeals of the
+     wrong marks got no verdict; why is not known.
   2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
      of a worktree (no contract change was made in AF5); the merge after a passed test in
      one run; a mark in a worktree while the lead runs code in the main checkout (only
