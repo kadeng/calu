@@ -926,6 +926,10 @@ broken down or extended. Derived requirements and design decisions belong in
     plan to make sure this works and then enable it by default." After the checks with a
     real Claude Code and the owner's reinstall (2026-12-03): "You may enable worktrees for
     subagents, but please if possible make this a calu setting that can be toggled."
+100. A path in a checker's words keeps calu's name (stated 2026-12-03, asked whether a path
+    such as `src/calu/x.py` in a checker's own words should keep the real name, because
+    Claude was given a path with the cover name in it that names no file): "Paths in a
+    checkers words need to keep calu, yes."
 
 ## Soft goals and priorities
 

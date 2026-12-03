@@ -155,12 +155,11 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   the decoy file cannot be reached by asking: Claude declines. Dev containers step 2 (B2)
   tests the same features in a container, so defects found here are not taken for
   container problems there.
-- **A2b. Open, the owner decides: the cover name inside a path in a checker's words.** A
-  checker that writes `src/calu/x.py` reaches Claude with the cover name in the path, and
-  Claude is told a path that does not exist (`test-plan.md` AD6, the module docstring of
-  `calu.disguise`). It happens in every session that develops calu inside calu. Leaving
-  paths and dotted names alone was refused by the supervising edit checker: the owner's
-  rule is that the real name does not reach Claude in a checker's words.
+- **A2b. Done: a path in a checker's words keeps calu's name** (requirement 100,
+  `calu.disguise.NAME`). A dotted module name such as `calu.homes` is still replaced: the
+  owner decided paths only. Unit tests only. The owner's installation has
+  it after the next reinstall; until then this session still reads the cover name in
+  paths.
 - **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
   escalation), a declaration file (honest), "Send now" while a background subagent runs
   (needs the VSCode chat or the full-screen client, and a foreground command the model
@@ -189,8 +188,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 Nothing in the note waits for the owner. Its section 10 gives the order and the tests:
 
 - **B0. Done** (PLAN D325, `test-plan.md` AG): the checker keys in the database, the
-  table `secrets`, `src/calu/keys.py`, `calu keys`. Left from it: the three choices D325
-  names for the owner; `calu doctor --keys` still says "Renew it in <env file>" for a
+  table `secrets`, `src/calu/keys.py`, `calu keys`. The owner agreed to the three
+  choices D325 names. Left from it: `calu doctor --keys` still says "Renew it in <env file>" for a
   refused key that comes from the database; no test reaches `calu setup --set-password`
   through the command line (done by hand in the container); the owner's database gets the
   table with the next `sudo calu setup`.
@@ -229,8 +228,7 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- The three choices in the checker keys that PLAN D325 names.
-- What to do about the cover name inside a path in a checker's words (step A2b).
+- Whether dotted names (`calu.homes`) in a checker's words keep the real name as paths do.
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.
