@@ -1067,6 +1067,7 @@ export interface SessionSnapshot {
   project?: string | null;
   queue?: QueuedMessage[];
   rate_limits?: RateLimit[];
+  report_verbosity?: string;
   state: "starting" | "idle" | "running" | "checking" | "tool_call" | "escalated" | "stopped" | "failed";
   statusbar?: StatusbarInfo;
   workspace: string;

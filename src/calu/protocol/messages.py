@@ -1010,6 +1010,10 @@ class SessionSnapshot(BaseModel):
     project: str | None = None
     model: str | None = None
     effort: str | None = None
+    report_verbosity: str = "default"
+    """How much Claude reports while it works (`claude.report_verbosity`): "default",
+    "technical" or "detailed". Unlike the model and the effort it follows a stored change
+    during a run."""
     last_seq: int = 0
     agents: list[AgentInfo] = Field(default_factory=list)
     escalations: list[EscalationRequest] = Field(default_factory=list)

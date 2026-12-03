@@ -498,6 +498,8 @@ export interface ViewState {
     model: string | null;
     /** Effort the session started with; `null` = Claude Code's default. */
     effort: string | null;
+    /** How much Claude reports (`claude.report_verbosity`); it follows a change during a run. */
+    reportVerbosity: string;
     /** Background tasks still running at the end of the last turn. */
     backgroundTasks: number;
   };
@@ -629,7 +631,8 @@ export interface ViewState {
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
  * - `ui.serverHelp` `{command, tool, detach, note}` or `{}`: set or clear `serverHelp`;
  * - `ui.hints` `{hints: SetupHint[]}`: replace `hints`;
- * - `ui.model` `{model?: string | null, effort?: string | null}`: the model or effort changed;
+ * - `ui.model` `{model?: string | null, effort?: string | null, reportVerbosity?: string}`: the model,
+ *   effort or reporting level changed;
  * - `ui.usage` `{context, rate_limits, cost_usd, num_turns}`: the result of `usage.get`;
  * - `ui.usagePanel` `{phase: "asking"}`, `{result}` or `{error}`: the usage panel's request was
  *   sent / answered (also updates `usage`: context when given, cost, turns, limits when listed) /
@@ -722,6 +725,7 @@ function noSession(): ViewState['session'] {
     project: null,
     model: null,
     effort: null,
+    reportVerbosity: 'default',
     backgroundTasks: 0,
   };
 }
@@ -1725,6 +1729,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
           ...state.session,
           ...('model' in p ? { model: str(p.model) && p.model ? p.model : null } : {}),
           ...('effort' in p ? { effort: str(p.effort) && p.effort ? p.effort : null } : {}),
+          ...(str(p.reportVerbosity) ? { reportVerbosity: p.reportVerbosity as string } : {}),
         },
       };
     case 'ui.usage': {
@@ -2217,6 +2222,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
       project: str(snapshot.project) ?? str(init.project),
       model: str(snapshot.model),
       effort: str(snapshot.effort),
+      reportVerbosity: str(snapshot.report_verbosity) ?? 'default',
       backgroundTasks: 0,
     },
     sessions: { ...next.sessions, attachedId: p.session_id },

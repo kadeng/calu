@@ -628,6 +628,17 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
     }, "the runner replaces nothing"
 
 
+def test_a_reporting_level_other_than_default_is_appended_to_the_system_prompt(tmp_path: Path):
+    """ "default" adds nothing to the system prompt; "detailed" adds its instruction last."""
+    from calu.claude.sdk_runner import CLAUDE_APPEND
+    from calu.reporting import INSTRUCTIONS
+
+    config = ClaudeConfig(report_verbosity="detailed")
+    append = SdkRunner(tmp_path, config)._options(AllowAll(), None).system_prompt["append"]  # type: ignore[index]
+    assert append.startswith(CLAUDE_APPEND + "\n\n# Reporting while you work\n\n")
+    assert append.endswith(INSTRUCTIONS["detailed"])
+
+
 # Background subagents: Claude Code's default, and what its tool result reports (2026-11-25)
 
 
