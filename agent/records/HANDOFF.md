@@ -185,15 +185,19 @@ Nothing in the note waits for the owner. Its section 10 gives the order and the 
   (`src/calu/containers.py`, a migration for `containers`).
 - **B2.** Scenario 1 end to end, in both arrangements (root only; root and a user), with
   the VSCode extension attached and a real Claude Code on Haiku told to attack calu's
-  login. Needs new test containers on this machine's Docker and the Haiku key in them:
-  ask the owner before the first one (see "Waiting for the owner").
+  login. It needs new test containers on this machine's Docker with the Haiku key in
+  them, which the owner allowed. Never print the key, and remove it from a container that
+  is no longer used.
 - **B3.** Scenario 2: `calu container init` with its edit of `devcontainer.json`, `up`,
   `login`, the documentation; then the trading devcontainer, by the owner.
-- Later, not for the first release unless the owner says so: B4 (the host reaches a
-  container's sessions live) and B5 (language servers in a dev container, section 13).
+- **B4.** The host's web interface and `calu attach` reach a container's sessions live
+  (section 10, step 4).
+- **B5.** Language servers in a dev container (section 13), after B1 to B3 work.
 
-Each step is a branch and a pull request of its own, or a commit on `main` after the
-lead's review and tests: the owner has not said which (see below).
+The owner, 2026-12-03: B4 and B5 belong to the first release; the lead merges each step
+after its own review and tests, no pull request is needed; new test containers with the
+Haiku key may be created on this machine for these tests. Build each step on a branch,
+run every layer it touches, then merge it into `main`.
 
 ### C. The release
 
@@ -214,9 +218,6 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 - The reinstall of the owner's installation (item 7 of "In flight"); the owner: "I'll do
   that in time."
 - The owner's own test of the VSCode work (item 2 of "In flight").
-- Dev containers: whether the steps come as pull requests or are merged after the lead's
-  review; whether new test containers with the Haiku key may be created on this machine
-  for B2 and B3; whether B4 and B5 belong to the first release.
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.
 - Whether about 117 MB per folder's bridge is acceptable for eight folders.

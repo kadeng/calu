@@ -902,7 +902,11 @@ broken down or extended. Derived requirements and design decisions belong in
     "fresh" ide picks them up, it has good devcontainer support." "See
     https://github.com/kadeng/fresh" On the sixth question: "6. Checker keys in the
     container, yes. Or maybe better, we just provide them through the DB ( encrypted
-    maybe, decrypted by calu pw ? )."
+    maybe, decrypted by calu pw ? )." On three questions about the building (do the steps
+    come as pull requests or does Claude merge them after its own review and tests; may
+    new test containers with the Haiku key be created on the development machine; do live
+    access from the host and language servers in containers belong to the first release):
+    "1.) You may merge them 2.) Yes, you may 3.) Yes, it does."
 97. The order of the next work (stated 2026-12-03, asked whether ARC and dev containers can
     be developed in parallel): "No, let's put everything related to ARC to the back, I want
     to have a stable release with dev containers soon and add ARC later. A stable release

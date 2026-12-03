@@ -348,6 +348,11 @@ override stays.
 
 ## 10. What calu gets, and in which order
 
+The owner, 2026-12-03, after this note was written: steps 4 and 5 below belong to the
+first release too ("Yes, it does"), Claude merges each step after its own review and
+tests, and new test containers with the Haiku key may be created on the development
+machine for the tests.
+
 New, in files of their own:
 
 | Part | Content |
