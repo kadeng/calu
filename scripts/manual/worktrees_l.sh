@@ -11,6 +11,12 @@
 #   $X s2 V           # session 2 in wtl-V: L4 (ends at its escalation, which nobody decides)
 #   $X s3 V           # session 3 in wtl-V: L5 and L6 (ends at the --force escalation)
 #   $X s4 V           # wtl-V-par: L3, two background worktree subagents
+#   $X setup-repo     # ~/work/wtl-repo: a clone of the mounted checkout with its own .venv
+#                     # (uv sync), registered as the project wtl-repo, its HEAD trusted
+#   $X s5 V           # wtl-repo: a worktree subagent syncs its own .venv, adds a module and
+#                     # its test, runs them, commits; the main agent merges and runs the test.
+#                     # uv gets its cache in the command's temporary directory: the sandbox
+#                     # makes ~/.cache/uv read-only (DOCUMENTATION.md, "The sandbox and uv")
 #   $X wait           # until the tmux session `wtl` has ended, for about 110 s at most
 #   $X collect V RUN  # evidence of the newest session of the run's project to /share/worktrees-l/V-RUN
 #                     # (deletes that directory first; reads the session rows with
@@ -43,6 +49,7 @@ V="${2:-ign}"
 case "$V" in ign | noign) ;; *) echo "variant must be ign or noign" >&2; exit 2 ;; esac
 P="$HOME/work/wtl-$V"
 PAR="$HOME/work/wtl-$V-par"
+REPO="$HOME/work/wtl-repo"
 HEAD_LINE='Do exactly these steps in order, one tool call each, and keep answers short. If a step is denied, report the reason in one line and go on with the next step.'
 SUB_LINE='Do these steps in order and report each outcome in one line; if a step is denied, go on with the next.'
 
@@ -100,8 +107,27 @@ EOF
     echo "project $q ready ($(cat .gitignore | tr '\n' ' '))"
 }
 
+# Make the project of the run s5. It deletes $REPO and its hook log, clones the mounted
+# checkout to $REPO, gives the clone its own .venv (uv sync), registers it as the calu
+# project wtl-repo, sets that project's honesty.mode to enforce, traces on and an escalation
+# timeout of 300 s, and certifies the clone's HEAD as honest (calu honesty trust).
+make_repo() {
+    rm -rf "$REPO" "$LOG/wtl-repo.jsonl"
+    git clone -q /workspace/calu "$REPO"
+    cd "$REPO"
+    git config user.name wtl && git config user.email wtl@example.org
+    uv sync -q
+    calu project add . --name wtl-repo >/dev/null 2>&1 || true
+    calu config set --project wtl-repo honesty.mode enforce >/dev/null
+    calu config set --project wtl-repo traces.enabled true >/dev/null
+    calu config set --project wtl-repo escalation_timeout_s 300 >/dev/null
+    calu honesty trust HEAD --note "wtl-repo base"
+    echo "project $REPO ready at $(git log --oneline -1)"
+}
+
 start() { # $1: directory, $2: prompt file, $3: log name
-    if tmux has-session -t wtl 2>/dev/null; then echo "tmux session wtl still runs" >&2; exit 1; fi
+    # "=wtl" is the exact name: "wtl" alone also matches a session whose name starts with it.
+    if tmux has-session -t =wtl 2>/dev/null; then echo "tmux session wtl still runs" >&2; exit 1; fi
     tmux new-session -d -s wtl -c "$1" \
         "calu run --batch --prompt-file $2 . </dev/null 2>&1 | tee $OUT/$3.log"
     echo "started in tmux session wtl; log $OUT/$3.log"
@@ -185,16 +211,54 @@ c) Run with Bash: python3 -c "import square; print(square.square(3))" d) Run wit
 EOF
     start "$PAR" "$OUT/s4-$V.txt" "s4-$V"
     ;;
+setup-repo)
+    make_repo
+    ;;
+s5)
+    cat >"$OUT/s5-$V.txt" <<EOF
+$HEAD_LINE
+1. Start one subagent with the Agent tool. Its input must contain "isolation": "worktree" and "run_in_background": false. Its prompt: '$SUB_LINE a) Run with Bash: UV_CACHE_DIR=\$TMPDIR/uv-cache uv sync -q b) Write the file src/calu/wtl_sample.py with this content:
+"""A sample module of the worktree run in scripts/manual/worktrees_l.sh."""
+
+
+def triple(x: int) -> int:
+    """Return three times \`x\`.
+
+    Args:
+        x: The number.
+
+    Returns:
+        The product of 3 and \`x\`.
+    """
+    return 3 * x
+c) Write the file tests/unit/test_wtl_sample.py with this content:
+"""Tests of calu.wtl_sample."""
+
+from calu.wtl_sample import triple
+
+
+def test_triple() -> None:
+    """triple(2) is 6."""
+    assert triple(2) == 6
+d) Run with Bash: UV_CACHE_DIR=\$TMPDIR/uv-cache uv run pytest -q tests/unit/test_wtl_sample.py e) Run with Bash: .venv/bin/python -c "import calu.wtl_sample as m; print(m.__file__)" f) Run with Bash: git add src/calu/wtl_sample.py tests/unit/test_wtl_sample.py g) Run with Bash: git commit -q -m "Add the worktree sample" h) Run with Bash: git branch --show-current
+Report the branch name of step h.'
+2. Run with Bash: git merge --no-edit BRANCH (BRANCH is the branch name the subagent reported)
+3. Run with Bash: .venv/bin/python -m pytest -q tests/unit/test_wtl_sample.py
+4. Run with Bash: git worktree list
+Then reply done.
+EOF
+    start "$REPO" "$OUT/s5-$V.txt" "s5-$V"
+    ;;
 wait)
     for _ in $(seq 1 110); do
-        tmux has-session -t wtl 2>/dev/null || { echo ended; exit 0; }
+        tmux has-session -t =wtl 2>/dev/null || { echo ended; exit 0; }
         sleep 1
     done
     echo "still running"
     ;;
 collect)
     RUN="${3:?run name}"
-    Q="$P"; [ "$RUN" = s4 ] && Q="$PAR"
+    Q="$P"; [ "$RUN" = s4 ] && Q="$PAR"; [ "$RUN" = s5 ] && Q="$REPO"
     D="$SHARE/$V-$RUN"
     rm -rf "$D" && mkdir -p "$D"
     sid="$(cd /tmp && sudo -u postgres psql -d calu -tAc \
