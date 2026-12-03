@@ -1,8 +1,8 @@
 # Persistent dev containers: design (requirement 96)
 
 Not built. This note is the concept the owner asked for on 2026-12-03. The owner answered
-its six questions the same day (section 12); the text below follows the answers. Three
-points about the checker keys still wait for a yes (section 14.6).
+its six questions the same day (section 12) and ratified the plan for the checker keys
+(section 14.6); the text below follows the answers. Nothing in it waits for the owner.
 
 ## 1. The request
 
@@ -402,7 +402,7 @@ on 2026-12-03, and the sixth later that day (its row below):
 | 3 | A container without user namespaces: sandbox off for its sessions? | calu does not change the sandbox setting. It recommends the sandbox and says what a container lacks for it (section 5.4) | switch it off per project |
 | 4 | May `calu container join` install things in the container? | Yes: calu itself. It checks for Claude Code, socat and bubblewrap and offers to install what is missing (section 5.2, step 3a) | calu yes, the packages only as printed commands |
 | 5 | `devcontainer.json`: print the lines, or edit the file? | Offer to edit; print the lines if declined (section 6.2) | print |
-| 6 | The checker keys in the container | Yes, a container has them. The owner, 2026-12-03: "Checker keys in the container, yes. Or maybe better, we just provide them through the DB ( encrypted maybe, decrypted by calu pw ? )." The design takes the second way: the keys are in the database, encrypted with the user password (section 14). The copy stays as the way for a store without a user password | copy them in |
+| 6 | The checker keys in the container | Yes, a container has them. The owner, 2026-12-03: "Checker keys in the container, yes. Or maybe better, we just provide them through the DB ( encrypted maybe, decrypted by calu pw ? )." The design takes the second way: the keys are in the database, encrypted with the user password (section 14). The copy stays as the way for a store without a user password. The owner ratified this the same day | copy them in |
 
 ## 13. Language servers in a dev container (after the basic support)
 
@@ -574,7 +574,7 @@ This is useful beyond containers: it also serves the second machine of a shared 
 | Whoever has the login and the user password reads the keys from any machine that reaches the database | Such a party can run calu today. The database stays reachable only on the machine: its loopback port and the Docker network `calu` |
 | A running `calu serve` does not notice a changed key | Keys are read when a session starts. A changed key applies to the sessions started after it; a notification can make a server read them again, to settle when this is built |
 
-### 14.6 Order, and what waits for the owner
+### 14.6 Order, and the owner's ratification
 
 Keys in the database are a small backend feature of their own: a migration, a module, the
 `calu keys` commands, and one call where the keys are loaded today
@@ -583,8 +583,9 @@ container steps need no key copying at all. Tests: encryption and its refusal of
 row, the list of accepted names, the order of sources, the new password; database tests of
 the rows and their audit entries.
 
-The owner wrote "maybe better" and put a question mark behind the encryption. So three
-points wait for a yes:
+The owner had written "maybe better" and put a question mark behind the encryption, so
+Claude asked for a yes to three points. The owner answered on 2026-12-03: "Ratified as
+proposed". So these three are decided:
 
 1. Keys through the database is the plan, and the copy only the fallback.
 2. Encrypted with the user password, and not stored at all without one.
