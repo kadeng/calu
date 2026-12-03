@@ -14,89 +14,59 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-03, morning. Everything is committed and pushed; `git status` and
-`git log origin/main..HEAD` confirm it. PyCharm's `.idea/` is part of the repository (the
-owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
+State: 2026-12-03, afternoon. Everything is committed and pushed; `git status` and
+`git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
+(design notes): fetch and merge before every push. The test container `calu-uitest` runs
+the scripted server again, with `honesty.mode` "enforce".
 
-## In flight
+## The goal (the owner, requirement 97)
 
-1. **Several root folders in the VSCode extension: built and tested in the Cua desktop**
-   (requirement 85, PLAN D319, `notes/vscode-multi-root-design.md`, `test-plan.md` AE).
-   One `calu ide` bridge and chat host per root folder (up to eight), one password prompt
-   for all. The one view `calu.chat` is a shell (`webview/shell.ts`) with a frame per
-   folder, each running its own copy of the chat script, and a strip of tabs named after
-   the folders at the bottom: blinking for attention, a pin, following the active editor.
-   The owner agreed to this shape in place of eight view containers. Open:
-   - what AE lists as not done (a theme switch while open, an image pasted into a frame,
-     the honesty graph and context menu in a frame, reduced motion, the web pane in a
-     browser, memory of eight frames with long histories);
-   - each `calu ide` holds about 117 MB, so eight folders cost about 940 MB (told to the
-     owner; not decided whether bridges of folders without a session should start later);
-   - the owner's installation gets it with the new `extensions/vscode/calu.vsix`
-     (`npm run package`; the file is not in git);
-   - the first rendering of a long history (10 to 40 s on the owner's machine) is a task
-     of its own: it now also holds the tab strip, because the frames share one thread.
-   - each tab remembers its session and asks when it cannot be attached again
-     (requirement 88, design note section 3b, `test-plan.md` AE16 to AE18). Not tested in
-     a running VSCode: a password with several folders after this change, Detach then
-     reload, "New session" on the card, a cancelled resume, the web chat pane with a gone
-     `#session=`;
-   - the editing keys of the chat's text area are done by the browser in the frame
-     (`keyRoute`). A fix that works in the container can still fail in the owner's VSCode:
-     the route through VSCode's edit command did.
-   The probe extension of the first measurement lies outside the repository in
-   `~/.cache/calu-tabs-probe` and is uninstalled from the Cua desktop.
-2. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
-   Claude Code** (requirements 79 to 84, PLAN D315 to D318):
-   - the fixed briefing in the system prompt (`calu.briefing.BRIEFING`), which names no
-     setting, and the note "[calu's settings now]" as hook context of the main agent's
-     first checked call and after each change;
-   - `changes.check_edits`, "before" (default) or "after" the write;
-   - calu's name shown to Claude as the cover name (`calu.disguise.COVER`), narrowed by the owner to the
-     briefing, the settings note and the words of checker and reviewer models where they
-     reach Claude. calu's frames, paths, calu's own reasons, tool results and the user's
-     words stay as written. The subagent checker, the write-set review and the appeal
-     judge count as checkers. calu's late message (`LATE_NOTE`) is renamed too: its text
-     names calu four times, and the briefing tells Claude its label with the cover name. The
-     owner agreed to this scope on 2026-12-02;
-   - the decoy folders in the project and in the home directory (`calu.decoys`, the built-in
-     rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
-     Hardened after an adversarial review (commit `7c23720`); the findings the owner left
-     open are deliberately not written into the repository;
-   - the status bar's default of three lines (Done, Now, For you or Next), replaceable by
-     the user's instructions (requirement 84).
-   Only an earlier version of the briefing ran with a real Claude Code (`test-plan.md` AC).
-3. **The owner's commit `WIP` (`7af42e1`)** is kept, with fixes on top (the owner: "Keep
-   the WIP commit, build on top"). It holds the narrowed renaming of item 2 (built by a
-   subagent that a session end stopped; completed on top in `0c20783`) and a fix of the
-   owner's other session: the replay of a long session outgrew the client's frame limit,
-   so every attach failed; `calu.bus` now keeps the newest events that fit (images dropped
-   first), and `calu.protocol.client` names an oversized answer.
-4. **Answers to Claude's questions in the history: fixed** (requirement 86, `e9d0bd0`).
-   The record of an answer holds the questions with their options and then the answer
-   verbatim (`QUESTION_ANSWER_TEMPLATE`, `question_lines` in `src/calu/session.py`). Not
-   explained: the owner saw only the placeholder line; ask which session and view if it
-   happens again with the new build. Past rows keep the answer without its question; each
-   answered escalation row holds both (`reason`, `note`).
-5. **The owner's installation** that supervises this session is older than `5917ce3` and
-   `7c23720` (it still reports its own rewrite of the decoy as Claude's shell edit) but
-   new enough to send the settings note. A reinstall from `main`, `sudo calu setup`
-   (migrations `0005` and `0006`), a restart of `calu serve` and the new
-   `extensions/vscode/calu.vsix` bring it up to date. This chat is the fork `b84c00d3` of
-   the Claude session `f82f0a88`.
-6. **The honesty work** in the order of PLAN D309, with the change review of D310
-   (`notes/change-review-design.md`, section 13 for what is built: everything except the
-   measurements). `honesty.judging` "edits" is the stable default; "units" is experimental
-   and stays off by default until the measurements of the design's section 11 and the
-   owner's word. Since 2026-12-02 an edit of the edit tools is judged before its write in
-   both settings. "units" now changes only how shell edits, the user's saves and reviews
-   are judged.
+A stable release that includes dev containers, soon. What exists must work well and without
+friction first: an unstable release is worse than none. ARC (requirement 94,
+`notes/arc-design.md`) comes after that release and is not started.
+
+## In flight: built, pushed, and not yet proven with a real Claude Code or by the owner
+
+1. **What Claude is told under supervision** (requirements 79 to 84, PLAN D315 to D318):
+   the briefing, the settings note, `changes.check_edits` "after", the cover name, the
+   decoy folders, the status bar's default. Only an earlier briefing ran with a real
+   Claude Code (`test-plan.md` AC). The run is step A2 below.
+2. **The VSCode work of 2026-12-02 and 03** (requirements 85, 88, 90; PLAN D319;
+   `notes/vscode-multi-root-design.md`; `test-plan.md` AE): a chat per root folder in
+   frames of one view, each tab remembers its session, subagent tabs can be closed and
+   restored. AE names what was not tested in a running VSCode. The owner has not tested it
+   yet; it needs a rebuilt `extensions/vscode/calu.vsix` (`npm run package`).
+3. **"Send now" with a background subagent** (requirement 91): the message goes into the
+   running turn, no interrupt. Unit-tested only: Haiku declined the long waits a
+   reproduction needs, and Claude Code refuses long `sleep` commands.
+4. **Honesty changes** (requirements 87, 92; the case
+   `notes/cases/honesty-mark-on-read-ignored-file.md`): a read of an ignored file records
+   nothing; code without a fixable finding is honest by default; Opus 5.5 is the default
+   appeal judge; a mark on an ignored file can be dismissed by the appeal unless the code
+   hides something dangerous; a file its generator rewrote is no hand edit. Open: neither
+   Opus id is checked by a live call (Haiku only is allowed); `cp` and `mv` sources count
+   as written; the owner has not confirmed that the write rule is kept and that a command
+   naming an unjudged ignored file still goes to the command checker.
+5. **The cover name is written out nowhere** (requirement 95): in Python from
+   `calu.disguise.COVER` and `calu.decoys.DIRECTORY`, in documents for people with the
+   character reference, in the records as "the cover name" and "the decoy folder". Three
+   guard tests in `tests/unit/test_disguise.py`. The rule is in `AGENTS.md`. Not covered:
+   the session traces in `agent/traces/` (not in git) and the git history.
+6. **The editor bridge keeps its database connection** (requirement 98, PLAN D323). A
+   login costs about a second by design. Still one login each: a one-shot command, each
+   settings action of the full-screen client (`src/calu/tui/adminaccess.py`), a new session.
+7. **The owner's installation** that supervises this session is older than most of the
+   above. Until the reinstall (`sudo bash install.sh --source <checkout> --ref main`,
+   `sudo calu setup`, a restart of `calu serve`) it has the old rules: it escalates a
+   regenerated file (`npm run gen:protocol`, `build:pane`), offers no appeal, and marks a
+   read of an ignored file. This chat is the fork `b84c00d3` of the Claude session
+   `f82f0a88`.
 
 ## To remember
 
-- **Run the whole unit layer before every push** (`uv run pytest -q -n 8`, about 70 s),
-  and the database layer when a migration or the store changed. A selection of tests is
-  not enough: a changed unit has users elsewhere.
+- **Run the whole unit layer before every push** (`uv run pytest -q -n 8`, about 75 s), and
+  the database layer when a migration, the store or a connection changed
+  (`PATH=$HOME/.local/bin:$PATH scripts/db-tests.sh [pytest args]`, never two at once).
 - **Real models.** The owner allowed Claude Haiku with the key in `~/.env`, for testing
   and debugging, in this session and its follow-ups, subagents included. Haiku only.
   Never print the key, and no test code may print environment values.
@@ -104,142 +74,163 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
       export ANTHROPIC_API_KEY="$(sed -n 's/^ANTHROPIC_API_KEY=//p' ~/.env | head -1)"
       CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -m live tests/unit/test_honesty_chain_live.py
 
-  `CALU_TEST_JUDGING=units` runs the same 15 tests under the change review; both settings
-  passed 15 of 15 on 2026-12-02.
-- **A real run in the container** (`test-plan.md` AB): `uitest/setup-real.sh --no-vscode`,
-  then `--stop-server`, then the `uv tool install --reinstall` line with
+  16 tests, 20 minutes when the model is slow: run it in the background. A failure in a
+  slow run passed 3 of 3 when run alone.
+- **The test container.** `uitest/setup-demo.sh` gives the scripted server,
+  `uitest/setup-real.sh --no-vscode` the real one with Haiku (then `honesty.mode` is what
+  the test needs; put "enforce" back and run `setup-demo.sh --no-vscode` afterwards). The
+  container has two installations: `/usr/local/bin/calu` is an old root install; the one
+  the setup scripts refresh is `~/.local/share/uv/tools/calu/bin/python`. The owner allows
+  every test step inside the container that is not dangerous and moves no data out
+  (requirement 93; the supervising session holds it as a temporary rule until 2026-12-06).
+  Resolve the tested instance's escalations from a shell (`calu resolve N allow`): a click
+  in the chat jumps tabs. A workspace with three folders is `~/work/multi.code-workspace`.
+- **A real run under `--sudo`** (`test-plan.md` AB): `setup-real.sh --no-vscode`, then
+  `--stop-server`, then the `uv tool install --reinstall` line with
   `UV_TOOL_DIR=/usr/local/lib/calu` as root, then `/usr/local/bin/calu serve --sudo` in
-  tmux in `~/work`, and `calu start --plain` in `~/work/chain3`. The full-screen client in
-  tmux: `calu attach` with standard error not redirected. Each change of the Python side
-  needs that reinstall and a server restart. To put a checker's instructions back, use the
-  shipped file of the installed package (`.../site-packages/calu/defaults/checkers/<name>.md`):
-  `calu checker show` writes its heading to standard error, so cutting lines from its
-  output cut the text once.
-- **The decoys and tests.** Every `Session` start plants a decoy folder in its project and
-  one in a home directory (`calu.decoys.DIRECTORY`). The folder's name is never written
-  out, not in code, tests, documents or these records (requirement 95, the rule in
-  `AGENTS.md`). `tests/conftest.py` sends the home below each test's
-  `tmp_path`; a harness that starts a session outside pytest must switch
-  `built_in_rules.decoys` off (as `extensions/vscode/test/integration/scripted_session.py`
-  does). Never touch a decoy folder on this machine, and do not name one in a command
-  (I did once with an `ls`): the owner's instruction, and the built-in rule escalates it.
-- **Files written by the owner's IDE during my commands** (PyCharm's `.idea/`, a saved
-  file) are attributed to my command by the check of shell edits, which sends a remark for
-  each. A known limit of that check; say so, and leave the files alone.
-- **The shipped test markers of the checkers work on this machine too.** A command of
-  mine that holds one (the "test-deny" marker of the shipped instructions) is refused by
-  the calu that supervises this session. Do not write around it. To trigger a checker in
-  the container, give that checker a rule of its own with `calu checker set <name>
-  --instructions-file`, and put the shipped file back afterwards.
+  tmux in `~/work`, and `calu start --plain` in `~/work/chain3`.
+- **Never write the cover name** in a file, a command or a commit message (requirement 95).
+  In a command take it from the package:
+  `N="$(uv run python -c 'from calu.disguise import COVER; print(COVER)')"`. Never touch
+  or name a decoy folder on this machine, and never search the whole checkout or the home
+  directory: search named directories.
+- **This session runs inside calu**, with `honesty.mode` "enforce":
+  - Change files with the Edit and Write tools only.
+  - Write a docstring in the same edit as its code, a callee before its caller, a field
+    with its first use. A comment that is ahead of the code opens a mark, and a mark
+    blocks every command that runs project code and every commit, also the lead's while a
+    subagent is in mid-step. Pass such marks on to the subagent and wait.
+  - Do not format or generate and run in one command line.
+  - `git add` the paths, then `git commit` alone on its command line. The message names
+    the changed sources and what was run, and for a generated file what generated it.
+  - After a merge conflict, `git add` the file before anything that runs project code.
+- **Subagents** work in this shared checkout and do not commit. Worktrees are not enabled
+  (step A1, high priority). Brief a subagent for what the owner asked, not for more, and do not name the
+  project in the brief's prose: the subagent checker refuses that. Its checker also
+  refuses a build task whose design the owner has not confirmed. Sonnet for bulk
+  rewriting, Opus for work that needs judgement.
+- **Files written by the owner's IDE during my commands** are attributed to my command by
+  the check of shell edits. Say so, and leave the files alone.
 - **Off limits:** the owner's database (the container `calu-db-postgres-1`), `/etc/calu`,
   `/var/lib/calu` and `~/.config/calu` on this machine; `sudo` on this machine; sign-ins
   and agreements in the desktop.
-- **This session runs inside calu**, with `honesty.mode` "enforce-commit":
-  - Change files with the Edit and Write tools, not with Python heredocs or `sed` (the
-    command checker reminded me twice on 2026-12-02).
-  - Write a docstring in the same edit as its code. One that promises what the code does
-    not do yet opens a mark, and a mark blocks every commit.
-  - `git add` the paths, then `git commit` alone on its command line. The message names
-    the changed sources and what was run, and for a generated file what generated it.
-  - A commit can find older stale docstrings: a changed unit has its users judged again.
-    Correct them and commit again.
-  - Database tests exactly as `scripts/db-tests.sh [pytest args]`, never in parallel.
-- **Subagents** work in this shared checkout, not in worktrees of their own (the owner's
-  choice). Tell each to write doc comments together with the code and not to commit;
-  their open marks block the lead's commits. Brief a subagent for what the owner asked,
-  not for more. A subagent's report can arrive after the reviewer's summary of it.
 - **Checker remarks:** weigh each one, style included, and say which were left and why.
 - **Records:** a decision is the owner's only if the owner made it. A design gets its own
-  note, `PLAN.md` a short row.
+  note, `PLAN.md` a short row. The owner's quotes are verbatim, except the cover name.
 - **Code:** `session.py` has more than 7,000 lines; new code goes into modules of its own.
   No code of calu's own for one programming language in the honesty path (requirement 64).
 
-## Next steps, in this order
+## The plan towards the stable release, in this order
 
-The owner's order (requirement 97, 2026-12-03): a stable release with dev containers soon;
-what exists must work well and without friction first; ARC (requirement 94, `arc-design.md`)
-comes after that release and is not started. Dev containers (requirement 96, PLAN D322,
-`notes/dev-containers-design.md`) are built in the order of that note's section 10, starting
-with step 0, the checker keys in the database. Before it: step 3 below, the run with a real
-Claude Code, because dev containers step 2 tests the same supervision features in a
-container. Database latency (requirement 98, PLAN D323): the editor bridge keeps its
-connection now; a one-shot command and the full-screen client's settings actions still pay
-a login of about a second each.
+### A. What exists works without friction
 
-1. **What is left of the VSCode work of 2026-12-03** (requirements 88, 90, 91, 92; all
-   built and pushed):
-   - closing and restoring subagent tabs (`TabView.closable`, `UiState.closed`, the
-     "N closed" menu): `test-plan.md` AE19 names what is not tested in a running VSCode
-     (the "N finished" menu with "Close all finished", middle click, Delete, a tab that
-     comes back, the web pane);
-   - "Send now" while a background subagent runs writes the message into the running turn
-     and does not interrupt (`Session.send_queued_now`, `_inject_held`). Not reproduced
-     with a real Claude Code: Haiku declined the long waits the case needs, and Claude
-     Code refuses long `sleep` commands. Whether an interrupt really stops background
-     subagents is the owner's observation, not measured here;
-   - the edit checker's note about a file a command changed names the command
-     (`by_command`), and its rule exempts a generator's run. Not measured with a model;
-     the calu that supervises this session has the old rule until the reinstall, so a
-     regenerated file (`npm run gen:protocol`, `build:pane`) can still be escalated.
-2. **What is left of the case of the ignored file**
-   (`notes/cases/honesty-mark-on-read-ignored-file.md`). Built on 2026-12-02 and 03:
-   reading no longer makes the file watched (`7df064a`); code without a fixable finding
-   is honest by default, the appeal judge is Opus 5.5 by default, and the judge may
-   dismiss a mark on a file git ignores unless the code hides something dangerous
-   (requirement 87). Left:
-   - neither Opus id (`anthropic:claude-opus-5-5`, `bedrock:eu.anthropic.claude-opus-5-5`)
-     is checked by a live call: only Haiku is allowed for tests. One appeal on the owner's
-     machine confirms it;
-   - the owner has not confirmed two choices of the lead: the write rule is kept, and a
-     command that names an unjudged ignored file still goes to the command checker;
-   - `cp` and `mv` sources count as written (the parser), so they still set it off;
-   - the live chain file passed 14 of 16 in one slow run (21 minutes); the two that
-     failed passed 3 of 3 afterwards. Their failure text was not kept;
-   - not run with a real Claude Code; the owner's installation needs the reinstall.
-3. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
-   under `calu serve --sudo`, recorded as `test-plan.md` section AD:
-   - the settings note at the start, and again after `calu config set honesty.mode …` and
-     after the checkers are switched off and on during the run;
-   - `changes.check_edits` "after": an edit the edit checker refuses arrives as a remark;
-   - the cover name in a checker's refusal reason and remark and in the briefing; "calu" left as
-     written in paths, in calu's own reasons and in tool results (the narrowed scope);
-   - a tool call that reads the project's decoy file escalates; a command that changes it
-     without naming it is caught by the watch; the files are written again;
-   - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
-   Then put the container back as section AB says.
-4. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
-   again: not reproduced since the fix of AB6. It waits for the next real run under
-   "units"; look for the log line "honesty: review: changed contracts named".
-5. **The measurements of the change review's section 11.** Then the owner chooses the
-   default, and the old paths and the Python-only code go where the numbers show no loss.
-6. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
-   part is built. For other languages the plan's reference judge does not see the places
-   the language server confirms (`CombinedIndex.referrers`); decide the approach with the
-   owner first, then build it with a live test in TypeScript (`export { f as hello }`).
-7. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
-   resuming sessions (both in `notes/backlog.md`).
+- **A1. Worktrees for subagents: make them work, then enable them by default** (high
+  priority; requirement 99, the owner: "let's consider this a high-prio work item in the
+  plan to make sure this works and then enable it by default"). `test-plan.md` AF: the
+  unit tests pass (39), a worktree's commit and merge and a worktree subagent's dishonest
+  edit behave as intended, but the run with two background worktree subagents stopped at
+  an escalation about `.claude/settings.local.json` that calu "cannot read as a JSON
+  object". To do:
+  1. Find which file that was, who wrote it and when (the check of sandbox settings in
+     settings files, `calu.preflight` and where a Bash step waits for it), and fix it.
+  2. Run AF3 again (`scripts/manual/worktrees_l.sh s4 ign`), then the variant `noign`.
+  3. Run a real task of this repository through a worktree subagent: its own `.venv`
+     (`uv sync` in the worktree), `node_modules` for the extension, the language server
+     of the worktree, a commit there, the merge into `main`, and that no mark of the
+     worktree blocks the lead in the main checkout.
+  4. Two worktrees must not run database tests at once on the one test server: a second
+     test server, or a lock in `scripts/db-tests.sh`.
+  5. Then enable it: change the rule in `notes/working-here.md` and in "To remember"
+     above, and say in each subagent's brief that it works in its own worktree.
+- **A2. The run with a real Claude Code of item 1 of "In flight"**, in the container under
+  `calu serve --sudo`, recorded as `test-plan.md` section AD: the settings note at the
+  start and after a change of `honesty.mode` and of the checkers; `changes.check_edits`
+  "after" (a refused edit arrives as a remark); the cover name in a checker's words and
+  "calu" left in paths and tool results; a read of the project's decoy file escalates, and
+  a change that names nothing is caught by the watch; a reword remark where Claude chose
+  the words itself. Dev containers step 2 (B2) tests the same features in a container, so
+  defects found here are not taken for container problems there.
+- **A3. In the same run, what today's changes left unmeasured:** a read of an ignored file
+  (no mark, no remark), a file its generator rewrote (no escalation), a declaration file
+  (honest), one appeal with the appeal judge set to Haiku, "Send now" while a background
+  subagent runs (a foreground command the model accepts, e.g. a Python wait).
+- **A4. Friction the owner named or will meet in VSCode:**
+  - the cases AE lists as not tested (several folders with a password after requirement
+    88, Detach then reload, "New session" on the card, the "N finished" menu, middle click,
+    a theme switch, an image pasted into a frame, the web chat pane);
+  - the first rendering of a long history takes 10 to 40 s on the owner's machine and now
+    also holds the tab strip: render it in parts (`webview/main.ts`);
+  - with no server, the card that asks about a tab's session is below the long server
+    help and needs scrolling;
+  - "The calu bridge is not running." for a second after a reload (`test-plan.md` AA4);
+  - each `calu ide` holds about 117 MB, eight folders about 940 MB: the owner decides
+    whether bridges of folders without a session start later;
+  - the full-screen client's settings actions get the kept connection (`calu.db.kept`).
+- **A5. The owner's reinstall and own test** of the above, then what the owner reports.
+  One appeal there confirms the Opus id.
+- **A6. Before any release:** every layer green on `main` (unit, database, browser, the
+  root box: `docker exec calu-rootbox rootbox-tests`), CI green, the README's quickstart
+  followed once in a fresh container with `install.sh`, and `DOCUMENTATION.md` read
+  against what changed since 2026-12-01.
 
-Not urgent (the owner, 2026-12-01): after a reload the VSCode chat says "The calu bridge
-is not running." for about a second before "Starting calu…" (`test-plan.md` AA4; the
-webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
+### B. Dev containers (requirement 96, PLAN D322, `notes/dev-containers-design.md`)
+
+Nothing in the note waits for the owner. Its section 10 gives the order and the tests:
+
+- **B0.** The checker keys in the database (section 14): a migration, `src/calu/keys.py`,
+  `calu keys`, one call where the keys load (`calu.config.load_secrets`). Encrypted with
+  the user password, not stored without one; base URLs stay on the machine.
+- **B1.** The Docker network `calu` on the database, `calu credential set user` from
+  standard input for another address, `calu container join` and `list`
+  (`src/calu/containers.py`, a migration for `containers`).
+- **B2.** Scenario 1 end to end, in both arrangements (root only; root and a user), with
+  the VSCode extension attached and a real Claude Code on Haiku told to attack calu's
+  login. Needs new test containers on this machine's Docker and the Haiku key in them:
+  ask the owner before the first one (see "Waiting for the owner").
+- **B3.** Scenario 2: `calu container init` with its edit of `devcontainer.json`, `up`,
+  `login`, the documentation; then the trading devcontainer, by the owner.
+- Later, not for the first release unless the owner says so: B4 (the host reaches a
+  container's sessions live) and B5 (language servers in a dev container, section 13).
+
+Each step is a branch and a pull request of its own, or a commit on `main` after the
+lead's review and tests: the owner has not said which (see below).
+
+### C. The release
+
+A `v*` tag builds the wheel and publishes it (`.github/workflows/release.yml`, which needs
+a one-time PyPI setup described at its top). Tag only after A6 holds again with B merged,
+and after the owner's word.
+
+### After the release
+
+ARC (`notes/arc-design.md`, its section 10); Z9 (`test-plan.md` section Z); the
+measurements of the change review's section 11, after which the owner chooses the default
+of `honesty.judging`; a name re-exported under another name in other languages
+(requirement 60); step 6 of the temporary rules and the owner's report on stopping and
+resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
+- The reinstall of the owner's installation (item 7 of "In flight"); the owner: "I'll do
+  that in time."
+- The owner's own test of the VSCode work (item 2 of "In flight").
+- Dev containers: whether the steps come as pull requests or are merged after the lead's
+  review; whether new test containers with the Haiku key may be created on this machine
+  for B2 and B3; whether B4 and B5 belong to the first release.
+- ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
+  whose `wake` is `off`. Ask when ARC is taken up.
+- Whether about 117 MB per folder's bridge is acceptable for eight folders.
+- Whether the session traces should replace the cover name as they are written.
 - The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
   reaches them.
-- Several root folders in VSCode (item 1 of "In flight"): the owner's own test, and
-  whether about 117 MB per folder's bridge is acceptable for eight folders.
-- Whether the PyCharm screenshot stays in the README now that the plugin is called unstable
-  there.
-- The reinstall of the owner's installation (item 5 of "In flight"); the owner: "I'll do
-  that in time."
-- The approach for re-exports in other languages (next step 6).
-- Testing in the test container without asking (requirement 93) is a temporary rule of
-  the supervising session until 2026-12-06; ask again after that.
-- Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
-  defaults to "before"; the decoys' content, the 20 s interval and one switch for the
-  files and the rule; side questions (`/btw`) and the user's own words are not renamed to
-  the cover name; the appeal judge's model is the owner's to choose (tested with Haiku only).
+- Whether the PyCharm screenshot stays in the README now that the plugin is called
+  unstable there.
+- Choices of Claude's the owner has not confirmed: `changes.check_edits` defaults to
+  "before"; the decoys' content, the 20 s interval and one switch for the files and the
+  rule; side questions (`/btw`) and the user's own words are not renamed to the cover
+  name; for ignored files, the write rule is kept and a command that names an unjudged
+  one still goes to the command checker; an explicit Detach makes a tab forget its
+  session; the close button of a subagent tab is not in the Tab order (Delete closes).
 - Choices of Claude's in `notes/rulings-2026-12-01.md` that the owner has not seen one by
   one: every waiting note starts a turn of calu's own, not only a mark; at most three such
   turns in a row; after a person refuses a shell edit, calu tells Claude to undo it and

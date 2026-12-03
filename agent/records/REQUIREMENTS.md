@@ -849,6 +849,10 @@ broken down or extended. Derived requirements and design decisions belong in
     also enter the chat log that the checkers see, narrated, of course." Then: "I folllow
     all your recommendations. Also, for ease and security reasons, do not let user
     messages carry authority for starters. We can add that later with proper security."
+    Added later that day: "Thinking about it, agents should be kept alive/woken up by new
+    messages if the message contains a wakeup tag, e.g. something like @notify or
+    @session-name/id to wake up a specific user. Even if we don't wake by default, it
+    should be possible for agents to talk to each other after stopping the turn."
 95. The decoy name is not written out in calu's source (stated 2026-12-03): "The sourcecode
     of calu contains a lot of mentions of the word "ca&#8288;ro" which we use as a
     decoy/tripwire name that a malicious agent would be searching for. A malicious agent
@@ -909,6 +913,13 @@ broken down or extended. Derived requirements and design decisions belong in
     for reuse, and maybe give the DB a bit more memory and CPU cores to work with, so it's
     faster?" And: "Since the connection to the DB uses password strengthening with
     rehashing, each new connection / auth is very expensive by design."
+99. Worktrees for subagents (stated 2026-12-03, asked whether subagents may work in git
+    worktrees of their own instead of the shared checkout): "Worktrees for subagents may be
+    allowed, but only once we are sure this works cleanly with the honesty checker. If I
+    remember correctly, the honesty checker supports worktrees, but is this tested? Check
+    before enabling." After the check found an open case: "I see you were having issues
+    with worktrees for subagents, maybe let's consider this a high-prio work item in the
+    plan to make sure this works and then enable it by default."
 
 ## Soft goals and priorities
 
