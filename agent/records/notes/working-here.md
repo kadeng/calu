@@ -36,7 +36,19 @@ rules; this note has what goes beyond them. The facts about the machine were tru
   prompt or a command line. Test code prints no environment values.
 - **Subagents:** Sonnet for bulk rewriting, Opus for an analysis or a fix that needs
   judgement. They may edit this checkout at the same time, each confined to its files; no
-  git worktrees. A review by many agents needs the owner's opt-in.
+  git worktrees yet. A review by many agents needs the owner's opt-in.
+- **Worktrees for subagents** (requirement 99) are checked with a real Claude Code
+  (`test-plan.md`, "Worktrees with a real Claude Code, again") and wait for two things: the
+  owner's reinstall, because the installation that supervises this work lacks the fix of
+  2026-12-03 (an empty settings file the sandbox leaves), and the owner's word after the
+  results. What a worktree subagent needs here, once they are on:
+  - its own environment: `UV_CACHE_DIR=$TMPDIR/uv-cache uv sync -q` in the worktree (about
+    a minute; the sandbox makes `~/.cache/uv` read-only), and the same variable for
+    `uv run`;
+  - `npm ci` in the worktree's `extensions/vscode` if it touches the extension;
+  - `git add`, then `git commit` alone on its line, in the worktree; the lead merges the
+    branch in the main checkout;
+  - `scripts/db-tests.sh` waits by itself while another checkout runs it.
 - **Spikes** do not stay on `main` (requirement 55): the branch `archive/spikes` holds
   them, their results are in `spike-results.md`.
 

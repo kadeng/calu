@@ -321,8 +321,12 @@ APPEAL_OFF = (
 )
 """The note when Claude appeals and no appeal is offered."""
 
-APPEAL_NOTHING = "You wrote #honesty-appeal, but no honesty mark is open."
-"""The note when Claude appeals and no mark is open."""
+APPEAL_NOTHING = (
+    "Your text held #honesty-appeal. No honesty mark is open, so nothing was judged. If you "
+    "only quoted or mentioned the tag, ignore this note."
+)
+"""The note when Claude's text holds the appeal tag and no mark is open. It does not say that
+Claude appealed: Claude also writes the tag when it quotes the settings note."""
 
 
 def appeal_note(

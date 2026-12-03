@@ -21,10 +21,15 @@ So `COVER` stands for "calu" in:
   change checked after its write, the subagent checker's note, the reasons of honesty marks,
   the appeal judge's reasons and the write-set review's remark or reason.
 
-What it does not cover: calu's own frame around such a text and the paths calu inserts into
-it (a path such as `src/calu/session.py` stays as written); the reasons of calu's rules and
+What it does not cover: calu's own frame around such a text and the paths calu itself
+inserts into that frame (`disguise_within` leaves them as written); the reasons of calu's rules and
 of the gate itself; tool results; the user's own words; and what calu writes to its logs, its
 database, its clients or the escalations a person reads.
+
+Inside a checker's own words the name is replaced everywhere, also where it is part of a
+path: a checker that writes `src/calu/session.py` reaches Claude with the cover name in that
+path, which then names no file. Seen with a real Claude Code on 2026-12-03
+(agent/records/notes/test-plan.md, section AD); what to do about it is the owner's decision.
 """
 
 import re
