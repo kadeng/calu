@@ -883,7 +883,9 @@ broken down or extended. Derived requirements and design decisions belong in
     standards for C/C++ ( clangd?) let's also support that. This comes after the
     container/devcontainer setup basic functionality is working." "Consider how the
     "fresh" ide picks them up, it has good devcontainer support." "See
-    https://github.com/kadeng/fresh"
+    https://github.com/kadeng/fresh" On the sixth question: "6. Checker keys in the
+    container, yes. Or maybe better, we just provide them through the DB ( encrypted
+    maybe, decrypted by calu pw ? )."
 
 ## Soft goals and priorities
 
