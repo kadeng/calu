@@ -851,6 +851,21 @@ broken down or extended. Derived requirements and design decisions belong in
     it is installed in. I would like to avoid that, can we add constants like
     <<DECOY_NAME='ca'+'ro'>> and split the caro string where we have to use it, so grepping
     for it fails and does not point to calu?"
+96. Persistent dev containers (stated 2026-12-03, as a concept to write down, not to build
+    yet): "Write another design doc for how we can add support for persistent dev
+    containers. I want to support the following three scenarios: 1.) We have a persistent
+    (maybe named) docker container running on the development machine that we run, VSCode
+    and claude in ( as root ). Since it's docker, we cannot start the postgresql docker
+    container in there. Where do we launch calu? Where do we launch the db instance? How
+    can we ensure communication and setup is as smooth as possible for local-only
+    development? 2.) We have a devcontainer setup like in /home/klondenberg/projects/trading
+    - this launches and maybe rebuilds a devcontainer on demand, in which then VSCode,
+    claude and calu would have to run in. Do we also run calu serve and the postgres
+    instance in there, or what's the best and simplest approach to make this as much
+    plug-and-play as possible for local-only development? - think about it first and come
+    up with a concept that you should write into a separate design doc. Do not implement
+    yet." Two scenarios are listed; on that: "Do not suggest a third option, let's stick
+    to these two at start."
 
 ## Soft goals and priorities
 
