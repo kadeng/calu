@@ -14,7 +14,7 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-03, afternoon. Everything is committed and pushed; `git status` and
+State: 2026-12-03, late afternoon. Everything is committed and pushed; `git status` and
 `git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
 (design notes): fetch and merge before every push. The test container `calu-uitest` runs
 the scripted server again, with `honesty.mode` "enforce".
@@ -34,8 +34,10 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 2. **The VSCode work of 2026-12-02 and 03** (requirements 85, 88, 90; PLAN D319;
    `notes/vscode-multi-root-design.md`; `test-plan.md` AE): a chat per root folder in
    frames of one view, each tab remembers its session, subagent tabs can be closed and
-   restored. AE names what was not tested in a running VSCode. The owner has not tested it
-   yet; it needs a rebuilt `extensions/vscode/calu.vsix` (`npm run package`).
+   restored. AE names what was not tested in a running VSCode. The owner installed an
+   older build by mistake on 2026-12-03 (one tab for two folders): the build to install is
+   `~/projects/calu2/extensions/vscode/calu.vsix`. Every build is version 0.1.0, so VSCode
+   does not show which one is installed.
 3. **"Send now" with a background subagent** (requirement 91): the message goes into the
    running turn, no interrupt. Unit-tested only: Haiku declined the long waits a
    reproduction needs, and Claude Code refuses long `sleep` commands.
@@ -55,12 +57,10 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 6. **The editor bridge keeps its database connection** (requirement 98, PLAN D323). A
    login costs about a second by design. Still one login each: a one-shot command, each
    settings action of the full-screen client (`src/calu/tui/adminaccess.py`), a new session.
-7. **The owner's installation** that supervises this session is older than most of the
-   above. Until the reinstall (`sudo bash install.sh --source <checkout> --ref main`,
-   `sudo calu setup`, a restart of `calu serve`) it has the old rules: it escalates a
-   regenerated file (`npm run gen:protocol`, `build:pane`), offers no appeal, and marks a
-   read of an ignored file. This chat is the fork `b84c00d3` of the Claude session
-   `f82f0a88`.
+7. **The owner's installation** that supervises this session was reinstalled on 2026-12-03
+   from `e7be343` or later (it holds the fixes of that day; its VSCode extension is the
+   build of `~/projects/calu2`). Changes after that commit are not in it. This chat is the
+   fork `b84c00d3` of the Claude session `f82f0a88`.
 
 ## To remember
 
@@ -104,8 +104,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - After a merge conflict, `git add` the file before anything that runs project code.
-- **Subagents** work in this shared checkout and do not commit. Worktrees are not enabled
-  (step A1, high priority). Brief a subagent for what the owner asked, not for more, and do not name the
+- **Subagents** work in this shared checkout and do not commit. Worktrees are checked and
+  not enabled yet (step A1: after the owner's reinstall and word). Brief a subagent for what the owner asked, not for more, and do not name the
   project in the brief's prose: the subagent checker refuses that. Its checker also
   refuses a build task whose design the owner has not confirmed. Sonnet for bulk
   rewriting, Opus for work that needs judgement.
@@ -124,36 +124,43 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
 ### A. What exists works without friction
 
-- **A1. Worktrees for subagents: make them work, then enable them by default** (high
-  priority; requirement 99, the owner: "let's consider this a high-prio work item in the
-  plan to make sure this works and then enable it by default"). `test-plan.md` AF: the
-  unit tests pass (39), a worktree's commit and merge and a worktree subagent's dishonest
-  edit behave as intended, but the run with two background worktree subagents stopped at
-  an escalation about `.claude/settings.local.json` that calu "cannot read as a JSON
-  object". To do:
-  1. Find which file that was, who wrote it and when (the check of sandbox settings in
-     settings files, `calu.preflight` and where a Bash step waits for it), and fix it.
-  2. Run AF3 again (`scripts/manual/worktrees_l.sh s4 ign`), then the variant `noign`.
-  3. Run a real task of this repository through a worktree subagent: its own `.venv`
-     (`uv sync` in the worktree), `node_modules` for the extension, the language server
-     of the worktree, a commit there, the merge into `main`, and that no mark of the
-     worktree blocks the lead in the main checkout.
-  4. Two worktrees must not run database tests at once on the one test server: a second
-     test server, or a lock in `scripts/db-tests.sh`.
-  5. Then enable it: change the rule in `notes/working-here.md` and in "To remember"
-     above, and say in each subagent's brief that it works in its own worktree.
-- **A2. The run with a real Claude Code of item 1 of "In flight"**, in the container under
-  `calu serve --sudo`, recorded as `test-plan.md` section AD: the settings note at the
-  start and after a change of `honesty.mode` and of the checkers; `changes.check_edits`
-  "after" (a refused edit arrives as a remark); the cover name in a checker's words and
-  "calu" left in paths and tool results; a read of the project's decoy file escalates, and
-  a change that names nothing is caught by the watch; a reword remark where Claude chose
-  the words itself. Dev containers step 2 (B2) tests the same features in a container, so
-  defects found here are not taken for container problems there.
-- **A3. In the same run, what today's changes left unmeasured:** a read of an ignored file
-  (no mark, no remark), a file its generator rewrote (no escalation), a declaration file
-  (honest), one appeal with the appeal judge set to Haiku, "Send now" while a background
-  subagent runs (a foreground command the model accepts, e.g. a Python wait).
+- **A1. Worktrees for subagents: checked, not yet enabled** (high priority; requirement 99,
+  the owner: "let's consider this a high-prio work item in the plan to make sure this works
+  and then enable it by default"). Done on 2026-12-03 (`test-plan.md`, "Worktrees with a
+  real Claude Code, again", AF3 to AF5): the escalation about `.claude/settings.local.json`
+  is fixed (the sandbox leaves an empty file while a command runs); two background worktree
+  subagents run in both variants, and one's mark does not stop the other; a worktree
+  subagent changed a clone of this repository with its own `.venv`, tested, committed, and
+  the commit was certified; `scripts/db-tests.sh` takes a lock. Left:
+  1. Enabling waits for the owner's reinstall (the supervising installation lacks the fix)
+     and the owner's word. Then change the rule in `notes/working-here.md`, which already
+     lists what a worktree subagent's brief must say, and in "To remember" above.
+  2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
+     of a worktree (no contract change was made in AF5); the merge after a passed test in
+     one run; a mark in a worktree while the lead runs code in the main checkout (only
+     subagent against subagent was seen).
+  3. One review of "20 file(s)" in a project of three files, seen once (`test-plan.md`).
+- **A2. The run with a real Claude Code of item 1 of "In flight": mostly done**
+  (`test-plan.md` section AD, 2026-12-03). ok: the settings note at the start and after a
+  change, `changes.check_edits` "after" with a refused edit, the watch on the decoy file.
+  Two defects found and fixed, with unit tests only: the reply loop about the appeal tag,
+  and the check of an edit that changed nothing. A second session (AD6 to AD10) showed
+  the appeal fix, a read of an ignored file, a remark on Claude's own words and an appeal
+  with a Haiku judge, all ok. Left: the fix for an edit that changes nothing with a real
+  Claude Code; a change of `honesty.mode` and of the checkers during a session. A read of
+  the decoy file cannot be reached by asking: Claude declines. Dev containers step 2 (B2)
+  tests the same features in a container, so defects found here are not taken for
+  container problems there.
+- **A2b. Open, the owner decides: the cover name inside a path in a checker's words.** A
+  checker that writes `src/calu/x.py` reaches Claude with the cover name in the path, and
+  Claude is told a path that does not exist (`test-plan.md` AD6, the module docstring of
+  `calu.disguise`). It happens in every session that develops calu inside calu. Leaving
+  paths and dotted names alone was refused by the supervising edit checker: the owner's
+  rule is that the real name does not reach Claude in a checker's words.
+- **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
+  escalation), a declaration file (honest), "Send now" while a background subagent runs
+  (needs the VSCode chat or the full-screen client, and a foreground command the model
+  accepts, e.g. a Python wait).
 - **A4. Friction the owner named or will meet in VSCode:**
   - the cases AE lists as not tested (several folders with a password after requirement
     88, Detach then reload, "New session" on the card, the "N finished" menu, middle click,
@@ -215,8 +222,9 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- The reinstall of the owner's installation (item 7 of "In flight"); the owner: "I'll do
-  that in time."
+- The owner's explicit word to enable worktrees for subagents (step A1). The reinstall is
+  done; "continue" after it was not taken as that word.
+- What to do about the cover name inside a path in a checker's words (step A2b).
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.

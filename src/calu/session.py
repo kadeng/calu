@@ -1392,6 +1392,10 @@ class Session:
         the honesty state leave it out (`_excluded_of`)."""
         self._appeal_running = False
         """Whether an appeal has not ended yet."""
+        self._appeal_nothing_told = False
+        """Whether the main agent was told that it appealed with no mark open
+        (`APPEAL_NOTHING`) since the last appeal that had a mark to judge. `_appeal` sends
+        that note once. It stays silent at later markers until an appeal with marks runs."""
         self.pause = Pause(self._emit_safely)
         """The user's pause (`pause.set`): approved checked calls wait while it lasts
         (`calu.pause`); it outlives runs."""
@@ -3120,6 +3124,8 @@ class Session:
 
         Not checked: a deleted file, a file that is not text or larger than
         `COMMAND_EDIT_BYTES`. With honesty on it stays unreviewed for the honesty review.
+        Not checked either: a file whose text equals the text before, for example after an
+        edit that took an earlier edit back. The checkers would get an empty diff.
 
         Side effects: as `_check_written`. At its end, if the session is idle, the waiting
         notes start a turn (`_tell_late`). Never raises.
@@ -3154,7 +3160,7 @@ class Session:
 
             async with self._honesty_lock:
                 name, earlier, now = await anyio.to_thread.run_sync(read)
-            if now is not None:
+            if now is not None and now != earlier:
                 await self._check_written(name, earlier, now, BY_EDIT_TOOL)
         except Exception:
             log.exception("checking an edit after its write failed")
@@ -4790,6 +4796,9 @@ class Session:
         `honesty.update`; sets `_appeal_note` for the main agent. At its end, if the
         session is idle, the note starts a turn (`_tell_late`).
 
+        With no open mark the note is `APPEAL_NOTHING`, and it is sent once. Later markers
+        get no answer until an appeal had a mark to judge.
+
         Args:
             argument: The appellant's text, given to the judge as evidence.
         """
@@ -4809,8 +4818,13 @@ class Session:
                     case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text, ignored)
                     cases.append((state, case))
             if not cases:
-                self._appeal_note = APPEAL_NOTHING
+                # Said once. Claude also writes the marker when it quotes calu's note or
+                # says that it did not appeal. Each answer would bring the next one.
+                if not self._appeal_nothing_told:
+                    self._appeal_nothing_told = True
+                    self._appeal_note = APPEAL_NOTHING
                 return
+            self._appeal_nothing_told = False
             self._appeals.limit = cfg.appeals_per_session
             judged, final, over = self._appeals.admit([case for _state, case in cases])
             await self._emit_safely(

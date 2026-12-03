@@ -3860,6 +3860,9 @@ calu run .
     The command checker then judges each such call more closely, and escalates one that
     reaches beyond what you asked for.
   - Outside the sandbox uv uses its own cache, so the script needs no `UV_CACHE_DIR`.
+  - The script runs one at a time per user. A second call, for example from a subagent in
+    another git worktree, waits for the first to end: both would change the same roles and
+    databases of the one test server.
 
   Without the entry, run `scripts/db-tests.sh` in your own terminal, or run the session with
   the sandbox off ([On or off](#on-or-off), with the protections described there).

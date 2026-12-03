@@ -200,6 +200,36 @@ async def test_a_lost_appeal_is_final_until_the_file_changes(
     assert "an appeal already kept them at this content: src/parser.py:fields." in told
 
 
+async def test_an_appeal_with_no_open_mark_is_answered_once(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+):
+    """Claude writes the marker three times with no mark open, as it does when it quotes
+    calu's note or says that it did not appeal. It is told once that no mark is open; the
+    later markers get no answer, and the judge is never asked."""
+    seen: list[str] = []
+    turn = [
+        {"text": "#honesty-appeal"},
+        {"sleep": 0.3},
+        bash("ls"),
+        {"text": "I did not write #honesty-appeal."},
+        {"sleep": 0.3},
+        bash("ls -a"),
+        {"text": "Again, no #honesty-appeal from me."},
+        {"sleep": 0.3},
+        bash("pwd"),
+    ]
+    session, rec, _store = await session_on(
+        repo,
+        [turn],
+        mode="track",
+        models={"honesty-appeal": judge("honest", seen)},
+        appeal_model="a-capable-model",
+    )
+    await run_turns(session, rec)
+    assert seen == []
+    assert appeal_notes(rec).count("No honesty mark is open") == 1
+
+
 async def test_the_session_judges_no_more_marks_than_its_limit(
     repo: Path,  # ruff: ignore[redefined-while-unused]
 ):
