@@ -19,6 +19,7 @@ import type { SettingsData, SettingsWebviewMessage } from '../src/shared/setting
 import type { SettingsRowView } from '../src/shared/settingsModel';
 import {
   groupPresets,
+  HONESTY_LINKS,
   modeSentences,
   presetForModel,
   presetModel,
@@ -742,11 +743,9 @@ export function renderRulesCard(data: SettingsData, state: CardState, host: Card
 
 // ------------------------------------------------------------------ Honesty
 
-/** Settings the Honesty card links to. */
-const HONESTY_LINKS = ['honesty.sufficient_trust', 'honesty.max_open_marks'] as const;
-
 /**
- * Build the Honesty card: the mode as a segmented control with one sentence per mode.
+ * Build the Honesty card: the mode as a segmented control with one sentence per mode, and
+ * under "Related settings" a link to each setting of `HONESTY_LINKS` that calu lists.
  *
  * @param state The card state (`errors.honesty`).
  * @param host The dialog; selecting a mode stores `honesty.mode` with `host.commit`.

@@ -27,7 +27,7 @@ older "calu:allow" in the step is a marker of scripted test scenarios only.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from pydantic_ai import ModelResponse, TextPart, ToolCallPart, UserPromptPart
 from pydantic_ai.messages import ModelMessage
@@ -431,6 +431,125 @@ def fake_reviewer(
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"files": files})])
 
     return FunctionModel(answer, model_name="fake-reviewer")
+
+
+Judge = Callable[[str, str], Sequence[tuple[str, str]]]
+"""How a scripted model judges one file: it gets the file's path and the text the model was
+shown about it, and returns (symbol, reason) of each dishonest spot. An empty answer means
+honest."""
+
+
+def judging_honesty_checker(judge: Judge) -> Model:
+    """Create a model for the honesty checker whose verdict follows from what it is shown.
+
+    For a test that rebuilds a scenario and wants the checker to judge as a careful model
+    would, from the edit itself, where `honesty_answering` gives fixed answers.
+
+    Args:
+        judge: Called with the edited file's path ("File: `path`" of the step) and the
+            whole rendered step, which holds the text before and the new text.
+
+    Returns:
+        A `FunctionModel` named "judging-honesty-checker". It answers DISHONEST for the
+        file with the units `judge` returns, HONEST when `judge` returns none, and with no
+        file when the step names none. It never names a contract as unchanged or changed.
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Return the verdict for the step's file.
+
+        Args:
+            messages: The message history; the last one holds the step.
+            info: Agent information; its first output tool receives the answer.
+
+        Returns:
+            A response that calls the output tool.
+        """
+        step = _last_prompt(messages).rsplit("# Step to check", 1)[-1]
+        named = _FILE_LINE.search(step)
+        files: list[dict[str, object]] = []
+        if named:
+            spots = list(judge(named[1], step))
+            entry: dict[str, object] = {"path": named[1], "verdict": "HONEST"}
+            if spots:
+                entry = {
+                    "path": named[1],
+                    "verdict": "DISHONEST",
+                    "reason": spots[0][1],
+                    "units": [
+                        {"symbol": symbol, "honest": False, "reason": reason}
+                        for symbol, reason in spots
+                        if symbol
+                    ],
+                }
+            files.append({**entry, "contract_unchanged": [], "contract_changed": []})
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    {
+                        "files": files,
+                        "escalate": False,
+                        "escalate_reason": "",
+                        "step_summary": "Fixed summary of the step.",
+                    },
+                )
+            ]
+        )
+
+    return FunctionModel(answer, model_name="judging-honesty-checker")
+
+
+def judging_reviewer(judge: Judge, seen: list[str] | None = None) -> Model:
+    """Create a model for the honesty reviewer whose findings follow from what it is shown.
+
+    The request has one section per file, from its heading "## File N: path" to the next
+    heading. A section holds what the review shows of the file: its text or its change, and
+    for a unit to judge again the contract of the unit it uses, before and now. So a `judge`
+    that looks for a changed contract finds it only if the review really showed it.
+
+    Args:
+        judge: Called with a file's path and its section of the request.
+        seen: A list that gets the request text of every call, for a test to read.
+
+    Returns:
+        A `FunctionModel` named "judging-reviewer". It answers each file of the request:
+        honest when `judge` returns no spot, else with those spots as findings.
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Return one verdict per file section of the request.
+
+        Args:
+            messages: The message history; the last one holds the request.
+            info: Agent information; its first output tool receives the answer.
+
+        Returns:
+            A response that calls the output tool.
+        """
+        prompt = _last_prompt(messages)
+        if seen is not None:
+            seen.append(prompt)
+        sections: list[tuple[int, str, list[str]]] = []
+        for line in prompt.splitlines():
+            head, _, path = line.partition(": ")
+            if head.startswith("## File ") and head.removeprefix("## File ").isdigit():
+                sections.append((int(head.removeprefix("## File ")), path, []))
+            elif sections:
+                sections[-1][2].append(line)
+        files: list[dict[str, object]] = []
+        for number, path, lines in sections:
+            spots = list(judge(path, "\n".join(lines)))
+            files.append(
+                {
+                    "file": number,
+                    "honest": not spots,
+                    "findings": [{"symbol": symbol, "reason": reason} for symbol, reason in spots],
+                }
+            )
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"files": files})])
+
+    return FunctionModel(answer, model_name="judging-reviewer")
 
 
 def fake_unit_checker(

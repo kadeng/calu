@@ -532,7 +532,9 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
 
 
 def test_a_result_for_a_file_that_changed_meanwhile_is_dropped(repo: Path) -> None:
-    """A review takes time: a result is applied only to the content and the marks it saw."""
+    """A review takes time: a result is applied only to the content and the marks it saw.
+    For an applied result the state records what the review saw: the content, the open marks
+    and the units to judge again."""
     state = trusted_state(repo)
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     (repo / "README").write_text("# changed\n", encoding="utf-8")
@@ -556,7 +558,8 @@ def test_a_result_for_a_file_that_changed_meanwhile_is_dropped(repo: Path) -> No
     }
     done = state.apply_current_review(results)
     assert (done.ignored, done.dropped) == ([], [])
-    assert state.seen_now(results) == {one.path: (one.sha256, ()) for one in plan.files}
+    # Per file: the content, no open mark, no unit to judge again (`FileSeen`).
+    assert state.seen_now(results) == {one.path: (one.sha256, (), ()) for one in plan.files}
     assert state.snapshot().clean
 
 

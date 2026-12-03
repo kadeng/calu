@@ -182,6 +182,14 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   owner approved that the same day. Unit tests only. The owner's installation has
   it after the next reinstall; until then this session still reads the cover name in
   paths.
+- **A2c. The owner's manual test of 2026-12-03: a caller that was never judged again**
+  (`test-plan.md` AJ). Two defects fixed for `honesty.judging` "edits": the code that uses
+  a changed unit is recorded before the verdict (`Session._record_checked`), and a file
+  with a new unit to judge again is no longer taken for already reviewed (`FileSeen`).
+  **Open:** with `honesty.judging` "units" the review's model has to name the changed
+  contracts of a save, and Haiku named none; the live test is an expected failure there.
+  The owner has not said which mode his project runs. The owner's two test files are in
+  `scripts/`, untracked: leave them, they are his.
 - **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
   escalation), a declaration file (honest), "Send now" while a background subagent runs
   (needs the VSCode chat or the full-screen client, and a foreground command the model

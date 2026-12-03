@@ -468,9 +468,15 @@ class FileReview:
     read the file."""
 
 
-type FileSeen = tuple[str, tuple[int, ...]]
+type FileSeen = tuple[str, tuple[int, ...], tuple[int, ...]]
 """What an honesty review saw of one file: (the SHA-256 of its content, or "" if it could not be
-hashed; the ids of its open marks, sorted)."""
+hashed; the ids of its open marks, sorted; the ids of its units to judge again, sorted).
+
+The third part is there for a file whose content and marks did not change. A unit of it that
+became "to judge again" since the last review makes the file differ from what that review
+saw. `Reviewed.covers` then says no, and the review runs and judges the unit. Without it, a
+file that was reviewed once at its present content was never read again (the owner's case of
+2026-12-03, `agent/records/notes/test-plan.md`)."""
 
 
 @dataclass(frozen=True)
@@ -564,8 +570,9 @@ class Reviewed:
         Returns:
             True if the baseline and "review required" are as they were after the last
             review, and every file of the plan was judged or skipped by the last review with
-            the content and the open marks it has now. False for a file that changed since,
-            that became unreviewed since, or whose result the last review dropped.
+            the content, the open marks and the units to judge again it has now (`FileSeen`).
+            False for a file that changed since, that became unreviewed since, that got a
+            unit to judge again since, or whose result the last review dropped.
         """
         base = plan.baseline.commit_id if plan.baseline else ""
         if base != self.baseline or plan.review_required != self.review_required:
@@ -2450,14 +2457,15 @@ class HonestyState:
 
         Returns:
             File -> (the SHA-256 the state records as verified for it, the ids of its open
-            marks, sorted). A file without a recorded verification is left out.
+            marks, sorted, the ids of its units to judge again, sorted). A file without a
+            recorded verification is left out.
         """
         seen: dict[str, FileSeen] = {}
         for path in paths:
             key = self.key(path)
             held = self.verified.get(key)
             if held is not None:
-                seen[key] = (held.sha256, self._mark_ids(key))
+                seen[key] = (held.sha256, self._mark_ids(key), self._recheck_ids(key))
         return seen
 
     def _mark_ids(self, key: str) -> tuple[int, ...]:
@@ -2470,6 +2478,17 @@ class HonestyState:
             The ids, sorted.
         """
         return tuple(sorted(mark.id for mark in self.open_marks if mark.path == key))
+
+    def _recheck_ids(self, key: str) -> tuple[int, ...]:
+        """List the ids of the units to judge again in a file.
+
+        Args:
+            key: The file, as `key` names it.
+
+        Returns:
+            The ids, sorted.
+        """
+        return tuple(sorted(unit.id for unit in self.recheck if unit.path == key))
 
     def _review_candidates(self) -> tuple[list[str], str]:
         """List the files an honesty review has to judge: unreviewed or with an open mark.
@@ -2612,7 +2631,7 @@ class HonestyState:
             data = read_regular(self.workspace / key, REVIEW_READ_BYTES)
             if data is None:
                 now = self._content(key)
-                seen[key] = (now.sha256 if now else "", mark_ids)
+                seen[key] = (now.sha256 if now else "", mark_ids, recheck_ids)
                 if not held and holds_no_text(self.workspace / key):
                     why = INDEX_BEHIND
                 else:
@@ -2621,23 +2640,23 @@ class HonestyState:
                 continue
             ids = hash_bytes(data, self._format())
             if not held and not_text(data[:TEXT_PROBE_BYTES]):
-                seen[key] = (ids.sha256, mark_ids)
+                seen[key] = (ids.sha256, mark_ids, recheck_ids)
                 skipped.append((key, INDEX_BEHIND))
                 continue
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
-                seen[key] = (ids.sha256, mark_ids)
+                seen[key] = (ids.sha256, mark_ids, recheck_ids)
                 skipped.append((key, "not UTF-8 text"))
                 continue
             if not held and self._reviewed_source(key, ids) is not None:
                 if base is None:
                     already += 1
                     continue
-                seen[key] = (ids.sha256, mark_ids)
+                seen[key] = (ids.sha256, mark_ids, recheck_ids)
                 skipped.append((key, INDEX_BEHIND))
                 continue
-            seen[key] = (ids.sha256, mark_ids)
+            seen[key] = (ids.sha256, mark_ids, recheck_ids)
             if self.generated.reason(key, data):
                 # Generated code is not judged; a mark that is open on it is closed.
                 shortcuts[key] = FileReview(ids.sha256, marks=mark_ids, recheck=recheck_ids)
