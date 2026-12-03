@@ -1689,6 +1689,8 @@ Evidence: `~/.cache/calu-uitest/share/worktrees-l/ign-s1` and `ign-s4`.
 | AF4. The same in the variant `noign` (`.claude/worktrees/` not in `.gitignore`) | ok for the worktrees: A's mark stopped A's test run and not B's steps. open: the command checker (Haiku) set `runs_what_it_writes` for B's `python3 -c "import square; print(square.square(3))"`, one call after B wrote `square.py`, so the gate denied it as "writes code and runs it in the same line"; B's retry was escalated as a retry of a denied command, and the session stopped there (nobody decides in this script). In the two `ign` runs the same command passed. The field's description now says that a file an earlier call wrote and code given inline to an interpreter are not written by the command (`calu.checkers.model`). After that: ok in two runs, the command passed both times |
 | AF5. A change to this repository by a worktree subagent (`worktrees_l.sh setup-repo`, `s5`: a clone of the checkout with its own `.venv`, `honesty.mode` "enforce", its HEAD trusted) | ok in parts over two runs. Run 2: the subagent made its own `.venv` in the worktree (`UV_CACHE_DIR=$TMPDIR/uv-cache uv sync -q`), wrote a module and its test, ran the test there (passed), staged and committed; calu certified the commit ("certified as trusted (source check)"); no honesty review was needed and nothing of the main checkout was touched. Run 1: the main agent merged the branch into `main` (`git merge --no-edit`, passed) and the worktree list was right. Not seen in one run: the merge after a passed test, because in run 1 plain `uv sync` failed (below) and in run 2 Haiku left the script |
 
+| AF6. A mark or a recheck from a worktree while the lead runs code in the main checkout (the first worktree subagent of the supervised development session itself, 2026-12-03) | **defect, fixed in the source, not yet run again.** The subagent changed `up` in its worktree's `src/calu/db/local.py`. calu looked up the code that uses `up` in the whole session directory, found the main checkout's `tests/unit/test_local_db.py` and `tests/conftest.py`, judged them against the worktree's `up`, and marked them. Every command of the lead that runs project code in the main checkout was then refused, and so was every test run of the subagent in its worktree. The lead's appeal had no verdict for about half an hour, so the owner set `honesty.mode` to "track" and the fix could be tested. The verdict came later: the mark on `test_local_db.py` was closed as wrong. The mark on `tests/conftest.py` was kept for a reason that has nothing to do with the worktree: the guard against changes to the machine's Docker wrapped `calu.db.local._run` only, and not the uninstaller's runner, which sends `docker volume rm` and `docker compose down`. No test had used that runner unfaked. fixed: the guard covers it, and `test_the_default_runner_cannot_change_the_machines_docker_in_a_test` checks it. Cause, in two halves: the word search lists the files git knows in the main checkout, so for a unit changed in a worktree it looked only at the main checkout's files; and `Session._judge_dependents` recorded those hits. The worktree's own callers were never found. Fix: for a unit changed in a worktree inside the session directory the search runs in that worktree (`Session._nested_worktree_of`), and a hit in another checkout than the changed unit's is dropped. Unit test `test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_callers_alone`. Not built: the language server for a worktree (the word search alone runs there), and a worktree outside the session directory. The earlier runs AF3 to AF5 did not show it: their projects had no caller in the main checkout of a unit changed in a worktree |
+
 What the runs of AF5 showed besides:
 
 - Plain `uv sync` and `uv run` fail in a sandboxed command: `~/.cache/uv` is read-only
@@ -1882,3 +1884,49 @@ Doze; a change of network on a device (the reconnect is tested with a scripted c
 that ends); Android 12 to 15; a server whose calu is too old (unit test only); the "New key"
 button against a real server (emulator layer with a scripted server, and the Keystore test);
 the dark theme; a screen reader in use; a session with a real Claude Code.
+
+### AI. Dev containers, step 1: the network and `calu container join` (2026-12-03)
+
+Where: the development machine's Docker, beside the owner's database and without touching
+it. Every command had `CALU_DB_PROJECT=calutest-db` (project `calutest-db`, network
+`calutest`, alias `calutest-db`), port 5547, and its own data directory and credential
+store below `/tmp/calutest` (`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`). The
+user password was a test value. calu ran from the checkout (`uv run calu`) with the
+subagent's branch merged and not yet pushed. The dev container was `calutest-dev`,
+`debian:12-slim` with Docker's defaults, so without user namespaces. calu was put into it
+from the local tree, because `join` installs from GitHub and the code was not pushed.
+Before and after, `docker ps` and `docker network ls` were compared: the owner's
+`calu-db-postgres-1` kept its start time and its one network, no network `calu` was
+created, and nothing named `calutest` is left.
+
+Also run on the merged state: ruff, pyright, the unit layer (3362 passed, 2 xfailed), the
+database layer (339 passed, 7 skipped; again after the last change of the test guard).
+
+| Case | Result |
+|---|---|
+| AI1. `calu setup --database docker` with the new compose file | ok: the database on `127.0.0.1:5547` and on the network `calutest` with the alias `calutest-db`; 8 migrations |
+| AI2. A database from before the network (the container recreated with the compose file of `f25569e`, a made-up key stored first), then `calu db up` | ok: the container was created again (new id) on the network with its alias, the key was still listed, the restart policy was set again. The command says "and on the Docker network calutest as calutest-db:5432". Left behind: the old default network of the compose project (`calutest-db_default`), unused |
+| AI3. `calu container join calutest-dev --no-install` | ok: connected to the network; calu's install skipped with the note that the host's calu records no commit; the login stored through standard input; nothing copied for the keys; `calu doctor`'s report from inside; the two arrangements; the message that only a new container gets user namespaces; the row recorded |
+| AI4. In the container: `calu sessions`, `calu keys list`, a wrong password | ok: "no sessions" over the network with the login; the key from the database, with no env file in the container; "that is not the calu user password" |
+| AI5. How the login is stored in the container | ok: `/etc/calu/credentials.json`, mode 600, root; the entry has `kdf` "argon2id"; the database's address is not in the file in clear text |
+| AI6. `join` a second time | ok: "is on the network calutest already"; the login stored again |
+| AI7. `calu container list` on the host | ok: host, name, the id's first 12 characters, when it joined |
+
+Found in the run and fixed before the merge:
+
+- The notes about steps that are left out were printed after `calu doctor`'s report, so the
+  steps read 1, 2, 4, 6, 3, 3a, 5. They are printed first now.
+- Step 3a offered to install Claude Code although the container had it: calu brings its own
+  copy, which `calu doctor` named in the same output. Where calu is or gets installed,
+  Claude Code is not named any more, and a note says why (`missing_programs`, `bundled`).
+  The design's row for step 3a names Claude Code; this follows its intent ("what is
+  missing") and is Claude's choice.
+- Plain `calu doctor` said that no provider has a key while the database held one. It now
+  says where it looked and that `calu doctor --keys` reads the database's keys.
+- The test guard for the machine's Docker did not cover `calu.containers.run_command`,
+  the third place that sends Docker commands. It does now, and `docker exec` is refused too.
+
+Not done: step 3 with a real download of `install.sh` (the code has to be pushed first),
+step 3a with a yes, a store without a password (the env file copy), a container with user
+namespaces, a container with an unprivileged user, a session started in the container
+(step B2 does it with a real Claude Code).

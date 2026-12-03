@@ -151,6 +151,7 @@ describe('parseWebviewMessage', () => {
     expect(parseWebviewMessage({ type: 'editChecker', route: 'edit' })).toEqual({ type: 'editChecker', route: 'edit' });
     expect(parseWebviewMessage({ type: 'setModel', model: 'sonnet' })).toEqual({ type: 'setModel', model: 'sonnet' });
     expect(parseWebviewMessage({ type: 'setEffort', effort: 'xhigh' })).toEqual({ type: 'setEffort', effort: 'xhigh' });
+    expect(parseWebviewMessage({ type: 'setReportVerbosity', level: 'detailed' })).toEqual({ type: 'setReportVerbosity', level: 'detailed' });
     expect(parseWebviewMessage({ type: 'setLevel', level: 'writes' })).toEqual({ type: 'setLevel', level: 'writes' });
     expect(parseWebviewMessage({ type: 'setPause', paused: true })).toEqual({ type: 'setPause', paused: true });
     expect(parseWebviewMessage({ type: 'setPause', paused: 'true' })).toBeUndefined();
@@ -196,6 +197,7 @@ describe('parseWebviewMessage', () => {
       { type: 'editChecker', name: 7 },
       { type: 'setModel', model: 'm'.repeat(101) },
       { type: 'setEffort', effort: 'extreme' },
+      { type: 'setReportVerbosity', level: 'chatty' },
       { type: 'setLevel', level: 'custom' },
       { type: 'openFile', path: 3 },
       { type: 'openToolFile', toolUseId: 't', index: -1 },

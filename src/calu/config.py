@@ -501,6 +501,10 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 """Reasoning effort levels of Claude Code (`--effort`, `/effort`)."""
 
 
+ReportVerbosity = Literal["default", "technical", "detailed"]
+"""How much Claude reports while it works (`claude.report_verbosity`, `calu.reporting`)."""
+
+
 PermissionMode = Literal["default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]
 """Claude Code's permission modes, as `claude.permission_mode` and `--permission-mode` take them."""
 
@@ -572,6 +576,17 @@ class ClaudeConfig(ConfigModel):
     effort: Effort | None = None
     """Reasoning effort of the Claude session ("low" to "max"); None uses Claude Code's
     default. `calu run --effort` overrides it for one session."""
+    report_verbosity: ReportVerbosity = "default"
+    """How much Claude reports while it works.
+
+    With "default" Claude Code gets no instruction and reports as it does for a product owner.
+    "technical" asks for a concise technical account between tool calls and of each important
+    decision, for a tech lead. "detailed" asks for function names, entry points and design
+    decisions with links and line numbers, for a pair programmer.
+
+    The instruction (`calu.reporting`) is appended to the system prompt at the start of a
+    session. A change during a run reaches Claude at once, as a message of calu's own. A change
+    back to "default" sends a message that revokes the earlier instruction."""
     setting_sources: list[str] = Field(default_factory=lambda: ["user", "project", "local"])
     """Which of Claude Code's own settings files it reads ("user", "project", "local"). All of
     them by default, as a plain `claude` does: calu wraps Claude Code and leaves how it loads
@@ -1348,6 +1363,14 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    worktrees: bool = True
+    """Whether Claude Code may make git worktrees of its own (requirement 99). That covers a
+    subagent started with isolation "worktree", and the `EnterWorktree` tool.
+
+    With False, calu refuses such a call (`calu.gate`, `WORKTREES_OFF`). The settings note then
+    tells Claude to work in the project's checkout. A change applies to a running session at
+    once. A `git worktree add` in a shell command is not covered: the command checker judges
+    it like any command."""
     escalation_timeout_s: float = Field(default=8 * 3600, ge=0)
     """How long an escalation waits for a human before the session stops.
 

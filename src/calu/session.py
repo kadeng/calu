@@ -207,6 +207,7 @@ from calu.config import (
     ChangesConfig,
     CheckerConfig,
     Effort,
+    ReportVerbosity,
     default_appeal_model,
     default_model,
 )
@@ -338,6 +339,7 @@ from calu.refindex.lsp import LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
 from calu.refindex.servers import ServerKind, kind_for, locate
+from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.statusbar import Statusbar
@@ -4882,11 +4884,38 @@ class Session:
             self._appeal_running = False
             await self._tell_late()
 
+    async def _tell_reporting(self, level: ReportVerbosity) -> None:
+        """Tell the main agent at once that the user chose another reporting level.
+
+        The message (`calu.reporting.change_message`) is one of calu's own
+        (`ClaudeRunner.send_note`): during a turn it arrives after the running tool calls,
+        while the session is idle it starts a turn. Nothing is sent while no run is active
+        or the run is still starting; the next start puts the level into the system prompt.
+
+        Side effects: writes to the runner; marks the session busy when it was idle. Never
+        raises: a failed write is logged.
+
+        Args:
+            level: The level chosen now.
+        """
+        runner = self.runner
+        if runner is None or self._run_state.run_done.is_set() or self.state == "starting":
+            return
+        idle = self.state == "idle"
+        try:
+            await runner.send_note(change_message(level))
+        except Exception:
+            log.exception("telling Claude of the new reporting level failed")
+            return
+        if idle:
+            await self._mark_busy()
+
     def _settings_notice(self) -> str:
         """Give the settings note when the main agent has not read this version of it.
 
-        The note says whether the checkers run, when an edit is checked and what code
-        honesty does (`calu.briefing.settings_note`). It goes as hook context of the main
+        The note says whether the checkers run, when an edit is checked, what code honesty
+        does and whether git worktrees are allowed (`calu.briefing.settings_note`). It goes
+        as hook context of the main
         agent's first checked tool call of a run, whatever the verdict, and again whenever
         it would read differently, whatever changed the settings: a reload of the stored
         ones, or a client that switched the checkers for this session. As context of a call
@@ -5149,8 +5178,10 @@ class Session:
         settings apply to the calls whose check begins afterwards (`CallLocks.reconfigure`). The
         settings of the running Claude session itself (model, effort, permission mode) are not
         changed, because Claude Code reads them when the session starts; they apply to the next
-        `start`. A changed `traces` section ends the running trace file and, if tracing is on,
-        starts a new one (`_follow_traces`). A changed `statusbar.lines` is sent to the
+        `start`. The exception is `claude.report_verbosity`: a changed level is taken over,
+        and during a run Claude hears of it at once (`_tell_reporting`). A changed `traces`
+        section ends the running trace file and, if tracing is on, starts a new one
+        (`_follow_traces`). A changed `statusbar.lines` is sent to the
         clients at once as `statusbar.update`, while a run is active.
 
         The auto-escalation categories follow the stored ones only when the stored ones
@@ -5161,6 +5192,10 @@ class Session:
             settings: The newly loaded settings.
         """
         claude = self.config.claude
+        reporting = settings.config.claude.report_verbosity
+        if reporting != claude.report_verbosity:
+            claude = claude.model_copy(update={"report_verbosity": reporting})
+            self._spawn(self._tell_reporting, reporting)
         traced = self._trace_settings()
         auto = self.config.auto_escalate
         lines = self.config.statusbar.lines
@@ -5371,6 +5406,7 @@ class Session:
             project=self.project,
             model=self.config.claude.model,
             effort=self.config.claude.effort,
+            report_verbosity=self.config.claude.report_verbosity,
             agents=list(self.runner.agents.values()) if self.runner else [],
             escalations=self.desk.requests(),
             queue=[message for message, _ in self._run_state.queue],
@@ -9301,6 +9337,32 @@ class Session:
             index.close()
         self._navigators.clear()
 
+    def _nested_worktree_of(
+        self, change: ContractChange
+    ) -> tuple[Path, str, ContractChange] | None:
+        """Say where to look for the users of a unit that changed in a nested git worktree.
+
+        The word search of the session directory lists the files git knows in the main
+        checkout. The files of a worktree below it are not among them, so the users of a
+        unit changed there are searched in that worktree.
+
+        Args:
+            change: The changed unit, with its path relative to the session directory.
+
+        Returns:
+            (the worktree's root, its label such as `.claude/worktrees/wta`, the change with
+            its path relative to that root) when the changed file lies in a git worktree
+            inside the session directory. None for the main checkout, for a worktree outside
+            the session directory and for a file in no checkout.
+        """
+        own = self.checkouts.of(change.path)
+        if own is None or own.main or own.outside:
+            return None
+        label = own.label.rstrip("/")
+        if not change.path.startswith(f"{label}/"):
+            return None
+        return own.root, label, replace(change, path=change.path[len(label) + 1 :])
+
     async def _judge_dependents(
         self,
         changes: Sequence[ContractChange],
@@ -9313,7 +9375,14 @@ class Session:
         `honesty.dependents_timeout_s`, and not beyond `deadline` if one is given. If that
         runs out or fails, the word search alone is asked, and every hit counts. The units
         around the places are recorded in the honesty state (`HonestyState.add_recheck`),
-        except those in a file of `judged`.
+        except those in a file of `judged` and those in another checkout than the changed
+        unit's. Each git worktree has its own copy of every file. So code in the main
+        checkout uses the main checkout's unit, not the one a subagent changed in its
+        worktree.
+
+        For a unit changed in a git worktree inside the session directory
+        (`_nested_worktree_of`), the word search alone runs, in that worktree, and every hit
+        counts. No language server and no model is asked there.
 
         Side effects: reads the project's files, may ask a language server and make model
         calls, changes the honesty state, emits `log` events and `honesty.update`. The agent
@@ -9331,28 +9400,42 @@ class Session:
         cfg = self.config.honesty
         try:
             for change in changes:
-                index = self._dependents_index(change.path)
-                limit = cfg.dependents_timeout_s
-                if deadline is not None:
-                    limit = min(limit, deadline - anyio.current_time())
-                try:
-                    # No time left: `fail_after` with a tiny limit times out at the first
-                    # wait of the search.
-                    with anyio.fail_after(max(limit, 0.001)):
-                        found = await find_dependents(index, self.workspace, change)
-                except Exception as exc:
-                    why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
-                    await self._emit_safely(
-                        Log(
-                            level="warning",
-                            message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
+                nested = self._nested_worktree_of(change)
+                if nested is not None:
+                    root, label, local = nested
+                    inside = await find_dependents(SearchIndex(root), root, local)
+                    found = replace(
+                        inside,
+                        units=tuple((f"{label}/{path}", symbol) for path, symbol in inside.units),
+                    )
+                else:
+                    index = self._dependents_index(change.path)
+                    limit = cfg.dependents_timeout_s
+                    if deadline is not None:
+                        limit = min(limit, deadline - anyio.current_time())
+                    try:
+                        # No time left: `fail_after` with a tiny limit times out at the
+                        # first wait of the search.
+                        with anyio.fail_after(max(limit, 0.001)):
+                            found = await find_dependents(index, self.workspace, change)
+                    except Exception as exc:
+                        why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
+                        await self._emit_safely(
+                            Log(
+                                level="warning",
+                                message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
+                            )
                         )
-                    )
-                    found = await find_dependents(
-                        SearchIndex(self.workspace), self.workspace, change
-                    )
+                        found = await find_dependents(
+                            SearchIndex(self.workspace), self.workspace, change
+                        )
                 await self._warn_unconfined()
-                units = [unit for unit in found.units if unit[0] not in judged]
+                own = self.checkouts.of(change.path)
+                units = [
+                    unit
+                    for unit in found.units
+                    if unit[0] not in judged and self.checkouts.of(unit[0]) == own
+                ]
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(
                         self._state_for_path, self.workspace / change.path

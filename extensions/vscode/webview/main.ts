@@ -62,8 +62,10 @@ import {
   CLAUDE_MODELS,
   HONESTY_MODES,
   MAX_TEXT,
+  REPORT_VERBOSITIES,
   type ChatSettings,
   type ClaudeEffort,
+  type ReportVerbosity,
   type HonestyMode,
   type HostMessage,
   type OutgoingImage,
@@ -1529,7 +1531,7 @@ function updateActivity(): void {
 // ------------------------------------------------------------------ composer
 
 /**
- * Build the left part of the composer footer: model, effort and the context meter.
+ * Build the left part of the composer footer: model, effort, reporting level and the context meter.
  *
  * @returns The controls.
  */
@@ -1541,6 +1543,9 @@ function buildFooterControls(): HTMLElement[] {
   const effort = view.session.effort ?? 'default';
   const efforts: [string, string][] = CLAUDE_EFFORTS.map((e) => [e, e === 'default' ? 'effort: default' : e]);
   if (!(CLAUDE_EFFORTS as readonly string[]).includes(effort)) efforts.push([effort, effort]);
+  const reportings: [string, string][] = REPORT_VERBOSITIES.map((r) => [r, r === 'default' ? 'reporting: default' : r]);
+  const reportTitle =
+    'Report verbosity: default (as for a product owner), technical (for a tech lead), detailed (for a pair programmer). A running session hears of a change at once.';
   const phase = sessionPhase(view.session.state);
   const meter = usageMeter(view.usage, attached && (phase === 'busy' || phase === 'waiting'));
   const usage = actionButton('', 'usage', {
@@ -1559,6 +1564,7 @@ function buildFooterControls(): HTMLElement[] {
   return [
     buildSelect('model', 'header-model', 'Model of the running session', models, model, !attached),
     buildSelect('effort', 'header-effort', 'Thinking effort (applies to sessions started from now on)', efforts, effort, false),
+    buildSelect('reporting', 'header-reporting', reportTitle, reportings, view.session.reportVerbosity, false),
     usage,
   ];
 }
@@ -1731,7 +1737,7 @@ function renderComposer(): void {
   sideButton.classList.toggle('has-waiting', waiting > 0);
   renderStatusbar(attached);
 
-  setSection(footerSlot, JSON.stringify([view.session.model, view.session.effort, view.usage, attached, busy]), buildFooterControls);
+  setSection(footerSlot, JSON.stringify([view.session.model, view.session.effort, view.session.reportVerbosity, view.usage, attached, busy]), buildFooterControls);
   if (openPopupId() === 'usage') refreshPopup('usage', buildUsagePopover());
 
   setSection(thumbsSlot, attachments.map((a) => a.data.length).join(','), () =>
@@ -2681,7 +2687,7 @@ function onContextMenu(event: MouseEvent): void {
 }
 
 /**
- * Handle a changed selector: model, effort, supervision level or permission mode.
+ * Handle a changed selector: model, effort, reporting level, supervision level or permission mode.
  *
  * @param event A `change` event anywhere in the document.
  * @returns Nothing.
@@ -2698,6 +2704,8 @@ function onChange(event: Event): void {
   if (target.dataset.select === 'model' && value) vscode.postMessage({ type: 'setModel', model: value });
   else if (target.dataset.select === 'effort' && (CLAUDE_EFFORTS as readonly string[]).includes(value)) {
     vscode.postMessage({ type: 'setEffort', effort: value as ClaudeEffort });
+  } else if (target.dataset.select === 'reporting' && (REPORT_VERBOSITIES as readonly string[]).includes(value)) {
+    vscode.postMessage({ type: 'setReportVerbosity', level: value as ReportVerbosity });
   } else if (target.dataset.select === 'level' && value) vscode.postMessage({ type: 'setLevel', level: value as LevelId });
   else if (target.dataset.select === 'permission' && (PERMISSION_MODES as readonly string[]).includes(value)) {
     vscode.postMessage({ type: 'setPermissionMode', mode: value as PermissionModeId });

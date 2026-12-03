@@ -147,9 +147,9 @@ folder.
   as the session accepted it. Until Claude has read it, a note below it says so. A comment
   Claude has read is part of the conversation's record and is shown again after a reload.
 - **Ask Claude About This** (Ctrl+Alt+A, or the context menu of an editor): a question about
-  the selected lines, or the cursor's line, of a file in a root folder. The question is typed
-  into an input box. A thread opens at the lines, with the question and the answer, which is
-  rewritten while it grows; a line in italics says what the session does ("Reading
+  the selected lines, or the cursor's line, of a file in a root folder. A thread opens at the
+  lines, and its reply box takes the question. The thread then shows the question and the
+  answer, which is rewritten while it grows; a line in italics says what the session does ("Reading
   src/app.py"). A place the answer names, such as `src/app.py:12`, is a link to that line.
   The thread's reply box sends a follow-up question. Its title has "Stop the Answer" while
   an answer is written and "Close the Question" always.
