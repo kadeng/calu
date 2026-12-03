@@ -2950,6 +2950,29 @@ async def test_with_check_edits_after_an_edit_is_written_first_and_its_refusal_i
     assert "src/parser.py, written by an edit tool, was checked after the write" in logs(rec)
 
 
+async def test_with_check_edits_after_an_edit_that_changes_nothing_is_not_checked(repo: Path):
+    """`changes.check_edits` "after", honesty off. The file already holds a line the
+    stand-in edit checker refuses (`calu:deny`), and the edit writes the same text again.
+    There is no change to judge: no remark, no turn of calu's own, no log line."""
+    text = CHANGED + "# calu:deny\n"
+    (repo / "src/parser.py").write_text(text, encoding="utf-8")
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", text), {"sleep": 0.3}, bash("ls")]],
+        mode="off",
+        check_edits="after",
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        await anyio.sleep(0.3)
+        await session.stop()
+    assert "checked afterwards" in checks(rec)[0].reason
+    assert [e.text for e in rec.of(UserInput) if e.source == "system"] == []
+    assert "was checked after the write" not in logs(rec)
+
+
 async def test_with_check_edits_after_the_honesty_checker_marks_the_edit_afterwards(repo: Path):
     """`changes.check_edits` "after", honesty "track": the honesty checker judges the
     written file in the background and opens its mark there. With "before" the same
