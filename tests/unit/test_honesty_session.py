@@ -2508,10 +2508,11 @@ async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: P
     assert "changed by a command" not in logs(rec)
 
 
-async def test_a_file_that_is_not_text_and_not_tracked_does_not_count_as_unreviewed(repo: Path):
-    """Compiled output in a project that does not ignore it (requirement 71): an untracked
-    file with a NUL byte is left out of the unreviewed files. An untracked text file
-    counts, and so does a tracked file that is not text once it changes."""
+async def test_a_file_that_is_not_text_does_not_count_as_unreviewed(repo: Path):
+    """Requirement 71: a file with a NUL byte near its start is left out of the unreviewed
+    files. That holds for compiled output nobody tracks, for a tracked file that changes,
+    and for a new file that is staged (a `.jar`). Text counts: a new source file, and text
+    in UTF-16 with its byte-order mark, which holds NUL bytes too."""
     (repo / "data.bin").write_bytes(b"\x00\x01first")
     git(repo, "add", "data.bin")
     git(repo, "commit", "-q", "-m", "a tracked file that is not text")
@@ -2520,8 +2521,27 @@ async def test_a_file_that_is_not_text_and_not_tracked_does_not_count_as_unrevie
     (repo / "src" / "__pycache__" / "parser.cpython-314.pyc").write_bytes(b"\xcb\r\r\n\x00\x00code")
     (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
     (repo / "data.bin").write_bytes(b"\x00\x01second")
+    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x14\x00\x00\x00\x08\x00classes")
+    git(repo, "add", "wrapper.jar")
+    (repo / "tool.ps1").write_bytes("Remove-Item build\n".encode("utf-16"))
     snapshot = await session.honesty_snapshot()
-    assert snapshot.unreviewed.paths == ("data.bin", "src/new.py")
+    assert snapshot.unreviewed.paths == ("src/new.py", "tool.ps1")
+    assert snapshot.unreviewed.restage == ()
+
+
+async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(repo: Path):
+    """A commit records what the index holds. A `.jar` whose staged content is another one
+    than the working file's counts until it is staged again, and is named for that."""
+    session, _rec, _store = await session_on(repo, [], mode="track")
+    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00first")
+    git(repo, "add", "wrapper.jar")
+    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00second")
+    behind = (await session.honesty_snapshot()).unreviewed
+    assert behind.paths == ("wrapper.jar",) and behind.restage == ("wrapper.jar",)
+    assert behind.only_restage
+
+    git(repo, "add", "wrapper.jar")
+    assert (await session.honesty_snapshot()).unreviewed.paths == ()
 
 
 async def test_a_step_that_needs_a_clean_state_waits_for_a_running_review(repo: Path):

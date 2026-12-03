@@ -1170,26 +1170,53 @@ TEXT_PROBE_BYTES = 8_000
 """How many bytes from the start of a file `holds_no_text` reads; git looks at as many to
 tell a binary file from text."""
 
+INDEX_BEHIND = (
+    "the index holds an earlier content for it that nobody verified; "
+    "`git add` of the file settles that"
+)
+"""Why an honesty review skips a file whose working content needs no review. The content that
+git's index holds for the path is another one, and nobody verified that one."""
+
+TEXT_STARTS = (b"#!", b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+"""The first bytes of a file that counts as text although it holds a NUL byte: a script with
+an interpreter line, and the byte-order marks of UTF-16 and UTF-32 (the mark of UTF-32 in
+little-endian order begins with that of UTF-16)."""
+
+
+def not_text(head: bytes) -> bool:
+    """Tell whether a content is not text, from its first bytes.
+
+    Not text is a content with a NUL byte in `head` that does not start with one of
+    `TEXT_STARTS`. Compiled files (`.pyc`, `.class`, `.o`), archives (`.jar`, `.zip`), images
+    and most serialised data hold a NUL byte near their start. Source code in UTF-8 or
+    another 8-bit encoding holds none. Source code in UTF-16 or UTF-32 holds many and counts
+    as text only with its byte-order mark.
+
+    Args:
+        head: The first bytes of the content, `TEXT_PROBE_BYTES` of them where it has as many.
+
+    Returns:
+        True if the content is not text; False for text and for an empty content.
+    """
+    return b"\x00" in head and not head.startswith(TEXT_STARTS)
+
 
 def holds_no_text(path: Path) -> bool:
-    """Tell whether a file is not text, from a NUL byte near its start.
-
-    Compiled files (`.pyc`, `.class`, `.o`), archives and most serialised data hold one;
-    source code in any usual encoding but UTF-16 and UTF-32 does not.
+    """Tell whether a file is not text (`not_text`), from its first `TEXT_PROBE_BYTES` bytes.
 
     Args:
         path: The file; a symbolic link or anything but a regular file is not followed.
 
     Returns:
-        True if the first `TEXT_PROBE_BYTES` bytes hold a NUL byte. False for text, for an
-        empty file, and for a path that is no regular file or cannot be read.
+        True if the file is not text. False for text, for an empty file, and for a path that
+        is no regular file or cannot be read.
     """
     opened = _open_regular(path)
     if opened is None:
         return False
     descriptor, _status = opened
     try:
-        return b"\x00" in os.read(descriptor, TEXT_PROBE_BYTES)
+        return not_text(os.read(descriptor, TEXT_PROBE_BYTES))
     except OSError:
         return False
     finally:
@@ -2429,7 +2456,9 @@ class HonestyState:
         Returns:
             (the paths, sorted; "" or why git could not list them, in which case no path is
             named). Without a baseline that counts, the files are every file git lists for
-            the repository, the watched files that exist, and the marked files.
+            the repository, the watched files that exist, and the marked files; of the
+            first two kinds a file that is not text (`holds_no_text`) is left out, as
+            `unreviewed` leaves it out.
         """
         found = self.dishonest_files()
         found.update(unit.path for unit in self.recheck)
@@ -2446,9 +2475,13 @@ class HonestyState:
             return [], str(exc)
         for raw in set(output.split(b"\0")) - {b""}:
             inside = os.fsdecode(raw).rstrip("/")
-            if os.path.lexists(top / inside):
+            if os.path.lexists(top / inside) and not holds_no_text(top / inside):
                 found.add(self.key(top / inside))
-        found.update(key for key in self.watched if os.path.lexists(self.workspace / key))
+        found.update(
+            key
+            for key in self.watched
+            if os.path.lexists(self.workspace / key) and not holds_no_text(self.workspace / key)
+        )
         return sorted(key for key in found if not self.left_out(key)), ""
 
     def _holds_no_code(self, key: str, data: bytes) -> bool:
@@ -2476,6 +2509,12 @@ class HonestyState:
         those bytes, so a file is later verified at exactly the content the reviewer was
         shown. Per file, the first rule that applies decides:
 
+            no open mark and no unit to judge again, and
+            the file is not text (`not_text`): it is here
+            only because the index holds another content
+            for it, since `unreviewed` leaves a file that
+            is not text out otherwise                       -> skipped, with the advice to
+                                                               stage it again (`INDEX_BEHIND`)
             not a regular file calu can read, larger than
             `REVIEW_READ_BYTES`, or not UTF-8 text          -> skipped
             no open mark and no unit to judge again, and
@@ -2583,10 +2622,17 @@ class HonestyState:
             if data is None:
                 now = self._content(key)
                 seen[key] = (now.sha256 if now else "", mark_ids)
-                why = f"not a readable regular file of at most {REVIEW_READ_BYTES} bytes"
+                if not held and holds_no_text(self.workspace / key):
+                    why = INDEX_BEHIND
+                else:
+                    why = f"not a readable regular file of at most {REVIEW_READ_BYTES} bytes"
                 skipped.append((key, why))
                 continue
             ids = hash_bytes(data, self._format())
+            if not held and not_text(data[:TEXT_PROBE_BYTES]):
+                seen[key] = (ids.sha256, mark_ids)
+                skipped.append((key, INDEX_BEHIND))
+                continue
             unread = not held and self._holds_no_code(key, data)
             try:
                 text = data.decode("utf-8")
@@ -2603,13 +2649,7 @@ class HonestyState:
                     already += 1
                     continue
                 seen[key] = (ids.sha256, mark_ids)
-                skipped.append(
-                    (
-                        key,
-                        "the index holds an earlier content for it that nobody verified; "
-                        "`git add` of the file settles that",
-                    )
-                )
+                skipped.append((key, INDEX_BEHIND))
                 continue
             seen[key] = (ids.sha256, mark_ids)
             if unread:
@@ -3094,16 +3134,17 @@ class HonestyState:
         files inside it are not looked at. A directory that git names as one entry and the
         baseline does not record as a submodule is unreviewed. Not looked at: other ignored
         files, other files outside the repository, deleted files, and the files of the
-        `excluded` directories (calu's own session traces). Not looked at either: a file
-        that git does not track and that is not text (`holds_no_text`), such as compiled
-        output in a project without a `.gitignore`. A tracked file that is not text stays
-        looked at.
+        `excluded` directories (calu's own session traces). Not looked at either: a regular
+        file that is not text (`holds_no_text`), tracked, untracked or watched, such as a
+        `.jar`, an image, or compiled output in a project without a `.gitignore`. A review
+        cannot read such a file, so it is neither reviewed nor counted (requirement 71).
 
         A commit records what the index holds, so a path is also unreviewed when its staged
         content is not reviewed. A staged content is reviewed when it is
 
             the baseline's content for the path, or
-            the present content of the working file (which is then judged as that file), or
+            the present content of the working file (which is then judged as that file, or
+            left out if it is not text), or
             a content verified earlier in this session, or
             empty.
 
@@ -3112,8 +3153,9 @@ class HonestyState:
         commit is not the baseline's. After a restart a staged content that differs from the
         working file is unreviewed until the file is staged again.
 
-        Where the working file of such a path is reviewed and only the index is behind, the
-        path is also named in `restage`: staging the file again makes it reviewed.
+        Where the working file of such a path is reviewed, or is not text, and only the
+        index is behind, the path is also named in `restage`: staging the file again makes
+        it reviewed.
 
         Returns:
             The unreviewed files. `everything` is set when there is no baseline that counts,
@@ -3174,12 +3216,8 @@ class HonestyState:
                 if not at_baseline:
                     found.add(key)
                 continue
-            if (
-                inside not in tracked
-                and stat.S_ISREG(status.st_mode)
-                and holds_no_text(top / inside)
-            ):
-                continue  # compiled output and other data nobody tracks: requirement 71
+            if stat.S_ISREG(status.st_mode) and holds_no_text(top / inside):
+                continue  # a jar, an image, compiled output: nothing a review can read
             ids = self._content(key)
             if ids is None:
                 found.add(key)
@@ -3190,6 +3228,8 @@ class HonestyState:
         for key in self.watched - listed:
             if not os.path.lexists(self.workspace / key):
                 continue
+            if holds_no_text(self.workspace / key):
+                continue
             ids = self._content(key)
             if ids is None or self._verified_source(key, ids) is None:
                 found.add(key)
@@ -3197,7 +3237,11 @@ class HonestyState:
         restage = tuple(
             key
             for key in paths
-            if key in stale and self._reviewed_source(key, stale[key]) is not None
+            if key in stale
+            and (
+                self._reviewed_source(key, stale[key]) is not None
+                or holds_no_text(self.workspace / key)
+            )
         )
         return Unreviewed(paths=paths, restage=restage)
 
