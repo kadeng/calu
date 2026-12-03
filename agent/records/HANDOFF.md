@@ -168,8 +168,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   tests the same features in a container, so defects found here are not taken for
   container problems there.
 - **A2b. Done: a path in a checker's words keeps calu's name** (requirement 100,
-  `calu.disguise.NAME`). A dotted module name such as `calu.homes` is still replaced: the
-  owner decided paths only. Unit tests only. The owner's installation has
+  `calu.disguise.NAME`). A dotted module name such as `calu.homes` keeps it too; the
+  owner approved that the same day. Unit tests only. The owner's installation has
   it after the next reinstall; until then this session still reads the cover name in
   paths.
 - **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
@@ -240,7 +240,6 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- Whether dotted names (`calu.homes`) in a checker's words keep the real name as paths do.
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.

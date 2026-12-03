@@ -929,7 +929,8 @@ broken down or extended. Derived requirements and design decisions belong in
 100. A path in a checker's words keeps calu's name (stated 2026-12-03, asked whether a path
     such as `src/calu/x.py` in a checker's own words should keep the real name, because
     Claude was given a path with the cover name in it that names no file): "Paths in a
-    checkers words need to keep calu, yes."
+    checkers words need to keep calu, yes." Asked the same day whether dotted module names
+    such as `calu.homes` keep it too: "I approve".
 101. An Android app (stated 2026-12-03): "In a separate branch: Build an android application
     that can serve as a calu mobile UI through an SSH connection. It should connect to a
     remote server through SSH with it's own ( client-side generated ) SSH key ( which can be
