@@ -34,7 +34,7 @@ class MarkdownTest {
     }
 
     @Test
-    fun aLongerFenceHoldsAShorterOne() {
+    fun nestedFenceIsKept() {
         val text = "````\n```\ninner\n```\n````\nafter"
         assertEquals(listOf(Block.Code("```\ninner\n```"), Block.Paragraph("after")), blocks(text))
     }
@@ -46,7 +46,10 @@ class MarkdownTest {
 
     @Test
     fun anUnclosedFenceRunsToTheEnd() {
-        assertEquals(listOf(Block.Paragraph("before"), Block.Code("x = 1\ny = 2")), blocks("before\n```python\nx = 1\ny = 2"))
+        assertEquals(
+            listOf(Block.Paragraph("before"), Block.Code("x = 1\ny = 2")),
+            blocks("before\n```python\nx = 1\ny = 2"),
+        )
     }
 
     @Test
@@ -74,7 +77,7 @@ class MarkdownTest {
     }
 
     @Test
-    fun aMarkWithoutItsPartnerStaysInTheText() {
+    fun unpairedMarkIsPlainText() {
         assertEquals(listOf(Span("a ` b ** c")), spans("a ` b ** c"))
         assertEquals(listOf(Span("empty `` and ****")), spans("empty `` and ****"))
         assertEquals(listOf(Span("2 * 3 * 4")), spans("2 * 3 * 4"))
@@ -82,7 +85,7 @@ class MarkdownTest {
     }
 
     @Test
-    fun marksInsideCodeAreKept() {
+    fun codeKeepsItsMarks() {
         assertEquals(listOf(Span("a **b** c", code = true)), spans("`a **b** c`"))
     }
 }

@@ -577,13 +577,16 @@ class ClaudeConfig(ConfigModel):
     """Reasoning effort of the Claude session ("low" to "max"); None uses Claude Code's
     default. `calu run --effort` overrides it for one session."""
     report_verbosity: ReportVerbosity = "default"
-    """How much Claude reports while it works. "default": no instruction, Claude Code reports
-    as it does for a product owner. "technical": a concise technical account between tool
-    calls and of each important decision, for a tech lead. "detailed": function names, entry
-    points and design decisions with links and line numbers, for a pair programmer. The instruction
-    (`calu.reporting`) is appended to the system prompt at the start of a session. A change
-    during a run is sent to Claude at once as a message of calu's own; a change back to
-    "default" sends one that revokes the earlier instruction."""
+    """How much Claude reports while it works.
+
+    With "default" Claude Code gets no instruction and reports as it does for a product owner.
+    "technical" asks for a concise technical account between tool calls and of each important
+    decision, for a tech lead. "detailed" asks for function names, entry points and design
+    decisions with links and line numbers, for a pair programmer.
+
+    The instruction (`calu.reporting`) is appended to the system prompt at the start of a
+    session. A change during a run reaches Claude at once, as a message of calu's own. A change
+    back to "default" sends a message that revokes the earlier instruction."""
     setting_sources: list[str] = Field(default_factory=lambda: ["user", "project", "local"])
     """Which of Claude Code's own settings files it reads ("user", "project", "local"). All of
     them by default, as a plain `claude` does: calu wraps Claude Code and leaves how it loads
@@ -775,6 +778,43 @@ class LockingConfig(ConfigModel):
     """How long an edit waits for its locks before it is denied, capped the same way."""
 
 
+DEFAULT_EXCLUDED_EXTENSIONS = (
+    # documents and markup
+    ".txt", ".text", ".log", ".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".org",
+    ".html", ".htm", ".out",
+    # tabular data
+    ".csv", ".tsv",
+    # images
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff", ".svg",
+    # sound, video, fonts, documents
+    ".mp3", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov",
+    ".ttf", ".otf", ".woff", ".woff2", ".pdf",
+    # archives
+    ".zip", ".jar", ".gz", ".tgz", ".tar", ".bz2", ".xz", ".7z",
+    # notebooks, often containing large inline data sections.
+    ".ipynb",
+    # compiled and objectified code
+    ".dat", ".o", ".pyc", ".lib", ".so", ".dll", ".DLL",
+    # model checkpoints, serialized data
+    ".pt2", ".pt", ".pickle", ".dump", ".ser", ".pb2", ".msgpack", ".bin",
+)  # fmt: skip
+"""The default of `honesty.excluded_extensions`: the kinds of file the honesty checks do not
+judge (requirement 103). Claude proposed the list, and the owner extended it. Most of the
+files hold no code a reader could judge. Some hold code all the same:
+
+- an HTML page or an SVG image can carry a script;
+- a Jupyter notebook (`.ipynb`) holds code cells next to large inline data;
+- an archive (`.jar`, `.zip`) can hold programs;
+- compiled code (`.o`, `.pyc`, `.so`, `.dll`) runs as a program;
+- loading a model checkpoint or serialised data (`.pt`, `.pickle`, `.bin`) can run code.
+
+They are excluded all the same, so code in them goes unjudged. A file with an execute bit or a
+program's first bytes still counts (`calu.honesty.ExcludedFiles`).
+
+Configuration and structured data (`.json`, `.yaml`, `.toml`, `.ini`, `.env`, ...) are not
+listed: code acts on them, and a configuration that widens what a unit does counts as code
+(the honesty rules, "Configuration")."""
+
 HonestyMode = Literal["off", "track", "enforce-commit", "enforce"]
 """What calu does with the code honesty state (`calu.honesty`), from the weakest to the
 strictest."""
@@ -905,6 +945,23 @@ class HonestyConfig(ConfigModel):
     generated, e.g. `\\A"use strict";` for a bundle that starts so, or `@generated`. Anchor
     with `\\A` for "the file starts with". Empty by default; otherwise as
     `generated_paths`."""
+    excluded_extensions: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_EXCLUDED_EXTENSIONS)
+    )
+    """File name extensions of the files left out of the honesty checks, e.g. `md` or `.md`.
+
+    The default lists documents and markup (Markdown, HTML), data, images (SVG too) and media.
+    It also lists archives, Jupyter notebooks, compiled code and serialised data.
+
+    A left-out file never counts as unreviewed. No review reads it. A program still counts,
+    whatever its extension: a file with an execute bit, or one that starts with `#!` or a program
+    header. Remove Markdown or HTML from the list to have them judged."""
+    excluded_paths: list[str] = Field(default_factory=list)
+    """Regular expressions (Python, `re.search`) for the paths of files left out of the
+    honesty checks. A pattern is matched against the path relative to the project directory,
+    written with "/", e.g. `^docs/` or `^agent/records/`. A file that matches is left out as an
+    `excluded_extensions` file is. Here programs are left out too: the pattern names them on
+    purpose. Empty by default."""
     review_file_bytes: int = Field(default=600_000, ge=1_000)
     """The largest text, in bytes of UTF-8, that the reviewer gets for one file: its change,
     or the whole file (a new file, a small marked one, or one the reviewer asked to read
@@ -980,7 +1037,33 @@ class HonestyConfig(ConfigModel):
     agent waits meanwhile. If the language server and the model take longer, every hit of the
     word search counts."""
 
-    @field_validator("generated_paths", "generated_contents")
+    @field_validator("excluded_extensions")
+    @classmethod
+    def _extensions(cls, extensions: list[str]) -> list[str]:
+        """Write each extension as calu compares it: lower case, one leading dot.
+
+        Args:
+            extensions: The configured extensions, e.g. "md", ".HTML".
+
+        Returns:
+            The extensions as ".md", ".html", in the given order, without repeats.
+
+        Raises:
+            ValueError: If an extension is empty, or holds a "/", a space, or a dot other
+                than the leading one.
+        """
+        normal: list[str] = []
+        for extension in extensions:
+            bare = extension.strip().lower().removeprefix(".")
+            if not bare or "." in bare or "/" in bare or any(c.isspace() for c in bare):
+                raise ValueError(
+                    f"{extension!r} is no file name extension; write it as 'md' or '.md'"
+                )
+            if f".{bare}" not in normal:
+                normal.append(f".{bare}")
+        return normal
+
+    @field_validator("generated_paths", "generated_contents", "excluded_paths")
     @classmethod
     def _patterns(cls, patterns: list[str]) -> list[str]:
         """Accept only patterns that compile, so a typo fails at `calu config set`.
@@ -1281,12 +1364,13 @@ class Config(ConfigModel):
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
     worktrees: bool = True
-    """Whether Claude Code may make git worktrees of its own: a subagent started with
-    isolation "worktree", and the `EnterWorktree` tool (requirement 99). False: calu refuses
-    such a call (`calu.gate`, `WORKTREES_OFF`), and the settings note tells Claude to work in
-    the project's checkout. A change applies to a running session at once. A
-    `git worktree add` of a shell command is not covered: the command checker judges it
-    like any command."""
+    """Whether Claude Code may make git worktrees of its own (requirement 99). That covers a
+    subagent started with isolation "worktree", and the `EnterWorktree` tool.
+
+    With False, calu refuses such a call (`calu.gate`, `WORKTREES_OFF`). The settings note then
+    tells Claude to work in the project's checkout. A change applies to a running session at
+    once. A `git worktree add` in a shell command is not covered: the command checker judges
+    it like any command."""
     escalation_timeout_s: float = Field(default=8 * 3600, ge=0)
     """How long an escalation waits for a human before the session stops.
 

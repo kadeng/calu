@@ -47,7 +47,7 @@ class BridgeHerdTest {
     }
 
     @Test
-    fun theGreetingNamesTheClientAndReturnsTheServersVersion() = runTest {
+    fun greetingReturnsServerVersion() = runTest {
         val (herd, bridge) = herd(
             "ide.initialize" to """{"bridge_version":"0.9.1","capabilities":["cwd","ping","herd"]}""",
         )
@@ -56,7 +56,7 @@ class BridgeHerdTest {
     }
 
     @Test
-    fun aBridgeWithoutTheHerdRequestsIsTooOld() = runTest {
+    fun oldBridgeIsRefused() = runTest {
         val (herd, _) = herd("ide.initialize" to """{"bridge_version":"0.8.0","capabilities":["cwd","ping"]}""")
         val failure = runCatching { herd.initialize() }.exceptionOrNull()
         assertTrue(failure is TooOld)
@@ -78,7 +78,16 @@ class BridgeHerdTest {
         )
         val waiting = herd.waiting()
         assertEquals(
-            Escalation(7, "s1", "box:/work", "git push", "It publishes.", "**Bash** `git push`", "2026-12-03T10:00:00+00:00", false),
+            Escalation(
+                id = 7,
+                sessionId = "s1",
+                where = "box:/work",
+                about = "git push",
+                reason = "It publishes.",
+                rendered = "**Bash** `git push`",
+                createdAt = "2026-12-03T10:00:00+00:00",
+                unanswerable = false,
+            ),
             waiting[0],
         )
         assertEquals(9, waiting[1].id)
@@ -136,7 +145,17 @@ class BridgeHerdTest {
         )
         val sessions = herd.sessions(all = true)
         assertEquals(true, bridge.requests.single().second.getValue("all").jsonPrimitive.content.toBoolean())
-        assertEquals(SessionInfo("s1", "release", "box:/work", "running", 2, "2026-12-03T09:00:00+00:00", null, false), sessions[0])
+        val running = SessionInfo(
+            id = "s1",
+            name = "release",
+            where = "box:/work",
+            state = "running",
+            openEscalations = 2,
+            startedAt = "2026-12-03T09:00:00+00:00",
+            endedAt = null,
+            stale = false,
+        )
+        assertEquals(running, sessions[0])
         assertEquals("2026-12-02T10:00:00+00:00", sessions[1].endedAt)
         assertTrue(sessions[1].stale)
         assertNull(sessions[0].endedAt)
@@ -145,7 +164,9 @@ class BridgeHerdTest {
     @Test
     fun theHistoryIsAskedForOneSessionAndALimit() = runTest {
         val (herd, bridge) = herd(
-            "ide.herd.history" to """{"turns":[{"index":4,"markdown":"# Turn","started_at":"2026-12-03T09:30:00+00:00"}],"total":12}""",
+            "ide.herd.history" to
+                """{"turns":[{"index":4,"markdown":"# Turn","started_at":"2026-12-03T09:30:00+00:00"}],""" +
+                """"total":12}""",
         )
         val history = herd.history("s1", 50)
         assertEquals(History(listOf(Turn(4, "# Turn", "2026-12-03T09:30:00+00:00")), 12), history)

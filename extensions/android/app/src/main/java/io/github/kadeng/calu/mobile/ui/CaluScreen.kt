@@ -130,8 +130,9 @@ private fun MainScreen(
                             if (entry != Tab.SETTINGS && state.link is Link.Online) controller.refresh()
                         },
                         label = {
-                            // The badge on the icon is not read by a screen reader; the label says the number.
-                            val spoken = tabDescription(entry.label, if (entry == Tab.WAITING) state.waiting.size else 0)
+                            // A screen reader skips the badge on the icon, so the label says the number.
+                            val count = if (entry == Tab.WAITING) state.waiting.size else 0
+                            val spoken = tabDescription(entry.label, count)
                             Text(entry.label, Modifier.semantics { contentDescription = spoken })
                         },
                         icon = {
@@ -217,16 +218,24 @@ private fun LinkQuestions(link: Link, controller: Controller) {
                         },
                     )
                     SelectionContainer {
-                        Text(link.fingerprint, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag(Tags.FINGERPRINT))
+                        Text(
+                            link.fingerprint,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.testTag(Tags.FINGERPRINT),
+                        )
                     }
                     link.previous?.let { Text("Before: $it", style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = controller::trustHostKey, modifier = Modifier.testTag(Tags.CONFIRM)) { Text("Trust") }
+                TextButton(onClick = controller::trustHostKey, modifier = Modifier.testTag(Tags.CONFIRM)) {
+                    Text("Trust")
+                }
             },
             dismissButton = {
-                TextButton(onClick = controller::disconnect, modifier = Modifier.testTag(Tags.CANCEL)) { Text("Cancel") }
+                TextButton(onClick = controller::disconnect, modifier = Modifier.testTag(Tags.CANCEL)) {
+                    Text("Cancel")
+                }
             },
         )
         is Link.Password -> PasswordQuestion(link, controller)
@@ -270,7 +279,9 @@ private fun PasswordQuestion(link: Link.Password, controller: Controller) {
             ) { Text("Unlock") }
         },
         dismissButton = {
-            TextButton(onClick = controller::disconnect, modifier = Modifier.testTag(Tags.CANCEL)) { Text("Cancel") }
+            TextButton(onClick = controller::disconnect, modifier = Modifier.testTag(Tags.CANCEL)) {
+                Text("Cancel")
+            }
         },
     )
 }
