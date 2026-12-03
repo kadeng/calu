@@ -60,11 +60,13 @@ def test_the_settings_note_says_what_holds_now() -> None:
     after = settings_note(
         Config(
             changes=ChangesConfig(check_edits="after"),
-            honesty=HonestyConfig(mode="enforce", appeal_model="m"),
+            honesty=HonestyConfig(mode="enforce"),
         )
     )
     assert "written at once and checked right afterwards" in after
     assert "every command that runs the project's code" in after
     assert "An appeal of honesty marks is offered" in after
+    no_appeal = settings_note(Config(honesty=HonestyConfig(mode="enforce", appeals_per_session=0)))
+    assert "appeal" not in no_appeal
     unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)))
     assert "No checker of tool calls runs" in unchecked and "Edit and Write" not in unchecked

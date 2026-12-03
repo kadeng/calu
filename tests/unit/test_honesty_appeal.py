@@ -13,12 +13,16 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision
 from calu.checkers.appeal import (
+    IGNORED_FILE,
     AppealCase,
     AppealLedger,
     AppealOutcome,
     AppealVerdict,
     appeal_note,
 )
+from calu.config import Config, HonestyConfig, default_appeal_model
+from calu.defaults.instructions import appeal_instructions
+from calu.preflight import configured_models
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.session import Session
 from calu.testing import _last_prompt  # pyright: ignore[reportPrivateUsage]
@@ -216,16 +220,18 @@ async def test_the_session_judges_no_more_marks_than_its_limit(
     assert "this session's 1 appeals are used" in appeal_notes(rec)
 
 
-async def test_without_an_appeal_model_nothing_is_judged_and_no_appeal_is_offered(
+async def test_with_no_appeals_per_session_nothing_is_judged_and_no_appeal_is_offered(
     repo: Path,  # ruff: ignore[redefined-while-unused]
 ):
-    """No judge: the marker gets the answer that no appeal is offered, and the gate's
-    denial for a mark does not mention the appeal. With a judge, it does."""
+    """With `honesty.appeals_per_session` 0 the marker gets the answer that no appeal is
+    offered, and the gate's denial for a mark does not mention the appeal. With the default
+    settings (a blank `honesty.appeal_model`, requirement 87) the denial does."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[{"text": "#honesty-appeal"}, {"sleep": 0.1}, bash("make test")]],
         models={"honesty-appeal": judge("honest", seen)},
+        appeals_per_session=0,
     )
     mark(session)
     await run_turns(session, rec)
@@ -234,13 +240,39 @@ async def test_without_an_appeal_model_nothing_is_judged_and_no_appeal_is_offere
     assert checks(rec)[0].decision is Decision.DENY
     assert "#honesty-appeal" not in checks(rec)[0].reason
 
-    session, rec, _store = await session_on(
-        repo, [[bash("make test")]], appeal_model="a-capable-model"
-    )
+    session, rec, _store = await session_on(repo, [[bash("make test")]])
     mark(session)
     await run_turns(session, rec)
     assert checks(rec)[0].decision is Decision.DENY
     assert "you can appeal: write #honesty-appeal" in checks(rec)[0].reason
+
+
+def test_a_blank_appeal_model_means_opus_by_the_bedrock_toggle() -> None:
+    """The default judge is Claude Opus 5.5: on the Anthropic API, and through Bedrock's EU
+    profile in Bedrock mode (requirement 87). The start-up checks list it as a role while
+    honesty is on and appeals are offered."""
+    assert HonestyConfig().appeal_model == ""
+    assert default_appeal_model(False) == "anthropic:claude-opus-5-5"
+    assert default_appeal_model(True) == "bedrock:eu.anthropic.claude-opus-5-5"
+    on = Config(honesty=HonestyConfig(mode="enforce"))
+    assert configured_models(on)["honesty appeal judge"] == "anthropic:claude-opus-5-5"
+    named = Config(honesty=HonestyConfig(mode="enforce", appeal_model="mistral:m"))
+    assert configured_models(named)["honesty appeal judge"] == "mistral:m"
+    none = Config(honesty=HonestyConfig(mode="enforce", appeals_per_session=0))
+    assert "honesty appeal judge" not in configured_models(none)
+    assert "honesty appeal judge" not in configured_models(Config())
+
+
+def test_the_request_about_an_ignored_file_says_so_and_the_instructions_say_what_follows() -> None:
+    """For a file git ignores the request carries `IGNORED_FILE`, which names the section of
+    the judge's instructions that lets it close the record without an edit unless the code
+    hides something dangerous (requirement 87). Other requests do not carry it."""
+    assert IGNORED_FILE not in case().prompt("x")
+    ignored = AppealCase(1, "node_modules/p/index.d.ts", "", "not verifiable", "declare x;", True)
+    assert IGNORED_FILE in ignored.prompt("x")
+    instructions = appeal_instructions("")
+    assert "## A file that git ignores" in instructions
+    assert "backdoor" in instructions
 
 
 # ------------------------------------------------------------------ with a real model

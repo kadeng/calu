@@ -619,7 +619,9 @@ def test_one_model_for_every_role_covers_the_redaction_agent():
     assert Config().traces.redactor_model == "", "blank is stored; the default applies at use"
 
 
-def test_the_redaction_agents_model_is_checked_for_its_key_only_while_it_runs():
+def test_the_redaction_agent_is_among_the_configured_models_only_while_it_runs():
+    """`configured_models`, which the key check reads, lists the trace redaction agent with
+    its model while traces and their redaction are on, and not otherwise."""
     assert "trace redaction agent" not in preflight.configured_models(Config())
     on = Config(traces=TracesConfig(enabled=True, redactor_model="mistral:mistral-small-2603"))
     assert preflight.configured_models(on)["trace redaction agent"] == "mistral:mistral-small-2603"

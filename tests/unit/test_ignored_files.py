@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from calu.checkers.rules import Rules
-from calu.ignored_files import ignored_named, written_paths
+from calu.ignored_files import ignored_named, is_ignored, written_paths
 
 
 def project(tmp_path: Path) -> Path:
@@ -50,6 +50,17 @@ def test_a_command_after_cd_names_the_ignored_file_from_there(tmp_path: Path) ->
     assert ignored_named("cd build && python tool.py", root, rules, [root]) == [
         root / "build" / "tool.py"
     ]
+
+
+def test_is_ignored_tells_an_ignored_file_from_a_listed_one_and_from_no_repository(
+    tmp_path: Path,
+) -> None:
+    """`is_ignored` is true for a file git ignores, false for a file git lists, and false
+    where git cannot be asked."""
+    root = project(tmp_path)
+    assert is_ignored(root / "build" / "tool.py") is True
+    assert is_ignored(root / "src" / "tool.py") is False
+    assert is_ignored(tmp_path / "elsewhere.py") is False
 
 
 def test_a_file_outside_every_repository_gives_nothing(tmp_path: Path) -> None:
