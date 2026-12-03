@@ -61,6 +61,16 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
    from `e7be343` or later (it holds the fixes of that day; its VSCode extension is the
    build of `~/projects/calu2`). Changes after that commit are not in it. This chat is the
    fork `b84c00d3` of the Claude session `f82f0a88`.
+8. **The Android app** (requirement 101, PLAN D326, `notes/android-app-design.md`,
+   `extensions/android/README.md`): merged into `main` from `feature/android-app` with the
+   owner's leave. It ran in an emulator and against the SSH box (`test-plan.md` AH), never
+   on a phone; the owner has not tried it. With it came D327 (requirement 102): a file that
+   is not text no longer counts as unreviewed, tracked or not. Its containers on the
+   development machine:
+   `calu-android` (toolchain and emulator, image `calu-android:latest`, volume
+   `calu-android-home`) and `calu-sshbox-android` (port 56531). Both can be removed
+   (`extensions/android/scripts/dev.sh down`, `CALU_SSHBOX_NAME=calu-sshbox-android
+   uitest/sshbox/stop.sh`).
 
 ## To remember
 

@@ -1,0 +1,97 @@
+package io.github.kadeng.calu.mobile.ui
+
+import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
+import io.github.kadeng.calu.mobile.herd.SessionInfo
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+/** The test tags of the screens' parts, for UI tests. */
+object Tags {
+    const val HOST = "host"
+    const val PORT = "port"
+    const val USER = "user"
+    const val COMMAND = "command"
+    const val CONNECT = "connect"
+    const val PUBLIC_KEY = "public-key"
+    const val COPY_KEY = "copy-key"
+    const val REGENERATE_KEY = "regenerate-key"
+    const val CONFIRM = "confirm"
+    const val CANCEL = "cancel"
+    const val FINGERPRINT = "fingerprint"
+    const val PASSWORD = "password"
+    const val REMEMBER = "remember"
+    const val LINK_STATUS = "link-status"
+    const val TAB_WAITING = "tab-waiting"
+    const val TAB_SESSIONS = "tab-sessions"
+    const val TAB_SETTINGS = "tab-settings"
+    const val WAITING_LIST = "waiting-list"
+    const val STEP = "step"
+    const val NOTE = "note"
+    const val ALLOW = "allow"
+    const val DENY = "deny"
+    const val DISMISS = "dismiss"
+    const val BACK = "back"
+    const val SESSION_LIST = "session-list"
+    const val SHOW_ENDED = "show-ended"
+    const val HISTORY = "history"
+    const val MORE_HISTORY = "more-history"
+    const val MUTE_STATE = "mute-state"
+    const val MUTE_HOUR = "mute-hour"
+    const val MUTE_FOREVER = "mute-forever"
+    const val UNMUTE = "unmute"
+    const val DISCONNECT = "disconnect"
+
+    /** The tag of the card of the escalation [id] in the list. */
+    fun escalation(id: Int) = "escalation-$id"
+
+    /** The tag of the row of the session [id] in the list. */
+    fun session(id: String) = "session-$id"
+}
+
+/**
+ * How long ago a moment was, in short words.
+ *
+ * @param iso The moment as ISO 8601 with an offset, as the bridge sends it.
+ * @param now Milliseconds since the epoch.
+ * @return "just now", "5 min ago", "3 h ago" or "2 d ago"; "" if [iso] cannot be read.
+ */
+fun age(iso: String, now: Long): String {
+    val then = try {
+        OffsetDateTime.parse(iso).toInstant()
+    } catch (_: DateTimeParseException) {
+        return ""
+    }
+    val minutes = Duration.between(then, Instant.ofEpochMilli(now)).toMinutes()
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} d ago"
+    }
+}
+
+/**
+ * What the settings screen says about the mute.
+ *
+ * @param muteUntil A value of `SettingsStore.muteUntil`.
+ * @param now Milliseconds since the epoch.
+ * @param zone The time zone the end is shown in.
+ */
+fun muteText(muteUntil: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String = when {
+    muteUntil <= now -> "Notifications are on."
+    muteUntil == MUTED_FOREVER -> "Notifications are muted."
+    else -> {
+        val end = Instant.ofEpochMilli(muteUntil).atZone(zone)
+        val sameDay = end.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val pattern = if (sameDay) "HH:mm" else "d MMM, HH:mm"
+        "Notifications are muted until ${end.format(DateTimeFormatter.ofPattern(pattern))}."
+    }
+}
+
+/** The title of a session in the lists: its name, or else the last part of its directory. */
+fun sessionTitle(session: SessionInfo): String =
+    session.name.ifBlank { session.where.substringAfter(':').trimEnd('/').substringAfterLast('/').ifBlank { session.id } }

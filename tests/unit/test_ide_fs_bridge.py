@@ -149,7 +149,8 @@ async def test_the_bridge_names_its_capabilities_answers_pings_and_says_where_it
     git(project, "commit", "-q", "-m", "first")
     async with bridged(project, store) as editor:
         hello = await editor.request("ide.initialize", {"client": "test"})
-        assert hello["capabilities"] == ["cwd", "ping", "paths", "fs", "fs.watch", "question"]
+        expected = ["cwd", "ping", "paths", "fs", "fs.watch", "question", "herd"]
+        assert hello["capabilities"] == expected
         pong = await editor.request("ide.ping", {"nonce": "n-1"})
         assert pong["nonce"] == "n-1" and abs(pong["time"] - time.time()) < 60
         assert (await editor.request("ide.ping"))["nonce"] is None
