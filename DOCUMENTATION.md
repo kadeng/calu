@@ -1061,6 +1061,17 @@ you, it shows their number, for example "calu: 2 waiting".
     uses the password you entered.
 
   With one root folder there is one chat and no tabs, as before.
+- **Remembered sessions.** Each chat remembers the last session it was attached to, per root
+  folder. It forgets it only when you choose **Detach**; a lost connection, a stopped bridge
+  or a failed attach does not. After a window reload the chat attaches to it again. A
+  stopped session is resumed in a new session if a calu server runs.
+  - If that is not possible, the chat asks: a card names the session and the reason. **Restart
+    it** tries again. **New session** starts a blank session in the folder. The running
+    sessions and **Resume a stored conversation…** are on the card too.
+  - If no server answered, the card says to start the server first. With several root
+    folders, the other chats that waited for the server try again by themselves once one
+    chat has attached a session.
+  - A chat that asks while it is not in view marks its tab, but does not count in the badge.
 - **Subagents** are tabs. A message written in a subagent's tab goes to that subagent.
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the

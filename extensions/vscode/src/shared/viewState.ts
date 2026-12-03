@@ -405,13 +405,15 @@ export interface SideExchangeView {
 export interface SetupHint {
   /**
    * Stable id: "calu-missing", "claude-missing", "locked", "database", "server-stopped",
-   * "no-server", "no-session".
+   * "no-server", "reattach-failed", "no-session" (all built by `buildHints` in `hints.ts`;
+   * "reattach-failed" has the action "reattach", which `ChatHost` answers by attaching the
+   * remembered session again, requirement 88).
    */
   id: string;
   level: 'info' | 'warning' | 'error';
   /** One or two sentences that say what is missing and what to do. */
   message: string;
-  action: '' | 'install' | 'startServer' | 'newSession' | 'attach' | 'openSettings' | 'restartBridge' | 'unlock' | 'openLink';
+  action: '' | 'install' | 'startServer' | 'newSession' | 'attach' | 'reattach' | 'openSettings' | 'restartBridge' | 'unlock' | 'openLink';
   /** Button text; "" if `action` is "". */
   actionLabel: string;
   /** For "openLink": the https address. */

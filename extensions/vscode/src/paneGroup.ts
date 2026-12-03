@@ -29,8 +29,9 @@ import * as vscode from 'vscode';
 import { Bridge, inputBoxPasswordDeps } from './bridge';
 import { CHAT_VIEW_ID, ChatViewProvider, renderShellHtml, type ChatOutlet } from './chatView';
 import { ChatHost, type HostUi } from './host/chatHost';
+import { asksAboutSession } from './shared/chatModel';
 import { vscodeSessionsUi } from './sessions';
-import { folderChanges, followEditor, frontAfterChange, paneFolders, paneTabs, tabNames, type FolderRef, type FrontState } from './shared/folderTabs';
+import { folderChanges, followEditor, frontAfterChange, paneFolders, panesToRetry, paneTabs, tabNames, type FolderRef, type FrontState } from './shared/folderTabs';
 import { parseShellMessage, type ChatSettings, type HostMessage, type ShellHostMessage } from './shared/messages';
 import { SharedPassword, type PasswordClient } from './shared/sharedPassword';
 
@@ -149,8 +150,10 @@ export class Pane implements vscode.Disposable {
       deps.ui(this),
       vscodeSessionsUi(deps.output, folder?.uri),
       (id) => void deps.workspaceState.update(key, id ?? undefined),
-      // A reloaded window attaches to the session this folder showed last, if it still runs;
-      // otherwise to the session of the folder, as at a first start.
+      // A reloaded window attaches to the session this folder showed last (the bridge resumes
+      // it through a running server if it stopped); otherwise to the session of the folder.
+      // The id stays stored until the user detaches (requirement 88); if no session is
+      // attached in the end, the chat asks with the "reattach-failed" card.
       remembered || undefined,
     );
     this.host.start();
@@ -206,6 +209,8 @@ export class PaneGroup implements vscode.Disposable {
   private lastBadge = -1;
   /** The keys of the panes whose chat counted as visible at the last check. */
   private visibleKeys = new Set<string>();
+  /** The keys of the panes that had a session attached at the last call of `retryWaiting`. */
+  private attachedKeys = new Set<string>();
   /** True once the notice about folders beyond `MAX_PANES` was shown. */
   private droppedShown = false;
   /** The password prompt and the held password of all panes. */
@@ -409,7 +414,8 @@ export class PaneGroup implements vscode.Disposable {
    * @param key The pane's key.
    * @returns The outlet: `post` wraps the message for the shell; `visible` is true while the
    *   pane is in view and the view is visible; `reveal` is `PaneGroup.reveal`; `stateChanged`
-   *   updates the strip and the badge.
+   *   updates the strip and the badge, and lets the panes that wait for a server try again
+   *   when a pane attached (`retryWaiting`).
    */
   private outlet(key: string): ChatOutlet {
     const group = this;
@@ -419,7 +425,10 @@ export class PaneGroup implements vscode.Disposable {
         return group.view?.visible === true && group.front?.key === key;
       },
       reveal: (bringIntoView: boolean) => this.reveal(key, bringIntoView),
-      stateChanged: () => this.sendPanes(),
+      stateChanged: () => {
+        this.sendPanes();
+        this.retryWaiting();
+      },
     };
   }
 
@@ -435,16 +444,20 @@ export class PaneGroup implements vscode.Disposable {
 
   /**
    * Send the tabs, the pane in view and the pin to the shell if they changed since the last
-   * time, and set the view's badge to the open decisions of all panes.
+   * time, and set the view's badge to the open decisions of all panes. A pane whose chat asks
+   * what to do with its remembered session (`asksAboutSession`, requirement 88) marks its tab
+   * while it is not in view (`paneTabs`), but does not count in the badge.
    *
    * @returns Nothing.
    */
   private sendPanes(): void {
     const waiting: Record<string, number> = Object.create(null) as Record<string, number>;
+    const asking: string[] = [];
     let total = 0;
     for (const pane of this.current) {
       waiting[pane.key] = pane.chat.waiting;
       total += pane.chat.waiting;
+      if (asksAboutSession(pane.chat.state)) asking.push(pane.key);
     }
     const front = this.front;
     if (!front) return;
@@ -454,6 +467,7 @@ export class PaneGroup implements vscode.Disposable {
         this.current.map((p) => p.ref),
         front.key,
         waiting,
+        asking,
       ),
       inView: front.key,
       pinned: this.frontState.pinned,
@@ -467,6 +481,24 @@ export class PaneGroup implements vscode.Disposable {
       this.lastBadge = total;
       this.view.badge = total ? { value: total, tooltip: `${total} step(s) wait for your decision` } : undefined;
     }
+  }
+
+  /**
+   * Let the panes that wait for a server try their remembered session again once another
+   * pane attached a session, which shows that a server answers (`panesToRetry`, requirement
+   * 88). Each such pane gets the chat's `reattach` message, as "Restart it" sends it.
+   *
+   * @returns Nothing. Remembers which panes are attached for the next call.
+   */
+  private retryWaiting(): void {
+    const links = this.current.map((pane) => ({
+      uri: pane.key,
+      attached: pane.host.sessions.attachedId !== null,
+      waitsForServer: pane.host.sessions.reattachFailure?.problem === 'no-server',
+    }));
+    const retry = panesToRetry(links, this.attachedKeys);
+    this.attachedKeys = new Set(links.filter((link) => link.attached).map((link) => link.uri));
+    for (const pane of this.current) if (retry.includes(pane.key)) void pane.host.handle({ type: 'reattach' });
   }
 
   /**

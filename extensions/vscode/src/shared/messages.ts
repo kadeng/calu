@@ -113,6 +113,11 @@ export type WebviewMessage =
   | { type: 'startServer' }
   /** After "The calu server stopped": look for the server again and attach if it runs. */
   | { type: 'retryServer' }
+  /**
+   * "Restart it" on the "reattach-failed" card: attach the remembered session again; the
+   * bridge resumes it in a new session through a running server (requirement 88).
+   */
+  | { type: 'reattach' }
   /** Copy the server command to the clipboard. */
   | { type: 'copyServerCommand' }
   /** Install calu (and uv if missing) after a confirmation. */
@@ -290,6 +295,7 @@ const BARE_TYPES = [
   'detach',
   'startServer',
   'retryServer',
+  'reattach',
   'copyServerCommand',
   'install',
   'restartBridge',

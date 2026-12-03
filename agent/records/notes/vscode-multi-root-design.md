@@ -142,6 +142,46 @@ possibly take the keyboard focus). Section 2b has the measurement the new design
 - **One root folder:** one pane, no tab strip; as today.
 - **More than eight root folders:** the first eight get a pane; a one-time notice says so.
 
+## 3b. Remembered sessions
+
+Requirement 88 (the owner): "The VSCode extension should always remember the last sessions
+that were attached in each tab. On Reload it should try to reattach - if that's not
+possible, it should ask whether to restart them or create new / blank sessions."
+
+- **What a tab remembers.** `Sessions.lastAttachedId`, stored in the workspace state per
+  folder (`paneGroup.ts`, `sessionKey`). It is the session to try again; `attachedId` is the
+  session attached now.
+- **Written** by every successful attach or start, also with the id of the session that
+  resumed it (D280). **Kept** across a failed reattach, a lost link, a bridge exit or
+  restart, and a window reload. **Cleared** only by the user's **Detach**.
+- **When it is tried.** At every connect (`ChatHost.connectWorkspace`): after the bridge
+  started, after an unlock (also the unlock of a pane that is not in view, with the shared
+  password), after Retry. Order: the remembered session, then the folder's running session.
+- **A failure** is recorded in `Sessions.reattachFailure` with its kind (`reattachProblem`
+  in `shared/hints.ts`). Error -32010 (a password is needed) is no failure: a locked bridge
+  tries again after the unlock. Error -32013 (no server answered the resume) also sets
+  `noServer`, so the server help card shows.
+- **The card.** If the failure stands and no session is attached, `buildHints` returns the
+  hint "reattach-failed" in the place of "no-session". Its text (`reattachMessage`) names the
+  session (its title if the session list or the chat's header knows it, else the first 8
+  characters of its id) and the reason in one sentence; without a server a second sentence
+  says to start one first. Buttons (`setupCards`): **Restart it** (message `reattach`:
+  attach the remembered session again; the bridge resumes it through a running server),
+  **New session** (`newSession`), **Resume a stored conversation…** (`attach`), and the list
+  of running sessions. Like "no-session", the card is left out while calu connects or a
+  session request waits. No dialog and no notification.
+- **The tab.** A pane whose chat shows the card (`asksAboutSession`) and is not in view has
+  `FolderTab.asks`: the tab blinks as for a waiting decision, its label and tooltip say that
+  the session could not be attached again. The view's badge still counts only decisions.
+- **The other tabs follow.** When one pane attaches a session, a server answers again. The
+  panes whose remembered session failed because no server answered then try once more by
+  themselves (`panesToRetry` in `shared/folderTabs.ts`, `PaneGroup.retryWaiting`). The
+  owner, 2026-12-03: "Stopped sessions may resume without asking when a server runs". A
+  pane whose retry fails keeps its card and is not tried again until another pane attaches.
+- **The web interface's chat pane** has no workspace state: its `remember` does nothing, and
+  its remembered session is the one named by the page's link (`#session=`). If that session
+  cannot be attached, the same card appears; there are no tabs.
+
 ## 4. What does not change
 
 - The Python side (`calu ide`), the protocol and the database.

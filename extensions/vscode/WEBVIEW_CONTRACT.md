@@ -96,7 +96,7 @@ Use `applyEvent` from `src/shared/viewState.ts` unchanged; never mutate the stat
 | `session {state, sessionId, claudeSessionId, workspace, project, model, effort, backgroundTasks}` | the attached session; `state` is the protocol's (`starting`, `idle`, `running`, `checking`, `tool_call`, `escalated`, `stopped`, `failed`); `sessionPhase()` in `activity.ts` maps it to busy/waiting/... |
 | `sessions {list: SessionEntry[], attachedId, loaded, error?}` | running sessions of the machine for the dropdown (`id, name, directory, state, openEscalations, here, stale`), workspace ones first; refreshed by the host on attach/detach, every 10 s while the view is visible, and on `refreshSessions`. `sessionTitle(entry)` gives the text |
 | `serverHelp {command, tool: tmux/screen/plain, detach, note}` or `null` | how to start `calu serve`; set while nothing is attached. Show it in the empty state with the buttons `startServer` and `copyServerCommand` |
-| `hints: SetupHint[]` | what is missing, most important first: `{id, level, message, action, actionLabel, href?}`. Render each as a line with a button that posts `{type: action}` (or `{type: "openLink", href}` for `openLink`). Ids: `calu-missing`, `claude-missing`, `locked` (calu's user login needs the calu user password; action `unlock`), `database`, `server-stopped` (the link was lost because nothing answers and no server runs: action `startServer`, the card adds `retryServer`), `no-server`, `no-session`. `setupCards(state)` in `chatModel.ts` turns bridge status and hints into the cards of the empty state |
+| `hints: SetupHint[]` | what is missing, most important first: `{id, level, message, action, actionLabel, href?}`. Render each as a line with a button that posts `{type: action}` (or `{type: "openLink", href}` for `openLink`). Ids: `calu-missing`, `claude-missing`, `locked` (calu's user login needs the calu user password; action `unlock`), `database`, `server-stopped` (the link was lost because nothing answers and no server runs: action `startServer`, the card adds `retryServer`), `no-server`, `reattach-failed` (requirement 88: the remembered session could not be attached again; it takes the place of `no-session`; action `reattach`, label "Restart it", the card adds `newSession`, `attach` and the session list), `no-session`. `setupCards(state)` in `chatModel.ts` turns bridge status and hints into the cards of the empty state |
 | `autoEscalate {commands, edits, subagents}` | supervision switches; `levelOf` / `levelLabel` / `LEVELS` in `levels.ts` |
 | `honesty: HonestyInfo` or `null` | code honesty state; `honestyChip(honesty)` gives the header chip (`off` = show nothing) |
 | `honestyStored` | `honesty.mode` as calu's settings store it (`null` = unknown). `honestyStoredNote(honesty, honestyStored)` gives "stored: track" while it differs from the session's mode; the chip then shows both |
@@ -166,9 +166,9 @@ What the webview shows:
   the `ui.starting` card takes its place.
 - While an action other than `history` runs, or a session request waits (`sessionChangeBusy`),
   the session controls wait:
-  - the "no-session" card is left out;
+  - the "no-session" and "reattach-failed" cards are left out;
   - card buttons whose message changes the session are disabled (`changesSession`: attach,
-    newSession, switchSession, retryServer, unlock, rewindBefore, forkBefore,
+    newSession, switchSession, retryServer, reattach, unlock, rewindBefore, forkBefore,
     forkConversation);
   - the session dropdown starts with the text and a spinner, and disables its session rows,
     "New session…", "Resume…" and "Fork";
@@ -203,6 +203,7 @@ What the webview shows:
 | `detach` | | `ide.detach`; the transcript stays |
 | `startServer` | | opens a terminal running `serverHelp.command` |
 | `retryServer` | | after "The calu server stopped": asks `ide.status` again and attaches as at the start if a server runs |
+| `reattach` | | "Restart it" on the "reattach-failed" card: `ide.attach` for the remembered session again; the bridge resumes a stopped one through a running server; a failure updates the card |
 | `copyServerCommand` | | copies that command |
 | `install` | | asks, installs uv if missing and calu, restarts the bridge |
 | `restartBridge` | | stops and starts `calu ide` |

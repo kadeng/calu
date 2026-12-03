@@ -628,6 +628,24 @@ export interface SetupCard {
   short?: string;
 }
 
+/**
+ * Id of the card that asks what to do with a remembered session that could not be attached
+ * again (the hint "reattach-failed" of `buildHints`, requirement 88).
+ */
+export const REATTACH_CARD = 'reattach-failed';
+
+/**
+ * Tell whether the chat asks what to do with its remembered session: the bridge runs, no
+ * session is attached, and `setupCards` shows the `REATTACH_CARD` (not while a session
+ * request waits or calu connects). The pane group marks the tab of such a chat.
+ *
+ * @param state The view state.
+ * @returns True while the card is shown.
+ */
+export function asksAboutSession(state: ViewState): boolean {
+  return state.hints.some((h) => h.id === REATTACH_CARD) && setupCards(state).some((c) => c.id === REATTACH_CARD);
+}
+
 /** Id of the card of a session request that waits for the server (`ViewState.starting`). */
 export const STARTING_CARD = 'starting-session';
 
@@ -677,12 +695,15 @@ export function hintAction(hint: SetupHint): CardAction | undefined {
  *     bridge "running", not attached   -> the host's hints; "server-stopped": Start server
  *                                         (secondary: Retry); "no-server" shows the server command
  *                                         (Open terminal / Copy command), "no-session" lists the
- *                                         running sessions (secondary: Resume a stored conversation…)
+ *                                         running sessions (secondary: Resume a stored conversation…),
+ *                                         "reattach-failed" (`REATTACH_CARD`): Restart it (secondary:
+ *                                         New session, Resume a stored conversation…) and the list
  *     attached                         -> the hints that still apply (e.g. "claude-missing"),
  *                                         as one dismissible line each (`compact`)
- *     a session request waits          -> `startingCard` first; the "no-session" card is left out
+ *     a session request waits          -> `startingCard` first; the "no-session" and
+ *                                         "reattach-failed" cards are left out
  *     else a slow action runs          -> `busyCard` first (one line while attached); while it
- *                                         changes the session, the "no-session" card is left out
+ *                                         changes the session, those two cards are left out
  *     a session request or a slow action that changes the session runs
  *                                      -> the buttons that change the session are disabled
  *
@@ -719,8 +740,17 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
       c.sessionList = true;
       c.secondary = [{ label: 'Resume a stored conversation…', message: { type: 'attach' } }];
     }
+    if (hint.id === REATTACH_CARD) {
+      c.sessionList = true;
+      c.secondary = [
+        { label: 'New session', message: { type: 'newSession' } },
+        { label: 'Resume a stored conversation…', message: { type: 'attach' } },
+      ];
+    }
     return c;
   };
+  // While a session request waits or calu connects, neither card about "no session" is true yet.
+  const noSessionCard = (c: SetupCard): boolean => c.id === 'no-session' || c.id === REATTACH_CARD;
   if (bridge.status === 'missing') {
     const hint = state.hints.find((h) => h.id === 'calu-missing');
     return [
@@ -757,12 +787,12 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
   if (!attached && state.link.status === 'lost' && state.link.cause !== 'unreachable') {
     cards.unshift(card('link-lost', 'warning', `The connection to the session was lost${state.link.message ? `: ${state.link.message}` : '.'}`));
   }
-  if (state.starting) cards = [startingCard(state.starting), ...cards.filter((c) => c.id !== 'no-session')];
+  if (state.starting) cards = [startingCard(state.starting), ...cards.filter((c) => !noSessionCard(c))];
   else {
     const busy = busyText(state);
-    // While calu connects or attaches, "No session is attached" is not true yet: that card is
-    // left out, as for a waiting session request.
-    if (busy) cards = [busyCard(busy, attached), ...(sessionChangeBusy(state) ? cards.filter((c) => c.id !== 'no-session') : cards)];
+    // While calu connects or attaches, "No session is attached" is not true yet: that card and
+    // the "reattach-failed" card are left out, as for a waiting session request.
+    if (busy) cards = [busyCard(busy, attached), ...(sessionChangeBusy(state) ? cards.filter((c) => !noSessionCard(c)) : cards)];
   }
   return sessionChangeBusy(state) ? cards.map(blockSessionActions) : cards;
 }

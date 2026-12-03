@@ -10,15 +10,94 @@
  *       the server stopped       -> "server-stopped" button: Start server (setupCards adds Retry,
  *                                                   chatModel.ts)
  *     no session attached and the server not stopped
- *       ide.start failed with
+ *       ide.start or the reattach failed with
  *         -32013 (no server answered) -> "no-server" button: Start calu server
- *       in every case             -> "no-session"    button: New session
+ *       the remembered session could not be attached again
+ *                                 -> "reattach-failed" button: Restart it (setupCards adds
+ *                                                   New session and the session list)
+ *       else                      -> "no-session"    button: New session
+ *
+ * Remembered sessions (requirement 88, agent/records/notes/vscode-multi-root-design.md,
+ * "Remembered sessions"): a tab keeps the id of its last attached session until the user
+ * detaches. When that session cannot be attached again, the chat asks with the
+ * "reattach-failed" card instead of the plain "no-session" card.
  */
 
-import type { IdeStatusResult } from '../bridgeProtocol';
+import { BridgeError, type IdeStatusResult } from '../bridgeProtocol';
 import { CLAUDE_DOCS_URL } from './bootstrap';
 import { serverStoppedMessage } from './serverLoss';
 import type { SetupHint } from './viewState';
+
+/**
+ * Why the remembered session could not be attached again:
+ *
+ *     "gone"       it no longer runs and the bridge resumed nothing (error -32011)
+ *     "no-server"  it no longer runs and no calu server answered the resume (-32013)
+ *     "refused"    the calu server did not resume it (-32014)
+ *     "database"   calu's database could not be asked (-32017)
+ *     "cancelled"  the user cancelled the resume (-32018)
+ *     "other"      any other error
+ */
+export type ReattachProblem = 'gone' | 'no-server' | 'refused' | 'database' | 'cancelled' | 'other';
+
+/**
+ * Classify the error of a failed reattach (requirement 88).
+ *
+ * @param code The bridge's error code, or `undefined` for an error without one.
+ * @returns The problem; `null` for -32010 (a password is needed): a locked bridge has not
+ *   failed yet, it tries again after the unlock.
+ */
+export function reattachProblem(code: number | undefined): ReattachProblem | null {
+  switch (code) {
+    case BridgeError.NEEDS_PASSWORD:
+      return null;
+    case BridgeError.NO_SESSION:
+      return 'gone';
+    case BridgeError.NO_SERVER:
+      return 'no-server';
+    case BridgeError.SERVER_REFUSED:
+      return 'refused';
+    case BridgeError.NO_DATABASE:
+      return 'database';
+    case BridgeError.START_CANCELLED:
+      return 'cancelled';
+    default:
+      return 'other';
+  }
+}
+
+/** A remembered session that could not be attached again, as `buildHints` names it. */
+export interface ReattachFailed {
+  /** The session's name if the session list knows it, else the first 8 characters of its id. */
+  session: string;
+  /** Why it failed. */
+  problem: ReattachProblem;
+  /** The bridge's error text. */
+  detail: string;
+}
+
+/**
+ * Write the message of the "reattach-failed" card: the session and the reason in one
+ * sentence; for "no-server" a second sentence says that "Restart it" needs a running server.
+ *
+ * @param failed The failure.
+ * @returns The message, e.g. "The session refactor could not be attached again: it no longer
+ *   runs, and no calu server answered to resume it. Start the calu server, then choose
+ *   Restart it."
+ */
+export function reattachMessage(failed: ReattachFailed): string {
+  const detail = failed.detail.trim().replace(/\.+$/, '');
+  const reasons: Record<ReattachProblem, string> = {
+    gone: 'it no longer runs, and calu could not resume its conversation',
+    'no-server': 'it no longer runs, and no calu server answered to resume it',
+    refused: `the calu server did not resume it${detail ? ` (${detail})` : ''}`,
+    database: `calu's database could not be asked${detail ? ` (${detail})` : ''}`,
+    cancelled: 'resuming it was cancelled',
+    other: detail || 'the reason is unknown',
+  };
+  const lead = `The session ${failed.session} could not be attached again: ${reasons[failed.problem]}.`;
+  return failed.problem === 'no-server' ? `${lead} Start the calu server, then choose Restart it.` : lead;
+}
 
 /** Inputs of `buildHints`. */
 export interface HintInput {
@@ -39,6 +118,11 @@ export interface HintInput {
   serverStopped?: boolean;
   /** Local time of the last Retry that found no server ("14:02:11"); null or missing before it. */
   serverRetriedAt?: string | null;
+  /**
+   * The remembered session that the last attempt could not attach again; null or missing if
+   * there is none (requirement 88).
+   */
+  reattachFailed?: ReattachFailed | null;
 }
 
 /**
@@ -46,8 +130,10 @@ export interface HintInput {
  *
  * @param input What is known about the machine and the session.
  * @returns The hints. With calu missing, only that hint. While a session is attached, the
- *   "server-stopped", "no-server" and "no-session" hints are left out; with "server-stopped"
- *   the other two are left out as well.
+ *   "server-stopped", "no-server", "reattach-failed" and "no-session" hints are left out; with
+ *   "server-stopped" the other three are left out as well. With `reattachFailed`, the
+ *   "reattach-failed" hint (message `reattachMessage`, action "reattach", label "Restart it")
+ *   takes the place of "no-session".
  */
 export function buildHints(input: HintInput): SetupHint[] {
   if (input.caluMissing) {
@@ -118,6 +204,16 @@ export function buildHints(input: HintInput): SetupHint[] {
         action: 'startServer',
         actionLabel: 'Start calu server',
       });
+    }
+    if (input.reattachFailed) {
+      hints.push({
+        id: 'reattach-failed',
+        level: 'warning',
+        message: reattachMessage(input.reattachFailed),
+        action: 'reattach',
+        actionLabel: 'Restart it',
+      });
+      return hints;
     }
     hints.push({
       id: 'no-session',

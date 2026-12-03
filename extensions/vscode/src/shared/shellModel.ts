@@ -15,6 +15,9 @@
 
 import { stripShown, type FolderTab } from './folderTabs';
 
+/** The tooltip's second line on a tab with `FolderTab.asks` (requirement 88). */
+const ASKS_TITLE = 'Needs you: the session could not be attached again';
+
 /** What the shell saves with `vscode.setState`: one saved state per pane, by pane key. */
 export interface ShellState {
   panes: Record<string, unknown>;
@@ -169,7 +172,10 @@ export interface StripTab {
   label: string;
   /** True for the pane in view (`aria-current`). */
   current: boolean;
-  /** True while the folder's session needs the user (the tab blinks). */
+  /**
+   * True while the folder's session needs the user, or its chat asks what to do with a
+   * remembered session (`FolderTab.asks`): the tab blinks.
+   */
   attention: boolean;
 }
 
@@ -188,7 +194,8 @@ export interface StripView {
  * @param tabs The panes' tabs, in order.
  * @param pinned True while the pane in view is pinned.
  * @returns `shown` from `stripShown`; one button per tab; the pin's state and label ("Keep
- *   this chat in view" while off, "Follow the active editor" while on).
+ *   this chat in view" while off, "Follow the active editor" while on). A tab blinks
+ *   (`attention`) while decisions wait or while it `asks`; its tooltip then says so.
  */
 export function stripView(tabs: readonly FolderTab[], pinned: boolean): StripView {
   return {
@@ -196,10 +203,10 @@ export function stripView(tabs: readonly FolderTab[], pinned: boolean): StripVie
     tabs: tabs.map((t) => ({
       key: t.uri,
       text: t.text,
-      title: t.waiting > 0 ? `${t.path}\nNeeds you: ${t.waiting} waiting` : t.path,
+      title: t.waiting > 0 ? `${t.path}\nNeeds you: ${t.waiting} waiting` : t.asks ? `${t.path}\n${ASKS_TITLE}` : t.path,
       label: t.label,
       current: t.inView,
-      attention: t.waiting > 0,
+      attention: t.waiting > 0 || t.asks,
     })),
     pin: { pressed: pinned, label: pinned ? 'Follow the active editor' : 'Keep this chat in view' },
   };

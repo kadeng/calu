@@ -6,6 +6,7 @@ import {
   followEditor,
   frontAfterChange,
   newlyWaiting,
+  panesToRetry,
   paneFolders,
   paneTabs,
   stripShown,
@@ -113,9 +114,33 @@ describe('paneTabs', () => {
 
   it("marks the tab of the pane in view and says in the label when a folder's session needs the user", () => {
     expect(paneTabs([A, B], B.uri, { [A.uri]: 2 })).toEqual([
-      { uri: A.uri, text: 'a', path: '/work/a', inView: false, waiting: 2, label: 'a, needs you (2 waiting)' },
-      { uri: B.uri, text: 'b', path: '/work/b', inView: true, waiting: 0, label: 'b' },
+      { uri: A.uri, text: 'a', path: '/work/a', inView: false, waiting: 2, asks: false, label: 'a, needs you (2 waiting)' },
+      { uri: B.uri, text: 'b', path: '/work/b', inView: true, waiting: 0, asks: false, label: 'b' },
     ]);
+  });
+
+  it('marks a folder that asks about its remembered session only while it is not in view, and says why in the label (requirement 88)', () => {
+    const tabs = paneTabs([A, B, C], B.uri, {}, [A.uri, B.uri]);
+    expect(tabs.map((t) => t.asks)).toEqual([true, false, false]);
+    expect(tabs[0].label).toBe('a, needs you: the session could not be attached again');
+    expect(tabs[1].label).toBe('b');
+    // Waiting decisions name the count first.
+    expect(paneTabs([A, B], B.uri, { [A.uri]: 1 }, [A.uri])[0].label).toBe('a, needs you (1 waiting)');
+  });
+});
+
+describe('panesToRetry', () => {
+  const link = (uri: string, attached: boolean, waitsForServer: boolean) => ({ uri, attached, waitsForServer });
+
+  it('names the panes that wait for a server once another pane attached a session (requirement 88)', () => {
+    const panes = [link(A.uri, true, false), link(B.uri, false, true), link(C.uri, false, false)];
+    expect(panesToRetry(panes, new Set())).toEqual([B.uri]);
+  });
+
+  it('names none while no pane attached since the last look, so a failed retry does not repeat', () => {
+    const panes = [link(A.uri, true, false), link(B.uri, false, true)];
+    expect(panesToRetry(panes, new Set([A.uri]))).toEqual([]);
+    expect(panesToRetry([link(B.uri, false, true)], new Set())).toEqual([]);
   });
 });
 

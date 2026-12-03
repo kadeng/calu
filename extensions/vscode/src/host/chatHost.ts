@@ -201,19 +201,33 @@ export class ChatHost implements Disposable {
     this.busy = new BusyTracker((event) => this.dispatch(event));
     this.sessions = new Sessions(
       bridge,
-      (event) => this.dispatch(event),
+      (event) => {
+        this.dispatch(event);
+        // A new session list may name the session of the "reattach-failed" card.
+        if (event.method === 'ui.sessions') this.updateHints();
+      },
       (result, resumed) => this.onAttached(result, resumed),
       () => this.updateHints(),
       sessionsUi,
-      (id) => {
-        const entry = chat.state.sessions.list.find((s) => s.id === id);
-        if (entry) return sessionTitle(entry);
-        return id === chat.state.session.sessionId ? sessionTitle({ id, name: '', directory: chat.state.session.workspace ?? '' }) : undefined;
-      },
+      (id) => this.sessionName(id),
       remember,
       this.busy,
     );
     if (remembered) this.sessions.lastAttachedId = remembered;
+  }
+
+  /**
+   * Name a session for the user.
+   *
+   * @param id The session's id.
+   * @returns Its title (`sessionTitle`) from the session list, else from the chat's header if
+   *   the chat shows that session; `undefined` if neither knows it.
+   */
+  private sessionName(id: string): string | undefined {
+    const state = this.chat.state;
+    const entry = state.sessions.list.find((s) => s.id === id);
+    if (entry) return sessionTitle(entry);
+    return id === state.session.sessionId ? sessionTitle({ id, name: '', directory: state.session.workspace ?? '' }) : undefined;
   }
 
   /**
@@ -462,6 +476,9 @@ export class ChatHost implements Disposable {
       case 'retryServer':
         await this.lookForServer(true);
         return;
+      case 'reattach':
+        await this.reattachRemembered();
+        return;
       case 'restartBridge':
         await this.bridge.restart().catch(() => {});
         return;
@@ -620,6 +637,11 @@ export class ChatHost implements Disposable {
    * bridge reports that it is locked and the chat is visible, the calu user password is asked
    * for (once per bridge).
    *
+   * The remembered session is kept when it cannot be attached (requirement 88), so every
+   * connect tries it first: after an unlock, a Retry, a bridge restart. If it fails for a
+   * reason other than a locked bridge and no session is attached afterwards, the chat shows
+   * the "reattach-failed" card (`Sessions.reattachFailure`, `buildHints`).
+   *
    * While it runs, the chat says which step runs (`ui.busy` "connect"): "Checking the setup…",
    * "Waiting for the calu user password…", "Listing the sessions…"; the attach shows its own
    * text (`Sessions.attach`, `Sessions.reattach`).
@@ -644,6 +666,22 @@ export class ChatHost implements Disposable {
       say(BUSY_TEXT.list);
       await this.sessions.refresh();
     });
+  }
+
+  /**
+   * "Restart it" on the "reattach-failed" card (requirement 88): attach the remembered session
+   * again. The bridge resumes a session that no longer runs in a new session through a running
+   * server (D280); that session's id then replaces the remembered one. A failure updates the
+   * card's reason (`Sessions.reattachFailure`); "no-server" also shows the server help. After
+   * a failure the session list on the card is loaded again (`Sessions.refresh`).
+   *
+   * @returns A promise that resolves when the attempt is over (never rejects).
+   */
+  private async reattachRemembered(): Promise<void> {
+    const remembered = this.sessions.lastAttachedId;
+    const afterSeq = remembered !== null && this.chat.state.session.sessionId === remembered ? this.chat.state.lastSeq : 0;
+    if (await this.sessions.reattach(afterSeq)) return;
+    void this.sessions.refresh();
   }
 
   /**
@@ -879,7 +917,11 @@ export class ChatHost implements Disposable {
   updateHints(): void {
     const sessions = this.sessions;
     const attached = sessions.attachedId !== null;
+    const failure = sessions.reattachFailure;
     const hints = buildHints({
+      reattachFailed: failure
+        ? { session: this.sessionName(failure.sessionId) ?? failure.sessionId.slice(0, 8), problem: failure.problem, detail: failure.detail }
+        : null,
       caluMissing: this.bridge.status === 'missing',
       status: sessions.status,
       attached,

@@ -239,6 +239,70 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it('keeps a session it cannot attach again, asks with the "reattach-failed" card, and "Restart it" retries it (requirement 88)', async () => {
+    let alive = false;
+    const fail = (code: number, text: string) => {
+      throw Object.assign(new Error(text), { code });
+    };
+    const { bridge, view, host, stored } = await started(
+      {
+        'ide.attach': (p) => {
+          if (p.session === 'old1234567' && alive) return { session_id: 'resumed', events: [], complete: true };
+          return fail(-32011, 'no session matches');
+        },
+      },
+      {},
+      'old1234567',
+    );
+    expect(stored).not.toContain(null);
+    expect(host.sessions.lastAttachedId).toBe('old1234567');
+    const hint = view.state.hints.find((h) => h.id === 'reattach-failed');
+    // Not in the session list: the first 8 characters of the id name it.
+    expect(hint?.message).toBe('The session old12345 could not be attached again: it no longer runs, and calu could not resume its conversation.');
+    expect(view.state.hints.some((h) => h.id === 'no-session')).toBe(false);
+    // "Restart it" asks for the remembered session again; the session that resumed it replaces it.
+    alive = true;
+    await host.handle({ type: 'reattach' });
+    expect(bridge.last('ide.attach')).toMatchObject({ session: 'old1234567' });
+    expect(view.state.session.sessionId).toBe('resumed');
+    expect(stored[stored.length - 1]).toBe('resumed');
+    expect(view.state.hints.some((h) => h.id === 'reattach-failed')).toBe(false);
+    host.dispose();
+  });
+
+  it('does not count a locked bridge as a failed reattach, and tries the remembered session again at the next connect (requirement 88)', async () => {
+    let locked = true;
+    const { bridge, view, host, stored } = await started(
+      {
+        'ide.attach': (p) => {
+          if (locked) throw Object.assign(new Error('calu needs the calu user password'), { code: -32010 });
+          return p.session === 'old' ? { session_id: 'old', events: [], complete: true } : ATTACH;
+        },
+      },
+      {},
+      'old',
+    );
+    expect(host.sessions.lastAttachedId).toBe('old');
+    expect(host.sessions.reattachFailure).toBeNull();
+    expect(view.state.hints.some((h) => h.id === 'reattach-failed')).toBe(false);
+    locked = false;
+    await host.connectWorkspace(false);
+    expect(bridge.requests.filter((r) => r.method === 'ide.attach').map((r) => r.params.session)).toEqual(['old', null, 'old']);
+    expect(view.state.session.sessionId).toBe('old');
+    expect(stored).not.toContain(null);
+    host.dispose();
+  });
+
+  it('forgets the remembered session only on the user\'s Detach (requirement 88)', async () => {
+    const { view, host, stored } = await started({ 'ide.attach': (p) => ({ ...ATTACH, session_id: p.session ?? 's1' }) }, {}, 'old');
+    expect(host.sessions.lastAttachedId).toBe('old');
+    await host.handle({ type: 'detach' });
+    expect(host.sessions.lastAttachedId).toBeNull();
+    expect(stored[stored.length - 1]).toBeNull();
+    expect(view.state.hints.some((h) => h.id === 'no-session')).toBe(true);
+    host.dispose();
+  });
+
   it('pauses and resumes the session with pause.set', async () => {
     const { bridge, host } = await started();
     await host.handle({ type: 'setPause', paused: true });

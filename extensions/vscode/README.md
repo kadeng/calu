@@ -54,6 +54,31 @@ chat has its own `calu ide`, which runs in its folder and attaches to that folde
 
 With one root folder there is one chat and no row of tabs.
 
+### Remembered sessions
+
+Each chat remembers the last session it was attached to. The workspace keeps it per root
+folder.
+
+- The chat forgets it only when you choose **Detach**. A lost connection, a stopped bridge or
+  a failed attempt to attach does not make it forget.
+- Each attach or new session replaces it. If calu resumed the session as a new one, the new
+  one is remembered.
+- After a window reload, and whenever the bridge connects again (after the password, after
+  **Retry**), the chat tries the remembered session first, then the folder's running session.
+- If the session stopped and a calu server runs, the bridge resumes its conversation in a new
+  session.
+- If nothing could be attached, the chat asks. A card names the session and says why. It
+  offers **Restart it** (try again; with a running server the conversation is resumed),
+  **New session** (a blank session in this folder), the running sessions and **Resume a
+  stored conversation…**. If no server answered, the card says so; start the server with the
+  card above it, then choose **Restart it**.
+- While a locked chat waits for the password, it has not failed yet: it tries again after the
+  unlock.
+- A chat that asks and is not in view marks its tab like a waiting decision. The badge still
+  counts only the waiting decisions.
+- With several root folders: once one chat has attached a session, the chats that failed
+  because no server answered try their remembered session again by themselves.
+
 ## What the chat shows
 
 - **Earlier turns** of a resumed, forked or rewound conversation stand above the session's own
