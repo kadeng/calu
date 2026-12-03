@@ -45,7 +45,16 @@ fun session(
     where: String = "buildbox:/home/kai/project",
     endedAt: String? = null,
     openEscalations: Int = 0,
-) = SessionInfo(id, name, where, if (endedAt == null) "running" else "ended", openEscalations, "2026-12-03T09:00:00+00:00", endedAt, stale = false)
+) = SessionInfo(
+    id = id,
+    name = name,
+    where = where,
+    state = if (endedAt == null) "running" else "ended",
+    openEscalations = openEscalations,
+    startedAt = "2026-12-03T09:00:00+00:00",
+    endedAt = endedAt,
+    stale = false,
+)
 
 /**
  * A scripted calu server: a [Herd] that keeps its lists in memory.

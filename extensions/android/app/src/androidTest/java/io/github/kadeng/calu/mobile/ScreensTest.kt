@@ -294,7 +294,9 @@ class ScreensTest {
         val herd = FakeHerd().apply {
             allSessions.add(session("a", name = "release", openEscalations = 2))
             allSessions.add(session("b", where = "buildbox:/home/kai/old", endedAt = "2026-12-03T09:30:00+00:00"))
-            turns["a"] = (1..60).map { Turn(it, "## Turn $it\n\nThe user asked for step **$it**.\n\n```\nmake test-$it\n```", "") }
+            turns["a"] = (1..60).map {
+                Turn(it, "## Turn $it\n\nThe user asked for step **$it**.\n\n```\nmake test-$it\n```", "")
+            }
         }
         online(herd)
         compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()

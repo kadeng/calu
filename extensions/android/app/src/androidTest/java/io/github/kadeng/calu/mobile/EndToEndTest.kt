@@ -176,7 +176,9 @@ class EndToEndTest {
             compose.onNodeWithTag(Tags.CONFIRM).performClick()
 
             if (password != null) {
-                compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.PASSWORD).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(30_000) {
+                    compose.onAllNodesWithTag(Tags.PASSWORD).fetchSemanticsNodes().isNotEmpty()
+                }
                 compose.onNodeWithTag(Tags.PASSWORD).performTextInput(password)
                 compose.onNodeWithTag(Tags.CONFIRM).performClick()
             }

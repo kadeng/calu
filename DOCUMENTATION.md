@@ -2202,13 +2202,53 @@ The state is **clean** when there is a baseline, no open mark, no unreviewed fil
 review is required.
 
 **Which files count.** Calu looks at the files git tracks and at untracked files that no
-`.gitignore` excludes. A file that is not text is left out, whether git tracks it or not.
-So a `.jar`, an image, or compiled output such as `__pycache__/*.pyc` in a project without a
-`.gitignore` does not make the state unclean, and a commit may add or change one. Not text
-means a NUL byte in the first 8,000 bytes; a file that begins with `#!` or with a byte-order
-mark of UTF-16 or UTF-32 counts as text all the same. Nobody reads a file that is not text,
-so code in it runs unchecked, as code in an ignored file does.
-Under `enforce` there is one exception, for a file git ignores that a shell command names:
+`.gitignore` excludes. Three kinds of file are left out of the honesty checks, whether git
+tracks them or not:
+
+- **Files that are not text:** a NUL byte in the first 8,000 bytes, such as a `.jar`, an
+  image, or compiled output like `__pycache__/*.pyc` in a project without a `.gitignore`. A
+  file that begins with `#!` or with a byte-order mark of UTF-16 or UTF-32 counts as text all
+  the same.
+- **Files with an extension of `honesty.excluded_extensions`.** By default: documents and
+  markup (`.txt`, `.text`, `.log`, `.md`, `.markdown`, `.rst`, `.adoc`, `.asciidoc`, `.org`,
+  `.html`, `.htm`), tabular data (`.csv`, `.tsv`), images (`.png`, `.jpg`, `.jpeg`, `.gif`,
+  `.bmp`, `.ico`, `.webp`, `.tif`, `.tiff`, `.svg`), sound, video, fonts and PDF (`.mp3`,
+  `.wav`, `.ogg`, `.flac`, `.mp4`, `.webm`, `.mov`, `.ttf`, `.otf`, `.woff`, `.woff2`,
+  `.pdf`), archives (`.zip`, `.jar`, `.gz`, `.tgz`, `.tar`, `.bz2`, `.xz`, `.7z`), and Jupyter
+  notebooks (`.ipynb`), which often carry large inline data. The list also holds compiled
+  code and binary data (`.o`, `.pyc`, `.lib`, `.so`, `.dll`, `.dat`). It holds model
+  checkpoints and serialised data as well (`.pt2`, `.pt`, `.pickle`, `.dump`, `.ser`,
+  `.pb2`, `.msgpack`, `.bin`).
+
+  There is one exception: a program counts, whatever its extension. A program is a file with the
+  execute permission, or one that starts with `#!` or a program header (ELF, Windows,
+  Mach-O, Java class, WebAssembly).
+- **Files whose path matches a pattern of `honesty.excluded_paths`**: regular expressions
+  searched in the path relative to the project directory, e.g. `^docs/`. Empty by default.
+
+A left-out file never makes the state unclean, and a commit may add or change one. No
+honesty review reads it, the honesty checker does not judge an edit of it, and a mark on it
+is closed. So code in such a file goes unchecked, as code in an ignored file does:
+
+- a script in an HTML page or an SVG image,
+- the code cells of a notebook,
+- a program inside an archive,
+- compiled code, such as a `.so` or `.pyc` file without the execute permission,
+- code that runs when a model checkpoint or serialised data is loaded.
+
+To have Markdown, HTML or notebooks judged, set the extension list without them:
+
+```bash
+calu config set honesty.excluded_extensions '[".txt", ".csv", ".png", ".jpg", ".pdf", ".zip", ".jar"]'
+calu config set honesty.excluded_paths '["^docs/", "^agent/records/"]'
+```
+
+Configuration and structured data (`.json`, `.yaml`, `.toml`, `.ini`, `.env`) are not in the
+default list, because code acts on configuration. `.pkl` and `.npy` are not on it either. Add
+them if your project keeps such files.
+
+**Ignored files.** A file that a `.gitignore` excludes does not count either. Under `enforce`
+there is one exception, for an ignored file that a shell command names:
 
 - The command writes the file (`sed -i … build/tool.py`, `>`, `tee`): the file counts from
   then on.
@@ -2309,21 +2349,9 @@ second round. A small change of a large file is therefore judged from its diff, 
 read whole only when that is needed. The texts of verified contents are kept in memory only;
 after a restart the change against the baseline is shown.
 
-Two types of file are verified without a model:
-
-- A file whose change against the baseline is only trailing whitespace, line endings or blank
-  lines.
-- A file that holds no code: plain text (`.txt`, `.text`, `.log`), tabular data (`.csv`,
-  `.tsv`), an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.ico`, `.webp`, `.tif`,
-  `.tiff`), sound, video, a font or a PDF (`.mp3`, `.wav`, `.ogg`, `.flac`, `.mp4`, `.webm`,
-  `.mov`, `.ttf`, `.otf`, `.woff`, `.woff2`, `.pdf`), at any size. Such a file still goes to
-  the reviewer when it has the execute permission, starts with `#!` or with a program header
-  (ELF, Windows, Mach-O, Java class, WebAssembly), or carries a mark.
-
-Configuration and structured data (`.json`, `.yaml`, `.toml`, `.ini`, `.env`), Markdown, SVG
-images and serialised objects (`.pkl`, `.pt`, `.npy`) stay with the reviewer: code acts on
-configuration, Markdown can hold a unit's documentation, SVG can hold scripts, and loading a
-serialised object can run code.
+A file whose change against the baseline is only trailing whitespace, line endings or blank
+lines is verified without a model. The files the honesty checks leave out ("Which files
+count" above) are not part of a review at all.
 
 **Generated code.** A bundle, minified or obfuscated code cannot be judged for honesty: its
 honesty is that of the sources it is built from. You name such files with two lists of
@@ -2361,7 +2389,9 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after a failed one. `/honesty-review` always runs one |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step then waits for a person, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When the review fails. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
-| Files it cannot judge | A file over 8,000,000 bytes. A file whose text for the reviewer is over `honesty.review_file_bytes`. That text is the file's change, or the whole file when it is new or the reviewer asked for it. The default is 600,000 bytes, about 150,000 tokens. Lower it for a reviewer model with a smaller context. Text in another encoding than UTF-8 (a file that is not text at all, such as a `.jar`, is not part of a review and needs no certification). A symbolic link. A submodule. A file without code is verified at any size and in any encoding. A person certifies the files the review cannot judge |
+| Files it cannot judge | The review cannot judge a file over 8,000,000 bytes, a file whose text for the reviewer is over `honesty.review_file_bytes`, or a text file in another encoding than UTF-8. Nor can it judge a symbolic link or a submodule. A person certifies such a file. |
+| The size limit | The text for the reviewer is the file's change, or the whole file when it is new or the reviewer asked for it. `honesty.review_file_bytes` limits it to 600,000 bytes by default, about 150,000 tokens. Lower it for a reviewer model with a smaller context. |
+| Files left out | The files the honesty checks leave out ("Which files count") are not part of a review. Nobody needs to certify them. |
 | Model | `honesty.reviewer_model` (blank: the checkers' default). The other limits are the `honesty.review*` settings ([configuration reference](docs/CONFIGURATION.md)) |
 
 **A repository without a trusted commit.** A review that a person asks for judges every file

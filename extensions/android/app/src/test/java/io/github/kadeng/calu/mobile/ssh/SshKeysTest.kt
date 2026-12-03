@@ -23,7 +23,8 @@ import java.security.spec.ECPublicKeySpec
 class SshKeysTest {
     private val x = BigInteger("d3d4853b64aa4beacf2b733c19792d950f9859bfdc45e0c01d5ed8eb394feba7", 16)
     private val y = BigInteger("35bd700b3f804fed640da6b1c770d484abbc3d631a3453c7f408e1c8971232b6", 16)
-    private val line = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNPUhTtkqkvqzytzPBl5LZUP" +
+    private val line = "ecdsa-sha2-nistp256 " +
+        "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNPUhTtkqkvqzytzPBl5LZUP" +
         "mFm/3EXgwB1e2Os5T+unNb1wCz+AT+1kDaaxx3DUhKu8PWMaNFPH9AjhyJcSMrY= calu-android"
     private val openSshFingerprint = "SHA256:8/U8vCG5muW5V0XZ+gtCCtajFhCKvcWsZAa27CgFaxI"
 
@@ -56,7 +57,8 @@ class SshKeysTest {
             val y = square.modPow(root, p)
             if (y.multiply(y).mod(p) == square) x to y else null
         }
-        val key = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(smallX, itsY), params)) as ECPublicKey
+        val spec = ECPublicKeySpec(ECPoint(smallX, itsY), params)
+        val key = KeyFactory.getInstance("EC").generatePublic(spec) as ECPublicKey
 
         val blob = ByteBuffer.wrap(publicKeyBlob(key))
         blob.sshString()

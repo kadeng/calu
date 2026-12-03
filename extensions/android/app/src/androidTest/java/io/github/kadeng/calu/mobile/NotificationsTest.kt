@@ -106,7 +106,7 @@ class NotificationsTest {
         notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
 
     @Test
-    fun theWatchServiceShowsTheConnectionWhileItIsWanted() {
+    fun watchServiceShowsTheConnection() {
         val ongoing = shown(CONNECTION_NOTIFICATION)!!
         assertEquals(CHANNEL_CONNECTION, ongoing.notification.channelId)
         assertEquals("Connected. Nothing waits.", ongoing.text())
@@ -124,7 +124,7 @@ class NotificationsTest {
     }
 
     @Test
-    fun aStepThatComesWhileTheAppIsOffScreenIsNotified() {
+    fun offScreenStepIsNotified() {
         // On screen: the list shows the step, Android shows nothing.
         instrumentation.runOnMainSync { herd.add(escalation(1, about = "git push origin main")) }
         eventually("the list holds the step") { controller.state.value.waiting.size == 1 }
@@ -132,7 +132,14 @@ class NotificationsTest {
 
         activity.moveToState(Lifecycle.State.CREATED)
         instrumentation.runOnMainSync {
-            herd.add(escalation(2, about = "./deploy.sh production", reason = "It changes production.", where = "buildbox:/srv/shop"))
+            herd.add(
+                escalation(
+                    2,
+                    about = "./deploy.sh production",
+                    reason = "It changes production.",
+                    where = "buildbox:/srv/shop",
+                ),
+            )
         }
         val posted = shown(1_002)!!
         assertEquals(CHANNEL_ESCALATIONS, posted.notification.channelId)

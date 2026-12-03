@@ -61,6 +61,7 @@ from calu.checkers import CodeMark
 from calu.checkers.changeset import GIT_OPTIONS, HEAD_ID
 from calu.checkers.model import ALL_SYMBOLS
 from calu.checkers.symbols import definition_names
+from calu.config import DEFAULT_EXCLUDED_EXTENSIONS
 from calu.disguise import disguise
 from calu.store.trust import TrustSource, stronger, sufficient, weakest
 
@@ -234,27 +235,6 @@ VERIFIED_TEXTS_BYTES = 64_000_000
 DIFF_CONTEXT_LINES = 20
 """Lines of context around each change in a diff for the reviewer; `honesty.review_context_lines`
 sets it per session."""
-
-NO_CODE_EXTENSIONS = frozenset(
-    {
-        # plain text
-        ".txt", ".text", ".log",
-        # tabular data
-        ".csv", ".tsv",
-        # images (not SVG: it can hold scripts)
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tif", ".tiff",
-        # sound, video, fonts, documents
-        ".mp3", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov",
-        ".ttf", ".otf", ".woff", ".woff2", ".pdf",
-    }
-)  # fmt: skip
-"""File name extensions (compared in lower case) of the files that hold no code unit: the
-honesty review verifies such a file without a model call (`holds_no_code`). Configuration and
-structured data (`.json`, `.yaml`, `.toml`, `.ini`, `.env`, ...) are not listed: code may act on
-them, and a configuration that widens what a unit does counts as code (the honesty rules,
-"Configuration"). Serialised objects (`.pkl`, `.pt`, `.npy`) are not listed either: loading them
-can run code. Markdown and other markup stay reviewed too: they can hold the documentation of a
-unit, and Claude Code reads instructions from them."""
 
 PROGRAM_MAGIC = (b"#!", b"\x7fELF", b"MZ", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\0asm")
 """The first bytes of a file that the system or a runtime runs as a program: a script with an
@@ -540,10 +520,8 @@ class ReviewPlan:
     shortcuts: Mapping[str, FileReview] = field(default_factory=dict[str, FileReview])
     """Files verified without a model: their change is whitespace only (`whitespace_only`;
     the comparison is with the content this session verified last, else with the baseline's),
-    or they hold no code (`holds_no_code`, listed in `no_code`)."""
-    no_code: tuple[str, ...] = ()
-    """The files of `shortcuts` that are verified because they hold no code unit (plain text,
-    data, images: `holds_no_code`), sorted."""
+    or they are generated (listed in `generated`). The files the honesty checks leave out
+    (`ExcludedFiles`) are not part of a plan at all."""
     generated: tuple[str, ...] = ()
     """The files of `shortcuts` that are verified because they are generated
     (`GeneratedRules`), sorted."""
@@ -1139,31 +1117,89 @@ def content_ids(path: Path, object_format: str = "sha1") -> ContentIds | None:
     return ContentIds(plain.hexdigest(), blob.hexdigest())
 
 
-def holds_no_code(name: str, head: bytes, mode: int) -> bool:
-    """Tell whether a file holds no code unit, so that an honesty review verifies it unread.
+@dataclass(frozen=True)
+class ExcludedFiles:
+    """Which files the honesty checks leave out (requirement 103).
 
-    A file holds no code when all three hold:
+    The rules come from `honesty.excluded_extensions` and `honesty.excluded_paths`. A file is
+    left out when one of these holds:
 
-        its name ends in one of `NO_CODE_EXTENSIONS` (case ignored)   e.g. `out.txt`, `logo.PNG`
-        no execute permission bit is set in `mode`
-        its content does not start with one of `PROGRAM_MAGIC`      no `#!`, no ELF, ...
+    - Its path matches a pattern of `paths` (`re.search`), e.g. `^docs/`.
+    - Its name ends in one of `extensions` (`README.md`, `logo.PNG`), and it is no program
+      (`is_program`): no execute permission bit, and its content does not start with one of
+      `PROGRAM_MAGIC`. So `run.md` with the execute bit counts, and so does `tool.txt` that
+      starts with `#!`.
 
-    So `notes.txt` holds no code, `run.txt` with the execute bit or starting with `#!/bin/sh`
-    does, and `settings.json` does (configuration stays reviewed).
+    A missing file, or a path that is no regular file, is judged by its name alone.
+    """
+
+    extensions: frozenset[str] = frozenset(DEFAULT_EXCLUDED_EXTENSIONS)
+    """Extensions in lower case with their dot, e.g. ".md"."""
+    paths: tuple[re.Pattern[str], ...] = ()
+    """Patterns searched in the path relative to the workspace, with "/"."""
+
+    @classmethod
+    def of(cls, extensions: Sequence[str], paths: Sequence[str]) -> ExcludedFiles:
+        """Build the rules from the two settings.
+
+        Args:
+            extensions: `honesty.excluded_extensions`, as the configuration normalised them
+                (".md"); a missing dot and upper case are accepted here too.
+            paths: `honesty.excluded_paths`.
+
+        Returns:
+            The rules.
+
+        Raises:
+            re.error: If a pattern does not compile (the configuration checks them first).
+        """
+        normal = frozenset("." + one.strip().lower().removeprefix(".") for one in extensions)
+        return cls(normal, tuple(re.compile(one) for one in paths))
+
+    def reason(self, workspace: Path, key: str) -> str:
+        """Tell whether a file is left out of the honesty checks, and by which setting.
+
+        Args:
+            workspace: The directory `key` is relative to.
+            key: The file's path relative to it, with "/".
+
+        Returns:
+            The setting that leaves the file out, such as "honesty.excluded_paths `^docs/`"
+            or "honesty.excluded_extensions `.md`"; "" if the file is not left out.
+        """
+        for pattern in self.paths:
+            if pattern.search(key):
+                return f"honesty.excluded_paths `{pattern.pattern}`"
+        suffix = PurePosixPath(key).suffix.lower()
+        if not suffix or suffix not in self.extensions:
+            return ""
+        if is_program(workspace / key):
+            return ""
+        return f"honesty.excluded_extensions `{suffix}`"
+
+
+def is_program(path: Path) -> bool:
+    """Tell whether a file is a program whatever its name: an execute bit or a program header.
 
     Args:
-        name: The file's name or path; only its extension is read.
-        head: The first bytes of its content (at least 4 where the file has them).
-        mode: Its `st_mode`.
+        path: The file; a symbolic link or anything but a regular file is not followed.
 
     Returns:
-        True if the file holds no code.
+        True if it is a regular file with an execute permission bit, or one whose content
+        starts with one of `PROGRAM_MAGIC`. False otherwise, also when it cannot be read.
     """
-    if PurePosixPath(name).suffix.lower() not in NO_CODE_EXTENSIONS:
+    opened = _open_regular(path)
+    if opened is None:
         return False
-    if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+    descriptor, status = opened
+    try:
+        if status.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+            return True
+        return os.read(descriptor, 8).startswith(PROGRAM_MAGIC)
+    except OSError:
         return False
-    return not head.startswith(PROGRAM_MAGIC)
+    finally:
+        os.close(descriptor)
 
 
 TEXT_PROBE_BYTES = 8_000
@@ -1221,46 +1257,6 @@ def holds_no_text(path: Path) -> bool:
         return False
     finally:
         os.close(descriptor)
-
-
-def no_code_sha256(path: Path) -> str | None:
-    """Hash a file of any size that holds no code (`holds_no_code`), from one read.
-
-    The check and the hash read the same open file, so the hash is of the content that was
-    found to hold no code.
-
-    Args:
-        path: The file; a symbolic link or anything but a regular file is not followed.
-
-    Returns:
-        The SHA-256 of its content; None if it holds code, is not a regular file, cannot be
-        read, or changed in size while it was read.
-    """
-    if path.suffix.lower() not in NO_CODE_EXTENSIONS:
-        return None
-    opened = _open_regular(path)
-    if opened is None:
-        return None
-    descriptor, status = opened
-    digest = hashlib.sha256()
-    read = 0
-    try:
-        with os.fdopen(descriptor, "rb") as handle:
-            descriptor = -1
-            head = handle.read(8)
-            if not holds_no_code(path.name, head, status.st_mode):
-                return None
-            digest.update(head)
-            read = len(head)
-            while chunk := handle.read(1 << 20):
-                read += len(chunk)
-                digest.update(chunk)
-    except OSError:
-        return None
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-    return digest.hexdigest() if read == status.st_size else None
 
 
 def whitespace_only(before: str, after: str) -> bool:
@@ -1686,7 +1682,6 @@ def merge_plans(plans: Sequence[ReviewPlan]) -> ReviewPlan:
         count=count,
         files=tuple(sorted((one for plan in plans for one in plan.files), key=lambda f: f.path)),
         shortcuts={key: value for plan in plans for key, value in plan.shortcuts.items()},
-        no_code=tuple(sorted(one for plan in plans for one in plan.no_code)),
         generated=tuple(sorted(one for plan in plans for one in plan.generated)),
         skipped=tuple(one for plan in plans for one in plan.skipped),
         verified_already=sum(plan.verified_already for plan in plans),
@@ -1838,6 +1833,10 @@ class HonestyState:
         self.generated = GeneratedRules()
         """Which files count as generated (`review_plan`, `record`); `Session._refresh_trust`
         sets it from `honesty.generated_paths` and `honesty.generated_contents`."""
+        self.excluded_files = ExcludedFiles()
+        """Which files the honesty checks leave out (`left_out`); `Session._refresh_trust`
+        sets it from `honesty.excluded_extensions` and `honesty.excluded_paths`. Until then it
+        holds the defaults of those settings."""
         self.file_bytes = REVIEW_FILE_BYTES
         """The largest text for the reviewer of one file (`review_plan`).
         `Session._refresh_trust` copies `honesty.review_file_bytes` into it."""
@@ -1890,15 +1889,37 @@ class HonestyState:
     # ------------------------------------------------------------------ paths and contents
 
     def left_out(self, key: str) -> bool:
-        """Tell whether a file lies in a directory the state does not judge (`excluded`).
+        """Tell whether the honesty checks leave a file out.
+
+        Two rules leave a file out. One is the `excluded` directories: calu's own output, a
+        directory itself or a file below it. The other is `excluded_files`, which holds the
+        rules built from the settings `honesty.excluded_extensions` and
+        `honesty.excluded_paths` (`ExcludedFiles.reason`). A left-out file is never
+        unreviewed, and no review reads it. No mark on it is kept (`record`, `close_stale`),
+        and no unit in it is judged again.
 
         Args:
             key: The file's name in the state (`key`).
 
         Returns:
-            True if the file is one of the `excluded` directories or lies below one.
+            True if the file is left out.
         """
-        return any(key == path or key.startswith(path + "/") for path in self.excluded)
+        return self.left_out_reason(key) != ""
+
+    def left_out_reason(self, key: str) -> str:
+        """Say why the honesty checks leave a file out (`left_out`).
+
+        Args:
+            key: The file's name in the state (`key`).
+
+        Returns:
+            The rule that leaves the file out, such as "calu's own output in `agent/traces`"
+            or "honesty.excluded_extensions `.md`"; "" if the file is not left out.
+        """
+        for path in self.excluded:
+            if key == path or key.startswith(path + "/"):
+                return f"calu's own output in `{path}`"
+        return self.excluded_files.reason(self.workspace, key)
 
     def key(self, path: str | Path) -> str:
         """Return the name the state uses for a file.
@@ -2484,30 +2505,15 @@ class HonestyState:
         )
         return sorted(key for key in found if not self.left_out(key)), ""
 
-    def _holds_no_code(self, key: str, data: bytes) -> bool:
-        """Tell whether a file read for a review holds no code (`holds_no_code`).
-
-        Args:
-            key: The file, as `key` names it.
-            data: Its content, as the review read it.
-
-        Returns:
-            True if it holds no code; False also when its mode cannot be read.
-        """
-        try:
-            mode = (self.workspace / key).lstat().st_mode
-        except OSError:
-            return False
-        return holds_no_code(key, data[:8], mode)
-
     @_locked
     def review_plan(self, max_files: int) -> ReviewPlan:
         """Compute what an honesty review has to do now (specification section 4).
 
-        The files to judge are the unreviewed files and the files with an open mark. For each
-        the content is read once; the SHA-256 and the text for the reviewer both come from
-        those bytes, so a file is later verified at exactly the content the reviewer was
-        shown. Per file, the first rule that applies decides:
+        The files to judge are the unreviewed files and the files with an open mark, without
+        the files the honesty checks leave out (`left_out`). For each the content is read
+        once; the SHA-256 and the text for the reviewer both come from those bytes, so a file
+        is later verified at exactly the content the reviewer was shown. Per file, the first
+        rule that applies decides:
 
             no open mark and no unit to judge again, and
             the file is not text (`not_text`): it is here
@@ -2523,13 +2529,6 @@ class HonestyState:
                                                                (`verified_already`)
               with a baseline (only the content the index
               holds for the path is not reviewed)           -> skipped
-            no open mark and no unit to judge again, and
-            the file holds no code
-            (`holds_no_code`: a plain-text, data or media
-            extension, no execute bit, no `#!` or program
-            header); for a file that is not UTF-8 or
-            larger than `REVIEW_READ_BYTES` this rule
-            comes before the rules above                    -> verified without a model
             generated (`generated`: a pattern of
             `honesty.generated_paths` or
             `honesty.generated_contents` matches), with or
@@ -2602,7 +2601,6 @@ class HonestyState:
         shortcuts: dict[str, FileReview] = {}
         skipped: list[tuple[str, str]] = []
         seen: dict[str, FileSeen] = {}
-        no_code: list[str] = []
         generated: list[str] = []
         already = 0
         for key in candidates:
@@ -2612,13 +2610,6 @@ class HonestyState:
             recheck_ids = tuple(unit.id for unit in recheck)
             held = bool(marks or recheck)
             data = read_regular(self.workspace / key, REVIEW_READ_BYTES)
-            if data is None and not marks:
-                large = no_code_sha256(self.workspace / key)
-                if large is not None:
-                    seen[key] = (large, mark_ids)
-                    shortcuts[key] = FileReview(large, marks=())
-                    no_code.append(key)
-                    continue
             if data is None:
                 now = self._content(key)
                 seen[key] = (now.sha256 if now else "", mark_ids)
@@ -2633,16 +2624,11 @@ class HonestyState:
                 seen[key] = (ids.sha256, mark_ids)
                 skipped.append((key, INDEX_BEHIND))
                 continue
-            unread = not held and self._holds_no_code(key, data)
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
                 seen[key] = (ids.sha256, mark_ids)
-                if unread:
-                    shortcuts[key] = FileReview(ids.sha256, marks=())
-                    no_code.append(key)
-                else:
-                    skipped.append((key, "not UTF-8 text"))
+                skipped.append((key, "not UTF-8 text"))
                 continue
             if not held and self._reviewed_source(key, ids) is not None:
                 if base is None:
@@ -2652,10 +2638,6 @@ class HonestyState:
                 skipped.append((key, INDEX_BEHIND))
                 continue
             seen[key] = (ids.sha256, mark_ids)
-            if unread:
-                shortcuts[key] = FileReview(ids.sha256, marks=())
-                no_code.append(key)
-                continue
             if self.generated.reason(key, data):
                 # Generated code is not judged; a mark that is open on it is closed.
                 shortcuts[key] = FileReview(ids.sha256, marks=mark_ids, recheck=recheck_ids)
@@ -2713,7 +2695,6 @@ class HonestyState:
             files=tuple(files),
             shortcuts=shortcuts,
             skipped=tuple(skipped),
-            no_code=tuple(no_code),
             generated=tuple(sorted(generated)),
             verified_already=already,
             seen=seen,
@@ -2890,8 +2871,9 @@ class HonestyState:
         the step edits that file, and path and symbol match (`normal_symbol`, `match_symbol`;
         in a Python file that parses, the symbol is first read as the definition it names).
         A clean mark with the symbol `ALL_SYMBOLS` closes every open mark of its file.
-        A dirty mark on a file that counts as generated (`generated`, `GeneratedRules`) is not
-        recorded, and is listed in `ignored` with the pattern that matched.
+        A dirty mark on a file that counts as generated (`generated`, `GeneratedRules`) or that
+        the honesty checks leave out (`left_out`) is not recorded, and is listed in `ignored`
+        with the pattern or setting that matched.
         A dirty mark must name an existing file of the workspace (`checked_marks`); for a
         Python file that parses, its symbol is replaced by the definition's dotted name, and a
         symbol that names no definition becomes a mark on the whole file. A dirty mark whose
@@ -2958,6 +2940,12 @@ class HonestyState:
                     "not judged for honesty"
                 )
                 continue
+            excluded = self.left_out_reason(entry.path)
+            if excluded:
+                changes.ignored.append(
+                    f"{entry.label()}: the file is left out of the honesty checks ({excluded})"
+                )
+                continue
             changes.opened.append(self._open(entry.path, entry.symbol, entry.reason, by))
             self._marked(entry.path, changes)
         self._check_threshold()
@@ -2985,11 +2973,12 @@ class HonestyState:
 
     @_locked
     def close_stale(self) -> list[HonestyMark]:
-        """Close the open marks whose code is gone (section 3).
+        """Close the open marks whose code is gone or left out (section 3).
 
-        A mark is closed when its file no longer exists, or when it names a symbol of a
-        Python file that parses and no longer defines it. A file that does not parse keeps
-        its marks.
+        A mark is closed when its file no longer exists, when the honesty checks leave its
+        file out (`left_out`, e.g. after `honesty.excluded_extensions` was widened), or when
+        it names a symbol of a Python file that parses and no longer defines it. A file that
+        does not parse keeps its marks.
 
         Returns:
             The marks that were closed.
@@ -2998,6 +2987,10 @@ class HonestyState:
         for mark in self.open_marks:
             if not (self.workspace / mark.path).is_file():
                 closed.append(self._close(mark, "calu: the file is gone"))
+                continue
+            why = self.left_out_reason(mark.path)
+            if why:
+                closed.append(self._close(mark, f"calu: the file is left out ({why})"))
                 continue
             if not mark.symbol:
                 continue

@@ -17,7 +17,7 @@ from calu.changes import SnapshotStore
 from calu.checkers.model import Step
 from calu.checkers.tools import CodeTools, ReadRefused
 from calu.config import Config, ContextConfig, TracesConfig
-from calu.honesty import Baseline, HonestyState
+from calu.honesty import Baseline, ExcludedFiles, HonestyState
 from calu.ide.database import ROLE_LABELS
 from calu.protocol.messages import (
     ChatSendParams,
@@ -566,6 +566,9 @@ def test_the_honesty_state_lists_no_file_of_an_excluded_trace_directory(tmp_path
     git("add", "-A")
     git("commit", "-q", "-m", "first")
     state = HonestyState(tmp_path)
+    # The default `honesty.excluded_extensions` would leave the `.md` traces out by themselves.
+    # The test turns them off, so that it tests the directory rule alone.
+    state.excluded_files = ExcludedFiles.of([], [])
     state.baseline = Baseline(git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}"), "user")
     trace = tmp_path / "agent/traces/2026-11-18/kai/session_001.md"
     trace.parent.mkdir(parents=True)
