@@ -138,6 +138,8 @@ export type WebviewMessage =
   | { type: 'setModel'; model: string }
   /** Change the effort for sessions started from now on (`claude.effort` in calu's settings). */
   | { type: 'setEffort'; effort: ClaudeEffort }
+  /** Change how much Claude reports (`claude.report_verbosity`); a running session hears of it at once. */
+  | { type: 'setReportVerbosity'; level: ReportVerbosity }
   /** Change the supervision level (`auto_escalate.set`). */
   | { type: 'setLevel'; level: LevelId }
   /** Switch Claude Code's permission mode of the running session (`permission_mode.set`). */
@@ -271,6 +273,13 @@ export const CLAUDE_MODELS = ['default', 'fable', 'opus', 'sonnet', 'haiku'] as 
 export const CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 /** An effort level. */
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number];
+/**
+ * Levels of `claude.report_verbosity`, each with the reader Claude reports to: "default" (a
+ * product owner; no instruction), "technical" (a tech lead), "detailed" (a pair programmer).
+ */
+export const REPORT_VERBOSITIES = ['default', 'technical', 'detailed'] as const;
+/** A reporting level. */
+export type ReportVerbosity = (typeof REPORT_VERBOSITIES)[number];
 
 /** Values of calu's setting `honesty.mode`. */
 export const HONESTY_MODES = ['off', 'track', 'enforce-commit', 'enforce'] as const;
@@ -421,6 +430,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return text(m.model) && m.model.length <= 100 ? { type: 'setModel', model: m.model.trim() } : undefined;
     case 'setEffort':
       return CLAUDE_EFFORTS.includes(m.effort as ClaudeEffort) ? { type: 'setEffort', effort: m.effort as ClaudeEffort } : undefined;
+    case 'setReportVerbosity':
+      return REPORT_VERBOSITIES.includes(m.level as ReportVerbosity) ? { type: 'setReportVerbosity', level: m.level as ReportVerbosity } : undefined;
     case 'setLevel':
       return LEVEL_IDS.includes(m.level as LevelId) ? { type: 'setLevel', level: m.level as LevelId } : undefined;
     case 'setPause':

@@ -254,6 +254,7 @@ describe('attaching', () => {
       claude_session_id: 'C1',
       model: 'opus',
       effort: 'high',
+      report_verbosity: 'detailed',
       last_seq: 9,
       agents: [{ agent_id: 'A1', description: 'worker', background: true, status: 'running' }],
       queue: [{ id: 'q1', text: 'later', delivery: 'queued', to: 'main' }],
@@ -294,6 +295,7 @@ describe('attaching', () => {
       project: 'demo',
       model: 'opus',
       effort: 'high',
+      reportVerbosity: 'detailed',
       backgroundTasks: 0,
     });
     expect(s.sessions.attachedId).toBe('S1');
