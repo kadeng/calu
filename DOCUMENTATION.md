@@ -4202,6 +4202,39 @@ key the way it is set up without Calu, for example in the `env` block of
 `~/.claude/settings.json` (`{"env": {"ANTHROPIC_API_KEY": "sk-ant-..."}}`, file mode 600). The
 same key may be in both files; the checkers and the main conversation then bill one account.
 
+### Keys in the database
+
+The checker keys can also be kept in Calu's database, encrypted with the calu user password.
+Every machine that has the user login and that password then has them: a second machine of a
+shared database, or a container, needs no copy of the env file.
+
+```bash
+calu keys set ANTHROPIC_API_KEY    # asks for the value; never give it on the command line
+calu keys list                     # names, when and by whom; never a value
+calu keys remove ANTHROPIC_API_KEY
+calu keys import                   # the provider keys of this machine's env file, after a yes
+```
+
+- **Only provider keys**: `ANTHROPIC_API_KEY` and the keys Calu hides from Claude Code
+  (`MISTRAL_API_KEY`, `FIREWORKS_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`,
+  `GEMINI_API_KEY`, `GROQ_API_KEY`, `LOGFIRE_TOKEN`). A base URL decides where the checkers'
+  prompts go, so it stays in the env file of each machine, like `CALU_CLAUDE_PATH`.
+- **Encrypted, or not at all.** A key is encrypted as an entry of the credential store is
+  (Argon2id, AES-GCM); the database, its dumps and its audit log hold no key in plain text.
+  With no user password (`calu setup --no-password`), `calu keys set` and `calu keys import`
+  refuse and name the env file.
+- **Order**: Calu's own environment first, then the env file, then the database. A key in the
+  environment or the env file of one machine wins over the database's on that machine.
+- `calu run` and `calu serve` decrypt the keys at their start with the password typed for the
+  login, in memory only, and hide them from Claude Code like the env file's. `calu serve`
+  reads them once: a key changed later applies after a restart of the server.
+- A key that does not decrypt with the user password is not used, and the start says which
+  one: it was set with another password, or changed by someone without the password.
+- `calu setup --set-password` encrypts the keys again with the new password. With a new
+  empty password they stay encrypted with the old one and are not used.
+- `calu doctor --keys` says for each key where it comes from: the environment, the env file or
+  the database.
+
 ## The sandbox and the network policy
 
 This section describes the limits on the files and network addresses that Claude's Bash

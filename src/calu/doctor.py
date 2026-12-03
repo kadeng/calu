@@ -17,7 +17,8 @@ find. To find out, some of them start programs or contact services:
   user;
 - bubblewrap once, with the smallest sandbox, to see whether it can build one here;
 - with `--db`, the database, with the user login;
-- with `--keys`, each provider whose checker key is set, with that key, and AWS STS with the
+- with `--keys`, the database with the user login, to read the checker keys kept there
+  (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
   credentials boto3 finds.
 """
 
@@ -32,6 +33,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
+
 from calu import __version__, admin, asuser, launch, logins, preflight
 from calu.changes import default_root
 from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_file
@@ -41,6 +44,7 @@ from calu.db import place as db_place
 from calu.db.connection import EARLIER_SCHEMA
 from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
+from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
 
 VERSION_TIMEOUT_S = 10.0
@@ -1109,6 +1113,58 @@ KEY_PROBES: dict[str, tuple[str, str, Callable[[str], dict[str, str]]]] = {
 A model list is the cheapest call that proves a key: it generates nothing and costs nothing,
 and a rejected key answers it with the provider's own reason ("Your API key expired on ...").
 Each key is sent only to the provider it belongs to."""
+
+
+def key_source_findings(
+    database: DatabaseKeys,
+    environ: Mapping[str, str] | None = None,
+    env_file: Path | None = None,
+) -> list[Finding]:
+    """Say for each checker key where it comes from: environment, env file or database.
+
+    Args:
+        database: What the database gave (`calu.keys.fetch`): the decrypted keys and the
+            rows that could not be used.
+        environ: The environment after the env file was loaded into it; None uses
+            `os.environ`.
+        env_file: The env file; None uses `calu.config.user_env_file()`. It is read.
+
+    Returns:
+        One finding per key that a source holds (ok), naming the sources that hold it too
+        and are not used; one finding per problem of the database's keys (not ok), and one
+        when no source holds any key.
+    """
+    path = env_file or user_env_file()
+    file_values = dotenv_values(path) if path.is_file() else {}
+    sources = key_sources(os.environ if environ is None else environ, file_values, database.values)
+    found = [
+        Finding(
+            f"{source.name} source",
+            True,
+            source.source
+            + (f" (also in: {', '.join(source.unused)}, not used)" if source.unused else ""),
+        )
+        for source in sources
+    ]
+    found += [
+        Finding(
+            "database keys",
+            False,
+            note,
+            "`calu keys list` shows the database's keys; `calu keys set NAME` stores one again.",
+        )
+        for note in database.notes(path)
+    ]
+    if not sources:
+        found.append(
+            Finding(
+                "key sources",
+                False,
+                "no checker key in the environment, the env file or the database",
+                f"Put one into {path}, or store one with `calu keys set ANTHROPIC_API_KEY`.",
+            )
+        )
+    return found
 
 
 def key_validity_findings(
