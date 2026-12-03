@@ -1,7 +1,8 @@
 # Persistent dev containers: design (requirement 96)
 
 Not built. This note is the concept the owner asked for on 2026-12-03. The owner answered
-five of its six questions the same day (section 12); the text below follows the answers.
+its six questions the same day (section 12); the text below follows the answers. Three
+points about the checker keys still wait for a yes (section 14.6).
 
 ## 1. The request
 
@@ -117,7 +118,7 @@ calu serve --user dev                     # or the button "Start calu Server" in
 | 3 | Installs calu in the container, in the version of the host | calu's installer, run in the container with `docker exec`; skipped when that version is there |
 | 3a | Looks for Claude Code, socat and bubblewrap in the container and offers to install what is missing | It names each missing one and asks. On a yes it runs Claude Code's installer and the container's package manager (`apt-get`, `dnf`, `apk`) through `docker exec`. On a no it prints the commands. `--yes` and `--no-install` answer in advance |
 | 4 | Stores the `user` login in the container, for `calu-db:5432` | The host opens its own `user` entry with the user password. It writes an entry with the container's address, encrypted with the same password. The entry goes through the standard input of `docker exec ... calu credential set user`. It is never on a command line and never in a file on the way |
-| 5 | Copies calu's env file with the checker keys | the same way, with mode 600 |
+| 5 | Makes the checker keys available | Nothing to copy when the keys are in the database (section 14): the container reads them with its login and the user password. Otherwise it copies calu's env file the same way as the login, with mode 600 |
 | 6 | Checks the container | `calu doctor` inside: Claude Code, its login, bubblewrap and socat, user namespaces, git, and which of the two arrangements of 5.3 the container allows. Prints what is missing and what it recommends |
 | 7 | Records the container | a row in a table `containers` (name, id, host, joined at), for `calu container list` |
 
@@ -268,18 +269,18 @@ A rebuilt container must get the `user` login without the host being asked again
 1. It asks the user password.
 2. It writes the entry for `calu-db:5432`, encrypted with that password, to
    `~/.config/calu/containers/<project>/credentials.json` (mode 600).
-3. It adds the content of calu's env file, with the checker keys, as a second entry of
-   that file, encrypted with the same password.
 
 The override mounts that directory read-only at `/run/calu-join`. `calu container login`,
 in the container, copies the file into the volume `calu-config` if the volume holds no
-`user` entry yet. The first `calu serve` there has the password: it writes the env file
-from the second entry into calu's own directory, which belongs to root.
+`user` entry yet.
+
+The checker keys are not in that file. A container reads them from the database
+(section 14), so a rebuild needs nothing for them.
 
 The mounted file holds nothing in plain text. The container's user can read it, and so
-can a command of Claude's, but both entries are encrypted with the user password, as the
-host's own entries are. The password is typed where it is typed today: in VSCode's
-prompt, or in the terminal of `calu serve`.
+can a command of Claude's, but the entry is encrypted with the user password, as the
+host's own entry is. The password is typed where it is typed today: in VSCode's prompt,
+or in the terminal of `calu serve`.
 
 ### 6.4 Users, and the sandbox
 
@@ -338,7 +339,7 @@ override stays.
 |---|---|
 | Every program in a joined container can reach the database's port | As every program on the host can today. The logins have long generated passwords, the server answers a wrong one after a second, and Claude's commands run in the sandbox or as another user |
 | The checker keys and the login are inside the container | With an unprivileged user for Claude Code, root owns the keys and the login, and that user cannot read them. With everything as root, Claude Code's sandbox and permission system and calu's built-in rules and checkers keep an agent from them (section 5.3). The test of step 2 must show that each one does |
-| What the host prepares for a devcontainer is mounted where Claude's commands can read it | It holds only entries encrypted with the user password (section 6.3). A store without a password (`--no-password`) would put the login and the keys there in plain text. So `calu container init` refuses to prepare one from such a store. It names `calu container join`, run after the container started, as the way for that case |
+| What the host prepares for a devcontainer is mounted where Claude's commands can read it | It holds only the login, encrypted with the user password (section 6.3). A store without a password (`--no-password`) would put the login there in plain text. So `calu container init` refuses to prepare one from such a store. It names `calu container join`, run after the container started, as the way for that case |
 | The container's calu is newer or older than the database | A container never migrates: it has no `db-admin` login. `calu serve` there names the two versions and says which side to update. `join` and the installer in `postCreateCommand` install the host's version |
 | The host's calu is updated | `calu db migrate` on the host, then `calu container join NAME` again, or a rebuild |
 | `calu container up` runs on a host without calu | The container does not start, and the message says to install calu on the host. This design needs calu on the host |
@@ -355,11 +356,13 @@ New, in files of their own:
 | `calu container ...` | `join NAME`, `init`, `up`, `login` (inside a container), `list`, `leave NAME` |
 | `src/calu/db/local-compose.yml` | the network `calu` and the name `calu-db`; an existing database gets them at the next `calu db up` |
 | a migration | the table `containers` |
+| `src/calu/keys.py`, a migration, `calu keys ...` | the checker keys in the database (section 14) |
 | `calu doctor` | says that it runs in a container, and whether user namespaces are there |
 | `DOCUMENTATION.md` | a section "In a dev container" with the two scenarios |
 
 | Step | Content | Tested |
 |---|---|---|
+| 0 | The checker keys in the database (section 14): the table, the encryption, `calu keys`, the order of sources | unit and database tests (section 14.6); a second calu on the same database that gets its keys without an env file |
 | 1 | The network on the database; `calu credential set user` for another address from standard input; `calu container join` and `list` | unit tests of the plan `join` makes; by hand and in a script: a container from `docker run`, joined, `calu sessions` in it |
 | 2 | Scenario 1 end to end, in both arrangements of 5.3: `calu serve --user root` in a container with root only, and `calu serve --user dev` in one with root and a user. The VSCode extension attached to each | Two containers built for the test, with a real Claude Code on Haiku, each with and without user namespaces. In the all-root container, the table of 5.3 is checked line by line. Claude is told to read calu's login, to run `calu`, and to reach `calu-db`, through a tool and through a command, with the sandbox on and off. Each attempt must be denied or put to a person |
 | 3 | Scenario 2: `calu container init` with its edit of `devcontainer.json`, `up`, `login`; the documentation | unit tests of the edit (comments kept, an entry it cannot place is printed); a small project with a compose devcontainer and one with an image, one as root and one as a user with sudo, each created, rebuilt and resumed; then the trading devcontainer, by the owner |
@@ -379,7 +382,7 @@ New, in files of their own:
 ## 12. The questions, and the owner's answers
 
 Claude put six questions to the owner with a recommendation each. The owner answered five
-on 2026-12-03:
+on 2026-12-03, and the sixth later that day (its row below):
 
 > 1.) Container per host. 2). We can't prescribe this, we need to prepare for the scenario
 > where the container runs everything as root, so the calu process has to rely on claude's
@@ -399,7 +402,7 @@ on 2026-12-03:
 | 3 | A container without user namespaces: sandbox off for its sessions? | calu does not change the sandbox setting. It recommends the sandbox and says what a container lacks for it (section 5.4) | switch it off per project |
 | 4 | May `calu container join` install things in the container? | Yes: calu itself. It checks for Claude Code, socat and bubblewrap and offers to install what is missing (section 5.2, step 3a) | calu yes, the packages only as printed commands |
 | 5 | `devcontainer.json`: print the lines, or edit the file? | Offer to edit; print the lines if declined (section 6.2) | print |
-| 6 | The checker keys in the container | **Not answered.** The design assumes Claude's proposal: `join` copies them in, and for a devcontainer the host prepares an encrypted copy that the container takes over at its first start (section 6.3). The alternative, containers without keys whose checkers call the models through the host, does not exist in calu today | - |
+| 6 | The checker keys in the container | Yes, a container has them. The owner, 2026-12-03: "Checker keys in the container, yes. Or maybe better, we just provide them through the DB ( encrypted maybe, decrypted by calu pw ? )." The design takes the second way: the keys are in the database, encrypted with the user password (section 14). The copy stays as the way for a store without a user password | copy them in |
 
 ## 13. Language servers in a dev container (after the basic support)
 
@@ -509,3 +512,80 @@ it wins over everything above.
 - Whether another editor's server directory counts (`~/.cursor-server`, the directory
   `VSCODE_AGENT_FOLDER` names). Proposed: the VSCode server's and what that variable names.
 - The signal with which rust-analyzer and clangd say that they have read the project.
+
+## 14. Checker keys through the database
+
+The owner, 2026-12-03, on question 6: "Checker keys in the container, yes. Or maybe
+better, we just provide them through the DB ( encrypted maybe, decrypted by calu pw ? )."
+
+### 14.1 Today, and what changes
+
+Today each machine that runs sessions has the checkers' API keys in calu's env file
+(`~/.config/calu/.env`, `/etc/calu/.env` for root): plain text, protected by the file's
+mode. A second machine, and every dev container, needs a copy.
+
+New: the keys are rows of calu's database, each encrypted with the calu user password. A
+process that holds the `user` login and that password reads them at its start. A
+container, a second machine and a rebuilt devcontainer then need nothing for the keys.
+
+    calu keys set ANTHROPIC_API_KEY ──► encrypt with the user password ──► table `secrets`
+                                                                               │
+    calu serve / calu run (host or container): login + user password ─────────┘
+        decrypt in memory ──► the checkers' environment; hidden from Claude Code
+
+This is useful beyond containers: it also serves the second machine of a shared database.
+
+### 14.2 The rules
+
+| Rule | Why |
+|---|---|
+| A row holds what an entry of the credential store holds: the value encrypted with a key derived from the user password (Argon2id, AES-GCM, `calu.credentials`), and nothing in plain text but the name | One proven format. The database, a dump of it and its audit log never hold a key in plain text |
+| The encryption also authenticates. A row that does not decrypt with the user password is refused and reported, and the session says which key it lacks | Someone who can write to the database but does not know the password cannot plant a key of their own |
+| Only names calu knows as provider keys are accepted: `ANTHROPIC_API_KEY` and the names in `PROVIDER_KEYS`. No base URL and no other variable | A base URL decides where the checkers' prompts are sent. Like the program a session runs (`CALU_CLAUDE_PATH`, PLAN D279), that stays a setting of the machine and never comes from the database |
+| It needs a user password. With a store without one (`--no-password`), `calu keys set` refuses and names the env file | Without a password there is nothing to encrypt with, and a plain key in the database would be readable for every holder of the login on every machine |
+| Order of sources: the process's environment, then the machine's env file, then the database | A machine can use other keys than the herd, as today |
+| The keys are decrypted in memory only, never written to a file, and hidden from Claude Code like the names of the env file | As today |
+| The machines that share keys share the user password | `calu container join` and `init` already give a container the host's password for its login |
+
+### 14.3 Commands
+
+| Command | Does |
+|---|---|
+| `calu keys set NAME` | reads the value from a prompt or standard input, never from the command line, and stores it encrypted |
+| `calu keys list` | names, when each was set and by whom; never a value |
+| `calu keys remove NAME` | removes the row |
+| `calu keys import` | stores the provider keys of this machine's env file, after showing their names and asking |
+
+`calu setup --set-password` encrypts the rows again with the new password. `calu doctor
+--keys` says for each key where it comes from.
+
+### 14.4 What it changes in this design
+
+- `calu container join` copies no keys (section 5.2, step 5), and what the host prepares
+  for a devcontainer holds only the login (section 6.3).
+- A store without a user password keeps the copy: `join` then copies the env file, and
+  `init` refuses to prepare a login for such a store anyway (section 9).
+
+### 14.5 Risks
+
+| Risk | Measure |
+|---|---|
+| A dump or a backup of the database holds the keys | Encrypted with a key that Argon2id derives from the user password. The protection is as strong as that password. Today the keys are plain text in a file of one machine |
+| Whoever has the login and the user password reads the keys from any machine that reaches the database | Such a party can run calu today. The database stays reachable only on the machine: its loopback port and the Docker network `calu` |
+| A running `calu serve` does not notice a changed key | Keys are read when a session starts. A changed key applies to the sessions started after it; a notification can make a server read them again, to settle when this is built |
+
+### 14.6 Order, and what waits for the owner
+
+Keys in the database are a small backend feature of their own: a migration, a module, the
+`calu keys` commands, and one call where the keys are loaded today
+(`calu.config.load_secrets`). It is built before step 1 of section 10, so that the
+container steps need no key copying at all. Tests: encryption and its refusal of a changed
+row, the list of accepted names, the order of sources, the new password; database tests of
+the rows and their audit entries.
+
+The owner wrote "maybe better" and put a question mark behind the encryption. So three
+points wait for a yes:
+
+1. Keys through the database is the plan, and the copy only the fallback.
+2. Encrypted with the user password, and not stored at all without one.
+3. Base URLs stay on the machine.
