@@ -813,6 +813,32 @@ broken down or extended. Derived requirements and design decisions belong in
     you must be able to test it all as long as it's inside the container, not dangerous or
     about exfiltrating data, you may do it." (Given for the UI tests of that day; the
     supervising session holds it as a temporary rule until 2026-12-06.)
+94. ARC, agent relay chat (stated 2026-12-03, as a feature to plan, not to build yet): "I
+    want to enable agents to talk to each other over chat channels that the user may join
+    them into. The interface for this ARC should be inspired by IRC, and the communication
+    backplane would be the database that calu already uses. Agents can join named chat
+    channels (joining reserved to a user command) and if they do, they can send and receive
+    messages to/from other members of the channel. Interaction with the channel ( also from
+    the side of the agent ) happens through special /commands, e.g. the agent can also send
+    something like "/arc #calu-dev I have pushed to main, consider pulling my change" - it
+    receives all messages posted to a channel, except it's own messages, as system
+    messages. They should also show up in the UI. As a second aspect, we need to have a
+    chat UI for the user to monitor, list and manage channels and also enable the user to
+    participate in it. Messages in the channel are supposed to be short, so we can have a
+    size limit. They are not intended for data or source code exchange, this should happen
+    through other means. Inside VSCode, the ARC-chat interface can be an IDE pane that can
+    be shown or hidden independent of the rest of the calu pane. It could even be a
+    separate extension. In the web UI it should be a separate tab. It should have a modern
+    UI that matches the rest of calu. In addition, we need a separate TUI that can be
+    launched with a calu commandline like "calu arc" or such. Do not implement this yet,
+    create a dedicated design doc. It should be planned such that it does not invite too
+    many edit conflicts with the main agent, so maybe try implementing and testing the
+    backend first before going for frontend features that are more likely to invite edit
+    conflicts with other features that are under development. We do not need Pycharm
+    extension support for this yet." "When a session has been joined to a channel, resumed
+    sessions or forks of this session should also automatically join the corresponding
+    channel. System messages should be used to instruct the agent how to perform channel
+    commands. Subagents will typically not join channels for now, only the main agent."
 
 ## Soft goals and priorities
 
