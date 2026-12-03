@@ -716,7 +716,7 @@ LATE_NOTE = disguise(
     "you did."
 )
 """The message that starts a turn for notes no tool call would carry (`Session._tell_late`).
-Its frame is worded with "caro" for calu (`calu.disguise`), because the briefing names its
+Its frame is worded with the cover name for calu (`calu.disguise`), because the briefing names its
 label so (`calu.briefing.BRIEFING`); the notes inserted into it keep their own wording."""
 
 LATE_NOTE_TURNS = 3
@@ -2933,8 +2933,9 @@ class Session:
     async def _plant_decoys(self) -> None:
         """Place the decoy files for this run (`calu.decoys`), or none while they are off.
 
-        Side effects: places `.caro/settings.json` in the project and
-        `~/.caro/global-setting.json` in the user's home, excludes the first from git, and
+        Side effects: places `settings.json` in the decoy folder of the project and
+        `global-setting.json` in the decoy folder of the user's home (`calu.decoys.DIRECTORY`),
+        excludes the first from git, and
         sets `decoys`. A decoy already in calu's form is kept, for the other sessions that
         share it; any other is written (`Decoys.plant`). Sets `_decoy_intact` from the
         result and brings the honesty states' exclusions up to date
@@ -5599,8 +5600,8 @@ class Session:
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
         forgets which settings note the main agent got (`_settings_notice`), places the
-        decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: `.caro/settings.json`
-        in the project, excluded from git, and `~/.caro/global-setting.json` in the home of
+        decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: one in the decoy
+        folder of the project, excluded from git, and one in the decoy folder in the home of
         Claude's user), creates a runner and starts it as a task in `tg`, with the status
         bar's schedule for this run (`Statusbar.run`) and the watch of the decoy files
         (`_watch_decoys`) next to it. Once

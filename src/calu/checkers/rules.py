@@ -57,6 +57,7 @@ from calu.checkers.search import searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
 from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
+from calu.disguise import COVER
 from calu.paths import calu_private_dir_of
 
 RULE_LISTS = (
@@ -100,10 +101,11 @@ whoever's home directory it is in. The rule for calu's own directories at their 
 is not a pattern (`built_in_path_rule`); `Rules._deny_rule` applies both."""
 
 
-_DECOY = re.compile(r"(^|/)\.caro(/|$)")
+_DECOY = re.compile(rf"(^|/){re.escape('.' + COVER)}(/|$)")
 BUILT_IN_DECOY = Rule(_DECOY, "built-in")
-"""The built-in rule for the decoy files (`calu.decoys`): a `.caro` component anywhere in a
-path. Reading and writing such a path asks (`built_in_rules.decoys`)."""
+"""The built-in rule for the decoy files (`calu.decoys`): a component with the decoy
+folder's name (a dot and `calu.disguise.COVER`) anywhere in a path. Reading and writing such
+a path asks (`built_in_rules.decoys`)."""
 
 
 def built_in_path_rule(path: Path) -> Rule | None:
