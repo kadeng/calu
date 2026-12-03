@@ -53,6 +53,7 @@ is read as one line from stdin (for scripts and tests).
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import dataclasses
 import functools
@@ -82,9 +83,9 @@ import anyio
 import psycopg
 
 from calu import (
-    __version__,
     admin,
     asuser,
+    containers,
     doctor,
     herd,
     localsocket,
@@ -113,7 +114,7 @@ from calu.config import (
     user_env_file,
 )
 from calu.configdoc import setting_rows
-from calu.credentials import CredentialError, CredentialStore, WrongPassword, wipe
+from calu.credentials import CredentialError, CredentialStore, WrongPassword, check_entry, wipe
 from calu.db import Db, EarlierSchema, LoginRefused, migrate, renumber
 from calu.db import local as local_db
 from calu.db import place as db_place
@@ -724,7 +725,13 @@ def cmd_db_up(args: argparse.Namespace, store: CredentialStore) -> None:
 
     With a `db-admin` credential the port and the data location come from it, so the command
     asks for the user password. `calu run` and the other commands start a stopped local
-    database themselves; this command is for starting it by hand.
+    database themselves; this command is for starting it by hand. The database is put on its
+    Docker network (`local_db.up`).
+
+    Side effect: afterwards the container's restart policy is set again from the stored
+    setting (`docker update --restart`, `local_db.set_restart`). A container created before
+    the network existed is created again by this start, and a new container has the compose
+    file's policy, not the one `stop_with_server` chose.
 
     Args:
         args: Parsed arguments (`port`, `data_dir`).
@@ -766,8 +773,15 @@ def cmd_db_up(args: argparse.Namespace, store: CredentialStore) -> None:
     first = not local_db.initialized(block.data)
     password = owner.auth.password if isinstance(owner.auth, PasswordAuth) and first else None
     local_db.up(block.port, password, block.data)
+    # A start may have created the container again (to put it on its network), which
+    # brings back the compose file's restart policy.
+    local_db.set_restart(block.stop_with_server)
     state = "initialized and running" if first else "running"
-    print(f"local database {state} on 127.0.0.1:{block.port}")
+    names = local_db.names()
+    print(
+        f"local database {state} on 127.0.0.1:{block.port}, and on the Docker network "
+        f"{names.network} as {names.alias}:{local_db.NETWORK_PORT}"
+    )
 
 
 def cmd_db_down(args: argparse.Namespace, store: CredentialStore) -> None:
@@ -1036,17 +1050,28 @@ def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     Run as root (`sudo calu uninstall`) it removes the root installation, root's files and
     those of the user who ran sudo.
 
+    It refuses while `CALU_DB_PROJECT` (`local_db.PROJECT_ENV`) is set: the uninstaller knows
+    only the default Docker names, so it would remove the real local database and not the
+    throwaway one the variable selects.
+
     Args:
         args: Parsed arguments (`dry_run`).
         store: The credential store (unused: nothing is decrypted).
 
     Raises:
-        CliError: If calu processes still run, the confirmation is missing, wrong or too fast
-            (nothing is removed then), or an item could not be removed (the others are).
+        CliError: If `CALU_DB_PROJECT` is set, calu processes still run, the confirmation is
+            missing, wrong or too fast (nothing is removed then), or an item could not be
+            removed (the others are).
     """
     import calu
     from calu import uninstall
 
+    if os.environ.get(local_db.PROJECT_ENV):
+        raise CliError(
+            f"{local_db.PROJECT_ENV} is set: `calu uninstall` knows only the default Docker "
+            f"names ({local_db.PROJECT}) and would remove that database. Unset it first; "
+            "remove a test database with `calu db down` and docker by hand"
+        )
     euid = os.geteuid()
     chosen = uninstall.plan(euid, dict(os.environ), Path(calu.__file__))
     if not chosen.items:
@@ -2253,8 +2278,11 @@ def cmd_credential(args: argparse.Namespace, store: CredentialStore) -> None:
     password that protects it; an empty answer, or `--no-password`, stores it protected by
     the file's mode alone, and then every command that uses it asks nothing.
 
+    `set --entry` asks for nothing. It reads an entry another machine built from standard
+    input and stores it as it is (`_set_entry`).
+
     Args:
-        args: Parsed arguments (`action`, `name`, `no_password`).
+        args: Parsed arguments (`action`, `name`, `no_password`, `entry`).
         store: The credential store.
 
     Raises:
@@ -2274,6 +2302,9 @@ def cmd_credential(args: argparse.Namespace, store: CredentialStore) -> None:
         if not store.remove(args.name):
             raise CliError(f"no credential {args.name!r}")
         print(f"removed credential {args.name!r}")
+        return
+    if args.entry:
+        _set_entry(args.name, store)
         return
     secret = read_password("Connection string (not echoed): ")
     if args.name in LOGIN_ENTRIES:
@@ -2312,6 +2343,45 @@ def cmd_credential(args: argparse.Namespace, store: CredentialStore) -> None:
 
 LOGIN_ENTRIES = (logins.USER, logins.DB_ADMIN)
 """The credential entries that hold a database login (`calu.db.target.Target`)."""
+
+
+def _set_entry(name: str, store: CredentialStore) -> None:
+    """Store a credential entry that arrives as one JSON line on standard input.
+
+    The form `calu container join` uses to hand a dev container its `user` login
+    (`calu.containers.login_entry`): the entry is already encrypted with the user password
+    of the host, so neither the password nor the login travels in clear text, and nothing is
+    asked here. An unprotected entry (a store without a user password) is checked to hold a
+    database login when `name` is a login entry. An encrypted one is checked for its fields
+    only; the user password opens it at the first command that uses it.
+
+    Side effects: reads one line of standard input; writes the store; prints one line.
+
+    Args:
+        name: The entry's name; it must be the name the entry was encrypted under.
+        store: The credential store.
+
+    Raises:
+        CliError: If the line is no JSON store entry, or an unprotected login entry holds no
+            database login.
+    """
+    line = sys.stdin.readline()
+    try:
+        entry = json.loads(line)
+        checked = check_entry(entry)
+    except (ValueError, CredentialError) as exc:
+        raise CliError(f"credential {name!r} not stored: no store entry on stdin ({exc})") from None
+    if name in LOGIN_ENTRIES and checked["kdf"] == "none":
+        secret = bytearray(base64.b64decode(str(checked["secret"])))
+        try:
+            Target.parse(secret)
+        except TargetError as exc:
+            raise CliError(f"credential {name!r} not stored: {exc}") from None
+        finally:
+            wipe(secret)
+    store.put_entry(name, checked)
+    how = "protected by its password" if checked["kdf"] != "none" else "without a password"
+    print(f"stored credential {name!r} as given on standard input, {how}")
 
 
 def cmd_keys(args: argparse.Namespace, store: CredentialStore) -> None:
@@ -2409,6 +2479,174 @@ def cmd_keys(args: argparse.Namespace, store: CredentialStore) -> None:
             ) from exc
     finally:
         wipe(url)
+
+
+def cmd_container(
+    args: argparse.Namespace,
+    store: CredentialStore,
+    run: containers.Runner = containers.run_command,
+    fetch: Callable[[str], str] = containers.fetch_installer,
+) -> None:
+    """Join a running dev container to the local database, or list the joined ones.
+
+    `join NAME` does steps 1 to 7 of `agent/records/notes/dev-containers-design.md`,
+    section 5.2 (`calu.containers`):
+
+    1. starts the local database on its network, as `calu db up` (asks the user password);
+    2. to 6. inspects the container, decides what to install, asks whether to install the
+       missing programs (unless `--yes` or `--no-install` answered), builds the plan and
+       carries it out: the network, calu at the host's commit (its `install.sh` downloaded
+       from GitHub), the programs, the `user` login, the env file for a store without a user
+       password, and `calu doctor` in the container;
+    7. records the container in the table `containers` with the user login, and says which
+       checker keys the database holds.
+
+    `list` prints the rows of `containers`.
+
+    Side effects: those of the steps. Prints the plan's notes about steps it leaves out,
+    then a line per step as it runs, then the plan's other notes.
+
+    Args:
+        args: Parsed arguments (`action`, `name`, `yes`, `no_install`, `calu_source`,
+            `calu_ref`).
+        store: The credential store.
+        run: Runs docker (tests pass a fake).
+        fetch: Downloads `install.sh` (tests pass a fake).
+
+    Raises:
+        CliError: If NAME is missing or given to `list`, `--yes` and `--no-install` are both
+            given, the database is not calu's local one or holds no database yet, or a step
+            cannot be done (`containers.ContainerError`).
+        CredentialError: On a wrong password.
+        local_db.DockerError: If the database cannot be started.
+        psycopg.Error: On database errors.
+    """
+    if args.action == "list":
+        if args.name:
+            raise CliError("container list takes no NAME")
+
+        async def show(db: Db) -> str:
+            """List the rows.
+
+            Args:
+                db: The connection.
+
+            Returns:
+                One line per container, or a sentence that there is none.
+            """
+            rows = await containers.listed(db)
+            return "\n".join(row.line() for row in rows) or "no container has joined"
+
+        _herd_command(store, show)
+        return
+    if not args.name:
+        raise CliError("container join needs the NAME of a running container")
+    if args.yes and args.no_install:
+        raise CliError("--yes and --no-install contradict each other; give one of them")
+    try:
+        _join_container(args, store, run, fetch)
+    except containers.ContainerError as exc:
+        raise CliError(str(exc)) from None
+
+
+def _join_container(
+    args: argparse.Namespace,
+    store: CredentialStore,
+    run: containers.Runner,
+    fetch: Callable[[str], str],
+) -> None:
+    """Carry out `calu container join NAME` (see `cmd_container`).
+
+    Args:
+        args: Parsed arguments, as `cmd_container`.
+        store: The credential store.
+        run: Runs docker.
+        fetch: Downloads `install.sh`.
+
+    Raises:
+        CliError: As `cmd_container`.
+        containers.ContainerError: If a step cannot be done.
+        CredentialError: On a wrong password.
+        local_db.DockerError: If the database cannot be started.
+        psycopg.Error: On database errors.
+    """
+    name = args.name
+    names = local_db.names()
+    owner = _db_admin_target(store)
+    block = owner.docker
+    if block is None:
+        raise CliError(
+            f"calu container join needs calu's local database in Docker, and the stored one is "
+            f"{owner.place}; `calu setup --database docker` sets one up"
+        )
+    if not local_db.initialized(block.data):
+        raise CliError(f"{block.data} holds no database yet; `calu setup` creates it")
+    login = load_target(store, logins.USER, logins.USER_PROMPT)
+    password = _typed.get("user", "") if store.needs_password(logins.USER) else None
+    print(f"step 1: the local database runs on the network {names.network} as {names.alias}")
+    local_db.up(block.port, None, block.data)
+    local_db.set_restart(block.stop_with_server)
+    container = containers.inspect(name, run)
+    if not container.running:
+        raise CliError(f"{name} does not run; start it (`docker start {name}`) first")
+    install = containers.calu_install(
+        container, containers.host_calu(), args.calu_source, args.calu_ref
+    )
+    installer = (
+        fetch(containers.installer_url(str(install.source), str(install.ref)))
+        if install.needed
+        else None
+    )
+    # As `plan_join` decides it: calu brings Claude Code, so only the sandbox's programs
+    # are asked about where calu is or will be installed.
+    missing = containers.missing_programs(container, bool(container.calu) or install.needed)
+    agreed = bool(args.yes)
+    if missing and not args.yes and not args.no_install:
+        named = ", ".join(containers.PROGRAM_NAMES[program] for program in missing)
+        answer = ask(f"{name} lacks {named}. Install them in it? yes/no", "no", "--yes")
+        agreed = answer.lower() in ("yes", "y")
+    env_text = None
+    if password is None and user_env_file().is_file():
+        env_text = user_env_file().read_text(encoding="utf-8")
+    given = containers.JoinInput(
+        names=names,
+        install=install,
+        installer=installer,
+        install_missing=agreed,
+        login_entry=containers.login_entry(login, password, store.kdf),
+        password=password is not None,
+        env_file=env_text,
+    )
+    plan = containers.plan_join(container, given)
+    # What a step leaves out is said before the steps run; the closing remarks (the
+    # arrangements, the sandbox) come after the report of `calu doctor`.
+    about_steps = [note for note in plan.notes if note.startswith(("step ", "  "))]
+    for note in about_steps:
+        print(note)
+    containers.carry_out(plan, run, print)
+    for note in plan.notes:
+        if note not in about_steps:
+            print(note)
+
+    async def finish(db: Db) -> str:
+        """Record the container (step 7) and name the database's checker keys.
+
+        Args:
+            db: The connection with the user login.
+
+        Returns:
+            The report.
+        """
+        await containers.record(db, socket.gethostname(), name, container.id)
+        stored = [row.name for row in await db_keys.listed(db)]
+        keys = (
+            f"the database holds the checker keys {', '.join(stored)}"
+            if stored
+            else "the database holds no checker keys; `calu keys import` stores this machine's"
+        )
+        return f"step 7: {name} recorded (`calu container list`); {keys}"
+
+    print(asyncio.run(_with_admin(login, finish)))
 
 
 def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
@@ -7299,6 +7537,42 @@ def cmd_lightcycles(args: argparse.Namespace, store: CredentialStore) -> None:
     serve(port=args.port, browser=not args.no_browser, options=options)
 
 
+class _VersionAction(argparse.Action):
+    """`--version`: prints `calu.containers.version_line` and exits.
+
+    The line names the commit calu was installed from, when that is known; `calu container
+    join` compares it with the container's. It is read only when the option is given.
+    """
+
+    def __init__(self, option_strings: Sequence[str], dest: str, **kwargs: Any) -> None:
+        """Declare the option as one without a value.
+
+        Args:
+            option_strings: The option's names.
+            dest: The attribute name (unused).
+            **kwargs: argparse's further settings (`help`).
+        """
+        super().__init__(option_strings, dest=argparse.SUPPRESS, nargs=0, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        """Print the version line and exit.
+
+        Args:
+            parser: The parser.
+            namespace: The parsed arguments (unused).
+            values: None.
+            option_string: The option as typed (unused).
+        """
+        print(containers.version_line())
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser of `calu`.
 
@@ -7306,7 +7580,9 @@ def build_parser() -> argparse.ArgumentParser:
         The parser; the selected command's handler is in the `handler` attribute.
     """
     parser = argparse.ArgumentParser(prog="calu", description="calu: Claude Code under checks")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--version", action=_VersionAction, help="print the version (and commit) and exit"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     db = sub.add_parser("db", help="local database and migrations").add_subparsers(
@@ -8167,7 +8443,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="store it protected by the file mode only, so no command asks for a password "
         "(prints what it costs)",
     )
+    p.add_argument(
+        "--entry",
+        action="store_true",
+        help="set: read a whole store entry as one JSON line from standard input and store it "
+        "as it is, asking nothing (how `calu container join` hands a container its login)",
+    )
     p.set_defaults(handler=cmd_credential)
+
+    p = sub.add_parser(
+        "container",
+        help="dev containers that use this machine's local calu database",
+        description="Join a running dev container to calu's local database: its network, "
+        "calu in the host's version, the user login, a check (DOCUMENTATION.md, \"In a dev "
+        'container"). `list` shows the joined containers.',
+    )
+    p.add_argument("action", choices=["join", "list"])
+    p.add_argument("name", nargs="?", help="join: the running container's name or id")
+    p.add_argument(
+        "--yes", action="store_true", help="join: install missing Claude Code, socat, bubblewrap"
+    )
+    p.add_argument(
+        "--no-install",
+        action="store_true",
+        help="join: install none of them; print the commands instead",
+    )
+    p.add_argument(
+        "--calu-source",
+        metavar="URL",
+        help="join: the git repository to install calu from (default: the host's)",
+    )
+    p.add_argument(
+        "--calu-ref",
+        metavar="REF",
+        help="join: the branch, tag or commit to install (default: the host's commit)",
+    )
+    p.set_defaults(handler=cmd_container)
 
     p = sub.add_parser(
         "keys",

@@ -173,8 +173,13 @@ def test_serve_passes_the_security_flags_on_to_every_session(
     """D226: `calu serve --secure` makes every client of its sessions show a token.
 
     D227: `--insecure` is passed on the same way, and `--secure --insecure` together start no
-    server."""
+    server.
+
+    The test changes into its temporary directory, which the server takes as its projects
+    directory. The current one may be refused: a git worktree lies below the hidden
+    `.claude`, and `calu serve` serves no hidden directory."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     seen = []
 
     async def fake_serve(url, options, user=None, database_keys=None) -> int:

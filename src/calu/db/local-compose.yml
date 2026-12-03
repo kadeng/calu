@@ -1,6 +1,7 @@
 # Local PostgreSQL for simple setups, managed by `calu db up` / `calu db down`.
 # The owner password is set only when the data volume is initialized (first start); calu passes
 # it in CALU_DB_OWNER_PASSWORD and keeps it encrypted as the `db-admin` credential.
+# calu passes the project name with `-p` (`calu.db.local.names`); the name below is the default.
 name: calu-db
 
 services:
@@ -30,6 +31,14 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
     ports:
       - "127.0.0.1:${CALU_DB_PORT:-5433}:5432"
+    # The network dev containers join (`calu container join`), where the database is
+    # `calu-db:5432` (agent/records/notes/dev-containers-design.md, section 3). A container
+    # created before this entry existed is created again at the next `calu db up`; its files
+    # stay where they are.
+    networks:
+      calu:
+        aliases:
+          - ${CALU_DB_ALIAS:-calu-db}
     volumes:
       # A host directory (an absolute path in CALU_DB_DATA, chosen at `calu setup`) or, when
       # the variable is unset, the named volume `calu-db_data` of earlier installations.
@@ -39,6 +48,13 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+networks:
+  # calu's own network, created by `calu.db.local.ensure_network` before the start, so that
+  # `calu db down` does not remove it while dev containers are connected to it.
+  calu:
+    name: ${CALU_DB_NETWORK:-calu}
+    external: true
 
 volumes:
   data:
