@@ -1091,8 +1091,9 @@ you, it shows their number, for example "calu: 2 waiting".
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the
   database, where it can serve as evaluation data for the checkers.
 - **Questions about code.** Select lines, or put the cursor on a line, and run **calu: Ask
-  Claude About This** (Ctrl+Alt+A, or the editor's context menu). Type the question; the
-  answer appears in a thread at those lines and grows while it is written. The thread's
+  Claude About This** (Ctrl+Alt+A, or the editor's context menu). A thread opens at those
+  lines; type the question into its reply box. The answer appears in the thread and grows
+  while it is written. The thread's
   reply box takes a follow-up question, **Stop** ends an answer, **Close** removes the
   thread. The answer comes from a Claude Code session of its own that can only read; see
   [questions about code](#questions-about-code-a-session-that-can-only-read).

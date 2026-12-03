@@ -37,7 +37,7 @@ import { watchSaves } from './humanDiffs';
 import { runItemAction } from './itemActions';
 import { PaneGroup, type Pane } from './paneGroup';
 import type { EditDiff } from './protocol.generated';
-import { QuestionThreads, questionInputBox, readQuestionSettings } from './question';
+import { QuestionThreads, readQuestionSettings } from './question';
 import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
 import { CLAUDE_DOCS_URL } from './shared/bootstrap';
@@ -532,7 +532,6 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
       return pane?.folder ? { folder: pane.folder, bridge: pane.bridge } : undefined;
     },
     settings: readQuestionSettings,
-    askText: questionInputBox,
     log: (line) => output.appendLine(line),
   });
 

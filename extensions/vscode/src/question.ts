@@ -3,10 +3,10 @@
  * by a read-only Claude Code session of the bridge and shown in a comment thread at the code
  * (agent/records/notes/code-question-design.md).
  *
- *     calu.askAboutCode ─► input box ─► comment thread at the lines ─► ide.question.ask
+ *     calu.askAboutCode ──────────────► an empty comment thread at the lines
+ *     the thread's reply box ─────────► the first question, later a follow-up ─► ide.question.ask
  *     ide.question.event ─────────────► the answer comment is rewritten while it grows
  *     ide.question.lookup ────────────► vscode.execute…Provider ─► ide.question.lookup_result
- *     the thread's reply box ─────────► a follow-up in the same thread and session
  *     "Stop" / "Close" in the title ──► ide.question.stop / ide.question.close
  *
  * The session cannot change anything; the bridge sees to that (`calu.ide.question`). Here
@@ -73,13 +73,6 @@ export interface QuestionDeps {
   /** Returns the settings `calu.codeQuestion.*`. */
   settings(): QuestionSettings;
   /**
-   * Ask the user for the question.
-   *
-   * @param description The place, e.g. "src/a.py, lines 3-5".
-   * @returns The question, or `undefined` if the user cancelled.
-   */
-  askText(description: string): Thenable<string | undefined>;
-  /**
    * Write a line to calu's log.
    *
    * @param line The line.
@@ -95,22 +88,6 @@ interface Entry {
   bridge: Bridge;
   /** True once the thread was closed: nothing is shown for it any more. */
   closed: boolean;
-}
-
-/**
- * Default `QuestionDeps.askText`: an input box that stays open on focus loss.
- *
- * @param description Shown as the prompt.
- * @returns The entered text, or `undefined` on Escape.
- */
-export function questionInputBox(description: string): Thenable<string | undefined> {
-  return vscode.window.showInputBox({
-    title: 'Ask Claude About This (read-only)',
-    prompt: description,
-    placeHolder: 'Your question about these lines',
-    ignoreFocusOut: true,
-    validateInput: (value) => (value.trim() ? undefined : 'Enter a question.'),
-  });
 }
 
 /**
@@ -144,18 +121,19 @@ export class QuestionThreads implements vscode.Disposable {
    */
   constructor(private readonly deps: QuestionDeps) {
     this.controller = vscode.comments.createCommentController(QUESTION_CONTROLLER, 'Ask Claude');
+    // One reply box takes the first question and every follow-up.
     this.controller.options = {
-      prompt: 'Ask a follow-up question',
-      placeHolder: 'Follow-up question about this code',
+      prompt: 'Ask Claude about this code',
+      placeHolder: 'Your question about these lines',
     };
   }
 
   /**
    * The command `calu.askAboutCode`: ask about the selection or the cursor's line of the active
-   * editor. Opens a thread at the lines and sends the question to the folder's bridge.
+   * editor. Opens an empty, expanded thread at the lines; its reply box takes the question
+   * (`reply`), as it takes each follow-up.
    *
-   * @returns Resolves when the answer, a failure or a stop was shown; at once if the user
-   *   entered no question.
+   * @returns Resolves when the thread is shown.
    * @throws Error if no editor is active, the file is no file of a root folder, or the
    *   installed calu does not answer code questions.
    */
@@ -173,8 +151,6 @@ export class QuestionThreads implements vscode.Disposable {
       endLine: lines.endLine,
       text,
     };
-    const question = (await this.deps.askText(describePlace(place)))?.trim();
-    if (!question) return;
     const hello = await pane.bridge.ensureStarted();
     if (!hello.capabilities?.includes('question')) {
       throw new Error('The installed calu does not answer code questions yet. Update calu (calu: Update calu).');
@@ -187,11 +163,11 @@ export class QuestionThreads implements vscode.Disposable {
     const entry: Entry = { state: { id, place, exchanges: [] }, thread, folder: pane.folder, bridge: pane.bridge, closed: false };
     this.entries.set(thread, entry);
     this.byId.set(id, entry);
-    await this.send(entry, question);
+    thread.canReply = true;
   }
 
   /**
-   * The command of a thread's reply box: ask a follow-up in the thread.
+   * The command of a thread's reply box: ask the thread's first question or a follow-up.
    *
    * @param reply The thread and the text of its reply box.
    * @returns Resolves when the answer, a failure or a stop was shown.
@@ -221,12 +197,14 @@ export class QuestionThreads implements vscode.Disposable {
    * The thread command "Close": remove the thread and end its session.
    *
    * @param thread The comment thread.
-   * @returns Nothing. A bridge that cannot be told is logged, not reported.
+   * @returns Nothing. A thread without a question has no session, and the bridge is not
+   *   told; a bridge that cannot be told is logged, not reported.
    */
   close(thread: vscode.CommentThread): void {
     const entry = this.entries.get(thread);
     if (!entry) return;
     this.forget(entry);
+    if (entry.state.exchanges.length === 0) return;
     entry.bridge
       .request('ide.question.close', { question_id: entry.state.id }, false)
       .catch((error: unknown) => this.deps.log(`[question] closing a thread: ${errorText(error)}`));
