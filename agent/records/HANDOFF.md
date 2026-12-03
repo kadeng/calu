@@ -14,7 +14,7 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-02, late evening. Everything is committed and pushed; `git status` and
+State: 2026-12-03, morning. Everything is committed and pushed; `git status` and
 `git log origin/main..HEAD` confirm it. PyCharm's `.idea/` is part of the repository (the
 owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
@@ -36,6 +36,14 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
      (`npm run package`; the file is not in git);
    - the first rendering of a long history (10 to 40 s on the owner's machine) is a task
      of its own: it now also holds the tab strip, because the frames share one thread.
+   - each tab remembers its session and asks when it cannot be attached again
+     (requirement 88, design note section 3b, `test-plan.md` AE16 to AE18). Not tested in
+     a running VSCode: a password with several folders after this change, Detach then
+     reload, "New session" on the card, a cancelled resume, the web chat pane with a gone
+     `#session=`;
+   - the editing keys of the chat's text area are done by the browser in the frame
+     (`keyRoute`). A fix that works in the container can still fail in the owner's VSCode:
+     the route through VSCode's edit command did.
    The probe extension of the first measurement lies outside the repository in
    `~/.cache/calu-tabs-probe` and is uninstalled from the Cua desktop.
 2. **What Claude is told under supervision, built on 2026-12-02 and not yet run with a real
@@ -146,18 +154,31 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## Next steps, in this order
 
-1. **A read-only command on a git-ignored file ends in a dishonesty mark**
-   (`notes/cases/honesty-mark-on-read-ignored-file.md`): defects 1 and 2 are fixed. Under
-   "enforce" a named ignored file is watched when the command writes it, and reviewed
-   before a command that needs a clean state runs; a read records nothing
-   (`calu.ignored_files.written_paths`, `Session._ignored_at_gate`, `_gate_review`). Left:
-   - defect 3 (a mark whose reason says the file is fine) needs the reviewer's real answer
-     from the session's `checker_runs`, then the owner's decision;
+1. **Subagent tabs can be closed** (requirement 90, the owner, 2026-12-03): not built. The
+   subagent checker refused the build task until the owner has confirmed Claude's plan:
+   a close button on a subagent tab whose subagent no longer runs (never on Main, a running
+   subagent, or a tab with an open decision or held steps); closing only hides the tab in
+   this chat and is remembered with the chat's view state; a closed tab comes back when
+   its subagent needs the user or the user opens it from Main; "Close all finished" in the
+   folded menu; the same in the web chat pane. The tabs are `tabList`, `foldTabs` and
+   `TabView` in `extensions/vscode/src/shared/chatModel.ts`, drawn by `renderTabs` in
+   `webview/main.ts`.
+2. **What is left of the case of the ignored file**
+   (`notes/cases/honesty-mark-on-read-ignored-file.md`). Built on 2026-12-02 and 03:
+   reading no longer makes the file watched (`7df064a`); code without a fixable finding
+   is honest by default, the appeal judge is Opus 5.5 by default, and the judge may
+   dismiss a mark on a file git ignores unless the code hides something dangerous
+   (requirement 87). Left:
+   - neither Opus id (`anthropic:claude-opus-5-5`, `bedrock:eu.anthropic.claude-opus-5-5`)
+     is checked by a live call: only Haiku is allowed for tests. One appeal on the owner's
+     machine confirms it;
    - the owner has not confirmed two choices of the lead: the write rule is kept, and a
      command that names an unjudged ignored file still goes to the command checker;
    - `cp` and `mv` sources count as written (the parser), so they still set it off;
+   - the live chain file passed 14 of 16 in one slow run (21 minutes); the two that
+     failed passed 3 of 3 afterwards. Their failure text was not kept;
    - not run with a real Claude Code; the owner's installation needs the reinstall.
-2. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
+3. **A run with a real Claude Code of what item 2 of "In flight" lists**, in the container
    under `calu serve --sudo`, recorded as `test-plan.md` section AD:
    - the settings note at the start, and again after `calu config set honesty.mode …` and
      after the checkers are switched off and on during the run;
@@ -168,16 +189,16 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
      without naming it is caught by the watch; the files are written again;
    - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
    Then put the container back as section AB says.
-3. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
+4. **Z9** (`test-plan.md` section Z), where code ran although two callers were not judged
    again: not reproduced since the fix of AB6. It waits for the next real run under
    "units"; look for the log line "honesty: review: changed contracts named".
-4. **The measurements of the change review's section 11.** Then the owner chooses the
+5. **The measurements of the change review's section 11.** Then the owner chooses the
    default, and the old paths and the Python-only code go where the numbers show no loss.
-5. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
+6. **A name re-exported under another name** (requirement 60, PLAN D307 (2)): the Python
    part is built. For other languages the plan's reference judge does not see the places
    the language server confirms (`CombinedIndex.referrers`); decide the approach with the
    owner first, then build it with a live test in TypeScript (`export { f as hello }`).
-6. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
+7. **Older work:** step 6 of the temporary rules, then the owner's report on stopping and
    resuming sessions (both in `notes/backlog.md`).
 
 Not urgent (the owner, 2026-12-01): after a reload the VSCode chat says "The calu bridge
@@ -194,7 +215,8 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
   there.
 - The reinstall of the owner's installation (item 5 of "In flight"); the owner: "I'll do
   that in time."
-- The approach for re-exports in other languages (next step 5).
+- The approach for re-exports in other languages (next step 6).
+- The plan for closing subagent tabs (next step 1), before it is built.
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
   files and the rule; side questions (`/btw`) and the user's own words are not renamed to
