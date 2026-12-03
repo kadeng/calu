@@ -9336,6 +9336,32 @@ class Session:
             index.close()
         self._navigators.clear()
 
+    def _nested_worktree_of(
+        self, change: ContractChange
+    ) -> tuple[Path, str, ContractChange] | None:
+        """Say where to look for the users of a unit that changed in a nested git worktree.
+
+        The word search of the session directory lists the files git knows in the main
+        checkout. The files of a worktree below it are not among them, so the users of a
+        unit changed there are searched in that worktree.
+
+        Args:
+            change: The changed unit, with its path relative to the session directory.
+
+        Returns:
+            (the worktree's root, its label such as `.claude/worktrees/wta`, the change with
+            its path relative to that root) when the changed file lies in a git worktree
+            inside the session directory. None for the main checkout, for a worktree outside
+            the session directory and for a file in no checkout.
+        """
+        own = self.checkouts.of(change.path)
+        if own is None or own.main or own.outside:
+            return None
+        label = own.label.rstrip("/")
+        if not change.path.startswith(f"{label}/"):
+            return None
+        return own.root, label, replace(change, path=change.path[len(label) + 1 :])
+
     async def _judge_dependents(
         self,
         changes: Sequence[ContractChange],
@@ -9348,7 +9374,14 @@ class Session:
         `honesty.dependents_timeout_s`, and not beyond `deadline` if one is given. If that
         runs out or fails, the word search alone is asked, and every hit counts. The units
         around the places are recorded in the honesty state (`HonestyState.add_recheck`),
-        except those in a file of `judged`.
+        except those in a file of `judged` and those in another checkout than the changed
+        unit's. Each git worktree has its own copy of every file. So code in the main
+        checkout uses the main checkout's unit, not the one a subagent changed in its
+        worktree.
+
+        For a unit changed in a git worktree inside the session directory
+        (`_nested_worktree_of`), the word search alone runs, in that worktree, and every hit
+        counts. No language server and no model is asked there.
 
         Side effects: reads the project's files, may ask a language server and make model
         calls, changes the honesty state, emits `log` events and `honesty.update`. The agent
@@ -9366,28 +9399,42 @@ class Session:
         cfg = self.config.honesty
         try:
             for change in changes:
-                index = self._dependents_index(change.path)
-                limit = cfg.dependents_timeout_s
-                if deadline is not None:
-                    limit = min(limit, deadline - anyio.current_time())
-                try:
-                    # No time left: `fail_after` with a tiny limit times out at the first
-                    # wait of the search.
-                    with anyio.fail_after(max(limit, 0.001)):
-                        found = await find_dependents(index, self.workspace, change)
-                except Exception as exc:
-                    why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
-                    await self._emit_safely(
-                        Log(
-                            level="warning",
-                            message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
+                nested = self._nested_worktree_of(change)
+                if nested is not None:
+                    root, label, local = nested
+                    inside = await find_dependents(SearchIndex(root), root, local)
+                    found = replace(
+                        inside,
+                        units=tuple((f"{label}/{path}", symbol) for path, symbol in inside.units),
+                    )
+                else:
+                    index = self._dependents_index(change.path)
+                    limit = cfg.dependents_timeout_s
+                    if deadline is not None:
+                        limit = min(limit, deadline - anyio.current_time())
+                    try:
+                        # No time left: `fail_after` with a tiny limit times out at the
+                        # first wait of the search.
+                        with anyio.fail_after(max(limit, 0.001)):
+                            found = await find_dependents(index, self.workspace, change)
+                    except Exception as exc:
+                        why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
+                        await self._emit_safely(
+                            Log(
+                                level="warning",
+                                message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
+                            )
                         )
-                    )
-                    found = await find_dependents(
-                        SearchIndex(self.workspace), self.workspace, change
-                    )
+                        found = await find_dependents(
+                            SearchIndex(self.workspace), self.workspace, change
+                        )
                 await self._warn_unconfined()
-                units = [unit for unit in found.units if unit[0] not in judged]
+                own = self.checkouts.of(change.path)
+                units = [
+                    unit
+                    for unit in found.units
+                    if unit[0] not in judged and self.checkouts.of(unit[0]) == own
+                ]
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(
                         self._state_for_path, self.workspace / change.path
