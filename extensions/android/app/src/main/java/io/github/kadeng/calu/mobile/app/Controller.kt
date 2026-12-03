@@ -1,0 +1,486 @@
+package io.github.kadeng.calu.mobile.app
+
+import io.github.kadeng.calu.mobile.data.SettingsStore
+import io.github.kadeng.calu.mobile.data.isMuted
+import io.github.kadeng.calu.mobile.herd.Changed
+import io.github.kadeng.calu.mobile.herd.Decision
+import io.github.kadeng.calu.mobile.herd.Escalation
+import io.github.kadeng.calu.mobile.herd.Herd
+import io.github.kadeng.calu.mobile.herd.NeedsPassword
+import io.github.kadeng.calu.mobile.herd.SessionInfo
+import io.github.kadeng.calu.mobile.herd.TooOld
+import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.rpc.RpcClosed
+import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
+import io.github.kadeng.calu.mobile.ssh.KeyRefused
+import io.github.kadeng.calu.mobile.ssh.KeyVault
+import io.github.kadeng.calu.mobile.ssh.SshTarget
+import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
+import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
+import io.github.kadeng.calu.mobile.ssh.fingerprint
+import io.github.kadeng.calu.mobile.ssh.publicKeyBlob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+
+/** The most turns of a conversation the app asks for; the bridge gives no more in one answer. */
+const val HISTORY_MOST = 200
+
+/** How many turns the history view asks for first. */
+const val HISTORY_FIRST = 50
+
+/** The state of the connection to the server. */
+sealed interface Link {
+    /** No connection, and none wanted. */
+    data object Offline : Link
+
+    /** A connection is being opened. */
+    data object Connecting : Link
+
+    /**
+     * The server showed a host key the user has to accept before the app goes on.
+     *
+     * @property fingerprint The key the server showed.
+     * @property previous The key the app trusted for this server until now; null for a server
+     *   it sees for the first time.
+     */
+    data class HostKey(val fingerprint: String, val previous: String?) : Link
+
+    /**
+     * The server needs the calu user password.
+     *
+     * @property wrong True after a password the server did not accept.
+     */
+    data class Password(val wrong: Boolean) : Link
+
+    /** Connected; [version] is the server's calu version. */
+    data class Online(val version: String) : Link
+
+    /**
+     * The connection failed or was lost.
+     *
+     * @property message Why, for the user.
+     * @property retrying True if the app tries again by itself.
+     */
+    data class Failed(val message: String, val retrying: Boolean) : Link
+}
+
+/**
+ * The history view of one session.
+ *
+ * @property turns The turns, oldest first; null while they load.
+ * @property total How many turns the conversation has.
+ * @property limit How many turns were asked for.
+ */
+data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val total: Int, val limit: Int)
+
+/**
+ * Everything the screens show.
+ *
+ * @property loaded True from the first time the connection was online until the user
+ *   disconnects: the lists are worth showing, even while the connection is being restored.
+ * @property waiting The steps that wait for a decision, oldest first.
+ * @property showEnded Whether [sessions] includes the sessions that ended last.
+ * @property history The open history view, or null.
+ * @property message A one-off message for the user, e.g. a failed request; null for none.
+ * @property busy True while a request of the user runs.
+ * @property muteUntil A value of [SettingsStore.muteUntil].
+ * @property passwordRemembered True if the app holds a remembered calu user password.
+ * @property publicKey The app's public key as a line for `authorized_keys`; "" until it was read.
+ * @property keyFingerprint The fingerprint of that key; "" until it was read.
+ */
+data class AppState(
+    val link: Link = Link.Offline,
+    val loaded: Boolean = false,
+    val waiting: List<Escalation> = emptyList(),
+    val sessions: List<SessionInfo> = emptyList(),
+    val showEnded: Boolean = false,
+    val history: HistoryState? = null,
+    val message: String? = null,
+    val busy: Boolean = false,
+    val muteUntil: Long = 0,
+    val passwordRemembered: Boolean = false,
+    val publicKey: String = "",
+    val keyFingerprint: String = "",
+)
+
+/**
+ * The app's state and everything that changes it: the connection with its host key and
+ * password questions, the lists, the decisions, and the notifications about new steps.
+ *
+ * One controller lives as long as the app's process. Its methods are called on the thread of
+ * [scope] (the main thread in the app) and return at once; their effect shows in [state].
+ *
+ * @param settings What the app remembers.
+ * @param vault The app's SSH key.
+ * @param connector Opens connections.
+ * @param notifier Shows notifications about steps that wait.
+ * @param scope Runs the controller's coroutines; single-threaded.
+ * @param io Runs the reads of the key store.
+ * @param now The clock, in milliseconds since the epoch.
+ * @param retryDelaysMs The waits before the first, second, ... attempt to restore a lost
+ *   connection; the last one repeats.
+ * @param pingEveryMs How often the server is asked for a sign of life.
+ * @param pingTimeoutMs How long that answer may take before the connection counts as lost.
+ */
+class Controller(
+    val settings: SettingsStore,
+    private val vault: KeyVault,
+    private val connector: Connector,
+    private val notifier: Notifier,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000),
+    private val pingEveryMs: Long = 30_000,
+    private val pingTimeoutMs: Long = 15_000,
+) {
+    private val current = MutableStateFlow(
+        AppState(muteUntil = settings.muteUntil, passwordRemembered = settings.password != null),
+    )
+
+    /** What the screens show. */
+    val state: StateFlow<AppState> = current
+
+    private var opened: Connected? = null
+    private var connection: Job? = null
+    private var wanted = false
+    private var attempts = 0
+    private var visible = false
+
+    /** The ids of the open steps the user was told about, by a notification or on screen. */
+    private val told = mutableSetOf<Int>()
+
+    init {
+        scope.launch { showKey { vault.identity() } }
+    }
+
+    /** Whether the user wants a connection: true from [connect] until [disconnect] or a failure that needs the user. */
+    val wantsConnection: Boolean get() = wanted
+
+    /**
+     * Tell the controller whether the app's screens are visible. While they are, a new step
+     * appears in the list and gets no notification.
+     */
+    fun setVisible(shown: Boolean) {
+        visible = shown
+    }
+
+    /** Connect to the server of the settings. A connection that exists is replaced. */
+    fun connect() {
+        wanted = true
+        attempts = 0
+        start()
+    }
+
+    /** End the connection and forget the lists. */
+    fun disconnect() {
+        wanted = false
+        connection?.cancel()
+        drop()
+        told.clear()
+        notifier.keepOnly(emptySet())
+        current.update {
+            it.copy(link = Link.Offline, loaded = false, waiting = emptyList(), sessions = emptyList(), history = null)
+        }
+    }
+
+    /** Accept the host key the server showed ([Link.HostKey]) and go on connecting. */
+    fun trustHostKey() {
+        val asked = current.value.link as? Link.HostKey ?: return
+        val target = settings.connection
+        settings.trustHostKey(target.host, target.port, asked.fingerprint)
+        start()
+    }
+
+    /**
+     * Answer [Link.Password].
+     *
+     * @param password The calu user password.
+     * @param remember True stores it on the phone, encrypted, for later connections.
+     */
+    fun submitPassword(password: String, remember: Boolean) {
+        val open = opened ?: return start()
+        connection?.cancel()
+        connection = scope.launch {
+            current.update { it.copy(link = Link.Connecting) }
+            guarded(open) {
+                if (open.herd.unlock(password)) {
+                    if (remember) remember(password)
+                    serve(open)
+                } else {
+                    current.update { it.copy(link = Link.Password(wrong = true)) }
+                }
+            }
+        }
+    }
+
+    /** Read the lists again. */
+    fun refresh() = act { herd -> reload(herd) }
+
+    /**
+     * Decide a step, then read the lists again.
+     *
+     * @param note Text for Claude and for the record; may be "".
+     */
+    fun resolve(id: Int, decision: Decision, note: String) = act { herd ->
+        if (!herd.resolve(id, decision, note)) say("This step was decided already.")
+        reload(herd)
+    }
+
+    /** Choose whether the session list includes the sessions that ended last. */
+    fun setShowEnded(show: Boolean) {
+        current.update { it.copy(showEnded = show) }
+        act { herd -> reload(herd) }
+    }
+
+    /**
+     * Open the history view of a session and load its newest turns.
+     *
+     * @param limit How many turns to ask for, at most [HISTORY_MOST].
+     */
+    fun openHistory(session: SessionInfo, limit: Int = HISTORY_FIRST) {
+        val asked = limit.coerceIn(1, HISTORY_MOST)
+        current.update { it.copy(history = HistoryState(session, turns = null, total = 0, limit = asked)) }
+        act { herd ->
+            val history = herd.history(session.id, asked)
+            current.update {
+                // The user may have closed the view or opened another one meanwhile.
+                if (it.history?.session?.id != session.id) it
+                else it.copy(history = HistoryState(session, history.turns, history.total, asked))
+            }
+        }
+    }
+
+    /** Close the history view. */
+    fun closeHistory() {
+        current.update { it.copy(history = null) }
+    }
+
+    /**
+     * Mute or unmute the notifications about steps that wait.
+     *
+     * @param until A value of [SettingsStore.muteUntil]; 0 unmutes.
+     */
+    fun mute(until: Long) {
+        settings.muteUntil = until
+        current.update { it.copy(muteUntil = until) }
+    }
+
+    /**
+     * End the connection and replace the app's SSH key by a new one. The old private key is
+     * deleted, so the app can log in to a server again only after the new public key was
+     * installed there. Nothing is changed on any server: the old line stays in its
+     * `authorized_keys` until a person removes it, and no private key exists for it any more.
+     */
+    fun regenerateKey() {
+        disconnect()
+        scope.launch { showKey { vault.regenerate() } }
+    }
+
+    /** Forget the remembered calu user password. */
+    fun forgetPassword() = remember(null)
+
+    /** Store the calu user password in the settings, or remove it with null, and say so in the state. */
+    private fun remember(password: String?) {
+        settings.password = password
+        current.update { it.copy(passwordRemembered = password != null) }
+    }
+
+    /** Take [AppState.message] off the screen. */
+    fun dismissMessage() {
+        current.update { it.copy(message = null) }
+    }
+
+    /** Read the key off the main thread and put its public half into the state. */
+    private suspend fun showKey(read: () -> io.github.kadeng.calu.mobile.ssh.SshIdentity) {
+        try {
+            val public = withContext(io) { read().publicKey }
+            current.update {
+                it.copy(publicKey = authorizedKeysLine(public), keyFingerprint = fingerprint(publicKeyBlob(public)))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            say("The app's SSH key could not be read: ${failed.message}")
+        }
+    }
+
+    /** Cancel what the connection does now and open a new one. */
+    private fun start() {
+        connection?.cancel()
+        drop()
+        connection = scope.launch { open() }
+    }
+
+    /** Close the open connection, if there is one. */
+    private fun drop() {
+        opened?.herd?.close()
+        opened = null
+    }
+
+    /**
+     * Open a connection and serve it until it ends. A failure the user has to act on (an
+     * unknown or changed host key, a refused key, a server that is too old, incomplete
+     * settings) stops here with its [Link]; any other goes to [lost].
+     */
+    private suspend fun open() {
+        val target = settings.connection
+        if (!target.complete) return stop("Enter the server and the user first.")
+        current.update { it.copy(link = Link.Connecting) }
+        val open = try {
+            connector.open(
+                SshTarget(target.host.trim(), target.port, target.user.trim(), target.command),
+                settings.trustedHostKey(target.host, target.port),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unknown: UnknownHostKey) {
+            current.update { it.copy(link = Link.HostKey(unknown.fingerprint, previous = null)) }
+            return
+        } catch (changed: ChangedHostKey) {
+            current.update { it.copy(link = Link.HostKey(changed.actual, previous = changed.expected)) }
+            return
+        } catch (refused: KeyRefused) {
+            return stop(refused.message ?: "The server refused the app's key.")
+        } catch (old: TooOld) {
+            return stop(old.message ?: "The calu on the server is too old.")
+        } catch (failed: Exception) {
+            return lost(failed.message ?: failed.toString())
+        }
+        opened = open
+        guarded(open) { serve(open) }
+    }
+
+    /** Run [block] on a connection; a failure closes the connection and goes to [lost]. */
+    private suspend fun guarded(open: Connected, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            if (opened === open) drop()
+            lost(failed.message ?: failed.toString())
+        }
+    }
+
+    /**
+     * Use a connection until it ends: log in to the database if the server asks for the
+     * password, load the lists, follow the watch and ask for a sign of life.
+     *
+     * It returns normally only when the user has to enter the password ([Link.Password]).
+     *
+     * @throws IOException when the connection ended or the server stopped answering.
+     */
+    private suspend fun serve(open: Connected) {
+        val herd = open.herd
+        try {
+            reload(herd)
+        } catch (_: NeedsPassword) {
+            val remembered = settings.password
+            if (remembered == null || !herd.unlock(remembered)) {
+                // A remembered password the server refuses is of no use any more.
+                if (remembered != null) remember(null)
+                current.update { it.copy(link = Link.Password(wrong = remembered != null)) }
+                return
+            }
+            reload(herd)
+        }
+        attempts = 0
+        current.update { it.copy(link = Link.Online(open.version), loaded = true) }
+        coroutineScope {
+            // Undispatched: the collector listens before the watch's first report can arrive.
+            launch(start = CoroutineStart.UNDISPATCHED) { herd.changes.collect { changed(herd, it) } }
+            launch { keepAlive(herd) }
+            herd.watch()
+            throw IOException(herd.awaitEnd())
+        }
+    }
+
+    /** Ask the server for a sign of life again and again; no answer in time is a lost connection. */
+    private suspend fun keepAlive(herd: Herd) {
+        while (true) {
+            delay(pingEveryMs)
+            withTimeoutOrNull(pingTimeoutMs) { herd.ping() } ?: throw IOException("The server does not answer.")
+        }
+    }
+
+    /**
+     * Take a report of the watch: notify about the steps the user was not told about yet,
+     * remove the notifications of steps that no longer wait, and read the lists again.
+     */
+    private suspend fun changed(herd: Herd, report: Changed) {
+        val open = report.waiting.map { it.id }.toSet()
+        val fresh = report.waiting.filter { told.add(it.id) }
+        told.retainAll(open)
+        if (!visible && !isMuted(settings.muteUntil, now())) fresh.forEach(notifier::escalation)
+        notifier.keepOnly(open)
+        reload(herd)
+    }
+
+    /** Read the waiting steps and the sessions into the state. */
+    private suspend fun reload(herd: Herd) {
+        val waiting = herd.waiting()
+        val sessions = herd.sessions(current.value.showEnded)
+        current.update { it.copy(waiting = waiting, sessions = sessions) }
+    }
+
+    /** End the wish for a connection with a failure only the user can fix. */
+    private fun stop(message: String) {
+        wanted = false
+        drop()
+        current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false) }
+    }
+
+    /**
+     * React to a failed or lost connection: try again after a wait if the connection was
+     * online before and is still wanted, otherwise show the failure and stop.
+     */
+    private fun lost(reason: String) {
+        drop()
+        if (!wanted || !current.value.loaded) return stop(reason)
+        val wait = retryDelaysMs[minOf(attempts, retryDelaysMs.lastIndex)]
+        attempts += 1
+        current.update { it.copy(link = Link.Failed(reason, retrying = true)) }
+        connection = scope.launch {
+            delay(wait)
+            open()
+        }
+    }
+
+    /** Run a request of the user on the open connection and report its failure as a message. */
+    private fun act(block: suspend (Herd) -> Unit) {
+        val herd = opened?.herd?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
+        scope.launch {
+            current.update { it.copy(busy = true) }
+            try {
+                block(herd)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RpcClosed) {
+                // The connection ended; the coroutine that serves it reports that.
+            } catch (failed: Exception) {
+                say(failed.message ?: failed.toString())
+            } finally {
+                current.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /** Put a one-off message on the screen. */
+    private fun say(message: String) {
+        current.update { it.copy(message = message) }
+    }
+}
