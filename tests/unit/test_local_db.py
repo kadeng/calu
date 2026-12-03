@@ -127,8 +127,13 @@ def test_up_starts_the_compose_project_and_waits(docker: Path) -> None:
     assert Path(args[2]).is_file(), "the compose file must ship with the package"
     assert "-p" in args and local.PROJECT in args
     assert args[-3:] == ["up", "-d", "--wait"], "a start that does not wait is not a start"
-    # The port and the password reach the container, and nothing else does.
-    assert started[0]["env"] == {"CALU_DB_PORT": "5599", "CALU_DB_OWNER_PASSWORD": "secret"}
+    # The port, the password and the network's names reach compose, and nothing else does.
+    assert started[0]["env"] == {
+        "CALU_DB_PORT": "5599",
+        "CALU_DB_OWNER_PASSWORD": "secret",
+        "CALU_DB_NETWORK": "calu",
+        "CALU_DB_ALIAS": "calu-db",
+    }
 
 
 def test_a_failing_docker_becomes_an_error_with_its_output(docker: Path) -> None:
@@ -235,6 +240,8 @@ def test_the_container_mounts_the_chosen_directory(docker: Path, tmp_path: Path)
     assert first["env"] == {
         "CALU_DB_PORT": "5544",
         "CALU_DB_OWNER_PASSWORD": "owner-pw",
+        "CALU_DB_NETWORK": "calu",
+        "CALU_DB_ALIAS": "calu-db",
         "CALU_DB_DATA": f"{data}/pg",
     }
     # Once the cluster exists the container is created again without the password, so that
@@ -398,3 +405,122 @@ def test_the_stored_record_keeps_the_stop_with_server_setting() -> None:
     assert b"stop_with_server" not in old
     parsed = Target.parse(old).docker
     assert parsed is not None and not parsed.stop_with_server
+
+
+def test_the_docker_names_come_from_one_place_and_a_variable_selects_a_second_set() -> None:
+    """dev-containers-design.md section 3: the network `calu`, the alias `calu-db`. A second,
+    throwaway database beside the real one gets names derived from its project."""
+    assert local.names({}) == local.DockerNames(
+        project="calu-db", network="calu", alias="calu-db", volume="calu-db_data"
+    )
+    assert local.names({local.PROJECT_ENV: "calutest-db"}) == local.DockerNames(
+        project="calutest-db", network="calutest", alias="calutest-db", volume="calutest-db_data"
+    )
+    for bad in ("calutest", "Calu-db", "-db", "a b-db", "../x-db"):
+        with pytest.raises(local.DockerError, match="ends in -db"):
+            local.names({local.PROJECT_ENV: bad})
+
+
+def _recording(
+    monkeypatch: pytest.MonkeyPatch, missing_network: bool = False
+) -> list[tuple[list[str], dict[str, str] | None]]:
+    """Replace `local._run` with a fake that records every command and runs none.
+
+    Args:
+        monkeypatch: Used to replace `_run`.
+        missing_network: Whether `docker network inspect` answers "no such network".
+
+    Returns:
+        The recorded (arguments, environment) pairs, filled as calls come in.
+    """
+    import subprocess
+
+    seen: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def run(args: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        seen.append((args, env))
+        failing = missing_network and args[:3] == ["docker", "network", "inspect"]
+        return subprocess.CompletedProcess(args, 1 if failing else 0, "", "")
+
+    monkeypatch.setattr(local, "_run", run)
+    return seen
+
+
+def test_a_start_creates_the_network_first_and_names_it_to_compose(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The compose file names the network as external, so it must exist before `up`; an
+    existing network is left as it is.
+
+    No command runs: `_run` is a recording fake and `container_data` a stub that names the
+    test's own data directory, created in `tmp_path`.
+    """
+    data = str(local.prepare_data_dir(tmp_path / "db"))
+    (Path(data) / "pg" / "18").mkdir()
+    monkeypatch.setattr(local, "container_data", lambda: f"{data}/pg")
+    seen = _recording(monkeypatch, missing_network=True)
+    local.up(5544, None, data)
+    args = [call for call, _ in seen]
+    assert args[0] == ["docker", "network", "inspect", "calu"]
+    assert args[1] == ["docker", "network", "create", "calu"]
+    started = next(i for i, call in enumerate(args) if call[-3:] == ["up", "-d", "--wait"])
+    assert started == 2
+    env = seen[started][1] or {}
+    assert env["CALU_DB_NETWORK"] == "calu" and env["CALU_DB_ALIAS"] == "calu-db"
+
+    seen = _recording(monkeypatch)
+    local.up(5544, None, data)
+    assert ["docker", "network", "create", "calu"] not in [call for call, _ in seen]
+
+
+def test_a_second_project_uses_its_own_names_everywhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With `CALU_DB_PROJECT` set, no command names the real project or network.
+
+    Runs `up`, `set_restart` and `down` through a fake `_run` that records the commands and
+    runs none; `CALU_DB_PROJECT` is set for this test only.
+    """
+    monkeypatch.setenv(local.PROJECT_ENV, "calutest-db")
+    data = str(local.prepare_data_dir(tmp_path / "db"))
+    (Path(data) / "pg" / "18").mkdir()
+    seen = _recording(monkeypatch)
+    monkeypatch.setattr(local, "container_data", lambda: f"{data}/pg")
+    local.up(5544, None, data)
+    local.set_restart(False)
+    local.down()
+    for args, env in seen:
+        assert "calu-db" not in args and "calu" not in args, args
+        assert "label=com.docker.compose.project=calu-db" not in args
+        if env:
+            assert env["CALU_DB_NETWORK"] == "calutest" and env["CALU_DB_ALIAS"] == "calutest-db"
+    assert ["docker", "network", "inspect", "calutest"] in [args for args, _ in seen]
+
+
+def test_the_compose_file_puts_the_database_on_the_external_network() -> None:
+    """Section 3: the network `calu` is calu's own (external), the alias comes from
+    `CALU_DB_ALIAS`, and the loopback port stays."""
+    text = local.compose_file().read_text(encoding="utf-8")
+    assert "${CALU_DB_ALIAS:-calu-db}" in text
+    assert "name: ${CALU_DB_NETWORK:-calu}" in text and "external: true" in text
+    assert '"127.0.0.1:${CALU_DB_PORT:-5433}:5432"' in text
+
+
+def test_a_dev_container_gets_the_same_login_at_the_network_address() -> None:
+    """Section 5.2 step 4: the role, the database and the password stay; the address is
+    `calu-db:5432`, and the server still has to prove it knows the password."""
+    owner = local.owner_target("owner-pw", 5544, "/srv/db")
+    from calu.setup import user_login
+
+    user = user_login(owner, "user-pw")
+    joined = local.network_login(user)
+    assert joined.variant == "server" and joined.docker is None
+    assert joined.conninfo == {
+        "host": "calu-db",
+        "port": "5432",
+        "dbname": "calu",
+        "user": user.user,
+        "require_auth": "scram-sha-256",
+    }
+    assert joined.auth == user.auth
+    assert local.Target.parse(joined.dump()) == joined
