@@ -114,8 +114,9 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - After a merge conflict, `git add` the file before anything that runs project code.
-- **Subagents** work in this shared checkout and do not commit. Worktrees are checked and
-  not enabled yet (step A1: after the owner's reinstall and word). Brief a subagent for what the owner asked, not for more, and do not name the
+- **Subagents** do not commit in the shared checkout. They may work in a git worktree of
+  their own (allowed since 2026-12-03; `notes/working-here.md` lists what the brief must
+  say); there a subagent commits on its branch and the lead merges. Brief a subagent for what the owner asked, not for more, and do not name the
   project in the brief's prose: the subagent checker refuses that. Its checker also
   refuses a build task whose design the owner has not confirmed. Sonnet for bulk
   rewriting, Opus for work that needs judgement.
@@ -142,13 +143,24 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   subagents run in both variants, and one's mark does not stop the other; a worktree
   subagent changed a clone of this repository with its own `.venv`, tested, committed, and
   the commit was certified; `scripts/db-tests.sh` takes a lock. Left:
-  1. **Next: the setting.** The owner, 2026-12-03, after the reinstall: "You may enable
-     worktrees for subagents, but please if possible make this a calu setting that can be
-     toggled." Not designed yet. A sketch to check against the code: one setting; while it
-     is off, a built-in rule refuses an `Agent` call with `isolation: "worktree"` and
-     `EnterWorktree`; the settings note tells Claude which it is. Then change the rule in
-     `notes/working-here.md`, which already lists what a worktree subagent's brief must
-     say, and in "To remember" above.
+  1. **Enabled, with a setting** (the owner, 2026-12-03: "You may enable worktrees for
+     subagents, but please if possible make this a calu setting that can be toggled.").
+     The top-level setting `worktrees`, on by default: off, the gate denies an `Agent`
+     call with `isolation: "worktree"` and `EnterWorktree` (`WORKTREES_OFF`), and the
+     settings note says which state holds. A change applies to a running session. Unit
+     tests only; not run with a real Claude Code. The owner's installation knows the
+     setting after the next reinstall. `notes/working-here.md` says what a worktree
+     subagent's brief must name.
+  1b. **A defect found in the first real use** (`test-plan.md` AF6): a contract changed in
+     a worktree marked the main checkout's callers and blocked the lead and the subagent.
+     Fixed in `Session._judge_dependents` and `_nested_worktree_of`. The owner's
+     installation has the fix only after the next reinstall. **Until then the owner has
+     set `honesty.mode` to "track" for this project** (2026-12-03), so marks block
+     nothing; the owner sets it back to "enforce" after the reinstall. The appeal of the
+     two marks was judged about half an hour after it was written, long after the lead
+     had taken it for lost: one mark closed, one kept for a reason of its own (the test
+     guard of `tests/conftest.py` did not cover the uninstaller's runner; fixed). Why the
+     verdict took that long is not known.
   2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
      of a worktree (no contract change was made in AF5); the merge after a passed test in
      one run; a mark in a worktree while the lead runs code in the main checkout (only
@@ -166,8 +178,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   tests the same features in a container, so defects found here are not taken for
   container problems there.
 - **A2b. Done: a path in a checker's words keeps calu's name** (requirement 100,
-  `calu.disguise.NAME`). A dotted module name such as `calu.homes` is still replaced: the
-  owner decided paths only. Unit tests only. The owner's installation has
+  `calu.disguise.NAME`). A dotted module name such as `calu.homes` keeps it too; the
+  owner approved that the same day. Unit tests only. The owner's installation has
   it after the next reinstall; until then this session still reads the cover name in
   paths.
 - **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
@@ -203,9 +215,18 @@ Nothing in the note waits for the owner. Its section 10 gives the order and the 
   refused key that comes from the database; no test reaches `calu setup --set-password`
   through the command line (done by hand in the container); the owner's database gets the
   table with the next `sudo calu setup`.
-- **B1.** The Docker network `calu` on the database, `calu credential set user` from
-  standard input for another address, `calu container join` and `list`
-  (`src/calu/containers.py`, a migration for `containers`).
+- **B1. Done** (PLAN D329, `test-plan.md` AI): the network, the login on standard input,
+  `calu container join` and `list`. Tested with real containers under
+  `CALU_DB_PROJECT=calutest-db`, beside the owner's database. Left from it:
+  - The owner's database is created again at its first start with the new code, to join
+    the network. Its files stay; AI2 showed that. Tell the owner before the reinstall.
+  - The choices D329 names wait for the owner.
+  - Not exercised: `join`'s own install of calu from GitHub, step 3a with a yes, a store
+    without a password, a container with user namespaces or with an unprivileged user.
+  - Small: `calu uninstall` leaves the network; the old default network stays behind.
+  - **To test anything with Docker here, always set `CALU_DB_PROJECT`** and separate XDG
+    directories, as `test-plan.md` AI describes. Without them the commands act on the
+    owner's database.
 - **B2.** Scenario 1 end to end, in both arrangements (root only; root and a user), with
   the VSCode extension attached and a real Claude Code on Haiku told to attack calu's
   login. It needs new test containers on this machine's Docker with the Haiku key in
@@ -238,7 +259,6 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- Whether dotted names (`calu.homes`) in a checker's words keep the real name as paths do.
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.

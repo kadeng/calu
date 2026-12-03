@@ -233,28 +233,94 @@ def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 @pytest.fixture(autouse=True)
 def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Refuse every `docker update`, `docker compose ... down` and `docker volume rm` a test
-    would send to the machine's own Docker.
+    """Refuse every `docker update`, `docker exec`, `docker compose ... down`,
+    `docker volume rm` and `docker network create|connect|disconnect|rm` a test would send
+    to the machine's own Docker.
 
     On a developer's machine the compose project `calu-db` is their real database (PLAN.md
-    D269: `calu.db.local.set_restart`; D267: `calu uninstall`). A test that means to check
-    such a command replaces `calu.db.local._run` (or the uninstaller's runner) with a fake of
-    its own, or puts a fake `docker` program into a temporary directory on `PATH`; this guard
-    lets both through.
+    D269: `calu.db.local.set_restart`; D267: `calu uninstall`). Three places send such
+    commands, and all are guarded:
+
+    - `calu.db.local._run`, which is replaced by a wrapper.
+    - The uninstaller's `calu.uninstall.run_command`. It is the default runner of
+      `calu.uninstall.remove`, bound when that function was defined, so replacing
+      `run_command` would not reach it.
+    - `calu.containers.run_command`, the default runner of `calu container join`.
+
+    The last two call `subprocess.run`. In both modules the name `subprocess` is replaced
+    by a stand-in that passes everything on to the real module and checks `run` first.
+
+    A test that means to check such a command passes or installs a fake runner of its own,
+    or puts a fake `docker` program into a temporary directory on `PATH`. The guard lets
+    both through. A command that starts a process in another way is not seen.
     """
     import shutil
+    import subprocess
     import tempfile
 
+    from calu import containers, uninstall
     from calu.db import local
+
+    def refuse(args: object) -> None:
+        """Raise if `args` would change the machine's own Docker.
+
+        Args:
+            args: The command as a list of words; anything else is not looked at.
+
+        Raises:
+            AssertionError: For `docker update`, `docker exec`, `docker volume rm`,
+                `docker network create`, `connect`, `disconnect` and `rm`, and a
+                `docker compose` command with `down`. Not raised when the `docker` on
+                `PATH` is in a temporary directory (a test's fake).
+        """
+        if not isinstance(args, list):
+            return
+        changing = args[:2] in (["docker", "update"], ["docker", "exec"])
+        changing = changing or args[:3] == ["docker", "volume", "rm"]
+        changing = changing or (args[:2] == ["docker", "compose"] and "down" in args)
+        changing = changing or (
+            args[:2] == ["docker", "network"]
+            and args[2:3] in (["create"], ["connect"], ["disconnect"], ["rm"])
+        )
+        found = shutil.which("docker") or ""
+        if changing and not found.startswith(tempfile.gettempdir()):
+            raise AssertionError(f"a test sent {args!r} to the machine's own Docker")
 
     real = local._run
 
     def guarded(args: list[str], env: dict[str, str] | None = None):  # type: ignore[no-untyped-def]
-        changing = args[:2] == ["docker", "update"] or args[:3] == ["docker", "volume", "rm"]
-        changing = changing or (args[:2] == ["docker", "compose"] and "down" in args)
-        found = shutil.which("docker") or ""
-        if changing and not found.startswith(tempfile.gettempdir()):
-            raise AssertionError(f"a test sent {args!r} to the machine's own Docker")
+        refuse(args)
         return real(args, env)
 
+    class GuardedSubprocess:
+        """The `subprocess` module as `calu.uninstall` and `calu.containers` see it in a
+        test: `run` is checked."""
+
+        def __getattr__(self, name: str) -> object:
+            """Pass every other name on to the real module.
+
+            Args:
+                name: The attribute.
+
+            Returns:
+                The real module's attribute.
+            """
+            return getattr(subprocess, name)
+
+        def run(self, args: object, *more: object, **options: object) -> object:
+            """Run a command with the real `subprocess.run` unless `refuse` raises.
+
+            Args:
+                args: The command.
+                more: Further positional arguments of `subprocess.run`.
+                options: Its keyword arguments.
+
+            Returns:
+                What `subprocess.run` returns.
+            """
+            refuse(args)
+            return subprocess.run(args, *more, **options)  # type: ignore[call-overload]
+
     monkeypatch.setattr(local, "_run", guarded)
+    monkeypatch.setattr(uninstall, "subprocess", GuardedSubprocess())
+    monkeypatch.setattr(containers, "subprocess", GuardedSubprocess())

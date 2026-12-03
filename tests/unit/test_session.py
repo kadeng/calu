@@ -25,6 +25,7 @@ from calu.config import (
 )
 from calu.context.turns import TurnRecord
 from calu.disguise import COVER
+from calu.gate import WORKTREES_OFF
 from calu.protocol.messages import (
     AgentsUpdate,
     AutoEscalateChanged,
@@ -971,8 +972,9 @@ async def test_the_agent_tree_of_a_session_is_recorded(tmp_path: Path):
     assert store.agents[agent_id].status == "completed"
 
 
-async def test_a_backward_clock_jump_escalates_the_next_step_and_then_clears(tmp_path: Path):
-    """D32: attribution rests on the clock, so a human sees a backward jump before work goes on."""
+async def test_a_backward_clock_jump_escalates_every_step_until_a_human_decides(tmp_path: Path):
+    """D32: attribution rests on the clock, so a human sees a backward jump before work goes
+    on. Judging a step again does not clear the alarm: the next step escalates too."""
     session, rec, _store = make_session(tmp_path, [])
     await session.clock_jumped(ClockJump(backward=True, seconds=42.0, at=1_700_000_000.0))
     logs = [event for event in rec.of(Log) if "clock" in event.message]
@@ -989,6 +991,31 @@ async def test_a_backward_clock_jump_escalates_the_next_step_and_then_clears(tmp
     # Judging alone answers nothing: the alarm stays until a human has decided.
     second = await session.gate.judge(step, None)
     assert second.decision.decision is Decision.ESCALATE and second.source == "clock"
+
+
+async def test_with_worktrees_off_a_call_that_would_make_one_is_denied(tmp_path: Path):
+    """Requirement 99: with the setting `worktrees` off, the gate refuses a subagent started
+    with isolation "worktree" and `EnterWorktree`, with the reason that names the setting.
+    A subagent without isolation is not refused for it. With the setting on (the default)
+    the same calls are not refused for it either."""
+    isolated = Step(
+        tool_name="Agent",
+        tool_input={"prompt": "list the files", "isolation": "worktree"},
+        cwd=str(tmp_path),
+    )
+    enter = Step(tool_name="EnterWorktree", tool_input={"name": "wta"}, cwd=str(tmp_path))
+    shared = Step(tool_name="Agent", tool_input={"prompt": "list the files"}, cwd=str(tmp_path))
+
+    session, _rec, _store = make_session(tmp_path, [], Config(worktrees=False))
+    for step in (isolated, enter):
+        decided = await session.gate.judge(step, None)
+        assert decided.decision.decision is Decision.DENY and decided.source == "policy"
+        assert decided.decision.reason == WORKTREES_OFF
+    assert (await session.gate.judge(shared, None)).decision.reason != WORKTREES_OFF
+
+    allowing, _rec, _store = make_session(tmp_path, [])
+    for step in (isolated, enter):
+        assert (await allowing.gate.judge(step, None)).decision.reason != WORKTREES_OFF
 
 
 async def test_an_unexpected_exception_of_the_hook_becomes_an_escalation(

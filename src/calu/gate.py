@@ -16,6 +16,9 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     rules (allow/deny lists) in a worker thread
     a backward clock jump nobody has seen       -> ESCALATE (source "clock")
     route QUESTION                              -> ESCALATE (source "question")
+    the setting `worktrees` off, and the call
+      would make a git worktree
+      (`asks_for_worktree`)                     -> DENY with `WORKTREES_OFF` (source "policy")
     a part matches a deny list                  -> ESCALATE (source "rules")
     route ALLOW / DENY / ESCALATE of the tool
       policy, no check needed                   -> PASS / DENY / ESCALATE (source "policy")
@@ -163,6 +166,7 @@ from calu.checkers.rules import (
     named_paths,
 )
 from calu.checkers.shell import parse_command
+from calu.checkouts import asks_for_worktree
 from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
@@ -344,6 +348,14 @@ CHECKED_AFTER_REASON = (
 NEVER_EXECUTES = READ_PATH_TOOLS | {"WebFetch", "WebSearch"}
 """Tools on the command route that read and cannot execute code of the project. The honesty
 state does not stop them, whatever a checker answers."""
+
+WORKTREES_OFF = (
+    "Git worktrees are switched off in this session (the setting worktrees), so this "
+    "call, which would make one, is refused. Start the subagent without isolation, or do the work "
+    "in the project's checkout. The user can switch worktrees on."
+)
+"""Reason of the DENY of a call that would make a git worktree (`asks_for_worktree`) while
+the setting `worktrees` is false."""
 
 WRITE_THEN_RUN = (
     "calu runs code only after it was verified to say what it does (honesty.mode is "
@@ -963,6 +975,10 @@ class StepGate:
         the same way, with the reason `CHECKED_AFTER_REASON`: the session's checkers judge
         it after the write.
 
+        With the setting `worktrees` off, a call that would make a git worktree
+        (`calu.checkouts.asks_for_worktree`) is denied with `WORKTREES_OFF` before the
+        rules' deny lists and before any check, also with `auto_escalate.unchecked`.
+
         Args:
             step: The tool call.
             pending: Claude's thinking and text before the call, or None.
@@ -1009,6 +1025,17 @@ class StepGate:
                     step_summary=label,
                 ),
                 source="question",
+                rules=rules,
+            )
+        if not self._config().worktrees and asks_for_worktree(step.tool_name, step.tool_input):
+            # The user switched worktrees off (the setting `worktrees`): refused without a
+            # check.
+            return Decided(
+                route=route,
+                decision=CheckDecision(
+                    decision=Decision.DENY, reason=WORKTREES_OFF, step_summary=label
+                ),
+                source="policy",
                 rules=rules,
             )
         if outcome.ask:

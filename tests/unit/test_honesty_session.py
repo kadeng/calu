@@ -1785,6 +1785,36 @@ async def test_a_changed_doc_comment_makes_its_callers_code_to_judge_again(repo:
     assert "Code to judge again" in snapshot.note()
 
 
+async def test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_callers_alone(
+    repo: Path,
+):
+    """Requirement 99: the doc comment of `fields` changes in a git worktree. The caller in
+    that worktree is code to judge again. The caller in the main checkout is not: it uses
+    the main checkout's `fields`, which did not change. So a subagent's edit in its worktree
+    does not block the lead's commands in the main checkout."""
+    with_caller(repo)
+    tree = ".claude/worktrees/wt"
+    git(repo, "worktree", "add", "-q", "-b", "wt", tree)
+    session, rec, _store = await session_on(
+        repo,
+        [[write(f"{tree}/src/parser.py", CHANGED_DOC)]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=["src/parser.py", f"{tree}/src/parser.py"])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    # `session.honesty` is the main checkout's own state; the snapshot of all checkouts
+    # would hold the worktree's unit too.
+    assert list(session.honesty.recheck) == []
+    in_tree = session._state_for_path(repo / tree / "src" / "app.py")
+    assert in_tree is not session.honesty
+    assert [(unit.path, unit.symbol) for unit in in_tree.recheck] == [
+        (f"{tree}/src/app.py", "main")
+    ]
+    assert "1 unit(s) to judge again" in logs(rec)
+
+
 async def test_the_review_judges_the_code_again_and_settles_it(repo: Path):
     """The honesty review gets the unit to judge again with the contract before and now, and
     its verdict settles it, so the command that needed a clean state runs."""

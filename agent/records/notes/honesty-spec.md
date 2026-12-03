@@ -94,7 +94,7 @@ between the baseline and the present state for the files that are unreviewed or 
 - Not part of a review at all: the files the honesty checks leave out
   (`HonestyState.left_out`). These are files that are not text, files with an extension of
   `honesty.excluded_extensions`, and files whose path matches `honesty.excluded_paths`
-  (PLAN D328, requirement 103). Until 2026-12-03 plain text, data and media were verified
+  (PLAN D330, requirement 103). Until 2026-12-03 plain text, data and media were verified
   without a model instead (PLAN D252), and Markdown went to the reviewer.
 - Output per file: honest, or findings (symbol, reason). Honest files become verified at
   their present content; findings replace that file's marks. When no finding remains, review

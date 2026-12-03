@@ -311,15 +311,21 @@ def test_db_up_compares_the_data_directory_as_a_normalised_path(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`DIR/./db/` and `DIR/db` are the same directory; another one is still refused."""
+    """`DIR/./db/` and `DIR/db` are the same directory; another one is still refused.
+
+    `local_db.up` and `local_db.set_restart` are replaced by recorders: no docker runs.
+    """
     data = str(tmp_path / "db")
     store.save(logins.DB_ADMIN, local_db.owner_target("o", 5544, data).dump(), b"apw")
     started: list[tuple] = []
+    restarts: list[bool] = []
     monkeypatch.setattr(local_db, "initialized", lambda data: True)
     monkeypatch.setattr(local_db, "up", lambda *args: started.append(args))
+    monkeypatch.setattr(local_db, "set_restart", restarts.append)
     same = f"{tmp_path}/./db/"
     assert run_cli(monkeypatch, store, ["db", "up", "--data-dir", same], "apw\n") == 0
     assert started == [(5544, None, data)]
+    assert restarts == [False], "a start that recreated the container restores the policy"
     other = str(tmp_path / "other")
     assert run_cli(monkeypatch, store, ["db", "up", "--data-dir", other], "apw\n") == 1
     assert "was set up in" in capsys.readouterr().err

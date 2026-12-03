@@ -11,8 +11,8 @@ the code) and the source of the lookups (VSCode's own language features).
     VSCode                               calu ide (the bridge)                Claude Code
     ──────                               ─────────────────────                ───────────
     calu.askAboutCode
-      input box: the question
-      comment thread at the lines
+      empty comment thread at the lines
+      its reply box: the question
       ide.question.ask ───────────────►  QuestionDesk ── starts ───────────►  read-only session
                                            one task per thread                  Read, Grep, Glob
       ide.question.event ◄──────────────   status / text so far                 mcp__editor__*
@@ -93,11 +93,15 @@ goes). A follow-up to a thread whose session ended starts a new session and give
 ## The extension
 
 - Command `calu.askAboutCode` ("Ask Claude About This"): `ctrl+alt+a`, the editor's context
-  menu. The question is typed into an input box; the stable comment API cannot put the
-  cursor into a thread's reply box (`CommentThread.reveal` is a proposal).
+  menu. It opens an empty, expanded thread at the lines, and the thread's reply box takes the
+  question (owner's request, 2026-12-03: the input box at the top of the window was easy to
+  overlook). The stable comment API cannot put the cursor into that box
+  (`CommentThread.reveal` is a proposal). An expanded thread without comments is expected to
+  show its reply area open, as a thread made with the gutter's "+" does; not yet checked in
+  a real VSCode. Closing a thread before its first question ends no session, because none was started.
 - A comment controller `calu.question` without commenting ranges, so no "+" appears in the
-  gutter. One thread per question at the selected lines: the question, then the answer,
-  which is rewritten while it grows. The thread's reply box sends a follow-up. Its title
+  gutter. One thread per command at the selected lines: the question, then the answer,
+  which is rewritten while it grows. The same reply box sends each follow-up. Its title
   has "Stop" while an answer runs and "Close" always.
 - `path:line` in an answer is a link to that place when the file exists in the folder.
 - Settings: `calu.codeQuestion.model` ("opus"), `calu.codeQuestion.effort` (""),
