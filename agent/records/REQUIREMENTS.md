@@ -839,6 +839,11 @@ broken down or extended. Derived requirements and design decisions belong in
     sessions or forks of this session should also automatically join the corresponding
     channel. System messages should be used to instruct the agent how to perform channel
     commands. Subagents will typically not join channels for now, only the main agent."
+    On the design's questions, the same day: "A person's channel message may be marked as
+    originating from the user and therefore carry authority, yes. Channel messages must
+    also enter the chat log that the checkers see, narrated, of course." Then: "I folllow
+    all your recommendations. Also, for ease and security reasons, do not let user
+    messages carry authority for starters. We can add that later with proper security."
 
 ## Soft goals and priorities
 
