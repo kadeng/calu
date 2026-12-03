@@ -24,8 +24,12 @@ asks its user and repeats the request with `password` (or calls `ide.unlock`). A
 password is the same error again, with a message that says so (`calu.logins.wrong`).
 `data.unlocked` lists what is held. A blank password is a password like any other.
 
-Every request opens its own connection and closes it: the bridge lives as long as the editor
-does and must not hold a database connection for that long. The login that `unlock` opened is
+The bridge keeps the connection of its last request and uses it for the next one
+(`calu.db.kept`): a login costs about a second by design (D279), and a request per second
+would make every list and every setting in the editor slow. The connection is replaced when
+it is dead or the login differs, and closed with the bridge (`Access.close`). A request that
+brings a typed password opens a new one, so that the database checks it. The login that
+`unlock` opened is
 held in this process's memory until it ends; it is never written to a file, a log record or
 a notification.
 """
@@ -41,8 +45,9 @@ from calu import admin, logins
 from calu.acp.peer import RpcError
 from calu.credentials import CredentialError, CredentialStore, WrongPassword, wipe
 from calu.db import place as db_place
-from calu.db.connection import Db, open_stored
-from calu.db.target import PasswordAuth, Target
+from calu.db.connection import ConnectionSource, Db, open_stored
+from calu.db.kept import KeptConnection
+from calu.db.target import PasswordAuth, Target, TargetError
 from calu.setup import is_user_password, user_login
 
 log = logging.getLogger(__name__)
@@ -113,6 +118,23 @@ def shared_login() -> Target | None:
     return None
 
 
+def _login_key(login: Target | bytearray) -> tuple[str, str] | None:
+    """Name the database and the role of a login, to tell whether a kept connection fits it.
+
+    Args:
+        login: A login, or the secret of a credential store entry.
+
+    Returns:
+        (the database's place, the role); None if the secret holds no login this version
+        can read. Holds no password.
+    """
+    try:
+        target = login if isinstance(login, Target) else ConnectionSource(login).target
+    except TargetError:
+        return None
+    return (target.place, target.user)
+
+
 class Access:
     """Opens database connections for the requests of the bridge (see the module docstring)."""
 
@@ -124,6 +146,21 @@ class Access:
         """
         self.store = store
         self._held: Target | None = None
+        self._kept = KeptConnection()
+        """The connection of the last request, kept for the next one (`_run`)."""
+
+    async def close(self) -> None:
+        """Close the kept database connection, if one is open. Never raises."""
+        await self._kept.drop()
+
+    @property
+    def connections_opened(self) -> int:
+        """Count the database connections this access opened so far (for tests and logs).
+
+        Returns:
+            The count; it grows by one each time a request could not use the kept connection.
+        """
+        return self._kept.opened
 
     def unlocked(self) -> list[str]:
         """Name the login `unlock` opened and the bridge holds.
@@ -284,7 +321,10 @@ class Access:
         password: str | None = None,
         start_local: bool = True,
     ) -> T:
-        """Run `work` with the user login of this machine, and close the connection.
+        """Run `work` with the user login of this machine.
+
+        The connection is the bridge's kept one, or a new one that is kept afterwards
+        (`_run`); it is not closed after the request.
 
         Args:
             work: Called with the open connection.
@@ -305,7 +345,10 @@ class Access:
         return await self._run(login, typed, work, start_local)
 
     async def change[T](self, work: Callable[[Db], Awaitable[T]], password: str | None = None) -> T:
-        """Run `work`, a change of settings, with the user login, and close the connection.
+        """Run `work`, a change of settings, with the user login.
+
+        The connection is the bridge's kept one, or a new one that is kept afterwards
+        (`_run`); it is not closed after the request.
 
         Args:
             work: Called with the open connection.
@@ -444,9 +487,15 @@ class Access:
         work: Callable[[Db], Awaitable[T]],
         start_local: bool,
     ) -> T:
-        """Open a connection, run `work` and close the connection.
+        """Run `work` on the bridge's kept connection, or on a new one that is then kept.
 
-        Side effect: wipes `login` if it is a secret of the store.
+        The connection of the last request is used again if it is alive and was opened for
+        the same database and role (`calu.db.kept.KeptConnection`): a login costs about a
+        second, by design (D279). A typed password always opens a new connection, so that
+        the database checks it.
+
+        Side effect: wipes `login` if it is a secret of the store; may open a connection
+        and close the one kept before.
 
         Args:
             login: The login.
@@ -465,10 +514,21 @@ class Access:
                 login (`calu.logins.outdated`) or refuses a statement; `INVALID_PARAMS` if
                 `work` raised `admin.AdminError`.
         """
-        try:
+
+        async def opened() -> psycopg.AsyncConnection:
+            """Open a connection with `login`, with the bridge's errors for a failure.
+
+            Returns:
+                The open connection.
+
+            Raises:
+                NeedsPassword: If the database refuses a typed password.
+                RpcError: `NO_DATABASE` if the database cannot be reached in
+                    `CONNECT_TIMEOUT_S` or refuses a stored login.
+            """
             try:
                 with anyio.fail_after(CONNECT_TIMEOUT_S):
-                    conn = await open_stored(login, start_local)
+                    return await open_stored(login, start_local)
             except TimeoutError as error:
                 raise RpcError(
                     NO_DATABASE,
@@ -483,14 +543,18 @@ class Access:
                 raise RpcError(
                     NO_DATABASE, f"the database cannot be reached: {_first_line(error)}"
                 ) from error
+
+        try:
+            try:
+                key = _login_key(login)
+                # A typed password is proved to the database again; a login whose place
+                # cannot be read gets a connection of its own.
+                return await self._kept.use(
+                    key, opened, work, fresh=typed is not None or key is None
+                )
             finally:
                 if isinstance(login, bytearray):
                     wipe(login)
-            try:
-                return await work(Db(conn))
-            finally:
-                with anyio.CancelScope(shield=True), anyio.move_on_after(5):
-                    await conn.close()
         except admin.AdminError as error:
             raise RpcError(INVALID_PARAMS, str(error)) from error
         except psycopg.Error as error:

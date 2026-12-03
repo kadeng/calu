@@ -19,6 +19,7 @@ from calu.db import Db, connect
 from calu.db.target import PasswordAuth, Target
 from calu.defaults.instructions import default_redaction_instructions
 from calu.ide import database as ide_database
+from calu.ide.access import Access
 from calu.store import DatabaseSessionStore, SessionIdentity
 from tests.db.test_run import prepare
 from tests.db.test_serve import owner_db, serving
@@ -35,6 +36,36 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="calu-ide-") as directory:
         monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
         yield Path(directory)
+
+
+async def test_the_bridge_keeps_its_connection_between_requests(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """A login costs about a second by design, so the bridge's requests share one connection
+    (`calu.db.kept`). Three requests, reading and changing, run on the same server process
+    and open one connection. After the server ended that process, the next request opens a
+    new connection and succeeds. `Access.close` closes it."""
+    user_url = await prepare(db_url, tmp_path)
+    store.save("user", user_url, None)
+    access = Access(store)
+
+    async def backend(db: Db) -> int:
+        """Return the id of the server process that serves this connection."""
+        return int(await db.scalar("SELECT pg_backend_pid()"))
+
+    first = await access.read(backend)
+    assert await access.change(backend) == first
+    assert await access.read(backend, start_local=False) == first
+    assert access.connections_opened == 1
+    async with owner_db(db_url) as owner:
+        await owner.execute("SELECT pg_terminate_backend(%s)", (first,))
+    await anyio.sleep(0.3)
+    second = await access.read(backend)
+    assert second != first and access.connections_opened == 2
+    await access.close()
+    assert await access.read(backend) not in (first, second)
+    assert access.connections_opened == 3
+    await access.close()
 
 
 async def test_settings_are_read_set_validated_and_unset(
