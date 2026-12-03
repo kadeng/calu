@@ -865,7 +865,25 @@ broken down or extended. Derived requirements and design decisions belong in
     plug-and-play as possible for local-only development? - think about it first and come
     up with a concept that you should write into a separate design doc. Do not implement
     yet." Two scenarios are listed; on that: "Do not suggest a third option, let's stick
-    to these two at start."
+    to these two at start." On the concept's questions, the same day: "1.) Container per
+    host. 2). We can't prescribe this, we need to prepare for the scenario where the
+    container runs everything as root, so the calu process has to rely on claude's
+    permission system and sandboxing as well as on it's own checkers to prevent an agent
+    from accessing it. If a higher level of security is required, the user needs to have a
+    setup where the container has both a root and an unprivileged user ( maybe with sudo
+    rights) set up. Let's consider and test both scenarios. 3.) We don't force claude's
+    sandbox setting, but the recommendation would be to enable it. 4.) calu container join
+    may install things in the container, specifically calu itself and it should check for
+    and offer to install claude, socat and bubblewrap if not present yet. 5.) Offer to
+    edit, print lines if declined." And: "Another aspect: We need to be able to pick up
+    LSP servers in devcontainers, just like VSCode does, for some common VSCode extensions
+    and their corresponding supported LSP servers. Let's ensure we support this for the
+    LSP servers setup in the trading project, basedpyright, pylance and whatever we're
+    currently using in this project for javascript/typescript etc. - if there are good
+    standards for C/C++ ( clangd?) let's also support that. This comes after the
+    container/devcontainer setup basic functionality is working." "Consider how the
+    "fresh" ide picks them up, it has good devcontainer support." "See
+    https://github.com/kadeng/fresh"
 
 ## Soft goals and priorities
 
