@@ -498,6 +498,18 @@ export class ChatHost implements Disposable {
           this.ui.settingsChanged();
         });
         return;
+      case 'setReportVerbosity':
+        // Stored globally; a running session takes it over and tells Claude at once.
+        if (
+          await this.run('Changing the reporting level', async () => {
+            if (message.level === 'default') await this.bridge.request('ide.settings.unset', { key: 'claude.report_verbosity', project: null });
+            else await this.bridge.request('ide.settings.set', { key: 'claude.report_verbosity', value: message.level, project: null });
+            this.ui.settingsChanged();
+          })
+        ) {
+          this.dispatch({ method: 'ui.model', params: { reportVerbosity: message.level } });
+        }
+        return;
       case 'setLevel':
         await this.run('Changing the supervision level', () => this.bridge.session('auto_escalate.set', flagsForLevel(message.level)));
         return;

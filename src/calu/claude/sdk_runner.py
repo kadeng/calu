@@ -109,6 +109,7 @@ from calu.protocol.messages import (
     UsageUpdate,
     UserInput,
 )
+from calu.reporting import system_prompt_part
 
 log = logging.getLogger(__name__)
 
@@ -1019,7 +1020,9 @@ class SdkRunner:
         """Build the SDK options: directory, model, system prompt, hooks, callbacks, environment.
 
         The system prompt is Claude Code's own with calu's sentence appended (`CLAUDE_APPEND`),
-        and after it the briefing about calu (`briefing`) if there is one.
+        and after it the briefing about calu (`briefing`) if there is one, and the reporting
+        instruction of `config.report_verbosity` (`calu.reporting.system_prompt_part`, none for
+        "default").
 
         Claude Code authenticates as configured on this machine; only checker keys are hidden
         from it (`_claude_env`). The sandbox settings of `config.sandbox` are passed as a
@@ -1426,7 +1429,15 @@ class SdkRunner:
             system_prompt={
                 "type": "preset",
                 "preset": "claude_code",
-                "append": "\n\n".join(part for part in (CLAUDE_APPEND, self.briefing) if part),
+                "append": "\n\n".join(
+                    part
+                    for part in (
+                        CLAUDE_APPEND,
+                        self.briefing,
+                        system_prompt_part(self.config.report_verbosity),
+                    )
+                    if part
+                ),
             },
             setting_sources=self.config.setting_sources,  # type: ignore[arg-type]
             # `--settings` as a JSON document: it overrides the project's and the user's
