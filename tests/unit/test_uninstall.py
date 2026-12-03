@@ -204,6 +204,21 @@ def test_removal_runs_the_database_first_and_reports_each_item(tmp_path: Path) -
     assert not data.exists() and not config.exists()
 
 
+def test_the_default_runner_cannot_change_the_machines_docker_in_a_test() -> None:
+    """The guard of `tests/conftest.py` also covers the uninstaller's own runner, which is
+    the default of `remove` and is bound when that function is defined. Without a fake
+    `docker` in a temporary directory, a changing command raises and no process starts.
+    The volume named here cannot exist, so a broken guard would remove nothing."""
+    assert uninstall.remove.__defaults__ is not None
+    assert uninstall.remove.__defaults__[0] is uninstall.run_command
+    with pytest.raises(AssertionError, match="machine's own Docker"):
+        uninstall.run_command(["docker", "volume", "rm", "calu-test-guard-no-such-volume"])
+    with pytest.raises(AssertionError, match="machine's own Docker"):
+        uninstall.run_command(["docker", "compose", "-p", "calu-test-guard-none", "down"])
+    # A command that changes nothing passes through to the real `subprocess.run`.
+    assert uninstall.run_command(["true"]).returncode == 0
+
+
 def test_running_calu_processes_are_found_but_not_this_one(tmp_path: Path) -> None:
     """`calu serve` and an editor's `calu ide` count; this process, its parent (sudo) and
     other programs do not."""

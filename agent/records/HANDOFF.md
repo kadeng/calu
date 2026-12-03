@@ -156,8 +156,11 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
      Fixed in `Session._judge_dependents` and `_nested_worktree_of`. The owner's
      installation has the fix only after the next reinstall. **Until then the owner has
      set `honesty.mode` to "track" for this project** (2026-12-03), so marks block
-     nothing; the owner sets it back to "enforce" after the reinstall. Two appeals of the
-     wrong marks got no verdict; why is not known.
+     nothing; the owner sets it back to "enforce" after the reinstall. The appeal of the
+     two marks was judged about half an hour after it was written, long after the lead
+     had taken it for lost: one mark closed, one kept for a reason of its own (the test
+     guard of `tests/conftest.py` did not cover the uninstaller's runner; fixed). Why the
+     verdict took that long is not known.
   2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
      of a worktree (no contract change was made in AF5); the merge after a passed test in
      one run; a mark in a worktree while the lead runs code in the main checkout (only
