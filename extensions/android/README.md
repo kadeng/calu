@@ -46,9 +46,122 @@ old line from `authorized_keys` there and add the new one.
 The key needs no screen unlock per use, so that the app can reconnect in the background. The
 app has no lock of its own: anyone who can use the unlocked phone can decide steps.
 
+## Building and installing
+
+The app is not in a store. You build the APK yourself and install it in one of two ways: with
+`adb` from a computer (fewer protections to lower), or as a download in Chrome.
+
+None of the steps on a phone below has been tried on a phone yet. The menu names are those of
+Samsung's One UI and of Google's documentation as of December 2026, and can differ on other
+phones and versions.
+
+### Building the APK
+
+Nothing but Docker is needed on the development machine:
+
+    extensions/android/scripts/dev.sh up                    # once: the toolchain image, about 10 minutes
+    extensions/android/scripts/dev.sh gradle assembleDebug
+
+The APK is `extensions/android/app/build/outputs/apk/debug/app-debug.apk` in the checkout
+(about 40 MB). It is a debug build, signed with the debug key that the toolchain made in the
+Docker volume `calu-android-home`. There is no release build with a key of its own yet.
+
+Two things follow from the debug build:
+
+- **Updates need the same signing key.** Android installs a new APK over the old one only if
+  both are signed with the same key. `dev.sh down` keeps the volume, and with it the key. After
+  `docker volume rm calu-android-home`, a new build installs only after the old app is
+  uninstalled. Uninstalling deletes the app's SSH key and settings, so you then add the new
+  public key on the server again.
+- **A debug build lets `adb` read the app's private files** (`adb shell run-as`): the server,
+  the accepted host keys, and the remembered password in its encrypted form. The SSH private
+  key and the key that encrypts the password stay in the Keystore and cannot be read. Turn USB
+  and wireless debugging off when you do not need them.
+
+### Installing with adb
+
+An `adb` install needs fewer protections lowered. It also skips the "advanced flow" for apps of
+unverified developers (step 5 of the Chrome install), as far as is reported.
+
+1. **Developer options.** Settings > About phone > Software information, tap **Build
+   number** seven times, then enter the PIN. (On other phones: About phone > Build number.)
+2. **Samsung's Auto Blocker** blocks commands over a USB cable as well as installs from
+   unknown sources. Turn it off for the install: Settings > Security and privacy > Auto
+   Blocker, switch off.
+3. **Connect adb**, by cable or by Wi-Fi:
+   - *Cable:* Settings > Developer options > **USB debugging** on. Connect the phone, and allow
+     the computer when the phone asks ("Allow USB debugging?"). `adb devices` lists it.
+   - *Wi-Fi* (Android 11 or newer, phone and computer in the same network): Settings >
+     Developer options > **Wireless debugging** on > **Pair device with pairing code**. While
+     the code is on screen, run `adb pair <IP>:<port>` with the address shown there and type
+     the code. Then `adb connect <IP>:<port>` with the address that the Wireless debugging page
+     itself shows (another port).
+4. **Install** (`-r` replaces an installed app and keeps its data, the SSH key included):
+
+       adb install -r extensions/android/app/build/outputs/apk/debug/app-debug.apk
+
+   On the development machine `adb` comes with Google's SDK Platform-Tools, or as a package of
+   your distribution (`adb`). The toolchain container has an `adb` too. It has no USB access,
+   so it reaches a phone only by Wi-Fi. The `-s` picks the phone when the emulator runs too:
+
+       extensions/android/scripts/dev.sh adb pair <IP>:<pairing port>
+       extensions/android/scripts/dev.sh adb connect <IP>:<port>
+       extensions/android/scripts/dev.sh adb -s <IP>:<port> install -r app/build/outputs/apk/debug/app-debug.apk
+5. **Put the protections back:** USB debugging and Wireless debugging off. In Developer
+   options, "Revoke USB debugging authorisations", then the switch at the top of Developer
+   options off. Then Auto Blocker on again.
+
+### Installing from a download in Chrome
+
+Put the APK where the phone can fetch it, e.g. a file share of your own or a release of your
+fork on GitHub, and open the link in Chrome on the phone. Then:
+
+1. **Chrome warns** that this type of file can harm the device. Choose **Download anyway**,
+   then open the file from Chrome's message or its Downloads.
+2. **Samsung's Auto Blocker**, if it is on, refuses apps from outside the Galaxy Store and
+   Google Play. Turn it off for the install: Settings > Security and privacy > Auto Blocker,
+   switch off.
+3. **Allow Chrome to install apps.** Android asks the first time: tap **Settings** and switch
+   on **Allow from this source**, then go back. The same switch is in Settings > Apps > Chrome
+   > Install unknown apps.
+4. **Play Protect** may say that it does not know the app or the developer, or offer to scan
+   it. Choose **Install anyway**, under "More details" where it is folded away. Play Protect
+   itself can stay on.
+5. **Apps of unverified developers.** A certified phone installs an app that no registered
+   developer stands for only after a one-time "advanced flow" (Google's developer
+   verification). A self-built app is such an app. This applies to certified phones with
+   Android 8 or newer: since 30 September 2026 in Brazil, Indonesia, Singapore and Thailand,
+   and from 2027 everywhere. The flow, as Google describes it:
+   1. Developer options on (as in step 1 of the adb install), and there **Allow apps from
+      unverified developers**.
+   2. A check that nobody is coaching you through it, a restart, and the PIN or fingerprint.
+   3. A wait of one day. Then come back to the same page and confirm with the fingerprint, face
+      or PIN.
+   4. From then on such an app installs after **Install anyway**, allowed for 7 days or for good,
+      as you choose.
+
+   An `adb` install avoids the flow (reported for Google by 9to5Google; Google's own pages do
+   not mention `adb`). A developer who registers the app with a free "limited distribution"
+   account can let up to 50 devices install it without the flow; this app has no such
+   registration.
+6. **Put the protections back:** Settings > Apps > Chrome > Install unknown apps, switch off.
+   Auto Blocker on again. If you turned on "Allow apps from unverified developers" and want no
+   more such apps, switch it off. Developer options can be switched off again too.
+
+The installed app keeps working with all protections back on. An update installs the same way
+and needs them lowered again.
+
+Sources: Samsung, [Auto
+Blocker](https://www.samsung.com/uk/support/mobile-devices/protect-your-galaxy-device-with-the-new-auto-blocker-feature/);
+Google, [Run apps on a hardware device](https://developer.android.com/studio/run/device),
+[developer verification](https://developer.android.com/developer-verification) and [the advanced
+flow](https://android-developers.googleblog.com/2026/03/android-developer-verification.html);
+9to5Google, [the rollout of the advanced
+flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-advanced-sideloading-ahead-of-developer-verification/).
+
 ## First use
 
-1. Install the app (see "Building"). It shows its public key. Tap **Copy**.
+1. Install the app (see "Building and installing"). It shows its public key. Tap **Copy**.
 2. On the server, as the user who runs calu, append the line to `~/.ssh/authorized_keys`.
    To let this key start nothing but the bridge, restrict it (tested; write the path that
    `command -v calu` prints):
@@ -107,8 +220,8 @@ container, as the calling user. **Building the image accepts the Android SDK lic
     extensions/android/scripts/dev.sh gradle connectedDebugAndroidTest
     extensions/android/scripts/dev.sh screenshot /tmp/screen.png
 
-The debug APK is `app/build/outputs/apk/debug/app-debug.apk`; install it on a phone with
-`adb install`. There is no release build with a signing key yet.
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk`; "Building and installing" above
+says how it gets onto a phone.
 
 The emulator needs `/dev/kvm`; the script passes the device into the container, so the user
 need not be in the group `kvm`.
