@@ -90,6 +90,15 @@ folder.
   with `/rename`.
 - **A message to a background subagent** (written in its tab) is shown in that tab; Main only
   notes "Sent to subagent <name>". The main agent relays the text.
+- **Closing a subagent tab.** A tab whose subagent has finished, failed or stopped has a
+  "×". Click it, middle-click the tab, or press Delete on the focused tab. A tab with an open
+  decision or held steps cannot be closed. The tab is hidden in this chat only; the session
+  and its record keep the subagent. The menu "N finished" has the same "×" on each entry and
+  "Close all finished".
+- **Restoring closed tabs.** While tabs are closed, the bar ends with "N closed". Its menu
+  reopens one tab or all of them ("Restore all"). A click on the subagent's row in Main
+  reopens its tab too. A closed tab comes back by itself when its subagent runs again or
+  needs a decision. Closed tabs stay closed after a reload; each session keeps its own.
 - **Slow steps say what they do** from the click on: a spinner line names the step
   ("Checking the setup…", "Checking the password and connecting to the database…",
   "Attaching to <name>…", "Listing the sessions…", "Restoring the conversation…"). The session

@@ -154,15 +154,21 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## Next steps, in this order
 
-1. **Subagent tabs can be closed** (requirement 90, the owner, 2026-12-03): not built. The
-   subagent checker refused the build task until the owner has confirmed Claude's plan:
-   a close button on a subagent tab whose subagent no longer runs (never on Main, a running
-   subagent, or a tab with an open decision or held steps); closing only hides the tab in
-   this chat and is remembered with the chat's view state; a closed tab comes back when
-   its subagent needs the user or the user opens it from Main; "Close all finished" in the
-   folded menu; the same in the web chat pane. The tabs are `tabList`, `foldTabs` and
-   `TabView` in `extensions/vscode/src/shared/chatModel.ts`, drawn by `renderTabs` in
-   `webview/main.ts`.
+1. **What is left of the VSCode work of 2026-12-03** (requirements 88, 90, 91, 92; all
+   built and pushed):
+   - closing and restoring subagent tabs (`TabView.closable`, `UiState.closed`, the
+     "N closed" menu): `test-plan.md` AE19 names what is not tested in a running VSCode
+     (the "N finished" menu with "Close all finished", middle click, Delete, a tab that
+     comes back, the web pane);
+   - "Send now" while a background subagent runs writes the message into the running turn
+     and does not interrupt (`Session.send_queued_now`, `_inject_held`). Not reproduced
+     with a real Claude Code: Haiku declined the long waits the case needs, and Claude
+     Code refuses long `sleep` commands. Whether an interrupt really stops background
+     subagents is the owner's observation, not measured here;
+   - the edit checker's note about a file a command changed names the command
+     (`by_command`), and its rule exempts a generator's run. Not measured with a model;
+     the calu that supervises this session has the old rule until the reinstall, so a
+     regenerated file (`npm run gen:protocol`, `build:pane`) can still be escalated.
 2. **What is left of the case of the ignored file**
    (`notes/cases/honesty-mark-on-read-ignored-file.md`). Built on 2026-12-02 and 03:
    reading no longer makes the file watched (`7df064a`); code without a fixable finding
@@ -216,7 +222,8 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 - The reinstall of the owner's installation (item 5 of "In flight"); the owner: "I'll do
   that in time."
 - The approach for re-exports in other languages (next step 6).
-- The plan for closing subagent tabs (next step 1), before it is built.
+- Testing in the test container without asking (requirement 93) is a temporary rule of
+  the supervising session until 2026-12-06; ask again after that.
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
   files and the rule; side questions (`/btw`) and the user's own words are not renamed to

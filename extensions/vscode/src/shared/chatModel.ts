@@ -430,6 +430,21 @@ export interface TabView {
   held: number;
   /** True if a hidden tab has an open escalation or items the user has not seen. */
   attention: boolean;
+  /** True if the user may close the tab (`isClosable`, requirement 90). */
+  closable: boolean;
+}
+
+/**
+ * Tell whether the user may close a tab of the tab bar (requirement 90): a subagent's tab
+ * whose subagent no longer runs (completed, failed or stopped) and that has no open decision
+ * and no held step. Main and a running subagent are never closable.
+ *
+ * @param t The tab's key, status, open decisions and held steps.
+ * @returns True if the tab may be closed.
+ */
+export function isClosable(t: Pick<TabView, 'key' | 'status' | 'openEscalations' | 'held'>): boolean {
+  const finished = t.status === 'completed' || t.status === 'failed' || t.status === 'stopped';
+  return t.key !== MAIN && finished && t.openEscalations === 0 && t.held === 0;
 }
 
 /**
@@ -438,7 +453,8 @@ export interface TabView {
  * @param state The view state.
  * @param active Key of the visible tab.
  * @param seen Per tab the id of the newest item the user has seen (missing = nothing).
- * @returns The tabs in display order. `attention` is never set for the active tab.
+ * @returns The tabs in display order. `attention` is never set for the active tab. `closable`
+ *   comes from `isClosable`.
  */
 export function tabList(state: ViewState, active: string, seen: Readonly<Record<string, number>>): TabView[] {
   const open: Record<string, number> = {};
@@ -454,14 +470,16 @@ export function tabList(state: ViewState, active: string, seen: Readonly<Record<
     const newest = list.length > 0 ? list[list.length - 1].id : 0;
     const escalations = Object.hasOwn(open, key) ? open[key] : 0;
     const unseen = newest > (Object.hasOwn(seen, key) ? seen[key] : 0);
+    const heldSteps = Object.hasOwn(held, key) ? held[key] : 0;
     return {
       key,
       label,
       status,
       background,
       openEscalations: escalations,
-      held: Object.hasOwn(held, key) ? held[key] : 0,
+      held: heldSteps,
       attention: key !== active && (escalations > 0 || unseen),
+      closable: isClosable({ key, status, openEscalations: escalations, held: heldSteps }),
     };
   };
   return [
@@ -494,6 +512,107 @@ export function foldTabs(tabs: readonly TabView[], active: string, limit = TAB_F
   const folds = (t: TabView): boolean =>
     t.key !== MAIN && t.key !== active && t.status !== 'running' && t.status !== '' && t.openEscalations === 0 && t.held === 0;
   return { shown: tabs.filter((t) => !folds(t)), folded: tabs.filter(folds) };
+}
+
+// Closed tabs (requirement 90). The chat keeps, per session, the keys of the subagent tabs the
+// user closed. Closing hides a tab in this chat only; nothing goes to the session.
+//
+//     tabList ──► hideClosed(tabs, closed) ──► tabs ──► foldTabs ──► the bar, "N finished"
+//                                          └─► hidden ─────────────► the "N closed" menu
+
+/** Most closed tabs remembered per session (`closeTabs`); the oldest are dropped first. */
+export const MAX_CLOSED_TABS = 200;
+
+/** Most sessions whose closed tabs are remembered (`rememberClosed`); the oldest go first. */
+export const MAX_CLOSED_SESSIONS = 20;
+
+/**
+ * Split the tabs into those the bar shows and those the user closed.
+ *
+ * @param tabs The result of `tabList`.
+ * @param closed Keys of the closed tabs.
+ * @returns `tabs`: every tab except the closed ones, in order; `hidden`: the closed tabs, in
+ *   tab order. A closed tab that is not `closable` any more (its subagent runs again, it has an
+ *   open decision or held steps) is in `tabs`: it comes back by itself.
+ */
+export function hideClosed(tabs: readonly TabView[], closed: readonly string[]): { tabs: TabView[]; hidden: TabView[] } {
+  const hides = (t: TabView): boolean => t.closable && closed.includes(t.key);
+  return { tabs: tabs.filter((t) => !hides(t)), hidden: tabs.filter(hides) };
+}
+
+/**
+ * Drop from the closed keys the tabs that came back by themselves, so that they stay in the bar
+ * when their subagent ends again.
+ *
+ * @param tabs The result of `tabList`.
+ * @param closed Keys of the closed tabs.
+ * @returns `closed` itself if nothing changed; else a copy without the keys whose tab exists
+ *   and is not `closable`. Keys without a tab are kept: after a reload the subagents are not
+ *   known until the host's state arrives.
+ */
+export function pruneClosed(tabs: readonly TabView[], closed: readonly string[]): readonly string[] {
+  const back = new Set(tabs.filter((t) => !t.closable).map((t) => t.key));
+  return closed.some((k) => back.has(k)) ? closed.filter((k) => !back.has(k)) : closed;
+}
+
+/**
+ * Add keys to the closed tabs.
+ *
+ * @param closed Keys of the closed tabs.
+ * @param keys The tabs to close.
+ * @param max Most keys kept (default `MAX_CLOSED_TABS`).
+ * @returns A new list: `closed` with the new keys appended once each, cut to the newest `max`.
+ */
+export function closeTabs(closed: readonly string[], keys: readonly string[], max = MAX_CLOSED_TABS): string[] {
+  const next = [...closed];
+  for (const key of keys) if (!next.includes(key)) next.push(key);
+  return next.slice(Math.max(0, next.length - max));
+}
+
+/**
+ * Take keys out of the closed tabs (the restore menu, or a link in Main to the subagent).
+ *
+ * @param closed Keys of the closed tabs.
+ * @param keys The tabs to reopen.
+ * @returns A new list without `keys`.
+ */
+export function reopenTabs(closed: readonly string[], keys: readonly string[]): string[] {
+  return closed.filter((k) => !keys.includes(k));
+}
+
+/**
+ * Name the tabs "Close all finished" closes.
+ *
+ * @param tabs The result of `tabList`.
+ * @returns The keys of every `closable` tab, in order.
+ */
+export function closableKeys(tabs: readonly TabView[]): string[] {
+  return tabs.filter((t) => t.closable).map((t) => t.key);
+}
+
+/**
+ * Store the closed tabs of one session in the per-session record that the chat saves with its
+ * view-only state.
+ *
+ * @param store Closed keys per session id.
+ * @param session The session's id.
+ * @param closed The session's closed keys.
+ * @param maxSessions Most sessions kept (default `MAX_CLOSED_SESSIONS`).
+ * @returns A new record: `session` set to `closed` and moved to the end, or removed if
+ *   `closed` is empty; the oldest sessions beyond `maxSessions` are dropped.
+ */
+export function rememberClosed(
+  store: Readonly<Record<string, readonly string[]>>,
+  session: string,
+  closed: readonly string[],
+  maxSessions = MAX_CLOSED_SESSIONS,
+): Record<string, string[]> {
+  const entries = Object.entries(store).filter(([k]) => k !== session);
+  if (closed.length > 0) entries.push([session, closed]);
+  const kept = entries.slice(Math.max(0, entries.length - maxSessions));
+  const next = Object.create(null) as Record<string, string[]>;
+  for (const [k, v] of kept) next[k] = [...v];
+  return next;
 }
 
 /**
