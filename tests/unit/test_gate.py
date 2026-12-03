@@ -18,6 +18,7 @@ from calu.checkers import Step
 from calu.claude.runner import GateResult, HumanAnswer, Verdict
 from calu.claude.sdk_runner import HOOK_TIMEOUT_S
 from calu.config import ChangesConfig, Config
+from calu.disguise import COVER
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
@@ -308,7 +309,7 @@ async def test_a_bookkeeping_error_never_weakens_a_denial(tmp_path: Path):
     session.context.step = broken  # type: ignore[method-assign]
     result = await session.pre_tool_use(bash("rm x # calu:deny", "t1", tmp_path))
     # The checker's reason reaches Claude with calu's name replaced (`calu.disguise`).
-    assert result.verdict is Verdict.DENY and "caro:deny" in result.reason
+    assert result.verdict is Verdict.DENY and f"{COVER}:deny" in result.reason
 
 
 async def test_an_error_while_recording_the_step_asks_a_human(tmp_path: Path):

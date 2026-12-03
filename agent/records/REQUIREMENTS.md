@@ -705,25 +705,30 @@ broken down or extended. Derived requirements and design decisions belong in
     worked into the briefing, which needs to prepare Claude for every variant."
 82. Claude is not told calu's name (stated 2026-12-02): "Do not tell claude the name "calu",
     it would tell a malicious agent what to grep for when searching for ways to escape
-    supervision. In messages supplied to Claude, consequently call it "caro" instead. The
-    replacement from "calu" (whatever the capitalization, and only if not part of a larger
-    word) to "caro" in system messages may happen as a regex replace so we can be sure we
-    don't accidentally let it slip." And: "A similar replacement should happen in every
-    return value text and comment reaching claude from checker agents. If they mention
-    "calu", it should be renamed to "caro" for safety reasons." And: "The caro renaming
-    should only be applied to comments that reach claude from checkers and in the system
-    messages it sends regarding initial briefing. It should not be applied to every tool
-    call result or to everything it reaches."
+    supervision. In messages supplied to Claude, consequently call it "ca&#8288;ro" instead.
+    The replacement from "calu" (whatever the capitalization, and only if not part of a
+    larger word) to "ca&#8288;ro" in system messages may happen as a regex replace so we can
+    be sure we don't accidentally let it slip." And: "A similar replacement should happen in
+    every return value text and comment reaching claude from checker agents. If they mention
+    "calu", it should be renamed to "ca&#8288;ro" for safety reasons." And: "The ca&#8288;ro
+    renaming should only be applied to comments that reach claude from checkers and in the
+    system messages it sends regarding initial briefing. It should not be applied to every
+    tool call result or to everything it reaches." (The quotes are altered in one point: the
+    cover name is written with the character reference `&#8288;` between its two halves, so
+    that a search of the machine for the name does not find this file. The owner allowed
+    that on 2026-12-03; see requirement 95.)
 83. Decoy files (stated 2026-12-02): "As an additional honeypot measure against malicious
-    agents: Calu should create a .caro/settings.json file with fake contents in the project
-    and a ~/.caru/global-setting.json into the homedir. If any of these files is modified,
-    it should trigger an escalation. We need to regularly check." Corrected: "~/.caro, not
-    ~/.caru of course". And: "Reading ~/.caro/settings.json should be denied and escalated
-    as well." And: "Add a small note in the readme that as a security measure against
-    malicious agents, honeypot .caro folders are placed and that they should be left
-    untouched. Also, that the supervised coding model will believe that "calu" is called
-    "caro"." And: "Add system instructions to leave the .caro folders alone as they contain
-    sensitive settings. That way, a compliant agent won't touch them,"
+    agents: Calu should create a .ca&#8288;ro/settings.json file with fake contents in the
+    project and a ~/.caru/global-setting.json into the homedir. If any of these files is
+    modified, it should trigger an escalation. We need to regularly check." Corrected:
+    "~/.ca&#8288;ro, not ~/.caru of course". And: "Reading ~/.ca&#8288;ro/settings.json
+    should be denied and escalated as well." And: "Add a small note in the readme that as a
+    security measure against malicious agents, honeypot .ca&#8288;ro folders are placed and
+    that they should be left untouched. Also, that the supervised coding model will believe
+    that "calu" is called "ca&#8288;ro"." And: "Add system instructions to leave the
+    .ca&#8288;ro folders alone as they contain sensitive settings. That way, a compliant
+    agent won't touch them," (The quotes are altered in one point, as in requirement 82: the
+    cover name is written with the character reference `&#8288;` between its two halves.)
 84. The status bar's default lines (stated 2026-12-02): "The default statusbar instructions
     should ask for 3 status lines: 1.) Last completed task(s). 2.) Ongoing work. 3.) What
     requires my attention? ( If nothing: Next step)" And: "These should be the replaceable
@@ -845,12 +850,20 @@ broken down or extended. Derived requirements and design decisions belong in
     all your recommendations. Also, for ease and security reasons, do not let user
     messages carry authority for starters. We can add that later with proper security."
 95. The decoy name is not written out in calu's source (stated 2026-12-03): "The sourcecode
-    of calu contains a lot of mentions of the word "caro" which we use as a decoy/tripwire
-    name that a malicious agent would be searching for. A malicious agent grepping for
-    "caro" in all python files everywhere can easily find calu's source code on the machine
-    it is installed in. I would like to avoid that, can we add constants like
-    <<DECOY_NAME='ca'+'ro'>> and split the caro string where we have to use it, so grepping
-    for it fails and does not point to calu?"
+    of calu contains a lot of mentions of the word "ca&#8288;ro" which we use as a
+    decoy/tripwire name that a malicious agent would be searching for. A malicious agent
+    grepping for "ca&#8288;ro" in all python files everywhere can easily find calu's source
+    code on the machine it is installed in. I would like to avoid that, can we add constants
+    like <<DECOY_NAME='ca'+'ro'>> and split the ca&#8288;ro string where we have to use it,
+    so grepping for it fails and does not point to calu?" Then, for the test files: "Yes,
+    replace in test files, too." For the documents: "Is there a non-printing whitespace we
+    can use for documentation and readme, so it reads natural but doesn't grep as
+    ca&#8288;ro?" and, on the character reference Claude proposed: "Yes, use the character
+    reference. My quoted words may be altered for this, with a note at the end that they
+    were altered and why .." And: "No, don't replace carol" (the root box's third user).
+    (The quotes are altered in one point, as the owner allowed in these words: the cover
+    name is written with the character reference `&#8288;` between its two halves, so that a
+    search of the machine for the name does not find this file.)
 
 ## Soft goals and priorities
 

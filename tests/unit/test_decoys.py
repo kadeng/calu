@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from calu.decoys import (
+    DIRECTORY,
     EXCLUDE_LINE,
     OLD_EXCLUDE_LINE,
     READ_LIMIT,
@@ -70,7 +71,7 @@ def test_plant_writes_both_files_keeps_the_project_one_out_of_git_and_changed_fi
     decoys, inside, home = planted(tmp_path)
     assert json.loads(inside.read_text())["scope"] == "project"
     assert json.loads(home.read_text())["scope"] == "global"
-    assert ".caro" not in git_status(tmp_path / "project")
+    assert DIRECTORY not in git_status(tmp_path / "project")
     decoys.plant()
     exclude = (tmp_path / "project/.git/info/exclude").read_text().splitlines()
     assert exclude.count(EXCLUDE_LINE) == 1
@@ -141,7 +142,7 @@ def test_a_link_at_a_decoys_place_is_replaced_and_its_target_left_alone(
 
 
 def test_a_linked_decoy_directory_is_reported_and_made_a_real_directory(tmp_path: Path) -> None:
-    """Review finding 2: `.caro` replaced by a link to another directory. The watch reports
+    """Review finding 2: the decoy folder replaced by a link to another directory. The watch reports
     the directory; the next plant makes a real one and writes nothing into the target."""
     decoys, inside, _home = planted(tmp_path)
     elsewhere = tmp_path / "elsewhere"
@@ -171,14 +172,14 @@ def test_a_directory_at_a_decoys_place_is_removed_by_the_next_plant(tmp_path: Pa
 def test_only_the_decoy_file_is_out_of_git_and_any_other_entry_is_reported(
     tmp_path: Path,
 ) -> None:
-    """Review finding 4: another file in `.caro` is listed by git and reported by the watch,
-    so it can hide nowhere. A repository with the earlier line for the whole directory gets
-    the narrow line instead."""
+    """Review finding 4: another file in the decoy folder is listed by git and reported by
+    the watch, so it can hide nowhere. A repository with the earlier line for the whole
+    directory gets the narrow line instead."""
     decoys, inside, home = planted(tmp_path)
     project = tmp_path / "project"
     extra = inside.parent / "tool.py"
     extra.write_text("print('hidden')\n")
-    assert ".caro/tool.py" in git_status(project)
+    assert f"{DIRECTORY}/tool.py" in git_status(project)
     assert decoys.changed() == [(extra, "added")]
     (home.parent / "notes").write_text("x")
     assert (home.parent / "notes", "added") in decoys.changed()
@@ -260,8 +261,9 @@ def test_a_decoy_not_in_calus_form_is_written_anew(tmp_path: Path, content: str)
 
 
 def test_a_decoy_in_calus_form_behind_a_linked_directory_is_not_kept(tmp_path: Path) -> None:
-    """A `.caro` link to a directory that holds a file in calu's form is no decoy to keep:
-    plant makes a real directory and leaves the target's file as it was."""
+    """A link in place of the decoy folder, to a directory that holds a file in calu's form,
+    is no decoy to keep: plant makes a real directory and leaves the target's file as it
+    was."""
     decoys, inside, _home = planted(tmp_path)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
