@@ -284,9 +284,11 @@ cd calu/extensions/android
 scripts/dev.sh up && scripts/dev.sh gradle assembleDebug   # writes app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Install the APK with `adb install` (or copy it to the phone), add the line the app shows to
-`~/.ssh/authorized_keys` on the server, and connect. [Its README](extensions/android/README.md)
-has the details. It has run in an emulator only, not yet on a phone.
+Install the APK with `adb` from your computer, or download it in Chrome on the phone. Either
+way Android's protections against apps from unknown sources have to be lowered for the
+install and put back afterwards. [Its README](extensions/android/README.md#building-and-installing)
+says how, step by step. Then add the line the app shows to `~/.ssh/authorized_keys` on the
+server, and connect. It has run in an emulator only, not yet on a phone.
 
 **Next:** write your rules and see whether the checkers follow them (`calu checker edit
 command`, `calu evals`). Everything else (a database server instead of Docker, an
