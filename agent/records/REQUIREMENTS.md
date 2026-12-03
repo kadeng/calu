@@ -772,7 +772,8 @@ broken down or extended. Derived requirements and design decisions belong in
     Reload it should try to reattach - if that's not possible, it should ask whether to
     restart them or create new / blank sessions." Reported with it: "Copy/Paste does not
     seem to work in the VSCode extension's chat input text area anymore. In the web UI of
-    the same session it works."
+    the same session it works." On a session that has stopped: "Stopped sessions may resume
+    without asking when a server runs, yes."
 89. Code questions in the VSCode extension (stated 2026-12-02): "I would like to have a
     feature in the VSCode extension that allows to ask a code question, and which then
     triggers a simple throwaway claude code session with a configurable "Code Analysis"
@@ -794,6 +795,9 @@ broken down or extended. Derived requirements and design decisions belong in
     "The question tool cannnot execute code, it cannot write, and it can only communicate
     with the user." "It adds no capability that VSCode doesn't have anyway (opening and
     displaying files as the current user)"
+90. Subagent tabs can be closed (stated 2026-12-03): "There must be a way in the VSCode UI
+    to remove stopped/finished subagent tabs, they need to have a close button or something
+    like that."
 
 ## Soft goals and priorities
 

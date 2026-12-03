@@ -47,6 +47,11 @@ export interface FolderTab {
   inView: boolean;
   /** How many decisions the folder's session waits for (open escalations, questions included). */
   waiting: number;
+  /**
+   * True while the pane is not in view and its chat asks what to do with a remembered session
+   * that could not be attached again (requirement 88). The tab is marked as for `waiting`.
+   */
+  asks: boolean;
   /** The tab's accessible label: the text, and that the session needs the user. */
   label: string;
 }
@@ -195,24 +200,38 @@ export function tabNames(panes: readonly FolderRef[]): string[] {
  * @param inView URI of the folder of the pane in view.
  * @param waiting How many decisions each folder's session waits for, by URI; a missing
  *   folder counts as 0.
- * @returns One tab per folder in the order of `panes`. The text comes from `tabNames`. The
- *   label is the text, followed by ", needs you (N waiting)" when N > 0.
+ * @param asking The URIs of the folders whose chat asks what to do with a remembered session
+ *   (`asksAboutSession`); default none.
+ * @returns One tab per folder in the order of `panes`. The text comes from `tabNames`. `asks`
+ *   is true for a folder in `asking` that is not in view. The label is the text, followed by
+ *   ", needs you (N waiting)" when N > 0, else by ", needs you: the session could not be
+ *   attached again" when `asks`.
  */
-export function paneTabs(panes: readonly FolderRef[], inView: string | undefined, waiting: Readonly<Record<string, number>>): FolderTab[] {
+export function paneTabs(
+  panes: readonly FolderRef[],
+  inView: string | undefined,
+  waiting: Readonly<Record<string, number>>,
+  asking: readonly string[] = [],
+): FolderTab[] {
   const names = tabNames(panes);
   return panes.map((p, index) => {
     const count = Math.max(0, waiting[p.uri] ?? 0);
     const text = names[index];
+    const asks = p.uri !== inView && asking.includes(p.uri);
     return {
       uri: p.uri,
       text,
       path: p.path,
       inView: p.uri === inView,
       waiting: count,
-      label: count > 0 ? `${text}, needs you (${count} waiting)` : text,
+      asks,
+      label: count > 0 ? `${text}, needs you (${count} waiting)` : asks ? `${text}, ${ASKS_TEXT}` : text,
     };
   });
 }
+
+/** What the label and tooltip of a tab with `FolderTab.asks` say after the folder's name. */
+export const ASKS_TEXT = 'needs you: the session could not be attached again';
 
 /**
  * Find the folders whose session started to need the user.
@@ -223,4 +242,31 @@ export function paneTabs(panes: readonly FolderRef[], inView: string | undefined
  */
 export function newlyWaiting(before: Readonly<Record<string, number>>, after: Readonly<Record<string, number>>): string[] {
   return Object.keys(after).filter((uri) => (after[uri] ?? 0) > 0 && (before[uri] ?? 0) <= 0);
+}
+
+/** What `panesToRetry` needs to know about one pane. */
+export interface PaneLink {
+  /** The folder's URI. */
+  uri: string;
+  /** True while a session is attached in the pane. */
+  attached: boolean;
+  /** True if the pane's remembered session was not attached again because no server answered. */
+  waitsForServer: boolean;
+}
+
+/**
+ * Name the panes that try their remembered session again by themselves (requirement 88: a
+ * stopped session may resume without asking when a server runs). A pane that attached a
+ * session since the last look shows that a server answers again. The panes that failed
+ * because no server answered then try once more. They do not try again while nothing new
+ * attaches, so a pane whose retry fails is not asked in a loop.
+ *
+ * @param panes The panes now.
+ * @param attachedBefore The URIs of the panes that had a session attached at the last look.
+ * @returns The URIs of the panes with `waitsForServer` and no session attached, if at least
+ *   one pane is attached now and was not before; else none.
+ */
+export function panesToRetry(panes: readonly PaneLink[], attachedBefore: ReadonlySet<string>): string[] {
+  if (!panes.some((p) => p.attached && !attachedBefore.has(p.uri))) return [];
+  return panes.filter((p) => p.waitsForServer && !p.attached).map((p) => p.uri);
 }

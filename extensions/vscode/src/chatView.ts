@@ -40,7 +40,11 @@ export interface ChatOutlet {
    * @returns Resolves when the request was made (never rejects).
    */
   reveal(bringIntoView: boolean): Promise<void>;
-  /** The number of open decisions of the pane may have changed (badge, tab strip). */
+  /**
+   * The pane's state changed. The pane group then updates the badge and the tab strip, and
+   * lets the panes that wait for a server try their remembered session again when a pane
+   * attached a session (`PaneGroup.retryWaiting`, requirement 88).
+   */
   stateChanged(): void;
 }
 

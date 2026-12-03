@@ -109,6 +109,7 @@ describe('stripView', () => {
     path: `/w/${uri}`,
     inView: false,
     waiting: 0,
+    asks: false,
     label: uri,
     ...over,
   });
@@ -126,6 +127,19 @@ describe('stripView', () => {
     ]);
     expect(view.pin).toEqual({ pressed: true, label: 'Follow the active editor' });
     expect(stripView([tab('a'), tab('b')], false).pin).toEqual({ pressed: false, label: 'Keep this chat in view' });
+  });
+
+  it('blinks a tab that asks about its remembered session and says so in its tooltip (requirement 88)', () => {
+    const label = 'b, needs you: the session could not be attached again';
+    const view = stripView([tab('a', { inView: true }), tab('b', { asks: true, label })], false);
+    expect(view.tabs[1]).toEqual({
+      key: 'b',
+      text: 'b',
+      title: '/w/b\nNeeds you: the session could not be attached again',
+      label,
+      current: false,
+      attention: true,
+    });
   });
 });
 

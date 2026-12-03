@@ -1620,6 +1620,15 @@ Design: `vscode-multi-root-design.md`. Screenshots: `screenshots/ae-*.png`.
 | AE13. "calu: Open Chat" with the view already open | n/a: the focus stays in the editor, as before this work (`WebviewView.show(true)`) |
 | AE14. Two sessions of a real Claude Code (Haiku, `uitest/setup-real.sh`, `honesty.mode` off) at the same time, in `alpha` and `beta` | ok: each ran in its own folder (`alpha` ran the Python command there; `beta` waited 15 s and asked with the question tool). With `alpha` in view the notification said "calu: the session in beta needs you. Claude asks: Which greeting word should greeter.py use, Hi or Hey?"; Show brought the question into view, and the answer "Hi" reached the session in `beta` |
 
+| AE15. Copy and paste again (2026-12-03, after the owner's report that it did not work in his VSCode) | fixed (`21c4249`): the editing keys are left to the browser in the frame and not passed to VSCode. ok: a line copied in the editor pasted into the chat once; select all, copy and paste inside the text area; `ctrl+shift+p` from the text area still opens the command palette |
+| AE16. Remembered sessions (requirement 88; three folders, scripted server): a window reload after the server was restarted | ok: each tab's session comes back by itself, resumed through the running server |
+| AE17. The server stopped, then a window reload | ok: each tab keeps its session and shows the card "The session 5a5f1412 could not be attached again: it no longer runs, and no calu server answered to resume it. Start the calu server, then choose Restart it." with Restart it, New session and Resume a stored conversation…; the tab of a chat that asks and is not in view is marked. The card is below the server help card and needs scrolling in a low side bar |
+| AE18. The server started again, "Restart it" in one tab | ok: that tab's conversation is resumed in a new session. The other tab followed by itself (built after the first run showed that it kept saying "no server answered" until clicked) |
+
+Not done for remembered sessions: a password with several folders after this change (the
+unit tests cover that a locked bridge is no failure), Detach then reload, "New session" on
+the card, a cancelled resume, the web chat pane with a gone `#session=`.
+
 Not done here: a theme switched while the view is open; an image pasted or dropped into a
 frame; the honesty graph and the context menu inside a frame; `prefers-reduced-motion`; the
 web chat pane in a browser (its bundle test passes; `pane.js` changed only by the "frame is

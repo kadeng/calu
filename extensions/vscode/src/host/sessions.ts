@@ -27,6 +27,7 @@
 
 import { BridgeError, type IdeAttachResult, type IdeSessionsResult, type IdeStartParams, type IdeStatusResult } from '../bridgeProtocol';
 import { BUSY_TEXT, BusyTracker, attachText } from '../shared/busy';
+import { reattachProblem, type ReattachProblem } from '../shared/hints';
 import type { ServerHelp } from '../shared/serverCommand';
 import { buildSessionPicks, derivedSessionName, validateSessionName, type SessionChoice, type SessionPick } from '../shared/sessionPick';
 import type { ViewEvent } from '../shared/viewState';
@@ -126,8 +127,18 @@ export class Sessions {
   private endpoint: { sessionId: string; address: string; token: string } | null = null;
   /** The last answer of `ide.status`, or null if it was not asked yet or failed. */
   status: IdeStatusResult | null = null;
-  /** True if the last `ide.start` failed because no server answered. */
+  /**
+   * True if the last `ide.start`, or the last reattach that tried to resume a session, failed
+   * because no server answered.
+   */
   noServer = false;
+  /**
+   * The remembered session's last failed attempt to attach again (requirement 88): its id,
+   * why it failed (`reattachProblem`) and the bridge's error text. Null while no attempt
+   * failed, after a successful attach or start, after a locked bridge's attempt (not a failure
+   * yet), and after `detach()`.
+   */
+  reattachFailure: { sessionId: string; problem: ReattachProblem; detail: string } | null = null;
   private refreshing: Promise<void> | undefined;
 
   /**
@@ -158,8 +169,11 @@ export class Sessions {
 
   /**
    * Id of the session that was attached last and was not left on purpose: the one to attach
-   * to again after the bridge was restarted or the view was reloaded. Cleared by `detach()`
-   * and by a failed `reattach()`. Side effect of setting it: `remember` stores it.
+   * to again after the bridge was restarted or the view was reloaded (requirement 88).
+   * Replaced by every successful attach or start, also by the id of a session that resumed
+   * it. Kept across a failed `reattach()`, a lost link and a bridge exit; cleared only by
+   * `detach()`. `attachedId` is the session that is attached now. Side effect of setting it:
+   * `remember` stores it.
    *
    * @returns The id, or null.
    */
@@ -293,8 +307,9 @@ export class Sessions {
    *
    * @param session Id of the session that was attached before.
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
-   * @returns True if that session, or the session that resumed it, is attached; false otherwise
-   *   (`lastAttachedId` is cleared then).
+   * @returns True if that session, or the session that resumed it, is attached. False
+   *   otherwise: `lastAttachedId` stays, `reattachFailure` records why (null for a locked
+   *   bridge, `reattachProblem`), `noServer` is set for "no-server", and `onChanged` is called.
    */
   private async reattachSession(session: string, afterSeq: number): Promise<boolean> {
     const notice = setTimeout(
@@ -318,8 +333,11 @@ export class Sessions {
       clearTimeout(notice);
       this.dispatch({ method: 'ui.starting', params: {} });
       this.ui.log(`[calu] the session ${session.slice(0, 8)} was not attached again: ${errorText(error)}`);
-      this.lastAttachedId = null;
-      this.endpoint = null;
+      // The remembered id stays (requirement 88); only the user's "Detach" clears it.
+      const problem = reattachProblem(errorCode(error));
+      this.reattachFailure = problem ? { sessionId: session, problem, detail: errorText(error) } : null;
+      if (problem === 'no-server') this.noServer = true;
+      this.onChanged();
       return false;
     }
   }
@@ -395,6 +413,7 @@ export class Sessions {
       this.ui.log(`[calu] detach: ${errorText(error)}`);
     }
     this.lastAttachedId = null;
+    this.reattachFailure = null;
     this.endpoint = null;
     this.markDetached();
     void this.refresh();
@@ -583,6 +602,7 @@ export class Sessions {
   private attached(result: IdeAttachResult, resumed = false): void {
     this.attachedId = result.session_id;
     this.lastAttachedId = result.session_id;
+    this.reattachFailure = null;
     this.noServer = false;
     this.onAttached(result, resumed);
     this.onChanged();
