@@ -73,7 +73,8 @@ private const val ABOUT_CHARS = 240
 fun notificationTexts(escalation: Escalation): Pair<String, String> {
     val lines = escalation.about.trim().lines()
     val head = lines.take(ABOUT_LINES).joinToString("\n")
-    val about = if (lines.size > ABOUT_LINES || head.length > ABOUT_CHARS) head.take(ABOUT_CHARS).trimEnd() + " …" else head
+    val cut = lines.size > ABOUT_LINES || head.length > ABOUT_CHARS
+    val about = if (cut) head.take(ABOUT_CHARS).trimEnd() + " …" else head
     val text = listOf(about, escalation.reason).filter { it.isNotBlank() }.joinToString("\n")
     return escalation.where.ifBlank { "calu" } to text
 }
@@ -92,7 +93,8 @@ class EscalationNotifier(context: Context) : Notifier {
 
     @Synchronized
     override fun escalation(escalation: Escalation) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val permission = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+        if (permission != PackageManager.PERMISSION_GRANTED) return
         val (title, text) = notificationTexts(escalation)
         val notification = Notification.Builder(context, CHANNEL_ESCALATIONS)
             .setSmallIcon(R.drawable.ic_stat_calu)

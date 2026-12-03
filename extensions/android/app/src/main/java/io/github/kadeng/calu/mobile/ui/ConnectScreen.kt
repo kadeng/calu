@@ -126,7 +126,12 @@ fun ConnectScreen(state: AppState, controller: Controller) {
     var port by rememberSaveable { mutableStateOf(saved.port.toString()) }
     var user by rememberSaveable { mutableStateOf(saved.user) }
     var command by rememberSaveable { mutableStateOf(saved.command) }
-    val entered = ConnectionSettings(host.trim(), port.toIntOrNull() ?: 0, user.trim(), command.trim().ifEmpty { "calu" })
+    val entered = ConnectionSettings(
+        host = host.trim(),
+        port = port.toIntOrNull() ?: 0,
+        user = user.trim(),
+        command = command.trim().ifEmpty { "calu" },
+    )
     val connecting = state.link is Link.Connecting
     val plain = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
 

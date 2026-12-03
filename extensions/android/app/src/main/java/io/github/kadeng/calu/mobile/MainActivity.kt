@@ -30,16 +30,19 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var notificationsAllowed by mutableStateOf(true)
 
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsAllowed = granted
-    }
+    private val askNotifications =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notificationsAllowed = granted
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val controller = (application as CaluApp).controller
         setContent {
-            CaluScreen(controller, notificationsAllowed) { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            CaluScreen(controller, notificationsAllowed) {
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

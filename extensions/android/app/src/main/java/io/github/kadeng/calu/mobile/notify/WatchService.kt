@@ -1,6 +1,7 @@
 package io.github.kadeng.calu.mobile.notify
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -58,12 +59,14 @@ class WatchService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
         scope.launch {
-            controller.state.map { connectionText(it) to controller.wantsConnection }.distinctUntilChanged()
+            controller.state
+                .map { connectionText(it) to controller.wantsConnection }
+                .distinctUntilChanged()
                 .collect { (text, wanted) ->
                     if (!wanted) {
                         stopSelf()
                     } else {
-                        getSystemService(android.app.NotificationManager::class.java)
+                        getSystemService(NotificationManager::class.java)
                             .notify(CONNECTION_NOTIFICATION, ongoing(text))
                     }
                 }
