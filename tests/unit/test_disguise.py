@@ -81,13 +81,13 @@ def test_the_name_is_replaced_in_any_capitalization_and_only_as_a_word() -> None
     )
 
 
-def test_a_path_keeps_the_real_name() -> None:
-    """Requirement 100: Claude has to find the file a checker names, so the name next to a
-    slash stays. The name at the end of a sentence and in a dotted module name is replaced."""
-    paths = "See src/calu/session.py, ~/.config/calu, /etc/calu. Also calu/web."
-    assert disguise(paths) == paths
+def test_a_path_and_a_dotted_name_keep_the_real_name() -> None:
+    """Requirement 100: Claude has to find the file or module a checker names, so the name
+    next to a slash and in a dotted module name stays. The name at the end of a sentence is
+    a word and is replaced."""
+    names = "See src/calu/session.py, ~/.config/calu, /etc/calu. Also calu/web and calu.homes."
+    assert disguise(names) == names
     assert disguise("Asked by calu.") == f"Asked by {COVER}."
-    assert disguise("the module calu.homes") == f"the module {COVER}.homes"
     assert disguise("calu wrote src/calu/x.py.") == f"{COVER} wrote src/calu/x.py."
 
 
