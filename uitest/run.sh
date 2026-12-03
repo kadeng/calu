@@ -6,8 +6,9 @@
 # What it does:
 #   1. Builds the image `calu-uitest:latest` from this directory when it is
 #      missing (or always with --rebuild).
-#   2. Creates ~/.cache/calu-uitest/share (exchange directory) and
-#      ~/.cache/calu-uitest/token (random access token for cua-spacesd, 0600).
+#   2. Creates ~/.cache/$NAME/share (exchange directory) and
+#      ~/.cache/$NAME/token (random access token for cua-spacesd, 0600);
+#      $NAME is the container's name, `calu-uitest` unless CALU_UITEST_NAME is set.
 #   3. Reuses a running container, starts a stopped one, or creates a new one.
 #   4. Waits until cua-spacesd answers on http://127.0.0.1:$PORT/health.
 #
@@ -25,6 +26,10 @@
 # how to move an existing one over.
 #
 # Environment:
+#   CALU_UITEST_NAME    the container's name (default calu-uitest). A second desktop, for
+#                       a second agent, gets another name and another CALU_UITEST_PORT;
+#                       its exchange directory and token are in ~/.cache/<name>. stop.sh
+#                       and desktop.py take the same two variables.
 #   CALU_UITEST_PORT    host port for cua-spacesd (default 56211)
 #   CALU_UITEST_MEMORY  memory limit of the container (default 8g)
 #   CALU_UITEST_IMAGE   image of a newly created container (default calu-uitest:latest;
@@ -33,13 +38,13 @@
 #                       holds. A named image that does not exist makes `docker run` fail.
 set -euo pipefail
 
-NAME=calu-uitest
+NAME="${CALU_UITEST_NAME:-calu-uitest}"
 IMAGE="${CALU_UITEST_IMAGE:-calu-uitest:latest}"
 PORT="${CALU_UITEST_PORT:-56211}"
 MEMORY="${CALU_UITEST_MEMORY:-8g}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-STATE="$HOME/.cache/calu-uitest"
+STATE="$HOME/.cache/$NAME"
 SHARE="$STATE/share"
 TOKEN_FILE="$STATE/token"
 

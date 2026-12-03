@@ -773,6 +773,13 @@ broken down or extended. Derived requirements and design decisions belong in
     the calu pane." "Do this in a separate branch, so it can be a pull request." Asked
     which form the popup takes, the owner chose "Inline at the code" (a comment thread
     under the selected lines); asked where the LSP lookups come from, "VSCode's own".
+    On 2026-12-03: "Remember, for the question tool. we don't need any hooks, it should
+    not run under supervision. As long as we only enable very select readonly tools, we
+    don't need the supervision machinery." "The question tool is, effectively, mostly
+    plain claude via agent-sdk, put into a project and with limited tools available."
+    "The question tool cannnot execute code, it cannot write, and it can only communicate
+    with the user." "It adds no capability that VSCode doesn't have anyway (opening and
+    displaying files as the current user)"
 
 ## Soft goals and priorities
 

@@ -1078,26 +1078,28 @@ you, it shows their number, for example "calu: 2 waiting".
 (`calu ide`) starts a separate Claude Code for the thread, in the file's root folder, as
 your own user and with your own Claude login. A subscription login is used when there is
 one; an `ANTHROPIC_API_KEY` in the environment is then left out. No `calu serve`, no
-database and no checker takes part, and the session appears in no session list. Claude Code
-keeps no transcript of it.
+database, no checker and no hook takes part: the session is not supervised, and it appears
+in no session list. Claude Code keeps no transcript of it.
 
-What the session can do:
+It needs no supervision because of the tools it has:
 
 | It has | It does not have |
 |---|---|
-| Read, Grep and Glob on files inside the root folder | Bash, Edit, Write and every other tool that writes or runs something |
+| Read, Grep and Glob | Bash, Edit, Write and every other tool that writes or runs something |
 | lookups of the editor's language features: definition, references, implementations, hover, symbols | WebFetch, WebSearch, subagents, skills, plugins, MCP servers |
 
-- Calu decides about every tool call of the session itself and allows only the calls of the
-  left column. A path outside the root folder is refused, also through a link. So is a
-  `.caro` path. Nothing is approved in advance and nothing is ever asked: a call that is
-  not allowed is denied.
+- The session cannot change a file, run a program or reach the network: it has no tool for
+  it. Its only output is the answer in the thread.
 - The session reads no settings file, so no hook, plugin or MCP server of yours or of the
-  project is loaded. It does not read `CLAUDE.md` by itself either.
+  project is loaded. It does not read `CLAUDE.md` by itself either. One part of your own
+  `~/.claude/settings.json` still applies: Calu puts its `env` block into the session's
+  environment, so an API key, a base URL or the Bedrock switches you keep there work. A
+  project's settings file is never read.
 - The lookups are answered by VSCode from the language features it already runs. They
   start no program. A file type without a language extension gives no results.
-- The session can read every file inside the root folder that you can read. What it reads
-  goes to the model and may appear in its answer.
+- The session can read every file that you can read, in the root folder and outside it, as
+  the editor can open any such file. What it reads goes to the model and may appear in its
+  answer. The lookups cover files of the root folder.
 
 A thread keeps its session for follow-up questions. The session ends when you close the
 thread, after ten minutes without a question, or when more than four are open; a later
