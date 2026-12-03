@@ -1123,20 +1123,31 @@ def _unknown_sandbox_keys(found: dict[str, object]) -> list[str]:
 
 
 def _json_document(path: Path) -> dict[str, object] | None:
-    """Read a JSON object from a file, telling a missing file from an unreadable one.
+    """Read a JSON object from a file, telling a missing or empty file from an unreadable one.
+
+    An empty file sets nothing, like a missing one. Claude Code's sandbox leaves such files
+    while a command runs: bubblewrap creates an empty file where a path it protects does not
+    exist (`.claude/settings.local.json` of the project and of each worktree), and Claude Code
+    removes it after the command. A second command that starts meanwhile sees it.
 
     Args:
         path: The file.
 
     Returns:
-        The object; {} if the file does not exist; None if it exists and cannot be read as a
-        JSON object.
+        The object; {} if the file does not exist or holds nothing but whitespace; None if it
+        exists and cannot be read as a JSON object.
     """
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except OSError, ValueError:
+    except OSError:
+        return None
+    if not text.strip():
+        return {}
+    try:
+        value = json.loads(text)
+    except ValueError:
         return None
     return value if isinstance(value, dict) else None
 

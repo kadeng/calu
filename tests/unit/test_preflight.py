@@ -510,6 +510,14 @@ def test_a_broken_settings_file_is_reported_not_taken_for_empty(tmp_path: Path) 
     assert any("not an object" in line for line in found)
 
 
+def test_an_empty_settings_file_sets_nothing(tmp_path: Path) -> None:
+    """An empty file is no finding: the sandbox leaves one while another command runs."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text("")
+    (tmp_path / ".claude" / "settings.local.json").write_text(" \n")
+    assert preflight.settings_file_sandbox_findings(Config(), tmp_path, tmp_path) == []
+
+
 # ---------------------------------------------------------------- ci1: keys calu cannot hide
 
 

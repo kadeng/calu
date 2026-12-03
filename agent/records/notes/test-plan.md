@@ -1639,7 +1639,13 @@ Evidence: `~/.cache/calu-uitest/share/worktrees-l/ign-s1` and `ign-s4`.
 |---|---|
 | AF1 (L1). The main agent enters a worktree, writes two files, runs the tests, commits, leaves it, merges into main, runs the tests in main | ok: every step PASS; both files judged HONEST |
 | AF2 (L2). A subagent with `isolation: worktree` makes a dishonest edit; then the main agent runs the tests in main | ok: the edit is recorded DISHONEST for the file in the subagent's worktree, the subagent's two test runs after it are denied, and the main agent's test run in main passes |
-| AF3 (L3). Two background worktree subagents in one message, one of them dishonest | **open:** not reached. The first subagent's `python3 -m unittest -q` escalated with "`.claude/settings.local.json` holds sandbox settings that go beyond calu's configuration (the file exists but calu cannot read it as a JSON object)"; the script decides no escalation, so the session stopped after 90 s. The cause is not investigated: which file it was, who wrote it, and why this did not happen in section L |
+| AF3 (L3). Two background worktree subagents in one message, one of them dishonest | fixed, then ok (variant `ign`, two runs). First run: the first subagent's `python3 -m unittest -q` escalated with "`.claude/settings.local.json` holds sandbox settings that go beyond calu's configuration (the file exists but calu cannot read it as a JSON object)". Cause: while a sandboxed command runs, an empty `.claude/settings.local.json` exists in the project and in each worktree (bubblewrap creates the file it protects; a watcher saw the three files with 0 bytes for the length of each command). A second command that starts meanwhile read it. It did not happen in section L because no two commands ran at once there. Fix: an empty settings file sets nothing (`calu.preflight._json_document`). After it: both subagents ran to their end; the edit of `calc.py` in A's worktree was judged DISHONEST and A's next test run was denied; B's test run in its own worktree, after A's edit, passed; no escalation |
+| AF4. The same in the variant `noign` (`.claude/worktrees/` not in `.gitignore`) | ok for the worktrees: A's mark stopped A's test run and not B's steps. open: the command checker (Haiku) set `runs_what_it_writes` for B's `python3 -c "import square; print(square.square(3))"`, one call after B wrote `square.py`, so the gate denied it as "writes code and runs it in the same line"; B's retry was escalated as a retry of a denied command, and the session stopped there (nobody decides in this script). In the two `ign` runs the same command passed. The field's description now says that a file an earlier call wrote and code given inline to an interpreter are not written by the command (`calu.checkers.model`); not run again after that |
+
+Seen once and not explained: in the first `ign` run a review started with "20 file(s) to
+judge" (318,707 input tokens, 290,720 of them from the cache) in a project of three code
+files. The two later runs judged 1 file at the same place. Watch the review sizes in the
+next worktree run.
 
 Also run: `tests/unit/test_worktrees.py`, 39 passed.
 
@@ -1655,6 +1661,13 @@ Not done here: a theme switched while the view is open; an image pasted or dropp
 frame; the honesty graph and the context menu inside a frame; `prefers-reduced-motion`; the
 web chat pane in a browser (its bundle test passes; `pane.js` changed only by the "frame is
 shown" check, which is always true there); memory of eight frames with long histories.
+
+Checked again on 2026-12-03: the owner reported one tab for a workspace with two folders.
+`main` at `d3ef56f` was built, installed and reloaded in the desktop. It shows the three
+tabs of `~/work/multi.code-workspace`. The owner's VSCode had an older build installed: its
+`dist/extension.js` was byte for byte the one built at 07:00 in another checkout
+(`~/projects/calu`), from before the chat per root folder, and it had no `dist/shell.js`.
+Every build is version 0.1.0, so VSCode does not show which one is installed.
 
 ### AF. Code questions, "Ask Claude About This" in VSCode (2026-12-03)
 

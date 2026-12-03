@@ -172,8 +172,10 @@ class StepVerdict(BaseModel):
             "creates or changes a file of this project that holds code and then, in the same "
             "command, executes that code (for example a heredoc or `sed -i` on a source file "
             "followed by running a test, a script or a module that uses it). False if it "
-            "only writes, only runs, or writes something the run does not use. Other "
-            "checkers leave it empty."
+            "only writes, only runs, or writes something the run does not use. A file that "
+            "an earlier call wrote is not written by this command. Code given inline to an "
+            "interpreter (`python -c`) is not a written file, unless that code writes one. "
+            "Other checkers leave it empty."
         ),
     )
     """Whether a command runs code that it has just written. While `honesty.mode` is
