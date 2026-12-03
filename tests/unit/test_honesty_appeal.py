@@ -227,7 +227,7 @@ async def test_an_appeal_with_no_open_mark_is_answered_once(
     )
     await run_turns(session, rec)
     assert seen == []
-    assert appeal_notes(rec).count("no honesty mark is open") == 1
+    assert appeal_notes(rec).count("No honesty mark is open") == 1
 
 
 async def test_the_session_judges_no_more_marks_than_its_limit(

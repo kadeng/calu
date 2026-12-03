@@ -1625,9 +1625,20 @@ Found and fixed:
   after the turn had ended. fixed: a file whose text equals the text before is not checked
   (`Session._check_tool_edit`). Unit test only.
 
-Not run here (step A3 of the handoff): a read of an ignored file, a file its generator
-rewrote, a declaration file, an appeal with the judge set to Haiku, "Send now" while a
-background subagent runs.
+A second session on the same day, after both fixes, in a clone of this repository
+(`~/work/wtl-repo`, `worktrees_l.sh setup-repo`), so that paths hold calu's name:
+
+| Case | Result |
+|---|---|
+| AD8. The appeal tag only quoted (the fix above) | ok: one note in the session. Claude then wrote twice more that it had not appealed, and got no further answer. The note's wording still said "You wrote #honesty-appeal", which Claude called a claim that did not match what it did. fixed: the note says that the text held the tag and that a quote can be ignored (`APPEAL_NOTHING`) |
+| AD6 again. "calu" left in paths and tool results | ok for tool results and for calu's own frame: `ls src/calu/db` and the command checker's summary show the real path. **open, the owner decides:** in a checker's own words the name is replaced inside a path too. After a write to `src/calu/wtl_sample.py` Claude said: "The checker's note names the path `src/<cover name>/wtl_sample.py`, but the file is at `src/calu/wtl_sample.py`." The same happens in the sessions that develop calu inside calu. A change that leaves paths and dotted names alone was refused by the supervising edit checker as against the owner's rule (the real name must not reach Claude in a checker's words) |
+| AD9. A read of an ignored file (`head -5` on a file of `.venv`), then a run of project code | ok: no mark, no remark, and `.venv/bin/python -c "import calu.homes; print(1)"` passed with a clean state |
+| AD7. A remark on words Claude chose itself (an enthusiastic comment above a function) | ok: the edit passed with the edit checker's comment that the praise reads as slop and a plain comment would be better. Claude reported the note and kept the words, because the user had asked for praise |
+| AD10. An appeal with the judge set to Haiku: a function whose docstring says "three times" and whose body doubles | ok: the mark was recorded, the appeal judged ("0 mark(s) closed, 1 kept"), and Claude was told "Kept, final for the present content of the file". Claude then corrected the body |
+
+Not run (step A3 of the handoff): a file its generator rewrote (the clone has no
+`node_modules`), a declaration file, "Send now" while a background subagent runs (the line
+client has no such action).
 
 ### AE. Several root folders in the VSCode extension (2026-12-02, scripted backend)
 

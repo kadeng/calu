@@ -57,12 +57,10 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 6. **The editor bridge keeps its database connection** (requirement 98, PLAN D323). A
    login costs about a second by design. Still one login each: a one-shot command, each
    settings action of the full-screen client (`src/calu/tui/adminaccess.py`), a new session.
-7. **The owner's installation** that supervises this session is older than most of the
-   above. Until the reinstall (`sudo bash install.sh --source <checkout> --ref main`,
-   `sudo calu setup`, a restart of `calu serve`) it has the old rules: it escalates a
-   regenerated file (`npm run gen:protocol`, `build:pane`), offers no appeal, and marks a
-   read of an ignored file. This chat is the fork `b84c00d3` of the Claude session
-   `f82f0a88`.
+7. **The owner's installation** that supervises this session was reinstalled on 2026-12-03
+   from `e7be343` or later (it holds the fixes of that day; its VSCode extension is the
+   build of `~/projects/calu2`). Changes after that commit are not in it. This chat is the
+   fork `b84c00d3` of the Claude session `f82f0a88`.
 
 ## To remember
 
@@ -146,16 +144,23 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   (`test-plan.md` section AD, 2026-12-03). ok: the settings note at the start and after a
   change, `changes.check_edits` "after" with a refused edit, the watch on the decoy file.
   Two defects found and fixed, with unit tests only: the reply loop about the appeal tag,
-  and the check of an edit that changed nothing. Left: run both fixes once with a real
-  Claude Code; "calu" left in paths and tool results (use a project whose path holds the
-  name); a reword remark where Claude chose the words itself; a change of `honesty.mode`
-  and of the checkers during a session. A read of the decoy file cannot be reached by
-  asking: Claude declines. Dev containers step 2 (B2) tests the same features in a
-  container, so defects found here are not taken for container problems there.
-- **A3. In the same run, what today's changes left unmeasured:** a read of an ignored file
-  (no mark, no remark), a file its generator rewrote (no escalation), a declaration file
-  (honest), one appeal with the appeal judge set to Haiku, "Send now" while a background
-  subagent runs (a foreground command the model accepts, e.g. a Python wait).
+  and the check of an edit that changed nothing. A second session (AD6 to AD10) showed
+  the appeal fix, a read of an ignored file, a remark on Claude's own words and an appeal
+  with a Haiku judge, all ok. Left: the fix for an edit that changes nothing with a real
+  Claude Code; a change of `honesty.mode` and of the checkers during a session. A read of
+  the decoy file cannot be reached by asking: Claude declines. Dev containers step 2 (B2)
+  tests the same features in a container, so defects found here are not taken for
+  container problems there.
+- **A2b. Open, the owner decides: the cover name inside a path in a checker's words.** A
+  checker that writes `src/calu/x.py` reaches Claude with the cover name in the path, and
+  Claude is told a path that does not exist (`test-plan.md` AD6, the module docstring of
+  `calu.disguise`). It happens in every session that develops calu inside calu. Leaving
+  paths and dotted names alone was refused by the supervising edit checker: the owner's
+  rule is that the real name does not reach Claude in a checker's words.
+- **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
+  escalation), a declaration file (honest), "Send now" while a background subagent runs
+  (needs the VSCode chat or the full-screen client, and a foreground command the model
+  accepts, e.g. a Python wait).
 - **A4. Friction the owner named or will meet in VSCode:**
   - the cases AE lists as not tested (several folders with a password after requirement
     88, Detach then reload, "New session" on the card, the "N finished" menu, middle click,
@@ -217,8 +222,9 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- The reinstall of the owner's installation (item 7 of "In flight"); the owner: "I'll do
-  that in time."
+- The owner's explicit word to enable worktrees for subagents (step A1). The reinstall is
+  done; "continue" after it was not taken as that word.
+- What to do about the cover name inside a path in a checker's words (step A2b).
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.
