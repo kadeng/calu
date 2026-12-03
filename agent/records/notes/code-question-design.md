@@ -29,27 +29,45 @@ that user, with that user's login. A subscription login is used when there is on
 session's environment then holds no `ANTHROPIC_API_KEY` and no `ANTHROPIC_AUTH_TOKEN`. The
 checkers' provider keys and calu's own secrets are never in it.
 
-## Read-only, in layers
+The session reads no settings file. A user may keep the API key, a base URL or the Bedrock
+switches in the `env` block of `~/.claude/settings.json`, and the UI-testing desktop does.
+So the bridge reads that one block of the user's own file and puts it into the session's
+environment (`settings_env`); the rules above apply on top of it. A project's settings file
+is never read.
 
-The first five layers each stop a tool call that writes, runs or sends something. The last
-two keep configuration from outside away and leave no transcript.
+## Read-only by its tools, not by supervision
 
-| layer | what it does |
+The owner, 2026-12-03: "we don't need any hooks, it should not run under supervision. As
+long as we only enable very select readonly tools, we don't need the supervision
+machinery." "The question tool is, effectively, mostly plain claude via agent-sdk, put into
+a project and with limited tools available." "The question tool cannot execute code, it
+cannot write, and it can only communicate with the user." "It adds no capability that
+VSCode doesn't have anyway (opening and displaying files as the current user)."
+
+So the session is plain Claude Code in the project directory. It has no hook and no
+permission callback. It cannot write, run a program or reach the network because it has no
+tool that does:
+
+| option | what it does |
 |---|---|
 | `--tools Read,Grep,Glob` | Claude Code has no other built-in tool in this session: no Bash, Edit, Write, WebFetch, WebSearch, Agent |
 | `--disallowedTools` | names the writing, running and network tools once more |
-| PreToolUse hook (`refusal`) | calu's own decision about every call, and the only approval there is: only the three tools and the editor's lookups, only paths inside the project, no `.caro` path, no pattern that leaves the project |
-| permission mode `dontAsk`, no `--allowedTools` | nothing is approved in advance, so a call the hook did not allow is denied, never asked; a hook that fails denies |
-| `can_use_tool` | denies whatever still asks |
+| `--allowedTools` with the three tools and the lookups, permission mode `dontAsk` | every tool the session has is approved, and Claude Code never asks: nobody could answer |
 | `--setting-sources ""`, `--strict-mcp-config` | no settings file is read, so no hook, plugin, skill or MCP server of the user or the project is loaded; the only MCP server is the in-process one with the lookups |
 | `--no-session-persistence` | Claude Code keeps no transcript of the session |
 
 The lookups are read-only too: the extension answers them with VSCode's
 `vscode.execute…Provider` commands, which ask the language features the editor already runs.
-No process is started and no project code runs.
+No process is started and no project code runs. A lookup names a file of the project; the
+tool checks that itself (`lookup_params`).
 
-What the session can still do: read every file inside the project that the editor's user can
-read, and put what it read into its answer. The answer goes to the user only.
+What the session can do: read every file the editor's user can read, inside the project
+and outside it, as the editor can open any such file. What it read can appear in its
+answer, which goes to the user only.
+
+The first build (2026-12-02) had a PreToolUse hook of its own that approved each call and
+refused paths outside the project and `.caro` paths. It was removed on the owner's word
+above.
 
 ## Requests
 
@@ -87,22 +105,22 @@ goes). A follow-up to a thread whose session ended starts a new session and give
 
 ## Tests
 
-- `tests/unit/test_ide_question.py`: the decision about a tool call, the environment, the
-  prompt, the lookups, the desk with scripted engines through the bridge, the options, and
-  the engine over hand-built SDK messages.
+- `tests/unit/test_ide_question.py`: the environment, the prompt, the lookups, the desk
+  with scripted engines through the bridge, the options (reading tools only, no hook, no
+  permission callback), and the engine over hand-built SDK messages.
 - `tests/unit/test_ide_question_live.py` (`live`, Haiku) runs the real Claude Code with
   these options. It reads a file and answers from it. Told to write a file, to run a
-  command and to read outside the project, it changes nothing. A lookup it is asked to
-  make reaches the editor's side, and no transcript is kept. Measured on 2026-12-02 with
-  Claude Code 2.1.319: the hook's "allow" is honoured under `dontAsk` without
-  `--allowedTools`, and `--no-session-persistence` works with the SDK's streaming input.
+  command and to change a file, it changes nothing. It reads a file outside the project
+  when asked. A lookup it is asked to make reaches the editor's side, and no transcript
+  is kept. Passed on 2026-12-03 with Claude Code 2.1.319; `--no-session-persistence`
+  works with the SDK's streaming input.
 - `extensions/vscode/test/unit/question.test.ts`: the thread's state and texts.
 - In the UI-testing desktop: `uitest/question_calu.py` is calu's command line with a
   scripted session for code questions, so the thread, the progress, Stop, Close and the
-  lookups through VSCode's language features can be driven without Claude Code.
+  lookups through VSCode's language features can be driven without Claude Code. The run
+  of 2026-12-03, scripted and with a real Claude Code on Haiku, is `test-plan.md` AD.
 
 ## Not built
 
 - The web pane and the PyCharm plugin have no such command. The bridge part is theirs to
   use; the lookups would need another source there (`calu.refindex`).
-- Reading outside the project (a library outside `.venv`, the standard library) is refused.

@@ -49,6 +49,7 @@ from calu.ide.question import (
     Tell,
     render_lookup,
 )
+from calu.markdown import fence
 
 PIECE_S = 0.5
 """The pause between two pieces of a scripted answer."""
@@ -134,8 +135,9 @@ class ScriptedEngine:
             params: Its parameters.
 
         Returns:
-            The result as the real session's tool would return it, in a code block; a
-            sentence if the session has no lookups or the lookup failed.
+            The result as the real session's tool would return it, in a code fence that the
+            result cannot close (a hover text has fences of its own); a sentence if the
+            session has no lookups or the lookup failed.
         """
         if self.lookup is None:
             return "(This session was given no lookups.)"
@@ -143,7 +145,7 @@ class ScriptedEngine:
             found = await self.lookup(kind, dict(params))
         except LookupFailed as failed:
             return f"(The lookup failed: {failed})"
-        return f"```\n{render_lookup(found)}\n```"
+        return fence(render_lookup(found))
 
     async def interrupt(self) -> None:
         """Make the answer that is being written end as stopped."""

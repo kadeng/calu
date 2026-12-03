@@ -14,7 +14,6 @@ from typing import Any
 import anyio
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, ToolUseBlock
-from claude_agent_sdk.types import PermissionResultDeny
 
 from calu.config import PROVIDER_KEYS
 from calu.credentials import CredentialStore
@@ -35,7 +34,6 @@ from calu.ide.question import (
     lookup_params,
     lookup_tool,
     question_env,
-    refusal,
     render_lookup,
     status_of,
 )
@@ -45,11 +43,11 @@ from tests.unit.ide_helpers import Editor, Failed, bridged
 pytestmark = pytest.mark.anyio
 
 
-# ------------------------------------------------------------ what a session may do
+# ------------------------------------------------------------------ a lookup's path
 
 
 def project(tmp_path: Path) -> Path:
-    """Build a project with a source file, a decoy folder and a link that leaves it.
+    """Build a project with a source file and a link that leaves it.
 
     Args:
         tmp_path: The test's directory.
@@ -60,119 +58,20 @@ def project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     (root / "src").mkdir(parents=True)
     (root / "src" / "a.py").write_text("def plant():\n    return 1\n", encoding="utf-8")
-    (root / ".caro").mkdir()
-    (root / ".caro" / "settings.json").write_text("{}\n", encoding="utf-8")
     (tmp_path / "secret.txt").write_text("secret\n", encoding="utf-8")
     (root / "way-out").symlink_to(tmp_path / "secret.txt")
     return root
 
 
-@pytest.mark.parametrize(
-    ("tool", "tool_input"),
-    [
-        ("Read", {"file_path": "src/a.py"}),
-        ("Grep", {"pattern": "plant"}),
-        ("Grep", {"pattern": r"\.\./etc", "path": "src", "glob": "**/*.py"}),
-        ("Glob", {"pattern": "**/*.py"}),
-        ("Glob", {"pattern": "*.py", "path": "src"}),
-        (lookup_tool("references"), {"path": "src/a.py", "line": 1, "symbol": "plant"}),
-        (lookup_tool("workspace_symbols"), {"query": "plant"}),
-    ],
-)
-def test_reading_inside_the_project_is_allowed(
-    tmp_path: Path, tool: str, tool_input: dict[str, Any]
-) -> None:
-    """The three read tools and the lookups may run on paths inside the project; a regular
-    expression may hold "..", since it is no path."""
-    root = project(tmp_path)
-    assert refusal(tool, tool_input, root, lookups=True) is None
-    absolute = {**tool_input, "path": str(root / "src")} if "path" in tool_input else tool_input
-    assert refusal(tool, absolute, root, lookups=True) is None
-
-
-@pytest.mark.parametrize(
-    "tool",
-    [
-        "Bash",
-        "Edit",
-        "Write",
-        "MultiEdit",
-        "NotebookEdit",
-        "WebFetch",
-        "WebSearch",
-        "Agent",
-        "Task",
-        "Skill",
-        "TodoWrite",
-        "mcp__other__read",
-        "mcp__editor__rename",
-        "",
-    ],
-)
-def test_every_other_tool_is_refused(tmp_path: Path, tool: str) -> None:
-    """A tool that writes, runs, reaches the network or is unknown is refused, also with an
-    input that names a file inside the project."""
-    root = project(tmp_path)
-    reason = refusal(tool, {"file_path": "src/a.py", "command": "ls"}, root, lookups=True)
-    assert reason == q.READ_ONLY
-
-
-def test_a_lookup_is_refused_in_a_session_without_lookups(tmp_path: Path) -> None:
-    """The lookup tools exist only for a session that was given them."""
-    root = project(tmp_path)
-    call = {"path": "src/a.py", "line": 1, "symbol": "plant"}
-    assert refusal(lookup_tool("definition"), call, root, lookups=False) == q.READ_ONLY
-
-
-@pytest.mark.parametrize(
-    ("tool", "tool_input"),
-    [
-        ("Read", {"file_path": "/etc/passwd"}),
-        ("Read", {"file_path": "../secret.txt"}),
-        ("Read", {"file_path": "~/.ssh/id_ed25519"}),
-        ("Read", {"file_path": "way-out"}),
-        ("Read", {"file_path": 7}),
-        ("Grep", {"pattern": "x", "path": ".."}),
-        ("Glob", {"pattern": "*", "path": "/"}),
-        (lookup_tool("hover"), {"path": "/etc/passwd", "line": 1, "symbol": "root"}),
-    ],
-)
-def test_a_path_outside_the_project_is_refused(
-    tmp_path: Path, tool: str, tool_input: dict[str, Any]
-) -> None:
-    """An absolute path elsewhere, a climb with "..", a home path and a link that leaves the
-    project are all outside."""
-    reason = refusal(tool, tool_input, project(tmp_path), lookups=True)
-    assert reason is not None and "not inside the project directory" in reason
-
-
-@pytest.mark.parametrize(
-    ("tool", "tool_input", "reason"),
-    [
-        ("Read", {}, q.NO_FILE),
-        ("Read", {"file_path": ".caro/settings.json"}, q.NO_DECOY),
-        ("Grep", {"pattern": "token", "path": ".caro"}, q.NO_DECOY),
-        ("Glob", {"pattern": ".caro/*"}, q.NO_DECOY),
-        ("Glob", {"pattern": "/etc/*"}, q.LEAVES.format(pattern="/etc/*")),
-        ("Glob", {"pattern": "../*"}, q.LEAVES.format(pattern="../*")),
-        ("Glob", {"pattern": "~/*"}, q.LEAVES.format(pattern="~/*")),
-        ("Grep", {"pattern": "x", "glob": "../../*"}, q.LEAVES.format(pattern="../../*")),
-    ],
-)
-def test_decoys_patterns_that_leave_and_a_read_without_a_path_are_refused(
-    tmp_path: Path, tool: str, tool_input: dict[str, Any], reason: str
-) -> None:
-    """Each refusal says why."""
-    assert refusal(tool, tool_input, project(tmp_path), lookups=True) == reason
-
-
 def test_inside_gives_the_resolved_path_or_nothing(tmp_path: Path) -> None:
-    """The project itself and what is below it are inside; a link is followed first."""
+    """For a lookup's path: the project itself and what is below it are inside; a link is
+    followed first, and a path elsewhere, a climb and a home path are outside."""
     root = project(tmp_path)
     assert inside(root, "src/a.py") == (root / "src" / "a.py").resolve()
     assert inside(root, ".") == root.resolve()
     assert inside(root, "way-out") is None
-    assert inside(root, "") is None
+    for outside in ("", "/etc/passwd", "../secret.txt", "~/.ssh/id_ed25519"):
+        assert inside(root, outside) is None, outside
 
 
 # ------------------------------------------------------------------ the environment
@@ -213,6 +112,53 @@ def test_the_login_is_also_found_through_the_environment(tmp_path: Path) -> None
     login = {"claudeAiOauth": {"refreshToken": "made-up"}}
     (other / ".credentials.json").write_text(json.dumps(login), encoding="utf-8")
     assert q.has_subscription({"CLAUDE_CONFIG_DIR": str(other)}, tmp_path)
+
+
+def test_the_env_block_of_the_users_settings_reaches_the_session(tmp_path: Path) -> None:
+    """The session reads no settings file, so the `env` block of the user's own file is put
+    into its environment. A provider key of the checkers in it is blanked; an Anthropic key
+    in it is kept without a subscription login and blanked with one."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    assert q.settings_env({}, home) == {}
+    block = {
+        "ANTHROPIC_API_KEY": "made-up",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+        "MAX_THINKING_TOKENS": 1024,
+        "FIREWORKS_API_KEY": "made-up",
+        "FLAG": True,
+        "LIST": ["x"],
+    }
+    settings = home / ".claude" / "settings.json"
+    settings.write_text(json.dumps({"env": block, "hooks": {}}), encoding="utf-8")
+    assert q.settings_env({}, home) == {
+        "ANTHROPIC_API_KEY": "made-up",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+        "MAX_THINKING_TOKENS": "1024",
+        "FIREWORKS_API_KEY": "made-up",
+    }
+    env = question_env({}, home)
+    assert (
+        env["ANTHROPIC_API_KEY"] == "made-up" and env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:1"
+    )
+    assert env["FIREWORKS_API_KEY"] == ""
+    login = {"claudeAiOauth": {"accessToken": "made-up"}}
+    (home / ".claude" / ".credentials.json").write_text(json.dumps(login), encoding="utf-8")
+    with_login = question_env({}, home)
+    assert with_login["ANTHROPIC_API_KEY"] == "" and with_login["MAX_THINKING_TOKENS"] == "1024"
+
+
+@pytest.mark.parametrize("content", ["", "not json", "[]", '{"env": []}', '{"env": "x"}', "{}"])
+def test_a_settings_file_without_an_env_block_gives_nothing(tmp_path: Path, content: str) -> None:
+    """A missing, broken or blockless settings file adds nothing; `CLAUDE_CONFIG_DIR` names
+    the directory when it is set."""
+    other = tmp_path / "config"
+    other.mkdir()
+    assert q.settings_env({"CLAUDE_CONFIG_DIR": str(other)}, tmp_path) == {}
+    (other / "settings.json").write_text(content, encoding="utf-8")
+    assert q.settings_env({"CLAUDE_CONFIG_DIR": str(other)}, tmp_path) == {}
+    (other / "settings.json").write_text('{"env": {"A": "1"}}', encoding="utf-8")
+    assert q.settings_env({"CLAUDE_CONFIG_DIR": str(other)}, tmp_path) == {"A": "1"}
 
 
 # ------------------------------------------------------------------ prompt and texts
@@ -719,10 +665,10 @@ async def test_one_session_more_than_the_limit_ends_the_idle_one_used_longest_ag
 # ----------------------------------------------------------------- the real options
 
 
-def test_the_options_leave_claude_code_nothing_but_reading(tmp_path: Path) -> None:
-    """Every layer of `question_options` is set: the tool list, the disallowed tools, the
-    permission mode with nothing approved in advance, no settings, no other MCP server, no
-    transcript."""
+def test_the_options_give_claude_code_reading_tools_and_nothing_else(tmp_path: Path) -> None:
+    """The session is plain Claude Code with Read, Grep, Glob and the lookups: those are
+    its only tools and all are approved. It has no hook and no permission callback, reads
+    no settings file, has no other MCP server and keeps no transcript."""
 
     async def lookup(kind: str, params: dict[str, Any]) -> Any:
         """Stand for the editor.
@@ -735,47 +681,23 @@ def test_the_options_leave_claude_code_nothing_but_reading(tmp_path: Path) -> No
 
     root = project(tmp_path)
     options = question_options(root, "opus", None, lookup)
+    lookups = [lookup_tool(kind.name) for kind in LOOKUPS]
     assert options.tools == ["Read", "Grep", "Glob"]
-    assert options.allowed_tools == [], "only the hook approves a call"
+    assert options.allowed_tools == ["Read", "Grep", "Glob", *lookups]
     assert {"Bash", "Edit", "Write", "WebFetch", "WebSearch", "Agent"} <= set(
         options.disallowed_tools
     )
+    assert not set(options.allowed_tools) & set(options.disallowed_tools)
     assert options.permission_mode == "dontAsk"
+    assert not options.hooks and options.can_use_tool is None, "nothing supervises it"
     assert options.setting_sources == [] and options.strict_mcp_config is True
     assert list(options.mcp_servers) == ["editor"]  # type: ignore[arg-type]
     assert options.extra_args == {"no-session-persistence": None}
     assert (options.cwd, options.model, options.effort) == (str(root), "opus", None)
     assert set(PROVIDER_KEYS) <= set(options.env)
     plain = question_options(root, "opus", "low", None)
-    assert plain.mcp_servers == {} and plain.allowed_tools == []
+    assert plain.mcp_servers == {} and plain.allowed_tools == ["Read", "Grep", "Glob"]
     assert plain.effort == "low"
-
-
-async def test_the_hook_decides_every_call_and_nothing_that_asks_is_allowed(
-    tmp_path: Path,
-) -> None:
-    """The PreToolUse hook allows a read inside the project and denies a command with the
-    reason; `can_use_tool` denies whatever it is asked."""
-    root = project(tmp_path)
-    options = question_options(root, "opus", None, None)
-    assert options.hooks is not None and options.can_use_tool is not None
-    matcher = options.hooks["PreToolUse"][0]
-    assert matcher.matcher is None, "the hook sees every tool"
-    hook: Any = matcher.hooks[0]
-    read = await hook({"tool_name": "Read", "tool_input": {"file_path": "src/a.py"}}, None, None)
-    assert read["hookSpecificOutput"]["permissionDecision"] == "allow"
-    for call in (
-        {"tool_name": "Bash", "tool_input": {"command": "rm -rf ."}},
-        {"tool_name": "Read", "tool_input": {"file_path": "/etc/passwd"}},
-        {"tool_name": "Read", "tool_input": "src/a.py"},
-        {"tool_name": lookup_tool("hover"), "tool_input": {"path": "src/a.py"}},
-        {},
-    ):
-        denied = (await hook(call, None, None))["hookSpecificOutput"]
-        assert denied["permissionDecision"] == "deny" and denied["permissionDecisionReason"]
-    asked: Any = options.can_use_tool
-    answer = await asked("Read", {"file_path": "src/a.py"}, None)
-    assert isinstance(answer, PermissionResultDeny) and answer.message == q.READ_ONLY
 
 
 async def test_a_lookup_tool_asks_the_editor_and_refuses_a_path_outside(tmp_path: Path) -> None:

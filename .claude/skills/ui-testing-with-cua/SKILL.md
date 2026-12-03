@@ -45,7 +45,12 @@ If `uitest/run.sh` is not executable in the checkout, run it with `bash uitest/r
    click from it. Never click from memory of an earlier screenshot: layouts shift.
 2. **One driver at a time.** The desktop has one screen, mouse and keyboard. Two agents driving
    it at once corrupt each other's input. `$D shell` lines that do not touch the screen are safe
-   next to a driver, but they share the container's 8 GB.
+   next to a driver, but they share the container's 8 GB. When another session uses the
+   desktop, start a second one of your own and leave the first alone:
+   `CALU_UITEST_NAME=calu-uitest-2 CALU_UITEST_PORT=56212 bash uitest/run.sh`. Give
+   `desktop.py` and `stop.sh` the same two variables; its share is
+   `~/.cache/calu-uitest-2/share`. A new desktop needs `setup-demo.sh` once, and VSCode's
+   first-start dialogs dismissed (no sign-in) and `~/work/demo` trusted.
 3. **Keep the evidence.** Number the screenshots of a run in one folder under
    `~/.cache/calu-uitest/share/`; copy the few worth showing to `agent/records/notes/screenshots/`.
 4. **Record the result** in `agent/records/notes/test-plan.md`: each case `ok`, `fixed (commit)`,

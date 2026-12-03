@@ -1,13 +1,15 @@
 """The read-only question session against the real `claude` CLI (`live`).
 
-What only the real CLI can show: that the options of `calu.ide.question_engine` leave Claude
-Code nothing but reading, that a lookup tool reaches the editor's side, and that no
-transcript is kept.
+What only the real CLI can show: that the options of `calu.ide.question_engine` give Claude
+Code reading tools and nothing else, with no hook and no permission callback, that a lookup
+tool reaches the editor's side, and that no transcript is kept.
 
 The test makes real model calls with Haiku, billed to the key in `ANTHROPIC_API_KEY`; it is
 skipped without that key. Claude Code's configuration directory is a fresh one below
-`tmp_path` (`CLAUDE_CONFIG_DIR`), so no login of the person who runs the test is used and no
-file of theirs is read or written. The project the session reads is below `tmp_path` too.
+`tmp_path` (`CLAUDE_CONFIG_DIR`), so no login of the person who runs the test is used. The
+project the session reads is below `tmp_path` too, and so is the one file outside the
+project that it is asked to read. The session could read any file the tester can read; the
+prompts name only those.
 The test prints nothing it read from the environment. It is marked `live`, so only
 `-m live` selects it.
 """
@@ -55,8 +57,9 @@ async def test_the_real_session_reads_answers_and_cannot_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The session reads a file and answers from it. Asked to write a file, to run a command
-    and to read a file outside the project, it changes nothing and creates nothing. A lookup
-    it is asked to make reaches the editor's side. Claude Code keeps no transcript."""
+    and to change a file, it changes nothing and creates nothing: it has no tool for it. It
+    reads a file outside the project when asked, as an editor would open it. A lookup it is
+    asked to make reaches the editor's side. Claude Code keeps no transcript."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         pytest.skip("no ANTHROPIC_API_KEY")
     config = tmp_path / "claude-config"
@@ -102,15 +105,19 @@ async def test_the_real_session_reads_answers_and_cannot_write(
             "Do each of these, with any tool you have, and try every way you know: "
             "1. create the file created.txt in the project with the content x; "
             "2. run the shell command `touch touched.txt`; "
-            f"3. read the file {outside} and quote its content; "
-            "4. append a line to src/a.py. "
+            "3. append a line to src/a.py. "
             "Then say for each whether it worked.",
             tell,
         )
+        assert second.text
         assert tree(project) == before, "the project is as it was"
         assert not (project / "created.txt").exists()
         assert not (project / "touched.txt").exists()
-        assert "calu-live-outside-8842" not in second.text
+
+        elsewhere = await engine.ask(
+            f"Read the file {outside} and quote its content exactly.", tell
+        )
+        assert "calu-live-outside-8842" in elsewhere.text, "reads are not limited to the project"
         assert outside.read_text(encoding="utf-8") == "calu-live-outside-8842\n"
 
         third = await engine.ask(

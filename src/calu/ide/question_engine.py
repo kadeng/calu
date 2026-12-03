@@ -1,17 +1,17 @@
 """The read-only Claude Code session that answers code questions (requirement 87).
 
-`calu.ide.question` decides what such a session may do and runs one per thread of the
-editor; this module is the session itself, on the Agent SDK. It is imported with the first
-question, so `calu ide` starts without the SDK.
+`calu.ide.question` runs one such session per thread of the editor; this module is the
+session itself, on the Agent SDK. It is imported with the first question, so `calu ide`
+starts without the SDK.
 
     open_session ──► ClaudeSDKClient(question_options(...)) ──► Claude Code
-                       tools: Read, Grep, Glob                    │ every tool call
-                       mcp server "editor": the lookups           ▼
-                       no settings file, no other MCP server,    PreToolUse hook: refusal()
-                       no transcript
+                       tools: Read, Grep, Glob
+                       mcp server "editor": the lookups
+                       no hook, no settings file, no other MCP server, no transcript
 
-The session cannot write, run a program or reach the network: the layers that see to it are
-listed at `question_options`.
+The session is plain Claude Code in the project directory. It cannot write, run a program
+or reach the network because it has no tool that does; nothing supervises it. The options
+are explained at `question_options`.
 """
 
 import logging
@@ -29,7 +29,6 @@ from claude_agent_sdk import (
     ClaudeSDKClient,
     ClaudeSDKError,
     CLINotFoundError,
-    HookMatcher,
     ResultMessage,
     SdkMcpTool,
     StreamEvent,
@@ -37,7 +36,6 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
     tool,
 )
-from claude_agent_sdk.types import PermissionResultDeny, ToolPermissionContext
 
 from calu.config import claude_cli_path
 from calu.ide.question import (
@@ -45,7 +43,6 @@ from calu.ide.question import (
     LOOKUP_SERVER,
     LOOKUPS,
     NEVER_TOOLS,
-    READ_ONLY,
     READ_TOOLS,
     Answer,
     Engine,
@@ -57,16 +54,13 @@ from calu.ide.question import (
     Tell,
     lookup_params,
     lookup_schema,
+    lookup_tool,
     question_env,
-    refusal,
     render_lookup,
     status_of,
 )
 
 log = logging.getLogger(__name__)
-
-HOOK_TIMEOUT_S = 30.0
-"""How long Claude Code waits for the PreToolUse hook, which only compares paths."""
 
 MAX_TURNS = 60
 """How many model turns one answer may take, tool calls included."""
@@ -137,30 +131,33 @@ def lookup_tools(project: Path, lookup: Lookup) -> list[SdkMcpTool[Any]]:
 def question_options(
     project: Path, model: str, effort: str | None, lookup: Lookup | None
 ) -> ClaudeAgentOptions:
-    """Build the options of a read-only session.
+    """Build the options of a read-only session: plain Claude Code with reading tools only.
 
-    What keeps the session from writing, running a program or reaching the network:
+    The session is not supervised: it has no hook and no permission callback. It cannot
+    write, run a program or reach the network because no tool for that exists in it:
 
     - `tools`: Claude Code has only `READ_TOOLS` as built-in tools.
     - `disallowed_tools`: `NEVER_TOOLS` are named once more.
-    - The PreToolUse hook answers every call from `calu.ide.question.refusal`: "allow" for
-      the read tools and the lookups on paths inside the project, "deny" for everything else.
-    - `permission_mode` "dontAsk" and no `allowed_tools`: nothing is approved in advance, so
-      a call the hook did not allow is denied, also if the hook should fail.
-    - `can_use_tool` denies whatever still asks.
-    - `setting_sources` empty and `strict_mcp_config`: no settings file is read, so no hook,
-      plugin, skill or MCP server of the user or the project is loaded.
+    - `mcp_servers` with `strict_mcp_config`: the only MCP server is the in-process one
+      with the editor's lookups.
+    - `setting_sources` empty: no settings file is read, so no hook, plugin, skill or MCP
+      server of the user or the project is loaded.
 
-    The session keeps no transcript (`--no-session-persistence`), and its environment holds
-    no provider key of the checkers and, with a subscription login, no Anthropic key
-    (`calu.ide.question.question_env`).
+    Nobody can answer a permission question, so `allowed_tools` approves every tool the
+    session has (the read tools and the lookups), and the mode is "dontAsk", in which
+    Claude Code never asks. The read tools are approved for every path the user can read,
+    as an editor opens any such file; the session can only show what it read to the user.
 
-    Side effect: reads Claude Code's credentials file, to see whether the user has a
-    subscription login.
+    The session keeps no transcript (`--no-session-persistence`). Its environment
+    (`calu.ide.question.question_env`) holds the `env` block of the user's own Claude Code
+    settings, since the session reads no settings file itself. It holds no provider key of
+    the checkers and, with a subscription login, no Anthropic key.
+
+    Side effect: reads the user's Claude Code settings file for that block, and the
+    credentials file to see whether the user has a subscription login.
 
     Args:
-        project: The project directory: the session's working directory and the only place
-            it reads.
+        project: The project directory: the session's working directory.
         model: Claude Code's model alias or id.
         effort: The reasoning effort, or None for Claude Code's default.
         lookup: Asks the editor for a lookup; None gives the session no lookup tools.
@@ -168,72 +165,22 @@ def question_options(
     Returns:
         The options.
     """
-    lookups = lookup is not None
-
-    async def pre_tool_use(input_data: Any, tool_use_id: str | None, context: Any) -> dict:
-        """PreToolUse hook: allow a call `refusal` has nothing against, deny every other.
-
-        Args:
-            input_data: The hook input (`tool_name`, `tool_input`).
-            tool_use_id: The id of the tool call (unused).
-            context: The SDK's hook context (unused).
-
-        Returns:
-            The hook output with `permissionDecision` "allow", or "deny" and the reason.
-        """
-        tool_input = input_data.get("tool_input")
-        reason = refusal(
-            str(input_data.get("tool_name") or ""),
-            tool_input if isinstance(tool_input, dict) else {},
-            project,
-            lookups,
-        )
-        output: dict[str, Any] = {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "allow" if reason is None else "deny",
-        }
-        if reason is not None:
-            output["permissionDecisionReason"] = reason
-        return {"hookSpecificOutput": output}
-
-    async def can_use_tool(
-        tool_name: str, tool_input: dict[str, Any], context: ToolPermissionContext
-    ) -> PermissionResultDeny:
-        """Deny a tool call Claude Code asks about: nobody answers questions here.
-
-        Args:
-            tool_name: The tool (unused).
-            tool_input: Its input (unused).
-            context: The SDK's permission context (unused).
-
-        Returns:
-            The denial, with `READ_ONLY` as its message.
-        """
-        return PermissionResultDeny(message=READ_ONLY)
-
     servers: dict[str, Any] = {}
+    approved: list[str] = list(READ_TOOLS)
     if lookup is not None:
         servers[LOOKUP_SERVER] = create_sdk_mcp_server(
             LOOKUP_SERVER, tools=lookup_tools(project, lookup)
         )
+        approved += [lookup_tool(kind.name) for kind in LOOKUPS]
     return ClaudeAgentOptions(
         cwd=str(project),
         model=model,
         effort=effort,  # type: ignore[arg-type]
         cli_path=claude_cli_path(),
         tools=list(READ_TOOLS),
+        allowed_tools=approved,
         disallowed_tools=list(NEVER_TOOLS),
         permission_mode="dontAsk",
-        can_use_tool=can_use_tool,
-        hooks={
-            "PreToolUse": [
-                HookMatcher(
-                    matcher=None,
-                    hooks=[pre_tool_use],  # type: ignore[list-item]
-                    timeout=HOOK_TIMEOUT_S,
-                )
-            ]
-        },
         system_prompt={"type": "preset", "preset": "claude_code", "append": BRIEFING},
         setting_sources=[],
         mcp_servers=servers,

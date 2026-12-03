@@ -6,6 +6,7 @@ import {
   ask,
   askParams,
   capped,
+  closeFences,
   describePlace,
   isRunning,
   linkPlaces,
@@ -115,6 +116,36 @@ describe('answerMarkdown', () => {
     const silent = ask(t, 'Three?');
     onFailure(t, '', true);
     expect(answerMarkdown(silent, link)).toBe('_Stopped._');
+  });
+});
+
+describe('closeFences', () => {
+  it('leaves a text alone whose fences are closed', () => {
+    for (const text of ['no code', '```py\nx = 1\n```', '~~~\nx\n~~~\ntext', '````\n```\n````', '```\nx\n`````']) {
+      expect(closeFences(text), text).toBe(text);
+    }
+  });
+
+  it('closes the fence a text ends in, with the fence that opened it', () => {
+    expect(closeFences('See:\n```py\nx = 1')).toBe('See:\n```py\nx = 1\n```');
+    expect(closeFences('~~~~\nx')).toBe('~~~~\nx\n~~~~');
+    // An inner fence with an info string, or of the other kind, does not close the outer one.
+    expect(closeFences('````\n```ts\nx')).toBe('````\n```ts\nx\n````');
+    expect(closeFences('```\n~~~\nx')).toBe('```\n~~~\nx\n```');
+    // A closed block followed by a fence line opens a new block.
+    expect(closeFences('```\na\n```\n```')).toBe('```\na\n```\n```\n```');
+  });
+
+  it('keeps the status and the note of an answer out of an open code block', () => {
+    const t = thread();
+    const exchange = ask(t, 'One?');
+    onProgress(t, { type: 'text', text: 'Like this:\n```py\nx = 1' });
+    expect(answerMarkdown(exchange, link)).toBe(`Like this:\n\`\`\`py\nx = 1\n\`\`\`\n\n_${STARTING}…_`);
+    onFailure(t, '', true);
+    expect(answerMarkdown(exchange, link)).toBe('Like this:\n```py\nx = 1\n```\n\n_Stopped._');
+    const done = ask(t, 'Two?');
+    onAnswer(t, { question_id: 'q1', answer: '```\nx', model: 'm', duration_ms: 2000, cost_usd: null });
+    expect(answerMarkdown(done, link)).toBe('```\nx\n```\n\n_m · 2 s_');
   });
 });
 

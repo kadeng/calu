@@ -253,16 +253,38 @@ function linkText(text: string, link: PlaceLink): string {
 }
 
 /**
+ * Close a code fence that a text leaves open, so that what is written after the text is not
+ * shown as code. An answer that is still being written often ends inside a fence.
+ *
+ * A fence opens with a line of three or more backticks or tildes. It closes with a line of at
+ * least as many of the same character and nothing else, as CommonMark has it.
+ *
+ * @param markdown The text.
+ * @returns The text, with a closing fence line appended if a fence was open at its end.
+ */
+export function closeFences(markdown: string): string {
+  let open: string | undefined;
+  for (const line of markdown.split('\n')) {
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!fence) continue;
+    if (open === undefined) open = fence[1];
+    else if (fence[1][0] === open[0] && fence[1].length >= open.length && !fence[2].trim()) open = undefined;
+  }
+  return open === undefined ? markdown : `${markdown}\n${open}`;
+}
+
+/**
  * Write the Markdown of an exchange's answer comment.
  *
  * @param exchange The exchange.
  * @param link Resolves the places a complete answer names (`linkPlaces`).
  * @returns While running: the text so far and what the session does, in italics. When done: the
  *   answer with links and a line with the model and the time. When stopped: the text so far and
- *   "Stopped." When failed: the reason.
+ *   "Stopped." When failed: the reason. A code fence the text leaves open is closed before the
+ *   line that follows it (`closeFences`).
  */
 export function answerMarkdown(exchange: Exchange, link: PlaceLink): string {
-  const soFar = exchange.answer.trim();
+  const soFar = closeFences(exchange.answer.trim());
   switch (exchange.state) {
     case 'running': {
       const status = `_${exchange.status || STARTING}…_`;

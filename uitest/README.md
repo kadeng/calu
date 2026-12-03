@@ -27,6 +27,12 @@ uitest/stop.sh --remove    # stop and delete the container (VSCode profile, PyCh
 
 After a Dockerfile change: `stop.sh --remove`, then `run.sh --rebuild`.
 
+A second desktop, for a second agent while the first is in use: the same three scripts with
+`CALU_UITEST_NAME` (the container's name) and `CALU_UITEST_PORT` (the daemon's host port)
+set, for example `CALU_UITEST_NAME=calu-uitest-2 CALU_UITEST_PORT=56212`. Its exchange
+directory and token are in `~/.cache/<name>/`. It starts from the image, so it needs
+`setup-demo.sh` once.
+
 `run.sh` creates the container with `--security-opt seccomp=unconfined`. Docker's default
 seccomp profile blocks user namespaces. Without them, bubblewrap cannot start, and Claude
 Code's sandbox cannot start with it (agent/records/PLAN.md D134). The option is fixed when a container is
