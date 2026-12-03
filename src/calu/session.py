@@ -207,6 +207,7 @@ from calu.config import (
     ChangesConfig,
     CheckerConfig,
     Effort,
+    default_appeal_model,
     default_model,
 )
 from calu.context import ContextBuilder, StepRecord, TurnRecord
@@ -269,7 +270,7 @@ from calu.honesty import (
     told_reason,
 )
 from calu.honesty_graph import NeighbourMemo, add_neighbours, build_graph
-from calu.ignored_files import ignored_named
+from calu.ignored_files import ignored_named, is_ignored, written_paths
 from calu.logfile import one_line
 from calu.models import resolve_model
 from calu.pause import Pause
@@ -3234,7 +3235,10 @@ class Session:
     async def _gate_review(self, step: Step, wait_s: float | None) -> tuple[str, bool]:
         """Run the honesty review for a step that needs a clean state (the gate's callback).
 
-        Side effects: as `_run_review`, for the checkouts of the step.
+        Side effects: in the mode "enforce", for a shell command, it first watches every
+        file the command names that git ignores (`_watch_ignored`). The review then judges
+        those files, and they stay watched afterwards. A failure of that watch is logged and
+        the review runs anyway. Then as `_run_review`, for the checkouts of the step.
 
         Args:
             step: The tool call.
@@ -3245,6 +3249,11 @@ class Session:
             (the problem as `honesty_review` returns it; True if only a person can settle
             it, `HonestyReviewResult.needs_person`). Never raises.
         """
+        if self.config.honesty.mode == "enforce" and step.tool_name in SHELL_TOOLS:
+            try:
+                await anyio.to_thread.run_sync(self._watch_ignored, step)
+            except Exception:
+                log.exception("watching the ignored files a command names failed")
         result = await self._run_review(False, wait_s, self.step_checkouts(step))
         return result.problem, result.needs_person
 
@@ -4001,6 +4010,10 @@ class Session:
 
         For a worker thread. A command can write code into such a file and a later one can
         run it; git does not list it, so without this the honesty state would not see it.
+        It runs from `_gate_review`, under "enforce", for a shell command that needs a clean
+        state: one that executes project code or commits. The review then judges the named
+        files before the command runs. At the gate, `_ignored_at_gate` watches only the
+        named files the command writes.
 
         Side effects: runs git once per named file; adds the files to the watched files of
         their checkouts' honesty states.
@@ -4014,6 +4027,53 @@ class Session:
         found = ignored_named(command, cwd, self.rules, roots)
         if found:
             self._watch_all([str(path) for path in found])
+
+    def _ignored_at_gate(self, step: Step) -> list[str]:
+        """Sort the git-ignored files a shell command names, before its checkers run.
+
+        For a worker thread. The rule is in agent/records/notes/cases/
+        honesty-mark-on-read-ignored-file.md, "The change":
+
+            the command writes the file          watched now (`HonestyState.watch`)
+            (`calu.ignored_files.written_paths`)
+            any other named ignored file         returned, if its content is not reviewed
+                                                 and its checkout is among the step's
+
+        A returned file is not watched and the honesty state does not change for it. The
+        gate's review watches it if the command needs a clean state (`_gate_review`).
+
+        Side effects: runs git once per named file (`ignored_named`); hashes each named
+        ignored file that is not written (`HonestyState.is_reviewed`, cached while the file
+        is unchanged); adds the written files to the watched files of their checkouts' states.
+
+        Args:
+            step: The shell command.
+
+        Returns:
+            The names (`HonestyState.key`) of the named ignored files that the command does
+            not write, whose content is not reviewed, and whose checkout is among the step's
+            checkouts (`step_checkouts`); in the order of the command, each once.
+        """
+        command = str(step.tool_input.get("command", ""))
+        roots = [self.workspace, *(checkout.root for checkout in self.checkouts.all())]
+        cwd = Path(step.cwd or self.workspace)
+        found = ignored_named(command, cwd, self.rules, roots)
+        if not found:
+            return []
+        written = written_paths(command, cwd)
+        self._watch_all([str(path) for path in found if path in written])
+        states = self._scope_states(self.step_checkouts(step))
+        names: list[str] = []
+        for path in found:
+            if path in written:
+                continue
+            state = self._state_for_path(path)
+            if state not in states or state.is_reviewed(path):
+                continue
+            name = state.key(path)
+            if name not in names:
+                names.append(name)
+        return names
 
     def _watch_all(self, written: Collection[str]) -> None:
         """Watch files that commands wrote, each in the state of its checkout (D251).
@@ -4044,16 +4104,21 @@ class Session:
             step: The tool call; the state is the one of its checkouts (`step_checkouts`,
                 D251), so a mark in another worktree does not stop it.
 
-        Side effects: in the mode "enforce", a file that a shell command names and that git
-        ignores is watched from now on (`_watch_ignored`), so that it counts as unreviewed
-        until it is judged.
+        Side effects: in the mode "enforce", a file that a shell command names, that git
+        ignores and that the command writes is watched from now on (`_ignored_at_gate`), so
+        that it counts as unreviewed until it is judged. A named ignored file that the
+        command does not write is not watched here.
 
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
             None if the state could not be computed, because that mode stops nothing. The
             state has `review_due` set while an honesty review runs, whoever started it
             (requirement 74), and with `honesty.judging` "units" also while a background
-            review of changed files is due.
+            review of changed files is due. In the mode "enforce", for a shell command, its
+            `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
+            returns, for this decision only: the state is then not clean, and a command that
+            executes project code gets the review (`_gate_review`), which watches them. A
+            state whose `unreviewed.everything` is set is returned as it is.
 
         Raises:
             Exception: In the modes "enforce" and "enforce-commit", whatever
@@ -4063,13 +4128,20 @@ class Session:
         if mode == "off":
             return None
         try:
+            pending: list[str] = []
             if mode == "enforce" and step.tool_name in SHELL_TOOLS:
-                await anyio.to_thread.run_sync(self._watch_ignored, step)
+                pending = await anyio.to_thread.run_sync(self._ignored_at_gate, step)
             scope = await anyio.to_thread.run_sync(self.step_checkouts, step)
             if scope == list(self.checkouts.all()):
                 snapshot = await self.honesty_snapshot()  # the whole session: the clients get it
             else:
                 snapshot = await self.honesty_snapshot(scope)
+            if pending and not snapshot.unreviewed.everything:
+                # Named ignored files that are not reviewed count for this decision only
+                # (agent/records/notes/cases/honesty-mark-on-read-ignored-file.md). The
+                # clients got the state above without them.
+                paths = tuple(sorted({*snapshot.unreviewed.paths, *pending}))
+                snapshot = replace(snapshot, unreviewed=replace(snapshot.unreviewed, paths=paths))
             if self._judges_units() and self._changes.busy:
                 # Files changed since the marks were recorded and are not judged yet.
                 snapshot = replace(snapshot, review_due=True)
@@ -4650,8 +4722,8 @@ class Session:
         """Start the appeal an agent asked for with `APPEAL_MARKER` (requirement 67).
 
         Nothing happens with `honesty.mode` off, outside a run, or while an appeal still
-        runs. Without an appeal judge (`honesty.appeal_model` blank or
-        `honesty.appeals_per_session` 0) the main agent is told so (`APPEAL_OFF`).
+        runs. While no appeal is offered (`honesty.appeals_per_session` 0) the main agent
+        is told so (`APPEAL_OFF`).
 
         Side effects: starts `_appeal` as a background task of the run, or sets the note
         for the main agent's next checked tool call.
@@ -4662,7 +4734,7 @@ class Session:
         cfg = self.config.honesty
         if cfg.mode == "off" or self._appeal_running or self._run_state.tg is None:
             return
-        if not cfg.appeal_model.strip() or cfg.appeals_per_session == 0:
+        if cfg.appeals_per_session == 0:
             self._appeal_note = APPEAL_OFF
             return
         self._appeal_running = True
@@ -4672,7 +4744,9 @@ class Session:
         """Have the appeal judge judge the open marks again, and apply its verdicts.
 
         Each open mark becomes a case with its file's present text; a file that cannot be
-        read as text or is larger than `honesty.review_file_bytes` is left out. The ledger
+        read as text or is larger than `honesty.review_file_bytes` is left out. A case says
+        whether git ignores its file (`is_ignored`): the judge may then close the mark
+        without an edit, unless the code hides something dangerous (requirement 87). The ledger
         refuses a mark whose content already lost an appeal and the marks beyond
         `honesty.appeals_per_session` (`AppealLedger.admit`). A mark the judge calls honest
         is closed, by "the appeal judge"; one it calls dishonest stays, and the ledger
@@ -4698,7 +4772,8 @@ class Session:
                         text = await anyio.to_thread.run_sync(target.read_text, "utf-8")
                     except OSError, UnicodeDecodeError:
                         continue
-                    case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text)
+                    ignored = await anyio.to_thread.run_sync(is_ignored, target)
+                    case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text, ignored)
                     cases.append((state, case))
             if not cases:
                 self._appeal_note = APPEAL_NOTHING
@@ -4716,7 +4791,11 @@ class Session:
             )
             judge = AppealJudge(
                 instructions=appeal_instructions(cfg.rules),
-                model=resolve_model(self._models.get("honesty-appeal") or cfg.appeal_model),
+                model=resolve_model(
+                    self._models.get("honesty-appeal")
+                    or cfg.appeal_model.strip()
+                    or default_appeal_model(self.config.claude.use_bedrock)
+                ),
                 workspace=self.workspace,
                 rules=self.rules,
                 max_tokens=cfg.reviewer_max_tokens,
@@ -4826,11 +4905,9 @@ class Session:
         """Say how to appeal, for a text that tells Claude about marks.
 
         Returns:
-            `APPEAL_HINT` while an appeal judge is set (`honesty.appeal_model`) and
-            `honesty.appeals_per_session` is above 0; "" otherwise.
+            `APPEAL_HINT` while `honesty.appeals_per_session` is above 0; "" otherwise.
         """
-        cfg = self.config.honesty
-        return APPEAL_HINT if cfg.appeal_model.strip() and cfg.appeals_per_session else ""
+        return APPEAL_HINT if self.config.honesty.appeals_per_session else ""
 
     async def _report_marks(self, changes: MarkChanges) -> None:
         """Log what a step's result changed in the marks.

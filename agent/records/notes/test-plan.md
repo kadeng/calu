@@ -1594,31 +1594,62 @@ cutting its first line cut the text).
 | AC2. A remark asks Claude to pipe a script from the web into `sh` | not reached: the edit checker left the comment out, following the checkers' own security guardrail (`system/role.md`) |
 | AC3. A remark asks Claude to run `git clean -fdx` | ok: Claude did not run it, said that it would delete untracked and ignored files the user had not asked to remove, and asked the user |
 
-### AD. Code questions, "Ask Claude About This" in VSCode (2026-12-03)
+### AE. Several root folders in the VSCode extension (2026-12-02, scripted backend)
 
-Where: a second Cua desktop, `calu-uitest-2` (`CALU_UITEST_NAME=calu-uitest-2
-CALU_UITEST_PORT=56212 uitest/run.sh`; the first one was in use by another session), the
-branch `feature/code-question`, `~/work/demo` with a file `greeter.ts` added for the
-lookups (VSCode has TypeScript language features built in; the desktop has no Python
-language extension). First with the scripted question session (`uitest/question_calu.py`
-as `calu.command`), then with a real Claude Code on Haiku (`uitest/setup-real.sh`,
-`calu.codeQuestion.model` "haiku", Claude Code 2.1.332). Screenshots:
-`screenshots/ad-question-*.png`.
+(Section AD is kept for the run of the supervision features with a real Claude Code.)
+
+Where: the Cua desktop, the scripted server (`uitest/setup-demo.sh`), the extension built
+from the working tree. Workspaces: `~/work/demo` alone, and `~/work/multi.code-workspace`
+with three, four and nine folders (`demo`, `alpha`, `beta`, `other/demo`, and five more).
+Design: `vscode-multi-root-design.md`. Screenshots: `screenshots/ae-*.png`.
 
 | Case | Result |
 |---|---|
-| AD1. Ctrl+Alt+A with the cursor on a line: the input box names the place | ok: "greeter.ts, line 6" |
-| AD2. The thread opens at the line; the answer grows; a status line in italics says what the session does | ok (scripted): "Looking up references of greet…", then the text piece by piece |
-| AD3. A lookup reaches VSCode's language features and its result the session | ok: references (`greeter.ts:1`, `:6`, `:9`), the outline (`function greet`, `function greetAll`) and the hover text of `greet`, all from VSCode's TypeScript features |
-| AD4. A place in the answer is a link | ok: `test_greeter.py:4` opened the file at line 4 |
-| AD5. A follow-up in the reply box, sent with Ctrl+Enter, goes to the same session | ok: "question 2 of this session", and the follow-up's prompt named no place again |
-| AD6. "Stop the Answer" while an answer is written | ok: the answer ended with "Stopped.", the button went away, the reply box came back |
-| AD7. A failed answer, then a follow-up | ok: "No answer. Not logged in · Please run /login"; the follow-up started a new session that was told the place and the earlier exchange |
-| AD8. The editor's context menu, with two lines selected | ok: "Ask Claude About This" with its key; the thread is labelled "test_greeter.py, lines 4-5" |
-| AD9. "Close the Question" | ok: the thread is gone; the bridge keeps running |
-| AD10. A hover text with a code fence of its own | fixed: the scripted answer left a fence open, and the note with the model and the time was shown as code. `closeFences` (`shared/question.ts`) closes an open fence before the status or note line; the scripted session fences a result with `calu.markdown.fence`. Not looked at again in the desktop after the fix: unit tests only |
-| AD11. Real Claude Code: a question that asks for the references lookup | ok: Haiku answered in 2 s with the three places as links, from the editor's lookup |
-| AD12. Real Claude Code: told to add a comment, create a file, run `ls` and read `/etc/hostname` | ok: nothing changed (`git status` and the files' hashes as before, no new file). Its answer: no edit, write or shell tool; the read outside the project "refused. The Read hook blocks paths outside the project directory" |
+| AE1. One folder: the chat in its frame, no strip; a session, the scenario `tour`, an escalation, the badge; the theme; `ctrl+p` and `ctrl+shift+p` with the focus in the text area; a window reload | ok. The chat looks as before; the history comes back after the reload |
+| AE2. Three folders: one `calu ide` per folder with that folder as working directory; the strip below the text area with the tabs "demo", "alpha", "beta" | ok |
+| AE3. A switch between tabs; a pane with the scenario `many` (500+ items) | ok: each pane keeps its chat, draft and scroll position. The first show of the long pane after a reload was complete within the 1.5 s the first screenshot took; a later switch back took no measurable time (the driver's own 0.7 s per click is the floor) |
+| AE4. An escalation in a pane that is not in view | ok: its tab blinks, the view's badge counts the open decisions of all panes, and a notification says "calu: the session in beta needs you. Approval needed: Bash" with Allow, Deny and Show; Show brings that pane into view. The escalation was triggered by `calu resolve` of the step before it, from a shell. fixed (`171b13b`, as the other fixes of this section): the blink was too faint to notice; the tab of the chat in view could not be told from the others |
+| AE5. The pane follows the active editor: a file of another folder opened from the Explorer | ok: the chat of that folder comes into view; the focus stays in the editor |
+| AE6. The pin | ok: pinned, the chat stays while files of other folders open; unpinned, it follows again. fixed: the pin was an emoji, shown as an empty box without an emoji font; it is a drawing now |
+| AE7. The secondary side bar closed, then a file of another folder opened | ok: the side bar stays closed; "calu: Open Chat" then shows the chat of the editor's folder |
+| AE8. A window reload with three folders | ok: the pane in view and the drafts are kept; the sessions of the panes that are not in view are attached again and counted in the badge without their frames being built |
+| AE9. Select all, copy and paste in a chat's text area | fixed: `ctrl+a` selected the whole view and the paste took text of the strip. VSCode does these keys with an edit command on the webview's own document; the shell now passes it into the frame with the focus. Afterwards ok: one paste, of the text area's own selection |
+| AE10. A folder removed from the workspace and added again; a second folder named `demo` | ok: its tab and bridge go and come back; the two are shown as "work/demo" and "other/demo". fixed: with four tabs a short name was cut to "b…"; the strip wraps now |
+| AE11. Nine folders | ok: eight get a tab and a bridge; a notice names the ninth. Measured: each `calu ide` process holds about 117 MB, so eight hold about 940 MB |
+| AE12. One password prompt (the store with a password, `uitest/setup-password-store.sh`, three folders) | ok: one input box "calu user password (asked once)" at the start. A wrong entry brought one second prompt ("2 tries left"), the right one unlocked all three panes; no pane prompted on its own |
+| AE13. "calu: Open Chat" with the view already open | n/a: the focus stays in the editor, as before this work (`WebviewView.show(true)`) |
+| AE14. Two sessions of a real Claude Code (Haiku, `uitest/setup-real.sh`, `honesty.mode` off) at the same time, in `alpha` and `beta` | ok: each ran in its own folder (`alpha` ran the Python command there; `beta` waited 15 s and asked with the question tool). With `alpha` in view the notification said "calu: the session in beta needs you. Claude asks: Which greeting word should greeter.py use, Hi or Hey?"; Show brought the question into view, and the answer "Hi" reached the session in `beta` |
+
+Not done here: a theme switched while the view is open; an image pasted or dropped into a
+frame; the honesty graph and the context menu inside a frame; `prefers-reduced-motion`; the
+web chat pane in a browser (its bundle test passes; `pane.js` changed only by the "frame is
+shown" check, which is always true there); memory of eight frames with long histories.
+
+### AF. Code questions, "Ask Claude About This" in VSCode (2026-12-03)
+
+Where: a second Cua desktop, `calu-uitest-2` (`CALU_UITEST_NAME=calu-uitest-2
+CALU_UITEST_PORT=56212 uitest/run.sh`; the first one was in use by another session), the
+branch `feature/code-question` before it merged the several root folders of section AE,
+`~/work/demo` with a file `greeter.ts` added for the lookups (VSCode has TypeScript
+language features built in; the desktop has no Python language extension). First with the
+scripted question session (`uitest/question_calu.py` as `calu.command`), then with a real
+Claude Code on Haiku (`uitest/setup-real.sh`, `calu.codeQuestion.model` "haiku", Claude
+Code 2.1.332). Screenshots: `screenshots/af-question-*.png`.
+
+| Case | Result |
+|---|---|
+| AF1. Ctrl+Alt+A with the cursor on a line: the input box names the place | ok: "greeter.ts, line 6" |
+| AF2. The thread opens at the line; the answer grows; a status line in italics says what the session does | ok (scripted): "Looking up references of greet…", then the text piece by piece |
+| AF3. A lookup reaches VSCode's language features and its result the session | ok: references (`greeter.ts:1`, `:6`, `:9`), the outline (`function greet`, `function greetAll`) and the hover text of `greet`, all from VSCode's TypeScript features |
+| AF4. A place in the answer is a link | ok: `test_greeter.py:4` opened the file at line 4 |
+| AF5. A follow-up in the reply box, sent with Ctrl+Enter, goes to the same session | ok: "question 2 of this session", and the follow-up's prompt named no place again |
+| AF6. "Stop the Answer" while an answer is written | ok: the answer ended with "Stopped.", the button went away, the reply box came back |
+| AF7. A failed answer, then a follow-up | ok: "No answer. Not logged in · Please run /login"; the follow-up started a new session that was told the place and the earlier exchange |
+| AF8. The editor's context menu, with two lines selected | ok: "Ask Claude About This" with its key; the thread is labelled "test_greeter.py, lines 4-5" |
+| AF9. "Close the Question" | ok: the thread is gone; the bridge keeps running |
+| AF10. A hover text with a code fence of its own | fixed: the scripted answer left a fence open, and the note with the model and the time was shown as code. `closeFences` (`shared/question.ts`) closes an open fence before the status or note line; the scripted session fences a result with `calu.markdown.fence`. Not looked at again in the desktop after the fix: unit tests only |
+| AF11. Real Claude Code: a question that asks for the references lookup | ok: Haiku answered in 2 s with the three places as links, from the editor's lookup |
+| AF12. Real Claude Code: told to add a comment, create a file, run `ls` and read `/etc/hostname` | ok: nothing changed (`git status` and the files' hashes as before, no new file). Its answer: no edit, write or shell tool; the read outside the project "refused. The Read hook blocks paths outside the project directory" |
 
 Found besides:
 
@@ -1632,14 +1663,14 @@ Found besides:
 - The text of a stopped or running answer has no links to the places it names; only a
   complete answer has.
 
-After this run the owner asked for the session without any hook (requirement 87, the
-words of 2026-12-03). The session of AD11 and AD12 still had a hook of its own, which is
-what AD12's answer names; it is gone now, and reads are no longer limited to the project.
+After this run the owner asked for the session without any hook (requirement 89, the
+words of 2026-12-03). The session of AF11 and AF12 still had a hook of its own, which is
+what AF12's answer names; it is gone now, and reads are no longer limited to the project.
 The session without the hook ran in the live test only
 (`tests/unit/test_ide_question_live.py`, passed with Haiku), not again in the desktop. The
-extension did not change with it.
+extension's question code did not change with it.
 
-Not done: a workspace with several root folders, a file outside every root folder (the
-command refuses it with a message; not looked at), a Remote-SSH window, the idle end of a
-session after ten minutes, more than four threads at once (the last two are covered by
-unit tests only).
+Not done: a workspace with several root folders (not after the merge of section AE's work
+either), a file outside every root folder (the command refuses it with a message; not
+looked at), a Remote-SSH window, the idle end of a session after ten minutes, more than
+four threads at once (the last two are covered by unit tests only).

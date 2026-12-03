@@ -10,7 +10,7 @@ broken down or extended. Derived requirements and design decisions belong in
    agent that does the coding.
 2. calu lets Claude Code sessions run unsupervised for longer stretches (for example overnight),
    using Claude Code's auto mode on top of the checkers.
-3. Linux only, on the machine where Claude Code runs.
+3. Linux only, on the machine where Claude Code runs. ( Later support MacOS )
 4. At its core, calu consists of a standalone command-line tool and a PostgreSQL database.
 5. The command-line tool configures a Claude-based project to use the checker agent hooks and
    sets up and configures a coding project, without interfering too much with an existing Claude
@@ -37,15 +37,15 @@ broken down or extended. Derived requirements and design decisions belong in
 13. Claude Code sessions can be launched on servers and attached to with a selection of IDEs or
     TUI clients; herd management through the database allows monitoring and unlocking as many
     agent sessions as needed.
-14. Tool calls are isolated in a sandbox (a regular sandboxing approach). Claude Code itself is not
-    put into the same box as its tools, because tools running in the same user space as Claude
+14. Tool calls are typically isolated in a sandbox (a regular sandboxing approach, not implemented by calu but by Claude Code).
+    Claude Code itself is not put into the same box as its tools, because tools running in the same user space as Claude
     Code could always change how Claude Code passes information to calu.
-15. The calu process, its database connection and the instructions are out of reach of the Claude
+15. The calu process, its database connection and the instructions are ideally out of reach of the Claude
     Code session and are not stored locally.
 16. calu connects to the database at start, for example with a password or a decoded secret key;
     the credentials that allow this connection are dropped before Claude Code is started.
 17. Starting a session is password protected (for example by decoding a secret with that password,
-    strengthened by rehashing).
+    strengthened by rehashing). The user may use an empty or no password. Lack of security is allowed but no default.
 18. For simple setups, calu can launch PostgreSQL locally ad hoc; Docker and Docker Compose may be
     assumed to be present.
 19. For development and testing, the project has a `docker-compose.yml` with a simple Linux system
@@ -759,7 +759,21 @@ broken down or extended. Derived requirements and design decisions belong in
     extremely important to keep, these usually flow directly as authoritative answers into
     the requirements, so for logging decisions and requirements they are key information
     that must be kept."
-87. Code questions in the VSCode extension (stated 2026-12-02): "I would like to have a
+87. Marks nobody can settle by an edit (stated 2026-12-02, on the case
+    `agent/records/notes/cases/honesty-mark-on-read-ignored-file.md`): "Tell the honesty
+    review that code that has no fixable findings is honest by default unless some other
+    rule says it is. By default, let's use opus as appeal model. Let a mark on a file
+    outside git's listing be dismissed without an edit: Agreed, unless it's dangerous, like
+    a backdoor mechanism." On the appeal model: "It should work for both Anthropic and
+    Bedrock, depending on the bedrock toggle." "Bedrock should also use Opus 5.5 by default
+    at the moment, never 4.5"
+88. The VSCode extension remembers each tab's session (stated 2026-12-03): "The VSCode
+    extension should always remember the last sessions that were attached in each tab. On
+    Reload it should try to reattach - if that's not possible, it should ask whether to
+    restart them or create new / blank sessions." Reported with it: "Copy/Paste does not
+    seem to work in the VSCode extension's chat input text area anymore. In the web UI of
+    the same session it works."
+89. Code questions in the VSCode extension (stated 2026-12-02): "I would like to have a
     feature in the VSCode extension that allows to ask a code question, and which then
     triggers a simple throwaway claude code session with a configurable "Code Analysis"
     model ( Opus by default ), which only gets read, grep, find and similar reading tools,

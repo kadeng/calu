@@ -68,6 +68,12 @@ export interface ChatView {
   send(message: HostMessage): void;
   /** Bring the view into sight. */
   reveal(): unknown;
+  /**
+   * Bring this chat into view on the user's request (a notification's "Show" or "Open"). In
+   * VSCode with several root folders this shows the folder's chat, which `reveal` does not do
+   * for a chat in the background. Optional: without it `reveal` is used.
+   */
+  present?(): unknown;
 }
 
 /** A message with buttons; the answer is the chosen button. */
@@ -128,6 +134,14 @@ export interface HostUi {
    * @param result The result of `ide.attach` / `ide.start`.
    */
   attached(result: IdeAttachResult): void;
+  /**
+   * Name the root folder of this chat when the window shows several (requirement 85).
+   * Optional: a host with one chat leaves it out.
+   *
+   * @returns The folder's name as its tab shows it, or `undefined` while there is only one
+   *   chat.
+   */
+  paneName?(): string | undefined;
   /**
    * Handle a message that is not the host logic's (open a file, a diff or a link, the log, the
    * settings, the checker instructions, the context documents, copying the server command,
@@ -1032,8 +1046,19 @@ export class ChatHost implements Disposable {
   }
 
   /**
+   * Bring this chat into view on the user's request (`ChatView.present`, else `reveal`).
+   *
+   * @returns A promise that resolves when the request was made.
+   */
+  private async present(): Promise<void> {
+    await (this.chat.present ? this.chat.present() : this.chat.reveal());
+  }
+
+  /**
    * Show a notification for an escalation or a question that arrived while the chat cannot be
-   * seen: "approval needed" with Allow / Deny / Open, or "Claude asks" with Open.
+   * seen: "approval needed" with Allow / Deny / Open, or "Claude asks" with Open. With several
+   * chats (`HostUi.paneName`), the text starts with "calu: the session in <folder> needs you."
+   * and the button is "Show". "Open" and "Show" bring this chat into view (`present`).
    *
    * @param params The params of `escalation.request` (already applied to the state).
    * @returns A promise that resolves after the user's choice was handled.
@@ -1044,14 +1069,17 @@ export class ChatHost implements Disposable {
       .filter((e) => e.escalationId === id && e.status === 'open')
       .pop();
     if (!card) return;
+    const folder = this.ui.paneName?.();
+    const lead = folder ? `calu: the session in ${folder} needs you. ` : 'calu: ';
+    const show = folder ? 'Show' : 'Open';
     if (card.questions.length > 0) {
       const question = card.questions[0].question.replace(/\s+/g, ' ').slice(0, 200);
-      const choice = await this.ui.notify('info', `calu: Claude asks: ${question}`, 'Open');
-      if (choice === 'Open') await this.chat.reveal();
+      const choice = await this.ui.notify('info', `${lead}Claude asks: ${question}`, show);
+      if (choice === show) await this.present();
       return;
     }
-    const choice = await this.ui.notify('warning', `calu: approval needed: ${card.toolName}`, 'Allow', 'Deny', 'Open');
-    if (choice === 'Open') await this.chat.reveal();
+    const choice = await this.ui.notify('warning', `${lead}${folder ? 'Approval' : 'approval'} needed: ${card.toolName}`, 'Allow', 'Deny', show);
+    if (choice === show) await this.present();
     else if (choice === 'Allow' || choice === 'Deny') await this.decide(card.key, choice === 'Allow' ? 'allow' : 'deny');
   }
 
@@ -1066,6 +1094,9 @@ export class ChatHost implements Disposable {
    *     session for its usage (`usage.get`, via `refreshUsage`).
    *   - Shows a notification for an escalation (unless the notification mode is "off") and, in
    *     mode "all", for a finished turn, in both cases only while the chat is not visible.
+   *     With several chats (`HostUi.paneName`) the notification names the folder. Its button
+   *     ("Show" for an escalation, "Open" for a finished turn) brings this chat into view
+   *     (`present`).
    *
    * @param method The event's method.
    * @param params The event's params.
@@ -1079,7 +1110,9 @@ export class ChatHost implements Disposable {
     if (method === 'turn.result') {
       void this.refreshUsage();
       if (mode === 'all' && this.chatUnseen()) {
-        void this.ui.notify('info', 'calu: turn finished.', 'Open').then((choice) => (choice === 'Open' ? this.chat.reveal() : undefined));
+        const folder = this.ui.paneName?.();
+        const text = folder ? `calu: the turn in ${folder} finished.` : 'calu: turn finished.';
+        void this.ui.notify('info', text, 'Open').then((choice) => (choice === 'Open' ? this.present() : undefined));
       }
     }
     // Claude Code reports its limits while it works: the context meter is asked again then

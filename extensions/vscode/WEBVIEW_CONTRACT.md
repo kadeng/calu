@@ -12,6 +12,20 @@ the script takes the host's messages from there instead of `window` message even
 variables of `pane/theme.css` are defined in the pane: a new `--vscode-*` variable in
 `media/chat.css` needs a value there too, and `npm run build:pane` after any change.
 
+In VSCode the chat runs in a frame of a shell (`webview/shell.ts`, `media/shell.css`; requirement
+85, `agent/records/notes/vscode-multi-root-design.md`): the view `calu.chat` holds one frame per
+root folder, stacked, and with two or more folders a tab strip below them. The shell fetches
+`dist/webview.js` and `media/chat.css` as text and puts them into each frame as an inline script
+and style with the page's nonce. Like the pane, it defines `acquireVsCodeApi` in the frame with
+`onHostMessage`, and adds `isShown` and `onShown`: a chat whose frame is not shown skips its
+renders and catches up when shown. It copies VSCode's theme properties, body classes and default
+styles into each frame, and passes each key event the chat did not handle (`defaultPrevented`)
+on to its own document, where VSCode reads its key bindings. The chat's messages are the same;
+the shell wraps them with the pane's key (`ShellMessage`, `ShellHostMessage` in
+`src/shared/messages.ts`; the decisions are in `src/shared/shellModel.ts`). So the chat must
+not rely on `window.parent`, on the top-level document, or on resources loaded by URL from
+`media/` (a frame loads none; `data:` images are fine).
+
 ## Rules for both webviews
 
 - **HTML**: the host serves `<div id="app"></div>`, the stylesheet(s) and one script
@@ -20,7 +34,9 @@ variables of `pane/theme.css` are defined in the pane: a new `--vscode-*` variab
   bundled) with `html: false` is the only library; render images in Markdown as links.
 - **CSP** (`renderHtml` in `src/chatView.ts`): `default-src 'none'`; scripts only with the
   nonce; styles, fonts, images and media only from the extension (`media/`, `dist/`) plus
-  `data:` for images and media. So: **no inline `<script>`, no inline `style="..."` attribute, no
+  `data:` for images and media. The shell of the chat (`renderShellHtml`) also allows styles
+  with the nonce, `connect-src` to the extension and frames of its own origin; the frames
+  inherit its policy. So: **no inline `<script>`, no inline `style="..."` attribute, no
   `<style>` element, no remote resources, no `eval`**. Setting `element.style.x = ...` from
   script works; prefer classes.
 - **CSS**: VSCode CSS variables only (`--vscode-foreground`, `--vscode-editor-background`,
@@ -291,6 +307,10 @@ Host side (`calu.notifications`: `all`, `decisions` (default), `off`): while the
 hidden or the window is not focused, an escalation shows "calu: approval needed: <tool>" with
 Allow / Deny / Open, a question "calu: Claude asks: <question>" with Open, and (with `all`) a
 finished turn "calu: turn finished." with Open. The view's badge counts open escalations.
+With several root folders the badge counts the open escalations of all folders. A chat counts
+as hidden while another folder's chat is in view. Its notification then starts with "calu: the
+session in <folder> needs you." and has "Show" instead of "Open"; a finished turn says "calu:
+the turn in <folder> finished.". "Show" and "Open" bring that folder's chat into view.
 
 ### What the chat webview is built from
 

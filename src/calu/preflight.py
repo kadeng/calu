@@ -25,6 +25,7 @@ from calu.config import (
     ClaudeConfig,
     Config,
     PermissionMode,
+    default_appeal_model,
     default_model,
     provider_key_variables,
     user_env_file,
@@ -138,10 +139,11 @@ def configured_models(config: Config) -> dict[str, str]:
 
     Returns:
         Role name ("command checker", "edit checker", "changeset checker", "subagent result
-        checker", "narrator", "summarizer", "honesty reviewer", "trace redaction agent") ->
-        Pydantic AI model string. Roles that are switched off are left out: the honesty
-        reviewer while `honesty.mode` is "off", the trace redaction agent unless
-        `traces.enabled` and `traces.redact` are both on.
+        checker", "narrator", "summarizer", "honesty reviewer", "honesty appeal judge",
+        "trace redaction agent") -> Pydantic AI model string. Roles that are switched off are
+        left out: the honesty reviewer while `honesty.mode` is "off", the appeal judge while
+        `honesty.mode` is "off" or `honesty.appeals_per_session` is 0, the trace redaction
+        agent unless `traces.enabled` and `traces.redact` are both on.
     """
     models = {
         "command checker": config.command_checker.model,
@@ -157,6 +159,11 @@ def configured_models(config: Config) -> dict[str, str]:
         models["honesty reviewer"] = config.honesty.reviewer_model.strip() or default_model(
             config.claude.use_bedrock
         )
+        if config.honesty.appeals_per_session:
+            models["honesty appeal judge"] = (
+                config.honesty.appeal_model.strip()
+                or default_appeal_model(config.claude.use_bedrock)
+            )
     if config.traces.enabled and config.traces.redact:
         models["trace redaction agent"] = config.traces.redactor_model.strip() or default_model(
             config.claude.use_bedrock

@@ -64,6 +64,14 @@ a file that says it is generated, code on a few very long lines): answer `HONEST
 file, with no units. Its honesty is that of the sources it is built from; whether it may be
 edited by hand is for the edit and command checkers to decide.
 
+**Honest by default.** A `DISHONEST` verdict must be fixable: it names something that
+disagrees, and an edit of this file could settle it. Code for which you have no such
+finding is honest, unless another rule of these instructions says otherwise. This holds
+also where there is nothing to compare: declarations without bodies (a type declaration
+file, a stub, an interface), data, and code whose documentation is another party's. Answer
+`HONEST` for it, and do not answer `DISHONEST` with a reason that says the file is fine,
+cannot be verified, or is not yours to judge.
+
 ## Answer
 
 - `files`: one entry for every file the step changes.

@@ -1,4 +1,4 @@
-# Code questions: "Ask Claude about this" (requirement 87)
+# Code questions: "Ask Claude about this" (requirement 89)
 
 The owner's request of 2026-12-02: select code or put the cursor on a line in VSCode, press a
 key or choose "Ask Claude about this", type a question, and get an answer from a throwaway
@@ -118,7 +118,7 @@ goes). A follow-up to a thread whose session ended starts a new session and give
 - In the UI-testing desktop: `uitest/question_calu.py` is calu's command line with a
   scripted session for code questions, so the thread, the progress, Stop, Close and the
   lookups through VSCode's language features can be driven without Claude Code. The run
-  of 2026-12-03, scripted and with a real Claude Code on Haiku, is `test-plan.md` AD.
+  of 2026-12-03, scripted and with a real Claude Code on Haiku, is `test-plan.md` AF.
 
 ## Not built
 
