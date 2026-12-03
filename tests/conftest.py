@@ -233,8 +233,9 @@ def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 @pytest.fixture(autouse=True)
 def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Refuse every `docker update`, `docker compose ... down` and `docker volume rm` a test
-    would send to the machine's own Docker.
+    """Refuse every `docker update`, `docker compose ... down`, `docker volume rm` and
+    `docker network create|connect|disconnect|rm` a test would send to the machine's own
+    Docker.
 
     On a developer's machine the compose project `calu-db` is their real database (PLAN.md
     D269: `calu.db.local.set_restart`; D267: `calu uninstall`). A test that means to check
@@ -252,6 +253,10 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
     def guarded(args: list[str], env: dict[str, str] | None = None):  # type: ignore[no-untyped-def]
         changing = args[:2] == ["docker", "update"] or args[:3] == ["docker", "volume", "rm"]
         changing = changing or (args[:2] == ["docker", "compose"] and "down" in args)
+        changing = changing or (
+            args[:2] == ["docker", "network"]
+            and args[2:3] in (["create"], ["connect"], ["disconnect"], ["rm"])
+        )
         found = shutil.which("docker") or ""
         if changing and not found.startswith(tempfile.gettempdir()):
             raise AssertionError(f"a test sent {args!r} to the machine's own Docker")
