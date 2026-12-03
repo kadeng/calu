@@ -130,20 +130,31 @@ export function keyEventInit(event: KeyLike): KeyCopyInit | undefined {
 }
 
 /**
- * Tell whether VSCode does a key's work itself in a webview and keeps the browser from doing
- * it: select all, copy, cut, paste (also shift+insert), undo, redo, find, save and print.
- * VSCode cancels these keys in the webview's own document and runs an edit command on that
- * document instead. A frame must cancel them too, or its browser default would do the work a
- * second time (design section 2b; the shell passes the edit command into the frame in view).
+ * Say who does the work of a key pressed in a frame.
  *
- * @param event A keydown event.
- * @returns True for ctrl or cmd, without alt, with one of a, c, x, v, z, y, f, s, p in either
- *   case, and for shift+insert.
+ *     "frame"  an editing key: select all, copy, cut, paste, undo, redo. The browser does it
+ *              in the frame, on the chat's text area or selection. It is not passed on:
+ *              VSCode would run its own edit command on the shell's document, which holds
+ *              the tab strip and not the chat.
+ *     "host"   find, save, print: VSCode's work. The key is cancelled in the frame, as
+ *              VSCode cancels it in a webview's own document, and passed on.
+ *     "both"   every other key: passed on, and the frame keeps its own default.
+ *
+ * @param event A keydown or keyup event.
+ * @returns "frame" for ctrl or cmd, without alt, with a, c, x, v, z or y in either case, and
+ *   for shift+insert, ctrl+insert and shift+delete; "host" for ctrl or cmd, without alt,
+ *   with f, s or p, with or without shift (so also ctrl+shift+p); "both" otherwise.
  */
-export function hostHandlesKey(event: Pick<KeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): boolean {
-  if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Insert') return true;
-  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
-  return ['a', 'c', 'x', 'v', 'z', 'y', 'f', 's', 'p'].includes(event.key.toLowerCase());
+export function keyRoute(event: Pick<KeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): 'frame' | 'host' | 'both' {
+  const command = event.ctrlKey || event.metaKey;
+  if (!event.altKey) {
+    if (event.key === 'Insert' && (event.shiftKey || command)) return 'frame';
+    if (event.key === 'Delete' && event.shiftKey && !command) return 'frame';
+  }
+  if (!command || event.altKey) return 'both';
+  const key = event.key.toLowerCase();
+  if (['a', 'c', 'x', 'v', 'z', 'y'].includes(key)) return 'frame';
+  return ['f', 's', 'p'].includes(key) ? 'host' : 'both';
 }
 
 /** One button of the strip. */

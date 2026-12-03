@@ -23,9 +23,9 @@
 import type { FolderTab } from '../src/shared/folderTabs';
 import type { HostMessage, ShellHostMessage, ShellMessage, WebviewMessage } from '../src/shared/messages';
 import {
-  hostHandlesKey,
   keepPanes,
   keyEventInit,
+  keyRoute,
   paneState,
   shellState,
   staleProperties,
@@ -158,10 +158,9 @@ function copyTheme(frame: Frame): void {
  * Pass a key event of a frame on to the shell's document, where VSCode reads its key
  * bindings, unless the chat handled it (`keyEventInit`).
  *
- * A key whose work VSCode does itself (`hostHandlesKey`: select all, copy, paste and the
- * like) is cancelled in the frame first, as VSCode cancels it in a webview's own document.
- * VSCode then runs its edit command, and `frameExecCommand` passes it into the frame. So the
- * work is done once.
+ * `keyRoute` says who does a key's work. An editing key (select all, copy, cut, paste, undo,
+ * redo) is left to the browser in the frame and not passed on. Find, save and print are
+ * cancelled in the frame and passed on. Every other key is passed on as it is.
  *
  * @param event A keydown or keyup event of a frame, at the frame's window (after the chat's
  *   own handlers).
@@ -170,7 +169,9 @@ function copyTheme(frame: Frame): void {
 function forwardKey(event: KeyboardEvent): void {
   const init = keyEventInit(event);
   if (!init) return;
-  if (event.type === 'keydown' && hostHandlesKey(event)) event.preventDefault();
+  const route = keyRoute(event);
+  if (route === 'frame') return;
+  if (route === 'host' && event.type === 'keydown') event.preventDefault();
   document.dispatchEvent(new KeyboardEvent(event.type, init));
 }
 
@@ -178,10 +179,12 @@ function forwardKey(event: KeyboardEvent): void {
 const shellExecCommand = document.execCommand.bind(document);
 
 /**
- * Run an edit command where the keyboard focus is. VSCode does select all, copy, cut, paste,
- * undo and redo by calling `execCommand` on the webview's own document, which is the shell.
- * While the focus is in a frame, the command runs in that frame's document instead, so it
- * acts on the chat's text area or selection; otherwise in the shell's document.
+ * Run an edit command where the keyboard focus is. VSCode's Edit menu and its commands
+ * (select all, copy, cut, paste, undo, redo) call `execCommand` on the webview's own
+ * document, which is the shell. While the focus is in a frame, the command runs in that
+ * frame's document instead, so it acts on the chat's text area or selection; otherwise in
+ * the shell's document. The keys themselves do not come this way: the browser does them in
+ * the frame (`keyRoute`).
  *
  * @param command The command id, e.g. "paste".
  * @param showUi Passed on to `execCommand`.

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { FolderTab } from '../../src/shared/folderTabs';
 import {
   keepPanes,
-  hostHandlesKey,
   keyEventInit,
+  keyRoute,
   paneState,
   shellState,
   staleProperties,
@@ -75,21 +75,30 @@ describe('keyEventInit', () => {
   });
 });
 
-describe('hostHandlesKey', () => {
+describe('keyRoute', () => {
   const key = (k: string, over: Partial<KeyLike> = {}) => ({ key: k, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...over });
 
-  it('names the keys VSCode handles itself: select all, copy, cut, paste, undo, redo, find, save, print', () => {
-    for (const k of ['a', 'c', 'x', 'v', 'z', 'y', 'f', 's', 'p', 'A', 'V']) expect(hostHandlesKey(key(k))).toBe(true);
-    expect(hostHandlesKey(key('v', { ctrlKey: false, metaKey: true }))).toBe(true);
-    expect(hostHandlesKey(key('Insert', { ctrlKey: false, shiftKey: true }))).toBe(true);
+  it('leaves the editing keys to the frame: select all, copy, cut, paste, undo, redo', () => {
+    for (const k of ['a', 'c', 'x', 'v', 'z', 'y', 'A', 'V']) expect(keyRoute(key(k))).toBe('frame');
+    expect(keyRoute(key('v', { ctrlKey: false, metaKey: true }))).toBe('frame');
+    expect(keyRoute(key('z', { shiftKey: true }))).toBe('frame');
+    expect(keyRoute(key('Insert', { ctrlKey: false, shiftKey: true }))).toBe('frame');
+    expect(keyRoute(key('Insert'))).toBe('frame');
+    expect(keyRoute(key('Delete', { ctrlKey: false, shiftKey: true }))).toBe('frame');
   });
 
-  it('leaves other keys to the frame: plain letters, other shortcuts, alt combinations', () => {
-    expect(hostHandlesKey(key('a', { ctrlKey: false }))).toBe(false);
-    expect(hostHandlesKey(key('k'))).toBe(false);
-    expect(hostHandlesKey(key('c', { altKey: true }))).toBe(false);
-    expect(hostHandlesKey(key('Insert', { ctrlKey: false }))).toBe(false);
-    expect(hostHandlesKey(key('Enter'))).toBe(false);
+  it('gives find, save and print to the host alone, with shift too (the command palette)', () => {
+    for (const k of ['f', 's', 'p', 'F']) expect(keyRoute(key(k))).toBe('host');
+    expect(keyRoute(key('P', { shiftKey: true }))).toBe('host');
+  });
+
+  it('passes every other key on and keeps the frame default: letters, other shortcuts, alt combinations', () => {
+    expect(keyRoute(key('a', { ctrlKey: false }))).toBe('both');
+    expect(keyRoute(key('k'))).toBe('both');
+    expect(keyRoute(key('c', { altKey: true }))).toBe('both');
+    expect(keyRoute(key('Insert', { ctrlKey: false }))).toBe('both');
+    expect(keyRoute(key('Delete', { ctrlKey: false }))).toBe('both');
+    expect(keyRoute(key('Enter'))).toBe('both');
   });
 });
 
