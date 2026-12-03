@@ -1266,6 +1266,13 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    worktrees: bool = True
+    """Whether Claude Code may make git worktrees of its own: a subagent started with
+    isolation "worktree", and the `EnterWorktree` tool (requirement 99). False: calu refuses
+    such a call (`calu.gate`, `WORKTREES_OFF`), and the settings note tells Claude to work in
+    the project's checkout. A change applies to a running session at once. A
+    `git worktree add` of a shell command is not covered: the command checker judges it
+    like any command."""
     escalation_timeout_s: float = Field(default=8 * 3600, ge=0)
     """How long an escalation waits for a human before the session stops.
 

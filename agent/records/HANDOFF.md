@@ -104,8 +104,9 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - After a merge conflict, `git add` the file before anything that runs project code.
-- **Subagents** work in this shared checkout and do not commit. Worktrees are checked and
-  not enabled yet (step A1: after the owner's reinstall and word). Brief a subagent for what the owner asked, not for more, and do not name the
+- **Subagents** do not commit in the shared checkout. They may work in a git worktree of
+  their own (allowed since 2026-12-03; `notes/working-here.md` lists what the brief must
+  say); there a subagent commits on its branch and the lead merges. Brief a subagent for what the owner asked, not for more, and do not name the
   project in the brief's prose: the subagent checker refuses that. Its checker also
   refuses a build task whose design the owner has not confirmed. Sonnet for bulk
   rewriting, Opus for work that needs judgement.
@@ -132,13 +133,14 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   subagents run in both variants, and one's mark does not stop the other; a worktree
   subagent changed a clone of this repository with its own `.venv`, tested, committed, and
   the commit was certified; `scripts/db-tests.sh` takes a lock. Left:
-  1. **Next: the setting.** The owner, 2026-12-03, after the reinstall: "You may enable
-     worktrees for subagents, but please if possible make this a calu setting that can be
-     toggled." Not designed yet. A sketch to check against the code: one setting; while it
-     is off, a built-in rule refuses an `Agent` call with `isolation: "worktree"` and
-     `EnterWorktree`; the settings note tells Claude which it is. Then change the rule in
-     `notes/working-here.md`, which already lists what a worktree subagent's brief must
-     say, and in "To remember" above.
+  1. **Enabled, with a setting** (the owner, 2026-12-03: "You may enable worktrees for
+     subagents, but please if possible make this a calu setting that can be toggled.").
+     The top-level setting `worktrees`, on by default: off, the gate denies an `Agent`
+     call with `isolation: "worktree"` and `EnterWorktree` (`WORKTREES_OFF`), and the
+     settings note says which state holds. A change applies to a running session. Unit
+     tests only; not run with a real Claude Code. The owner's installation knows the
+     setting after the next reinstall. `notes/working-here.md` says what a worktree
+     subagent's brief must name.
   2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
      of a worktree (no contract change was made in AF5); the merge after a passed test in
      one run; a mark in a worktree while the lead runs code in the main checkout (only

@@ -54,7 +54,8 @@ def test_the_briefing_prepares_claude_for_every_setting_and_names_none() -> None
 
 def test_the_settings_note_says_what_holds_now() -> None:
     """One sentence per setting: the checkers, the timing of edit checks while they run,
-    the honesty mode, and the appeal only while it is offered."""
+    the honesty mode, the appeal only while it is offered, and whether git worktrees are
+    allowed."""
     default = settings_note(Config())
     assert default.startswith(f"[{COVER}'s settings now]")
     assert "The checkers of tool calls run." in default
@@ -73,3 +74,6 @@ def test_the_settings_note_says_what_holds_now() -> None:
     assert "appeal" not in no_appeal
     unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)))
     assert "No checker of tool calls runs" in unchecked and "Edit and Write" not in unchecked
+    assert "Git worktrees are allowed" in default
+    off = settings_note(Config(worktrees=False))
+    assert "Git worktrees are switched off" in off and "allowed" not in off

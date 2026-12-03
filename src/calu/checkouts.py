@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -116,6 +116,23 @@ def worktree_name(label: str) -> str:
     if label.startswith(WORKTREES) and "/" not in label[len(WORKTREES) :].strip("/"):
         return label[len(WORKTREES) :].strip("/") or label
     return label
+
+
+def asks_for_worktree(tool_name: str, tool_input: Mapping[str, object]) -> bool:
+    """Say whether a tool call of Claude Code makes a git worktree of its own.
+
+    Args:
+        tool_name: The tool's name.
+        tool_input: The tool's arguments.
+
+    Returns:
+        True for `EnterWorktree`, and for a subagent started with `isolation` "worktree"
+        (the tools `Agent` and `Task`). False for every other call, also for a shell
+        command such as `git worktree add`.
+    """
+    if tool_name == "EnterWorktree":
+        return True
+    return tool_name in ("Agent", "Task") and tool_input.get("isolation") == "worktree"
 
 
 def checkout_name(label: str) -> str:

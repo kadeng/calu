@@ -3042,6 +3042,17 @@ This section describes how Calu handles git worktrees. Read it when Claude works
 alone or with parallel subagents. Calu needs no setting for them and asks no question about
 them.
 
+To switch them off, set `worktrees` to false:
+
+```bash
+calu config set worktrees false
+```
+
+Calu then refuses `EnterWorktree` and a subagent started with `isolation: "worktree"`, and
+tells Claude so in its settings note, so that every agent works in the project's checkout.
+The change applies to a running session at once. A `git worktree add` in a shell command is
+not covered by the switch: the command checker judges it like any command.
+
 Claude Code creates worktrees in two ways: `EnterWorktree` moves the main agent into a new
 worktree `.claude/worktrees/<name>`, and a subagent started with `isolation: "worktree"` gets
 its own worktree `.claude/worktrees/agent-<id>`. Each worktree has its own branch, `HEAD`,
