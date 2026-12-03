@@ -207,6 +207,7 @@ from calu.config import (
     ChangesConfig,
     CheckerConfig,
     Effort,
+    default_appeal_model,
     default_model,
 )
 from calu.context import ContextBuilder, StepRecord, TurnRecord
@@ -269,7 +270,7 @@ from calu.honesty import (
     told_reason,
 )
 from calu.honesty_graph import NeighbourMemo, add_neighbours, build_graph
-from calu.ignored_files import ignored_named, written_paths
+from calu.ignored_files import ignored_named, is_ignored, written_paths
 from calu.logfile import one_line
 from calu.models import resolve_model
 from calu.pause import Pause
@@ -4721,8 +4722,8 @@ class Session:
         """Start the appeal an agent asked for with `APPEAL_MARKER` (requirement 67).
 
         Nothing happens with `honesty.mode` off, outside a run, or while an appeal still
-        runs. Without an appeal judge (`honesty.appeal_model` blank or
-        `honesty.appeals_per_session` 0) the main agent is told so (`APPEAL_OFF`).
+        runs. While no appeal is offered (`honesty.appeals_per_session` 0) the main agent
+        is told so (`APPEAL_OFF`).
 
         Side effects: starts `_appeal` as a background task of the run, or sets the note
         for the main agent's next checked tool call.
@@ -4733,7 +4734,7 @@ class Session:
         cfg = self.config.honesty
         if cfg.mode == "off" or self._appeal_running or self._run_state.tg is None:
             return
-        if not cfg.appeal_model.strip() or cfg.appeals_per_session == 0:
+        if cfg.appeals_per_session == 0:
             self._appeal_note = APPEAL_OFF
             return
         self._appeal_running = True
@@ -4743,7 +4744,9 @@ class Session:
         """Have the appeal judge judge the open marks again, and apply its verdicts.
 
         Each open mark becomes a case with its file's present text; a file that cannot be
-        read as text or is larger than `honesty.review_file_bytes` is left out. The ledger
+        read as text or is larger than `honesty.review_file_bytes` is left out. A case says
+        whether git ignores its file (`is_ignored`): the judge may then close the mark
+        without an edit, unless the code hides something dangerous (requirement 87). The ledger
         refuses a mark whose content already lost an appeal and the marks beyond
         `honesty.appeals_per_session` (`AppealLedger.admit`). A mark the judge calls honest
         is closed, by "the appeal judge"; one it calls dishonest stays, and the ledger
@@ -4769,7 +4772,8 @@ class Session:
                         text = await anyio.to_thread.run_sync(target.read_text, "utf-8")
                     except OSError, UnicodeDecodeError:
                         continue
-                    case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text)
+                    ignored = await anyio.to_thread.run_sync(is_ignored, target)
+                    case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text, ignored)
                     cases.append((state, case))
             if not cases:
                 self._appeal_note = APPEAL_NOTHING
@@ -4787,7 +4791,11 @@ class Session:
             )
             judge = AppealJudge(
                 instructions=appeal_instructions(cfg.rules),
-                model=resolve_model(self._models.get("honesty-appeal") or cfg.appeal_model),
+                model=resolve_model(
+                    self._models.get("honesty-appeal")
+                    or cfg.appeal_model.strip()
+                    or default_appeal_model(self.config.claude.use_bedrock)
+                ),
                 workspace=self.workspace,
                 rules=self.rules,
                 max_tokens=cfg.reviewer_max_tokens,
@@ -4897,11 +4905,9 @@ class Session:
         """Say how to appeal, for a text that tells Claude about marks.
 
         Returns:
-            `APPEAL_HINT` while an appeal judge is set (`honesty.appeal_model`) and
-            `honesty.appeals_per_session` is above 0; "" otherwise.
+            `APPEAL_HINT` while `honesty.appeals_per_session` is above 0; "" otherwise.
         """
-        cfg = self.config.honesty
-        return APPEAL_HINT if cfg.appeal_model.strip() and cfg.appeals_per_session else ""
+        return APPEAL_HINT if self.config.honesty.appeals_per_session else ""
 
     async def _report_marks(self, changes: MarkChanges) -> None:
         """Log what a step's result changed in the marks.

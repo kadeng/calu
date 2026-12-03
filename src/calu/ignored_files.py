@@ -5,7 +5,8 @@ git ignores (`build/tool.py` with `build/` in `.gitignore`), and a later command
 the state would not see it. Under `honesty.mode` "enforce" the session therefore watches
 such a file (`HonestyState.watch`), so that it counts as unreviewed until it is judged.
 
-This module gives the session two answers: which named files git ignores
+This module gives the session three answers: whether git ignores a file (`is_ignored`; the
+appeal of a mark also asks it, requirement 87), which named files git ignores
 (`ignored_named`), and which paths the command writes (`written_paths`). Which of the named
 files the session watches, and when, is the session's choice
 (agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, "The change"):
@@ -57,6 +58,25 @@ def written_paths(command: str, cwd: Path) -> set[Path]:
     }
 
 
+def is_ignored(path: Path) -> bool:
+    """Say whether git ignores a file.
+
+    Side effects: runs `git check-ignore` once, in the file's directory.
+
+    Args:
+        path: The file, absolute.
+
+    Returns:
+        True if git reports the file as ignored. False if git lists it, and False if git
+        could not be asked (no repository, no git).
+    """
+    try:
+        said = run_git(path.parent, ["check-ignore", "--", path.name], accept=(0, 1))
+    except GitError:
+        return False
+    return bool(said.strip())
+
+
 def ignored_named(command: str, cwd: Path, rules: Rules, roots: Collection[Path]) -> list[Path]:
     """Return the existing text files that a command names and that git ignores.
 
@@ -78,10 +98,6 @@ def ignored_named(command: str, cwd: Path, rules: Rules, roots: Collection[Path]
         path = Path(link.path)
         if not any(path.is_relative_to(root) for root in roots):
             continue
-        try:
-            said = run_git(path.parent, ["check-ignore", "--", path.name], accept=(0, 1))
-        except GitError:
-            continue
-        if said.strip():
+        if is_ignored(path):
             found.append(path)
     return found

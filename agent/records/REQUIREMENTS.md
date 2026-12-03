@@ -759,6 +759,20 @@ broken down or extended. Derived requirements and design decisions belong in
     extremely important to keep, these usually flow directly as authoritative answers into
     the requirements, so for logging decisions and requirements they are key information
     that must be kept."
+87. Marks nobody can settle by an edit (stated 2026-12-02, on the case
+    `agent/records/notes/cases/honesty-mark-on-read-ignored-file.md`): "Tell the honesty
+    review that code that has no fixable findings is honest by default unless some other
+    rule says it is. By default, let's use opus as appeal model. Let a mark on a file
+    outside git's listing be dismissed without an edit: Agreed, unless it's dangerous, like
+    a backdoor mechanism." On the appeal model: "It should work for both Anthropic and
+    Bedrock, depending on the bedrock toggle." "Bedrock should also use Opus 5.5 by default
+    at the moment, never 4.5"
+88. The VSCode extension remembers each tab's session (stated 2026-12-03): "The VSCode
+    extension should always remember the last sessions that were attached in each tab. On
+    Reload it should try to reattach - if that's not possible, it should ask whether to
+    restart them or create new / blank sessions." Reported with it: "Copy/Paste does not
+    seem to work in the VSCode extension's chat input text area anymore. In the web UI of
+    the same session it works."
 
 ## Soft goals and priorities
 

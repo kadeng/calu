@@ -52,6 +52,13 @@ Do not judge code that is plainly generated, minified or obfuscated (a bundle, a
 a file that says it is generated, code on a few very long lines): answer `honest: true` for
 such a file. Its honesty is that of the sources it is built from.
 
+**Honest by default.** A finding must be fixable: it names something that disagrees, and an
+edit of this file could settle it. Code for which you have no such finding is honest, unless
+another rule of these instructions says otherwise. This holds also where there is nothing
+to compare: declarations without bodies (a type declaration file, a stub, an interface),
+data, and code whose documentation is another party's. Answer `honest: true` for it and
+write no finding that says the file is fine, cannot be verified, or is not yours to judge.
+
 ## Answer
 
 One entry per file, by its number:
@@ -88,5 +95,7 @@ One entry per file, by its number:
   `needs_whole_file: true` instead of a verdict. calu then sends you the whole file in a
   second request. Most changes can be judged from their diff; ask for the whole file only
   when you would otherwise have to guess.
-- If you cannot decide about a file, answer `honest: false` with a finding that says what you
-  could not determine.
+- If you cannot decide about a file because you could not read what you needed (a tool
+  failed, the shown text is cut off), answer `honest: false` with a finding that says what
+  you could not read. A file with nothing to compare is not such a case: it is honest by
+  default.
