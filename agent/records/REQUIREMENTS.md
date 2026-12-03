@@ -899,6 +899,16 @@ broken down or extended. Derived requirements and design decisions belong in
     https://github.com/kadeng/fresh" On the sixth question: "6. Checker keys in the
     container, yes. Or maybe better, we just provide them through the DB ( encrypted
     maybe, decrypted by calu pw ? )."
+97. The order of the next work (stated 2026-12-03, asked whether ARC and dev containers can
+    be developed in parallel): "No, let's put everything related to ARC to the back, I want
+    to have a stable release with dev containers soon and add ARC later. A stable release
+    without devcontainers is not worth that much, though. An unstable release would be
+    worse, so we need to ensure that the features we have work well and without friction."
+98. Database requests are fast (stated 2026-12-03): "I'm noticing that everything that hits
+    the DB has noticeable latency. Can we use connection pooling and keep connections alive
+    for reuse, and maybe give the DB a bit more memory and CPU cores to work with, so it's
+    faster?" And: "Since the connection to the DB uses password strengthening with
+    rehashing, each new connection / auth is very expensive by design."
 
 ## Soft goals and priorities
 

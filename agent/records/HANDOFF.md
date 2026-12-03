@@ -156,6 +156,16 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
 
 ## Next steps, in this order
 
+The owner's order (requirement 97, 2026-12-03): a stable release with dev containers soon;
+what exists must work well and without friction first; ARC (requirement 94, `arc-design.md`)
+comes after that release and is not started. Dev containers (requirement 96, PLAN D322,
+`notes/dev-containers-design.md`) are built in the order of that note's section 10, starting
+with step 0, the checker keys in the database. Before it: step 3 below, the run with a real
+Claude Code, because dev containers step 2 tests the same supervision features in a
+container. Database latency (requirement 98, PLAN D323): the editor bridge keeps its
+connection now; a one-shot command and the full-screen client's settings actions still pay
+a login of about a second each.
+
 1. **What is left of the VSCode work of 2026-12-03** (requirements 88, 90, 91, 92; all
    built and pushed):
    - closing and restoring subagent tabs (`TabView.closable`, `UiState.closed`, the

@@ -379,10 +379,11 @@ class Bridge:
 
         Side effects: revokes a minted token; removes the temporary files of uploads that
         were still open and stops the file watcher; ends the read-only sessions of the code
-        questions.
+        questions; closes the database connection the bridge kept (`Access.close`).
         """
         await self.questions.close()
         await self.files.close()
+        await self.access.close()
         async with self._attaching:
             await self._detach()
 
