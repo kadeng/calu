@@ -59,6 +59,7 @@ Requests of the extension (all results are JSON objects):
 | `ide.rules.list` | `password?` | `{rules, conversation, project}`: every active temporary rule (`temporary-rules-design.md`), newest first. Each is `{id, text, scope, project, conversation, lifts_builtin, created_by, origin, created_at, expires_at, removed_at, line, applies}`. `line` is the rule in one line for a person; `applies` says whether it applies to the attached session |
 | `ide.rules.add` | `command` (the arguments of `/rule` as typed: `[duration] [--session \| --project \| --global] text`), or `text` with `duration?` and `scope?`; `password?` | `{rule}`. The default scope "session" binds the rule to the attached session's conversation, "project" to its project. Never lifts the built-in protections. Error -32602 with the reason if the rule is refused |
 | `ide.rules.remove` | `id`, `password?` | `{rule}`: the removed rule; error -32602 if no active rule has the id |
+| `ide.question.ask`, `.stop`, `.close`, `.lookup_result` | see `code-question-design.md` | code questions (requirement 89): a read-only Claude Code session of the bridge answers; the notifications `ide.question.event` and `ide.question.lookup` belong to them. `ide.initialize` announces them with the capability `"question"` |
 | `ide.shutdown` | - | `{}`; the bridge detaches and exits |
 
 Notifications from the bridge:
@@ -172,7 +173,9 @@ The root installation that `--sudo` needs is shown as a command to run in a term
 `calu.command` (machine scope, restricted), `calu.install.source`, `calu.server.sudo`,
 `calu.server.insecure`, `calu.server.extraArgs`, `calu.chat.showThinking`,
 `calu.chat.escalationSound`. Everything about calu itself is in calu's database and edited in
-the settings dialog.
+the settings dialog. Added with requirement 89: `calu.codeQuestion.model`,
+`calu.codeQuestion.effort`, `calu.codeQuestion.lookups`. They are VSCode settings because
+a code question needs no database (`code-question-design.md`).
 
 ## 4. Tests
 

@@ -1,7 +1,8 @@
 """Command-line helper for the calu UI-testing desktop (container `calu-uitest`).
 
 The container runs the Cua Linux desktop image. Its daemon `cua-spacesd`
-listens on 127.0.0.1:56211 (host side) and executes screenshots, pointer and
+listens on 127.0.0.1:56211 (host side, unless `CALU_UITEST_PORT` names another port) and
+executes screenshots, pointer and
 keyboard input and shell commands inside the XFCE desktop session of the user
 `cua`. This helper talks to that daemon through the Cua Python SDK (package
 `cua` on PyPI).
@@ -24,14 +25,17 @@ Commands::
 
 Configuration (environment variables)::
 
-    CALU_UITEST_URL         daemon URL, default http://127.0.0.1:56211
-    CALU_UITEST_TOKEN_FILE  token file, default ~/.cache/calu-uitest/token
+    CALU_UITEST_NAME        the container, default calu-uitest. A second desktop, for a
+                            second agent, has another name (run.sh takes the same variable).
+    CALU_UITEST_PORT        host port of the daemon, default 56211 (as in run.sh)
+    CALU_UITEST_URL         daemon URL, default http://127.0.0.1:<CALU_UITEST_PORT>
+    CALU_UITEST_TOKEN_FILE  token file, default ~/.cache/<CALU_UITEST_NAME>/token
                             (written by run.sh)
 
 Exit status: 0 on success; `shell` exits with the remote command's exit code;
 1 when the desktop is not reachable or a command fails.
 
-The SDK keeps its own state in ~/.cache/calu-uitest/cua-home (not ~/.cua), unless
+The SDK keeps its own state in ~/.cache/<CALU_UITEST_NAME>/cua-home (not ~/.cua), unless
 `CUA_HOME` is already set in the environment. Its telemetry is switched off (DO_NOT_TRACK=1)
 before the SDK is imported.
 """
@@ -46,9 +50,9 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-STATE_DIR = Path.home() / ".cache" / "calu-uitest"
-DEFAULT_URL = "http://127.0.0.1:56211"
-SANDBOX_NAME = "calu-uitest"
+SANDBOX_NAME = os.environ.get("CALU_UITEST_NAME") or "calu-uitest"
+STATE_DIR = Path.home() / ".cache" / SANDBOX_NAME
+DEFAULT_URL = f"http://127.0.0.1:{os.environ.get('CALU_UITEST_PORT') or '56211'}"
 DEFAULT_VSCODE_FOLDER = "/workspace/calu"
 
 # Both must be set before `import cua`: the SDK reads them when it is loaded.
@@ -303,9 +307,10 @@ async def windows() -> str:
 async def viewer_url(ttl_s: int = 8 * 3600, *, view_only: bool = False) -> str:
     """Create a browser link to the desktop's HTML5 viewer.
 
-    The link points to http://127.0.0.1:56211/viewer/ and carries a viewer
-    ticket in its fragment. The ticket permits only the viewer's calls
-    (video, input, clipboard, file upload), not process execution.
+    The link points to the viewer of the daemon this helper is connected to (`connect`:
+    `CALU_UITEST_URL`, by default http://127.0.0.1:56211, so .../viewer/) and carries a
+    viewer ticket in its fragment. The ticket permits only the viewer's calls (video,
+    input, clipboard, file upload), not process execution.
 
     Args:
         ttl_s: Lifetime of the link in seconds (the daemon allows at most 24 h).

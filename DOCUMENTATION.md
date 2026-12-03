@@ -1065,6 +1065,12 @@ you, it shows their number, for example "calu: 2 waiting".
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the
   database, where it can serve as evaluation data for the checkers.
+- **Questions about code.** Select lines, or put the cursor on a line, and run **calu: Ask
+  Claude About This** (Ctrl+Alt+A, or the editor's context menu). Type the question; the
+  answer appears in a thread at those lines and grows while it is written. The thread's
+  reply box takes a follow-up question, **Stop** ends an answer, **Close** removes the
+  thread. The answer comes from a Claude Code session of its own that can only read; see
+  [questions about code](#questions-about-code-a-session-that-can-only-read).
 - **Links to source lines.** A relative path with a known extension in Claude's text, such as
   `src/app.py:12`, `src/app.py#L12` or `docs/guide.md`, is a link that opens the file at that
   line; so is a Markdown link to such a path. Absolute paths and URLs are left alone, and
@@ -1078,6 +1084,49 @@ you, it shows their number, for example "calu: 2 waiting".
 
 [extensions/vscode/README.md](extensions/vscode/README.md) describes the chat in detail
 (connection loss, server restarts, rewinding from a message).
+
+#### Questions about code: a session that can only read
+
+**calu: Ask Claude About This** does not go to the session in the chat. The editor bridge
+(`calu ide`) starts a separate Claude Code for the thread, in the file's root folder, as
+your own user and with your own Claude login. A subscription login is used when there is
+one; an `ANTHROPIC_API_KEY` in the environment is then left out. No `calu serve`, no
+database, no checker and no hook takes part: the session is not supervised, and it appears
+in no session list. Claude Code keeps no transcript of it.
+
+It needs no supervision because of the tools it has:
+
+| It has | It does not have |
+|---|---|
+| Read, Grep and Glob | Bash, Edit, Write and every other tool that writes or runs something |
+| lookups of the editor's language features: definition, references, implementations, hover, symbols | WebFetch, WebSearch, subagents, skills, plugins, MCP servers |
+
+- The session cannot change a file, run a program or reach the network: it has no tool for
+  it. Its only output is the answer in the thread.
+- The session reads no settings file, so no hook, plugin or MCP server of yours or of the
+  project is loaded. It does not read `CLAUDE.md` by itself either. One part of your own
+  `~/.claude/settings.json` still applies: Calu puts its `env` block into the session's
+  environment, so an API key, a base URL or the Bedrock switches you keep there work. A
+  project's settings file is never read.
+- The lookups are answered by VSCode from the language features it already runs. They
+  start no program. A file type without a language extension gives no results.
+- The session can read every file that you can read, in the root folder and outside it, as
+  the editor can open any such file. What it reads goes to the model and may appear in its
+  answer. The lookups cover files of the root folder.
+
+A thread keeps its session for follow-up questions. The session ends when you close the
+thread, after ten minutes without a question, or when more than four are open; a later
+follow-up starts a new one and tells it the thread's earlier questions and answers.
+
+| Setting (VSCode) | Default | Meaning |
+|---|---|---|
+| `calu.codeQuestion.model` | `opus` | the model: an alias of Claude Code (`opus`, `sonnet`, `haiku`) or a model id |
+| `calu.codeQuestion.effort` | empty | the reasoning effort; empty is Claude Code's default |
+| `calu.codeQuestion.lookups` | on | whether the session may ask the editor's language features |
+
+With `calu serve --sudo`, Claude Code runs as another user in the sessions. A code question
+still runs as you, so it needs a Claude login of your own user (`claude` in a terminal,
+then `/login`).
 
 ### PyCharm: the three ways to work
 

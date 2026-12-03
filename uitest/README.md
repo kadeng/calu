@@ -27,6 +27,12 @@ uitest/stop.sh --remove    # stop and delete the container (VSCode profile, PyCh
 
 After a Dockerfile change: `stop.sh --remove`, then `run.sh --rebuild`.
 
+A second desktop, for a second agent while the first is in use: the same three scripts with
+`CALU_UITEST_NAME` (the container's name) and `CALU_UITEST_PORT` (the daemon's host port)
+set, for example `CALU_UITEST_NAME=calu-uitest-2 CALU_UITEST_PORT=56212`. Its exchange
+directory and token are in `~/.cache/<name>/`. It starts from the image, so it needs
+`setup-demo.sh` once.
+
 `run.sh` creates the container with `--security-opt seccomp=unconfined`. Docker's default
 seccomp profile blocks user namespaces. Without them, bubblewrap cannot start, and Claude
 Code's sandbox cannot start with it (agent/records/PLAN.md D134). The option is fixed when a container is
@@ -398,6 +404,13 @@ What stands in for Claude Code and the checkers:
   as ada or bob (the command line `calu serve --sudo` builds), runs sessions that play the
   scenarios above. `fakecalu-user` is the same with the interpreter of the caller's own
   installation, for a server that runs as ada alone.
+- **`question_calu.py`** (in the desktop, not the root box) is calu's own command line with
+  a scripted session for code questions in place of Claude Code. The VSCode extension
+  reaches it with the setting `calu.command` =
+  `["<uv tool dir>/calu/bin/python", "/home/cua/work/calu/uitest/question_calu.py"]`. Words
+  in a question choose what the scripted session does: `lookup`, `outline` and `hover` ask
+  the editor's language features about `greet` in `greeter.ts`, `slow` writes for 20
+  seconds, `fail` fails. The file's docstring has the list.
 - **`claude`** on `PATH` is a stand-in that records who started it (uid, gid, groups, home,
   working directory, arguments, the names of its environment variables) in
   `/var/tmp/standin/*.json` and says nothing. A session uses it after `calu config set

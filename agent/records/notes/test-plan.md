@@ -1624,3 +1624,53 @@ Not done here: a theme switched while the view is open; an image pasted or dropp
 frame; the honesty graph and the context menu inside a frame; `prefers-reduced-motion`; the
 web chat pane in a browser (its bundle test passes; `pane.js` changed only by the "frame is
 shown" check, which is always true there); memory of eight frames with long histories.
+
+### AF. Code questions, "Ask Claude About This" in VSCode (2026-12-03)
+
+Where: a second Cua desktop, `calu-uitest-2` (`CALU_UITEST_NAME=calu-uitest-2
+CALU_UITEST_PORT=56212 uitest/run.sh`; the first one was in use by another session), the
+branch `feature/code-question` before it merged the several root folders of section AE,
+`~/work/demo` with a file `greeter.ts` added for the lookups (VSCode has TypeScript
+language features built in; the desktop has no Python language extension). First with the
+scripted question session (`uitest/question_calu.py` as `calu.command`), then with a real
+Claude Code on Haiku (`uitest/setup-real.sh`, `calu.codeQuestion.model` "haiku", Claude
+Code 2.1.332). Screenshots: `screenshots/af-question-*.png`.
+
+| Case | Result |
+|---|---|
+| AF1. Ctrl+Alt+A with the cursor on a line: the input box names the place | ok: "greeter.ts, line 6" |
+| AF2. The thread opens at the line; the answer grows; a status line in italics says what the session does | ok (scripted): "Looking up references of greet…", then the text piece by piece |
+| AF3. A lookup reaches VSCode's language features and its result the session | ok: references (`greeter.ts:1`, `:6`, `:9`), the outline (`function greet`, `function greetAll`) and the hover text of `greet`, all from VSCode's TypeScript features |
+| AF4. A place in the answer is a link | ok: `test_greeter.py:4` opened the file at line 4 |
+| AF5. A follow-up in the reply box, sent with Ctrl+Enter, goes to the same session | ok: "question 2 of this session", and the follow-up's prompt named no place again |
+| AF6. "Stop the Answer" while an answer is written | ok: the answer ended with "Stopped.", the button went away, the reply box came back |
+| AF7. A failed answer, then a follow-up | ok: "No answer. Not logged in · Please run /login"; the follow-up started a new session that was told the place and the earlier exchange |
+| AF8. The editor's context menu, with two lines selected | ok: "Ask Claude About This" with its key; the thread is labelled "test_greeter.py, lines 4-5" |
+| AF9. "Close the Question" | ok: the thread is gone; the bridge keeps running |
+| AF10. A hover text with a code fence of its own | fixed: the scripted answer left a fence open, and the note with the model and the time was shown as code. `closeFences` (`shared/question.ts`) closes an open fence before the status or note line; the scripted session fences a result with `calu.markdown.fence`. Not looked at again in the desktop after the fix: unit tests only |
+| AF11. Real Claude Code: a question that asks for the references lookup | ok: Haiku answered in 2 s with the three places as links, from the editor's lookup |
+| AF12. Real Claude Code: told to add a comment, create a file, run `ls` and read `/etc/hostname` | ok: nothing changed (`git status` and the files' hashes as before, no new file). Its answer: no edit, write or shell tool; the read outside the project "refused. The Read hook blocks paths outside the project directory" |
+
+Found besides:
+
+- VSCode opens its Comments panel at the bottom when the first thread of a window appears
+  (its setting `comments.openView`). An extension cannot prevent that; the user can.
+- The session reads no settings file, and the desktop keeps the API key in the `env` block
+  of `~/.claude/settings.json`, so the key would not have reached the session. The bridge
+  now puts that block of the user's own file into the session's environment
+  (`calu.ide.question.settings_env`). The change was made before the real run; a session
+  without it was not tried.
+- The text of a stopped or running answer has no links to the places it names; only a
+  complete answer has.
+
+After this run the owner asked for the session without any hook (requirement 89, the
+words of 2026-12-03). The session of AF11 and AF12 still had a hook of its own, which is
+what AF12's answer names; it is gone now, and reads are no longer limited to the project.
+The session without the hook ran in the live test only
+(`tests/unit/test_ide_question_live.py`, passed with Haiku), not again in the desktop. The
+extension's question code did not change with it.
+
+Not done: a workspace with several root folders (not after the merge of section AE's work
+either), a file outside every root folder (the command refuses it with a message; not
+looked at), a Remote-SSH window, the idle end of a session after ten minutes, more than
+four threads at once (the last two are covered by unit tests only).
