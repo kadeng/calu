@@ -96,6 +96,7 @@ from calu import (
     session_requests,
     temp_rules,
 )
+from calu import keys as db_keys
 from calu.acp import serve_acp
 from calu.attach import attach, unreachable
 from calu.claude.transcripts import transcripts, user_inputs
@@ -347,6 +348,7 @@ _READ_ONLY_ACTIONS: dict[str, frozenset[str]] = {
     "project": frozenset({"list"}),
     "honesty": frozenset({"show", "trusted"}),
     "traces": frozenset({"show"}),
+    "keys": frozenset({"list"}),
 }
 """Per command that works with `_settings_login`: its actions that only read. Every other action
 of these commands, and every other command, counts as a change and is announced on stderr
@@ -1878,7 +1880,8 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Then, on every run: the migrations, the default checkers, the password of the role
     `calu_admin` (the user password; with an empty one a generated password, kept if the
-    stored `user` login has one already), the sandbox question (`_apply_sandbox_choice`),
+    stored `user` login has one already), for a new user password the checker keys of the
+    database encrypted again (`_reencrypt_keys`), the sandbox question (`_apply_sandbox_choice`),
     the offer to update outdated shipped instructions, and the models. Last, `user` and
     `db-admin` are stored under the user password (without one if it is empty), the entries
     of before D265 are removed, and as root the place file is written (`_store_logins`).
@@ -1944,9 +1947,12 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
     else:
         owner, password = _new_database(args, store)
     models = (model, effort, how) if explicit else None
+    # The password that opened the stored logins; it differs from `password` after
+    # `--set-password` or `--no-password`.
+    old_password = _typed.get("user", "")
     try:
         report, role_password, sandbox_on = asyncio.run(
-            _setup_steps(args, store, owner, bytes(password).decode(), models)
+            _setup_steps(args, store, owner, bytes(password).decode(), models, old_password)
         )
         print(report)
         _store_logins(store, owner, password, role_password, old)
@@ -2016,8 +2022,13 @@ async def _setup_steps(
     owner: Target,
     password: str,
     models: tuple[str, str | None, str] | None,
+    old_password: str = "",
 ) -> tuple[str, str, bool]:
     """Connect as the owner and run the database steps of `_setup`.
+
+    With a new user password (`old_password` differs from `password`), the checker keys of
+    the database are encrypted again with it (`calu.keys.reencrypt`). With a new empty one
+    they stay as they are, unusable, and the report says so.
 
     Args:
         args: Parsed arguments (`sandbox`, `update_instructions`).
@@ -2026,6 +2037,7 @@ async def _setup_steps(
         password: The user password; "" for an empty one.
         models: (model, effort, how it was chosen) to store for every role, from
             `--checker-model`; None leaves the stored models as they are.
+        old_password: The user password before this setup; "" for none or unknown.
 
     Returns:
         (the report, the password `calu_admin` now has: the user password, or a generated
@@ -2055,6 +2067,8 @@ async def _setup_steps(
                 "role has a generated password, kept in the store"
             )
         await set_user_password(conn, role_password)
+        if old_password and old_password != password:
+            report += await _reencrypt_keys(db, old_password, password)
         enabled, line = await _apply_sandbox_choice(db, args.sandbox)
         report += f"\n{line}"
         for said in await _offer_instruction_updates(db, args.update_instructions):
@@ -2074,6 +2088,44 @@ async def _setup_steps(
         return report, role_password, enabled
     finally:
         await conn.close()
+
+
+async def _reencrypt_keys(db: Db, old: str, new: str) -> str:
+    """Encrypt the checker keys of the database again for a new user password.
+
+    Side effects: updates the rows of `secrets` (`calu.keys.reencrypt`) when `new` is not
+    empty. With an empty `new` nothing is changed.
+
+    Args:
+        db: A connection as the owner.
+        old: The user password the rows were encrypted with.
+        new: The new user password; "" for none.
+
+    Returns:
+        Report lines, each starting with a line break; "" when the database holds no key.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    if not new:
+        names = [name for name, _ in await db_keys.rows(db)]
+        if not names:
+            return ""
+        return (
+            f"\ncheckers' keys in the database ({', '.join(names)}): left encrypted with the "
+            "old password and not used while there is no user password; "
+            "`calu keys remove NAME` removes one"
+        )
+    done = await db_keys.reencrypt(db, old, new)
+    report = ""
+    if done.done:
+        report += f"\ncheckers' keys in the database encrypted again: {', '.join(done.done)}"
+    if done.refused:
+        report += (
+            "\ncheckers' keys in the database that the old password does not decrypt, left as "
+            f"they are and not used: {', '.join(done.refused)}"
+        )
+    return report
 
 
 def _kept_generated_password(store: CredentialStore, owner: Target) -> str | None:
@@ -2260,6 +2312,103 @@ def cmd_credential(args: argparse.Namespace, store: CredentialStore) -> None:
 
 LOGIN_ENTRIES = (logins.USER, logins.DB_ADMIN)
 """The credential entries that hold a database login (`calu.db.target.Target`)."""
+
+
+def cmd_keys(args: argparse.Namespace, store: CredentialStore) -> None:
+    """Set, list, remove or import the checker keys of the database (`calu.keys`).
+
+    `set NAME` reads the value from a prompt without echo, or a line of standard input
+    (after the user password's line, when one is asked), never from the command line.
+    `import` shows the provider keys of this machine's env file and stores them after a
+    yes; without a terminal nothing is asked and nothing is stored. Both encrypt with the
+    calu user password typed in this command, and refuse a login without one: they name
+    the env file instead. `list` prints names, when and by whom; never a value. `remove`
+    deletes a row.
+
+    Side effects: asks the user password where the login has one (`_settings_login`);
+    `set`, `import` and `remove` write the table `secrets` with the user login, audited.
+    Prints the report.
+
+    Args:
+        args: Parsed arguments (`action`, `name`).
+        store: The credential store.
+
+    Raises:
+        CliError: If NAME is missing or not accepted, the login has no user password (`set`,
+            `import`), the value is empty, the key to remove is not stored, or the database
+            has no table `secrets` yet (a schema from before this feature).
+        CredentialError: On a wrong password.
+        psycopg.Error: On other database errors.
+    """
+    if args.action in ("set", "remove"):
+        if not args.name:
+            raise CliError(f"keys {args.action} needs a NAME, e.g. ANTHROPIC_API_KEY")
+        if args.action == "set":
+            try:
+                db_keys.check_name(args.name)
+            except db_keys.KeysError as exc:
+                raise CliError(str(exc)) from None
+    elif args.name:
+        raise CliError(f"keys {args.action} takes no NAME")
+    by = f"cli:{_os_user()}@{socket.gethostname()}"
+    url = _settings_login(store, args)
+    try:
+        password = _typed.get("user", "")
+        if args.action in ("set", "import") and not password:
+            raise CliError(f"not stored: {db_keys.no_password_message()}")
+        values: dict[str, str] = {}
+        if args.action == "set":
+            secret = read_password(f"Value of {args.name} (not echoed): ")
+            try:
+                values[args.name] = bytes(secret).decode()
+            finally:
+                wipe(secret)
+        elif args.action == "import":
+            values = db_keys.env_file_keys()
+            if not values:
+                print(f"no provider keys in {user_env_file()}; nothing to import")
+                return
+            print(f"provider keys in {user_env_file()}: {', '.join(values)}")
+            answer = ask("Store them encrypted in the database? yes/no", "no", "")
+            if answer.lower() not in ("yes", "y"):
+                print("nothing stored")
+                return
+
+        async def work(db: Db) -> str:
+            """Run the requested action.
+
+            Args:
+                db: The connection.
+
+            Returns:
+                The report.
+
+            Raises:
+                CliError: As `cmd_keys`.
+            """
+            if args.action == "list":
+                rows = await db_keys.listed(db)
+                return "\n".join(row.line() for row in rows) or "no keys in the database"
+            if args.action == "remove":
+                if not await db_keys.remove(db, args.name):
+                    raise CliError(f"no key {args.name} in the database")
+                return f"removed {args.name} from the database"
+            try:
+                for name, value in values.items():
+                    await db_keys.store(db, name, value, password, by)
+            except db_keys.KeysError as exc:
+                raise CliError(str(exc)) from None
+            return f"stored {', '.join(values)} in the database, encrypted"
+
+        try:
+            print(asyncio.run(_with_admin(url.decode(), work)))
+        except psycopg.errors.UndefinedTable as exc:
+            raise CliError(
+                "this database has no table for the checkers' keys yet; `calu setup` brings "
+                "it up to date"
+            ) from exc
+    finally:
+        wipe(url)
 
 
 def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
@@ -2474,11 +2623,34 @@ def _session_login(store: CredentialStore) -> bytearray:
     return url
 
 
+def _database_keys(login: bytearray) -> dict[str, str]:
+    """Read and decrypt the checker keys of the database for a session process.
+
+    The user password is the one typed in this command (`_typed`); a login without one
+    decrypts nothing. Nothing new is asked.
+
+    Side effects: one connection with the login (`calu.keys.fetch`); every key that cannot
+    be used is named in a warning of the log (stderr and the log file), without its value.
+
+    Args:
+        login: The user login.
+
+    Returns:
+        The decrypted keys by name, held in memory only.
+    """
+    found = asyncio.run(db_keys.fetch(login, _typed.get("user", "")))
+    for note in found.notes():
+        _log.warning("%s", note)
+    return found.values
+
+
 def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
     """Answer session requests in the foreground until interrupted (agent/records/PLAN.md D208).
 
     Asks for the user password once; every session that `calu start` asks for afterwards
-    runs in this process without a further password. With `--web` it also runs `calu web`
+    runs in this process without a further password. The checker keys of the database are
+    decrypted with that password once, at the start (`_database_keys`). With `--web` it also
+    runs `calu web`
     as its child for as long as it runs (`_start_web_child`, PLAN.md D268): the same login,
     no second password, the child's lines on the same terminal; it ends with the server. A
     local database set up to stop with the server (`DockerBlock.stop_with_server`) is stopped
@@ -2526,6 +2698,7 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
     block = Target.parse(url).docker
     web: subprocess.Popen[bytes] | None = None
     try:
+        database_keys = _database_keys(url)
         if args.web:
             web = _start_web_child(args.web_port, url, "user" in _typed, run_as, web_tls)
         options = ServeOptions(
@@ -2539,7 +2712,14 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
             insecure=args.insecure,
             login_protection=login_protection(store, run_as is not None),
         )
-        code = asyncio.run(serve_sessions(url, options, user=run_as.user if run_as else None))
+        code = asyncio.run(
+            serve_sessions(
+                url,
+                options,
+                user=run_as.user if run_as else None,
+                database_keys=database_keys,
+            )
+        )
     finally:
         wipe(url)
         if web is not None:
@@ -2937,8 +3117,9 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
 def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
     """Start a checked Claude Code session in the foreground.
 
-    Asks for the user password, decrypts the `user` credential, and hands it to
-    `calu.run.run_session`, which wipes it before Claude Code starts.
+    Asks for the user password, decrypts the `user` credential, decrypts the checker keys
+    of the database with the same password (`_database_keys`), and hands the login and the
+    keys to `calu.run.run_session`, which wipes the login before Claude Code starts.
 
     Args:
         args: Parsed arguments (`directory`, `project`, `prompt`, `resume`, `fork`,
@@ -3001,7 +3182,8 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
     in_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, _terminate_as_interrupt) if in_main else None
     try:
-        code = asyncio.run(run_session(url, options))
+        database_keys = _database_keys(url)
+        code = asyncio.run(run_session(url, options, database_keys=database_keys))
     finally:
         if in_main:
             signal.signal(signal.SIGTERM, previous)
@@ -5084,9 +5266,15 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     The report lists the checks that need no password first: the programs calu starts, the
     credential store, the checker keys, the runtime directories and, if a directory was
     named, the workspace. With `--db` the user password is asked, when one is needed, before
-    any of these checks runs, and the database findings come last. With `--keys` each
-    checker key that is set is shown to its own provider's free model list, so an expired or
-    revoked key is found before it escalates every step (D131).
+    any of these checks runs, and the database findings come last.
+
+    With `--keys` the user login is used too (the password is asked when one is needed),
+    to read and decrypt the checker keys of the database. The report then says for each key
+    where it comes from: the environment, the env file or the database
+    (`doctor.key_source_findings`). Each key that is set, the database's included, is shown
+    to its own provider's free model list, so an expired or revoked key is found before it
+    escalates every step (D131). A login that cannot be read is reported, not raised.
+
     With `--db` the user login is used to ask whether the database answers and whether
     its schema is current, whether a stored checker text is an older shipped one or the
     user's own (`doctor.instruction_findings`), and whether the global settings switch Claude
@@ -5114,6 +5302,17 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     # Root's own files first: after the switch to the user they cannot be read.
     stored = doctor.store_findings(store)
     protection = login_protection(store, run_as is not None)
+    stored_keys = db_keys.DatabaseKeys()
+    if args.keys:
+        try:
+            login = bytearray(_user_target(store).dump())
+        except (CliError, CredentialError) as exc:
+            stored_keys = db_keys.DatabaseKeys(error=f"no user login to read them with: {exc}")
+        else:
+            try:
+                stored_keys = asyncio.run(db_keys.fetch(login, _typed.get("user", "")))
+            finally:
+                wipe(login)
     database: list[doctor.Finding] = []
     if args.db:
         url = bytearray(_user_target(store).dump())
@@ -5137,7 +5336,10 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     if args.directory:
         findings += doctor.workspace_findings(Path(args.directory).resolve())
     if args.keys:
-        findings += doctor.key_validity_findings()
+        findings += doctor.key_source_findings(stored_keys)
+        # The process's own keys win over the database's, as in a session (`calu.keys.load`).
+        own = {name: value for name, value in os.environ.items() if value}
+        findings += doctor.key_validity_findings({**stored_keys.values, **own})
         findings += doctor.aws_findings()
     findings += database
     # Flushed, so the report is on screen before the error line that may follow on stderr.
@@ -7966,6 +8168,22 @@ def build_parser() -> argparse.ArgumentParser:
         "(prints what it costs)",
     )
     p.set_defaults(handler=cmd_credential)
+
+    p = sub.add_parser(
+        "keys",
+        help="checker keys kept in the database, encrypted with the calu user password",
+        description="Keep the checkers' provider keys in calu's database, encrypted with the "
+        "calu user password, so that every machine with the login and that password has them. "
+        "This machine's environment and env file come first.",
+    )
+    p.add_argument("action", choices=["set", "list", "remove", "import"])
+    p.add_argument(
+        "name",
+        nargs="?",
+        help="for set and remove: ANTHROPIC_API_KEY or another provider key, e.g. "
+        "MISTRAL_API_KEY (set reads the value from a prompt, never from the command line)",
+    )
+    p.set_defaults(handler=cmd_keys)
 
     # An easter egg, hidden from `calu --help`: the list of commands is fixed before it is
     # added, and it gets no `help`, so argparse prints no row for it.

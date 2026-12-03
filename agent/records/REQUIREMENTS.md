@@ -923,7 +923,9 @@ broken down or extended. Derived requirements and design decisions belong in
     remember correctly, the honesty checker supports worktrees, but is this tested? Check
     before enabling." After the check found an open case: "I see you were having issues
     with worktrees for subagents, maybe let's consider this a high-prio work item in the
-    plan to make sure this works and then enable it by default."
+    plan to make sure this works and then enable it by default." After the checks with a
+    real Claude Code and the owner's reinstall (2026-12-03): "You may enable worktrees for
+    subagents, but please if possible make this a calu setting that can be toggled."
 
 ## Soft goals and priorities
 

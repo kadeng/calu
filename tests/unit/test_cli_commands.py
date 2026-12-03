@@ -161,7 +161,7 @@ def _setup_steps_pass(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     given: list[str] = []
 
     async def steps(
-        args: Any, store: Any, owner: Any, password: str, models: Any
+        args: Any, store: Any, owner: Any, password: str, models: Any, old_password: str = ""
     ) -> tuple[str, str, bool]:
         """Report success; `calu_admin` gets the user password, or "gen" for an empty one.
 
@@ -171,6 +171,7 @@ def _setup_steps_pass(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             owner: Ignored.
             password: The user password.
             models: Ignored.
+            old_password: Ignored.
 
         Returns:
             (report, the password of `calu_admin`, the sandbox is on).

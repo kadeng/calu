@@ -1786,3 +1786,27 @@ Not done: a workspace with several root folders (not after the merge of section 
 either), a file outside every root folder (the command refuses it with a message; not
 looked at), a Remote-SSH window, the idle end of a session after ten minutes, more than
 four threads at once (the last two are covered by unit tests only).
+
+### AG. Checker keys in the database (2026-12-03)
+
+Where: the branch `feature/keys-in-db`. On the host: ruff, pyright, the unit layer (3325
+passed, 2 xfailed) and the whole database layer (326 passed, 7 skipped). In the Cua desktop:
+the store with a password (`uitest/setup-password-store.sh`, the wrapper `~/pwstore/calu`,
+user password `user-pw`), every value made up. No real key was stored, and no session ran
+with a key from the database.
+
+| Case | Result |
+|---|---|
+| AG1. `calu keys list` on a database from before the migration | fixed: it ended in psycopg's `UndefinedTable` with the statement. Now: "this database has no table for the checkers' keys yet; `calu setup` brings it up to date" |
+| AG2. `calu setup` on the existing store | ok: the table is there afterwards. `setup-password-store.sh` now runs it for a store of an earlier run |
+| AG3. `calu keys set MISTRAL_API_KEY`, the password and the value from standard input | ok: "stored MISTRAL_API_KEY in the database, encrypted"; `keys list` shows the name, the time and `cli:cua@calu-uitest`, no value |
+| AG4. `calu keys set ANTHROPIC_BASE_URL` | ok: refused with the list of accepted names |
+| AG5. A wrong user password | ok: "that is not the calu user password" |
+| AG6. `calu keys set` with the store that has no password | ok: "not stored: this calu login has no user password", with the env file's path |
+| AG7. `calu doctor --keys` | ok: "MISTRAL_API_KEY source: database", and the made-up value is refused by the provider (401). open: the advice below it says "Renew it in <env file>", which is wrong for a key from the database |
+| AG8. `calu setup --set-password` to a new password and back | ok: "checkers' keys in the database encrypted again: MISTRAL_API_KEY" both times, and `doctor --keys` reads the key with the password of the moment |
+| AG9. `calu keys remove MISTRAL_API_KEY` | ok: removed; "no keys in the database" |
+
+Not done: a real session whose checker key comes only from the database (step B2 does it
+with the Haiku key in a container), `calu keys import` on a terminal, `calu serve` with a
+key changed while it runs (it reads the keys once, at its start).

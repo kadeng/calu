@@ -35,6 +35,7 @@ import signal
 import socket
 import uuid
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,8 +44,7 @@ from typing import TYPE_CHECKING
 import anyio
 import psycopg
 
-from calu import asuser, herd, projects_dir, servers, session_requests
-from calu.config import load_secrets
+from calu import asuser, herd, keys, projects_dir, servers, session_requests
 from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
 from calu.launch import RunAs
@@ -809,13 +809,16 @@ async def serve(
     runner_factory: RunnerFactory | None = None,
     checker_models: dict[str, str | Model] | None = None,
     user: str | None = None,
+    database_keys: Mapping[str, str] | None = None,
 ) -> int:
     """Answer session requests until SIGINT or SIGTERM, then stop every session.
 
     Side effects: with `options.run_as`, switches the process's file access and the programs
     it starts to that user for good (`calu.asuser.enter`). Clears the process's "dumpable"
-    flag (`calu.run.harden_process`), loads
-    the checker keys, installs handlers for SIGINT and SIGTERM for the time it runs, and
+    flag (`calu.run.harden_process`), loads the checker keys once, at its start
+    (`calu.keys.load`: the environment's, then the env file's, then `database_keys` for the
+    names still unset; all their names hidden from Claude Code), installs handlers for
+    SIGINT and SIGTERM for the time it runs, and
     everything `Server.run` does. A `bytearray` passed as `url` is wiped; a copy of the
     connection string stays in this process's memory, so that sessions can be started and
     lost connections reopened.
@@ -827,6 +830,8 @@ async def serve(
         checker_models: Replacements for the configured checker models, or None.
         user: The OS user whose requests are answered; None is the user of this process, or
             with `options.run_as` the name or the number of that user.
+        database_keys: The decrypted checker keys of the database (`calu.keys.fetch`); None
+            for none. Every session of this server uses the keys loaded at its start.
 
     Returns:
         0 after a stop by signal; 1 if the database refused the user login for good, or the
@@ -835,7 +840,7 @@ async def serve(
     Raises:
         psycopg.Error: If the database cannot be reached at the start.
     """
-    hidden = load_secrets()
+    hidden = keys.load(database_keys or {})
     harden_process()
     if options is not None and options.run_as is not None:
         asuser.enter(options.run_as)
