@@ -59,8 +59,9 @@ export type WebviewMessage =
    */
   | { type: 'send'; text: string; delivery: 'queued' | 'inject'; to: string; images: OutgoingImage[] }
   /**
-   * "Send now" on a queued message that calu still holds (`QueuedView.held`): stop the running
-   * turn, then send it (`chat.send_now`, D283).
+   * "Send now" on a queued message that calu still holds (`QueuedView.held`): send it at once
+   * (`chat.send_now`, D283). The session stops the running turn for that, unless a background
+   * subagent runs (requirement 91).
    */
   | { type: 'sendQueuedNow'; id: string }
   /**

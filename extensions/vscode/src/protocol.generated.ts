@@ -197,8 +197,11 @@ export interface QueuedMessage {
  * `chat.retract` takes the message out of the queue; Claude never sees it. Result:
  * `ChatRetractResult`, with the text, so that a client can put it back into its input.
  * `chat.send_now` interrupts the running turn, as the user's stop does, and the message is
- * sent as soon as the turn has ended. Result: `{}`. Both refuse a message that calu no
- * longer holds (`QueuedMessage.held` false: it was handed to Claude Code or taken in).
+ * sent as soon as the turn has ended. While a background subagent runs, the turn is not
+ * interrupted (requirement 91): the message is written into the running turn, and the
+ * main agent reads it as soon as its running tool calls finish. Result: `{}`. Both refuse
+ * a message that calu no longer holds (`QueuedMessage.held` false: it was handed to
+ * Claude Code or taken in).
  */
 export interface ChatQueuedParams {
   id: string;

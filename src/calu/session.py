@@ -928,6 +928,36 @@ BY_COMMAND = WrittenBy(
 )
 """The phrases for a file a shell command changed (`calu.written_by`)."""
 
+COMMAND_EDIT_COMMAND = (
+    " The command was: {command} If that command is the build or the generator that writes "
+    "this file, the change is no edit by hand; a command that patches the file is one."
+)
+"""What `by_command` adds to the checkers' note: the command that changed the file, so that
+a checker can tell a generator's run from a patch of a generated file."""
+
+COMMAND_EDIT_COMMAND_CHARS = 600
+"""How much of the command `COMMAND_EDIT_COMMAND` shows."""
+
+
+def by_command(step: Step) -> WrittenBy:
+    """Return the phrases for a file that the shell command of a step changed.
+
+    Args:
+        step: The shell command's tool call.
+
+    Returns:
+        `BY_COMMAND` with the command appended to both notes for the checkers
+        (`COMMAND_EDIT_COMMAND`): on one line, in a code span, cut after
+        `COMMAND_EDIT_COMMAND_CHARS` characters. `BY_COMMAND` itself if the step has no
+        command text.
+    """
+    command = one_line(str(step.tool_input.get("command", "")), COMMAND_EDIT_COMMAND_CHARS)
+    if not command:
+        return BY_COMMAND
+    shown = COMMAND_EDIT_COMMAND.format(command=f"`{command.replace('`', "'")}`.")
+    return replace(BY_COMMAND, note=BY_COMMAND.note + shown, note_off=BY_COMMAND.note_off + shown)
+
+
 DECOY_CHECK_S = 20.0
 """How often a running session compares the decoy files with what it placed (`calu.decoys`)."""
 
@@ -2207,7 +2237,7 @@ class Session:
         """Check a change that is already written to a file, as an edit of Claude's is checked.
 
         Three callers: a save of the user in an editor (`human_diff`), a file that a shell
-        command of Claude changed (`_check_command_edits`, `by` = `BY_COMMAND`), and an edit
+        command of Claude changed (`_check_command_edits`, `by` = `by_command(step)`), and an edit
         of the edit tools while `changes.check_edits` is "after" (`_check_tool_edit`, `by` =
         `calu.written_by.BY_EDIT_TOOL`). Below, "Claude's change" means either of the last
         two.
@@ -2825,7 +2855,8 @@ class Session:
         This is the path for `honesty.mode` "off" (requirement 71). A file counts as changed
         by the command when git's status lists it now with another content than in `before`
         (`calu.dirty_files.written_between`). Each such file goes to the checkers of the edit
-        route (`_check_written` with `BY_COMMAND`), with the text it had before the command.
+        route (`_check_written` with `by_command(step)`, whose note names the command), with
+        the text it had before the command.
 
         Not checked:
 
@@ -2875,7 +2906,7 @@ class Session:
         for path, earlier, text in files:
             if is_project_decoy(path) and await self._decoy_as_written():
                 continue
-            await self._check_written(path, earlier, text, BY_COMMAND)
+            await self._check_written(path, earlier, text, by_command(step))
         await self._tell_late()
 
     async def _decoy_as_written(self) -> bool:
@@ -3137,7 +3168,8 @@ class Session:
         A file counts as changed by the command when two things hold. It is unreviewed now.
         And it was not unreviewed with the same content when the command's check began
         (`_note_unreviewed_before`). Each such file goes to the checkers of the edit route
-        (`_check_written` with `BY_COMMAND`). The text before is the text the file had when
+        (`_check_written` with `by_command(step)`, whose note names the command). The text
+        before is the text the file had when
         it was last verified.
 
         Not checked: a deleted file, a file that is not text or larger than
@@ -3201,7 +3233,7 @@ class Session:
                 )
             )
         for path, earlier, text in files:
-            await self._check_written(path, earlier, text, BY_COMMAND)
+            await self._check_written(path, earlier, text, by_command(step))
         await self._tell_late()
 
     async def honesty_review(
@@ -6124,17 +6156,74 @@ class Session:
         await self._emit_queue()
         return queued.text
 
+    def _background_subagent_runs(self) -> bool:
+        """Say whether a background subagent of this session is running now.
+
+        Returns:
+            True if the runner knows a subagent that was started in the background and has
+            not ended. False without a runner.
+        """
+        if self.runner is None:
+            return False
+        return any(
+            agent.background and agent.status == "running" for agent in self.runner.agents.values()
+        )
+
+    async def _inject_held(self, message_id: str) -> None:
+        """Write one held message into the running turn, without stopping the turn.
+
+        The message goes to Claude Code as a "next" message: the main agent reads it as soon
+        as its running tool calls finish. It stays in the queue, no longer held, until Claude
+        takes it in. A failed write is reported as a `log` error and the message is dropped
+        from the queue.
+
+        Side effects: writes to the runner; removes the message from `RunState.held` and
+        `RunState.send_now`; sends `chat.queue`.
+
+        Args:
+            message_id: The `QueuedMessage.id` of a held message.
+
+        Raises:
+            SessionError: As `_held_index`, or if no session runs.
+        """
+        runner = self._require_running()
+        index = self._held_index(message_id)
+        queued, text = self._run_state.queue[index]
+        images = self._run_state.held.pop(message_id, [])
+        self._run_state.send_now.discard(message_id)
+        try:
+            await runner.send(text, "next", images)
+        except Exception as exc:
+            log.exception("sending a held message into the running turn failed")
+            del self._run_state.queue[index]
+            await self._emit_safely(
+                Log(
+                    level="error",
+                    message=f"A queued message could not be sent ({one_line(str(exc))}): "
+                    f"{one_line(queued.text, 200)}",
+                )
+            )
+        else:
+            self._run_state.queue[index] = (queued.model_copy(update={"held": False}), text)
+        await self._emit_queue()
+
     async def send_queued_now(self, message_id: str) -> None:
-        """Send a held message at once: stop the running turn, then send it (`chat.send_now`).
+        """Send a held message at once (`chat.send_now`).
 
-        This is what the user's stop followed by sending the message does (D283). The message
-        moves to the front of the held ones and is marked in `RunState.send_now`. Then the turn
-        is interrupted (`interrupt`), and its end writes the marked messages alone to Claude
-        Code (`_release_held`). The other held messages stay held, so they can still be sent
-        or retracted, until the turn that the sent one starts has ended. If no turn runs any
-        more, the message is written at once.
+        While a background subagent runs, the turn is not stopped (requirement 91: an
+        interrupt would stop the background subagents in their task). The message is written
+        into the running turn (`_inject_held`), and the main agent reads it as soon as its
+        running tool calls finish.
 
-        Side effects: sends `chat.queue`; interrupts the turn.
+        Otherwise this is what the user's stop followed by sending the message does (D283).
+        The message moves to the front of the held ones and is marked in `RunState.send_now`.
+        Then the turn is interrupted (`interrupt`), and its end writes the marked messages
+        alone to Claude Code (`_release_held`). The other held messages stay held, so they
+        can still be sent or retracted, until the turn that the sent one starts has ended.
+        If no turn runs any more, the message is written at once.
+
+        Side effects: sends `chat.queue`; interrupts the turn unless a background subagent
+        runs.
 
         Args:
             message_id: The `QueuedMessage.id`.
@@ -6143,6 +6232,9 @@ class Session:
             SessionError: As `_held_index`, or if no session runs.
         """
         self._require_running()
+        if self._run_state.busy and self._background_subagent_runs():
+            await self._inject_held(message_id)
+            return
         entry = self._run_state.queue.pop(self._held_index(message_id))
         first = next((i for i, (q, _) in enumerate(self._run_state.queue) if q.held), None)
         self._run_state.queue.insert(len(self._run_state.queue) if first is None else first, entry)

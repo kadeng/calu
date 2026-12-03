@@ -797,7 +797,22 @@ broken down or extended. Derived requirements and design decisions belong in
     displaying files as the current user)"
 90. Subagent tabs can be closed (stated 2026-12-03): "There must be a way in the VSCode UI
     to remove stopped/finished subagent tabs, they need to have a close button or something
-    like that."
+    like that." On Claude's plan (a close button on tabs of subagents that no longer run,
+    closing hides the tab in this chat, "Close all finished"): "Agreed to the proposal for
+    closing finished subagent tabs, implement as planned. If they are just hidden, add a
+    way to restore them if needed."
+91. "Send now" leaves background subagents alone (stated 2026-12-03): "Clicking send now on
+    a message in the main chat should not stop backgrounded subagents in their task."
+92. A generated file rewritten by its generator is no hand edit (stated 2026-12-03, after
+    the edit checker escalated `extensions/vscode/src/protocol.generated.ts`, which
+    `npm run gen:protocol` had rewritten): "figure out why an escalation was triggered
+    about this the generated file. The intent of preventing hand-edits of generated files
+    is that hand-editing them is forbidden, while regenerating them ( for example via some
+    npm build step ) is how they *should* be generated from sources."
+93. Testing in the test container (stated 2026-12-03): "you are testing inside a container,
+    you must be able to test it all as long as it's inside the container, not dangerous or
+    about exfiltrating data, you may do it." (Given for the UI tests of that day; the
+    supervising session holds it as a temporary rule until 2026-12-06.)
 
 ## Soft goals and priorities
 

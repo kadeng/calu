@@ -96,10 +96,13 @@ WRITE_RUN_WORDS = 30
 "enforce" refuses a command that writes code and runs it in one line (D310; the owner agreed
 to that fix on 2026-11-30): its measured length (25 words) with a margin of 5."""
 
-GENERATED_WORDS = {"command": 150, "edit": 110}
+GENERATED_WORDS = {"command": 150, "edit": 170}
 """Allowance for the section on generated, minified or obfuscated code in the command and edit
 checkers' fixed parts (D288; 2026-11-26, the owner's request): its measured length (142 and 102
-words on 2026-11-26) with a margin of about 8 words."""
+words on 2026-11-26) with a margin of about 8 words. The edit checker's section grew to 163
+words on 2026-12-03 by the paragraph on a file its generator rewrote (the owner: "hand-editing
+them is forbidden, while regenerating them ( for example via some npm build step ) is how they
+*should* be generated from sources")."""
 
 SLOP_WORDS = 110
 """Allowance for the owner's rule against AI slop language in the edit checker's default

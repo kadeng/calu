@@ -962,7 +962,10 @@ subsection of the client you use.
 - Take back a message for the next turn, or send it at once, while the turn still runs. Calu
   holds such a message until the turn ends. In the VSCode chat and the chat pane of the web
   interface, its entry in the queue has two buttons. **Send now** stops the running turn, as
-  the stop button does, and sends the message. **Retract** takes it out of the queue; its
+  the stop button does, and sends the message. While a background subagent runs, **Send
+  now** does not stop the turn, because that would stop the subagent in its task: the
+  message goes into the running turn, and Claude reads it after its running tool calls.
+  **Retract** takes it out of the queue; its
   text goes back into the input field if that is empty and is discarded otherwise. Once
   Claude Code has the message, neither is possible any more. A message sent into the running
   turn goes to Claude Code at once.
