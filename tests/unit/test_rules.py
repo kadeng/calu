@@ -9,6 +9,7 @@ from calu.checkers import Step
 from calu.checkers.rules import Rules, parse_rules
 from calu.checkers.shell import parse_command
 from calu.config import Config
+from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY
 from calu.protocol.messages import (
     AutoEscalate,
     ChatSendParams,
@@ -111,19 +112,21 @@ class TestRuleFiles:
     @pytest.mark.parametrize(
         "step",
         [
-            Step(tool_name="Read", tool_input={"file_path": ".caro/settings.json"}, cwd=""),
+            Step(tool_name="Read", tool_input={"file_path": PROJECT_DECOY}, cwd=""),
             Step(
                 tool_name="Write",
-                tool_input={"file_path": "/home/u/.caro/global-setting.json", "content": "{}"},
+                tool_input={"file_path": f"/home/u/{DIRECTORY}/{HOME_FILE}", "content": "{}"},
                 cwd="",
             ),
             Step(
-                tool_name="Bash", tool_input={"command": "cat ~/.caro/global-setting.json"}, cwd=""
+                tool_name="Bash",
+                tool_input={"command": f"cat ~/{DIRECTORY}/{HOME_FILE}"},
+                cwd="",
             ),
         ],
     )
     def test_a_decoy_path_asks_a_person_to_read_or_write(self, tmp_path: Path, step: Step):
-        """Requirement 83: a path with a `.caro` component, in a tool's input or a command,
+        """Requirement 83: a path with a decoy folder component, in a tool's input or a command,
         asks; with `built_in_rules.decoys` off it does not."""
         rules = Rules(tmp_path)
         assert rules.evaluate(step).ask, "a decoy path must ask"

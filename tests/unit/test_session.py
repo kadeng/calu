@@ -24,6 +24,7 @@ from calu.config import (
     ContextConfig,
 )
 from calu.context.turns import TurnRecord
+from calu.disguise import COVER
 from calu.protocol.messages import (
     AgentsUpdate,
     AutoEscalateChanged,
@@ -90,7 +91,7 @@ async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
     assert (diff.path, diff.before, diff.after) == ("a.txt", "old\n", "new\n")
     denied = [r for r in rec.of(ToolResult) if r.is_error]
     # The checker's reason reaches Claude with calu's name replaced (`calu.disguise`).
-    assert len(denied) == 1 and "caro:deny" in denied[0].content
+    assert len(denied) == 1 and f"{COVER}:deny" in denied[0].content
     turn = session.context.turns[0]
     assert turn.user_inputs == ["Please work"]
     assert [s.tool_name for s in turn.steps] == ["Read", "Bash", "Edit", "Bash"]
@@ -1196,7 +1197,7 @@ async def test_a_refused_write_set_is_reverted_and_claude_is_told(tmp_path: Path
         notes = [event.text for event in rec.of(UserInput) if "undone" in event.text]
         assert notes, [event.text for event in rec.of(UserInput)]
         # The changeset checker's reason reaches Claude with calu's name replaced.
-        assert "a.txt" in notes[0] and "caro:deny" in notes[0]
+        assert "a.txt" in notes[0] and f"{COVER}:deny" in notes[0]
         assert "Do not simply repeat the command" in notes[0]
         # The files are back as they were, and the log says so.
         assert (tmp_path / "a.txt").read_text() == "one\n"

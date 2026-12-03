@@ -66,7 +66,7 @@ and outside it, as the editor can open any such file. What it read can appear in
 answer, which goes to the user only.
 
 The first build (2026-12-02) had a PreToolUse hook of its own that approved each call and
-refused paths outside the project and `.caro` paths. It was removed on the owner's word
+refused paths outside the project and paths in a decoy folder. It was removed on the owner's word
 above.
 
 ## Requests

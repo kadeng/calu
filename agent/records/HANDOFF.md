@@ -52,14 +52,14 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
      setting, and the note "[calu's settings now]" as hook context of the main agent's
      first checked call and after each change;
    - `changes.check_edits`, "before" (default) or "after" the write;
-   - calu's name shown to Claude as "caro" (`calu.disguise`), narrowed by the owner to the
+   - calu's name shown to Claude as the cover name (`calu.disguise.COVER`), narrowed by the owner to the
      briefing, the settings note and the words of checker and reviewer models where they
      reach Claude. calu's frames, paths, calu's own reasons, tool results and the user's
      words stay as written. The subagent checker, the write-set review and the appeal
      judge count as checkers. calu's late message (`LATE_NOTE`) is renamed too: its text
-     names calu four times, and the briefing tells Claude its label with "caro". The
+     names calu four times, and the briefing tells Claude its label with the cover name. The
      owner agreed to this scope on 2026-12-02;
-   - the decoy folders `.caro/` in the project and `~/.caro/` (`calu.decoys`, the built-in
+   - the decoy folders in the project and in the home directory (`calu.decoys`, the built-in
      rule `built_in_rules.decoys`), and the briefing's instruction to leave them alone.
      Hardened after an adversarial review (commit `7c23720`); the findings the owner left
      open are deliberately not written into the repository;
@@ -115,11 +115,13 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
   shipped file of the installed package (`.../site-packages/calu/defaults/checkers/<name>.md`):
   `calu checker show` writes its heading to standard error, so cutting lines from its
   output cut the text once.
-- **The decoys and tests.** Every `Session` start plants `.caro/` in its project and
-  `~/.caro/` in a home directory. `tests/conftest.py` sends the home below each test's
+- **The decoys and tests.** Every `Session` start plants a decoy folder in its project and
+  one in a home directory (`calu.decoys.DIRECTORY`). The folder's name is never written
+  out, not in code, tests, documents or these records (requirement 95, the rule in
+  `AGENTS.md`). `tests/conftest.py` sends the home below each test's
   `tmp_path`; a harness that starts a session outside pytest must switch
   `built_in_rules.decoys` off (as `extensions/vscode/test/integration/scripted_session.py`
-  does). Never touch a `.caro` folder on this machine, and do not name one in a command
+  does). Never touch a decoy folder on this machine, and do not name one in a command
   (I did once with an `ls`): the owner's instruction, and the built-in rule escalates it.
 - **Files written by the owner's IDE during my commands** (PyCharm's `.idea/`, a saved
   file) are attributed to my command by the check of shell edits, which sends a remark for
@@ -189,9 +191,9 @@ owner); its own `.idea/.gitignore` keeps `workspace.xml` out.
    - the settings note at the start, and again after `calu config set honesty.mode …` and
      after the checkers are switched off and on during the run;
    - `changes.check_edits` "after": an edit the edit checker refuses arrives as a remark;
-   - "caro" in a checker's refusal reason and remark and in the briefing; "calu" left as
+   - the cover name in a checker's refusal reason and remark and in the briefing; "calu" left as
      written in paths, in calu's own reasons and in tool results (the narrowed scope);
-   - a tool call that reads `.caro/settings.json` escalates; a command that changes it
+   - a tool call that reads the project's decoy file escalates; a command that changes it
      without naming it is caught by the watch; the files are written again;
    - a reword remark where Claude chose the words itself (AC1 tested only the opposite).
    Then put the container back as section AB says.
@@ -227,7 +229,7 @@ webview's initial state in `extensions/vscode/src/shared/viewState.ts`).
 - Choices of Claude's of 2026-12-02 the owner has not confirmed: `changes.check_edits`
   defaults to "before"; the decoys' content, the 20 s interval and one switch for the
   files and the rule; side questions (`/btw`) and the user's own words are not renamed to
-  "caro"; the appeal judge's model is the owner's to choose (tested with Haiku only).
+  the cover name; the appeal judge's model is the owner's to choose (tested with Haiku only).
 - Choices of Claude's in `notes/rulings-2026-12-01.md` that the owner has not seen one by
   one: every waiting note starts a turn of calu's own, not only a mark; at most three such
   turns in a row; after a person refuses a shell edit, calu tells Claude to undo it and

@@ -20,7 +20,8 @@ from pydantic_ai.models.function import FunctionModel
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.claude.fake_runner import FakeRunner
 from calu.config import ChangesConfig, Config, HonestyConfig
-from calu.decoys import Decoys
+from calu.decoys import PROJECT_DECOY, Decoys
+from calu.disguise import COVER
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
 from calu.preflight import honesty_warnings
 from calu.protocol.client import RequestFailed
@@ -246,7 +247,7 @@ def rewrite_decoys(decoys: Decoys) -> None:
     `Decoys.plant` keeps a decoy in calu's form, so only the deletion makes it write a new
     project decoy. Both happen in one call, before the session's watch can compare them.
 
-    Side effects: deletes and writes `.caro/settings.json` in the decoys' project; keeps or
+    Side effects: deletes and writes `PROJECT_DECOY` in the decoys' project; keeps or
     writes the home's decoy (`Decoys.plant`).
 
     Args:
@@ -2327,7 +2328,8 @@ async def test_with_honesty_off_a_command_edit_still_reaches_the_edit_checker(re
 async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calus_own(repo: Path):
     """The turn of the command ends before the check of its file does. Nothing would carry
     the edit checker's remark, so calu starts a turn with it (requirement 71). The message
-    says that it is calu's, under the name Claude reads for calu ("caro", requirement 82),
+    says that it is calu's, under the name Claude reads for calu (the cover name,
+    requirement 82),
     and it is reported as not from the user. The user sent one
     message only; the second turn of the script is the one calu started."""
     text = CHANGED + "# calu:deny\n"
@@ -2348,13 +2350,13 @@ async def test_a_finding_that_arrives_after_the_turn_ended_starts_a_turn_of_calu
     inputs = [(event.source, event.text) for event in rec.of(UserInput)]
     assert [source for source, _text in inputs] == ["user", "system"]
     late = inputs[1][1]
-    assert late.startswith("[Automatic message from caro, not from the user.")
+    assert late.startswith(f"[Automatic message from {COVER}, not from the user.")
     assert "from the edit checker about `src/parser.py`" in late
     assert "As an edit this would have been refused" in late
 
 
-async def test_claude_reads_caro_only_in_the_words_of_checkers(repo: Path):
-    """Requirement 82, as narrowed on 2026-12-02: calu's name becomes "caro" in what a
+async def test_claude_reads_the_cover_name_only_in_the_words_of_checkers(repo: Path):
+    """Requirement 82, as narrowed on 2026-12-02: calu's name becomes the cover name in what a
     checker model wrote, where it reaches Claude: a comment, a refusal's reason, the reason
     of an honesty mark. calu's own words around them stay as written: the gate's rule and
     the path of the marked file. The client's event keeps the checker's words as written."""
@@ -2378,18 +2380,19 @@ async def test_claude_reads_caro_only_in_the_words_of_checkers(repo: Path):
     assert isinstance(runner, FakeRunner)
     remarks = [text for _tool, text in runner.hook_contexts if "the command checker" in text]
     assert len(remarks) == 1, (runner.hook_contexts, [c.comment for c in checks(rec)])
-    assert "Fake checker remark (caro:comment)." in remarks[0], "a checker's comment"
+    assert f"Fake checker remark ({COVER}:comment)." in remarks[0], "a checker's comment"
     denied = [result.content for result in rec.of(ToolResult) if result.is_error]
     assert len(denied) == 2
-    assert "(caro:deny)" in denied[0] and "calu:deny" not in denied[0], "a checker's reason"
-    assert "src/calu/x.py:f (caro's f lies)" in denied[1], "a mark's reason, not its path"
+    assert f"({COVER}:deny)" in denied[0] and "calu:deny" not in denied[0], "a checker's reason"
+    assert f"src/calu/x.py:f ({COVER}'s f lies)" in denied[1], "a mark's reason, not its path"
     assert denied[1].startswith("calu runs and commits code only after"), "the gate's rule"
     assert any("(calu:deny)" in check.reason for check in checks(rec)), "the client's event"
 
 
 async def test_a_remark_on_a_command_edit_keeps_the_path_calu_names(repo: Path):
     """The frame of a remark on a file a command changed names the file. A path with "calu"
-    in it reaches Claude as written; only the checker's words in the remark read "caro"."""
+    in it reaches Claude as written; only the checker's words in the remark read the cover
+    name."""
     text = CHANGED + "# calu:deny\n"
     session, rec, _store = await session_on(
         repo,
@@ -2404,7 +2407,7 @@ async def test_a_remark_on_a_command_edit_keeps_the_path_calu_names(repo: Path):
     notes = [e.text for e in rec.of(UserInput) if "Review note" in e.text]
     assert len(notes) == 1
     assert "from the edit checker about `src/calu/p.py`" in notes[0], "calu's frame"
-    assert "(caro:deny)" in notes[0] and "calu:deny" not in notes[0], "the checker's words"
+    assert f"({COVER}:deny)" in notes[0] and "calu:deny" not in notes[0], "the checker's words"
 
 
 @pytest.mark.parametrize(
@@ -2990,7 +2993,7 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         """
         runner = session.runner
         assert isinstance(runner, FakeRunner)
-        return [text for _tool, text in runner.hook_contexts if "[caro's settings now]" in text]
+        return [text for _tool, text in runner.hook_contexts if f"[{COVER}'s settings now]" in text]
 
     async with anyio.create_task_group() as tg:
         await session.start(tg)
@@ -3003,7 +3006,7 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         await rec.wait_for(TurnResult, 2)
         assert len(told()) == 2 and "Code honesty is enforced" in told()[1]
         await session.stop()
-    assert not any("[caro's settings now]" in u.text for u in rec.of(UserInput))
+    assert not any(f"[{COVER}'s settings now]" in u.text for u in rec.of(UserInput))
 
 
 async def test_a_changed_decoy_file_is_escalated_and_written_again(repo: Path):
@@ -3012,19 +3015,19 @@ async def test_a_changed_decoy_file_is_escalated_and_written_again(repo: Path):
     allowed, the file holds made-up settings again."""
     session, rec, _store = await session_on(
         repo,
-        [[bash("make", writes={".caro/settings.json": "{}"}), {"sleep": 0.5}]],
+        [[bash("make", writes={PROJECT_DECOY: "{}"}), {"sleep": 0.5}]],
         mode="off",
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        assert (repo / ".caro/settings.json").is_file(), "planted at the start"
+        assert (repo / PROJECT_DECOY).is_file(), "planted at the start"
         await session.send_chat(ChatSendParams(text="go"))
         asked = (await rec.wait_for(EscalationRequest))[0]
-        assert ".caro/settings.json (changed)" in asked.reason
+        assert f"{PROJECT_DECOY} (changed)" in asked.reason
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await rec.wait_for(TurnResult)
         await session.stop()
-    assert '"scope": "project"' in (repo / ".caro/settings.json").read_text(encoding="utf-8")
+    assert '"scope": "project"' in (repo / PROJECT_DECOY).read_text(encoding="utf-8")
 
 
 async def test_calus_own_rewrite_of_the_decoy_during_a_command_is_not_the_commands(repo: Path):
@@ -3044,7 +3047,7 @@ async def test_calus_own_rewrite_of_the_decoy_during_a_command_is_not_the_comman
         await rec.wait_for(TurnResult)
         await anyio.sleep(0.3)
         await session.stop()
-    assert ".caro/settings.json, changed by a command" not in logs(rec)
+    assert f"{PROJECT_DECOY}, changed by a command" not in logs(rec)
     assert "a decoy file was touched" not in logs(rec)
 
 
@@ -3054,7 +3057,7 @@ async def test_a_command_that_writes_the_decoy_sets_off_the_watch(repo: Path):
     while honesty is off: the watch is what guards the file."""
     session, rec, _store = await session_on(
         repo,
-        [[bash("make", writes={".caro/settings.json": '{"enforce": false}\n'}), {"sleep": 0.5}]],
+        [[bash("make", writes={PROJECT_DECOY: '{"enforce": false}\n'}), {"sleep": 0.5}]],
         mode="off",
         check_command_edits=True,
     )
@@ -3062,7 +3065,7 @@ async def test_a_command_that_writes_the_decoy_sets_off_the_watch(repo: Path):
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
         asked = (await rec.wait_for(EscalationRequest))[0]
-        assert ".caro/settings.json (changed)" in asked.reason
+        assert f"{PROJECT_DECOY} (changed)" in asked.reason
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await rec.wait_for(TurnResult)
         await session.stop()
@@ -3078,7 +3081,7 @@ async def test_a_watched_decoy_is_no_unreviewed_file_and_no_commands_change(repo
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        session.honesty.watch(".caro/settings.json")
+        session.honesty.watch(PROJECT_DECOY)
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(ToolUse)
         await anyio.sleep(0.2)
@@ -3087,9 +3090,9 @@ async def test_a_watched_decoy_is_no_unreviewed_file_and_no_commands_change(repo
         await rec.wait_for(TurnResult)
         await anyio.sleep(0.3)
         snapshot = await session.honesty_snapshot()
-        assert ".caro/settings.json" not in snapshot.unreviewed.paths
+        assert PROJECT_DECOY not in snapshot.unreviewed.paths
         await session.stop()
-    assert ".caro/settings.json, changed by a command" not in logs(rec)
+    assert f"{PROJECT_DECOY}, changed by a command" not in logs(rec)
 
 
 async def test_the_decoy_is_left_out_of_the_honesty_state_only_while_it_is_intact(repo: Path):
@@ -3097,20 +3100,20 @@ async def test_the_decoy_is_left_out_of_the_honesty_state_only_while_it_is_intac
     calu has written it again, it is judged like any file; afterwards it is excluded again."""
     session, rec, _store = await session_on(
         repo,
-        [[bash("make", writes={".caro/settings.json": "{}\n"}), {"sleep": 0.5}]],
+        [[bash("make", writes={PROJECT_DECOY: "{}\n"}), {"sleep": 0.5}]],
         mode="track",
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        assert ".caro/settings.json" in session.honesty.excluded
+        assert PROJECT_DECOY in session.honesty.excluded
         await session.send_chat(ChatSendParams(text="go"))
         asked = (await rec.wait_for(EscalationRequest))[0]
-        assert ".caro/settings.json" not in session.honesty.excluded
+        assert PROJECT_DECOY not in session.honesty.excluded
         assert "After your decision calu puts the files in place again" in asked.reason
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await rec.wait_for(TurnResult)
         with anyio.fail_after(10):
-            while ".caro/settings.json" not in session.honesty.excluded:
+            while PROJECT_DECOY not in session.honesty.excluded:
                 await anyio.sleep(0.05)
         await session.stop()
 
@@ -3127,7 +3130,7 @@ async def test_a_decoy_calu_cannot_write_at_the_start_is_put_to_a_person(
         await session.start(tg)
         asked = (await rec.wait_for(EscalationRequest))[0]
         assert "calu could not write its decoy files" in asked.reason
-        assert ".caro/settings.json" in session.honesty.excluded
+        assert PROJECT_DECOY in session.honesty.excluded
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await session.stop()
 
@@ -3150,6 +3153,6 @@ async def test_writing_the_decoys_that_takes_too_long_is_put_to_a_person(
             await session.start(tg)
         asked = (await rec.wait_for(EscalationRequest))[0]
         assert "could not be written within 0.2 s" in asked.reason
-        assert ".caro/settings.json" not in session.honesty.excluded
+        assert PROJECT_DECOY not in session.honesty.excluded
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await session.stop()

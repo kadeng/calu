@@ -27,6 +27,7 @@ from calu import write_sets
 from calu.changes import SnapshotStore
 from calu.config import Config, HonestyConfig, TracesConfig
 from calu.credentials import CredentialStore
+from calu.decoys import DIRECTORY
 from calu.honesty import Baseline, HonestyState
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import REQUESTS, FilesUserEditParams
@@ -208,7 +209,9 @@ async def test_the_bridge_excludes_the_directory_the_attached_session_names(
             )
             after = await editor.request("ide.fs.manifest")
             # The session's decoy file (`calu.decoys`) is in the project, and not the point.
-            listed = [e["path"] for e in after["files"] if not e["path"].startswith(".caro/")]
+            listed = [
+                e["path"] for e in after["files"] if not e["path"].startswith(f"{DIRECTORY}/")
+            ]
             assert listed == ["a.py", "b.py"]
             with pytest.raises(Exception, match="does not synchronise"):
                 await editor.request("ide.fs.read", {"path": "notes/traces/s.md"})
