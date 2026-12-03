@@ -274,6 +274,20 @@ npm ci && npm run package     # Node 22 or newer; writes calu.vsix
    Settings | Plugins | gear | Install Plugin from Disk with
    `build/distributions/calu-<version>.zip`.
 
+**6. The Android app** (optional, Android 12 or newer; not in a store, first version). It
+shows the escalations of all your sessions as they arrive and notifies you, so you can allow
+or deny a step on your phone. It logs in to your server through SSH with a key it makes
+itself, starts `calu ide` there and opens no port. Building it needs only Docker:
+
+```bash
+cd calu/extensions/android
+scripts/dev.sh up && scripts/dev.sh gradle assembleDebug   # writes app/build/outputs/apk/debug/app-debug.apk
+```
+
+Install the APK with `adb install` (or copy it to the phone), add the line the app shows to
+`~/.ssh/authorized_keys` on the server, and connect. [Its README](extensions/android/README.md)
+has the details. It has run in an emulator only, not yet on a phone.
+
 **Next:** write your rules and see whether the checkers follow them (`calu checker edit
 command`, `calu evals`). Everything else (a database server instead of Docker, an
 installation for your user only, no password, remote machines, every option) is in the

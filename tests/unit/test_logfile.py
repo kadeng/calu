@@ -177,12 +177,13 @@ def test_serve_passes_the_security_flags_on_to_every_session(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     seen = []
 
-    async def fake_serve(url, options, user=None) -> int:
+    async def fake_serve(url, options, user=None, database_keys=None) -> int:
         """Stands in for `calu.serve.serve` and records its options."""
         seen.append(options)
         return 0
 
     monkeypatch.setattr(cli, "_session_login", lambda store: bytearray(b"postgresql://s@db"))
+    monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
     monkeypatch.setattr(cli, "serve_sessions", fake_serve)
     assert cli.main(["serve", "--secure"], store_factory=lambda: None) == 0  # type: ignore[arg-type]
     assert cli.main(["serve"], store_factory=lambda: None) == 0  # type: ignore[arg-type]

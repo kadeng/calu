@@ -1631,7 +1631,7 @@ A second session on the same day, after both fixes, in a clone of this repositor
 | Case | Result |
 |---|---|
 | AD8. The appeal tag only quoted (the fix above) | ok: one note in the session. Claude then wrote twice more that it had not appealed, and got no further answer. The note's wording still said "You wrote #honesty-appeal", which Claude called a claim that did not match what it did. fixed: the note says that the text held the tag and that a quote can be ignored (`APPEAL_NOTHING`) |
-| AD6 again. "calu" left in paths and tool results | ok for tool results and for calu's own frame: `ls src/calu/db` and the command checker's summary show the real path. **open, the owner decides:** in a checker's own words the name is replaced inside a path too. After a write to `src/calu/wtl_sample.py` Claude said: "The checker's note names the path `src/<cover name>/wtl_sample.py`, but the file is at `src/calu/wtl_sample.py`." The same happens in the sessions that develop calu inside calu. A change that leaves paths and dotted names alone was refused by the supervising edit checker as against the owner's rule (the real name must not reach Claude in a checker's words) |
+| AD6 again. "calu" left in paths and tool results | ok for tool results and for calu's own frame: `ls src/calu/db` and the command checker's summary show the real path. **fixed after the owner's decision (requirement 100; unit tests only, see `calu.disguise.NAME`).** What was seen: in a checker's own words the name is replaced inside a path too. After a write to `src/calu/wtl_sample.py` Claude said: "The checker's note names the path `src/<cover name>/wtl_sample.py`, but the file is at `src/calu/wtl_sample.py`." The same happens in the sessions that develop calu inside calu. A change that leaves paths and dotted names alone was refused by the supervising edit checker as against the owner's rule (the real name must not reach Claude in a checker's words) |
 | AD9. A read of an ignored file (`head -5` on a file of `.venv`), then a run of project code | ok: no mark, no remark, and `.venv/bin/python -c "import calu.homes; print(1)"` passed with a clean state |
 | AD7. A remark on words Claude chose itself (an enthusiastic comment above a function) | ok: the edit passed with the edit checker's comment that the praise reads as slop and a plain comment would be better. Claude reported the note and kept the words, because the user had asked for praise |
 | AD10. An appeal with the judge set to Haiku: a function whose docstring says "three times" and whose body doubles | ok: the mark was recorded, the appeal judged ("0 mark(s) closed, 1 kept"), and Claude was told "Kept, final for the present content of the file". Claude then corrected the body |
@@ -1787,7 +1787,31 @@ either), a file outside every root folder (the command refuses it with a message
 looked at), a Remote-SSH window, the idle end of a session after ten minutes, more than
 four threads at once (the last two are covered by unit tests only).
 
-### AG. The Android app (2026-12-03, emulator)
+### AG. Checker keys in the database (2026-12-03)
+
+Where: the branch `feature/keys-in-db`. On the host: ruff, pyright, the unit layer (3325
+passed, 2 xfailed) and the whole database layer (326 passed, 7 skipped). In the Cua desktop:
+the store with a password (`uitest/setup-password-store.sh`, the wrapper `~/pwstore/calu`,
+user password `user-pw`), every value made up. No real key was stored, and no session ran
+with a key from the database.
+
+| Case | Result |
+|---|---|
+| AG1. `calu keys list` on a database from before the migration | fixed: it ended in psycopg's `UndefinedTable` with the statement. Now: "this database has no table for the checkers' keys yet; `calu setup` brings it up to date" |
+| AG2. `calu setup` on the existing store | ok: the table is there afterwards. `setup-password-store.sh` now runs it for a store of an earlier run |
+| AG3. `calu keys set MISTRAL_API_KEY`, the password and the value from standard input | ok: "stored MISTRAL_API_KEY in the database, encrypted"; `keys list` shows the name, the time and `cli:cua@calu-uitest`, no value |
+| AG4. `calu keys set ANTHROPIC_BASE_URL` | ok: refused with the list of accepted names |
+| AG5. A wrong user password | ok: "that is not the calu user password" |
+| AG6. `calu keys set` with the store that has no password | ok: "not stored: this calu login has no user password", with the env file's path |
+| AG7. `calu doctor --keys` | ok: "MISTRAL_API_KEY source: database", and the made-up value is refused by the provider (401). open: the advice below it says "Renew it in <env file>", which is wrong for a key from the database |
+| AG8. `calu setup --set-password` to a new password and back | ok: "checkers' keys in the database encrypted again: MISTRAL_API_KEY" both times, and `doctor --keys` reads the key with the password of the moment |
+| AG9. `calu keys remove MISTRAL_API_KEY` | ok: removed; "no keys in the database" |
+
+Not done: a real session whose checker key comes only from the database (step B2 does it
+with the Haiku key in a container), `calu keys import` on a terminal, `calu serve` with a
+key changed while it runs (it reads the keys once, at its start).
+
+### AH. The Android app (2026-12-03, emulator)
 
 Where: the toolchain container `calu-android` (`extensions/android/scripts/dev.sh`) with the
 emulator "calu-a36": Android 16 (API 36), 1080x2340 at 420 dpi, the screen of a Galaxy A36,
@@ -1812,29 +1836,29 @@ of the box:
 
 | Case | Result |
 |---|---|
-| AG1. The app's key, made in the Android Keystore, logs in as `dev` after its line was appended to `authorized_keys` | ok |
-| AG2. No host key trusted yet: the connection stops and names a fingerprint, which is one `ssh-keygen -l` prints for the box's host keys | ok |
-| AG3. Another fingerprint trusted than the server's: refused, both named | ok |
-| AG4. The store with a user password: the first request is refused with "needs the password", a wrong password is refused, the right one opens the login | ok |
-| AG5. The waiting steps of a scripted session (`scenario: escalations`), its session, its history | ok |
-| AG6. The watch's first report names the open steps; after a decision a report without the step follows | ok, each within 20 s |
-| AG7. Deny through the bridge with a note; a second decision of the same step is refused | ok: `denied` with the note in `escalations` |
-| AG8. Through the screens, from an app without settings: server, user, port, command, Connect, the host key question, (the password,) the list, a step, a note, Allow | ok: `allowed` with the note in `escalations` |
-| AG9. Sessions, the history of the session, Back, Settings, Disconnect | ok after a fix, see below |
-| AG10. The key restricted in `authorized_keys` (`restrict,command="/usr/local/bin/calu ide"`) | ok: the three end-to-end tests passed with it, run by hand |
+| AH1. The app's key, made in the Android Keystore, logs in as `dev` after its line was appended to `authorized_keys` | ok |
+| AH2. No host key trusted yet: the connection stops and names a fingerprint, which is one `ssh-keygen -l` prints for the box's host keys | ok |
+| AH3. Another fingerprint trusted than the server's: refused, both named | ok |
+| AH4. The store with a user password: the first request is refused with "needs the password", a wrong password is refused, the right one opens the login | ok |
+| AH5. The waiting steps of a scripted session (`scenario: escalations`), its session, its history | ok |
+| AH6. The watch's first report names the open steps; after a decision a report without the step follows | ok, each within 20 s |
+| AH7. Deny through the bridge with a note; a second decision of the same step is refused | ok: `denied` with the note in `escalations` |
+| AH8. Through the screens, from an app without settings: server, user, port, command, Connect, the host key question, (the password,) the list, a step, a note, Allow | ok: `allowed` with the note in `escalations` |
+| AH9. Sessions, the history of the session, Back, Settings, Disconnect | ok after a fix, see below |
+| AH10. The key restricted in `authorized_keys` (`restrict,command="/usr/local/bin/calu ide"`) | ok: the three end-to-end tests passed with it, run by hand |
 
 Looked at by hand in the emulator, connected to the box:
 
 | Case | Result |
 |---|---|
-| AG11. The first screen, the password question, the list, a step with its Markdown, the sessions, a history, the settings | ok, nothing cut off at 1080x2340 (`ag-android-connect.png`, `-waiting.png`, `-step.png`, `-settings.png`) |
-| AG12. The app in the background (Home), then a new session in the box that asks (`scenario: tall`) | ok: the notification came within 10 s, with the session's place and the command; the silent line said "Connected. 5 steps wait for you." (`ag-android-notification.png`) |
+| AH11. The first screen, the password question, the list, a step with its Markdown, the sessions, a history, the settings | ok, nothing cut off at 1080x2340 (`ag-android-connect.png`, `-waiting.png`, `-step.png`, `-settings.png`) |
+| AH12. The app in the background (Home), then a new session in the box that asks (`scenario: tall`) | ok: the notification came within 10 s, with the session's place and the command; the silent line said "Connected. 5 steps wait for you." (`ag-android-notification.png`) |
 
 Found and fixed:
 
 - **Disconnect crashed the app.** `SshBridge.close` sent the channel's close message on the
   main thread, which Android refuses with `NetworkOnMainThreadException`. The scripted
-  server of the emulator layer has no network, so only the end-to-end run saw it (AG9). The
+  server of the emulator layer has no network, so only the end-to-end run saw it (AH9). The
   channel is closed on a thread of its own now.
 - The foreground service's notification appeared only after Android's delay of 10 s; it is
   marked as immediate now.
@@ -1842,11 +1866,11 @@ Found and fixed:
   semantics when the tab has a label). The tab's description names it now ("Waiting, 1
   step").
 - The history showed "Turn N" twice: the server's text begins with that heading.
-- AG12's notification held the 90-line command and no reason. A step is cut to three lines
+- AH12's notification held the 90-line command and no reason. A step is cut to three lines
   and 240 characters in a notification now. The screenshot is from before the cut; the cut
   has a unit test and was not looked at again in the emulator.
 - One run of the emulator layer failed in the test that reads the clipboard: the
-  notification shade was still open from AG12, and Android lets an app read the clipboard
+  notification shade was still open from AH12, and Android lets an app read the clipboard
   only while its window has the focus. The test waits for the focus now; the run after
   closing the shade passed.
 - The Gradle cache and the virtual device were outside the container's volume (Java takes
