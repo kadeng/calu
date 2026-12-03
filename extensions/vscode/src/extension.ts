@@ -37,6 +37,7 @@ import { watchSaves } from './humanDiffs';
 import { runItemAction } from './itemActions';
 import { PaneGroup, type Pane } from './paneGroup';
 import type { EditDiff } from './protocol.generated';
+import { QuestionThreads, questionInputBox, readQuestionSettings } from './question';
 import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
 import { CLAUDE_DOCS_URL } from './shared/bootstrap';
@@ -522,20 +523,34 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   showStatus(panes.front.chat.state);
   statusItem.show();
 
+  // "Ask Claude About This": question threads at the code, answered by a read-only session of
+  // the bridge of the file's folder (`question.ts`).
+  const questions = new QuestionThreads({
+    paneOf: (uri) => {
+      const pane = panes.paneOf(uri);
+      return pane?.folder ? { folder: pane.folder, bridge: pane.bridge } : undefined;
+    },
+    settings: readQuestionSettings,
+    askText: questionInputBox,
+    log: (line) => output.appendLine(line),
+  });
+
   // ---------------------------------------------------------------- registrations
 
   /**
    * Register a command that reports a failure as an error message.
    *
    * @param id The command id from package.json.
-   * @param handler The command's body; it gets the file a context menu was opened on, if any.
+   * @param handler The command's body. It gets the file a context menu was opened on, if any,
+   *   and as second argument whatever VSCode passed: a comment thread's command gets the thread
+   *   or the thread's reply there.
    * @returns The registration.
    */
-  const command = (id: string, handler: (uri?: vscode.Uri) => unknown): vscode.Disposable =>
+  const command = (id: string, handler: (uri: vscode.Uri | undefined, arg: unknown) => unknown): vscode.Disposable =>
     vscode.commands.registerCommand(id, async (arg?: unknown) => {
       try {
         // A context menu passes the file it was opened on; a palette or a key binding nothing.
-        await handler(arg instanceof vscode.Uri ? arg : undefined);
+        await handler(arg instanceof vscode.Uri ? arg : undefined, arg);
       } catch (error) {
         void vscode.window.showErrorMessage(`calu: ${errorText(error)}`);
       }
@@ -592,6 +607,12 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
       if (sent) pane.host.commentSent(sent.result.comment);
       return sent;
     }),
+    questions,
+    command('calu.askAboutCode', () => questions.askAboutSelection()),
+    // VSCode calls these from a question thread: with the thread's reply, or with the thread.
+    command('calu.question.reply', (_uri, reply) => questions.reply(reply as vscode.CommentReply)),
+    command('calu.question.stop', (_uri, thread) => questions.stop(thread as vscode.CommentThread)),
+    command('calu.question.close', (_uri, thread) => questions.close(thread as vscode.CommentThread)),
     command('calu.editCheckerInstructions', () => editChecker()),
     command('calu.showCheckerContext', () => contextDocs.show()),
     command('calu.openSettings', () => settingsPanel.show()),

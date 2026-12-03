@@ -759,6 +759,20 @@ broken down or extended. Derived requirements and design decisions belong in
     extremely important to keep, these usually flow directly as authoritative answers into
     the requirements, so for logging decisions and requirements they are key information
     that must be kept."
+87. Code questions in the VSCode extension (stated 2026-12-02): "I would like to have a
+    feature in the VSCode extension that allows to ask a code question, and which then
+    triggers a simple throwaway claude code session with a configurable "Code Analysis"
+    model ( Opus by default ), which only gets read, grep, find and similar reading tools,
+    which I can ask a question about the code. The workflow should be that I select some
+    code or have my cursor on a line of code or documentation, press a hotkey or
+    right-click and select "Ask Claude about this" and then can type in a question, and
+    I'll get a more or less quick answer without any risk of code changes or such. The
+    question model should be using the subscription if available, but it can bypass
+    regular calu machinery if we can reliably limit it to readonly behavior ( read, grep,
+    find, ideally also LSP lookups ). Interaction should happen in a popup window, not in
+    the calu pane." "Do this in a separate branch, so it can be a pull request." Asked
+    which form the popup takes, the owner chose "Inline at the code" (a comment thread
+    under the selected lines); asked where the LSP lookups come from, "VSCode's own".
 
 ## Soft goals and priorities
 
