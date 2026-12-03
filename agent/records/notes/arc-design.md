@@ -1,7 +1,9 @@
 # ARC, agent relay chat: design (requirement 94)
 
-Not built. This note is the plan the owner asked for on 2026-12-03. The owner answered
-its seven questions the same day (section 12): every recommendation is adopted. No channel
+Not built, and not started before the stable release (requirement 97). This note is the
+plan the owner asked for on 2026-12-03. The owner answered its seven questions the same day
+(section 12): every recommendation is adopted. Section 13 holds what the owner added
+afterwards about wake-up tags; it is not worked into the other sections yet. No channel
 message carries the user's authority in the first version, a person's included, and every
 channel message enters the checkers' chat log, narrated (section 5.4).
 
@@ -401,3 +403,28 @@ all seven are decided as recommended:
 | 5 | Does a member get history when it joins? | None at the first join, as on IRC. After an absence: the newest 20 it missed |
 | 6 | May an agent leave or mute a channel itself? | No. Only people manage membership |
 | 7 | The limits | 400 characters, 6 messages a minute and 60 an hour per agent, 14 days of history, 8 channels per conversation. They are settings (section 7) |
+
+## 13. Added by the owner after the answers: wake-up tags (2026-12-03)
+
+Not worked into the sections above yet. To do when ARC is taken up, which is after the
+stable release (requirement 97).
+
+The owner: "agents should be kept alive/woken up by new messages if the message contains a
+wakeup tag, e.g. something like @notify or @session-name/id to wake up a specific user.
+Even if we don't wake by default, it should be possible for agents to talk to each other
+after stopping the turn."
+
+What the design has already (section 5.3): with `wake` `mention`, the default, a message
+that names a member's nick (`backend:` or `@backend`) starts a turn in that member's idle
+session, and so does any message of a person.
+
+What the owner's words add, to be designed:
+
+- A tag that wakes every member of the channel, such as `@notify`.
+- A tag that names a session by its name or id, not only by its nick in the channel.
+- Whether a tag also wakes a member whose `wake` is `off`. The second sentence reads so:
+  agents must be able to reach each other after their turns ended, also where waking is
+  not the default. Today `off` means nothing wakes it. Ask the owner.
+- The limits stay as they are: at most `arc.wake_turns` turns in a row from agents'
+  messages, the rate limits, the budget. A tag that wakes every member starts one turn per
+  member, so these limits bound the cost of one such message.
