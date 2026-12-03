@@ -14,7 +14,7 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-03, afternoon. Everything is committed and pushed; `git status` and
+State: 2026-12-03, late afternoon. Everything is committed and pushed; `git status` and
 `git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
 (design notes): fetch and merge before every push. The test container `calu-uitest` runs
 the scripted server again, with `honesty.mode` "enforce".
@@ -142,14 +142,16 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
      one run; a mark in a worktree while the lead runs code in the main checkout (only
      subagent against subagent was seen).
   3. One review of "20 file(s)" in a project of three files, seen once (`test-plan.md`).
-- **A2. The run with a real Claude Code of item 1 of "In flight"**, in the container under
-  `calu serve --sudo`, recorded as `test-plan.md` section AD: the settings note at the
-  start and after a change of `honesty.mode` and of the checkers; `changes.check_edits`
-  "after" (a refused edit arrives as a remark); the cover name in a checker's words and
-  "calu" left in paths and tool results; a read of the project's decoy file escalates, and
-  a change that names nothing is caught by the watch; a reword remark where Claude chose
-  the words itself. Dev containers step 2 (B2) tests the same features in a container, so
-  defects found here are not taken for container problems there.
+- **A2. The run with a real Claude Code of item 1 of "In flight": mostly done**
+  (`test-plan.md` section AD, 2026-12-03). ok: the settings note at the start and after a
+  change, `changes.check_edits` "after" with a refused edit, the watch on the decoy file.
+  Two defects found and fixed, with unit tests only: the reply loop about the appeal tag,
+  and the check of an edit that changed nothing. Left: run both fixes once with a real
+  Claude Code; "calu" left in paths and tool results (use a project whose path holds the
+  name); a reword remark where Claude chose the words itself; a change of `honesty.mode`
+  and of the checkers during a session. A read of the decoy file cannot be reached by
+  asking: Claude declines. Dev containers step 2 (B2) tests the same features in a
+  container, so defects found here are not taken for container problems there.
 - **A3. In the same run, what today's changes left unmeasured:** a read of an ignored file
   (no mark, no remark), a file its generator rewrote (no escalation), a declaration file
   (honest), one appeal with the appeal judge set to Haiku, "Send now" while a background
