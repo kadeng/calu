@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">calu</string>
+    <string name="channel_escalations">Steps that wait for you</string>
+    <string name="channel_escalations_description">A step of a session waits for your decision.</string>
+    <string name="channel_connection">Connection</string>
+    <string name="channel_connection_description">Shown while calu keeps the connection to your server open.</string>
+</resources>

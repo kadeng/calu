@@ -177,6 +177,9 @@ and switch user interfaces or even use multiple of them in parallel.
    web interface also work from another machine through SSH
    ([guide](DOCUMENTATION.md#from-another-machine)).
 - **ACP editors** (`calu acp`): Zed, Neovim, JetBrains' agent chat.
+- **Android app** ([extensions/android](extensions/android)): the steps that wait for you on
+   your phone, with notifications, through SSH with a key of its own. A first version,
+   tested in an emulator and not yet on a phone.
 - **Command line on the database**: `calu sessions`, `calu escalations`,
    `calu resolve 12 allow`.
 
