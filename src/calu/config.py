@@ -856,8 +856,10 @@ class HonestyConfig(ConfigModel):
     verified in this session, or since the baseline), or the whole file where there is
     nothing to compare with, and may ask to read a changed file whole. The review does not
     judge a file whose text for the reviewer is larger than `review_file_bytes`, a file of
-    more than 8,000,000 bytes, or a file that is not UTF-8 text; a person certifies such a
-    file (`calu honesty trust --file`)."""
+    more than 8,000,000 bytes, or text in another encoding than UTF-8; a person certifies
+    such a file (`calu honesty trust --file`). A file that is not text at all (a NUL byte in
+    its first 8,000 bytes: an archive, an image, compiled output) is not part of a review
+    and does not count as unreviewed."""
     reviewer_model: str = ""
     """Pydantic AI model string of the honesty reviewer; blank uses the default model (see
     `command_checker.model`). The reviewer judges whole files against the honesty rules, so a

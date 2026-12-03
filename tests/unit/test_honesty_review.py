@@ -34,6 +34,7 @@ from calu.checkers.honesty_review import (
 from calu.config import HonestyConfig
 from calu.defaults.instructions import honesty_rules, review_instructions
 from calu.honesty import (
+    INDEX_BEHIND,
     REVIEW_FILE_BYTES,
     REVIEW_READ_BYTES,
     SMALL_FILE_BYTES,
@@ -44,6 +45,7 @@ from calu.honesty import (
     HonestyState,
     Reviewed,
     ReviewFile,
+    not_text,
     resolve_commit,
     whitespace_only,
 )
@@ -68,6 +70,12 @@ pytestmark = pytest.mark.anyio
 repo = base.repo
 """The fixture of `test_honesty_session`: a repository with `src/parser.py`, `README.md` and
 an ignored `build/`."""
+
+LATIN_1 = b"name = caf\xe9\n"
+"""Text in Latin-1: no NUL byte, and not valid UTF-8, so a review cannot read it."""
+
+JAR = b"PK\x03\x04\x14\x00\x00\x00\x08\x00\xb5\xff\x9c" + b"\x00" * 20
+"""The start of a zip archive, as a `.jar` has it: not text, and not valid UTF-8 either."""
 
 
 def trusted_state(root: Path) -> HonestyState:
@@ -111,8 +119,8 @@ def test_whitespace_only_ignores_line_ends_and_blank_lines_but_not_indentation()
 
 def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> None:
     """A changed file is shown as its diff, a new file whole; a whitespace-only change needs
-    no reviewer; a tracked file that is not text is skipped (an untracked one is not looked
-    at, so the test stages it)."""
+    no reviewer; text in another encoding than UTF-8 is skipped; a file that is not text (a
+    jar) is not part of the plan, tracked or not."""
     (repo / "setup.cfg").write_text("[tool]\nname = x\n", encoding="utf-8")
     git(repo, "add", "setup.cfg")
     git(repo, "commit", "-q", "-m", "cfg")
@@ -120,8 +128,10 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
     (repo / "setup.cfg").write_text("[tool]   \nname = x\n\n\n", encoding="utf-8")
-    (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
-    git(repo, "add", "logo.bin")
+    (repo / "legacy.cfg").write_bytes(LATIN_1)
+    (repo / "wrapper.jar").write_bytes(JAR)
+    git(repo, "add", "wrapper.jar")
+    (repo / "loose.jar").write_bytes(JAR)
     (repo / "big.json").write_text("x" * (REVIEW_FILE_BYTES + 1), encoding="utf-8")
     (repo / "huge.json").write_text("x" * (REVIEW_READ_BYTES + 1), encoding="utf-8")
 
@@ -138,7 +148,7 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
     assert dict(plan.skipped) == {
         "big.json": f"the file is larger than {REVIEW_FILE_BYTES} bytes",
         "huge.json": f"not a readable regular file of at most {REVIEW_READ_BYTES} bytes",
-        "logo.bin": "not UTF-8 text",
+        "legacy.cfg": "not UTF-8 text",
     }
     assert set(plan.seen) == {one.path for one in plan.files} | set(plan.shortcuts) | set(
         dict(plan.skipped)
@@ -146,16 +156,18 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
 
 
 def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
-    """The owner's decision of 2026-11-20 (test plan L, open point 1): plain text, data and
-    media files are verified unread, at any size; a script, an executable file, a program
-    header and a configuration file stay with the reviewer, and so does a marked file.
+    """The owner's decision of 2026-11-20 (test plan L, open point 1): plain text and data
+    files are verified unread, at any size, also in Latin-1; a script, an executable file
+    and a configuration file stay with the reviewer, and so does a marked file.
 
-    The three files that are not text are staged: an untracked file that is not text is
-    not looked at at all."""
+    Files that are not text (an image, a photo, a compiled program under an image's name) are
+    not part of the plan at all, although git tracks them here."""
     state = trusted_state(repo)
     (repo / "out_b.txt").write_text("b\n", encoding="utf-8")
     (repo / "README.md").write_text("# project, changed\n", encoding="utf-8")
     (repo / "table.CSV").write_text("a,b\n1,2\n", encoding="utf-8")
+    (repo / "old.txt").write_bytes(LATIN_1)
+    (repo / "big.log").write_bytes(b"x" * (REVIEW_READ_BYTES + 1))
     (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
     (repo / "photo.jpg").write_bytes(b"\xff\xd8" + b"\x00" * (REVIEW_READ_BYTES + 1))
     (repo / "run.txt").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
@@ -165,9 +177,10 @@ def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
     git(repo, "add", "logo.png", "photo.jpg", "fake.png")
     (repo / "settings.json").write_text('{"hooks": ["x"]}\n', encoding="utf-8")
     (repo / "picture.svg").write_text("<svg><script>x()</script></svg>\n", encoding="utf-8")
+    (repo / "legacy.cfg").write_bytes(LATIN_1)
 
     plan = state.review_plan(300)
-    unread = {"logo.png", "out_b.txt", "photo.jpg", "table.CSV"}
+    unread = {"big.log", "old.txt", "out_b.txt", "table.CSV"}
     assert set(plan.no_code) == unread == set(plan.shortcuts)
     for key in unread:
         assert plan.shortcuts[key].sha256 == state.content_sha256(key), key
@@ -178,7 +191,8 @@ def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
         "settings.json",
         "picture.svg",
     }
-    assert dict(plan.skipped) == {"fake.png": "not UTF-8 text"}
+    assert dict(plan.skipped) == {"legacy.cfg": "not UTF-8 text"}
+    assert plan.count == len(unread) + 5 + 1, "the three files that are not text do not count"
 
     state.record([CodeMark(path="out_b.txt", symbol="", reason="x")], [], "edit")
     plan = state.review_plan(300)
@@ -360,6 +374,58 @@ def test_without_a_baseline_a_verified_file_is_not_part_of_the_next_plan(repo: P
     assert set(second.seen) == {"README.md"}
 
 
+def test_text_is_told_from_other_content_by_its_first_bytes() -> None:
+    """`not_text`: a NUL byte near the start means "not text", except after an interpreter
+    line or a byte-order mark of UTF-16 or UTF-32."""
+    assert not_text(JAR)
+    assert not_text(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    assert not_text(b"\xcb\r\r\n\x00\x00compiled python")
+    assert not not_text(b"")
+    assert not not_text(b"def f():\n    return 1\n")
+    assert not not_text(LATIN_1)
+    assert not not_text("x = 1\n".encode("utf-16"))
+    assert not not_text("x = 1\n".encode("utf-32"))
+    assert not not_text(b"\xfe\xff" + "x = 1\n".encode("utf-16-be"))
+    assert not not_text(b"\x00\x00\xfe\xff" + "x = 1\n".encode("utf-32-be"))
+    assert not not_text(b"#!/bin/sh\necho \x00\n")
+    assert not_text("x = 1\n".encode("utf-16-le")), "UTF-16 without its mark is not recognised"
+
+
+def test_without_a_baseline_a_file_that_is_not_text_is_not_part_of_the_plan(repo: Path) -> None:
+    """No baseline: the first review reads every file git lists, except those that are not
+    text, tracked or not. A marked one is still named, and then as not judged."""
+    (repo / "wrapper.jar").write_bytes(JAR)
+    git(repo, "add", "wrapper.jar")
+    (repo / "loose.jar").write_bytes(JAR)
+    state = HonestyState(repo)
+    plan = state.review_plan(300)
+    assert plan.count == 3 and not plan.skipped
+    assert not {"wrapper.jar", "loose.jar"} & {one.path for one in plan.files}
+
+    state.record([CodeMark(path="wrapper.jar", symbol="", reason="x")], [], "edit")
+    assert dict(state.review_plan(300).skipped) == {"wrapper.jar": "not UTF-8 text"}
+
+
+def test_a_staged_file_that_is_not_text_and_changed_since_is_skipped_with_advice(
+    repo: Path,
+) -> None:
+    """The index holds another content of a `.jar` than the working file: the review cannot
+    settle that and says what does, also for a file too large to read."""
+    state = trusted_state(repo)
+    (repo / "wrapper.jar").write_bytes(JAR)
+    (repo / "big.jar").write_bytes(JAR)
+    git(repo, "add", "wrapper.jar", "big.jar")
+    (repo / "wrapper.jar").write_bytes(JAR + b"changed")
+    (repo / "big.jar").write_bytes(JAR + b"\x00" * REVIEW_READ_BYTES)
+
+    plan = state.review_plan(300)
+    assert dict(plan.skipped) == {"big.jar": INDEX_BEHIND, "wrapper.jar": INDEX_BEHIND}
+    assert plan.files == () and not plan.shortcuts
+
+    git(repo, "add", "wrapper.jar", "big.jar")
+    assert state.review_plan(300).count == 0
+
+
 def test_a_file_whose_staged_content_alone_is_unreviewed_is_skipped(repo: Path) -> None:
     """The review reads working files; a content only the index holds stays unreviewed."""
     state = trusted_state(repo)
@@ -382,11 +448,11 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
 ) -> None:
     """`Reviewed.covers`: true while a new review would read what the last one looked at;
     false after another content, another mark, a further file, or another baseline. The
-    file of the plan is a staged file that is not text."""
+    file of the plan is one a review skips: text in Latin-1."""
     state = trusted_state(repo)
-    (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
-    git(repo, "add", "logo.bin")
+    (repo / "legacy.cfg").write_bytes(LATIN_1)
     plan = state.review_plan(300)
+    assert dict(plan.skipped) == {"legacy.cfg": "not UTF-8 text"}
     assert plan.baseline is not None
     last = Reviewed(plan.baseline.commit_id, False, plan.seen)
     assert last.covers(state.review_plan(300))
@@ -394,11 +460,11 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
     assert not Reviewed(plan.baseline.commit_id, True, plan.seen).covers(plan)
     assert not Reviewed(plan.baseline.commit_id, False, {}).covers(plan)
 
-    (repo / "logo.bin").write_bytes(b"\xff\xfe\x01")
+    (repo / "legacy.cfg").write_bytes(LATIN_1 + b"more = 1\n")
     assert not last.covers(state.review_plan(300))
-    (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
+    (repo / "legacy.cfg").write_bytes(LATIN_1)
     assert last.covers(state.review_plan(300))
-    state.record([CodeMark(path="logo.bin", symbol="", reason="stale")], [], "edit")
+    state.record([CodeMark(path="legacy.cfg", symbol="", reason="stale")], [], "edit")
     assert not last.covers(state.review_plan(300))
     state.clear(state.open_marks[0].id, "tester")
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
@@ -1100,16 +1166,18 @@ async def test_where_a_review_is_the_least_sufficient_trust_a_checked_edit_is_re
 
 
 async def test_a_file_the_review_cannot_read_as_text_waits_for_a_person(repo: Path) -> None:
-    """A tracked file that is not text is not judged: the step is escalated and names it.
-    The test stages the file, because an untracked file that is not text is not looked at."""
-    (repo / "logo.bin").write_bytes(b"\xff\xfe\x00")
-    git(repo, "add", "logo.bin")
+    """Text in another encoding than UTF-8 is not judged: the step is escalated and names
+    the file. The staged `.jar` is not text, is left out of the review and is not named."""
+    (repo / "legacy.cfg").write_bytes(LATIN_1)
+    (repo / "wrapper.jar").write_bytes(JAR)
+    git(repo, "add", "wrapper.jar")
     session, rec, _store = await session_on(repo, [[bash("make test")]])
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
         request = (await rec.wait_for(EscalationRequest))[0]
-        assert "could not judge 1 file(s): logo.bin (not UTF-8 text)" in request.reason
+        assert "could not judge 1 file(s): legacy.cfg (not UTF-8 text)" in request.reason
+        assert "wrapper.jar" not in request.reason
         assert "/trust-file PATH" in request.reason
         await session.decide_escalation(request.escalation_id, "deny", "no")
         await rec.wait_for(TurnResult)

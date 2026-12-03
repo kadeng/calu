@@ -1,0 +1,441 @@
+package io.github.kadeng.calu.mobile.app
+
+import io.github.kadeng.calu.mobile.data.ConnectionSettings
+import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
+import io.github.kadeng.calu.mobile.data.MemorySettings
+import io.github.kadeng.calu.mobile.herd.Decision
+import io.github.kadeng.calu.mobile.herd.TooOld
+import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
+import io.github.kadeng.calu.mobile.ssh.KeyRefused
+import io.github.kadeng.calu.mobile.ssh.SshTarget
+import io.github.kadeng.calu.mobile.testing.FakeConnector
+import io.github.kadeng.calu.mobile.testing.FakeHerd
+import io.github.kadeng.calu.mobile.testing.FakeVault
+import io.github.kadeng.calu.mobile.testing.RecordingNotifier
+import io.github.kadeng.calu.mobile.testing.escalation
+import io.github.kadeng.calu.mobile.testing.session
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+private const val HOST_KEY = "SHA256:serverkey"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ControllerTest {
+    private val settings = MemorySettings(ConnectionSettings("box", 22, "kai"))
+    private val notifier = RecordingNotifier()
+    private val vault = FakeVault()
+    private var clock = 1_000_000L
+
+    /** A controller on the test's virtual time; its coroutines end with the test. */
+    private fun TestScope.controller(connector: Connector) = Controller(
+        settings = settings,
+        vault = vault,
+        connector = connector,
+        notifier = notifier,
+        scope = backgroundScope,
+        io = StandardTestDispatcher(testScheduler),
+        now = { clock },
+    ).also { runCurrent() }
+
+    /** A controller that is online on [herd]: the host key is trusted already. */
+    private fun TestScope.online(herd: FakeHerd, vararg later: FakeHerd): Pair<Controller, FakeConnector> {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val connector = FakeConnector(HOST_KEY, herd, *later)
+        val controller = controller(connector)
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        return controller to connector
+    }
+
+    @Test
+    fun theAppsPublicKeyIsShownFromTheStart() = runTest {
+        val controller = controller(FakeConnector())
+        val state = controller.state.value
+        assertTrue(state.publicKey.startsWith("ecdsa-sha2-nistp256 "))
+        assertTrue(state.publicKey.endsWith(" calu-android"))
+        assertTrue(state.keyFingerprint.startsWith("SHA256:"))
+    }
+
+    @Test
+    fun aNewServerIsTrustedOnlyAfterTheUserSaysSo() = runTest {
+        val herd = FakeHerd().apply { open.add(escalation(1)) }
+        val connector = FakeConnector(HOST_KEY, herd)
+        val controller = controller(connector)
+
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.HostKey(HOST_KEY, previous = null), controller.state.value.link)
+        assertNull(settings.trustedHostKey("box", 22))
+        assertFalse(controller.state.value.loaded)
+
+        controller.trustHostKey()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(HOST_KEY, settings.trustedHostKey("box", 22))
+        assertTrue(controller.state.value.loaded)
+        assertEquals(listOf(1), controller.state.value.waiting.map { it.id })
+        assertEquals(SshTarget("box", 22, "kai", "calu"), connector.opened.last())
+    }
+
+    @Test
+    fun aChangedHostKeyIsShownWithTheOldOne() = runTest {
+        settings.trustHostKey("box", 22, "SHA256:old")
+        val connector = FakeConnector(HOST_KEY, FakeHerd()).apply { failure = ChangedHostKey("SHA256:old", HOST_KEY) }
+        val controller = controller(connector)
+
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.HostKey(HOST_KEY, previous = "SHA256:old"), controller.state.value.link)
+
+        controller.trustHostKey()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(HOST_KEY, settings.trustedHostKey("box", 22))
+    }
+
+    @Test
+    fun thePasswordIsAskedUntilTheServerAcceptsOne() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val controller = controller(FakeConnector(HOST_KEY, FakeHerd(password = "secret")))
+
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Password(wrong = false), controller.state.value.link)
+
+        controller.submitPassword("guess", remember = true)
+        runCurrent()
+        assertEquals(Link.Password(wrong = true), controller.state.value.link)
+        assertNull(settings.password)
+
+        controller.submitPassword("secret", remember = true)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals("secret", settings.password)
+        assertTrue(controller.state.value.passwordRemembered)
+    }
+
+    @Test
+    fun aPasswordIsRememberedOnlyOnRequest() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        val controller = controller(FakeConnector(HOST_KEY, FakeHerd(password = "secret")))
+        controller.connect()
+        runCurrent()
+        controller.submitPassword("secret", remember = false)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertNull(settings.password)
+    }
+
+    @Test
+    fun aRememberedPasswordIsUsedWithoutAQuestion() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        settings.password = "secret"
+        val herd = FakeHerd(password = "secret").apply { open.add(escalation(1)) }
+        val controller = controller(FakeConnector(HOST_KEY, herd))
+
+        controller.connect()
+        runCurrent()
+        // Online, and the list was read: the server answered only because it got the password.
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(listOf(1), controller.state.value.waiting.map { it.id })
+        assertEquals("secret", settings.password)
+    }
+
+    @Test
+    fun aRememberedPasswordTheServerRefusesIsForgotten() = runTest {
+        settings.trustHostKey("box", 22, HOST_KEY)
+        settings.password = "old"
+        val controller = controller(FakeConnector(HOST_KEY, FakeHerd(password = "secret")))
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Password(wrong = true), controller.state.value.link)
+        assertNull(settings.password)
+        assertFalse(controller.state.value.passwordRemembered)
+    }
+
+    @Test
+    fun aNewStepIsNotifiedOnce() = runTest {
+        val herd = FakeHerd().apply { open.add(escalation(1)) }
+        val (controller, _) = online(herd)
+        assertEquals(listOf(1), notifier.posted)
+
+        herd.add(escalation(2))
+        runCurrent()
+        assertEquals(listOf(1, 2), notifier.posted)
+        assertEquals(listOf(1, 2), controller.state.value.waiting.map { it.id })
+        // The list holds the whole step, not the watch's short form.
+        assertTrue(controller.state.value.waiting.all { it.rendered.isNotEmpty() })
+
+        herd.remove(1)
+        runCurrent()
+        assertEquals(listOf(2), notifier.shown)
+        assertEquals(listOf(1, 2), notifier.posted)
+    }
+
+    @Test
+    fun aStepIsNotNotifiedAgainAfterAReconnect() = runTest {
+        val first = FakeHerd().apply { open.add(escalation(1)) }
+        val second = FakeHerd().apply { open.addAll(listOf(escalation(1), escalation(2))) }
+        val (controller, _) = online(first, second)
+
+        first.fail("the network changed")
+        runCurrent()
+        assertEquals(Link.Failed("the network changed", retrying = true), controller.state.value.link)
+        assertTrue(controller.state.value.loaded)
+        assertTrue(first.closed)
+
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertEquals(listOf(1, 2), notifier.posted)
+    }
+
+    @Test
+    fun nothingIsNotifiedWhileTheAppIsOnScreenOrMuted() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+
+        controller.setVisible(true)
+        herd.add(escalation(1))
+        runCurrent()
+        controller.setVisible(false)
+
+        controller.mute(clock + 60_000)
+        herd.add(escalation(2))
+        runCurrent()
+        controller.mute(MUTED_FOREVER)
+        herd.add(escalation(3))
+        runCurrent()
+        assertEquals(emptyList<Int>(), notifier.posted)
+        assertEquals(listOf(1, 2, 3), controller.state.value.waiting.map { it.id })
+
+        clock += 60_001
+        controller.mute(0)
+        assertEquals(0L, settings.muteUntil)
+        herd.add(escalation(4))
+        runCurrent()
+        // The steps that came during the mute stay silent; the new one is told.
+        assertEquals(listOf(4), notifier.posted)
+    }
+
+    @Test
+    fun aMuteWithAnEndStopsByItself() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.mute(clock + 60_000)
+        clock += 60_000
+        herd.add(escalation(1))
+        runCurrent()
+        assertEquals(listOf(1), notifier.posted)
+    }
+
+    @Test
+    fun aDecisionIsSentAndTheListReadAgain() = runTest {
+        val herd = FakeHerd().apply { open.addAll(listOf(escalation(1), escalation(2))) }
+        val (controller, _) = online(herd)
+
+        controller.resolve(1, Decision.DENY, "not now")
+        runCurrent()
+        assertEquals(listOf(Triple(1, Decision.DENY, "not now")), herd.resolved)
+        assertEquals(listOf(2), controller.state.value.waiting.map { it.id })
+        assertEquals(listOf(2), notifier.shown)
+        assertFalse(controller.state.value.busy)
+        assertNull(controller.state.value.message)
+
+        // Somebody else was faster with the second one.
+        herd.open.clear()
+        controller.resolve(2, Decision.ALLOW, "")
+        runCurrent()
+        assertEquals("This step was decided already.", controller.state.value.message)
+        controller.dismissMessage()
+        assertNull(controller.state.value.message)
+    }
+
+    @Test
+    fun theSessionListFollowsTheSwitchForEndedSessions() = runTest {
+        val herd = FakeHerd().apply {
+            allSessions.addAll(listOf(session("a"), session("b", endedAt = "2026-12-03T09:30:00+00:00")))
+        }
+        val (controller, _) = online(herd)
+        assertEquals(listOf("a"), controller.state.value.sessions.map { it.id })
+
+        controller.setShowEnded(true)
+        runCurrent()
+        assertEquals(listOf("a", "b"), controller.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun theHistoryOfASessionIsLoadedAndCanBeEnlarged() = runTest {
+        val running = session("a")
+        val herd = FakeHerd().apply {
+            allSessions.add(running)
+            turns["a"] = (1..120).map { Turn(it, "turn $it", "2026-12-03T09:00:00+00:00") }
+        }
+        val (controller, _) = online(herd)
+
+        controller.openHistory(running)
+        assertNull(controller.state.value.history!!.turns)
+        runCurrent()
+        val first = controller.state.value.history!!
+        assertEquals((71..120).toList(), first.turns!!.map { it.index })
+        assertEquals(120, first.total)
+        assertEquals(HISTORY_FIRST, first.limit)
+
+        controller.openHistory(running, HISTORY_MOST)
+        runCurrent()
+        assertEquals(120, controller.state.value.history!!.turns!!.size)
+
+        controller.closeHistory()
+        assertNull(controller.state.value.history)
+    }
+
+    @Test
+    fun aHistoryThatArrivesAfterItsViewWasClosedIsDropped() = runTest {
+        val running = session("a")
+        val herd = FakeHerd().apply { allSessions.add(running) }
+        val (controller, _) = online(herd)
+        controller.openHistory(running)
+        controller.closeHistory()
+        runCurrent()
+        assertNull(controller.state.value.history)
+    }
+
+    @Test
+    fun aServerThatStopsAnsweringCountsAsLost() = runTest {
+        val silent = FakeHerd().apply { answersPings = false }
+        val (controller, _) = online(silent, FakeHerd())
+
+        advanceTimeBy(30_000 + 15_000 + 1)
+        runCurrent()
+        assertEquals(1, silent.pings)
+        assertEquals(Link.Failed("The server does not answer.", retrying = true), controller.state.value.link)
+        assertTrue(silent.closed)
+    }
+
+    @Test
+    fun retryWaitsGrowThenRepeat() = runTest {
+        val herd = FakeHerd()
+        val (controller, connector) = online(herd)
+
+        herd.fail("the network changed")
+        runCurrent()
+        assertEquals(1, connector.opened.size)
+
+        // Every further attempt fails; each is due after the next wait of the list.
+        for ((index, wait) in listOf(5_000L, 15_000L, 60_000L, 60_000L).withIndex()) {
+            connector.failure = IOException("no route to host")
+            advanceTimeBy(wait - 1)
+            runCurrent()
+            assertEquals("attempt ${index + 1} came early", 1 + index, connector.opened.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals("attempt ${index + 1} did not come", 2 + index, connector.opened.size)
+            assertEquals(Link.Failed("no route to host", retrying = true), controller.state.value.link)
+        }
+    }
+
+    @Test
+    fun aFirstConnectionThatFailsIsNotTriedAgain() = runTest {
+        val connector = FakeConnector(HOST_KEY, FakeHerd()).apply { failure = IOException("no route to host") }
+        val controller = controller(connector)
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Failed("no route to host", retrying = false), controller.state.value.link)
+        assertFalse(controller.wantsConnection)
+
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(1, connector.opened.size)
+    }
+
+    @Test
+    fun aRefusedKeyAndAnOldServerAreNotRetried() = runTest {
+        for (failure in listOf(KeyRefused("kai"), TooOld("The calu on the server is too old."))) {
+            val connector = FakeConnector(HOST_KEY, FakeHerd()).apply { this.failure = failure }
+            val controller = controller(connector)
+            controller.connect()
+            runCurrent()
+            assertEquals(Link.Failed(failure.message!!, retrying = false), controller.state.value.link)
+            assertFalse(controller.wantsConnection)
+        }
+    }
+
+    @Test
+    fun withoutAServerNothingIsOpened() = runTest {
+        settings.connection = ConnectionSettings(host = "", user = "kai")
+        val connector = FakeConnector()
+        val controller = controller(connector)
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Failed("Enter the server and the user first.", retrying = false), controller.state.value.link)
+        assertTrue(connector.opened.isEmpty())
+    }
+
+    @Test
+    fun disconnectClosesTheConnectionAndClearsTheLists() = runTest {
+        val herd = FakeHerd().apply {
+            open.add(escalation(1))
+            allSessions.add(session("a"))
+        }
+        val (controller, connector) = online(herd)
+
+        controller.disconnect()
+        runCurrent()
+        val state = controller.state.value
+        assertEquals(Link.Offline, state.link)
+        assertFalse(state.loaded)
+        assertTrue(state.waiting.isEmpty() && state.sessions.isEmpty())
+        assertTrue(herd.closed)
+        assertTrue(notifier.shown.isEmpty())
+        assertFalse(controller.wantsConnection)
+
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(1, connector.opened.size)
+    }
+
+    @Test
+    fun aRequestWithoutAConnectionSaysSo() = runTest {
+        val controller = controller(FakeConnector())
+        controller.resolve(1, Decision.ALLOW, "")
+        runCurrent()
+        assertEquals("Not connected.", controller.state.value.message)
+    }
+
+    @Test
+    fun aNewKeyReplacesTheOldOneAndEndsTheConnection() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        val before = controller.state.value.publicKey
+
+        controller.regenerateKey()
+        runCurrent()
+        assertNotEquals(before, controller.state.value.publicKey)
+        assertEquals(2, vault.created)
+        assertEquals(Link.Offline, controller.state.value.link)
+        assertTrue(herd.closed)
+    }
+
+    @Test
+    fun forgetPasswordRemovesTheRememberedOne() = runTest {
+        settings.password = "secret"
+        val controller = controller(FakeConnector())
+        assertTrue(controller.state.value.passwordRemembered)
+        controller.forgetPassword()
+        assertNull(settings.password)
+        assertFalse(controller.state.value.passwordRemembered)
+    }
+}
