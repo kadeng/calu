@@ -1884,3 +1884,49 @@ Doze; a change of network on a device (the reconnect is tested with a scripted c
 that ends); Android 12 to 15; a server whose calu is too old (unit test only); the "New key"
 button against a real server (emulator layer with a scripted server, and the Keystore test);
 the dark theme; a screen reader in use; a session with a real Claude Code.
+
+### AI. Dev containers, step 1: the network and `calu container join` (2026-12-03)
+
+Where: the development machine's Docker, beside the owner's database and without touching
+it. Every command had `CALU_DB_PROJECT=calutest-db` (project `calutest-db`, network
+`calutest`, alias `calutest-db`), port 5547, and its own data directory and credential
+store below `/tmp/calutest` (`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`). The
+user password was a test value. calu ran from the checkout (`uv run calu`) with the
+subagent's branch merged and not yet pushed. The dev container was `calutest-dev`,
+`debian:12-slim` with Docker's defaults, so without user namespaces. calu was put into it
+from the local tree, because `join` installs from GitHub and the code was not pushed.
+Before and after, `docker ps` and `docker network ls` were compared: the owner's
+`calu-db-postgres-1` kept its start time and its one network, no network `calu` was
+created, and nothing named `calutest` is left.
+
+Also run on the merged state: ruff, pyright, the unit layer (3362 passed, 2 xfailed), the
+database layer (339 passed, 7 skipped; again after the last change of the test guard).
+
+| Case | Result |
+|---|---|
+| AI1. `calu setup --database docker` with the new compose file | ok: the database on `127.0.0.1:5547` and on the network `calutest` with the alias `calutest-db`; 8 migrations |
+| AI2. A database from before the network (the container recreated with the compose file of `f25569e`, a made-up key stored first), then `calu db up` | ok: the container was created again (new id) on the network with its alias, the key was still listed, the restart policy was set again. The command says "and on the Docker network calutest as calutest-db:5432". Left behind: the old default network of the compose project (`calutest-db_default`), unused |
+| AI3. `calu container join calutest-dev --no-install` | ok: connected to the network; calu's install skipped with the note that the host's calu records no commit; the login stored through standard input; nothing copied for the keys; `calu doctor`'s report from inside; the two arrangements; the message that only a new container gets user namespaces; the row recorded |
+| AI4. In the container: `calu sessions`, `calu keys list`, a wrong password | ok: "no sessions" over the network with the login; the key from the database, with no env file in the container; "that is not the calu user password" |
+| AI5. How the login is stored in the container | ok: `/etc/calu/credentials.json`, mode 600, root; the entry has `kdf` "argon2id"; the database's address is not in the file in clear text |
+| AI6. `join` a second time | ok: "is on the network calutest already"; the login stored again |
+| AI7. `calu container list` on the host | ok: host, name, the id's first 12 characters, when it joined |
+
+Found in the run and fixed before the merge:
+
+- The notes about steps that are left out were printed after `calu doctor`'s report, so the
+  steps read 1, 2, 4, 6, 3, 3a, 5. They are printed first now.
+- Step 3a offered to install Claude Code although the container had it: calu brings its own
+  copy, which `calu doctor` named in the same output. Where calu is or gets installed,
+  Claude Code is not named any more, and a note says why (`missing_programs`, `bundled`).
+  The design's row for step 3a names Claude Code; this follows its intent ("what is
+  missing") and is Claude's choice.
+- Plain `calu doctor` said that no provider has a key while the database held one. It now
+  says where it looked and that `calu doctor --keys` reads the database's keys.
+- The test guard for the machine's Docker did not cover `calu.containers.run_command`,
+  the third place that sends Docker commands. It does now, and `docker exec` is refused too.
+
+Not done: step 3 with a real download of `install.sh` (the code has to be pushed first),
+step 3a with a yes, a store without a password (the env file copy), a container with user
+namespaces, a container with an unprivileged user, a session started in the container
+(step B2 does it with a real Claude Code).

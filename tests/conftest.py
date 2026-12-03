@@ -233,19 +233,22 @@ def _decoys_below_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 @pytest.fixture(autouse=True)
 def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Refuse every `docker update`, `docker compose ... down` and `docker volume rm` a test
-    would send to the machine's own Docker.
+    """Refuse every `docker update`, `docker exec`, `docker compose ... down`,
+    `docker volume rm` and `docker network create|connect|disconnect|rm` a test would send
+    to the machine's own Docker.
 
     On a developer's machine the compose project `calu-db` is their real database (PLAN.md
-    D269: `calu.db.local.set_restart`; D267: `calu uninstall`). Two places send such
-    commands, and both are guarded:
+    D269: `calu.db.local.set_restart`; D267: `calu uninstall`). Three places send such
+    commands, and all are guarded:
 
-    - `calu.db.local._run`, which is replaced by a wrapper;
-    - the uninstaller's `calu.uninstall.run_command`, which calls `subprocess.run`. It is
-      the default runner of `calu.uninstall.remove`, bound when that function was defined,
-      so replacing `run_command` would not reach it. The name `subprocess` in
-      `calu.uninstall` is replaced by a stand-in that passes everything on to the real
-      module and checks `run` first.
+    - `calu.db.local._run`, which is replaced by a wrapper.
+    - The uninstaller's `calu.uninstall.run_command`. It is the default runner of
+      `calu.uninstall.remove`, bound when that function was defined, so replacing
+      `run_command` would not reach it.
+    - `calu.containers.run_command`, the default runner of `calu container join`.
+
+    The last two call `subprocess.run`. In both modules the name `subprocess` is replaced
+    by a stand-in that passes everything on to the real module and checks `run` first.
 
     A test that means to check such a command passes or installs a fake runner of its own,
     or puts a fake `docker` program into a temporary directory on `PATH`. The guard lets
@@ -255,7 +258,7 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
     import subprocess
     import tempfile
 
-    from calu import uninstall
+    from calu import containers, uninstall
     from calu.db import local
 
     def refuse(args: object) -> None:
@@ -265,14 +268,20 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
             args: The command as a list of words; anything else is not looked at.
 
         Raises:
-            AssertionError: For `docker update`, `docker volume rm` and a `docker compose`
-                command with `down`, unless the `docker` on `PATH` is in a temporary
-                directory (a test's fake).
+            AssertionError: For `docker update`, `docker exec`, `docker volume rm`,
+                `docker network create`, `connect`, `disconnect` and `rm`, and a
+                `docker compose` command with `down`. Not raised when the `docker` on
+                `PATH` is in a temporary directory (a test's fake).
         """
         if not isinstance(args, list):
             return
-        changing = args[:2] == ["docker", "update"] or args[:3] == ["docker", "volume", "rm"]
+        changing = args[:2] in (["docker", "update"], ["docker", "exec"])
+        changing = changing or args[:3] == ["docker", "volume", "rm"]
         changing = changing or (args[:2] == ["docker", "compose"] and "down" in args)
+        changing = changing or (
+            args[:2] == ["docker", "network"]
+            and args[2:3] in (["create"], ["connect"], ["disconnect"], ["rm"])
+        )
         found = shutil.which("docker") or ""
         if changing and not found.startswith(tempfile.gettempdir()):
             raise AssertionError(f"a test sent {args!r} to the machine's own Docker")
@@ -284,7 +293,8 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
         return real(args, env)
 
     class GuardedSubprocess:
-        """The `subprocess` module as `calu.uninstall` sees it in a test: `run` is checked."""
+        """The `subprocess` module as `calu.uninstall` and `calu.containers` see it in a
+        test: `run` is checked."""
 
         def __getattr__(self, name: str) -> object:
             """Pass every other name on to the real module.
@@ -313,3 +323,4 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(local, "_run", guarded)
     monkeypatch.setattr(uninstall, "subprocess", GuardedSubprocess())
+    monkeypatch.setattr(containers, "subprocess", GuardedSubprocess())

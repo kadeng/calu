@@ -163,6 +163,61 @@ def encrypt_entry(
     }
 
 
+def plain_entry(secret: str | bytes | bytearray) -> dict[str, object]:
+    """Build an unprotected entry of the store's format (`kdf` "none").
+
+    Args:
+        secret: The secret.
+
+    Returns:
+        The entry: the secret in base64, not encrypted. Only the mode of the file it is
+        written to protects it.
+    """
+    return {"kdf": "none", "secret": base64.b64encode(_as_bytes(secret)).decode()}
+
+
+def check_entry(entry: object) -> dict[str, object]:
+    """Check that a value has the shape of a store entry, without decrypting it.
+
+    For an entry that arrives from another machine (`calu credential set user --entry`):
+    an encrypted entry can only be opened with its password, so only its fields are
+    checked here.
+
+    Args:
+        entry: The value, as read from JSON.
+
+    Returns:
+        The entry, unchanged.
+
+    Raises:
+        CorruptStore: If it is not an object, its `kdf` is neither "argon2id" nor "none", a
+            field is missing or is not base64, or a cost parameter is not a positive integer.
+    """
+    if not isinstance(entry, dict):
+        raise CorruptStore("the entry is no JSON object")
+    kdf = entry.get("kdf")
+    if kdf == "none":
+        fields, numbers = ("secret",), ()
+    elif kdf == "argon2id":
+        fields = ("salt", "nonce", "ciphertext")
+        numbers = ("time_cost", "memory_cost", "parallelism")
+    else:
+        raise CorruptStore(f"the entry has an unknown kdf {kdf!r}")
+    for key in fields:
+        value = entry.get(key)
+        try:
+            decoded = base64.b64decode(value, validate=True) if isinstance(value, str) else b""
+        except ValueError:
+            decoded = b""
+        if not decoded:
+            raise CorruptStore(f"the entry's field {key!r} is missing or not base64")
+    for key in numbers:
+        value = entry.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise CorruptStore(f"the entry's field {key!r} is not a positive integer")
+    return entry
+
+
 def decrypt_entry(
     name: str, entry: dict[str, object], password: str | bytes | bytearray
 ) -> bytearray:
@@ -343,15 +398,38 @@ class CredentialStore:
             raise ValueError("name must not be empty")
         if password is None:
             entries = self._read()
-            entries[name] = {
-                "kdf": "none",
-                "secret": base64.b64encode(_as_bytes(secret)).decode(),
-            }
+            entries[name] = plain_entry(secret)
             self._write(entries)
             return
         encrypted = encrypt_entry(name, secret, password, self.kdf)
         entries = self._read()
         entries[name] = encrypted
+        self._write(entries)
+
+    def put_entry(self, name: str, entry: object) -> None:
+        """Store an entry that was built elsewhere, as it is.
+
+        For a login another machine encrypted with its user password (`calu container join`
+        sends it to a container). Nothing is decrypted: an encrypted entry is checked for its
+        fields only (`check_entry`), and the password is asked when a command first uses it.
+        An existing entry of the same name is replaced; other entries are kept.
+
+        Args:
+            name: The credential name. It must be the name the entry was encrypted under,
+                or the entry will not decrypt. Must not be empty.
+            entry: The entry, as read from JSON.
+
+        Raises:
+            ValueError: If `name` is empty.
+            CorruptStore: If the entry has not the shape of a store entry, or the existing
+                file has an unknown format.
+            OSError: If the file cannot be read or written.
+        """
+        if not name:
+            raise ValueError("name must not be empty")
+        checked = check_entry(entry)
+        entries = self._read()
+        entries[name] = checked
         self._write(entries)
 
     def load(self, name: str, password: str | bytes | bytearray | None = None) -> bytearray:
