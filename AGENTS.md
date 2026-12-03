@@ -47,6 +47,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 |---|---|
 | `src/calu/cli.py` | The `calu` command |
 | `src/calu/credentials.py` | Encrypted credential store (Argon2id, AES-GCM) |
+| `src/calu/keys.py` | Checker keys through the database (`agent/records/notes/dev-containers-design.md` section 14; table `secrets`, migration 0007). It accepts `ANTHROPIC_API_KEY` and `PROVIDER_KEYS` only, and encrypts each key with the user password in the credential store's entry format. It stores, lists, removes and imports keys (`calu keys`) and encrypts them again for a new password (`calu setup --set-password`). `calu run` and `calu serve` decrypt them in memory at their start; `load` keeps the order environment, env file, database. `key_sources` is what `calu doctor --keys` reports |
 | `src/calu/logins.py` | calu's two logins on a machine (`user`: the role calu_admin, used by everything; `db-admin`: the database owner, for migrations), one user password for both, and every prompt and message about that password (PLAN.md D265) |
 | `src/calu/setup.py` | `calu setup`: migrations, default checkers and rules, the user login's password |
 | `src/calu/run.py` | `calu run`: credentials, connections, session, protocol server, terminal output |

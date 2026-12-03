@@ -106,12 +106,13 @@ def test_run_uses_a_user_login_stored_without_a_password_without_asking(
     store.save(logins.USER, bytearray(login.dump()), None)
     started: list[Target] = []
 
-    async def fake_run_session(url: bytearray, options: Any) -> int:
+    async def fake_run_session(url: bytearray, options: Any, **_kwargs: Any) -> int:
         """Record the login instead of starting a session.
 
         Args:
             url: The login as the command decrypted it.
             options: The `RunOptions` (ignored).
+            **_kwargs: The database's keys (ignored).
 
         Returns:
             0, as a session that ended cleanly does.
@@ -120,6 +121,7 @@ def test_run_uses_a_user_login_stored_without_a_password_without_asking(
         return 0
 
     monkeypatch.setattr(cli, "run_session", fake_run_session)
+    monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
     monkeypatch.setattr(cli, "harden_process", lambda: None)
     assert run_cli(monkeypatch, store, ["run", "--batch", "-p", "go"], "") == 0
     assert started == [login]
@@ -273,12 +275,13 @@ def test_run_maps_every_flag_onto_the_session_options(
     """A flag that reaches the wrong field is silent, so every one of them is checked here."""
     recorded: list[Any] = []
 
-    async def fake_run_session(url: bytearray, options: Any) -> int:
+    async def fake_run_session(url: bytearray, options: Any, **_kwargs: Any) -> int:
         """Record the options and the credential instead of starting a session.
 
         Args:
             url: The user login as the command decrypted it.
             options: The `RunOptions` the command built.
+            **_kwargs: The database's keys (ignored).
 
         Returns:
             0, as a session that ended cleanly does.
@@ -288,6 +291,7 @@ def test_run_maps_every_flag_onto_the_session_options(
 
     login = Target.parse(b"postgresql://calu_admin:pw@db/calu")
     monkeypatch.setattr(cli, "run_session", fake_run_session)
+    monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
     monkeypatch.setattr(cli, "harden_process", lambda: None)
     monkeypatch.setattr(cli, "_user_target", lambda *_args, **_kwargs: login)
     prompt_file = tmp_path / "prompt.txt"

@@ -132,9 +132,13 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   subagents run in both variants, and one's mark does not stop the other; a worktree
   subagent changed a clone of this repository with its own `.venv`, tested, committed, and
   the commit was certified; `scripts/db-tests.sh` takes a lock. Left:
-  1. Enabling waits for the owner's reinstall (the supervising installation lacks the fix)
-     and the owner's word. Then change the rule in `notes/working-here.md`, which already
-     lists what a worktree subagent's brief must say, and in "To remember" above.
+  1. **Next: the setting.** The owner, 2026-12-03, after the reinstall: "You may enable
+     worktrees for subagents, but please if possible make this a calu setting that can be
+     toggled." Not designed yet. A sketch to check against the code: one setting; while it
+     is off, a built-in rule refuses an `Agent` call with `isolation: "worktree"` and
+     `EnterWorktree`; the settings note tells Claude which it is. Then change the rule in
+     `notes/working-here.md`, which already lists what a worktree subagent's brief must
+     say, and in "To remember" above.
   2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
      of a worktree (no contract change was made in AF5); the merge after a passed test in
      one run; a mark in a worktree while the lead runs code in the main checkout (only
@@ -184,9 +188,12 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
 Nothing in the note waits for the owner. Its section 10 gives the order and the tests:
 
-- **B0.** The checker keys in the database (section 14): a migration, `src/calu/keys.py`,
-  `calu keys`, one call where the keys load (`calu.config.load_secrets`). Encrypted with
-  the user password, not stored without one; base URLs stay on the machine.
+- **B0. Done** (PLAN D325, `test-plan.md` AG): the checker keys in the database, the
+  table `secrets`, `src/calu/keys.py`, `calu keys`. Left from it: the three choices D325
+  names for the owner; `calu doctor --keys` still says "Renew it in <env file>" for a
+  refused key that comes from the database; no test reaches `calu setup --set-password`
+  through the command line (done by hand in the container); the owner's database gets the
+  table with the next `sudo calu setup`.
 - **B1.** The Docker network `calu` on the database, `calu credential set user` from
   standard input for another address, `calu container join` and `list`
   (`src/calu/containers.py`, a migration for `containers`).
@@ -222,8 +229,7 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
-- The owner's explicit word to enable worktrees for subagents (step A1). The reinstall is
-  done; "continue" after it was not taken as that word.
+- The three choices in the checker keys that PLAN D325 names.
 - What to do about the cover name inside a path in a checker's words (step A2b).
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
