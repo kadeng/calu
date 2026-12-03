@@ -773,6 +773,27 @@ broken down or extended. Derived requirements and design decisions belong in
     restart them or create new / blank sessions." Reported with it: "Copy/Paste does not
     seem to work in the VSCode extension's chat input text area anymore. In the web UI of
     the same session it works."
+89. Code questions in the VSCode extension (stated 2026-12-02): "I would like to have a
+    feature in the VSCode extension that allows to ask a code question, and which then
+    triggers a simple throwaway claude code session with a configurable "Code Analysis"
+    model ( Opus by default ), which only gets read, grep, find and similar reading tools,
+    which I can ask a question about the code. The workflow should be that I select some
+    code or have my cursor on a line of code or documentation, press a hotkey or
+    right-click and select "Ask Claude about this" and then can type in a question, and
+    I'll get a more or less quick answer without any risk of code changes or such. The
+    question model should be using the subscription if available, but it can bypass
+    regular calu machinery if we can reliably limit it to readonly behavior ( read, grep,
+    find, ideally also LSP lookups ). Interaction should happen in a popup window, not in
+    the calu pane." "Do this in a separate branch, so it can be a pull request." Asked
+    which form the popup takes, the owner chose "Inline at the code" (a comment thread
+    under the selected lines); asked where the LSP lookups come from, "VSCode's own".
+    On 2026-12-03: "Remember, for the question tool. we don't need any hooks, it should
+    not run under supervision. As long as we only enable very select readonly tools, we
+    don't need the supervision machinery." "The question tool is, effectively, mostly
+    plain claude via agent-sdk, put into a project and with limited tools available."
+    "The question tool cannnot execute code, it cannot write, and it can only communicate
+    with the user." "It adds no capability that VSCode doesn't have anyway (opening and
+    displaying files as the current user)"
 
 ## Soft goals and priorities
 

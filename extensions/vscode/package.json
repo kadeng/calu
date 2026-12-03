@@ -131,6 +131,31 @@
         "icon": "$(comment)"
       },
       {
+        "command": "calu.askAboutCode",
+        "title": "Ask Claude About This",
+        "category": "calu",
+        "icon": "$(question)"
+      },
+      {
+        "command": "calu.question.reply",
+        "title": "Ask",
+        "category": "calu",
+        "icon": "$(send)",
+        "enablement": "!commentIsEmpty"
+      },
+      {
+        "command": "calu.question.stop",
+        "title": "Stop the Answer",
+        "category": "calu",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "calu.question.close",
+        "title": "Close the Question",
+        "category": "calu",
+        "icon": "$(close)"
+      },
+      {
         "command": "calu.editCheckerInstructions",
         "title": "Edit Checker Instructions",
         "category": "calu",
@@ -203,10 +228,21 @@
         "key": "ctrl+alt+k",
         "mac": "cmd+alt+k",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "calu.askAboutCode",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "editorTextFocus && resourceScheme == file"
       }
     ],
     "menus": {
       "editor/context": [
+        {
+          "command": "calu.askAboutCode",
+          "when": "editorTextFocus && resourceScheme == file",
+          "group": "9_calu@0"
+        },
         {
           "command": "calu.addComment",
           "when": "editorTextFocus",
@@ -216,6 +252,39 @@
           "command": "calu.honestyTrustFile",
           "when": "resourceScheme == file",
           "group": "9_calu@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "calu.question.reply",
+          "when": "false"
+        },
+        {
+          "command": "calu.question.stop",
+          "when": "false"
+        },
+        {
+          "command": "calu.question.close",
+          "when": "false"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "calu.question.reply",
+          "when": "commentController == calu.question",
+          "group": "inline"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "calu.question.stop",
+          "when": "commentController == calu.question && commentThread == running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "calu.question.close",
+          "when": "commentController == calu.question",
+          "group": "navigation@2"
         }
       ],
       "explorer/context": [
@@ -337,6 +406,29 @@
             "No notifications."
           ],
           "markdownDescription": "VSCode notifications while the chat view is hidden or the window is not focused: **decisions** announces a step that waits for your approval (with Allow / Deny / Open) and a question of Claude; **all** also announces a finished turn."
+        },
+        "calu.codeQuestion.model": {
+          "type": "string",
+          "default": "opus",
+          "markdownDescription": "The model that answers **calu: Ask Claude About This**: an alias of Claude Code (`opus`, `sonnet`, `haiku`) or a model id. The answer comes from a read-only Claude Code session that runs beside calu's sessions, with your own Claude login."
+        },
+        "calu.codeQuestion.effort": {
+          "type": "string",
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "",
+          "markdownDescription": "The reasoning effort for **calu: Ask Claude About This**. Empty: Claude Code's default."
+        },
+        "calu.codeQuestion.lookups": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Let the session of **calu: Ask Claude About This** ask the editor's language features: definition, references, implementations, hover and symbols. They only read."
         }
       }
     }
