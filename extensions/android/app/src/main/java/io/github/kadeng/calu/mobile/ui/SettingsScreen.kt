@@ -63,7 +63,10 @@ fun SettingsScreen(
                     modifier = Modifier.testTag(Tags.MUTE_STATE),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { controller.mute(now + HOUR_MS) }, modifier = Modifier.testTag(Tags.MUTE_HOUR)) {
+                    OutlinedButton(
+                        onClick = { controller.mute(now + HOUR_MS) },
+                        modifier = Modifier.testTag(Tags.MUTE_HOUR),
+                    ) {
                         Text("Mute 1 h")
                     }
                     OutlinedButton(onClick = { controller.mute(now + 8 * HOUR_MS) }) { Text("Mute 8 h") }

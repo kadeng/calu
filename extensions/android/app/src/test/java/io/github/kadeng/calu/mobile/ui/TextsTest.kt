@@ -19,7 +19,7 @@ class TextsTest {
     private val now = OffsetDateTime.parse("2026-12-03T12:00:00+00:00").toInstant().toEpochMilli()
 
     @Test
-    fun anAgeIsGivenInTheLargestFittingUnit() {
+    fun ageUsesTheLargestFittingUnit() {
         assertEquals("just now", age("2026-12-03T11:59:30+00:00", now))
         assertEquals("5 min ago", age("2026-12-03T11:55:00+00:00", now))
         assertEquals("3 h ago", age("2026-12-03T09:00:00+00:00", now))
@@ -53,7 +53,7 @@ class TextsTest {
     }
 
     @Test
-    fun aSessionWithoutANameIsCalledByItsDirectory() {
+    fun unnamedSessionUsesItsDirectory() {
         assertEquals("release", sessionTitle(session("s1", name = "release")))
         assertEquals("project", sessionTitle(session("s1", where = "buildbox:/home/kai/project")))
         assertEquals("project", sessionTitle(session("s1", where = "buildbox:/home/kai/project/")))
@@ -86,7 +86,8 @@ class TextsTest {
             "buildbox:/home/kai/project" to "git push\nIt publishes.",
             notificationTexts(escalation(1, about = "git push", reason = "It publishes.")),
         )
-        assertEquals("calu" to "git push", notificationTexts(escalation(1, about = "git push", reason = "", where = "")))
+        val bare = escalation(1, about = "git push", reason = "", where = "")
+        assertEquals("calu" to "git push", notificationTexts(bare))
     }
 
     @Test
@@ -97,13 +98,14 @@ class TextsTest {
             notificationTexts(escalation(1, about = script, reason = "It runs a long script.")).second,
         )
         val oneLine = "x".repeat(500)
-        assertEquals("x".repeat(240) + " …\nWhy.", notificationTexts(escalation(1, about = oneLine, reason = "Why.")).second)
+        val long = escalation(1, about = oneLine, reason = "Why.")
+        assertEquals("x".repeat(240) + " …\nWhy.", notificationTexts(long).second)
         // Three short lines are not cut.
         assertEquals("a\nb\nc\nWhy.", notificationTexts(escalation(1, about = "a\nb\nc", reason = "Why.")).second)
     }
 
     @Test
-    fun theOngoingNotificationSaysWhatTheConnectionDoes() {
+    fun connectionTextCoversEachState() {
         val online = AppState(link = Link.Online("1.2.3"))
         assertEquals("Connected. Nothing waits.", connectionText(online))
         assertEquals("Connected. 1 step waits for you.", connectionText(online.copy(waiting = listOf(escalation(1)))))
@@ -111,7 +113,8 @@ class TextsTest {
             "Connected. 2 steps wait for you.",
             connectionText(online.copy(waiting = listOf(escalation(1), escalation(2)))),
         )
-        assertEquals("Connection lost. Trying again.", connectionText(AppState(link = Link.Failed("x", retrying = true))))
+        val lost = AppState(link = Link.Failed("x", retrying = true))
+        assertEquals("Connection lost. Trying again.", connectionText(lost))
         assertEquals("Not connected.", connectionText(AppState(link = Link.Failed("x", retrying = false))))
         assertEquals("Not connected.", connectionText(AppState()))
         assertEquals("Connecting.", connectionText(AppState(link = Link.Connecting)))

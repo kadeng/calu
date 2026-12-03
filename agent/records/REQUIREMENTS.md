@@ -950,6 +950,11 @@ broken down or extended. Derived requirements and design decisions belong in
 102. Binary files are not part of honesty reviews (stated 2026-12-03, when the Gradle wrapper's
     `.jar` of the Android app stopped a commit as unreviewed): "please fix: a jar file is seen
     as unreviewed, this must be excluded from honesty reviews as a binary".
+103. Non-code files out of the honesty review, configurable (stated 2026-12-03): "Please fix:
+    A lot of files that are obviously non-code files ( Markdown, jar files, maybe zip or png
+    files ) are preventing honesty judgements. I think you already did something wrt. jar
+    files: Is this general enough to also cover markdown, html etc?" And: "We need a
+    configurable list of file extensions and file patterns to exclude from honesty review."
 
 ## Soft goals and priorities
 

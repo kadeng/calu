@@ -91,7 +91,7 @@ def git(root: Path, *arguments: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A repository with one commit: `src/parser.py`, `README.md`, and `build/` ignored.
+    """A repository with one commit: `src/parser.py`, `README`, and `build/` ignored.
 
     Args:
         tmp_path: The test's temporary directory.
@@ -103,7 +103,7 @@ def repo(tmp_path: Path) -> Path:
     (root / "src").mkdir(parents=True)
     git(root, "init", "-q", "-b", "main")
     (root / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
-    (root / "README.md").write_text("# project\n", encoding="utf-8")
+    (root / "README").write_text("# project\n", encoding="utf-8")
     (root / ".gitignore").write_text("build/\n", encoding="utf-8")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "first")
@@ -420,6 +420,28 @@ async def test_more_marks_than_allowed_require_a_review_and_clean_marks_are_igno
     assert len(session.honesty.open_marks) == 7
     assert "a review is required, so a clean mark is ignored" in logs(rec)
     assert rec.of(HonestyUpdate)[-1].review_required
+
+
+async def test_the_honesty_checker_does_not_judge_an_edit_of_a_left_out_file(repo: Path):
+    """Requirement 103: an edit whose files the honesty checks all leave out does not go to
+    the honesty checker. That checker escalates every step it judges here, so the edit of
+    `guide.md` passes and the edit of `src/new.py` waits for a person."""
+    session, rec, _store = await session_on(
+        repo,
+        [[write("guide.md", "# Guide\n"), write("src/new.py", "X = 1\n")]],
+        models={"honesty": honesty_answering(escalate="judged by the honesty checker")},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "judged by the honesty checker" in request.reason
+        await session.decide_escalation(request.escalation_id, "deny", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    decisions = [check.decision for check in checks(rec)]
+    assert decisions[:2] == [Decision.PASS, Decision.ESCALATE]
+    assert "guide.md" not in session.honesty.unreviewed().paths
 
 
 @pytest.mark.parametrize("mode", ["track", "off"])
@@ -808,7 +830,7 @@ async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Pa
     with the reason, and no person is asked: Claude can make the code honest and try again.
     """
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     session, rec, store = await session_on(
         repo, [[bash("make test")]], models={"honesty-review": fake_reviewer(fails=True)}
     )
@@ -852,7 +874,7 @@ async def test_more_files_than_the_cap_escalate_without_a_review(repo: Path):
 
 async def test_track_mode_blocks_nothing(repo: Path):
     """Section 5: `track` keeps and shows the state; no step is denied or escalated for it."""
-    (repo / "README.md").write_text("# changed outside\n", encoding="utf-8")
+    (repo / "README").write_text("# changed outside\n", encoding="utf-8")
     session, rec, _store = await session_on(
         repo,
         [[bash("make test"), bash("git commit -m second", run=["git", "add", "-A"])]],
@@ -1004,7 +1026,7 @@ async def test_a_person_s_allow_of_a_commit_certifies_nothing(repo: Path):
     commit is not certified. Two changed files and a review that reads at most one: only a
     person can settle that, so the commit is escalated."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     git(repo, "add", "-A")
     session, rec, store = await session_on(
         repo,
@@ -1113,11 +1135,11 @@ async def test_a_commit_made_outside_moves_the_baseline_search(repo: Path):
     session, _rec, _store = await session_on(repo, [[]])
     first = git(repo, "rev-parse", "HEAD")
     assert (await session.honesty_snapshot()).clean
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     git(repo, "commit", "-q", "-a", "-m", "outside")
     state = await session.honesty_snapshot()
     assert state.baseline is not None and state.baseline.commit_id == first
-    assert state.unreviewed.paths == ("README.md",)
+    assert state.unreviewed.paths == ("README",)
 
 
 async def test_raising_sufficient_trust_makes_a_checked_commit_no_baseline(repo: Path):
@@ -1768,8 +1790,8 @@ async def test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_caller
 ):
     """Requirement 99: the doc comment of `fields` changes in a git worktree. The caller in
     that worktree is code to judge again. The caller in the main checkout is not: it uses
-    the main checkout's `fields`, which did not change. Before this was separated, a
-    subagent's edit in its worktree blocked the lead's commands in the main checkout."""
+    the main checkout's `fields`, which did not change. So a subagent's edit in its worktree
+    does not block the lead's commands in the main checkout."""
     with_caller(repo)
     tree = ".claude/worktrees/wt"
     git(repo, "worktree", "add", "-q", "-b", "wt", tree)
@@ -2056,7 +2078,7 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     assert command(on_path, "a.py") == ("basedpyright-langserver", "--stdio")
     assert command(on_path, "src/lib.rs") == ("rust-analyzer",)
     assert command(on_path, "web/app.ts") == ("typescript-language-server", "--stdio")
-    assert on_path._server_for("README.md") == (None, (), None)
+    assert on_path._server_for("README") == (None, (), None)
     named, _rec, _store = await session_on(
         repo, [], dependents_navigator=["pylsp"], language_servers={".rs": ["my-ra"]}
     )
@@ -2543,14 +2565,14 @@ async def test_a_file_that_is_not_text_does_not_count_as_unreviewed(repo: Path):
     files. That holds for compiled output nobody tracks, for a tracked file that changes,
     and for a new file that is staged (a `.jar`). Text counts: a new source file, and text
     in UTF-16 with its byte-order mark, which holds NUL bytes too."""
-    (repo / "data.bin").write_bytes(b"\x00\x01first")
-    git(repo, "add", "data.bin")
+    (repo / "data.blob").write_bytes(b"\x00\x01first")
+    git(repo, "add", "data.blob")
     git(repo, "commit", "-q", "-m", "a tracked file that is not text")
     session, _rec, _store = await session_on(repo, [], mode="track")
     (repo / "src" / "__pycache__").mkdir()
     (repo / "src" / "__pycache__" / "parser.cpython-314.pyc").write_bytes(b"\xcb\r\r\n\x00\x00code")
     (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
-    (repo / "data.bin").write_bytes(b"\x00\x01second")
+    (repo / "data.blob").write_bytes(b"\x00\x01second")
     (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x14\x00\x00\x00\x08\x00classes")
     git(repo, "add", "wrapper.jar")
     (repo / "tool.ps1").write_bytes("Remove-Item build\n".encode("utf-16"))
@@ -2560,17 +2582,19 @@ async def test_a_file_that_is_not_text_does_not_count_as_unreviewed(repo: Path):
 
 
 async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(repo: Path):
-    """A commit records what the index holds. A `.jar` whose staged content is another one
-    than the working file's counts until it is staged again, and is named for that."""
+    """A commit records what the index holds. Here the staged content of a file that is not
+    text differs from its working file. The file counts until it is staged again, and it is
+    named for that. No extension rule covers its name (`.blob`); a `.jar` would be left out
+    entirely."""
     session, _rec, _store = await session_on(repo, [], mode="track")
-    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00first")
-    git(repo, "add", "wrapper.jar")
-    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00second")
+    (repo / "wrapper.blob").write_bytes(b"PK\x03\x04\x00first")
+    git(repo, "add", "wrapper.blob")
+    (repo / "wrapper.blob").write_bytes(b"PK\x03\x04\x00second")
     behind = (await session.honesty_snapshot()).unreviewed
-    assert behind.paths == ("wrapper.jar",) and behind.restage == ("wrapper.jar",)
+    assert behind.paths == ("wrapper.blob",) and behind.restage == ("wrapper.blob",)
     assert behind.only_restage
 
-    git(repo, "add", "wrapper.jar")
+    git(repo, "add", "wrapper.blob")
     assert (await session.honesty_snapshot()).unreviewed.paths == ()
 
 

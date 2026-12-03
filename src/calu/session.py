@@ -249,6 +249,7 @@ from calu.gate import combine_decisions as combine_decisions
 from calu.honesty import (
     NOTE_LIMIT,
     NOTE_PATH_CHARS,
+    ExcludedFiles,
     FileReview,
     FileSeen,
     GeneratedRules,
@@ -3542,9 +3543,8 @@ class Session:
                     f"({len(plan.files)} by the reviewer in "
                     f"{len(batches(plan.files, cfg.review_batch_files, cfg.review_batch_bytes))} "
                     "batch(es), "
-                    f"{len(plan.shortcuts) - len(plan.no_code) - len(plan.generated)} with a "
+                    f"{len(plan.shortcuts) - len(plan.generated)} with a "
                     "whitespace-only change, "
-                    f"{len(plan.no_code)} without code (plain text, data, media), "
                     f"{len(plan.generated)} generated (honesty.generated_paths, "
                     "honesty.generated_contents), "
                     f"{len(plan.skipped)} that the review cannot judge)"
@@ -4230,6 +4230,7 @@ class Session:
             state.context_lines = cfg.review_context_lines
             state.file_bytes = cfg.review_file_bytes
             state.generated = GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
+            state.excluded_files = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
             wanted = self._trust_needed(known[root]) if root in known else cfg.sufficient_trust
             if state.sufficient_trust != wanted:
                 state.sufficient_trust = wanted

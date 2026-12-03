@@ -58,8 +58,8 @@ a phone. A later step can listen instead without a change of the protocol.
   a signature through its `SignatureProxy`, the Keystore signs, and `SshKeys.sshSignature`
   turns the DER signature into the SSH form.
 - Ed25519 would be the usual choice for a new SSH key. The Android Keystore offers it only
-  from Android 13 (from memory, not checked on a device), and the app runs from Android 12;
-  P-256 is in every Keystore and is hardware-backed where a phone has secure hardware.
+  from Android 13 (from memory, not checked on a device). The app runs from Android 12.
+  P-256 is in every Keystore, and it is hardware-backed where a phone has secure hardware.
   OpenSSH accepts both.
 - No user authentication per use (`setUserAuthenticationRequired` is not set): the app
   reconnects in the background, where nobody can show a fingerprint. An app lock is in
@@ -119,13 +119,22 @@ reason is this machine: the user is not in the group `kvm` and has no sudo, and 
 `/dev/kvm` into a container with the device's group added. The container runs as the calling
 user, so Gradle's files in the checkout belong to that user.
 
-Pinned, none younger than three days when chosen (the rule calu's own dependencies follow,
-`exclude-newer = "3 days"` in `pyproject.toml`): Android
-Gradle Plugin 9.5.3, Kotlin 2.4.21, Gradle 9.9.3 (distribution and wrapper jar checked
-against Gradle's published SHA-256), the Compose BOM 2026.11.01, `org.connectbot:sshlib`
-2.2.52 (2.2.53 was two days old), kotlinx-serialization-json 1.12.0, kotlinx-coroutines
-1.10.2, Google's command-line tools by SHA-256. `compileSdk` is 37.1, the least the Compose
-libraries accept; `targetSdk` is 36 and the emulator runs Android 16.
+All versions are pinned, and none was younger than three days when chosen. calu's own
+dependencies follow the same rule (`exclude-newer = "3 days"` in `pyproject.toml`).
+
+| Part | Version |
+|---|---|
+| Android Gradle Plugin | 9.5.3 |
+| Kotlin | 2.4.21 |
+| Gradle | 9.9.3; distribution and wrapper jar checked against Gradle's published SHA-256 |
+| Compose BOM | 2026.11.01 |
+| `org.connectbot:sshlib` | 2.2.52; 2.2.53 was two days old |
+| kotlinx-serialization-json | 1.12.0 |
+| kotlinx-coroutines | 1.10.2 |
+| Google's command-line tools | pinned by SHA-256 |
+
+`compileSdk` is 37.1, the least the Compose libraries accept. `targetSdk` is 36, and the
+emulator runs Android 16.
 
 The SSH library marks its classes `Connection` and `Session` as deprecated and ships nothing
 in their place; the warning is suppressed in `SshBridge.kt` with that reason.

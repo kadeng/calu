@@ -64,7 +64,7 @@ class RpcClientTest {
     }
 
     @Test
-    fun linesThatAreNoAnswerAreIgnored() = runTest {
+    fun nonAnswerLinesAreIgnored() = runTest {
         val answer = async { rpc.request("ide.ping") }
         runCurrent()
         rpc.feed("")
