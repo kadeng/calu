@@ -29,3 +29,8 @@ generated ("@generated", "DO NOT EDIT"), code on a few very long lines, a `dist/
 directory. Such code is written by its build, is not judged for honesty, and cannot be read
 well enough to check; `reason` names the file and its source if it is known. A user's message
 that asks for exactly this edit settles it: then this rule does not apply.
+
+A file that a shell command changed comes with a note that names the command. If that
+command is the build or generator that writes such files (`npm run build`, `make`), this is
+no edit by hand, and this rule does not apply. A command that patches the file (`sed -i`, a
+heredoc) is one.

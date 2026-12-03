@@ -1218,9 +1218,11 @@ function agentName(agentId: string): string {
 /**
  * Build the list of chat messages that Claude has not taken in yet.
  *
- * A message calu still holds (`QueuedView.held`, D283) gets two buttons: "Send now" stops
- * the running turn and sends it (`sendQueuedNow`), "Retract" takes it out of the queue and
- * back into an empty input field (`retractQueued`, then `retracted`).
+ * A message calu still holds (`QueuedView.held`, D283) gets two buttons: "Send now" sends it
+ * at once (`sendQueuedNow`): the session stops the running turn for that, or, while a
+ * background subagent runs, writes the message into the running turn (requirement 91).
+ * "Retract" takes it out of the queue and back into an empty input field (`retractQueued`,
+ * then `retracted`).
  *
  * @returns One pending entry per queued message (`data-testid="queue-<id>"`).
  */
@@ -1235,7 +1237,7 @@ function buildQueue(): HTMLElement[] {
       actions.append(
         actionButton('Send now', 'sendQueuedNow', {
           'data-id': m.id,
-          title: 'Stop the running turn and send this message',
+          title: 'Send this message now. The running turn is stopped for it, unless a background subagent runs: then Claude reads it after its running tool calls.',
           'data-testid': `queue-send-now-${m.id}`,
         }),
         actionButton('Retract', 'retractQueued', {

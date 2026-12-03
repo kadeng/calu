@@ -42,8 +42,11 @@ from calu.protocol.messages import (
     UserInput,
 )
 from calu.session import (
+    BY_COMMAND,
+    COMMAND_EDIT_COMMAND_CHARS,
     Session,
     SessionError,
+    by_command,
     combine_decisions,
     question_lines,
 )
@@ -284,6 +287,28 @@ async def test_a_held_message_goes_to_claude_when_the_turn_ends(tmp_path: Path):
     assert _queue_now(rec) == []
 
 
+def test_the_note_about_a_file_a_command_changed_names_the_command(tmp_path: Path):
+    """The checkers of edits are told which command changed a file, so that they can tell a
+    generator's run from a patch of a generated file. The command is on one line, in a code
+    span, and cut after `COMMAND_EDIT_COMMAND_CHARS` characters. A step without a command
+    gets the plain phrases."""
+    step = Step(
+        tool_name="Bash", tool_input={"command": "npm run\ngen:protocol"}, cwd=str(tmp_path)
+    )
+    by = by_command(step)
+    for note in (by.note, by.note_off):
+        assert note.startswith("This change was made by a shell command of Claude")
+        assert "The command was: `npm run gen:protocol`." in note
+        assert "the build or the generator that writes this file" in note
+    assert by.yours == BY_COMMAND.yours
+    long = by_command(Step(tool_name="Bash", tool_input={"command": "x" * 5_000}, cwd="/"))
+    assert "x" * 5_000 not in long.note
+    assert len(long.note) < len(BY_COMMAND.note) + COMMAND_EDIT_COMMAND_CHARS + 300
+    quoted = by_command(Step(tool_name="Bash", tool_input={"command": "echo `id`"}, cwd="/"))
+    assert "`echo 'id'`." in quoted.note
+    assert by_command(Step(tool_name="Bash", tool_input={}, cwd="/")) is BY_COMMAND
+
+
 async def test_a_held_message_sent_now_interrupts_the_turn(tmp_path: Path):
     """D283: the same as pressing stop and sending the message afterwards."""
     session, rec, _ = make_session(
@@ -299,6 +324,47 @@ async def test_a_held_message_sent_now_interrupts_the_turn(tmp_path: Path):
             await session.send_queued_now(held.id)
             while [e.text for e in rec.of(UserInput)] != ["a long task", "stop, do this instead"]:
                 await anyio.sleep(0.02)
+        await session.stop()
+
+
+async def test_a_held_message_sent_now_does_not_stop_a_running_background_subagent(
+    tmp_path: Path,
+):
+    """Requirement 91: while a background subagent runs, "send now" does not interrupt the
+    turn. The message is written into the running turn, the main agent goes on to its
+    text, and the subagent finishes its task."""
+    session, rec, _ = make_session(
+        tmp_path,
+        [
+            [
+                {
+                    "agent": {
+                        "description": "worker",
+                        "background": True,
+                        "actions": [{"sleep": 1.0}, {"text": "sub done"}],
+                    }
+                },
+                {"sleep": 0.6},
+                {"text": "the main agent went on"},
+            ]
+        ],
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="start"))
+        await rec.wait_for(AgentsUpdate)
+        await session.send_chat(ChatSendParams(text="a note for now"))
+        (held,) = _queue_now(rec)
+        assert held.held
+        await session.send_queued_now(held.id)
+        assert [q.held for q in _queue_now(rec)] in ([False], [])
+        with anyio.fail_after(10):
+            while [e.text for e in rec.of(UserInput)] != ["start", "a note for now"]:
+                await anyio.sleep(0.02)
+            while not any(a.status == "completed" for u in rec.of(AgentsUpdate) for a in u.agents):
+                await anyio.sleep(0.02)
+        first = (await rec.wait_for(TurnResult))[0]
+        assert first.subtype == "success", "the turn was not interrupted"
         await session.stop()
 
 
