@@ -210,6 +210,34 @@ The rest of the extension is tested by hand in the Cua desktop
 (`.claude/skills/ui-testing-with-cua/SKILL.md`, the record in
 `agent/records/notes/test-plan.md` section A).
 
+### The Android app (`extensions/android`)
+
+The app's toolchain (JDK, Android SDK, emulator) runs in a Docker container, so the
+development machine needs only Docker and `/dev/kvm`. Building the image accepts the Android
+SDK licences. None of this runs in CI.
+
+```bash
+extensions/android/scripts/dev.sh up                                # image and container
+extensions/android/scripts/dev.sh gradle testDebugUnitTest          # JVM tests, no device
+extensions/android/scripts/dev.sh emulator-start                    # Android 16, a Galaxy A36's screen
+extensions/android/scripts/dev.sh gradle connectedDebugAndroidTest  # the screens against a scripted server
+```
+
+The end-to-end test runs the app in the emulator against the SSH box of `uitest/sshbox`
+(sshd, `calu ide`, PostgreSQL, a scripted session), once without and once with a calu user
+password:
+
+```bash
+CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
+extensions/android/scripts/e2e.sh
+extensions/android/scripts/e2e.sh --password
+```
+
+The bridge requests the app uses are tested in the database layer
+(`tests/db/test_ide_herd_db.py`). What each layer covers is in
+`extensions/android/README.md`; the record of the runs and what was not tested is
+`agent/records/notes/test-plan.md` section AG.
+
 ## Running a part of the suite, and running it faster (measured 2026-11-18)
 
 The whole suite took 8 minutes in one process. Half of the time was 5 % of the tests: the

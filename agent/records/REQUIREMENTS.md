@@ -924,6 +924,24 @@ broken down or extended. Derived requirements and design decisions belong in
     before enabling." After the check found an open case: "I see you were having issues
     with worktrees for subagents, maybe let's consider this a high-prio work item in the
     plan to make sure this works and then enable it by default."
+100. An Android app (stated 2026-12-03): "In a separate branch: Build an android application
+    that can serve as a calu mobile UI through an SSH connection. It should connect to a
+    remote server through SSH with it's own ( client-side generated ) SSH key ( which can be
+    regenerated at will, but not uploaded, and whose public key can be copied to the
+    clipboard from the app easily ). It should allow to connect to a remote SSH host / port
+    / username with it's SSH key. Once that connection is established, it should connect to
+    the remote DB and allow to view something akin to the triage view of the web UI,
+    allowing to resolve escalations. It should also be possible to look at chats ( list of
+    sessions, history view for session ) and get notifications about escalations ( should be
+    possible to mute these ). Install android SDK and emulator as neccessary and make sure
+    you can run UI tests. It should target being run on an Samsung A36 at least. The code
+    should live below extensions/android". And: "Importantly, it should not open a port for
+    the entire Android network stack, the DB should just be useable by the app itself. Not
+    sure if that's easily possible, but please find a way." And: "As long as the credentials
+    are isolated in the app, it's fine."
+101. Binary files are not part of honesty reviews (stated 2026-12-03, when the Gradle wrapper's
+    `.jar` of the Android app stopped a commit as unreviewed): "please fix: a jar file is seen
+    as unreviewed, this must be excluded from honesty reviews as a binary".
 
 ## Soft goals and priorities
 

@@ -209,6 +209,11 @@ cd ~/projects/shop && calu project add . --name shop
   missing, and checks that Claude Code is there (it does not install it).
 - **PyCharm** (2026.3): see [extensions/jetbrains](extensions/jetbrains) and
   [PyCharm: the three ways to work](#pycharm-the-three-ways-to-work).
+- **Android** (12 or newer): an app that lists the steps that wait, lets you allow or deny
+  them, shows the sessions and their history, and notifies you about a new step. It logs in
+  to the server through SSH with a key of its own and opens no port. A first version, tested
+  in an emulator only; how to build and set it up is in
+  [extensions/android](extensions/android/README.md).
 
 ### Check the result
 
@@ -1648,6 +1653,7 @@ Every client shows an escalated step as a card with the same content:
 | Line client | `/allow 14 go ahead`, `/deny 14 not like that`, `/answer 14 four spaces` | `/why 14` |
 | Web interface | the buttons on the card, on the Escalations page or in Triage | "what the checker saw" |
 | ACP editor | the editor's permission dialog | - |
+| Android app | **Allow**, **Deny** below the step; the note field above them | - (it shows the step and the reason) |
 | Command line | `calu resolve 14 allow` | `calu escalation 14` |
 
 **Keys of the full-screen client**
@@ -2196,9 +2202,12 @@ The state is **clean** when there is a baseline, no open mark, no unreviewed fil
 review is required.
 
 **Which files count.** Calu looks at the files git tracks and at untracked files that no
-`.gitignore` excludes. An untracked file that is not text is left out: compiled output such
-as `__pycache__/*.pyc` in a project without a `.gitignore` does not make the state unclean.
-Nobody reads such a file, so code in it runs unchecked, as code in an ignored file does.
+`.gitignore` excludes. A file that is not text is left out, whether git tracks it or not.
+So a `.jar`, an image, or compiled output such as `__pycache__/*.pyc` in a project without a
+`.gitignore` does not make the state unclean, and a commit may add or change one. Not text
+means a NUL byte in the first 8,000 bytes; a file that begins with `#!` or with a byte-order
+mark of UTF-16 or UTF-32 counts as text all the same. Nobody reads a file that is not text,
+so code in it runs unchecked, as code in an ignored file does.
 Under `enforce` there is one exception, for a file git ignores that a shell command names:
 
 - The command writes the file (`sed -i … build/tool.py`, `>`, `tee`): the file counts from
@@ -2211,7 +2220,10 @@ Under `enforce` there is one exception, for a file git ignores that a shell comm
 Calu takes the shell parser's word for what a command writes, so `cp`, `mv`, `rsync`, `ln`
 and `install` count as writing every file they name, a source too. A file the command
 reaches without naming it, through an import or `python -m`, is not found.
-A tracked file that is not text still counts when it changes.
+An ignored file that a command names is left out too while it is not text.
+
+Text in another encoding than UTF-8 (Latin-1, UTF-16) counts, and an honesty review cannot
+read it: a person certifies such a file.
 
 **Normal work stays clean without a review.** An `Edit`, `Write` or `MultiEdit` makes its file
 count as verified, with the content the edit wrote, when three conditions hold: (a) the honesty
@@ -2349,7 +2361,7 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after a failed one. `/honesty-review` always runs one |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step then waits for a person, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When the review fails. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
-| Files it cannot judge | A file over 8,000,000 bytes. A file whose text for the reviewer is over `honesty.review_file_bytes`. That text is the file's change, or the whole file when it is new or the reviewer asked for it. The default is 600,000 bytes, about 150,000 tokens. Lower it for a reviewer model with a smaller context. A file that is not UTF-8 text. A symbolic link. A submodule. A file without code is verified at any size and in any encoding. A person certifies the files the review cannot judge |
+| Files it cannot judge | A file over 8,000,000 bytes. A file whose text for the reviewer is over `honesty.review_file_bytes`. That text is the file's change, or the whole file when it is new or the reviewer asked for it. The default is 600,000 bytes, about 150,000 tokens. Lower it for a reviewer model with a smaller context. Text in another encoding than UTF-8 (a file that is not text at all, such as a `.jar`, is not part of a review and needs no certification). A symbolic link. A submodule. A file without code is verified at any size and in any encoding. A person certifies the files the review cannot judge |
 | Model | `honesty.reviewer_model` (blank: the checkers' default). The other limits are the `honesty.review*` settings ([configuration reference](docs/CONFIGURATION.md)) |
 
 **A repository without a trusted commit.** A review that a person asks for judges every file

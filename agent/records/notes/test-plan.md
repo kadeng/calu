@@ -1786,3 +1786,75 @@ Not done: a workspace with several root folders (not after the merge of section 
 either), a file outside every root folder (the command refuses it with a message; not
 looked at), a Remote-SSH window, the idle end of a session after ten minutes, more than
 four threads at once (the last two are covered by unit tests only).
+
+### AG. The Android app (2026-12-03, emulator)
+
+Where: the toolchain container `calu-android` (`extensions/android/scripts/dev.sh`) with the
+emulator "calu-a36": Android 16 (API 36), 1080x2340 at 420 dpi, the screen of a Galaxy A36,
+accelerated through `/dev/kvm`. The server of the end-to-end runs is an SSH box of its own,
+`calu-sshbox-android` (`CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531
+uitest/sshbox/run.sh`), with calu from the branch `feature/android-app`. No real phone and
+no real Claude Code: the box's sessions are scripted (`uitest/fake_server.py`). Screenshots:
+`screenshots/ag-android-*.png`.
+
+The automated layers (`extensions/android/README.md`, "Building and testing"):
+
+| Layer | Command | Result |
+|---|---|---|
+| The bridge's herd requests | `scripts/db-tests.sh tests/db/test_ide_herd_db.py` | 10 passed |
+| JVM | `dev.sh gradle testDebugUnitTest` | 65 passed |
+| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 24 passed, 2 skipped (the end-to-end tests, which get no server here) |
+| End to end, no password | `scripts/e2e.sh` | 3 passed; the denied and the allowed step read back from the box's database |
+| End to end, calu user password | `scripts/e2e.sh --password` | 3 passed, the same |
+
+What the end-to-end run goes through, each against the real sshd, `calu ide` and PostgreSQL
+of the box:
+
+| Case | Result |
+|---|---|
+| AG1. The app's key, made in the Android Keystore, logs in as `dev` after its line was appended to `authorized_keys` | ok |
+| AG2. No host key trusted yet: the connection stops and names a fingerprint, which is one `ssh-keygen -l` prints for the box's host keys | ok |
+| AG3. Another fingerprint trusted than the server's: refused, both named | ok |
+| AG4. The store with a user password: the first request is refused with "needs the password", a wrong password is refused, the right one opens the login | ok |
+| AG5. The waiting steps of a scripted session (`scenario: escalations`), its session, its history | ok |
+| AG6. The watch's first report names the open steps; after a decision a report without the step follows | ok, each within 20 s |
+| AG7. Deny through the bridge with a note; a second decision of the same step is refused | ok: `denied` with the note in `escalations` |
+| AG8. Through the screens, from an app without settings: server, user, port, command, Connect, the host key question, (the password,) the list, a step, a note, Allow | ok: `allowed` with the note in `escalations` |
+| AG9. Sessions, the history of the session, Back, Settings, Disconnect | ok after a fix, see below |
+| AG10. The key restricted in `authorized_keys` (`restrict,command="/usr/local/bin/calu ide"`) | ok: the three end-to-end tests passed with it, run by hand |
+
+Looked at by hand in the emulator, connected to the box:
+
+| Case | Result |
+|---|---|
+| AG11. The first screen, the password question, the list, a step with its Markdown, the sessions, a history, the settings | ok, nothing cut off at 1080x2340 (`ag-android-connect.png`, `-waiting.png`, `-step.png`, `-settings.png`) |
+| AG12. The app in the background (Home), then a new session in the box that asks (`scenario: tall`) | ok: the notification came within 10 s, with the session's place and the command; the silent line said "Connected. 5 steps wait for you." (`ag-android-notification.png`) |
+
+Found and fixed:
+
+- **Disconnect crashed the app.** `SshBridge.close` sent the channel's close message on the
+  main thread, which Android refuses with `NetworkOnMainThreadException`. The scripted
+  server of the emulator layer has no network, so only the end-to-end run saw it (AG9). The
+  channel is closed on a thread of its own now.
+- The foreground service's notification appeared only after Android's delay of 10 s; it is
+  marked as immediate now.
+- The number on the "Waiting" tab was invisible to a screen reader (Compose drops an icon's
+  semantics when the tab has a label). The tab's description names it now ("Waiting, 1
+  step").
+- The history showed "Turn N" twice: the server's text begins with that heading.
+- AG12's notification held the 90-line command and no reason. A step is cut to three lines
+  and 240 characters in a notification now. The screenshot is from before the cut; the cut
+  has a unit test and was not looked at again in the emulator.
+- One run of the emulator layer failed in the test that reads the clipboard: the
+  notification shade was still open from AG12, and Android lets an app read the clipboard
+  only while its window has the focus. The test waits for the focus now; the run after
+  closing the shade passed.
+- The Gradle cache and the virtual device were outside the container's volume (Java takes
+  the home directory from the user database, not from `HOME`); the image sets
+  `GRADLE_USER_HOME`, `ANDROID_USER_HOME` and `ANDROID_AVD_HOME` now.
+
+Not done: a real phone, and with it a hardware-backed Keystore, Samsung's battery rules and
+Doze; a change of network on a device (the reconnect is tested with a scripted connection
+that ends); Android 12 to 15; a server whose calu is too old (unit test only); the "New key"
+button against a real server (emulator layer with a scripted server, and the Keystore test);
+the dark theme; a screen reader in use; a session with a real Claude Code.
