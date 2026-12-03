@@ -26,8 +26,15 @@ import { ACTIVITY_VERBS, FRAME_MS, activityLine, sessionPhase, waitingSince } fr
 import {
   buildFileIndex,
   checkImage,
+  closableKeys,
+  closeTabs,
   foldTabs,
   heldByAgent,
+  hideClosed,
+  MAX_CLOSED_TABS,
+  pruneClosed,
+  rememberClosed,
+  reopenTabs,
   heldTools,
   newestItemIds,
   oneLine,
@@ -130,10 +137,33 @@ interface UiState {
   dismissed: string[];
   /** True while the honesty graph takes the transcript's place. */
   graph: boolean;
+  /**
+   * Keys of the subagent tabs the user closed, per session id (requirement 90); at most
+   * `MAX_CLOSED_SESSIONS` sessions and `MAX_CLOSED_TABS` keys each (`loadUi`, `setClosed`).
+   */
+  closed: Record<string, string[]>;
 }
 
 /** Most drafts kept in `UiState.drafts`. */
 const MAX_DRAFTS = 20;
+
+/**
+ * Read the saved closed tabs defensively.
+ *
+ * @param saved What the saved state holds under `closed`.
+ * @returns Per session id the string keys, cut to `MAX_CLOSED_TABS` each and to the newest
+ *   `MAX_CLOSED_SESSIONS` sessions; anything of another shape is left out.
+ */
+function loadClosed(saved: unknown): Record<string, string[]> {
+  let store: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
+  if (!saved || typeof saved !== 'object') return store;
+  for (const [session, keys] of Object.entries(saved as Record<string, unknown>)) {
+    if (!Array.isArray(keys)) continue;
+    const valid = keys.filter((k): k is string => typeof k === 'string');
+    store = rememberClosed(store, session, valid.slice(Math.max(0, valid.length - MAX_CLOSED_TABS)));
+  }
+  return store;
+}
 
 const vscode = acquireVsCodeApi();
 
@@ -156,6 +186,7 @@ function loadUi(): UiState {
     side: ui.side === true,
     dismissed: Array.isArray(ui.dismissed) ? ui.dismissed.filter((d): d is string => typeof d === 'string').slice(0, 20) : [],
     graph: ui.graph === true,
+    closed: loadClosed(ui.closed),
   };
 }
 
@@ -752,15 +783,87 @@ function renderHeader(): void {
 // ------------------------------------------------------------------ tabs
 
 /**
+ * Name the session whose closed tabs `ui.closed` holds for this chat: the transcript's session.
+ *
+ * @returns Its id; "_" while the chat shows no session.
+ */
+function closedKey(): string {
+  return view.session.sessionId ?? view.sessions.attachedId ?? '_';
+}
+
+/**
+ * Read the keys of the tabs the user closed in the transcript's session (requirement 90).
+ *
+ * @returns The keys; empty for a session without closed tabs, so a new session starts with
+ *   none.
+ */
+function closedNow(): readonly string[] {
+  const key = closedKey();
+  return Object.hasOwn(ui.closed, key) ? ui.closed[key] : [];
+}
+
+/**
+ * Store the closed tabs of the transcript's session (`rememberClosed`: at most
+ * `MAX_CLOSED_SESSIONS` sessions) and schedule a save of the view-only state.
+ *
+ * @param closed The keys.
+ * @returns Nothing.
+ */
+function setClosed(closed: readonly string[]): void {
+  ui.closed = rememberClosed(ui.closed, closedKey(), closed);
+  persist();
+}
+
+/**
+ * Build the tabs of the bar and the closed ones (`tabList`, `hideClosed`).
+ *
+ * @returns `all`: every tab; `tabs`: those not closed; `hidden`: the closed ones.
+ */
+function barTabs(): { all: TabView[]; tabs: TabView[]; hidden: TabView[] } {
+  const all = tabList(view, ui.tab, seen);
+  return { all, ...hideClosed(all, closedNow()) };
+}
+
+/**
+ * Close tabs in this chat only: nothing is sent to the session. Tabs that are not `closable`
+ * are left alone. If the visible tab is closed, Main becomes visible.
+ *
+ * @param keys The tabs to close.
+ * @returns Nothing. Side effects: `ui.closed`, a save, a render.
+ */
+function closeTab(keys: readonly string[]): void {
+  const { all } = barTabs();
+  const closing = keys.filter((k) => all.some((t) => t.key === k && t.closable));
+  if (closing.length === 0) return;
+  setClosed(closeTabs(closedNow(), closing));
+  if (closing.includes(ui.tab)) switchTab(MAIN);
+  else render();
+}
+
+/**
+ * Bring closed tabs back into the bar.
+ *
+ * @param keys The tabs to reopen.
+ * @returns Nothing. Side effects: `ui.closed` and a save; no render (the caller renders).
+ */
+function reopenTab(keys: readonly string[]): void {
+  const closed = closedNow();
+  if (!keys.some((k) => closed.includes(k))) return;
+  setClosed(reopenTabs(closed, keys));
+}
+
+/**
  * Build the tab bar (`role="tablist"`): Main and one tab per subagent with a status mark, a
- * background mark, the number of open escalations and a dot for unseen output. Finished
- * subagents beyond the room of the bar fold into one "N finished" button.
+ * background mark, the number of open escalations and a dot for unseen output. A `closable`
+ * tab has a close button beside it. The tabs the user closed are left out (`hideClosed`).
+ * Finished subagents beyond the room of the bar fold into one "N finished" button; while tabs
+ * are closed, an "N closed" button at the end lists them.
  *
  * @returns The bar, or nothing while the session has no subagent.
  */
 function buildTabs(): HTMLElement[] {
-  const tabs = tabList(view, ui.tab, seen);
-  if (tabs.length < 2) return [];
+  const { all, tabs, hidden } = barTabs();
+  if (all.length < 2) return [];
   const { shown: visible, folded } = foldTabs(tabs, ui.tab);
   const nav = el('div', 'tabs', undefined, { role: 'tablist', 'aria-label': 'Agents' });
   for (const t of visible) nav.append(tabButton(t));
@@ -776,17 +879,64 @@ function buildTabs(): HTMLElement[] {
     if (folded.some((t) => t.attention)) more.append(el('span', 'attention', undefined, { title: 'New output', 'aria-label': 'new output' }));
     nav.append(more);
   }
+  if (hidden.length > 0) {
+    const closed = actionButton('', 'closedTabs', {
+      class: 'tab folded',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      'aria-label': 'Closed subagent tabs',
+      'data-testid': 'tabs-closed',
+      title: `${hidden.length} closed subagent tab${hidden.length === 1 ? '' : 's'}: click to restore`,
+    });
+    closed.append(el('span', 'tab-label', `${hidden.length} closed`), icon('chevronDown'));
+    nav.append(closed);
+  }
   return [nav];
 }
 
 /**
- * Build one tab of the bar: label, status mark and chip, background mark, the number of open
- * escalations or "held", and a dot for unseen output.
+ * Build the close button of a `closable` tab (requirement 90). It is left out of the keyboard
+ * order (`tabindex="-1"`, `data-nofocus`): the keyboard closes the focused tab with Delete.
  *
  * @param t The tab.
- * @returns The `role="tab"` button.
+ * @returns The button with the action "closeTab".
+ */
+function closeButton(t: TabView): HTMLButtonElement {
+  return iconButton('close', `Close the tab ${t.label}`, 'closeTab', {
+    class: 'tab-close',
+    tabindex: '-1',
+    'data-nofocus': 'true',
+    'data-tab': t.key,
+    'data-testid': `tab-close-${t.key}`,
+    title: `Close the tab ${t.label} (Delete)`,
+  });
+}
+
+/**
+ * Build one tab of the bar: label, status mark and chip, background mark, the number of open
+ * escalations or "held", and a dot for unseen output. A `closable` tab is wrapped with its
+ * close button beside it, so that neither covers the other.
+ *
+ * @param t The tab.
+ * @returns The `role="tab"` button, or for a `closable` tab a `span.tab-wrap` that holds it
+ *   and the close button (`closeButton`).
  */
 function tabButton(t: TabView): HTMLElement {
+  const b = tabElement(t);
+  if (!t.closable) return b;
+  const wrap = el('span', `tab-wrap${t.key === ui.tab ? ' active' : ''}`, undefined, { role: 'presentation' });
+  wrap.append(b, closeButton(t));
+  return wrap;
+}
+
+/**
+ * Build the `role="tab"` button of one tab (see `tabButton`). A `closable` tab carries
+ * `data-closable`, which Delete and the middle mouse button read.
+ *
+ * @param t The tab.
+ * @returns The button.
+ */
+function tabElement(t: TabView): HTMLElement {
   const active = t.key === ui.tab;
   const what = t.key === MAIN ? 'The main agent' : `${t.label} (${t.status}${t.background ? ', background' : ''})`;
   const lines = [what];
@@ -801,6 +951,7 @@ function tabButton(t: TabView): HTMLElement {
     'data-tab': t.key,
     'data-testid': t.key === MAIN ? 'tab-main' : `tab-${t.key}`,
     title: lines.join('\n'),
+    ...(t.closable ? { 'data-closable': 'true' } : {}),
   });
   const status = t.status === 'running' && t.held > 0 && t.openEscalations === 0 ? 'held' : t.status;
   // A running subagent has the pulsing mark in front of its name only: the word would cost a
@@ -816,42 +967,97 @@ function tabButton(t: TabView): HTMLElement {
 }
 
 /**
- * Build the menu of the finished subagents that `foldTabs` took out of the bar.
+ * Build the menu of the finished subagents that `foldTabs` took out of the bar. Each entry has
+ * a close button beside it (out of the keyboard order; Delete closes the focused entry), and
+ * the menu ends with "Close all finished", which closes every `closable` tab.
  *
- * @returns A `role="menu"` element with one entry per folded tab.
+ * @returns A `role="menu"` element with one entry per folded tab and "Close all finished".
  */
 function buildFoldedMenu(): HTMLElement {
   const menu = el('div', 'menu', undefined, { role: 'menu', 'aria-label': 'Finished subagents' });
-  const { folded } = foldTabs(tabList(view, ui.tab, seen), ui.tab);
+  const { folded } = foldTabs(barTabs().tabs, ui.tab);
   menu.append(el('div', 'menu-heading', 'Finished subagents', { role: 'presentation' }));
   for (const t of folded) {
-    const b = actionButton('', 'tab', { class: 'menu-item', role: 'menuitem', 'data-tab': t.key, title: t.label });
+    const b = actionButton('', 'tab', {
+      class: 'menu-item',
+      role: 'menuitem',
+      'data-tab': t.key,
+      title: t.label,
+      ...(t.closable ? { 'data-closable': 'true' } : {}),
+    });
     const line = el('span', 'entry-line');
     line.append(el('span', 'entry-title', t.label), el('span', `chip agent-status ${t.status}`, t.status));
     if (t.attention) line.append(el('span', 'attention', undefined, { title: 'New output', 'aria-label': 'new output' }));
     b.append(line);
-    menu.append(b);
+    const row = el('div', 'menu-row', undefined, { role: 'none' });
+    row.append(b);
+    if (t.closable) row.append(closeButton(t));
+    menu.append(row);
   }
+  menu.append(
+    el('div', 'menu-separator', undefined, { role: 'separator' }),
+    actionButton('Close all finished', 'closeAllFinished', { class: 'menu-item', role: 'menuitem', 'data-testid': 'tabs-close-all' }),
+  );
   return menu;
 }
 
 /**
- * Update the tab bar; a tab that had the keyboard focus keeps it.
+ * Build the menu of the closed tabs (the "N closed" button): one entry per closed tab, which
+ * reopens it and makes it visible, and "Restore all".
+ *
+ * @returns A `role="menu"` element.
+ */
+function buildClosedMenu(): HTMLElement {
+  const menu = el('div', 'menu', undefined, { role: 'menu', 'aria-label': 'Closed subagent tabs' });
+  menu.append(el('div', 'menu-heading', 'Closed subagent tabs', { role: 'presentation' }));
+  for (const t of barTabs().hidden) {
+    const b = actionButton('', 'reopenTab', { class: 'menu-item', role: 'menuitem', 'data-tab': t.key, title: t.label });
+    const line = el('span', 'entry-line');
+    line.append(el('span', 'entry-title', t.label), el('span', `chip agent-status ${t.status}`, t.status));
+    b.append(line);
+    menu.append(b);
+  }
+  menu.append(
+    el('div', 'menu-separator', undefined, { role: 'separator' }),
+    actionButton('Restore all', 'reopenAll', { class: 'menu-item', role: 'menuitem', 'data-testid': 'tabs-restore-all' }),
+  );
+  return menu;
+}
+
+/**
+ * Update the tab bar; a tab that had the keyboard focus keeps it. Before that, the closed tabs
+ * that came back by themselves are dropped from `ui.closed` (`pruneClosed`), and a visible tab
+ * that is closed gives way to Main. An open "N finished" or "N closed" menu is rebuilt, or
+ * closed when its button is gone.
  *
  * @returns Nothing.
  */
 function renderTabs(): void {
   if (ui.tab !== MAIN && !view.agents.some((a) => a.agent_id === ui.tab)) ui.tab = MAIN;
+  const closed = closedNow();
+  const pruned = pruneClosed(tabList(view, ui.tab, seen), closed);
+  if (pruned !== closed) setClosed(pruned);
+  const { all, hidden } = barTabs();
+  if (hidden.some((t) => t.key === ui.tab)) ui.tab = MAIN;
   const focused = document.activeElement instanceof HTMLElement && tabsSlot.contains(document.activeElement);
-  // The visible tab is part of the signature. `tabList` marks the visible tab only through its
-  // "new output" dot, so without new output two lists were equal and the strip kept the old
-  // highlight.
-  const sig = JSON.stringify([ui.tab, tabList(view, ui.tab, seen)]);
+  // The visible tab is part of the signature. `tabList` never marks the visible tab itself (its
+  // `attention` is never set), so without it two lists could be equal and the strip would keep
+  // the old highlight.
+  const sig = JSON.stringify([ui.tab, all, closedNow()]);
   if (setSection(tabsSlot, sig, buildTabs)) {
     const active = tabsSlot.querySelector<HTMLElement>('[aria-selected="true"]');
     const strip = tabsSlot.querySelector<HTMLElement>('.tabs');
     if (strip) reveal(strip, active);
     if (focused) active?.focus({ preventScroll: true });
+    for (const [id, build, testid] of [
+      ['foldedTabs', buildFoldedMenu, 'tabs-folded'],
+      ['closedTabs', buildClosedMenu, 'tabs-closed'],
+    ] as const) {
+      if (openPopupId() !== id) continue;
+      const anchor = tabsSlot.querySelector(`[data-testid="${testid}"]`);
+      if (anchor) refreshPopup(id, build(), { anchor });
+      else closePopup();
+    }
   }
   const selected = tabsSlot.querySelector('[aria-selected="true"]');
   if (selected) list.setAttribute('aria-label', `Transcript: ${selected.querySelector('.tab-label')?.textContent ?? ''}`);
@@ -860,7 +1066,8 @@ function renderTabs(): void {
 
 /**
  * Show another tab: remember the scroll position of the current one, then render. A tab shows
- * its transcript, so an open honesty graph is closed.
+ * its transcript, so an open honesty graph is closed. A closed tab is reopened first (a link in
+ * Main to the subagent, an entry of the "N closed" menu).
  *
  * @param tab `MAIN` or an agent id.
  * @returns Nothing.
@@ -868,7 +1075,11 @@ function renderTabs(): void {
 function switchTab(tab: string): void {
   // First back to the chat, so that the scroll position of the tab that is left is right.
   showGraph(false);
-  if (tab === ui.tab) return;
+  reopenTab([tab]);
+  if (tab === ui.tab) {
+    renderTabs();
+    return;
+  }
   ui.tab = tab;
   render();
 }
@@ -2222,6 +2433,28 @@ function onClick(event: MouseEvent): void {
       if (openPopupId() === 'foldedTabs') closePopup();
       else openPopup('foldedTabs', buildFoldedMenu(), { anchor: actionEl });
       return;
+    case 'closeTab':
+      // In the menu, the focus moves to the entry beside the button, so the rebuilt menu keeps it.
+      if (inPopup) (actionEl.previousElementSibling as HTMLElement | null)?.focus();
+      closeTab([data.tab ?? '']);
+      return;
+    case 'closeAllFinished':
+      closePopup();
+      closeTab(closableKeys(barTabs().all));
+      return;
+    case 'closedTabs':
+      if (openPopupId() === 'closedTabs') closePopup();
+      else openPopup('closedTabs', buildClosedMenu(), { anchor: actionEl });
+      return;
+    case 'reopenTab':
+      closePopup();
+      if (data.tab) switchTab(data.tab);
+      return;
+    case 'reopenAll':
+      closePopup();
+      reopenTab(closedNow());
+      render();
+      return;
     case 'jump':
       stick = true;
       list.scrollTop = list.scrollHeight;
@@ -2411,6 +2644,15 @@ function onDocumentKeydown(event: KeyboardEvent): void {
     event.preventDefault();
     const rect = row.getBoundingClientRect();
     openToolMenu(row.dataset.toolId, { x: rect.left + 16, y: rect.top + 22 });
+    return;
+  }
+  // Delete closes a closable tab of the bar, or a closable entry of the "N finished" menu
+  // (requirement 90); the focus stays in the bar on the visible tab.
+  if (event.key === 'Delete' && target.matches('[data-closable="true"][data-tab]')) {
+    event.preventDefault();
+    const inBar = tabsSlot.contains(target);
+    closeTab([target.dataset.tab ?? '']);
+    if (inBar) tabsSlot.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
     return;
   }
   if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End') && target.matches('[role="tab"]')) {
@@ -2617,6 +2859,16 @@ document.addEventListener('click', onClick);
 document.addEventListener('auxclick', (event) => {
   // A middle click on a link must not navigate either.
   if ((event.target as HTMLElement).closest('a')) event.preventDefault();
+  // A middle click on a closable tab closes it (requirement 90).
+  const tab = (event.target as HTMLElement).closest<HTMLElement>('[role="tab"][data-closable="true"]');
+  if (tab && event.button === 1) {
+    event.preventDefault();
+    closeTab([tab.dataset.tab ?? '']);
+  }
+});
+// The middle button on a closable tab must not start the browser's scrolling mode.
+document.addEventListener('mousedown', (event) => {
+  if (event.button === 1 && (event.target as HTMLElement).closest('[role="tab"][data-closable="true"]')) event.preventDefault();
 });
 document.addEventListener('contextmenu', onContextMenu);
 document.addEventListener('pointerdown', (event) => closePopupIfOutside(event.target), { capture: true });

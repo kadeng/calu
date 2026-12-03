@@ -1075,7 +1075,10 @@ you, it shows their number, for example "calu: 2 waiting".
     folders, the other chats that waited for the server try again by themselves once one
     chat has attached a session.
   - A chat that asks while it is not in view marks its tab, but does not count in the badge.
-- **Subagents** are tabs. A message written in a subagent's tab goes to that subagent.
+- **Subagents** are tabs. A message written in a subagent's tab goes to that subagent. The tab
+  of a finished subagent has a "×" that hides the tab in this chat; the session keeps the
+  subagent. The bar then ends with "N closed", whose menu restores one tab or all of them, and
+  a closed tab comes back by itself when its subagent runs again or needs a decision.
 - **Comments.** Select lines in a diff or in a file and run **calu: Add Comment for Claude**
   (Ctrl+Alt+K). The comment reaches Claude at once. It is also stored in the
   database, where it can serve as evaluation data for the checkers.

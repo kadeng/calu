@@ -71,7 +71,8 @@ not rely on `window.parent`, on the top-level document, or on resources loaded b
   right-to-left text is left to the browser: prose blocks have `unicode-bidi: plaintext`, code
   and paths are isolated left-to-right (`media/chat.css`, "Text direction").
 - `acquireVsCodeApi()` once; `postMessage` for everything. `vscode.setState` may hold view-only
-  state (active tab, scroll, draft); the host re-sends the real state after every `ready`.
+  state (active tab, scroll, draft, the closed subagent tabs per session); the host re-sends
+  the real state after every `ready`.
 
 ## Chat (`webview/main.ts`)
 
@@ -321,7 +322,11 @@ without DOM are in `src/shared/chatModel.ts` (session dropdown, tabs, setup card
 link and image checks), `src/shared/slashCommands.ts` (the command table, completion and what a
 submitted command posts) and `rowClick` / `fileClick` in `src/shared/itemMenu.ts` (what a click
 on a tool row opens, spec section 11). The composer keeps one draft per session id in
-`vscode.setState`.
+`vscode.setState`. The tabs the user closed (requirement 90) are kept there too, per session id
+(`UiState.closed`, bounded by `MAX_CLOSED_TABS` and `MAX_CLOSED_SESSIONS`); closing sends no
+message to the host. `isClosable`, `hideClosed`, `pruneClosed`, `closeTabs`, `reopenTabs`,
+`closableKeys` and `rememberClosed` in `chatModel.ts` decide which tabs can be closed, which
+are hidden and which come back.
 
 ## Settings dialog (`webview/settings.ts`)
 

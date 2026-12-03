@@ -337,6 +337,34 @@ select.pill option {
 }
 .tab .chip { font-size: 0.78em; padding: 0 5px; }
 .tab.folded { color: var(--calu-muted); font-style: italic; }
+/* A closable tab (requirement 90): the tab and its close button side by side, neither over the
+   other, so a click on the label selects and a click on the cross closes. */
+.tab-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 15.5em;
+  /* The wrap draws the underline of the visible tab across the tab and its cross. */
+  border-bottom: 2px solid transparent;
+}
+.tab-wrap > .tab { padding-right: 2px; min-width: 0; border-bottom: none; }
+.tab-close {
+  flex: none;
+  align-self: center;
+  padding: 2px;
+  margin-right: 4px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--calu-muted);
+  opacity: 0.55;
+}
+.tab-wrap:hover .tab-close, .menu-row:hover .tab-close, .tab-wrap.active .tab-close { opacity: 1; }
+.tab-close:hover { color: var(--vscode-foreground); background: var(--calu-hover); }
+.tab-close .icon { width: 12px; height: 12px; }
+.tab-wrap.active { border-bottom-color: var(--vscode-panelTitle-activeBorder, var(--vscode-focusBorder)); }
+.menu-row { display: flex; align-items: center; gap: 2px; }
+.menu-row > .menu-item { flex: 1; min-width: 0; }
 .status-mark {
   flex: none;
   width: 7px;

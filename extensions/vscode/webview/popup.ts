@@ -37,10 +37,12 @@ export function openPopupId(): string | undefined {
  * List the focusable items of a popup.
  *
  * @param box The popup element.
- * @returns Its enabled buttons, links and form controls, in document order.
+ * @returns Its enabled buttons, links and form controls, in document order; a button marked
+ *   `data-nofocus` (a tab's close button) is left out, so the arrow keys and the first focus
+ *   never land on it.
  */
 function items(box: HTMLElement): HTMLElement[] {
-  return [...box.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], select, input')];
+  return [...box.querySelectorAll<HTMLElement>('button:not([disabled]):not([data-nofocus]), a[href], select, input')];
 }
 
 /**

@@ -1625,6 +1625,12 @@ Design: `vscode-multi-root-design.md`. Screenshots: `screenshots/ae-*.png`.
 | AE17. The server stopped, then a window reload | ok: each tab keeps its session and shows the card "The session 5a5f1412 could not be attached again: it no longer runs, and no calu server answered to resume it. Start the calu server, then choose Restart it." with Restart it, New session and Resume a stored conversation…; the tab of a chat that asks and is not in view is marked. The card is below the server help card and needs scrolling in a low side bar |
 | AE18. The server started again, "Restart it" in one tab | ok: that tab's conversation is resumed in a new session. The other tab followed by itself (built after the first run showed that it kept saying "no server answered" until clicked) |
 
+| AE19. Subagent tabs can be closed (requirement 90; the scenario `subagents`) | ok: the finished subagent's tab has a close button, the two tabs with a waiting decision have none. A click on it closes the tab, and "1 closed" appears at the end of the bar; its menu lists the tab and "Restore all", and choosing the tab reopens and shows it. Closing the visible tab shows Main. After a window reload the tab is still closed |
+
+Not done for closing subagent tabs: the scenario `swarm` with the "N finished" menu and
+"Close all finished", a middle click, the Delete key, a closed tab that comes back because
+its subagent needs the user, the subagent's row in Main, the web chat pane.
+
 Not done for remembered sessions: a password with several folders after this change (the
 unit tests cover that a locked bridge is no failure), Detach then reload, "New session" on
 the card, a cancelled resume, the web chat pane with a gone `#session=`.
