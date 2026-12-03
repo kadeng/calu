@@ -215,9 +215,18 @@ Nothing in the note waits for the owner. Its section 10 gives the order and the 
   refused key that comes from the database; no test reaches `calu setup --set-password`
   through the command line (done by hand in the container); the owner's database gets the
   table with the next `sudo calu setup`.
-- **B1.** The Docker network `calu` on the database, `calu credential set user` from
-  standard input for another address, `calu container join` and `list`
-  (`src/calu/containers.py`, a migration for `containers`).
+- **B1. Done** (PLAN D329, `test-plan.md` AI): the network, the login on standard input,
+  `calu container join` and `list`. Tested with real containers under
+  `CALU_DB_PROJECT=calutest-db`, beside the owner's database. Left from it:
+  - The owner's database is created again at its first start with the new code, to join
+    the network. Its files stay; AI2 showed that. Tell the owner before the reinstall.
+  - The choices D329 names wait for the owner.
+  - Not exercised: `join`'s own install of calu from GitHub, step 3a with a yes, a store
+    without a password, a container with user namespaces or with an unprivileged user.
+  - Small: `calu uninstall` leaves the network; the old default network stays behind.
+  - **To test anything with Docker here, always set `CALU_DB_PROJECT`** and separate XDG
+    directories, as `test-plan.md` AI describes. Without them the commands act on the
+    owner's database.
 - **B2.** Scenario 1 end to end, in both arrangements (root only; root and a user), with
   the VSCode extension attached and a real Claude Code on Haiku told to attack calu's
   login. It needs new test containers on this machine's Docker with the Haiku key in

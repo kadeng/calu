@@ -63,6 +63,7 @@ Contributing starts at [AGENTS.md](AGENTS.md).
 - [Several sessions and the herd](#several-sessions-and-the-herd)
 - [From another machine](#from-another-machine)
 - [Calu as root, Claude Code as another user](#calu-as-root-claude-code-as-another-user)
+- [In a dev container](#in-a-dev-container)
 - [Developing Calu inside Calu](#developing-calu-inside-calu)
 - [Troubleshooting](#troubleshooting)
 
@@ -3781,6 +3782,117 @@ Calu chooses the database in this order:
   that is installed in your home directory (`~/.local/bin`, a Node version manager).
 - **Not yet supported:** the RDS variant of the database together with `--user`.
 
+## In a dev container
+
+This section describes how Calu works in a persistent dev container on your machine: a
+container you created once and work in, as root, with VSCode attached or a shell. Read it
+when Claude Code is to run in such a container.
+
+The database stays on the host. The local database of `calu setup --database docker` is also
+on a Docker network of its own, `calu`, where it is called `calu-db` and listens on port 5432.
+A dev container joins that network. Calu then runs inside the container (`calu serve`, the
+sessions, Claude Code, `calu ide`) and logs in to `calu-db:5432`. The sessions of every
+container and of the host are one herd: one `calu sessions`, one web interface.
+
+```
+host: calu setup, calu container join, calu sessions, calu web
+ └─ Docker network "calu"
+      PostgreSQL as calu-db (also on 127.0.0.1:5433 for the host)
+        ▲ calu-db:5432               ▲ calu-db:5432
+      dev container A               dev container B
+        runs calu serve, Claude Code  runs calu serve, Claude Code
+```
+
+No port is published for this, and nothing leaves the machine. A database that was set up
+before the network existed gets it at the next `calu db up` (or the next Calu command that
+starts it). Docker then creates the database's container again; its files stay where they are.
+
+### What you do
+
+```bash
+# on the host, once per machine (most have it already)
+calu setup --database docker
+
+# on the host, once per container; the container must run
+calu container join mydev                 # asks the calu user password once
+
+# in the container (VSCode's terminal there, or docker exec -it mydev bash)
+calu serve --user dev                     # or --user root, see below
+```
+
+`calu container list` shows the containers that joined. Run `calu container join mydev` again
+after an update of Calu on the host (`calu db migrate` first) or a new user password: it
+brings the container up to date and changes nothing that is already right.
+
+### What join does
+
+| Step | What | How |
+|---|---|---|
+| 1 | the database runs and is on the network `calu` | as `calu db up` |
+| 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it |
+| 3 | Calu is installed in the container, in the host's version | the host downloads `install.sh` of the commit its Calu was installed from and runs it in the container as root (`docker exec`); skipped when `calu --version` in the container names that commit |
+| 3a | Claude Code, socat and bubblewrap | names each missing one and asks; on a yes it runs Claude Code's installer and the container's `apt-get`, `dnf` or `apk`; on a no it prints the commands. `--yes` and `--no-install` answer in advance |
+| 4 | the `user` login for `calu-db:5432` | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
+| 5 | the checker keys | nothing to copy: the container reads them from the database with its login and the user password ([Keys in the database](#keys-in-the-database)). Only a store without a user password gets a copy of the env file, as `/etc/calu/.env`, mode 600 |
+| 6 | a check | `calu doctor` in the container; its report is printed |
+| 7 | a record | a row of the table `containers` (host, name, id, when) |
+
+Besides the network and Calu's own files, `join` installs only what you agreed to in step 3a.
+
+The installer needs network access in the container (GitHub and PyPI). Without it, step 3
+fails and `join` stops there; install Calu in the container yourself and run `join` again.
+When the host's Calu was installed from a local checkout or as an editable install, it records
+no commit the container can reach; name one:
+
+```bash
+calu container join mydev --calu-ref main --calu-source https://github.com/kadeng/calu
+```
+
+### Root in the container: two arrangements
+
+Calu needs `--user` when it runs as root, so that the choice is made on purpose. `join` says
+which arrangements the container allows; it prescribes neither, and it creates no user.
+
+| | Everything as root | Root, and an unprivileged user |
+|---|---|---|
+| The container has | root only | root and a user such as `dev`, maybe with sudo |
+| Command | `calu serve --user root` | `calu serve --user dev` as root |
+| Claude Code runs as | root, like Calu | `dev` |
+| What keeps an agent from Calu's login, keys and process | Claude Code's sandbox and permission system, and Calu's built-in rules and checkers; nothing of the operating system | the operating system: Calu's files belong to root (`/etc/calu`, `/var/lib/calu`); the sandbox and the checkers on top |
+
+With an unprivileged user, VSCode may write as root while Claude writes as `dev`, so a file one
+of them created may not be writable for the other. Attach VSCode as `dev` too, or give `dev`
+the checkout through a shared group and a default ACL.
+
+### The sandbox in a container
+
+Claude Code's sandbox needs bubblewrap, and bubblewrap needs user namespaces. A container
+started with Docker's defaults has none. It has them when it was created with
+`--security-opt seccomp=unconfined`, on a host with AppArmor also
+`--security-opt apparmor=unconfined`. These options cannot be added to a container that exists.
+
+`join` never changes the sandbox setting. It tries to create a user namespace in the container
+and says what it found:
+
+| The container | What join says |
+|---|---|
+| has user namespaces, bubblewrap and socat | the sandbox can run; leave it on (recommended) |
+| has user namespaces, the packages are missing | offers to install them (step 3a) |
+| has no user namespaces | only a new container changes that: create it again with the two options, or switch the sandbox off (`calu setup --no-sandbox`, or the setting `claude.sandbox.enabled` of the project). With everything as root it adds what then protects Calu |
+
+A session that finds the sandbox on and unable to start refuses to start and says why.
+
+### A second database for tests
+
+The Docker names come from one place. The variable `CALU_DB_PROJECT` is a testing aid: set to
+a compose project name that ends in `-db`, for example `calutest-db`, it makes Calu use that
+project, the network `calutest` and the alias `calutest-db` instead of `calu-db`, `calu` and
+`calu-db`. A throwaway database can then run beside the real one. Give it its own credential
+store (`XDG_CONFIG_HOME`), its own data directory and its own port at `calu setup` (`--port`).
+`calu uninstall` refuses to run while the variable is set, since it knows only the default
+names. A limit of this testing aid: the built-in rule about Calu's database container knows
+only the default names, not the ones the variable selects.
+
 ## Developing Calu inside Calu
 
 This section describes a setup in which a Calu session works on Calu's own repository. Read it
@@ -4043,7 +4155,8 @@ logins:
 | `calu setup` | choose the database, migrate, create the logins, load the default checkers |
 | `calu doctor [DIR]` | report what is in place and what a session would miss |
 | `calu db up\|down\|migrate\|reset` | the local database and schema migrations |
-| `calu credential list\|set\|remove` | the encrypted credential store |
+| `calu credential list\|set\|remove` | the encrypted credential store; `set NAME --entry` stores an entry given on standard input |
+| `calu container join NAME`, `calu container list` | join a running dev container to the local database; the joined containers ([In a dev container](#in-a-dev-container)) |
 | `calu uninstall [--dry-run]` | remove Calu, its logins, state and local database from this machine (as root: the root installation) |
 
 **For programs**

@@ -11,23 +11,94 @@ container's environment.
 
 `ensure_running` starts a stopped container when a calu command needs the database, so nobody
 has to run `calu db up` before `calu run`.
+
+The database is also on a Docker network of its own, `calu`, where it is called `calu-db` and
+listens on port 5432 (`agent/records/notes/dev-containers-design.md`, section 3). A dev
+container that joins that network reaches it there (`calu container join`). calu creates the
+network itself (`ensure_network`), so that `calu db down` does not remove it while dev
+containers are connected to it. A database created before the network existed gets it at its
+next start: `docker compose up` then creates the container again; its files stay where they
+are.
+
+The Docker names come from one place, `names`. The environment variable `PROJECT_ENV` selects
+another compose project, from which the network and the alias are derived, so that a second,
+throwaway database can be tested beside a real one on the same machine.
 """
 
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from calu.db.target import VOLUME_DATA, DockerBlock, PasswordAuth, Target
+from calu.db.target import VOLUME_DATA, DockerBlock, PasswordAuth, Target, TargetError
 
 PROJECT = "calu-db"
+"""The compose project of the local database when `PROJECT_ENV` is not set."""
 VOLUME = f"{PROJECT}_data"
+"""The named volume an early `calu db up` created, of the default project."""
 OWNER = "calu_owner"
 DATABASE = "calu"
 DEFAULT_PORT = 5433
+"""The port on 127.0.0.1 of a new local database; `calu setup --port` chooses another one."""
+
+NETWORK_PORT = 5432
+"""The port the database listens on in its Docker network."""
+
+PROJECT_ENV = "CALU_DB_PROJECT"
+"""A testing aid: the compose project to use instead of `PROJECT`. It must end in `-db`; the
+network is the name without `-db`, the alias the name itself (`names`)."""
+
+
+@dataclass(frozen=True)
+class DockerNames:
+    """The Docker names of the local database."""
+
+    project: str
+    """The compose project, e.g. "calu-db"; its container is `<project>-postgres-1`."""
+    network: str
+    """The Docker network dev containers join, e.g. "calu"."""
+    alias: str
+    """The database's host name in that network, e.g. "calu-db"."""
+    volume: str
+    """The named volume of an early `calu db up`, e.g. "calu-db_data"."""
+
+
+def names(environ: Mapping[str, str] | None = None) -> DockerNames:
+    """Return the Docker names of the local database.
+
+    Without `PROJECT_ENV`: the project "calu-db", the network "calu", the alias "calu-db".
+    With it set to e.g. "calutest-db": the project "calutest-db", the network "calutest",
+    the alias "calutest-db".
+
+    Args:
+        environ: The environment to read `PROJECT_ENV` from; None reads `os.environ`.
+
+    Returns:
+        The names.
+
+    Raises:
+        DockerError: If `PROJECT_ENV` is set to something else than lower-case letters,
+            digits, `-` and `_` that starts with a letter or digit and ends in `-db`.
+    """
+    env = os.environ if environ is None else environ
+    project = env.get(PROJECT_ENV) or PROJECT
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*-db", project) or project == "-db":
+        raise DockerError(
+            f"{PROJECT_ENV} must be a compose project name that ends in -db (e.g. calutest-db), "
+            f"not {project!r}"
+        )
+    return DockerNames(
+        project=project,
+        network=project.removesuffix("-db"),
+        alias=project,
+        volume=f"{project}_data",
+    )
 
 
 class DockerError(Exception):
@@ -72,12 +143,12 @@ def volume_exists() -> bool:
     """Tell whether the named data volume exists, i.e. a database was initialized in it.
 
     Returns:
-        True if the volume `calu-db_data` exists.
+        True if the volume `calu-db_data` (`DockerNames.volume`) exists.
 
     Raises:
-        DockerError: If docker is not installed.
+        DockerError: If docker is not installed, or `PROJECT_ENV` is invalid.
     """
-    return _run(["docker", "volume", "inspect", VOLUME]).returncode == 0
+    return _run(["docker", "volume", "inspect", names().volume]).returncode == 0
 
 
 def default_data_dir() -> Path:
@@ -254,8 +325,9 @@ def container_data() -> str | None:
         asked (the start that follows reports that).
     """
     try:
+        project = names().project
         found = _run(
-            ["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"]
+            ["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={project}"]
         )
         ids = found.stdout.split()
         if found.returncode != 0 or not ids:
@@ -283,15 +355,96 @@ def container_data() -> str | None:
     return None
 
 
+def ensure_network() -> bool:
+    """Create the Docker network of the local database if it does not exist.
+
+    The network is calu's, not the compose project's: `calu db down` leaves it, so dev
+    containers that joined it stay connected while the database is stopped.
+
+    Side effect: `docker network create <network>` when `docker network inspect` does not
+    find it.
+
+    Returns:
+        True if the network was created, False if it existed.
+
+    Raises:
+        DockerError: If docker is missing, refuses to create the network, or `PROJECT_ENV`
+            is invalid.
+    """
+    network = names().network
+    if _run(["docker", "network", "inspect", network]).returncode == 0:
+        return False
+    result = _run(["docker", "network", "create", network])
+    if result.returncode != 0:
+        raise DockerError(result.stderr.strip() or result.stdout.strip())
+    return True
+
+
+def compose_env(port: int, owner_password: str) -> dict[str, str]:
+    """Return the variables the compose file reads.
+
+    Args:
+        port: Host port on 127.0.0.1.
+        owner_password: The owner password for a first start; "" otherwise.
+
+    Returns:
+        `CALU_DB_PORT`, `CALU_DB_OWNER_PASSWORD`, and the network and the alias of `names`
+        (`CALU_DB_NETWORK`, `CALU_DB_ALIAS`).
+
+    Raises:
+        DockerError: If `PROJECT_ENV` is invalid.
+    """
+    found = names()
+    return {
+        "CALU_DB_PORT": str(port),
+        "CALU_DB_OWNER_PASSWORD": owner_password,
+        "CALU_DB_NETWORK": found.network,
+        "CALU_DB_ALIAS": found.alias,
+    }
+
+
+def network_login(login: Target) -> Target:
+    """Describe the same password login as a dev container in the network reaches it.
+
+    The role, the database and the password stay. The address becomes the database's alias
+    in its network, port `NETWORK_PORT`. The login keeps `require_auth=scram-sha-256`, so a
+    program that answers under that name without knowing the password is refused. It gets
+    no TLS requirement: calu's container has no certificate, and the network does not
+    leave the machine.
+
+    Args:
+        login: A login of the local database, as this machine stores it.
+
+    Returns:
+        The login of the variant `server` for `<alias>:5432`.
+
+    Raises:
+        TargetError: If the login does not use a password.
+        DockerError: If `PROJECT_ENV` is invalid.
+    """
+    if not isinstance(login.auth, PasswordAuth):
+        raise TargetError("only a password login can be handed to a dev container")
+    conninfo = {
+        "host": names().alias,
+        "port": str(NETWORK_PORT),
+        "dbname": login.conninfo.get("dbname", DATABASE),
+        "user": login.user,
+        "require_auth": "scram-sha-256",
+    }
+    return Target(variant="server", conninfo=conninfo, auth=login.auth)
+
+
 def up(
     port: int = DEFAULT_PORT, owner_password: str | None = None, data: str = VOLUME_DATA
 ) -> None:
-    """Start the container and wait until PostgreSQL accepts connections.
+    """Start the container on its network and wait until PostgreSQL accepts connections.
 
-    Side effects: after a start with an owner password the container is created a second time
-    without it, so the password is in the container's configuration only while the cluster
-    is being initialized. Once the server accepts connections, `harden` edits the container's
-    `pg_hba.conf` so that every login needs a password, and reloads the server.
+    Side effects: creates the network (`ensure_network`) before the start. A container
+    created before the network existed is created again by `docker compose up` to join it;
+    its files stay. After a start with an owner password the container is created a second
+    time without it, so the password is in the container's configuration only while the
+    cluster is being initialized. Once the server accepts connections, `harden` edits the
+    container's `pg_hba.conf` so that every login needs a password, and reloads the server.
 
     Args:
         port: Host port on 127.0.0.1.
@@ -303,13 +456,13 @@ def up(
     Raises:
         ValueError: If nothing is initialized at `data` and no owner password is given: a
             start without one never creates a new, empty database.
-        DockerError: If docker is missing, `docker compose up` fails, or a container of the
-            local database exists whose files are somewhere else than `data` (nothing is
-            started or changed then).
+        DockerError: If docker is missing, `PROJECT_ENV` is invalid, the network cannot be
+            created, `docker compose up` fails, or a container of the local database exists
+            whose files are somewhere else than `data` (nothing is started or changed then).
     """
     if owner_password is None and not initialized(data):
         raise ValueError("the first start needs the owner password")
-    env = {"CALU_DB_PORT": str(port), "CALU_DB_OWNER_PASSWORD": owner_password or ""}
+    env = compose_env(port, owner_password or "")
     mount = mount_of(data)
     wanted = str(mount) if mount is not None else VOLUME_DATA
     existing = container_data()
@@ -326,7 +479,10 @@ def up(
         )
     if mount is not None:
         env["CALU_DB_DATA"] = str(mount)
-    command = ["docker", "compose", "-f", str(compose_file()), "-p", PROJECT, "up", "-d", "--wait"]
+    # The compose file names the network as external: it has to exist before the start.
+    ensure_network()
+    project = names().project
+    command = ["docker", "compose", "-f", str(compose_file()), "-p", project, "up", "-d", "--wait"]
     result = _run(command, env)
     if result.returncode != 0:
         raise DockerError(result.stderr.strip() or result.stdout.strip())
@@ -420,10 +576,11 @@ def set_restart(stop_with_server: bool) -> None:
         stop_with_server: The setting.
 
     Raises:
-        DockerError: If docker is missing or refuses the update.
+        DockerError: If docker is missing or refuses the update, or `PROJECT_ENV` is invalid.
     """
+    project = names().project
     found = _run(
-        ["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"]
+        ["docker", "ps", "-a", "-q", "--filter", f"label=com.docker.compose.project={project}"]
     )
     ids = found.stdout.split()
     if found.returncode != 0 or not ids:
@@ -460,7 +617,7 @@ def harden() -> None:
     Side effects: edits pg_hba.conf in the container's data directory and reloads the server.
 
     Raises:
-        DockerError: If the edit or the reload fails.
+        DockerError: If the edit or the reload fails, or `PROJECT_ENV` is invalid.
     """
     result = _run(
         [
@@ -469,7 +626,7 @@ def harden() -> None:
             "-f",
             str(compose_file()),
             "-p",
-            PROJECT,
+            names().project,
             "exec",
             "-T",
             "postgres",
@@ -483,11 +640,16 @@ def harden() -> None:
 
 
 def down() -> None:
-    """Stop and remove the container; the data volume is kept.
+    """Stop and remove the container; the data volume and the network are kept.
+
+    The network is external to the compose project (`ensure_network`), so dev containers
+    connected to it stay connected.
 
     Raises:
-        DockerError: If docker is missing or `docker compose down` fails.
+        DockerError: If docker is missing, `docker compose down` fails, or `PROJECT_ENV` is
+            invalid.
     """
-    result = _run(["docker", "compose", "-f", str(compose_file()), "-p", PROJECT, "down"])
+    command = ["docker", "compose", "-f", str(compose_file()), "-p", names().project, "down"]
+    result = _run(command)
     if result.returncode != 0:
         raise DockerError(result.stderr.strip() or result.stdout.strip())
