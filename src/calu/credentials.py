@@ -131,6 +131,75 @@ def _derive_key(password: str | bytes | bytearray, salt: bytes, params: KdfParam
     )
 
 
+def encrypt_entry(
+    name: str, secret: str | bytes | bytearray, password: str | bytes | bytearray, kdf: KdfParams
+) -> dict[str, object]:
+    """Encrypt one secret into an entry of the store's format (`kdf` "argon2id").
+
+    The name is the associated data, so the entry decrypts only under the same name.
+    `calu.keys` stores the same entries in the database.
+
+    Args:
+        name: The entry's name.
+        secret: The secret.
+        password: The password the entry will need.
+        kdf: The Argon2id cost parameters, recorded in the entry.
+
+    Returns:
+        The entry: kdf, cost parameters, salt, nonce and ciphertext (base64), as JSON values.
+    """
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(12)
+    key = _derive_key(password, salt, kdf)
+    ciphertext = AESGCM(key).encrypt(nonce, _as_bytes(secret), name.encode())
+    return {
+        "kdf": "argon2id",
+        "time_cost": kdf.time_cost,
+        "memory_cost": kdf.memory_cost,
+        "parallelism": kdf.parallelism,
+        "salt": base64.b64encode(salt).decode(),
+        "nonce": base64.b64encode(nonce).decode(),
+        "ciphertext": base64.b64encode(ciphertext).decode(),
+    }
+
+
+def decrypt_entry(
+    name: str, entry: dict[str, object], password: str | bytes | bytearray
+) -> bytearray:
+    """Decrypt an encrypted entry (`encrypt_entry`) with its password.
+
+    Args:
+        name: The entry's name; it must be the name the entry was encrypted under.
+        entry: The entry.
+        password: The password.
+
+    Returns:
+        The secret. The caller should `wipe` it after use.
+
+    Raises:
+        WrongPassword: If the password is wrong, or the entry or its name was changed.
+        CorruptStore: If the entry is not an "argon2id" entry or lacks a field.
+    """
+    try:
+        if entry["kdf"] != "argon2id":
+            raise CorruptStore(f"{name}: unknown kdf {entry['kdf']!r}")
+        params = KdfParams(
+            time_cost=int(entry["time_cost"]),  # type: ignore[arg-type]
+            memory_cost=int(entry["memory_cost"]),  # type: ignore[arg-type]
+            parallelism=int(entry["parallelism"]),  # type: ignore[arg-type]
+        )
+        salt = base64.b64decode(str(entry["salt"]))
+        nonce = base64.b64decode(str(entry["nonce"]))
+        ciphertext = base64.b64decode(str(entry["ciphertext"]))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise CorruptStore(f"{name}: {exc}") from exc
+    key = _derive_key(password, salt, params)
+    try:
+        return bytearray(AESGCM(key).decrypt(nonce, ciphertext, name.encode()))
+    except InvalidTag as exc:
+        raise WrongPassword(name) from exc
+
+
 class CredentialStore:
     """Reads and writes the encrypted credential file.
 
@@ -280,20 +349,9 @@ class CredentialStore:
             }
             self._write(entries)
             return
-        salt = secrets.token_bytes(16)
-        nonce = secrets.token_bytes(12)
-        key = _derive_key(password, salt, self.kdf)
-        ciphertext = AESGCM(key).encrypt(nonce, _as_bytes(secret), name.encode())
+        encrypted = encrypt_entry(name, secret, password, self.kdf)
         entries = self._read()
-        entries[name] = {
-            "kdf": "argon2id",
-            "time_cost": self.kdf.time_cost,
-            "memory_cost": self.kdf.memory_cost,
-            "parallelism": self.kdf.parallelism,
-            "salt": base64.b64encode(salt).decode(),
-            "nonce": base64.b64encode(nonce).decode(),
-            "ciphertext": base64.b64encode(ciphertext).decode(),
-        }
+        entries[name] = encrypted
         self._write(entries)
 
     def load(self, name: str, password: str | bytes | bytearray | None = None) -> bytearray:
@@ -326,24 +384,7 @@ class CredentialStore:
                 raise CorruptStore(f"{name}: {exc}") from exc
         if password is None:
             raise CorruptStore(f"{name} is encrypted and was read without a password")
-        try:
-            if entry["kdf"] != "argon2id":
-                raise CorruptStore(f"{name}: unknown kdf {entry['kdf']!r}")
-            params = KdfParams(
-                time_cost=int(entry["time_cost"]),  # type: ignore[arg-type]
-                memory_cost=int(entry["memory_cost"]),  # type: ignore[arg-type]
-                parallelism=int(entry["parallelism"]),  # type: ignore[arg-type]
-            )
-            salt = base64.b64decode(str(entry["salt"]))
-            nonce = base64.b64decode(str(entry["nonce"]))
-            ciphertext = base64.b64decode(str(entry["ciphertext"]))
-        except (KeyError, ValueError, TypeError) as exc:
-            raise CorruptStore(f"{name}: {exc}") from exc
-        key = _derive_key(password, salt, params)
-        try:
-            return bytearray(AESGCM(key).decrypt(nonce, ciphertext, name.encode()))
-        except InvalidTag as exc:
-            raise WrongPassword(name) from exc
+        return decrypt_entry(name, entry, password)
 
     def remove(self, name: str) -> bool:
         """Delete the entry `name`.

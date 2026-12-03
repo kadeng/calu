@@ -14,7 +14,8 @@
 #      is `user-pw`; it protects the logins `user` and `db-admin`. A store without `db-admin`
 #      (an earlier setup failed, or a calu from before the one user login stored it) starts
 #      again from an empty database: the database `calu_pw` is dropped, and so are the roles
-#      `calu_session`, `calu_operator` and `calu_admin` on that cluster.
+#      `calu_session`, `calu_operator` and `calu_admin` on that cluster. A complete store
+#      from an earlier run gets `calu setup` again, which applies newer migrations.
 #   3. Starts uitest/fake_server.py for that store in the tmux session `calu-fake-pw`.
 #   4. Writes ~/pwstore/calu: a wrapper that runs calu with those XDG directories. An editor
 #      plugin reaches the store with the setting "calu command" = /home/cua/pwstore/calu.
@@ -71,6 +72,9 @@ if [ ! -s "$STORE/config/calu/credentials.json" ] || ! grep -q '"db-admin"' "$ST
     # password twice.
     printf 'calu-uitest\nuser-pw\nuser-pw\n' | "$STORE/calu" setup --database server \
         --host 127.0.0.1 --port 5433 --dbname calu_pw --user calu_owner --sslmode disable
+else
+    # A store from an earlier run: `calu setup` applies the migrations of a newer calu.
+    printf 'user-pw\n' | "$STORE/calu" setup >/dev/null
 fi
 (cd "$HOME/work/demo" && printf 'user-pw\n' | "$STORE/calu" project add . --name demo >/dev/null 2>&1 || true)
 

@@ -26,18 +26,21 @@ inserts into that frame (`disguise_within` leaves them as written); the reasons 
 of the gate itself; tool results; the user's own words; and what calu writes to its logs, its
 database, its clients or the escalations a person reads.
 
-Inside a checker's own words the name is replaced everywhere, also where it is part of a
-path: a checker that writes `src/calu/session.py` reaches Claude with the cover name in that
-path, which then names no file. Seen with a real Claude Code on 2026-12-03
-(agent/records/notes/test-plan.md, section AD); what to do about it is the owner's decision.
+Inside a checker's own words a path keeps the real name (the owner, 2026-12-03,
+requirement 100): with the cover name in it, `src/calu/session.py` named no file, as a real
+Claude Code said (agent/records/notes/test-plan.md, section AD). `NAME` leaves out the name
+next to a slash. A dotted module name such as `calu.homes` is still replaced.
 """
 
 import re
 from collections.abc import Iterable
 
-NAME = re.compile(r"(?<![A-Za-z0-9_])calu(?![A-Za-z0-9_])", re.IGNORECASE)
-"""The word "calu" in any capitalization, not as part of a longer word: "calu's", "Calu",
-"CALU" and "calu-claude" match; "calulate", "calu_admin" and "mycalu" do not."""
+NAME = re.compile(r"(?<![A-Za-z0-9_/])calu(?![A-Za-z0-9_/])", re.IGNORECASE)
+"""The word "calu" in any capitalization, not as part of a longer word or of a path. These
+match: "calu's", "Calu", "CALU", "calu-claude" and "calu.homes". These do not: "calulate",
+"calu_admin" and "mycalu"; and the name next to a slash, as in "src/calu/session.py",
+"/etc/calu" and "calu/web". Claude has to find such a file, so its path stays the real one
+(requirement 100)."""
 
 COVER = "".join(("ca", "ro"))
 """The name Claude reads instead, and the name of the decoy folders without its dot. Joined

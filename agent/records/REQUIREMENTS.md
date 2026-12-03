@@ -923,8 +923,14 @@ broken down or extended. Derived requirements and design decisions belong in
     remember correctly, the honesty checker supports worktrees, but is this tested? Check
     before enabling." After the check found an open case: "I see you were having issues
     with worktrees for subagents, maybe let's consider this a high-prio work item in the
-    plan to make sure this works and then enable it by default."
-100. An Android app (stated 2026-12-03): "In a separate branch: Build an android application
+    plan to make sure this works and then enable it by default." After the checks with a
+    real Claude Code and the owner's reinstall (2026-12-03): "You may enable worktrees for
+    subagents, but please if possible make this a calu setting that can be toggled."
+100. A path in a checker's words keeps calu's name (stated 2026-12-03, asked whether a path
+    such as `src/calu/x.py` in a checker's own words should keep the real name, because
+    Claude was given a path with the cover name in it that names no file): "Paths in a
+    checkers words need to keep calu, yes."
+101. An Android app (stated 2026-12-03): "In a separate branch: Build an android application
     that can serve as a calu mobile UI through an SSH connection. It should connect to a
     remote server through SSH with it's own ( client-side generated ) SSH key ( which can be
     regenerated at will, but not uploaded, and whose public key can be copied to the
@@ -938,8 +944,9 @@ broken down or extended. Derived requirements and design decisions belong in
     should live below extensions/android". And: "Importantly, it should not open a port for
     the entire Android network stack, the DB should just be useable by the app itself. Not
     sure if that's easily possible, but please find a way." And: "As long as the credentials
-    are isolated in the app, it's fine."
-101. Binary files are not part of honesty reviews (stated 2026-12-03, when the Gradle wrapper's
+    are isolated in the app, it's fine." And, when it was built: "Mention the app in the
+    readme".
+102. Binary files are not part of honesty reviews (stated 2026-12-03, when the Gradle wrapper's
     `.jar` of the Android app stopped a commit as unreviewed): "please fix: a jar file is seen
     as unreviewed, this must be excluded from honesty reviews as a binary".
 

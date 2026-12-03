@@ -236,7 +236,7 @@ extensions/android/scripts/e2e.sh --password
 The bridge requests the app uses are tested in the database layer
 (`tests/db/test_ide_herd_db.py`). What each layer covers is in
 `extensions/android/README.md`; the record of the runs and what was not tested is
-`agent/records/notes/test-plan.md` section AG.
+`agent/records/notes/test-plan.md` section AH.
 
 ## Running a part of the suite, and running it faster (measured 2026-11-18)
 

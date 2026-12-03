@@ -75,10 +75,20 @@ def test_the_name_is_replaced_in_any_capitalization_and_only_as_a_word() -> None
     assert disguise("calu checks; Calu's note; CALU; cAlU") == (
         f"{COVER} checks; {COVER.capitalize()}'s note; {COVER.upper()}; {mixed}"
     )
-    assert disguise("~/.config/calu and calu-claude") == f"~/.config/{COVER} and {COVER}-claude"
+    assert disguise("run calu-claude") == f"run {COVER}-claude"
     assert (
         disguise("calculate, calu_admin, mycalu, calu2") == "calculate, calu_admin, mycalu, calu2"
     )
+
+
+def test_a_path_keeps_the_real_name() -> None:
+    """Requirement 100: Claude has to find the file a checker names, so the name next to a
+    slash stays. The name at the end of a sentence and in a dotted module name is replaced."""
+    paths = "See src/calu/session.py, ~/.config/calu, /etc/calu. Also calu/web."
+    assert disguise(paths) == paths
+    assert disguise("Asked by calu.") == f"Asked by {COVER}."
+    assert disguise("the module calu.homes") == f"the module {COVER}.homes"
+    assert disguise("calu wrote src/calu/x.py.") == f"{COVER} wrote src/calu/x.py."
 
 
 def test_only_the_parts_within_a_text_are_replaced() -> None:

@@ -16,7 +16,7 @@ See agent/records/PLAN.md phase 3.
 
 The Claude Code process never gets calu's secrets: the connection string is in no environment
 variable, command line or file that calu hands to it, the checker API keys are blanked in its
-environment (`calu.config.load_secrets`, `SdkRunner.hidden_env`), and its sandbox hides
+environment (`calu.keys.load`, `SdkRunner.hidden_env`), and its sandbox hides
 `~/.config/calu` (agent/records/PLAN.md D15).
 
 What "the credentials are dropped before Claude Code starts" (REQUIREMENTS 16) means here: the
@@ -53,7 +53,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -63,12 +63,12 @@ import anyio.to_thread
 import psycopg
 from pydantic import ValidationError
 
-from calu import asuser, herd, localsocket, preflight
+from calu import asuser, herd, keys, localsocket, preflight
 from calu.bus import Bus
 from calu.claude.runner import ClaudeRunner, Fork
 from calu.claude.transcripts import turn_texts, user_inputs
 from calu.clock import ClockWatch
-from calu.config import AutoEscalate, ClaudeConfig, load_secrets
+from calu.config import AutoEscalate, ClaudeConfig
 from calu.credentials import wipe
 from calu.db import (
     CONFIG_CHANGED,
@@ -957,11 +957,15 @@ async def run_session(
     checker_models: dict[str, str | Model] | None = None,
     on_serving: Serving | None = None,
     on_event: EventSink | None = None,
+    database_keys: Mapping[str, str] | None = None,
 ) -> int:
     """Run one session until it ends, and report what happened.
 
     Side effects:
 
+    - It loads the checker keys into `os.environ` (`calu.keys.load`): the environment's,
+      then the env file's, then `database_keys` for the names still unset. All their names
+      are hidden from Claude Code.
     - With `options.run_as`, it switches the process's file access and the programs it starts
       to that user for good (`calu.asuser.enter`). The caller has run `calu.asuser.prepare`.
     - It clears the process's "dumpable" flag (`harden_process`). `calu run` has done that
@@ -987,6 +991,8 @@ async def run_session(
             With `options.quiet`, the token is not printed and only `on_serving` gets it.
         on_event: Awaited with every event of the session, the conversation included, after
             the clients and the console got it (a supervisor or a test uses it); None for none.
+        database_keys: The decrypted checker keys of the database (`calu.keys.fetch`); None
+            for none.
 
     Returns:
         0 if the session ended normally, 1 if it failed or could not start (the reason was
@@ -995,7 +1001,7 @@ async def run_session(
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
     """
-    hidden = load_secrets()
+    hidden = keys.load(database_keys or {})
     harden_process()
     if options.run_as is not None:
         # After the checker keys were read as root; from here on, calu's own file access

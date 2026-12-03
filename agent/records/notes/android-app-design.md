@@ -1,6 +1,6 @@
 # The Android app: design
 
-The owner's words are requirement 100. The decisions are PLAN D325. The user's description is
+The owner's words are requirement 101. The decisions are PLAN D326. The user's description is
 `extensions/android/README.md`; this note holds what the next agent needs beyond it: why the
 app is built this way, the protocol, and what was left out. Built on the branch
 `feature/android-app`, 2026-12-03.
@@ -151,4 +151,4 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 ## 9. Tests
 
 `extensions/android/README.md`, "Building and testing", names the three layers;
-`test-plan.md` AG is the record of the runs. The server side is `tests/db/test_ide_herd_db.py`.
+`test-plan.md` AH is the record of the runs. The server side is `tests/db/test_ide_herd_db.py`.
