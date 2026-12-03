@@ -141,12 +141,13 @@ def test_calu_run_starts_a_stopped_local_database_after_the_password(
         order.append(f"docker {block.port} {block.data}")
         return True
 
-    async def fake_session(url: bytearray, options: object) -> int:
+    async def fake_session(url: bytearray, options: object, **_kwargs: object) -> int:
         order.append(f"session as {Target.parse(url).user}")
         return 0
 
     monkeypatch.setattr(local, "ensure_running", ensure)
     monkeypatch.setattr(cli, "run_session", fake_session)
+    monkeypatch.setattr(cli, "_database_keys", lambda _login: {})
     monkeypatch.setattr(cli, "harden_process", lambda: order.append("hardened"))
     argv = ["run", str(tmp_path), "--batch", "-p", "x"]
     assert run_cli(monkeypatch, store, argv, "wrong\n" * logins.MAX_ATTEMPTS) == 1
