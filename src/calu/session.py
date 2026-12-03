@@ -4884,8 +4884,9 @@ class Session:
     def _settings_notice(self) -> str:
         """Give the settings note when the main agent has not read this version of it.
 
-        The note says whether the checkers run, when an edit is checked and what code
-        honesty does (`calu.briefing.settings_note`). It goes as hook context of the main
+        The note says whether the checkers run, when an edit is checked, what code honesty
+        does and whether git worktrees are allowed (`calu.briefing.settings_note`). It goes
+        as hook context of the main
         agent's first checked tool call of a run, whatever the verdict, and again whenever
         it would read differently, whatever changed the settings: a reload of the stored
         ones, or a client that switched the checkers for this session. As context of a call

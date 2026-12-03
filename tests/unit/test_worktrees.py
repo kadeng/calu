@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from calu.checkers import Step
-from calu.checkouts import Checkout, Checkouts, parse_worktrees
+from calu.checkouts import Checkout, Checkouts, asks_for_worktree, parse_worktrees
 
 pytestmark = pytest.mark.anyio
 
@@ -72,6 +72,16 @@ def worktree(root: Path, name: str) -> Path:
 
 
 # ------------------------------------------------------------------ U1: the registry
+
+
+def test_the_calls_that_make_a_worktree_are_recognised() -> None:
+    """`EnterWorktree` and a subagent with isolation "worktree" make one; a subagent without
+    isolation and a shell command do not count."""
+    assert asks_for_worktree("EnterWorktree", {"name": "wta"})
+    assert asks_for_worktree("Agent", {"prompt": "x", "isolation": "worktree"})
+    assert asks_for_worktree("Task", {"prompt": "x", "isolation": "worktree"})
+    assert not asks_for_worktree("Agent", {"prompt": "x"})
+    assert not asks_for_worktree("Bash", {"command": "git worktree add ../w"})
 
 
 def test_u1_porcelain_is_parsed_with_branches_and_detached_heads() -> None:

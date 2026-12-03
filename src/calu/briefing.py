@@ -141,6 +141,15 @@ HONESTY_MODES = {
 APPEAL = "An appeal of honesty marks is offered (#honesty-appeal)."
 """The sentence while an appeal is offered (`honesty.appeals_per_session` above 0)."""
 
+WORKTREES = {
+    True: 'Git worktrees are allowed: a subagent may be started with isolation "worktree".',
+    False: (
+        'Git worktrees are switched off: a subagent started with isolation "worktree" and '
+        "the EnterWorktree tool are refused. Work in the project's checkout."
+    ),
+}
+"""Whether Claude Code may make git worktrees of its own, per the setting `worktrees`."""
+
 
 def settings_note(config: Config) -> str:
     """Word the settings in force, for the note to Claude's main agent.
@@ -150,10 +159,10 @@ def settings_note(config: Config) -> str:
 
     Returns:
         `SETTINGS_HEAD`, then one sentence each: whether the checkers run, when an edit of
-        the edit tools is checked (while they run), the honesty mode, and the appeal while
-        `honesty.appeals_per_session` is above 0 and honesty is not "off". The whole note is
-        worded with the cover name for calu (`calu.disguise.COVER`), as the briefing that
-        names it.
+        the edit tools is checked (while they run), the honesty mode, the appeal while
+        `honesty.appeals_per_session` is above 0 and honesty is not "off", and whether git
+        worktrees are allowed (the setting `worktrees`). The whole note is worded with the cover
+        name for calu (`calu.disguise.COVER`), as the briefing that names it.
     """
     checked = not config.auto_escalate.unchecked
     honesty = config.honesty
@@ -163,4 +172,5 @@ def settings_note(config: Config) -> str:
     parts.append(HONESTY_MODES[honesty.mode])
     if honesty.mode != "off" and honesty.appeals_per_session:
         parts.append(APPEAL)
+    parts.append(WORKTREES[config.worktrees])
     return disguise(" ".join(parts))
