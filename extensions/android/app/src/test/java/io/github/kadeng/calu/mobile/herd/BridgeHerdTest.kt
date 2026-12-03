@@ -1,0 +1,182 @@
+package io.github.kadeng.calu.mobile.herd
+
+import io.github.kadeng.calu.mobile.rpc.RpcClient
+import io.github.kadeng.calu.mobile.rpc.RpcClosed
+import io.github.kadeng.calu.mobile.rpc.RpcError
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A scripted bridge: it answers each request at once with what [answers] holds for its
+ * method (the JSON of a `result`, or of an `error` if it starts with `{"code"`), and keeps
+ * the requests it got.
+ */
+private class ScriptedBridge(private val answers: Map<String, String>) {
+    /** The requests the client sent: method and params. */
+    val requests = mutableListOf<Pair<String, JsonObject>>()
+
+    val rpc: RpcClient = RpcClient(::answer)
+
+    private fun answer(line: String) {
+        val request = Json.parseToJsonElement(line).jsonObject
+        val id = request.getValue("id").jsonPrimitive.int
+        val method = request.getValue("method").jsonPrimitive.content
+        requests.add(method to request.getValue("params").jsonObject)
+        val answer = answers[method] ?: """{"code":-32601,"message":"no method $method"}"""
+        val member = if (answer.startsWith("{\"code\"")) "error" else "result"
+        rpc.feed("""{"jsonrpc":"2.0","id":$id,"$member":$answer}""")
+    }
+}
+
+class BridgeHerdTest {
+    private fun herd(vararg answers: Pair<String, String>): Pair<BridgeHerd, ScriptedBridge> {
+        val bridge = ScriptedBridge(answers.toMap())
+        return BridgeHerd(bridge.rpc) to bridge
+    }
+
+    @Test
+    fun theGreetingNamesTheClientAndReturnsTheServersVersion() = runTest {
+        val (herd, bridge) = herd(
+            "ide.initialize" to """{"bridge_version":"0.9.1","capabilities":["cwd","ping","herd"]}""",
+        )
+        assertEquals("0.9.1", herd.initialize())
+        assertEquals("android", bridge.requests.single().second.getValue("client").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aBridgeWithoutTheHerdRequestsIsTooOld() = runTest {
+        val (herd, _) = herd("ide.initialize" to """{"bridge_version":"0.8.0","capabilities":["cwd","ping"]}""")
+        val failure = runCatching { herd.initialize() }.exceptionOrNull()
+        assertTrue(failure is TooOld)
+        assertTrue(failure!!.message!!.contains("0.8.0"))
+
+        val (old, _) = herd()
+        assertTrue(runCatching { old.waiting() }.exceptionOrNull() is TooOld)
+    }
+
+    @Test
+    fun theWaitingStepsAreReadWithEveryField() = runTest {
+        val (herd, _) = herd(
+            "ide.herd.waiting" to """{"escalations":[
+                {"id":7,"session_id":"s1","where":"box:/work","about":"git push","reason":"It publishes.",
+                 "rendered":"**Bash** `git push`","created_at":"2026-12-03T10:00:00+00:00","unanswerable":false},
+                {"id":9,"session_id":"s2","where":"box:/other","about":"Write a.py","reason":"",
+                 "rendered":"","created_at":"2026-12-03T10:05:00+00:00","unanswerable":true},
+                "not an object"]}""",
+        )
+        val waiting = herd.waiting()
+        assertEquals(
+            Escalation(7, "s1", "box:/work", "git push", "It publishes.", "**Bash** `git push`", "2026-12-03T10:00:00+00:00", false),
+            waiting[0],
+        )
+        assertEquals(9, waiting[1].id)
+        assertTrue(waiting[1].unanswerable)
+        assertEquals(2, waiting.size)
+    }
+
+    @Test
+    fun theBridgesPasswordErrorHasItsOwnException() = runTest {
+        val (herd, _) = herd(
+            "ide.herd.waiting" to """{"code":-32010,"message":"The login needs the user password."}""",
+            "ide.unlock" to """{"code":-32010,"message":"wrong password"}""",
+        )
+        val failure = runCatching { herd.waiting() }.exceptionOrNull()
+        assertTrue(failure is NeedsPassword)
+        assertEquals("The login needs the user password.", failure!!.message)
+        assertFalse(herd.unlock("guess"))
+    }
+
+    @Test
+    fun unlockSendsThePasswordAndPassesOtherErrorsOn() = runTest {
+        val (herd, bridge) = herd("ide.unlock" to "{}")
+        assertTrue(herd.unlock("secret"))
+        assertEquals("secret", bridge.requests.single().second.getValue("password").jsonPrimitive.content)
+
+        val (broken, _) = herd("ide.unlock" to """{"code":-32000,"message":"the database is away"}""")
+        val failure = runCatching { broken.unlock("secret") }.exceptionOrNull()
+        assertEquals(-32000, (failure as RpcError).code)
+    }
+
+    @Test
+    fun aDecisionIsSentWithItsWireNameAndNote() = runTest {
+        val (herd, bridge) = herd("ide.herd.resolve" to """{"resolved":true}""")
+        assertTrue(herd.resolve(7, Decision.DENY, "not on main"))
+        val (method, params) = bridge.requests.single()
+        assertEquals("ide.herd.resolve", method)
+        assertEquals(7, params.getValue("id").jsonPrimitive.int)
+        assertEquals("deny", params.getValue("decision").jsonPrimitive.content)
+        assertEquals("not on main", params.getValue("note").jsonPrimitive.content)
+
+        val (late, _) = herd("ide.herd.resolve" to """{"resolved":false}""")
+        assertFalse(late.resolve(7, Decision.ALLOW, ""))
+        assertEquals(listOf("allow", "deny", "cancel"), Decision.entries.map { it.wire })
+    }
+
+    @Test
+    fun aRunningSessionHasNoEnd() = runTest {
+        val (herd, bridge) = herd(
+            "ide.herd.sessions" to """{"sessions":[
+                {"id":"s1","name":"release","where":"box:/work","state":"running","open_escalations":2,
+                 "started_at":"2026-12-03T09:00:00+00:00","ended_at":null,"stale":false,"claude_session_id":"c1"},
+                {"id":"s2","name":"","where":"box:/old","state":"ended","open_escalations":0,
+                 "started_at":"2026-12-02T09:00:00+00:00","ended_at":"2026-12-02T10:00:00+00:00","stale":true,
+                 "claude_session_id":null}]}""",
+        )
+        val sessions = herd.sessions(all = true)
+        assertEquals(true, bridge.requests.single().second.getValue("all").jsonPrimitive.content.toBoolean())
+        assertEquals(SessionInfo("s1", "release", "box:/work", "running", 2, "2026-12-03T09:00:00+00:00", null, false), sessions[0])
+        assertEquals("2026-12-02T10:00:00+00:00", sessions[1].endedAt)
+        assertTrue(sessions[1].stale)
+        assertNull(sessions[0].endedAt)
+    }
+
+    @Test
+    fun theHistoryIsAskedForOneSessionAndALimit() = runTest {
+        val (herd, bridge) = herd(
+            "ide.herd.history" to """{"turns":[{"index":4,"markdown":"# Turn","started_at":"2026-12-03T09:30:00+00:00"}],"total":12}""",
+        )
+        val history = herd.history("s1", 50)
+        assertEquals(History(listOf(Turn(4, "# Turn", "2026-12-03T09:30:00+00:00")), 12), history)
+        val params = bridge.requests.single().second
+        assertEquals("s1", params.getValue("session_id").jsonPrimitive.content)
+        assertEquals(50, params.getValue("limit").jsonPrimitive.int)
+    }
+
+    @Test
+    fun aReportOfTheWatchArrivesOnChanges() = runTest {
+        val (herd, bridge) = herd("ide.herd.watch" to "{}")
+        herd.watch()
+        val report = async(start = CoroutineStart.UNDISPATCHED) { herd.changes.first() }
+        bridge.rpc.feed("""{"jsonrpc":"2.0","method":"ide.link","params":{}}""")
+        bridge.rpc.feed(
+            """{"jsonrpc":"2.0","method":"ide.herd.changed","params":{"new":[9],"waiting":[
+                {"id":9,"session_id":"s2","where":"box:/other","about":"Write a.py","reason":"r",
+                 "rendered":"","created_at":"2026-12-03T10:05:00+00:00","unanswerable":false}]}}""".replace("\n", " "),
+        )
+        assertEquals(listOf(9), report.await().new)
+        assertEquals("Write a.py", report.await().waiting.single().about)
+    }
+
+    @Test
+    fun closeEndsTheTransportAndTheRequests() = runTest {
+        var transportClosed = false
+        val bridge = ScriptedBridge(emptyMap())
+        val herd = BridgeHerd(bridge.rpc) { transportClosed = true }
+        herd.close()
+        assertTrue(transportClosed)
+        assertEquals("the app closed the connection", herd.awaitEnd())
+        assertTrue(runCatching { herd.ping() }.exceptionOrNull() is RpcClosed)
+    }
+}

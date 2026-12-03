@@ -1,0 +1,72 @@
+package io.github.kadeng.calu.mobile
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.kadeng.calu.mobile.app.Link
+import io.github.kadeng.calu.mobile.notify.WatchService
+import io.github.kadeng.calu.mobile.ui.CaluScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/**
+ * The app's one screen. It shows the controller of [CaluApp] and tells it while the screen is
+ * visible. Each time the connection comes online while the screen is visible, it starts the
+ * [WatchService], which keeps the app's process alive off screen, and asks for the permission
+ * to post notifications if the app does not have it (Android itself stops showing that
+ * question after the user refused it twice).
+ */
+class MainActivity : ComponentActivity() {
+    private var notificationsAllowed by mutableStateOf(true)
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsAllowed = granted
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val controller = (application as CaluApp).controller
+        setContent {
+            CaluScreen(controller, notificationsAllowed) { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                controller.state.map { it.link is Link.Online }.distinctUntilChanged().collect { online ->
+                    if (!online) return@collect
+                    // On screen here, which is when Android lets an app start a foreground service.
+                    WatchService.start(this@MainActivity)
+                    if (!mayNotify()) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val controller = (application as CaluApp).controller
+        notificationsAllowed = mayNotify()
+        controller.setVisible(true)
+        if (controller.state.value.link is Link.Online) controller.refresh()
+    }
+
+    override fun onStop() {
+        (application as CaluApp).controller.setVisible(false)
+        super.onStop()
+    }
+
+    /** Whether Android lets the app post notifications. */
+    private fun mayNotify(): Boolean =
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+}

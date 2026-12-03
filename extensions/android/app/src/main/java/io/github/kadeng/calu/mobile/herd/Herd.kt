@@ -1,0 +1,120 @@
+package io.github.kadeng.calu.mobile.herd
+
+import kotlinx.coroutines.flow.Flow
+
+/** One step that waits for a person's decision, as `ide.herd.waiting` lists it. */
+data class Escalation(
+    val id: Int,
+    val sessionId: String,
+    /** "host:directory" of the session. */
+    val where: String,
+    /** What the step is: the command, the edited path, or the tool's name. */
+    val about: String,
+    /** Why calu asks. */
+    val reason: String,
+    /** The step as the decision card shows it; "" in a change notification. */
+    val rendered: String,
+    /** ISO 8601. */
+    val createdAt: String,
+    /** True if the session is gone, so that an answer reaches nobody. */
+    val unanswerable: Boolean,
+)
+
+/** One session, as `ide.herd.sessions` lists it. */
+data class SessionInfo(
+    val id: String,
+    /** The name a person gave it; "" for none. */
+    val name: String,
+    /** "host:directory". */
+    val where: String,
+    val state: String,
+    val openEscalations: Int,
+    /** ISO 8601. */
+    val startedAt: String,
+    /** ISO 8601, or null while it runs. */
+    val endedAt: String?,
+    /** True if its process seems gone. */
+    val stale: Boolean,
+)
+
+/** One recorded turn of a conversation, as Markdown. */
+data class Turn(val index: Int, val markdown: String, val startedAt: String)
+
+/** The turns `ide.herd.history` returned, and how many the conversation has. */
+data class History(val turns: List<Turn>, val total: Int)
+
+/** What the watch reported: the open escalations, and the ids that are new since its last report. */
+data class Changed(val waiting: List<Escalation>, val new: List<Int>)
+
+/**
+ * What a person does with an escalation; [wire] is what the bridge is sent. [CANCEL] is no
+ * decision about the step: it clears an escalation whose session is gone.
+ */
+enum class Decision(val wire: String) {
+    ALLOW("allow"),
+    DENY("deny"),
+    CANCEL("cancel"),
+}
+
+/** The server needs the calu user password before it can read its database. */
+class NeedsPassword(message: String) : Exception(message)
+
+/** The calu on the server is too old to answer the app's requests. */
+class TooOld(message: String) : Exception(message)
+
+/**
+ * What the app asks of a calu server: the steps that wait, their decision, the sessions and
+ * their history. [BridgeHerd] talks to `calu ide` over a connection; tests use a scripted one.
+ */
+interface Herd {
+    /**
+     * Give the server the calu user password.
+     *
+     * @return True if the server could open its database login with it.
+     */
+    suspend fun unlock(password: String): Boolean
+
+    /**
+     * List the steps that wait for a decision, oldest first.
+     *
+     * @throws NeedsPassword if the server needs the calu user password first.
+     */
+    suspend fun waiting(): List<Escalation>
+
+    /**
+     * Decide a step.
+     *
+     * @param note Text for Claude and for the record; may be "".
+     * @return False if the step was decided already.
+     */
+    suspend fun resolve(id: Int, decision: Decision, note: String): Boolean
+
+    /**
+     * List the sessions of every host.
+     *
+     * @param all True adds the sessions that ended last.
+     */
+    suspend fun sessions(all: Boolean): List<SessionInfo>
+
+    /** Read the newest [limit] recorded turns of a session's conversation, oldest first. */
+    suspend fun history(sessionId: String, limit: Int): History
+
+    /** Ask the server to report changes of the waiting steps; they arrive on [changes]. */
+    suspend fun watch()
+
+    /** The watch's reports, from [watch] on. */
+    val changes: Flow<Changed>
+
+    /** Ask the server for a sign of life; it throws if the connection is gone. */
+    suspend fun ping()
+
+    /**
+     * Wait until the connection ended, by [close] or by itself.
+     *
+     * @return Why it ended, in words for the user.
+     */
+    suspend fun awaitEnd(): String
+
+    /** End the connection. Requests that wait fail. */
+    fun close()
+}
