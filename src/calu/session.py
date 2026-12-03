@@ -207,6 +207,7 @@ from calu.config import (
     ChangesConfig,
     CheckerConfig,
     Effort,
+    ReportVerbosity,
     default_appeal_model,
     default_model,
 )
@@ -337,6 +338,7 @@ from calu.refindex.lsp import LspNavigator, lsp_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
 from calu.refindex.servers import ServerKind, kind_for, locate
+from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.statusbar import Statusbar
@@ -4881,6 +4883,32 @@ class Session:
             self._appeal_running = False
             await self._tell_late()
 
+    async def _tell_reporting(self, level: ReportVerbosity) -> None:
+        """Tell the main agent at once that the user chose another reporting level.
+
+        The message (`calu.reporting.change_message`) is one of calu's own
+        (`ClaudeRunner.send_note`): during a turn it arrives after the running tool calls,
+        while the session is idle it starts a turn. Nothing is sent while no run is active
+        or the run is still starting; the next start puts the level into the system prompt.
+
+        Side effects: writes to the runner; marks the session busy when it was idle. Never
+        raises: a failed write is logged.
+
+        Args:
+            level: The level chosen now.
+        """
+        runner = self.runner
+        if runner is None or self._run_state.run_done.is_set() or self.state == "starting":
+            return
+        idle = self.state == "idle"
+        try:
+            await runner.send_note(change_message(level))
+        except Exception:
+            log.exception("telling Claude of the new reporting level failed")
+            return
+        if idle:
+            await self._mark_busy()
+
     def _settings_notice(self) -> str:
         """Give the settings note when the main agent has not read this version of it.
 
@@ -5149,8 +5177,10 @@ class Session:
         settings apply to the calls whose check begins afterwards (`CallLocks.reconfigure`). The
         settings of the running Claude session itself (model, effort, permission mode) are not
         changed, because Claude Code reads them when the session starts; they apply to the next
-        `start`. A changed `traces` section ends the running trace file and, if tracing is on,
-        starts a new one (`_follow_traces`). A changed `statusbar.lines` is sent to the
+        `start`. The exception is `claude.report_verbosity`: a changed level is taken over,
+        and during a run Claude hears of it at once (`_tell_reporting`). A changed `traces`
+        section ends the running trace file and, if tracing is on, starts a new one
+        (`_follow_traces`). A changed `statusbar.lines` is sent to the
         clients at once as `statusbar.update`, while a run is active.
 
         The auto-escalation categories follow the stored ones only when the stored ones
@@ -5161,6 +5191,10 @@ class Session:
             settings: The newly loaded settings.
         """
         claude = self.config.claude
+        reporting = settings.config.claude.report_verbosity
+        if reporting != claude.report_verbosity:
+            claude = claude.model_copy(update={"report_verbosity": reporting})
+            self._spawn(self._tell_reporting, reporting)
         traced = self._trace_settings()
         auto = self.config.auto_escalate
         lines = self.config.statusbar.lines
@@ -5371,6 +5405,7 @@ class Session:
             project=self.project,
             model=self.config.claude.model,
             effort=self.config.claude.effort,
+            report_verbosity=self.config.claude.report_verbosity,
             agents=list(self.runner.agents.values()) if self.runner else [],
             escalations=self.desk.requests(),
             queue=[message for message, _ in self._run_state.queue],

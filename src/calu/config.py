@@ -501,6 +501,10 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 """Reasoning effort levels of Claude Code (`--effort`, `/effort`)."""
 
 
+ReportVerbosity = Literal["default", "technical", "detailed"]
+"""How much Claude reports while it works (`claude.report_verbosity`, `calu.reporting`)."""
+
+
 PermissionMode = Literal["default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]
 """Claude Code's permission modes, as `claude.permission_mode` and `--permission-mode` take them."""
 
@@ -572,6 +576,14 @@ class ClaudeConfig(ConfigModel):
     effort: Effort | None = None
     """Reasoning effort of the Claude session ("low" to "max"); None uses Claude Code's
     default. `calu run --effort` overrides it for one session."""
+    report_verbosity: ReportVerbosity = "default"
+    """How much Claude reports while it works. "default": no instruction, Claude Code reports
+    as it does for a product owner. "technical": a concise technical account between tool
+    calls and of each important decision, for a tech lead. "detailed": function names, entry
+    points and design decisions with links and line numbers, for a pair programmer. The instruction
+    (`calu.reporting`) is appended to the system prompt at the start of a session. A change
+    during a run is sent to Claude at once as a message of calu's own; a change back to
+    "default" sends one that revokes the earlier instruction."""
     setting_sources: list[str] = Field(default_factory=lambda: ["user", "project", "local"])
     """Which of Claude Code's own settings files it reads ("user", "project", "local"). All of
     them by default, as a plain `claude` does: calu wraps Claude Code and leaves how it loads
