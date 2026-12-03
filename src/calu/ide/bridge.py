@@ -15,10 +15,16 @@
                                                           │     the project's files, for an
                                                           │     editor that works on a copy
                                                           │
-          ide.question.* ─────────────────────────────────┴─► QuestionDesk (calu.ide.question):
-                                                                read-only Claude Code sessions
-                                                                that answer questions about
-                                                                the code, beside calu's sessions
+          ide.question.* ─────────────────────────────────┼─► QuestionDesk (calu.ide.question):
+                                                          │     read-only Claude Code sessions
+                                                          │     that answer questions about
+                                                          │     the code, beside calu's sessions
+                                                          │
+          ide.herd.* ─────────────────────────────────────┴─► HerdView (calu.ide.herdview):
+                                                                the open escalations of every
+                                                                session, their decision, the
+                                                                sessions and their history,
+                                                                for a client such as a phone
 
 The method table, the error codes and the notifications are specified in
 `agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
@@ -67,6 +73,7 @@ from calu.ide.access import INVALID_PARAMS, NEEDS_PASSWORD, NO_DATABASE, Access
 from calu.ide.database import NO_SESSION, SEVERAL_SESSIONS
 from calu.ide.files import CAPABILITIES
 from calu.ide.filesync import FileSync
+from calu.ide.herdview import HerdView
 from calu.ide.link import Endpoint, SessionLink
 from calu.ide.presets import model_of, presets
 from calu.ide.question import OpenEngine, QuestionDesk, claude_engine
@@ -297,9 +304,12 @@ class Bridge:
         """The file requests (`ide.paths`, `ide.fs.*`) and the change notifications."""
         self.questions = QuestionDesk(self.workspace, self.notify, tasks, question_engine)
         """The code questions (`ide.question.*`): read-only sessions in the workspace."""
+        self.herd = HerdView(self.access, self.notify, tasks)
+        """The herd for a client without database access of its own (`ide.herd.*`)."""
         self._handlers: dict[str, Handler] = {
             **self.files.handlers,
             **self.questions.handlers,
+            **self.herd.handlers,
             "ide.ping": self._ping,
             "ide.initialize": self._initialize,
             "ide.status": self._status,
@@ -368,7 +378,7 @@ class Bridge:
 
         Args:
             method: "session.event", "ide.link", "ide.log", "ide.fs.changed",
-                "ide.question.event" or "ide.question.lookup".
+                "ide.question.event", "ide.question.lookup" or "ide.herd.changed".
             params: Its params.
         """
         if self.peer is not None:
@@ -379,8 +389,10 @@ class Bridge:
 
         Side effects: revokes a minted token; removes the temporary files of uploads that
         were still open and stops the file watcher; ends the read-only sessions of the code
-        questions; closes the database connection the bridge kept (`Access.close`).
+        questions; stops the watch of the open escalations (`HerdView.close`); closes the
+        database connection the bridge kept (`Access.close`).
         """
+        await self.herd.close()
         await self.questions.close()
         await self.files.close()
         await self.access.close()
