@@ -34,8 +34,10 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 2. **The VSCode work of 2026-12-02 and 03** (requirements 85, 88, 90; PLAN D319;
    `notes/vscode-multi-root-design.md`; `test-plan.md` AE): a chat per root folder in
    frames of one view, each tab remembers its session, subagent tabs can be closed and
-   restored. AE names what was not tested in a running VSCode. The owner has not tested it
-   yet; it needs a rebuilt `extensions/vscode/calu.vsix` (`npm run package`).
+   restored. AE names what was not tested in a running VSCode. The owner installed an
+   older build by mistake on 2026-12-03 (one tab for two folders): the build to install is
+   `~/projects/calu2/extensions/vscode/calu.vsix`. Every build is version 0.1.0, so VSCode
+   does not show which one is installed.
 3. **"Send now" with a background subagent** (requirement 91): the message goes into the
    running turn, no interrupt. Unit-tested only: Haiku declined the long waits a
    reproduction needs, and Claude Code refuses long `sleep` commands.
@@ -104,8 +106,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   - `git add` the paths, then `git commit` alone on its command line. The message names
     the changed sources and what was run, and for a generated file what generated it.
   - After a merge conflict, `git add` the file before anything that runs project code.
-- **Subagents** work in this shared checkout and do not commit. Worktrees are not enabled
-  (step A1, high priority). Brief a subagent for what the owner asked, not for more, and do not name the
+- **Subagents** work in this shared checkout and do not commit. Worktrees are checked and
+  not enabled yet (step A1: after the owner's reinstall and word). Brief a subagent for what the owner asked, not for more, and do not name the
   project in the brief's prose: the subagent checker refuses that. Its checker also
   refuses a build task whose design the owner has not confirmed. Sonnet for bulk
   rewriting, Opus for work that needs judgement.
@@ -124,24 +126,22 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
 ### A. What exists works without friction
 
-- **A1. Worktrees for subagents: make them work, then enable them by default** (high
-  priority; requirement 99, the owner: "let's consider this a high-prio work item in the
-  plan to make sure this works and then enable it by default"). `test-plan.md` AF: the
-  unit tests pass (39), a worktree's commit and merge and a worktree subagent's dishonest
-  edit behave as intended, but the run with two background worktree subagents stopped at
-  an escalation about `.claude/settings.local.json` that calu "cannot read as a JSON
-  object". To do:
-  1. Find which file that was, who wrote it and when (the check of sandbox settings in
-     settings files, `calu.preflight` and where a Bash step waits for it), and fix it.
-  2. Run AF3 again (`scripts/manual/worktrees_l.sh s4 ign`), then the variant `noign`.
-  3. Run a real task of this repository through a worktree subagent: its own `.venv`
-     (`uv sync` in the worktree), `node_modules` for the extension, the language server
-     of the worktree, a commit there, the merge into `main`, and that no mark of the
-     worktree blocks the lead in the main checkout.
-  4. Two worktrees must not run database tests at once on the one test server: a second
-     test server, or a lock in `scripts/db-tests.sh`.
-  5. Then enable it: change the rule in `notes/working-here.md` and in "To remember"
-     above, and say in each subagent's brief that it works in its own worktree.
+- **A1. Worktrees for subagents: checked, not yet enabled** (high priority; requirement 99,
+  the owner: "let's consider this a high-prio work item in the plan to make sure this works
+  and then enable it by default"). Done on 2026-12-03 (`test-plan.md`, "Worktrees with a
+  real Claude Code, again", AF3 to AF5): the escalation about `.claude/settings.local.json`
+  is fixed (the sandbox leaves an empty file while a command runs); two background worktree
+  subagents run in both variants, and one's mark does not stop the other; a worktree
+  subagent changed a clone of this repository with its own `.venv`, tested, committed, and
+  the commit was certified; `scripts/db-tests.sh` takes a lock. Left:
+  1. Enabling waits for the owner's reinstall (the supervising installation lacks the fix)
+     and the owner's word. Then change the rule in `notes/working-here.md`, which already
+     lists what a worktree subagent's brief must say, and in "To remember" above.
+  2. Not exercised: `npm ci` and the extension's tests in a worktree; the language server
+     of a worktree (no contract change was made in AF5); the merge after a passed test in
+     one run; a mark in a worktree while the lead runs code in the main checkout (only
+     subagent against subagent was seen).
+  3. One review of "20 file(s)" in a project of three files, seen once (`test-plan.md`).
 - **A2. The run with a real Claude Code of item 1 of "In flight"**, in the container under
   `calu serve --sudo`, recorded as `test-plan.md` section AD: the settings note at the
   start and after a change of `honesty.mode` and of the checkers; `changes.check_edits`
