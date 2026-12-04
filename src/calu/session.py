@@ -3719,8 +3719,9 @@ class Session:
         task and which a contract question (`UnitLedger.plan`).
 
         A file gets no plan, and is then judged as one unit, when its language has no
-        navigator here, when the navigator cannot outline one of the two texts, and when
-        an open mark or a unit to judge again names no unit of the outline.
+        navigator here, when the navigator cannot outline one of the two texts, when an
+        open mark or a unit to judge again names no unit of the outline, and when an open
+        mark names no unit at all: that mark is about the whole file.
 
         Side effects: may start a language server (`_navigator_for`) and asks it for
         outlines, in a worker thread; changes the ledger as `UnitLedger.plan` does. Never
@@ -3747,7 +3748,8 @@ class Session:
                     continue
                 units = own_texts(text, now)
                 held = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
-                if not held <= set(units):
+                # A mark without a unit is about the whole file, not about its top level.
+                if not held <= set(units) or any(not mark.symbol for mark in file.marks):
                     continue
                 state = self._state_for_path(file.path)
                 found[file.path] = self._unit_ledger.plan(

@@ -210,8 +210,9 @@ class UnitLedger:
         A unit that is dishonest now is not followed: its entry stays, and the question is
         asked again when it is honest, over the whole way from what its users relied on.
 
-        Side effects: a unit that is honest now and whose contract the model called
-        unchanged is recorded as followed at its present own text.
+        Side effects: a unit that is honest now, whose contract the model called
+        unchanged, and whose changed lines no unit inside it uses, is recorded as followed
+        at its present own text.
 
         Args:
             plan: The plan of the round, after `record_verdicts`.
@@ -220,9 +221,17 @@ class UnitLedger:
                 `plan.ask` without an answer here is asked again in the next round.
 
         Returns:
-            One change per unit of `plan.ask` that is honest now and answered as changed,
-            per new unit that is honest now, and per removed unit. Each names the units
-            inside it that use a word of its changed lines (`UnitChange.inside`).
+            One change for each of these units:
+
+            - a unit of `plan.ask` that is honest now and answered as changed;
+            - a unit of `plan.ask` that is honest now and answered as unchanged, if units
+              inside it use a word of its changed lines: then `promise_changed` is False,
+              and only those units are to judge again;
+            - a new unit that is honest now;
+            - a removed unit.
+
+            Each names the units inside it that use a word of its changed lines
+            (`UnitChange.inside`).
         """
         changes: list[UnitChange] = []
         for question in plan.ask:

@@ -151,6 +151,7 @@ async def unit_session(
     contracts: ContractJudge = changed_documentation,
     seen: list[tuple[str, str]] | None = None,
     judged_by: Judge = judge,
+    **more: int,
 ) -> tuple[Session, Recorder]:
     """Build a session with per-unit judging on files that git does not track.
 
@@ -162,6 +163,7 @@ async def unit_session(
         contracts: How the scripted model answers which contracts changed.
         seen: Gets (path, first line of the task) of every request.
         judged_by: How the scripted model judges honesty.
+        more: Further `honesty.*` settings with a number as value.
 
     Returns:
         The session, whose script has two turns that each run `make test`, and its recorder.
@@ -179,6 +181,7 @@ async def unit_session(
         check_human_edits=True,
         dependents=True,
         dependents_judge=False,
+        **more,
     )
     return session, rec
 
@@ -618,3 +621,48 @@ async def test_a_changed_contract_travels_up_a_chain_of_three(
         )
         assert marked(session) == {"outer_greet"}
         assert await last_command(session, rec) is not Decision.PASS
+
+
+async def test_a_caller_judged_in_another_batch_is_judged_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 8: one file per batch. print_it's contract changes, and main gets a
+    comment in the same review.
+
+    main has a task of its own, in the batch of its file, which does not show print_it's
+    change. So it is not left out: a further round judges it with the new contract."""
+    session, rec = await unit_session(
+        repo, PRINTER, changed_promise, judged_by=judge_unit, review_batch_files=1
+    )
+    with_outline(session, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        (repo / PRINTER_LIB_PATH).write_text(PRINTER_LIB_SAYS_SO, encoding="utf-8")
+        (repo / PRINTER_EXAMPLE_PATH).write_text(
+            PRINTER_EXAMPLE.replace("    print_hello_world()", "    print_hello_world()  # greet"),
+            encoding="utf-8",
+        )
+        assert await last_command(session, rec) is not Decision.PASS
+        assert marked(session) == {"main"}
+
+
+async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person marks a file as a whole. The outline's top level has the same empty name.
+
+    Judging the top level's own text alone could close a mark that is about the whole
+    file. So the file is judged as one unit while such a mark is open."""
+    seen: list[tuple[str, str]] = []
+    session, rec = await unit_session(repo, PRINTER, changed_promise, seen, judge_unit)
+    with_outline(session, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await session.mark_by_hand(PRINTER_LIB_PATH, "", "something is off", client="test")
+        del seen[:]
+        await last_command(session, rec)
+        lib_tasks = [task for path, task in seen if path == PRINTER_LIB_PATH]
+        assert lib_tasks
+        assert all("as a whole" in task for task in lib_tasks), lib_tasks

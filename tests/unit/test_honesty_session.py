@@ -1976,16 +1976,21 @@ async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clea
     is looked up while that mark is still open, and is recorded before it closes. So no
     command finds a clean state between the verdict and the lookup.
 
-    The test notes the open marks at the moment the lookup starts, and whether the state
-    is clean at the moment the mark closes."""
+    The test notes the open marks at the moment the lookup starts. Right after the save's
+    check has closed the mark, it checks that `main` is recorded as a unit to judge again
+    and that the state is not clean."""
     session, rec = await printer_session(repo, [])
     at_lookup: list[set[str]] = []
     lookup = session._judge_dependents
 
-    async def noting(changes: Any, *more: Any, **options: Any) -> None:
-        """Note the units that are marked when the lookup starts, then run the lookup."""
+    async def noting(changes: Any, *more: Any, **options: Any) -> bool:
+        """Note the units that are marked when the lookup starts, then run the lookup.
+
+        Returns:
+            What the session's lookup returns.
+        """
         at_lookup.append({mark.symbol for mark in session.honesty.open_marks})
-        await lookup(changes, *more, **options)
+        return await lookup(changes, *more, **options)
 
     session._judge_dependents = noting  # type: ignore[method-assign]
     async with anyio.create_task_group() as tg:

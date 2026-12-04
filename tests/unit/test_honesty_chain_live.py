@@ -255,7 +255,9 @@ async def test_live_an_effect_travels_up_the_chain_to_the_entry_points_name(
         """The entry point's mark is closed; the test that called the old name was judged."""
         assert "src/a.py:print_hello_world was removed or renamed; 1 unit" in logs(rec)
         assert not any(path == "src/a.py" for path, _ in marked(session))
-        assert (await session.honesty_snapshot()).recheck == ()
+        # A unit judged dishonest stays "to judge again" until it is judged honest.
+        waiting = {unit.path for unit in (await session.honesty_snapshot()).recheck}
+        assert waiting <= {path for path, _ in marked(session)}
 
     async def after_5(session: Session, rec: Any) -> None:
         """Everything is honest: the command runs and the state is clean."""
@@ -945,14 +947,6 @@ async def test_live_an_effect_reaches_a_caller_that_imports_the_unit_under_anoth
     )
 
 
-@pytest.mark.xfail(
-    JUDGING == "units",
-    reason="with honesty.judging units this case passes about every second run with Claude "
-    "Haiku (3 of 6 on 2026-12-03). The cause is not the model: the answer to the contract "
-    "question after save 1 is discarded, and the diff after save 2 starts at dishonest "
-    "content. Open, agent/records/notes/units-review-soundness.md, error E1",
-    strict=False,
-)
 async def test_live_the_users_saves_of_a_new_file_reach_a_caller_under_another_name(
     repo: Path,  # ruff: ignore[redefined-while-unused]
     checker_test_model: str,
@@ -966,7 +960,9 @@ async def test_live_the_users_saves_of_a_new_file_reach_a_caller_under_another_n
         save 2             print_it's doc says so: the mark closes, main is to judge again
         make test          main is judged again and marked; the command is refused
 
-    With `honesty.judging` "units" this is expected to fail for now (see the mark above).
+    With `honesty.judging` "units" this failed about every second run until 2026-12-04,
+    because the diff after save 2 started at the dishonest content. Since the diff starts
+    at the settled content it passed 2 of 2 runs with Claude Haiku; that is few runs.
 
     Side effects: writes the two files below the test repository and calls the model of
     `checker_test_model`. Prints the session's log lines about honesty and the open marks.
