@@ -259,6 +259,25 @@ class UiHistoryTest {
     }
 
     @Test
+    fun `a recorded step that no checker judged keeps judged false, one without the field counts as judged`() {
+        val steps = listOf(
+            jo("turn" to 1, "tool_use_id" to "t1", "tool_name" to "Bash", "tool_input" to jo("command" to "ls"), "decision" to "pass", "judged" to false),
+            jo("turn" to 1, "tool_use_id" to "t2", "tool_name" to "Bash", "tool_input" to jo("command" to "pwd"), "decision" to "pass"),
+            jo("turn" to 1, "tool_use_id" to "t3", "tool_name" to "Bash", "tool_input" to jo("command" to "id"), "decision" to "pass", "judged" to true),
+        )
+        val record = jo("turns" to listOf(jo("index" to 1, "user_inputs" to listOf("look around"), "steps" to ja(), "answer" to "")), "steps" to steps)
+        val entries = historyEntries(record, covered()).entries.filterIsInstance<HistoryEntry.Step>()
+        assertEquals(listOf(false, true, true), entries.map { it.judged })
+        assertEquals(listOf("PASS", "PASS", "PASS"), entries.map { it.decision })
+        // In the view state the stored check carries it, and the row shows UNJUDGED for it only.
+        val s = applyEvent(forked(emptyList()), ev("ui.history", "session_id" to "s2", "history" to record))
+        assertEquals(false, own(s.tools, "t1")?.check?.judged)
+        assertEquals(true, own(s.tools, "t2")?.check?.judged)
+        val chips = io.github.kadeng.calu.chat.rowsOf(s, MAIN).filter { it.kind == ItemKind.TOOL }.map { it.chip }
+        assertEquals(listOf("UNJUDGED", "PASS", "PASS"), chips)
+    }
+
+    @Test
     fun `adds nothing when the replay holds the whole conversation`() {
         val live = forked(listOf(ev("user.input", "text" to "read the greeter", "uuid" to "u1", "seq" to 1)))
         assertNull(live.turnBase)
