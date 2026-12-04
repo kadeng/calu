@@ -970,7 +970,22 @@ broken down or extended. Derived requirements and design decisions belong in
     documentation change is what should have triggered a re-review of callers, but somehow
     didn't. right?" On the size of the repair: "To me it appears as if the units mode is
     pretty broken, would it be better to reimplement it in large parts, or would it be
-    better to fix?"
+    better to fix?" On what a unit is: "Why is the "units" variant judging entire files at
+    all, the idea was that it considers code to be a graph, where the nodes are anything
+    that executes code ( like functions, methods, procedures, code blocks ) - whatever
+    that means in the language. We called these things that execute code "units", but a
+    unit does not correspond to a file. It can correspond to a file in the case of plain
+    scripts, but that's rare in most languages." On the language server: "I don't think
+    the "units" mode makes much sense without language server, since in that case we have
+    no way to partition files into units unless we ask the LLM to parse it ( which is not
+    the same as asking it to judge an entire file or batch ). We cannot ask an LLM to judge
+    whether a file with 50 functions in it (or such) is honest, but we can ask it to
+    extract function names and their line number ranges (or so). Would just be too slow.
+    If we then ask it to judge a batch of files where 7 methods of classes that are
+    baseclasses of something have changed, and subclasses of these baseclasses are used
+    somewhere - without an LSP, there's no way that Haiku can resolve this with limited
+    effort." (The owner sent the last passage twice; this is the corrected one, with "We
+    cannot".)
 
 ## Soft goals and priorities
 

@@ -248,6 +248,83 @@ Two paths follow. The owner has not chosen between them.
 Either way, decide F3 before the paths of the mode `"edits"` are removed (the design's
 section 10).
 
+### Path C: units as a graph, and only with a language server (the owner, 2026-12-04)
+
+After paths A and B were written, the owner said two things that change the frame
+(requirement 104):
+
+1. The idea of the mode is a graph. Its nodes are whatever executes code: functions,
+   methods, procedures, blocks. A unit does not correspond to a file, except for a plain
+   script.
+2. The mode makes little sense without a language server. Without one there is no way to
+   cut a file into units, short of asking a model to parse it, which is too slow. And
+   without one a model cannot resolve, with limited effort, which code uses a method of a
+   base class whose subclasses are used elsewhere.
+
+What the code does today, against that:
+
+| What is recorded | Granularity |
+|---|---|
+| a mark; a unit to judge again | unit: (path, symbol) |
+| "verified"; the base of the next diff | file: one content hash |
+| closing marks after a review | file: every mark of it |
+| which callers need no judgement again | file |
+
+So the graph exists in the tasks, the marks and the edges, and "is this verified?" is
+answered for a file only. E1 to E4 sit where a verdict about a unit meets a fact about a
+file: one unit is judged and every mark of the file closes (E2); a caller is left out
+because its file had no finding (E4); one dishonest unit moves the comparison base of its
+siblings (E1, E3). Paths A and B keep that. F3 as written is a pointer per file.
+
+A file appears in the mode in three roles. Two stay, one goes:
+
+- **Change detection and stored trust: stays.** A content hash against the baseline commit
+  and the verified contents is cheap and needs no parser. A file whose content is trusted
+  has all its units verified.
+- **A unit of its own: stays, where it is one.** The code at its top level, or a script.
+- **A stand-in for units that could not be named: goes.** Today a file without a language
+  server, and the largest files of a batch with more than `honesty.batch_units` units, are
+  one task each inside the unit machinery, silently.
+
+What path C says:
+
+1. **The mode needs an outline.** For a file without a language server the per-unit
+   judgement does not run. Such a file is judged by its change, as the mode `"edits"`
+   does: one edit, or the diff since the last verified content. That works for a small
+   change of a large file in any language; it is weak for a new large file and for a wide
+   change. calu says once, by kind of file, which files are judged that way: at a start
+   and in `calu doctor`.
+2. **The two modes are then no rivals.** The design keeps both "until the new one is
+   measured to be better" (its section 10). By this they answer different situations: a
+   graph of units where a language server gives nodes and edges, a diff per file where
+   none does. Which one a file gets follows from the file, not from a setting alone.
+3. **For a file with an outline the state is per unit.** Each unit has its own verified
+   text (its range from the outline, with its documentation), its own marks, and its own
+   record of the contract its callers were judged against. A change inside one unit leaves
+   its siblings verified. E2 and E4 cannot be written down then, and E1 and E3 become
+   questions about one unit.
+
+Not designed, and to settle before path C is chosen:
+
+- **The documentation's range.** By section 1 the documentation is the contract. A comment
+  that precedes a definition has to belong to the unit. Whether each language server
+  reports it inside the unit's range is not known; for a `#` comment above a Python `def`
+  basedpyright does not (E2, second form).
+- **Projects with both kinds of files.** A unit with a language server whose caller is in
+  a file without one, for example a shell script: that edge is found by the word search
+  only.
+- **How much of the existing code carries it.** `calu.honesty_graph` draws units as nodes
+  already, and `NavigatorIndex.units_around` places changed lines in units. Not read for
+  this purpose.
+- **The cost in `HonestyState`**, which both modes use: its verified state gets a second
+  level.
+
+What it changes in this note's findings: the errors stand. E1, E3, E5 and E8 are about what
+is remembered and do not depend on how a file is cut. E2 was reproduced with the real
+basedpyright, E4 with an outline stand-in. The lead's probe ran the mode without a
+language server, a configuration that path C rules out; the scenarios of the list below
+should use an outline stand-in throughout.
+
 Each fix gets unit tests with scripted models that judge by content
 (`calu.testing.judging_honesty_checker`, `judging_reviewer`; for the per-unit requests a
 model like the one in the probe, see section 7). Each test is seen to fail without its fix.

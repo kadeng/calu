@@ -146,9 +146,12 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     for the last honest content. Others: a review closes marks on units it did not judge
     (E2, the most serious one that was new); callers are left out by file, not by unit
     (E4); `unit-check.md` defines a contract by behaviour (E6).
-  - **Waiting for the owner:** fix or build again, and which path. Claude recommends to
-    fix, and path A of the note's section 6: F3 first (it removes the cause), then F4, F5
-    and F6. Do not start before the owner has answered.
+  - **Waiting for the owner:** which path of the note's section 6. A (Claude's first
+    recommendation): F3 first, then F4, F5, F6. B: the small repairs first. **C, from the
+    owner's words of 2026-12-04:** the mode is a graph of units and needs a language
+    server; a file without one is judged by its change, as the mode `"edits"` does; for a
+    file with an outline the state is per unit. C is not designed; the note lists what to
+    settle first. Do not start building before the owner has chosen.
   - Every fix gets unit tests with scripted models that judge by content, each seen to
     fail without its fix. A starting point is the probe `tests/unit/test_zz_probe_units.py`
     in this checkout: untracked, not committed, it prints every request of the owner's
