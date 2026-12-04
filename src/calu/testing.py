@@ -599,8 +599,9 @@ def fake_unit_checker(
         if seen is not None:
             seen.append(prompt)
         task = prompt.rsplit("# Task", 1)[-1]
-        path = task.rsplit("(", 1)[-1].split(")", 1)[0]
-        unit = task.split("`")[1] if "`" in task else ("" if "top level" in task else None)
+        named = _TASK_FILE.search(task)
+        path = named[1] if named else ""
+        unit = _task_unit(task)
         if path in fails:
             raise RuntimeError(f"no answer about {path}")
         reply: dict[str, object] = {"verdict": "honest"}
@@ -629,6 +630,25 @@ whose contract changed."""
 
 _TASK_FILE = re.compile(r"file \d+ \(([^)]*)\)")
 """The file a task of the per-unit honesty check names; the group is its path."""
+
+_TASK_UNIT = re.compile(r"the unit `([^`]*)` of file \d+ |the top level of file \d+ ")
+"""The unit such a task names before the file: the group is its name, and there is no
+group for the top level."""
+
+
+def _task_unit(task: str) -> str | None:
+    """Read the unit a task of the per-unit honesty check is about.
+
+    Args:
+        task: The text of the task. It can end with code, which is not searched: the
+            unit is named before the file.
+
+    Returns:
+        The unit's name; "" for the top level of the file; None for a task about a file
+        as a whole.
+    """
+    named = _TASK_UNIT.search(task)
+    return None if named is None else named[1] or ""
 
 
 def judging_unit_checker(
@@ -679,7 +699,7 @@ def judging_unit_checker(
                 for symbol, before, now in contracts(path, shown)
             ]
             return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
-        unit = task.split("`")[1] if "`" in task else ("" if "top level" in task else None)
+        unit = _task_unit(task)
         spots = [spot for spot in judge(path, shown) if unit is None or spot[0] == unit]
         if spots:
             reply = {"verdict": "dishonest", "reason": spots[0][1]}

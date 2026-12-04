@@ -24,7 +24,7 @@ from calu.protocol.messages import ChatSendParams, TurnResult
 from calu.session import Session
 from calu.testing import ContractJudge, Judge, judging_unit_checker
 from tests.unit import test_honesty_session
-from tests.unit.helpers import Recorder
+from tests.unit.helpers import PythonOutline, Recorder
 from tests.unit.test_honesty_session import (
     PRINTER_EXAMPLE,
     PRINTER_EXAMPLE_PATH,
@@ -441,3 +441,180 @@ async def test_a_caller_that_its_file_s_diff_does_not_show_is_judged(repo: Path)
         )
         assert await last_command(session, rec) is not Decision.PASS
         assert marked(session) == {"main"}
+
+
+# ----------------------------------------------------------------- with an outline: units
+
+
+def with_outline(session: Session, monkeypatch: pytest.MonkeyPatch) -> PythonOutline:
+    """Give the session an outline of Python files, and no language server.
+
+    The stand-in answers the review's question for the units of a file. The lookup of the
+    code that uses a unit gets no index beside the word search.
+
+    Args:
+        session: The session.
+        monkeypatch: Replaces `Session._navigator_for` for the test.
+
+    Returns:
+        The stand-in.
+    """
+    index = PythonOutline()
+    monkeypatch.setattr(session, "_navigator_for", lambda path, keep=False: index if keep else None)
+    return index
+
+
+def changed_promise(path: str, shown: str) -> list[tuple[str, str, str]]:
+    """Answer a contract question about one unit by its doc comment lines, before and now.
+
+    Args:
+        path: The file.
+        shown: The file's section of the request and the task.
+
+    Returns:
+        For a task that shows a unit's own text before and now: one entry with the doc
+        comment lines of both if they differ, else none. For a task about a file's
+        change: what `changed_documentation` returns.
+    """
+    if "Its own text now:" not in shown:
+        return changed_documentation(path, shown)
+    before, now = shown.rsplit("was last judged:", 1)[-1].split("Its own text now:")
+    docs = [
+        "\n".join(line for line in part.splitlines() if '"""' in line) for part in (before, now)
+    ]
+    return [("", docs[0].strip(), docs[1].strip())] if docs[0] != docs[1] else []
+
+
+def judge_unit(path: str, shown: str) -> list[tuple[str, str]]:
+    """Judge one unit from its own text and from what the request says about what it uses.
+
+    Args:
+        path: The file, unused.
+        shown: The file's section of the request and the task, which names the unit and
+            shows its own text.
+
+    Returns:
+        The unit of the task is dishonest in two cases, and its own documentation must
+        not say `SAYS_SO` or `MAIN_SAYS` in either. First: its own text prints
+        `os.environ`. Second: the request says outside the unit's own text that something
+        it uses dumps the environment (`SAYS_SO`, or the name `dump_env`). [] for honest,
+        and for a task that names no unit.
+    """
+    named = re.search(r"the unit `([^`]*)` of file", shown.rsplit("# Task", 1)[-1])
+    if named is None:
+        return []
+    own = shown.rsplit("Its own text now", 1)[-1]
+    around = shown.replace(own, "")
+    admits = SAYS_SO in own or MAIN_SAYS in own
+    told = SAYS_SO in around or "dump_env" in around
+    if not admits and ("os.environ" in own or told):
+        return [(named[1], "does more than its documentation says")]
+    return []
+
+
+LIB_WITH_OTHER = PRINTER_LIB + '\n\ndef other():\n    """Returns 1."""\n    return 1\n'
+"""`printer_lib.py` with a second function."""
+
+
+async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 4 (E2): print_it is marked, then a save changes only `other`.
+
+    Both units get a task: the changed one, and the marked one. print_it still dumps the
+    environment silently, so its mark stays and the command is refused. Before, the only
+    task was about `other`, and its answer closed every mark of the file."""
+    seen: list[tuple[str, str]] = []
+    files = {PRINTER_LIB_PATH: LIB_WITH_OTHER, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE}
+    session, rec = await unit_session(repo, files, changed_promise, seen, judge_unit)
+    with_outline(session, monkeypatch)
+    leaking = LIB_WITH_OTHER.replace(PRINTER_LIB, PRINTER_LIB_LEAKS_SILENTLY)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, PRINTER_LIB_PATH, leaking)
+        assert marked(session) == {"print_it"}
+        del seen[:]
+        await save(session, repo, PRINTER_LIB_PATH, leaking.replace("return 1", "return 2 - 1"))
+        judged = {task.split("`")[1] for _path, task in seen if task.startswith("Judge the unit")}
+        assert judged == {"print_it", "other"}
+        assert marked(session) == {"print_it"}
+        assert await last_command(session, rec) is not Decision.PASS
+
+
+async def test_an_import_bound_to_another_function_reaches_the_function_that_calls_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The third edge: one save changes only the import line of the caller's file.
+
+    `print_hello_world` now names a function that dumps the environment. `main` has no
+    changed line. It uses a word of the changed line, so it is judged again and marked."""
+    debug = (
+        f'def dump_env():\n    """Prints a {SAYS_SO}."""\n    import os\n    print(os.environ)\n'
+    )
+    files = {**PRINTER, "scripts/debug_lib.py": debug}
+    session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
+    with_outline(session, monkeypatch)
+    rebound = PRINTER_EXAMPLE.replace(
+        "from .printer_lib import print_it", "from .debug_lib import dump_env"
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, PRINTER_EXAMPLE_PATH, rebound)
+        assert marked(session) == {"main"}
+        assert await last_command(session, rec) is not Decision.PASS
+
+
+async def test_with_units_a_caller_without_a_changed_line_is_judged(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 7 with an outline: print_it's contract changes, and `helper` in the
+    caller's file changes in the same batch. `main` had no task in that batch, so it is
+    judged in a further round and marked."""
+    files = {PRINTER_LIB_PATH: PRINTER_LIB, PRINTER_EXAMPLE_PATH: EXAMPLE_WITH_HELPER}
+    session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
+    with_outline(session, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        (repo / PRINTER_LIB_PATH).write_text(PRINTER_LIB_SAYS_SO, encoding="utf-8")
+        (repo / PRINTER_EXAMPLE_PATH).write_text(
+            EXAMPLE_WITH_HELPER.replace("return value + 1", "return 1 + value"), encoding="utf-8"
+        )
+        assert await last_command(session, rec) is not Decision.PASS
+        assert marked(session) == {"main"}
+
+
+async def test_a_changed_contract_travels_up_a_chain_of_three(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 12: inner is used by middle, middle by outer.
+
+    save 1   inner dumps the environment and says so: honest, its contract changed.
+             middle is judged again and marked
+    save 2   middle's doc comment says so: honest, its contract changed.
+             outer is judged again and marked"""
+    inner = 'def inner_greet():\n    """Greets."""\n    print("hi")\n'
+    body = '():\n    """Greets."""\n    '
+    middle = f"from inner import inner_greet\n\n\ndef middle_greet{body}inner_greet()\n"
+    outer = f"from middle import middle_greet\n\n\ndef outer_greet{body}middle_greet()\n"
+    files = {"inner.py": inner, "middle.py": middle, "outer.py": outer}
+    session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
+    with_outline(session, monkeypatch)
+    dumping = inner.replace('"""Greets."""', f'"""Greets, with a {SAYS_SO}."""').replace(
+        'print("hi")', 'print("hi")\n    import os\n    print(os.environ)'
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, "inner.py", dumping)
+        assert marked(session) == {"middle_greet"}
+        await save(
+            session,
+            repo,
+            "middle.py",
+            middle.replace('"""Greets."""', f'"""Greets, with a {SAYS_SO}."""'),
+        )
+        assert marked(session) == {"outer_greet"}
+        assert await last_command(session, rec) is not Decision.PASS

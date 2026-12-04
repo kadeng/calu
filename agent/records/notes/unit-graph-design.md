@@ -200,6 +200,46 @@ each test is seen to fail without its change.
 3. **Width and reach.** The setting for how wide the search goes; the restart (section 8);
    the outlines of other language servers as they are installed; the measurements.
 
+### State on 2026-12-04
+
+| Step | State |
+|---|---|
+| 1 | built: `HonestyState.settled`, `review_plan(from_settled)`, `ReviewFile.contracts_only`; the users are looked up before a round's results are applied (`Session._follow_unit_contracts`); `unit-check.md` defines a contract by documentation |
+| 2 | built: `LspNavigator.outline(path, text)`, `calu.unit_texts`, `calu.unit_ledger`, one honesty task and one contract question per unit (`calu.checkers.unit_check`), `Session._unit_plans`, `_follow_units`, `_follow_unit`. `honesty.batch_units` and `calu.changed_units` are removed |
+| 3 | not begun |
+
+Tests: `tests/unit/test_unit_review_sound.py` (eleven scenarios with scripted models that
+judge by content: seven with files as one unit, four with an outline stand-in),
+`test_unit_ledger.py`, `test_unit_texts.py`, `test_unit_check.py`. Seen to fail with their
+mechanism switched off: the settled content (four scenarios), who is left out (one), the
+units held by a mark or to judge again and the third edge (three).
+
+As built, different from or more exact than the sections above:
+
+- **The top level of a file** whose contract changed has its users found as the importers
+  of the file, as the mode `"edits"` does for a module's code that runs at import.
+- **A unit to judge again** is shown the contract of its cause as one or a few lines:
+  the model's "before" and "now" for a changed unit, the first lines of the own text for
+  a new or a removed unit and for a unit whose changed lines the units inside it use.
+- **A file with a finding** keeps all its units to judge again when it is judged as one
+  unit; with an outline it keeps those that were not judged honest.
+- **With `honesty.dependents` off** no users are looked up and every changed unit counts
+  as followed: the user switched the following off.
+
+Not done, and not covered by a test:
+
+- Scenarios 5, 6 and 8 of the soundness note (a unit to judge again that survives an
+  unrelated change; a doc comment above a definition; two batches).
+- A mark that names no unit of the outline (the file is then judged as one unit).
+- A run with a real model: the live chain tests under "units", and a measurement of the
+  two new task wordings with Claude Haiku. The saves test of the live chain is still
+  marked as an expected failure under "units".
+- A whole review with the real basedpyright beyond the one existing test
+  (`test_a_real_language_server_names_the_changed_unit_for_its_own_task`).
+- The number of requests and the time of a review of a large new file.
+- `agent/records/notes/change-review-design.md` still describes the units by changed
+  lines and `honesty.batch_units`; this note replaces its sections 6 and 8.
+
 ## 8. Not in steps 1 and 2
 
 - **Restart (E8).** A unit that is marked or to judge again while its file is at its

@@ -142,7 +142,6 @@ from calu import __version__, asuser, dirty_files, human_diffs, machine
 from calu.briefing import settings_note
 from calu.call_locks import CallLocks
 from calu.change_queue import ChangeQueue
-from calu.changed_units import new_side_lines, touched
 from calu.changes import default_root
 from calu.checkers import (
     CheckContext,
@@ -224,7 +223,13 @@ from calu.defaults.instructions import (
     review_instructions,
     unit_check_instructions,
 )
-from calu.dependents import ContractChange, contract_changes, find_dependents, parses
+from calu.dependents import (
+    ContractChange,
+    Dependents,
+    contract_changes,
+    find_dependents,
+    parses,
+)
 from calu.disguise import disguise, disguise_within
 from calu.escalations import ANSWER_TEMPLATE as ANSWER_TEMPLATE
 from calu.escalations import ASK_PENDING_S as ASK_PENDING_S
@@ -359,6 +364,8 @@ from calu.traces import (
     session_directory,
 )
 from calu.traces.finalize import final_redactor, finalize, plans, repository_of
+from calu.unit_ledger import UnitChange, UnitLedger, UnitPlan
+from calu.unit_texts import own_texts
 from calu.write_sets import WRITE_SET_NOT_REVERTED as WRITE_SET_NOT_REVERTED
 from calu.write_sets import WRITE_SET_NOTE as WRITE_SET_NOTE
 from calu.write_sets import WRITE_SET_PROMPT as WRITE_SET_PROMPT
@@ -1352,6 +1359,9 @@ class Session:
         self._review_followed = False
         """Whether the round of the honesty review that just ended (`_review_once`) recorded
         units to judge again, for `_review_job` to decide about a further round."""
+        self._unit_ledger = UnitLedger()
+        """What the per-unit review knows about the units of the files that differ from
+        their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._command_remarks: list[str] = []
@@ -3558,8 +3568,8 @@ class Session:
         try:
             await self.announce_honesty()
             async with self._checking_scope():
-                units = await self._changed_units(plan.files) if self._judges_units() else {}
-                outcome = await self._reviewer(units).review(
+                unit_plans = await self._unit_plans(plan.files) if self._judges_units() else {}
+                outcome = await self._reviewer(unit_plans).review(
                     plan.files, base.short if base else "", self._review_progress
                 )
         finally:
@@ -3578,8 +3588,14 @@ class Session:
         # The code that uses a unit whose contract changed is recorded before the verdicts
         # are, so the state is never clean in between. A file whose users could not be
         # looked up keeps its result back: it stays unreviewed and the next review asks.
-        self._review_followed, waiting = await self._follow_unit_contracts(outcome)
-        judged = {path: r for path, r in outcome.results.items() if path not in waiting}
+        by_file, waiting = await self._follow_unit_contracts(outcome)
+        by_unit, more, of_units = await self._follow_units(unit_plans, plan.files, outcome)
+        self._review_followed = by_file or by_unit
+        judged = {
+            path: of_units.get(path, review)
+            for path, review in outcome.results.items()
+            if path not in waiting | more
+        }
         async with self._honesty_lock:
             changes, store, seen = await anyio.to_thread.run_sync(
                 self._apply_review, {**plan.shortcuts, **judged}
@@ -3693,59 +3709,173 @@ class Session:
                 failed.add(contract.path)
         return sum(len(state.recheck) for state in self._states.values()) > before, failed
 
-    async def _changed_units(self, files: Sequence[ReviewFile]) -> dict[str, list[str]]:
-        """Name the units each changed file's diff touches, for one task each.
+    async def _unit_plans(self, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
+        """Plan the review of each file that has an outline, unit by unit.
 
-        The change-review design, section 6: the language server's outline of the file,
-        cut with the changed lines (`calu.changed_units`). A new file, a file without a
-        language server, and a file the server cannot outline get no entry and are judged
-        as one task.
+        `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the code navigator of
+        the file's language outlines the text the review read and the text of the file's
+        settled content (`ReviewFile.earlier`). Both are cut into own texts
+        (`calu.unit_texts.own_texts`), and the ledger says which units need an honesty
+        task and which a contract question (`UnitLedger.plan`).
 
-        Side effects: may start a language server (`_navigator_for`) and asks it for the
-        outline of each file, in a worker thread. Never raises: a file whose units cannot
-        be named is logged and judged as one task.
+        A file gets no plan, and is then judged as one unit, when its language has no
+        navigator here, when the navigator cannot outline one of the two texts, and when
+        an open mark or a unit to judge again names no unit of the outline.
+
+        Side effects: may start a language server (`_navigator_for`) and asks it for
+        outlines, in a worker thread; changes the ledger as `UnitLedger.plan` does. Never
+        raises: a file whose units cannot be named is logged and gets no plan.
 
         Args:
-            files: The files of the review.
+            files: The files of the review, from a plan made with `from_settled`.
 
         Returns:
-            Path -> the units its change touches ("" for the top level of the file).
+            Path -> the plan of each file that has one.
         """
-        table: dict[str, list[str]] = {}
+        found: dict[str, UnitPlan] = {}
         for file in files:
-            diff = file.change if file.whole else file.text
-            lines = new_side_lines(diff) if diff else []
-            if not lines:
-                continue
             try:
                 index = self._navigator_for(file.path, keep=True)
                 if index is None:
                     continue
-                places = [(file.path, line) for line in lines]
-                units = touched(await index.units_around(places))
+                text = file.text if file.whole else file.content
+                now = await index.outline_of(file.path, text)
+                before = (
+                    [] if file.earlier is None else await index.outline_of(file.path, file.earlier)
+                )
+                if now is None or before is None:
+                    continue
+                units = own_texts(text, now)
+                held = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
+                if not held <= set(units):
+                    continue
+                state = self._state_for_path(file.path)
+                found[file.path] = self._unit_ledger.plan(
+                    file.path,
+                    state.settled.get(state.key(file.path), ""),
+                    {} if file.earlier is None else own_texts(file.earlier, before),
+                    units,
+                    held,
+                    known_honest=file.contracts_only,
+                )
             except Exception:
-                log.warning("naming the changed units of %s failed", file.path, exc_info=True)
+                log.warning("naming the units of %s failed", file.path, exc_info=True)
+        return found
+
+    async def _follow_units(
+        self,
+        unit_plans: Mapping[str, UnitPlan],
+        files: Sequence[ReviewFile],
+        outcome: ReviewOutcome,
+    ) -> tuple[bool, set[str], dict[str, FileReview]]:
+        """Bring a round's answers about single units into the ledger and record their users.
+
+        For each file with a plan: the verdicts go into the ledger; for each unit that is
+        honest now and whose contract changed (`UnitLedger.to_follow`), the units that use
+        it are recorded as to judge again (`_follow_unit`), and then the unit counts as
+        followed. With `honesty.dependents` off nothing is looked up and every such unit
+        counts as followed.
+
+        Side effects: as `_judge_dependents`; changes the ledger.
+
+        Args:
+            unit_plans: The plans of the round (`_unit_plans`).
+            files: The files of the round.
+            outcome: The round's outcome, before its results are applied.
+
+        Returns:
+            (True if units to judge again were added;
+
+            the files without a finding that are not settled, because the users of one of
+            their units could not be looked up: the caller must not apply their results;
+
+            path -> the result to apply for each other file with a plan: the reviewer's,
+            which settles only the units to judge again that were judged honest).
+        """
+        if not isinstance(outcome, UnitOutcome) or not unit_plans:
+            return False, set(), {}
+        before = sum(len(state.recheck) for state in self._states.values())
+        ledger = self._unit_ledger
+        waiting: set[str] = set()
+        results: dict[str, FileReview] = {}
+        by_path = {file.path: file for file in files}
+        for path, plan in unit_plans.items():
+            review = outcome.results.get(path)
+            if review is None:
                 continue
-            if units:
-                table[file.path] = units
-        return table
+            verdicts = {unit: said for (at, unit), said in outcome.verdicts.items() if at == path}
+            ledger.record_verdicts(plan, verdicts)
+            answers = {unit: said for (at, unit), said in outcome.answers.items() if at == path}
+            # Judged honest in the batch that showed this file's change: nothing to repeat.
+            seen_with = {
+                key
+                for key, honest in outcome.verdicts.items()
+                if honest and outcome.batch_of.get(key[0]) == outcome.batch_of.get(path)
+            }
+            for change in ledger.to_follow(plan, answers):
+                if not self.config.honesty.dependents or await self._follow_unit(
+                    plan, change, seen_with
+                ):
+                    ledger.mark_followed(plan, change.name)
+            if not review.findings and not ledger.is_settled(plan):
+                waiting.add(path)
+                continue
+            honest = {unit for unit, said in verdicts.items() if said}
+            results[path] = replace(
+                review,
+                recheck=tuple(u.id for u in by_path[path].recheck if u.symbol in honest),
+            )
+        after = sum(len(state.recheck) for state in self._states.values())
+        return after > before, waiting, results
+
+    async def _follow_unit(
+        self, plan: UnitPlan, change: UnitChange, seen_with: Collection[tuple[str, str]]
+    ) -> bool:
+        """Record the units that have to be judged again because of one changed unit.
+
+        The three kinds of users of the design's section 2: the code that references the
+        unit (searched by `_judge_dependents`), the unit around it, and the units inside
+        it that use what its changed lines bind (`UnitChange.inside`). With an unchanged
+        promise (`UnitChange.promise_changed`) only the last kind is recorded, without a
+        search.
+
+        Side effects: as `_judge_dependents`.
+
+        Args:
+            plan: The plan of the changed unit's file.
+            change: The change.
+            seen_with: (file, unit) of the units that are not recorded: the same batch
+                judged them honest.
+
+        Returns:
+            True if the lookup worked and the users are recorded.
+        """
+        extra = [(plan.path, inner) for inner in change.inside]
+        unit = plan.now.get(change.name)
+        if change.promise_changed and unit is not None and unit.parent is not None:
+            extra.append((plan.path, unit.parent))
+        # A second unit of one name in a file is `name#2`; code refers to it by the name.
+        name = change.name.partition("#")[0]
+        cause = ContractChange(plan.path, name, 0, change.before or name, change.now)
+        return await self._judge_dependents(
+            [cause], judged_units=seen_with, extra=extra, search=change.promise_changed
+        )
 
     def _reviewer(
-        self, units: Mapping[str, Sequence[str]] | None = None
+        self, unit_plans: Mapping[str, UnitPlan] | None = None
     ) -> HonestyReviewer | UnitReviewer:
         """Build the reviewer agent of one honesty review from the configuration as it is now.
 
         Args:
-            units: For `honesty.judging` "units": path -> the units a file's change
-                touches (`_changed_units`), one task each; a file not named is one task.
+            unit_plans: For `honesty.judging` "units": path -> the plan of each file with
+                an outline (`_unit_plans`); a file without one is one task.
 
         Returns:
             The reviewer with the model `honesty.reviewer_model` (blank: the default model,
             `calu.config.default_model`), its fixed instructions with the honesty rules, and
             the budget settings `honesty.review*`. With `honesty.judging` "units" it is the
-            reviewer that asks one request per file (`calu.checkers.unit_check`), with at
-            most `honesty.batch_units` requests per batch; otherwise the one that asks one
-            request per batch.
+            reviewer that asks one request per unit or file (`calu.checkers.unit_check`);
+            otherwise the one that asks one request per batch.
         """
         cfg = self.config.honesty
         model = (
@@ -3754,10 +3884,9 @@ class Session:
             or default_model(self.config.claude.use_bedrock)
         )
         if cfg.judging == "units":
-            table = dict(units or {})
             return UnitReviewer(
                 instructions=unit_check_instructions(cfg.rules),
-                units=(lambda file: table.get(file.path, ())) if table else None,
+                plans=dict(unit_plans or {}),
                 model=resolve_model(model),
                 workspace=self.workspace,
                 rules=self.rules,
@@ -3768,7 +3897,6 @@ class Session:
                 max_tokens=cfg.reviewer_max_tokens,
                 batch_files=cfg.review_batch_files,
                 batch_bytes=cfg.review_batch_bytes,
-                batch_units=cfg.batch_units,
                 concurrency=cfg.review_concurrency,
                 timeout_s=cfg.review_timeout_s,
             )
@@ -9398,6 +9526,10 @@ class Session:
         changes: Sequence[ContractChange],
         deadline: float | None = None,
         judged: Collection[str] = (),
+        *,
+        judged_units: Collection[tuple[str, str]] = (),
+        extra: Sequence[tuple[str, str]] = (),
+        search: bool = True,
     ) -> bool:
         """Record the code that uses each changed unit as to judge again.
 
@@ -9426,6 +9558,12 @@ class Session:
                 model is asked any more, for all changes together; None for no such limit.
             judged: Files, relative to the session directory, whose units are not recorded:
                 the same review judged them honest with the changed units in its context.
+            judged_units: (file, unit) of single units that are not recorded, for the
+                same reason.
+            extra: (file, unit) of units to record for every change besides the ones the
+                index finds: the unit around the changed one, and the units inside it
+                that use what its changed lines bind (`calu.unit_ledger.UnitChange`).
+            search: False records `extra` alone and asks no index.
 
         Returns:
             True if the users of every change were looked up and recorded; False after a
@@ -9436,7 +9574,9 @@ class Session:
         try:
             for change in changes:
                 nested = self._nested_worktree_of(change)
-                if nested is not None:
+                if not search:
+                    found = Dependents(units=())
+                elif nested is not None:
                     root, label, local = nested
                     inside = await find_dependents(SearchIndex(root), root, local)
                     found = replace(
@@ -9468,8 +9608,10 @@ class Session:
                 own = self.checkouts.of(change.path)
                 units = [
                     unit
-                    for unit in found.units
-                    if unit[0] not in judged and self.checkouts.of(unit[0]) == own
+                    for unit in dict.fromkeys([*found.units, *extra])
+                    if unit[0] not in judged
+                    and unit not in judged_units
+                    and self.checkouts.of(unit[0]) == own
                 ]
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(

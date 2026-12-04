@@ -508,6 +508,10 @@ class ReviewFile:
     """The file's unified diff against its earlier content, for a question about what
     changed. Only set for a file that is shown `whole` although an earlier content is
     known: a small file with marks or units to judge again. "" otherwise."""
+    earlier: str | None = None
+    """Only from a plan made with `from_settled`: the text of the file's settled content,
+    for a comparison unit by unit; the present text for a file that is at its settled
+    content; None if no earlier content is known (a new file)."""
     contracts_only: bool = False
     """True for a file whose present content is known to be honest (a trusted content, or
     one whose marks a person closed) and differs from its settled content
@@ -2758,6 +2762,13 @@ class HonestyState:
                         change_diff(before, text, key, self.context_lines)
                         if whole and before is not None
                         else ""
+                    ),
+                    earlier=(
+                        None
+                        if not from_settled
+                        else text
+                        if self.settled.get(key) == ids.sha256
+                        else before
                     ),
                     contracts_only=contracts_only,
                 )
