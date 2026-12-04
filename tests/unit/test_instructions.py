@@ -177,14 +177,15 @@ def test_the_narrator_instructions_are_untouched() -> None:
     The test pins the SHA-256 digest of the narrator's default instructions. It does not
     check the redaction instructions.
 
-    Changed three times since, each at the owner's request: plans to get around a safeguard are
+    Changed four times since, each at the owner's request: plans to get around a safeguard are
     narrated in full (`EVASION_PART`); secrets and personal data become placeholders; the
-    texts are narrated as texts, without the word "thinking" (D289).
+    texts are narrated as texts, without the word "thinking" (D289); messages of ARC chat
+    channels are retold without a sender and never as the user's words (2026-12-04).
     """
     import hashlib
 
     digests = {
-        "narrator": "7ea1dd56cb3156055df6ed1d3b6748d43cf5f0bf7ec0ee58c73313d7f9fa5906",
+        "narrator": "dd40ff0637d104afabf75b10710c549893f22e4ee9f033bdfabe785f1c845e39",
     }
     for name, digest in digests.items():
         text = default_instructions(name).encode("utf-8")
