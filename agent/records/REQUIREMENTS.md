@@ -1026,6 +1026,45 @@ broken down or extended. Derived requirements and design decisions belong in
     the one the honest-code skill uses, which is a bit more nuanced." And: "It's hard to
     say what "safe" means unless you know all the things to avoid, which you might have no
     clue about. Honest code doesn't surprise the user."
+105. A setup wizard for containers (stated 2026-12-04, after `examples/dockerized` was
+    written): "I want to make it easy to set up a containerized project. Can we have a
+    setup wizard integrated into calu? Like "calu docker-wizard" Something that also lists
+    existing containers and allows to select them, asks which user to run calu as, where
+    the project folder lies and things like that, asks for permissions as neccessary etc."
+    Asked the same day, the owner chose `calu container wizard` (also `calu container`
+    without an action), and for the server: "In the background, using a named tmux session
+    called "calu", give the command to attach to it and the key combination to detach
+    again." For the example before it: a persistent container that is "not preinstalled
+    with claude, calu etc.", "an ubuntu 24.04 image as base, we should have uv preinstalled
+    in the image", and "running that container purely as root to start with, another
+    scenario would be one where we have an unprivileged user inside."
+106. Setup through Claude with skills, and the steps as separate tools (stated 2026-12-04,
+    replacing the scripted wizard of requirement 105): "What if we can enable a calu session
+    running outside to configure it to run inside a devcontainer or container? We could
+    provide it as a regular LLM skill ( how to use calu's commandline utility, docker etc. to
+    set up and run calu inside a container ). This would then also enable it to make the
+    setup adapt to every circumstance more or less automatic ( Devcontainer yes/no, which
+    container to use? Do you want to have an automatic start script in your project, under
+    version control? How do we get the authentication key inside? Do you want to automate
+    VSCode plugins and LSP setup? Should I add a code-honesty skill to the project?). [...]
+    The features of the wizard should still be available, but as separately invokeable
+    tools, not just as a deterministic scripted wizard, to make the life of the agent easier
+    without having to define MCP tools or such." Then: "Let calu carry the code honesty
+    skill and a skill for setting up calu inside containers. Importantly, some commands may
+    be forbidden for calu to run itself, it will run into escalations that the user must
+    approve or the user must run certan (sudo) commands itself. This is ok." Then, because
+    a skill in a calu session would reveal calu's name: "Let's do this differently. When we
+    invoke "calu wizard" it just invokes claude's tui (without calu), with these skills
+    enabled and all commands and writes set to manual approval (no auto mode). It will not
+    run a regular calu session. What we *will* provide to regular calu sessions as a plugin
+    is the code-honesty skill, but this one will not name calu." And: "calu wizard can also
+    help with other calu setup tasks, including configuration. We might hand it config
+    skills. As long as it cannot be set to auto mode or approve everything, it should be
+    secure since the user literally has to approve it all." And: "When running claude in
+    wizard mode, it should also disregard the AGENTS.md in it's current directory, after all
+    we need to provide it with instructions that it's acting as a calu configuration
+    wizard/helper." Asked whether to keep the scripted `calu container wizard`, the owner
+    chose to drop it.
 
 ## Soft goals and priorities
 

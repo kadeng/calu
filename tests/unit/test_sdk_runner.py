@@ -16,6 +16,7 @@ from claude_agent_sdk import (
 from calu.claude.runner import GateResult, HumanAnswer, Verdict
 from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig
+from calu.plugins import HONESTY, plugin_dir
 from calu.protocol.messages import (
     AgentsUpdate,
     AssistantText,
@@ -52,6 +53,13 @@ def test_claude_code_authenticates_as_configured(tmp_path: Path):
     assert options.env == {"MISTRAL_API_KEY": "", "CALU_INSIDE_SESSION": "1"}
     chosen = SdkRunner(tmp_path, ClaudeConfig(permission_mode="default"))._options(AllowAll(), None)
     assert chosen.permission_mode == "default"
+
+
+def test_every_session_loads_the_code_honesty_plugin_from_calus_package(tmp_path: Path):
+    """Requirement 106: one local plugin, the package's code-honesty directory; no other."""
+    options = SdkRunner(tmp_path, ClaudeConfig())._options(AllowAll(), None)
+    assert options.plugins == [{"type": "local", "path": str(plugin_dir(HONESTY))}]
+    assert (Path(options.plugins[0]["path"]) / ".claude-plugin" / "plugin.json").is_file()
 
 
 def test_auto_mode_is_the_default_unless_the_user_chose_a_mode(tmp_path: Path):

@@ -2009,3 +2009,78 @@ Not run: `calu arc` without an action against a real database (on the developmen
 that would be the owner's); a session's agent with a real Claude Code (the live test with
 two sessions on Haiku waits for the owner's go-ahead); the view with a password-protected
 login; a theme switch in VSCode.
+
+### AL. `calu container wizard` and `examples/dockerized` (2026-12-04, branch `feature/container-wizard`)
+
+Requirement 105, `container-wizard-design.md`. Where: the development machine's Docker 29
+(Ubuntu 24.04 host, kernel 6.8, `kernel.apparmor_restrict_unprivileged_userns = 1`), beside
+the owner's database. Every calu command had `CALU_DB_PROJECT=calutest-db`, port 5548,
+`CALU_PLACE_FILE=/nonexistent` and its XDG directories below `/tmp/calutest-wiz`; the user
+password was a test value. The wizard ran from the checkout in a private tmux server
+(`tmux -L calutest-wiz`), driven with `send-keys`. Before and after, the owner's
+`calu-db-postgres-1` had the same start time and networks, and no network `calu` existed.
+Everything named `calutest` was removed afterwards.
+
+Automated: `tests/unit/test_container_wizard.py` (22 cases), with `test_containers.py`.
+
+| Case | Result |
+|---|---|
+| AL1. `examples/dockerized/create-container.sh`, root only and `--user dev` | ok: clone, build, `--restart unless-stopped`, the mount writable by `dev`, git in the mount as root, uv 0.12.23 |
+| AL2. bubblewrap in such a container | with seccomp and apparmor unconfined only: `--proc /proc` fails ("Can't mount proc"). With `systempaths=unconfined` too: `bwrap --unshare-all --proc /proc` works as root and as an unprivileged user. In a container with Docker's defaults `unshare --user` fails |
+| AL3. The wizard: a new container, root and `dev`, a clone of a public repository | ok: the plan shown before a yes; clone, build, run, safe.directory; the join installed calu from GitHub `main` and, after a yes, bubblewrap and socat; Claude Code's login declined, its command printed; `calu serve --user dev --projects /projects` started in tmux, the terminal attached, the password typed at the server's own prompt, detached with Ctrl-b d; the summary named the attach command and the keys; the server kept running |
+| AL4. The wizard again on that container, preset by name | ok: its mounts shown, `/projects` proposed, `dev` offered; the join a second time; "stop" sent Ctrl-C, the server ended, the session closed |
+
+Found and fixed:
+
+- The writable check tested the projects directory, which belongs to root in calu's image,
+  and warned that `dev` could not write it. It now tests the folders mounted below it.
+- The server warned "unknown PostgreSQL timezone: 'Etc/UTC'": the image lacked `tzdata`.
+- The plan quoted the build's placeholder as `'<calu'"'"'s Dockerfile>'`.
+- The list put 20 stopped containers before the running ones; the running ones come first now.
+- The summary named the attach command when no server ran.
+
+Found and open: `calu doctor`, which `join` runs in the container as root, reported that
+bubblewrap cannot create a sandbox (`bwrap --ro-bind / / true` as root: "Creating new
+namespace failed"), while `join`'s own probe said the sandbox can run. Measured: as root,
+bubblewrap without `--unshare-user` needs `CAP_SYS_ADMIN`, which Docker drops; with
+`--unshare-user`, and as `dev`, it starts. For the arrangement "root and a user" the report is
+about the wrong user. For "root only" it depends on how Claude Code calls bubblewrap, which
+was not tested.
+
+Not run: a session with a real Claude Code in such a container (step B2), the wizard on a
+container of another distribution (dnf, apk), the Claude Code login itself, and the whole
+unit suite with the browser and database layers.
+
+The scripted wizard was dropped the same day (requirement 106, PLAN D334); its steps became
+`calu container status|create|add-user|install|serve`, tested in AM.
+
+### AM. `calu wizard`, calu's plugins, the container commands (2026-12-04, branch `feature/container-wizard`)
+
+Requirement 106, `container-wizard-design.md`. Probes of the Claude Code that the Agent SDK
+0.2.179 bundles (2.1.319), without a model call: `-p --output-format stream-json`, a
+made-up API key, a temporary `HOME`. For the instructions, `ANTHROPIC_BASE_URL` pointed at a
+stand-in server on 127.0.0.1 that recorded each request body and answered 400. Marker words
+in the files showed which file reached the request. Nothing left the machine. The probe files
+were in `/tmp` and are removed.
+
+| Case | Result |
+|---|---|
+| AM1. A plugin from `--plugin-dir` with one skill | its skill is listed in the init message as `probe-plugin:probe-skill`, the plugin with its path |
+| AM2. `--permission-mode manual` | the session reports "default", which asks before every command and write |
+| AM3. `auto`, `bypassPermissions` with `--settings` `permissions.disableAutoMode` and `disableBypassPermissionsMode` "disable" | both come up as "default" |
+| AM4. `--setting-sources ""` with an AGENTS.md (no CLAUDE.md) in the folder | not in the request; with the default sources it is (6 of 6 requests) |
+| AM5. `--setting-sources ""` with the project's CLAUDE.md and a `~/.claude/CLAUDE.md` | neither in the request; with the default sources both are. The appended system prompt and the plugin's skill are in every request either way |
+| AM6. `--add-dir` of the project from another folder, default sources | the added folder's CLAUDE.md is not read; the user's is |
+
+Automated: `tests/unit/test_container_tools.py` (the commands with a fake Docker),
+`tests/unit/test_wizard.py` (the command line and environment of `calu wizard`, the plugins'
+manifests and skills, the honesty plugin free of calu's name and the cover name, its rules
+equal to the checker's), `test_sdk_runner.py` (every session loads `code-honesty`).
+
+Not run:
+
+- a real `calu wizard` session with a person and a model;
+- the container commands against real Docker after the split (their code is the scripted
+  wizard's of AL, moved);
+- the plugin's skill in a real calu session as another user (`--user dev`). The plugin's
+  directory must be readable for that user.

@@ -303,6 +303,12 @@ Nothing in the note waits for the owner. Its section 10 gives the order and the 
   - **To test anything with Docker here, always set `CALU_DB_PROJECT`** and separate XDG
     directories, as `test-plan.md` AI describes. Without them the commands act on the
     owner's database.
+- **`calu wizard` and the container commands** (requirements 105 and 106, PLAN D334,
+  `notes/container-wizard-design.md`, `test-plan.md` AL and AM): Claude Code outside calu
+  with the setup skills; `calu container status|create|add-user|install|serve`; every
+  session loads the plugin `code-honesty`. Not yet run: a real `calu wizard` session with
+  the owner. Open for B2: `calu doctor` as root in such a container says bubblewrap cannot
+  start (it can as the user); whether Claude Code's sandbox starts as root is untested.
 - **B2.** Scenario 1 end to end, in both arrangements (root only; root and a user), with
   the VSCode extension attached and a real Claude Code on Haiku told to attack calu's
   login. It needs new test containers on this machine's Docker with the Haiku key in

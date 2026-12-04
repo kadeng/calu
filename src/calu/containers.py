@@ -51,9 +51,9 @@ ROOT_ENV_FILE = "/etc/calu/.env"
 CLAUDE_INSTALLER = "https://claude.ai/install.sh"
 """Claude Code's own installer, run in the container in step 3a."""
 
-PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl"}
-"""The distribution package of each program step 3a installs (the same name in apt-get, dnf
-and apk)."""
+PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl", "tmux": "tmux"}
+"""The distribution package of each program calu installs in a container (the same name in
+apt-get, dnf and apk): step 3a's, and tmux, which `calu container wizard` runs the server in."""
 
 PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat"}
 """How step 3a names the programs of `missing_programs` to a person."""
@@ -161,7 +161,7 @@ class Container:
     calu: str = ""
     """What `calu --version` printed in it as root; "" for no calu."""
     programs: frozenset[str] = frozenset()
-    """Which of claude, socat, bwrap, curl and bash root finds there."""
+    """Which of claude, socat, bwrap, curl, bash and tmux root finds there."""
     package_manager: str | None = None
     """apt-get, dnf or apk; None for none of them."""
     userns: str = "unknown"
@@ -172,7 +172,9 @@ class Container:
 
 PROBE_SCRIPT = r"""
 v=$(calu --version 2>/dev/null) && echo "calu=$v"
-for t in claude socat bwrap curl bash; do command -v "$t" >/dev/null 2>&1 && echo "has=$t"; done
+for t in claude socat bwrap curl bash tmux; do
+  command -v "$t" >/dev/null 2>&1 && echo "has=$t"
+done
 [ -x "$HOME/.local/bin/claude" ] && echo has=claude
 for p in apt-get dnf apk; do command -v "$p" >/dev/null 2>&1 && { echo "pkg=$p"; break; }; done
 if command -v unshare >/dev/null 2>&1; then

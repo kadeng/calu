@@ -416,13 +416,19 @@ def test_join_from_the_command_line_asks_and_records(
 def test_join_refuses_contradicting_options_and_list_takes_no_name(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """`--yes` with `--no-install` is refused by the command; a missing NAME for `join` and a
+    NAME given to `list` by the parser of their subcommands (exit code 2)."""
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    argv = ["container", "join", "mydev", "--yes", "--no-install"]
+    assert cli.main(argv, store_factory=lambda: store) == 1
+    assert "contradict" in capsys.readouterr().err
     for argv, message in (
-        (["container", "join", "mydev", "--yes", "--no-install"], "contradict"),
-        (["container", "join"], "needs the NAME"),
-        (["container", "list", "mydev"], "takes no NAME"),
+        (["container", "join"], "the following arguments are required: name"),
+        (["container", "list", "mydev"], "unrecognized arguments: mydev"),
     ):
-        monkeypatch.setattr("sys.stdin", io.StringIO(""))
-        assert cli.main(argv, store_factory=lambda: store) == 1
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(argv, store_factory=lambda: store)
+        assert stopped.value.code == 2
         assert message in capsys.readouterr().err
 
 

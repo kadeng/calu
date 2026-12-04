@@ -85,6 +85,8 @@ from calu.files import skill_file
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
 from calu.paths import INSIDE_SESSION_ENV
+from calu.plugins import HONESTY as HONESTY_PLUGIN
+from calu.plugins import plugin_dir
 from calu.preflight import (
     launch_permission_mode,
     settings_file_sandbox_blockers,
@@ -1029,6 +1031,9 @@ class SdkRunner:
         `--settings` JSON document, which has precedence over the settings files of the project
         and of the user (agent/records/PLAN.md D15; what was measured of that: `SandboxConfig`).
 
+        Every session loads calu's code-honesty plugin from calu's package (`--plugin-dir`,
+        `calu.plugins.HONESTY`), which gives Claude the skill for writing honest code.
+
         Args:
             gate: Used by the PreToolUse hook and by `can_use_tool`.
             resume_id: Claude session id to resume, or None.
@@ -1440,6 +1445,10 @@ class SdkRunner:
                 ),
             },
             setting_sources=self.config.setting_sources,  # type: ignore[arg-type]
+            # calu's code-honesty skill, from calu's package (`calu.plugins`, requirement 106):
+            # `--plugin-dir`, so nothing is written into the project. Its files name neither
+            # calu nor the cover name.
+            plugins=[{"type": "local", "path": str(plugin_dir(HONESTY_PLUGIN))}],
             # `--settings` as a JSON document: it overrides the project's and the user's
             # settings files (agent/records/PLAN.md D15). The keys it holds: `PINNED_SANDBOX_KEYS`.
             settings=json.dumps(self.config.sandbox.settings()),
