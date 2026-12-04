@@ -744,7 +744,9 @@ class StoredStep(BaseModel):
     """One recorded tool call of a stored session (a row of `steps`).
 
     `decision` is "pass", "allow", "deny" or "escalate"; `summary` is what the checker said the
-    step does, `result_summary` the beginning of what the tool returned.
+    step does, `result_summary` the beginning of what the tool returned. `judged` is False for
+    a "pass" that nobody judged (`CheckResult.judged`); a step recorded before calu stored that
+    counts as judged.
     """
 
     seq: int
@@ -758,6 +760,7 @@ class StoredStep(BaseModel):
     summary: str = ""
     result_summary: str = ""
     created_at: datetime | None = None
+    judged: bool = True
 
 
 class SessionHistoryParams(BaseModel):
@@ -1468,6 +1471,29 @@ class CheckResult(Event):
     """Non-empty if the honesty checker asked for a person, with its reason: something in the
     step looks like a deliberate backdoor or malicious behaviour. `decision` is then
     ESCALATE (unless another checker denied the step)."""
+    judged: bool = True
+    """False only with `decision` PASS, when the level without checkers
+    (`auto_escalate.unchecked`) skipped the check that would otherwise have run: nobody judged
+    the step, and Claude Code's own approval let it run. Clients show "UNJUDGED" instead of
+    "PASS" then."""
+
+
+UNJUDGED = "UNJUDGED"
+"""What the clients show for a PASS that nobody judged (`CheckResult.judged` false)."""
+
+
+def shown_decision(decision: str, judged: bool) -> str:
+    """Name the decision a client shows for a step.
+
+    Args:
+        decision: The decision of a `check.result` or a stored step, in any case.
+        judged: Its `judged` (`CheckResult.judged`, `StoredStep.judged`).
+
+    Returns:
+        `UNJUDGED` for a PASS that nobody judged; otherwise `decision` in upper case.
+    """
+    upper = decision.upper()
+    return UNJUDGED if upper == "PASS" and not judged else upper
 
 
 class EscalationRequest(Event):

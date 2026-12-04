@@ -19,6 +19,7 @@
  */
 
 import { sessionPhase, type SessionPhase } from './activity';
+import { UNJUDGED } from './decisions';
 import { busyText, changesSession, sessionChangeBusy } from './busy';
 import { formatAge } from './sessionPick';
 import { sessionEnded } from './serverLoss';
@@ -168,13 +169,15 @@ export function splitByFiles(text: string, files: readonly { raw: string; path: 
 /**
  * Name the look of a checker decision chip.
  *
- * @param decision The `decision` of a `check.result` ("PASS", "ALLOW", "DENY", "ESCALATE"), or
- *   `undefined` while the step is not checked.
- * @returns "pass" (a rule let it through), "allow", "deny", "escalate" or "pending".
+ * @param decision The decision a tool row shows ("PASS", "ALLOW", "DENY", "ESCALATE", or
+ *   "UNJUDGED" from `shownDecision`), or `undefined` while the step is not checked.
+ * @returns "pass" (a rule let it through), "unjudged" (nobody judged it: the level without
+ *   checkers), "allow", "deny", "escalate" or "pending".
  */
-export function decisionKind(decision: string | undefined): 'pass' | 'allow' | 'deny' | 'escalate' | 'pending' {
+export function decisionKind(decision: string | undefined): 'pass' | 'unjudged' | 'allow' | 'deny' | 'escalate' | 'pending' {
   const d = (decision ?? '').toUpperCase();
   if (d === 'PASS') return 'pass';
+  if (d === UNJUDGED) return 'unjudged';
   if (d === 'ALLOW') return 'allow';
   if (d === 'DENY') return 'deny';
   if (d === 'ESCALATE') return 'escalate';

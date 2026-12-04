@@ -30,6 +30,8 @@
  * followed it. Diffs and durations are not recorded.
  */
 
+import { shownDecision } from './decisions';
+
 /**
  * Most entries taken from the record; older turns are left out (see `History.omittedTurns`).
  * Claude's texts and thinking count too, so a long conversation needs thousands.
@@ -53,7 +55,10 @@ export type HistoryEntry =
       name: string;
       /** The tool input if the record holds it, else `null`. */
       input: Record<string, unknown> | null;
-      /** "PASS", "ALLOW", "DENY" or "ESCALATE"; `null` if the step was not judged. */
+      /**
+       * "PASS", "ALLOW", "DENY", "ESCALATE", or "UNJUDGED" for a PASS that nobody judged
+       * (`shownDecision`); `null` if the record holds no decision.
+       */
       decision: string | null;
       reason: string;
       /** What the checker said the step does ("" if nothing). */
@@ -127,7 +132,7 @@ function text(v: unknown): string {
 function stepEntry(step: RawStep): HistoryEntry | undefined {
   const name = text(step.tool_name);
   if (!name) return undefined;
-  const decision = text(step.decision).toUpperCase();
+  const decision = shownDecision(text(step.decision), step.judged);
   const input = obj(step.tool_input);
   return {
     kind: 'step',

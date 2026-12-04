@@ -38,6 +38,7 @@ import type {
   UserInput,
 } from '../protocol.generated';
 import { parseCommentMessage, sameComment } from './commentMessage';
+import { shownDecision } from './decisions';
 import { STATUSBAR_OFF, statusbarOf, type StatusbarView } from './statusbar';
 import { historyEntries, type HistoryEntry } from './history';
 import type { AutoEscalateFlags } from './levels';
@@ -100,7 +101,8 @@ export interface ToolView {
   /**
    * The routing and the checker's decision (`check.result`). `route`: "command", "edit",
    * "changeset", "subagent", "question", or a rule's route ("allow", "deny", "escalate").
-   * `decision`: "PASS", "ALLOW", "DENY" or "ESCALATE". `checkerRoute` is the route to pass to
+   * `decision`: "PASS", "ALLOW", "DENY", "ESCALATE", or "UNJUDGED" for a PASS that nobody
+   * judged (`check.result.judged` false, `shownDecision`). `checkerRoute` is the route to pass to
    * `editChecker {route}` ("" if a rule decided and no checker judged the step).
    */
   check?: { route: string; decision: string; reason: string; summary: string; comment: string; checkerRoute: string };
@@ -1890,7 +1892,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
           ...old!,
           check: {
             route: String(e.route),
-            decision: String(e.decision),
+            decision: shownDecision(String(e.decision), e.judged),
             reason: str(e.reason) ? e.reason : '',
             summary: str(e.step_summary) ? e.step_summary : '',
             comment: str(e.comment) ? e.comment : '',
