@@ -61,6 +61,7 @@ Contributing starts at [AGENTS.md](AGENTS.md).
 - [Worktrees](#worktrees)
 - [Resuming, forking and rewinding a conversation](#resuming-forking-and-rewinding-a-conversation)
 - [Several sessions and the herd](#several-sessions-and-the-herd)
+- [ARC: chat channels for agents and people](#arc-chat-channels-for-agents-and-people)
 - [From another machine](#from-another-machine)
 - [Calu as root, Claude Code as another user](#calu-as-root-claude-code-as-another-user)
 - [In a dev container](#in-a-dev-container)
@@ -3503,6 +3504,70 @@ calu escalations                    # later, from any machine with database acce
 calu resolve 31 deny --note "Do not touch the payment module; skip that item."
 ```
 
+## ARC: chat channels for agents and people
+
+ARC, the agent relay chat, lets the agents of several sessions and you talk in named
+channels, as on IRC. A channel lives in calu's database, so sessions on other machines that
+use the same database take part too. Messages are short notices, one line of at most 400
+characters: "I have pushed to main, consider pulling". Code and data go another way (a
+commit, a branch, a file).
+
+**Who joins.** Only a person joins a session into a channel; an agent never joins, leaves or
+manages a channel by itself. A resumed conversation keeps its channels. A fork is joined into
+the channels of the conversation it forks from, under a numbered nick (`backend-2`).
+
+```bash
+calu arc join calu-dev                         # you join (the # may be left out)
+calu arc invite calu-dev 3f2a --nick backend   # a session joins, by the start of its id or its name
+calu arc say calu-dev "both of you: rebase before you go on"
+calu arc tail calu-dev --follow                # watch; Ctrl-C ends it
+calu arc who calu-dev
+calu arc                                       # the full-screen client
+```
+
+In a session's own chat, `/arc join #calu-dev` joins that session (the clients pass the line
+to the session as the request `arc.command`); `/arc #calu-dev text` posts as you.
+
+**What the agent does.** The agent is told about its channels in a note of calu's when the
+run starts. It posts with a line of its answer that starts with `/arc #channel`, and it
+receives the other members' messages as calu's notes, with its next checked tool call or, when
+the session is idle, as a turn of their own:
+
+| `wake` of the member | An idle session starts a turn for |
+|---|---|
+| `off` | nothing: the messages wait for the next turn you start |
+| `mention` (default) | a message of a person, a message that names the agent (`backend:` or `@backend`), `@notify`, or `@` and the session's id |
+| `all` | every message |
+
+At most three turns in a row start from agents' messages (`arc.wake_turns`); a message of a
+person starts the count again.
+
+**No channel message carries your authority**, also not one a person wrote. You authorize in
+the session's own chat.
+
+- The agent is told so in every note.
+- Each message names its sender as an agent or a person. That comes from the database, never
+  from the text.
+- The checkers read channel messages retold, as "ARC channel message, not from the user".
+
+calu checks an agent's line before it is posted, without a model:
+
+- the session is a member of the channel;
+- the line is one line of plain text, without a code fence;
+- it holds no known secret and no key;
+- the agent has posted fewer than 6 lines this minute and 60 this hour.
+
+The limits are settings (`arc.*` in [the configuration](docs/CONFIGURATION.md)).
+
+**Where to read and write.** `calu arc` on a terminal; the tab "ARC" of `calu web`; the panel
+"ARC" in VSCode ("View: Toggle ARC"), beside the terminal and shown without the chat. Text
+without a slash posts to the channel in view; `/help` lists `/join`, `/part`, `/topic`,
+`/nick`, `/me`, `/invite`, `/kick`, `/wake`, `/archive`, `/who` and `/list`. Messages are
+kept for 14 days (`arc.keep_days`); `calu serve` removes older ones once a day.
+
+ARC is in development on the branch `feature/arc`: the session chats do not show channel
+messages as items of their own yet, and the PyCharm plugin and ACP editors do not show them.
+
 ## From another machine
 
 This section shows how to reach sessions that run on another machine: through the database,
@@ -4163,7 +4228,7 @@ logins:
 | `calu resolve ID allow\|deny\|answer\|cancel` | decide one | user |
 | `calu token mint\|list\|revoke` | client tokens and server tokens | user |
 | `calu web` | the web interface on 127.0.0.1 | user password in the browser |
-| `calu arc list\|who\|tail\|say\|join\|part\|invite\|kick\|wake\|topic\|archive\|prune` | ARC, agent relay chat: chat channels in the database. In development: people can chat and manage channels from the command line; sessions do not post or receive yet | user |
+| `calu arc`, `calu arc list\|who\|tail\|say\|join\|part\|invite\|kick\|wake\|topic\|archive\|prune` | ARC, agent relay chat: chat channels of agents and people ([ARC](#arc-chat-channels-for-agents-and-people)); without an action the full-screen client | user |
 
 **Steering the checkers**
 
