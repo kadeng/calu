@@ -48,7 +48,9 @@ ASSETS = ["calu.css", "calu.js", "live.js", "settings.js", "triage.js"]
 
 DATA_DIRECTORIES = {
     "calu.db": {"migrations"},
-    "calu.defaults": {"checkers", "evals", "rules", "templates"},
+    # `container`: calu's image; `plugins`: the Claude Code plugins, whose `.claude-plugin`
+    # directories the built wheel was seen to contain (2026-12-04, `uv build --wheel`).
+    "calu.defaults": {"checkers", "container", "evals", "plugins", "rules", "templates"},
     # The page of the easter egg; `tests/unit/test_lightcycles.py` checks each file.
     "calu.lightcycles": {"static"},
     "calu.web": {"static", "templates"},

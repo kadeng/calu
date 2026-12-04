@@ -3968,6 +3968,84 @@ calu serve --user dev                     # or --user root, see below
 after an update of Calu on the host (`calu db migrate` first) or a new user password: it
 brings the container up to date and changes nothing that is already right.
 
+### Calu wizard
+
+`calu wizard` starts Claude Code's own terminal UI with Calu's setup skills: one for Calu in a
+container, one for Calu's configuration. Claude asks what you want, explains each step, and
+runs the commands of the next section.
+
+```bash
+cd ~/projects/shop && calu wizard                       # Claude asks what to set up
+calu wizard set up calu in a container for this project # or say it right away
+```
+
+It is not a Calu session, and no checker sees its steps:
+
+| | In `calu wizard` |
+|---|---|
+| Who runs it | you, with your own Claude Code login, in the current folder |
+| Approvals | every command and every write waits for your approval (permission mode `manual`). Auto mode and the bypass of permission prompts are locked off for the session; Shift+Tab can still select "accept edits", which approves file edits, never commands |
+| Instructions | only the wizard's: no settings file and no AGENTS.md or CLAUDE.md of the project or of your home (`--setting-sources ""`, measured with Claude Code 2.1.319), and no auto-memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`) |
+| Secrets | Claude never asks for, reads or types the calu user password, a key or a sudo password. Every step that needs one (`calu setup`, `calu container join`, `calu keys set`, the server's password, `calu login`) is yours: Claude names the command, you run it in a terminal of your own |
+| Environment | yours, without Calu's checker keys |
+
+### The container commands
+
+These steps of the setup use only Docker, ask nothing and need no password, so that a person
+or `calu wizard` can call them. `join` (above) and `calu serve` need the password and stay
+with you.
+
+```bash
+calu container status                    # the host's containers: running first, "joined"
+calu container status mydev --json       # one in detail: mounts, users, programs, logins, server
+calu container create mydev --folder ~/projects/shop --user dev    # a new one from Calu's image
+calu container add-user mydev dev --uid 1000 --gid 1000            # a user in an existing one
+calu container install mydev tmux        # tmux, bubblewrap (bwrap), socat or curl
+calu container serve mydev --user dev --projects /projects         # the server in tmux
+calu container serve mydev --status      # running, ended or none
+calu container serve mydev --stop        # Ctrl-C, wait for the clean end, close the session
+```
+
+**`create`** clones `--clone URL` into the folder on the host with your git, or creates the
+folder. It builds Calu's image, runs the container with `--restart unless-stopped` and the
+folder mounted at `--mount` (default `/projects/<folder name>`), and lets git work in the
+mount. Its options: `--user NAME` adds an unprivileged user (with `--uid` and `--gid`, by
+default the folder's owner); `--no-sandbox-support` leaves out the sandbox options (below).
+
+**The server in tmux.** `serve` starts `calu serve` detached in the tmux session `calu` in
+the container, where it waits for the calu user password. Attach, type it, and detach with
+**Ctrl-b d**; the server keeps running:
+
+```bash
+docker exec -it mydev tmux attach -t calu          # back to the server; detach with Ctrl-b d
+docker exec -it -w /projects/shop mydev calu start # a session
+```
+
+The session's window stays after the server ends, with its last output. After a restart of the
+container the server does not run: it needs the password, which nothing keeps.
+
+**Calu's image.** `create` builds the image `calu-container`: Ubuntu 24.04 with uv, git, curl,
+tmux and tzdata. It holds nothing of Calu or Claude Code. The join installs Calu, and Calu
+brings its own copy of Claude Code. With `--user` the image also has that user, without sudo.
+A volume `<name>-home` holds the home of the user Claude Code runs as. It keeps Claude Code's
+login and conversations when the container is created again.
+
+**The sandbox options.** For Claude Code's sandbox `create` adds
+`--security-opt seccomp=unconfined` and `systempaths=unconfined`, and `apparmor=unconfined`
+where Docker uses AppArmor. They make the container less isolated from the host than a default
+one.
+
+- Without them, bubblewrap cannot create its namespaces or mount its own `/proc` in the
+  container. The project then needs `claude.sandbox.enabled` off.
+- With them, `calu doctor` run as root in the container still says that bubblewrap cannot start
+  a sandbox. It tries the smallest sandbox as root, and Docker's dropped capabilities refuse
+  that. As an unprivileged user the same sandbox starts.
+- Whether Claude Code's own sandbox starts when Claude Code runs as root in such a container has
+  not been tested yet.
+
+[examples/dockerized](examples/dockerized/README.md) does the same for a new container with a
+shell script.
+
 ### What join does
 
 | Step | What | How |
@@ -4301,6 +4379,8 @@ logins:
 | `calu doctor [DIR]` | report what is in place and what a session would miss |
 | `calu db up\|down\|migrate\|reset` | the local database and schema migrations |
 | `calu credential list\|set\|remove` | the encrypted credential store; `set NAME --entry` stores an entry given on standard input |
+| `calu wizard [REQUEST]` | Claude Code's own UI with Calu's setup skills (containers, configuration); you approve every step ([Calu wizard](#calu-wizard)) |
+| `calu container status\|create\|add-user\|install\|serve` | the steps of a container's setup that use only Docker and ask nothing ([the container commands](#the-container-commands)) |
 | `calu container join NAME`, `calu container list` | join a running dev container to the local database; the joined containers ([In a dev container](#in-a-dev-container)) |
 | `calu uninstall [--dry-run]` | remove Calu, its logins, state and local database from this machine (as root: the root installation) |
 
