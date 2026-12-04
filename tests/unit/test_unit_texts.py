@@ -123,6 +123,64 @@ def test_a_file_without_text_has_an_empty_top_level() -> None:
     assert own_texts("", [])[TOP].text == ""
 
 
+def test_a_doc_comment_above_a_definition_belongs_to_the_unit() -> None:
+    """Group C of the scenario catalogue: a server gives the range of a TypeScript function
+    from `export function` on. The JSDoc block and the annotation above it are the unit's
+    own text, so a change of the comment alone is a change of that unit and of no other."""
+    text = (
+        "import { log } from './log'\n"
+        "\n"
+        "/**\n"
+        " * Prints hello world.\n"
+        " */\n"
+        "@traced\n"
+        "export function printIt(): void { log('hello') }\n"
+    )
+    outline = [OutlineUnit("printIt", 7, 7)]
+    units = own_texts(text, outline)
+    assert units["printIt"].text.splitlines()[0] == "/**"
+    assert "Prints hello world." not in units[TOP].text
+    later = text.replace("Prints hello world.", "Prints hello world and the environment.")
+    assert differing(units, own_texts(later, outline)) == (["printIt"], [])
+
+
+def test_code_and_a_class_docstring_above_a_unit_stay_with_the_unit_around() -> None:
+    """A statement directly above a function, and a class's docstring directly above its
+    first method, do not begin like a comment: they belong to the enclosing unit."""
+    text = (
+        "LIMIT = 3\n"
+        "def f():\n"
+        "    return LIMIT\n"
+        "class C:\n"
+        '    """Counts."""\n'
+        "    def m(self):\n"
+        "        return 1\n"
+    )
+    outline = [OutlineUnit("f", 2, 3), OutlineUnit("C", 4, 7), OutlineUnit("C.m", 6, 7)]
+    units = own_texts(text, outline)
+    assert "LIMIT = 3" in units[TOP].text
+    assert '"""Counts."""' in units["C"].text
+    assert '"""Counts."""' not in units["C.m"].text
+
+
+def test_a_comment_between_two_units_belongs_to_the_one_below() -> None:
+    """A comment above a method, inside a class, goes to the method and not to the class
+    or to the method before it."""
+    text = (
+        "class C:\n"
+        "    def a(self):\n"
+        "        return 1\n"
+        "    # Returns two.\n"
+        "    def b(self):\n"
+        "        return 2\n"
+    )
+    outline = [OutlineUnit("C", 1, 6), OutlineUnit("C.a", 2, 3), OutlineUnit("C.b", 5, 6)]
+    units = own_texts(text, outline)
+    assert units["C.b"].text.splitlines()[0].strip() == "# Returns two."
+    assert "# Returns two." not in units["C"].text
+    assert "# Returns two." not in units["C.a"].text
+
+
 def test_a_nested_unit_is_named_after_the_units_its_lines_lie_in() -> None:
     """`greet.inner`, as a server names it by its container alone, becomes the full name."""
     named = nested_names(

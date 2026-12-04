@@ -45,7 +45,9 @@ dotted name in the file (`Parser.parse`). The top level of the file is the unit 
 **Own text.** The lines of a unit's range without the ranges of the units inside it; one
 line `[unit NAME]` stands for each of those. So the own texts of a file's units partition
 its lines: every line is judged as part of exactly one unit (`calu.unit_texts`). A line
-outside every range belongs to the enclosing unit, also a comment above a definition.
+outside every range belongs to the enclosing unit. One exception: the comment and
+attribute lines directly above a unit belong to that unit, because in most languages the
+documentation stands there and a server may leave it out of the range.
 
 **Edges.** Three kinds, all "judge `v` again because of `u`":
 
@@ -168,7 +170,7 @@ What this argument relies on, and where it can therefore fail:
 | the model's answer to one contract task | "no" for a changed promise; several small changes of the documentation, each answered "no" | inherent. The task is narrower than today's (one unit, both texts, yes or no) and no longer depends on which of two saves carried the change |
 | the judge of `v` reading the contracts of what `v` uses | a judge that does not look up a callee the batch does not show | inherent to judging a unit alone; the judge has the tools to read it. For a unit left out as "judged honest in the same batch" not measured yet (step 3) |
 | the word comparison of the third edge | a changed base class, whose methods use what they inherit without naming it | accepted: the class itself is judged again |
-| a doc comment above a definition, for a server that leaves it out of the unit's range | the change counts as one of the enclosing unit, so the users found are the users of that unit | accepted for now; the server's comment ranges can attach it (step 3, measured per server) |
+| a doc comment above a definition, for a server that leaves it out of the unit's range | a blank line separates the comment from the definition, or the comment starts with a marker that `calu.unit_texts.ABOVE_STARTS` does not list | the lines directly above a unit are attached to it; what is not attached counts as the enclosing unit's |
 | the search for users | dynamic calls, configuration, other languages | the search, the language server and the judge, as built; the width is a setting (step 3) |
 | the outline | a server that leaves lines of a unit outside its range | the lines go to the enclosing unit and are still judged; only the attribution is off |
 | the ledger, which is in memory | a restart while a unit is marked or to judge again in a file that is at its baseline content (E8) | not in the first steps, section 8 |
