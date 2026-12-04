@@ -60,6 +60,36 @@ from tests.unit.helpers import Recorder, default_settings, make_session
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        Config(auto_escalate=AutoEscalate(unchecked=True)),
+        Config(changes=ChangesConfig(check_edits="after")),
+    ],
+    ids=["unchecked", "checked after the write"],
+)
+async def test_an_edit_that_no_checker_judges_first_still_gets_its_diff(
+    tmp_path: Path, config: Config
+):
+    """The diff of an edit comes from its input and the file, not from a checker: the level
+    without checkers and `changes.check_edits` "after" emit `edit.diff` too, so a client can
+    open it."""
+    (tmp_path / "a.txt").write_text("old\n", encoding="utf-8")
+    edit = {"file_path": "a.txt", "old_string": "old", "new_string": "new"}
+    session, rec, _store = make_session(
+        tmp_path, [[{"tool": "Edit", "input": edit, "result": "ok"}, {"text": "Done."}]], config
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="Please edit"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+
+    assert [c.tool_name + ":" + c.decision for c in rec.of(CheckResult)] == ["Edit:PASS"]
+    (diff,) = rec.of(EditDiff)
+    assert (diff.path, diff.before, diff.after) == ("a.txt", "old\n", "new\n")
+
+
 async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
     (tmp_path / "a.txt").write_text("old\n", encoding="utf-8")
     session, rec, store = make_session(
