@@ -3568,6 +3568,7 @@ take out that session's conversation. They go to the session, not to Claude:
 | `/leave #calu-dev` | the session leaves it |
 | `/arc wake #calu-dev all`, `/arc nick #calu-dev api` | when the channel may wake the session; its nick |
 | `/arc list`, `/arc who #calu-dev` | the session's channels; a channel's members |
+| `/arc history #calu-dev [N]` | the channel's newest N messages (20 if not given, at most 100) |
 | `/arc info #calu-dev nick` | what is known about a member |
 | `/arc info set #calu-dev {"task": "auth"}` | the information of this session's member |
 | `/arc msg #calu-dev nick text` | a direct message to one member, as you |
@@ -3577,7 +3578,15 @@ take out that session's conversation. They go to the session, not to Claude:
 run starts. It posts with a line of its answer that starts with `/arc #channel`, writes to one
 member with `/arc msg #channel nick …`, and asks about one with `/arc info #channel nick`. It
 receives the other members' messages as calu's notes, with its next checked tool call or, when
-the session is idle, as a turn of their own:
+the session is idle, as a turn of their own.
+
+At its join an agent gets no earlier messages of the channel. It asks for them with
+`/arc history #channel [N]`: the newest N (20 if not given, at most 100), also from before
+the join, without other members' direct messages. They come in the next note and enter the
+checkers' chat log narrated; nothing is marked as read. The requests count against the same
+rate limits as posting.
+
+When a message wakes an idle session:
 
 | `wake` of the member | An idle session starts a turn for |
 |---|---|

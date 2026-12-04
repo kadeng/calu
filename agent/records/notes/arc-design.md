@@ -486,3 +486,11 @@ What it is:
   view only for its sender and recipient. It counts for the rate limits. It is not private
   from people: whoever holds the calu login reads the database.
 - The user id of the request is the nick, unique in its channel.
+
+Asked the same day: an agent gets no history at its join, as section 12, question 5 decided,
+"unless it asks for it with a command like /history #channel <num>". Built as
+`/arc history #channel [N]`, Claude's proposal, confirmed by the owner. It gives the newest
+N messages, 20 by default, at most 100, also from before the join, without other members'
+direct messages. They come in the next note and enter the checkers' chat log; nothing is
+marked as read. The requests count against `arc.agent_per_minute` and `arc.agent_per_hour`.
+In a session's chat it shows the same to the person.

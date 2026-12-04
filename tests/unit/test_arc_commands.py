@@ -6,6 +6,7 @@ import pytest
 from calu.arc.commands import (
     Archive,
     Help,
+    History,
     Info,
     Invite,
     Join,
@@ -110,6 +111,17 @@ def test_direct_messages_and_information_in_an_arc_line(agent: bool) -> None:
     ):
         with pytest.raises(ArcError, match=why):
             parse_arc(line, agent=agent)
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_history_takes_a_channel_and_a_number_from_1_to_100(agent: bool) -> None:
+    assert parse_arc("history #calu-dev", agent=agent) == History("#calu-dev", 20)
+    assert parse_arc("history calu-dev 100", agent=agent) == History("#calu-dev", 100)
+    for line in ("history #calu-dev 0", "history #calu-dev 101", "history #calu-dev many"):
+        with pytest.raises(ArcError, match="from 1 to 100"):
+            parse_arc(line, agent=agent)
+    with pytest.raises(ArcError):
+        parse_arc("history", agent=agent)
 
 
 def test_a_client_has_msg_and_info() -> None:
