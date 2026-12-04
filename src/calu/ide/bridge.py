@@ -20,11 +20,15 @@
                                                           │     that answer questions about
                                                           │     the code, beside calu's sessions
                                                           │
-          ide.herd.* ─────────────────────────────────────┴─► HerdView (calu.ide.herdview):
-                                                                the open escalations of every
-                                                                session, their decision, the
-                                                                sessions and their history,
-                                                                for a client such as a phone
+          ide.herd.* ─────────────────────────────────────┼─► HerdView (calu.ide.herdview):
+                                                          │     the open escalations of every
+                                                          │     session, their decision, the
+                                                          │     sessions and their history,
+                                                          │     for a client such as a phone
+                                                          │
+          ide.arc.* ──────────────────────────────────────┴─► ArcIde (calu.ide.arcview): ARC's
+                                                                chat channels for the editor's
+                                                                ARC view, with the user login
 
 The method table, the error codes and the notifications are specified in
 `agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
@@ -70,6 +74,7 @@ from calu.credentials import CredentialStore
 from calu.db.connection import Db
 from calu.ide import database
 from calu.ide.access import INVALID_PARAMS, NEEDS_PASSWORD, NO_DATABASE, Access
+from calu.ide.arcview import ArcIde
 from calu.ide.database import NO_SESSION, SEVERAL_SESSIONS
 from calu.ide.files import CAPABILITIES
 from calu.ide.filesync import FileSync
@@ -306,10 +311,13 @@ class Bridge:
         """The code questions (`ide.question.*`): read-only sessions in the workspace."""
         self.herd = HerdView(self.access, self.notify, tasks)
         """The herd for a client without database access of its own (`ide.herd.*`)."""
+        self.arc = ArcIde(self.access)
+        """ARC's chat channels for the editor's ARC view (`ide.arc.*`)."""
         self._handlers: dict[str, Handler] = {
             **self.files.handlers,
             **self.questions.handlers,
             **self.herd.handlers,
+            **self.arc.handlers,
             "ide.ping": self._ping,
             "ide.initialize": self._initialize,
             "ide.status": self._status,
