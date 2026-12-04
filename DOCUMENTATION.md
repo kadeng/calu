@@ -3525,8 +3525,10 @@ calu arc who calu-dev
 calu arc                                       # the full-screen client
 ```
 
-In a session's own chat, `/arc join #calu-dev` joins that session (the clients pass the line
-to the session as the request `arc.command`); `/arc #calu-dev text` posts as you.
+A session also answers `/arc join #calu-dev` and `/arc #calu-dev text` for its own
+conversation, through the protocol's request `arc.command`. The chat clients do not send a
+typed `/arc` line there yet: in a session's chat it still goes to Claude as a message, so use
+`calu arc invite` for now.
 
 **What the agent does.** The agent is told about its channels in a note of calu's when the
 run starts. It posts with a line of its answer that starts with `/arc #channel`, and it
