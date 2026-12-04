@@ -101,6 +101,18 @@ def test_several_checks_of_one_step_give_the_strictest_verdict() -> None:
     assert len(step.checks) == 2 and step.verdict == "DENY" and step.summary == "first"
 
 
+def test_a_pass_that_nobody_judged_shows_unjudged() -> None:
+    """The level without checkers: `judged` false turns the badge PASS into UNJUDGED; an
+    event without the field (an older server) keeps PASS."""
+    model = SessionModel()
+    for call in ("t1", "t2"):
+        model.apply("tool.use", {"tool_use_id": call, "name": "Edit", "input": {}}, 1.0)
+    check: dict[str, Any] = {"tool_name": "Edit", "route": "edit", "decision": "PASS"}
+    model.apply("check.result", {**check, "tool_use_id": "t1", "judged": False}, 1.0)
+    model.apply("check.result", {**check, "tool_use_id": "t2"}, 1.0)
+    assert [step.verdict for step in steps(model)] == ["UNJUDGED", "PASS"]
+
+
 def test_streamed_text_is_collected_and_replaced_by_the_final_text() -> None:
     model = SessionModel()
     model.apply("assistant.delta", {"message_id": "m1", "text": "Hel"}, 1.0)

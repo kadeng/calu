@@ -104,7 +104,8 @@ class Check:
 
     route: str
     decision: str
-    """PASS, ALLOW, DENY or ESCALATE."""
+    """PASS, ALLOW, DENY, ESCALATE, or UNJUDGED for a PASS that nobody judged
+    (`calu.protocol.messages.shown_decision`)."""
     reason: str = ""
     summary: str = ""
     """What the checker says the step does (`step_summary`)."""
@@ -242,15 +243,15 @@ class StepBlock(Block):
         Returns:
             For an escalated step its state: ESCALATE while it is open, then ALLOWED, DENIED,
             CANCELLED, ANSWERED, DECLINED or RESOLVED. Otherwise the strictest decision of the
-            step's checks (DENY, ESCALATE, ALLOW, PASS), or "" for a step no check was
-            reported for.
+            step's checks (DENY, ESCALATE, ALLOW, PASS, then UNJUDGED for a PASS that nobody
+            judged), or "" for a step no check was reported for.
         """
         if self.waiting == "open":
             return "ESCALATE"
         if self.waiting:
             return self.waiting.upper()
         decisions = {check.decision.upper() for check in self.checks}
-        for word in ("DENY", "ESCALATE", "ALLOW", "PASS"):
+        for word in ("DENY", "ESCALATE", "ALLOW", "PASS", m.UNJUDGED):
             if word in decisions:
                 return word
         return ""
@@ -1411,7 +1412,12 @@ class SessionModel:
                 )
                 if stored.decision:
                     step.checks.append(
-                        Check("", stored.decision, stored.reason, stored.summary or "")
+                        Check(
+                            "",
+                            m.shown_decision(stored.decision, stored.judged),
+                            stored.reason,
+                            stored.summary or "",
+                        )
                     )
                 step.result = stored.result_summary or None
                 step.stored = True
@@ -2031,7 +2037,7 @@ class SessionModel:
         step.checks.append(
             Check(
                 str(event.route.value),
-                str(event.decision.value),
+                m.shown_decision(str(event.decision.value), event.judged),
                 event.reason,
                 event.step_summary,
                 event.comment,
@@ -2041,7 +2047,7 @@ class SessionModel:
         )
         change.blocks_updated.add(step.id)
         decision = step.checks[-1].decision.upper()
-        activity = "tool call" if decision in {"PASS", "ALLOW"} else "running"
+        activity = "tool call" if decision in {"PASS", m.UNJUDGED, "ALLOW"} else "running"
         if event.tool_use_id is None or decision == "ESCALATE":
             activity = self._agent(event.agent_id).activity or "running"
         # The review of a subagent's result names the Agent call as its tool and the subagent

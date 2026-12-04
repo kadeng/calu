@@ -858,13 +858,16 @@
         if (params.name === "Read") thumbnail((params.input || {}).file_path, agent);
         if (agents.size) renderAgents();
         break;
-      case "check.result":
+      case "check.result": {
+        // A PASS that nobody judged (the level without checkers) reads UNJUDGED, not PASS.
+        const shown = params.decision === "PASS" && params.judged === false ? "UNJUDGED" : String(params.decision);
         line("check", `${params.route} checker: ${params.step_summary || ""}`,
              params.comment || params.reason || "",
-             { className: `decision ${String(params.decision).toLowerCase()}`, text: params.decision },
+             { className: `decision ${shown.toLowerCase()}`, text: shown },
              agent);
         honestyResult(params, agent);
         break;
+      }
       case "tool.result":
         if (answeredCalls.has(params.tool_use_id)) {
           line("result", (params.content || "").slice(0, 2000), "", null, agent);

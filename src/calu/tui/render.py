@@ -528,6 +528,8 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
         word = "QUESTION"
     styles = {
         "PASS": palette.muted,
+        # Nobody judged it (the level without checkers): muted and italic, unlike an approval.
+        "UNJUDGED": f"italic {palette.muted}",
         "ALLOW": palette.green,
         "ALLOWED": palette.green,
         "DENY": f"bold {palette.red}",
@@ -571,7 +573,8 @@ def _right_of(step: StepBlock, view: View) -> Text:
         return Text.assemble((f"+{added}", palette.green), " ", (f"-{removed}", palette.red))
     if step.duration is not None and step.verdict not in {"DENY", "DENIED", "CANCELLED"}:
         return Text(duration_text(step.duration), palette.muted)
-    if step.result is None and not step.stored and step.verdict in {"PASS", "ALLOW", "ALLOWED"}:
+    approved = step.verdict in {"PASS", "UNJUDGED", "ALLOW", "ALLOWED"}
+    if step.result is None and not step.stored and approved:
         return Text("running", palette.accent)
     return Text("")
 

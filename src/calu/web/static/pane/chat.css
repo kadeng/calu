@@ -171,6 +171,8 @@ button.chip.decision:hover { background: var(--calu-hover); }
 .chip.decision.deny { color: var(--calu-err); }
 .chip.decision.escalate { color: var(--calu-warn); }
 .chip.decision.pending { color: var(--calu-muted); }
+/* A PASS that nobody judged (the level without checkers): muted and dotted, so it does not read as an approval. */
+.chip.decision.unjudged { color: var(--calu-muted); border-style: dotted; font-weight: 500; }
 /* A step calu holds back until another decision is made: dashed, so it reads as "waiting", not as a verdict. */
 .chip.decision.held { color: var(--calu-warn); border-style: dashed; font-weight: 500; }
 .chip.agent-status.held { color: var(--calu-warn); border-color: currentColor; border-style: dashed; }
