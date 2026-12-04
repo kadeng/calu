@@ -12,12 +12,13 @@ The table definitions of migration 0010 enforce the same forms.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 Wake = Literal["off", "mention", "all"]
 """When a channel may start a turn in a member's idle session: never, for a message that
@@ -30,8 +31,12 @@ DEFAULT_WAKE: Wake = "mention"
 MemberKind = Literal["agent", "user"]
 """What a member is: the main agent of a conversation, or a person."""
 
-MessageKind = Literal["say", "me", "join", "part", "topic", "nick", "notice"]
-"""`say` and `me` are lines a member wrote; the others are events the channel records."""
+MessageKind = Literal["say", "me", "msg", "join", "part", "topic", "nick", "notice"]
+"""`say`, `me` and `msg` are lines a member wrote (`msg`: a direct message to one member);
+the others are events the channel records."""
+
+MAX_EXTRA_CHARS = 2048
+"""The longest `Member.extra` as JSON text; the table's check constraint has the same bound."""
 
 MAX_CHARS_DEFAULT = 400
 """The longest message unless `arc.max_chars` says otherwise."""
@@ -95,6 +100,8 @@ class Member:
     joined_at: datetime
     joined_by: str
     left_at: datetime | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+    """A JSON object the member or a person attached (`/info set`); shown, never interpreted."""
 
     def what(self) -> str:
         """Say what the member is, for a sentence about it.
@@ -122,16 +129,23 @@ class Message:
     kind: MessageKind
     text: str
     created_at: datetime
+    to_member_id: int | None = None
+    """The recipient of a direct message (`msg`); None for every other message."""
+    to_nick: str = ""
+    """The recipient's nick for a direct message; "" for every other message."""
 
     def line(self) -> str:
         """Render the message as one line in IRC's manner, without the time and the channel.
 
         Returns:
-            "<nick> text" for `say`, "* nick text" for everything else (`me` and the
-            events, whose stored text starts with what the nick did: "joined").
+            "<nick> text" for `say`, "<nick → recipient> text" for a direct message, "* nick
+            text" for everything else (`me` and the events, whose stored text starts with
+            what the nick did: "joined").
         """
         if self.kind == "say":
             return f"<{self.nick}> {self.text}"
+        if self.kind == "msg":
+            return f"<{self.nick} → {self.to_nick}> {self.text}"
         return f"* {self.nick} {self.text}"
 
 
@@ -276,6 +290,33 @@ def message_text(text: str, max_chars: int = MAX_CHARS_DEFAULT) -> str:
             f"{limit}: shorten it, and say where the rest is"
         )
     return line
+
+
+def extra_json(text: str) -> dict[str, Any]:
+    """Read the information a member gets attached (`/info set`): a JSON object.
+
+    Args:
+        text: The JSON text as typed.
+
+    Returns:
+        The object.
+
+    Raises:
+        ArcError: If the text is no JSON, no object, or longer than `MAX_EXTRA_CHARS`
+            characters in the form PostgreSQL writes it (", " and ": " between the parts,
+            other characters unescaped), which the table's check constraint measures.
+    """
+    try:
+        value = json.loads(text)
+    except ValueError:
+        raise ArcError(
+            'the information is no JSON; give an object, e.g. {"task": "auth"}'
+        ) from None
+    if not isinstance(value, dict):
+        raise ArcError('the information must be a JSON object, e.g. {"task": "auth"}')
+    if len(json.dumps(value, ensure_ascii=False)) > MAX_EXTRA_CHARS:
+        raise ArcError(f"the information is longer than {MAX_EXTRA_CHARS} characters as JSON")
+    return value
 
 
 def topic_text(text: str) -> str:

@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from calu.arc.model import (
     DEFAULT_WAKE,
@@ -170,6 +171,7 @@ class MemoryArcStore:
         sender: MemberKind,
         kind: MessageKind,
         text: str,
+        to: Member | None = None,
     ) -> Message:
         """Store a message and tell the `on_message` callbacks.
 
@@ -178,8 +180,9 @@ class MemoryArcStore:
             member_id: The member that posted it, or None.
             nick: The nick the message is shown under.
             sender: What posted it.
-            kind: The message's kind.
+            kind: The message's kind; the caller gives "msg" together with `to`.
             text: The text, checked.
+            to: The recipient of a direct message, or None.
 
         Returns:
             The stored message.
@@ -194,6 +197,8 @@ class MemoryArcStore:
             kind=kind,
             text=text,
             created_at=self.clock(),
+            to_member_id=to.id if to else None,
+            to_nick=to.nick if to else "",
         )
         self.lines.append(message)
         for callback in self._message_listeners:
@@ -412,6 +417,25 @@ class MemoryArcStore:
         self._changed()
         return changed
 
+    async def set_extra(self, channel: str, nick: str, extra: dict[str, Any]) -> Member:
+        """Replace the information attached to a member (`ArcStore.set_extra`).
+
+        Args:
+            channel: The channel's name.
+            nick: The member's nick.
+            extra: A JSON object the caller checked (`calu.arc.model.extra_json`).
+
+        Returns:
+            The member with the new information.
+
+        Raises:
+            ArcError: If the channel does not exist or has no member of that nick.
+        """
+        room = self._room(channel_name(channel))
+        changed = self._replace_member(self._open_member(room, nick_name(nick)), extra=dict(extra))
+        self._changed()
+        return changed
+
     async def set_topic(self, channel: str, topic: str, *, nick: str) -> Channel:
         """Set or clear a channel's topic (`ArcStore.set_topic`).
 
@@ -441,14 +465,16 @@ class MemoryArcStore:
         text: str,
         kind: MessageKind = "say",
         max_chars: int = MAX_CHARS_DEFAULT,
+        to_nick: str | None = None,
     ) -> Message:
         """Store a line a member wrote (`ArcStore.post`).
 
         Args:
             member_id: The member's id.
             text: The line.
-            kind: "say" or "me".
+            kind: "say" or "me"; ignored with `to_nick`.
             max_chars: The longest line allowed.
+            to_nick: The recipient's nick for a direct message, or None.
 
         Returns:
             The stored message.
@@ -463,7 +489,13 @@ class MemoryArcStore:
         room = self._room(member.channel)
         if room.archived_at is not None:
             raise ArcError(f"{room.name} is archived")
-        return self._add(room, member.id, member.nick, member.kind, kind, line)
+        to = None
+        if to_nick is not None:
+            to = self._open_member(room, nick_name(to_nick))
+            if to.id == member.id:
+                raise ArcError("a direct message goes to another member, not to yourself")
+            kind = "msg"
+        return self._add(room, member.id, member.nick, member.kind, kind, line, to)
 
     async def unread(self, member: Member, limit: int) -> tuple[list[Message], int]:
         """Read the messages after a member's `read_through` (`ArcStore.unread`).
@@ -482,6 +514,7 @@ class MemoryArcStore:
             if line.channel_id == member.channel_id
             and line.id > member.read_through
             and line.member_id != member.id
+            and line.to_member_id in (None, member.id)
         ]
         kept = new[-limit:] if limit > 0 else []
         return kept, len(new) - len(kept)
@@ -497,13 +530,16 @@ class MemoryArcStore:
             if member.id == member_id and member.read_through < through:
                 self._replace_member(member, read_through=through)
 
-    async def tail(self, channel: str, limit: int = 50, after: int = 0) -> list[Message]:
+    async def tail(
+        self, channel: str, limit: int = 50, after: int = 0, viewer: int | None = None
+    ) -> list[Message]:
         """Read the newest messages of a channel (`ArcStore.tail`).
 
         Args:
             channel: The channel's name.
             limit: The most messages to return.
             after: Only messages with a larger id.
+            viewer: The member who reads; direct messages only of the viewer. None: none.
 
         Returns:
             The newest `limit` of them, oldest first.
@@ -512,7 +548,16 @@ class MemoryArcStore:
             ArcError: If `channel` is no channel name.
         """
         name = channel_name(channel)
-        found = [line for line in self.lines if line.channel == name and line.id > after]
+        found = [
+            line
+            for line in self.lines
+            if line.channel == name
+            and line.id > after
+            and (
+                line.to_member_id is None
+                or (viewer is not None and viewer in (line.member_id, line.to_member_id))
+            )
+        ]
         return found[-limit:] if limit > 0 else []
 
     async def posted_within(self, member_id: int, seconds: float) -> int:
@@ -523,14 +568,14 @@ class MemoryArcStore:
             seconds: How far back to count.
 
         Returns:
-            The number of its `say` and `me` messages of the last `seconds` seconds.
+            The number of its `say`, `me` and `msg` messages of the last `seconds` seconds.
         """
         since = self.clock() - timedelta(seconds=seconds)
         return sum(
             1
             for line in self.lines
             if line.member_id == member_id
-            and line.kind in ("say", "me")
+            and line.kind in ("say", "me", "msg")
             and line.created_at > since
         )
 

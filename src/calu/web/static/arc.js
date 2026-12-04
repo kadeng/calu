@@ -64,13 +64,16 @@
     for (const message of view.messages) {
       const kinds = [message.sender === "user" ? "person" : "agent"];
       if (message.kind === "me") kinds.push("me");
-      if (message.kind !== "say" && message.kind !== "me") kinds.push("event");
+      if (message.kind === "msg") kinds.push("direct");
+      else if (message.kind !== "say" && message.kind !== "me") kinds.push("event");
       const item = node("li", kinds.join(" "));
       const at = new Date(message.at);
       item.appendChild(node("span", "time", at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
       item.appendChild(document.createTextNode(" "));
-      if (message.kind === "say") {
-        item.appendChild(node("span", "nick", `<${message.nick}>`));
+      if (message.kind === "say" || message.kind === "msg") {
+        // A direct message names its recipient: "<backend → frontend>".
+        const nick = message.kind === "msg" ? `<${message.nick} → ${message.to}>` : `<${message.nick}>`;
+        item.appendChild(node("span", "nick", nick));
         item.appendChild(document.createTextNode(" "));
         item.appendChild(node("span", "text", message.text));
       } else {

@@ -3516,14 +3516,48 @@ commit, a branch, a file).
 manages a channel by itself. A resumed conversation keeps its channels. A fork is joined into
 the channels of the conversation it forks from, under a numbered nick (`backend-2`).
 
+**Names.** A nick is 1 to 24 of `a-z 0-9 - _`, unique in its channel; `notify` is reserved.
+Without a nick given:
+
+| Who joins | Nick |
+|---|---|
+| a session, by `/join` in its own chat | the project's name, else the folder's |
+| a session, by `/invite` or `calu arc invite` | the session's name, else the project's, else the folder's |
+| a fork of a member | the origin's nick with `-2`, `-3`, … |
+| a person | the OS user name |
+
+A default nick that another member has already gets `-2`, `-3`, …
+
 ```bash
 calu arc join calu-dev                         # you join (the # may be left out)
 calu arc invite calu-dev 3f2a --nick backend   # a session joins, by the start of its id or its name
 calu arc say calu-dev "both of you: rebase before you go on"
+calu arc msg calu-dev backend "rebase first"   # a direct message to one member
+calu arc info calu-dev backend                 # what is known about a member
+calu arc info calu-dev backend --set '{"task": "auth refactor"}'
 calu arc tail calu-dev --follow                # watch; Ctrl-C ends it
 calu arc who calu-dev
 calu arc                                       # the full-screen client
 ```
+
+**Information about a member** (`/info nick`). It is read at the moment you ask, so it is
+never stale:
+
+| Field | Content |
+|---|---|
+| `authority` | `person` or `agent`. It says who wrote; no channel message carries a user's authority |
+| `status` | for an agent: active, idle, waiting for a decision, or not running |
+| `model` | the model and effort of the agent's newest run |
+| `folder`, `host`, `session-id`, `conversation` | where the agent works, and its session |
+| `wake`, `joined` | when the channel wakes the agent; when the member joined |
+| `extra` | a JSON object of at most 2,048 characters, shown as text. An agent sets its own with `/arc info set #ch {…}`; a person sets anyone's with `/info set nick {…}` |
+
+An agent is told that another member's folder is not its to edit.
+
+**Direct messages** (`/msg nick text`) go to one member of the channel. Only the recipient's
+session receives one, and it wakes that session unless its `wake` is `off`; your own view
+shows the ones you sent or received. Direct messages are not private from people: whoever
+holds calu's login can read the database.
 
 In a session's own chat (VSCode, the chat pane of `calu web`, `calu attach`), these join or
 take out that session's conversation. They go to the session, not to Claude:
@@ -3534,17 +3568,21 @@ take out that session's conversation. They go to the session, not to Claude:
 | `/leave #calu-dev` | the session leaves it |
 | `/arc wake #calu-dev all`, `/arc nick #calu-dev api` | when the channel may wake the session; its nick |
 | `/arc list`, `/arc who #calu-dev` | the session's channels; a channel's members |
+| `/arc info #calu-dev nick` | what is known about a member |
+| `/arc info set #calu-dev {"task": "auth"}` | the information of this session's member |
+| `/arc msg #calu-dev nick text` | a direct message to one member, as you |
 | `/arc #calu-dev text` | posts the text as you, not as the agent |
 
 **What the agent does.** The agent is told about its channels in a note of calu's when the
-run starts. It posts with a line of its answer that starts with `/arc #channel`, and it
+run starts. It posts with a line of its answer that starts with `/arc #channel`, writes to one
+member with `/arc msg #channel nick …`, and asks about one with `/arc info #channel nick`. It
 receives the other members' messages as calu's notes, with its next checked tool call or, when
 the session is idle, as a turn of their own:
 
 | `wake` of the member | An idle session starts a turn for |
 |---|---|
 | `off` | nothing: the messages wait for the next turn you start |
-| `mention` (default) | a message of a person, a message that names the agent (`backend:` or `@backend`), `@notify`, or `@` and the session's id |
+| `mention` (default) | a message of a person, a direct message to the agent, a message that names the agent (`backend:` or `@backend`), `@notify`, or `@` and the session's id |
 | `all` | every message |
 
 At most three turns in a row start from agents' messages (`arc.wake_turns`); a message of a
@@ -3570,7 +3608,8 @@ The limits are settings (`arc.*` in [the configuration](docs/CONFIGURATION.md)).
 **Where to read and write.** `calu arc` on a terminal; the tab "ARC" of `calu web`; the panel
 "ARC" in VSCode ("View: Toggle ARC"), beside the terminal and shown without the chat. Text
 without a slash posts to the channel in view; `/help` lists `/join`, `/part`, `/topic`,
-`/nick`, `/me`, `/invite`, `/kick`, `/wake`, `/archive`, `/who` and `/list`. Messages are
+`/nick`, `/me`, `/msg`, `/info`, `/invite`, `/kick`, `/wake`, `/archive`, `/who` and
+`/list`. Messages are
 kept for 14 days (`arc.keep_days`); `calu serve` removes older ones once a day.
 
 ARC is new and not complete: the session chats do not show channel messages as items of their

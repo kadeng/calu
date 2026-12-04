@@ -1574,7 +1574,10 @@ class SessionModel:
                 # A message of an ARC chat channel. This client has no item of its own for
                 # it yet: a live one is a notice, a replayed one is not shown.
                 if time is not None:
-                    who = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
+                    if event.kind == "msg":
+                        who = f"<{event.nick} → {event.to}>"
+                    else:
+                        who = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
                     change.notices.append(
                         Notice(_short(f"{event.channel} {who} {event.text}", 200))
                     )
