@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from calu.arc.commands import (
     CLIENT_HELP,
@@ -94,6 +95,44 @@ class Snapshot:
     topic: str = ""
     messages: list[Message] = field(default_factory=list)
     members: list[MemberRow] = field(default_factory=list)
+
+    def as_json(self, user: str, enabled: bool) -> dict[str, Any]:
+        """Shape the snapshot for a client that gets JSON (the web tab, an editor's view).
+
+        Args:
+            user: The person at the client.
+            enabled: Whether ARC is switched on.
+
+        Returns:
+            `{"enabled", "user", "channel", "topic", "channels", "messages", "members"}`;
+            the channel is None when there is none. A message is `{"id", "at" (ISO time),
+            "nick", "sender", "kind", "text"}`.
+        """
+        return {
+            "enabled": enabled,
+            "user": user,
+            "channel": self.channel,
+            "topic": self.topic,
+            "channels": [
+                {"name": r.name, "topic": r.topic, "members": r.members, "unread": r.unread}
+                for r in self.channels
+            ],
+            "messages": [
+                {
+                    "id": m.id,
+                    "at": m.created_at.isoformat(),
+                    "nick": m.nick,
+                    "sender": m.sender,
+                    "kind": m.kind,
+                    "text": m.text,
+                }
+                for m in self.messages
+            ],
+            "members": [
+                {"nick": m.nick, "kind": m.kind, "state": m.state, "where": m.where, "wake": m.wake}
+                for m in self.members
+            ],
+        }
 
 
 class ArcClient:

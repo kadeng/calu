@@ -124,11 +124,12 @@ ACTIVE_STATES = frozenset({"running", "checking", "tool_call", "escalated"})
 COMMAND_TOOLS = frozenset({"Bash"})
 """Tools that may write any file: a change found while one runs is attributed to the agent."""
 
-CAPABILITIES = ("cwd", "ping", "paths", "fs", "fs.watch", "question", "herd")
+CAPABILITIES = ("cwd", "ping", "paths", "fs", "fs.watch", "question", "herd", "arc")
 """What `ide.initialize` lists; a result without the list is a bridge without these.
 "question": the bridge answers code questions (`ide.question.*`, `calu.ide.question`).
 "herd": it answers the herd requests of a client without database access
-(`ide.herd.*`, `calu.ide.herdview`)."""
+(`ide.herd.*`, `calu.ide.herdview`). "arc": it answers the requests of the editor's view of
+ARC's chat channels (`ide.arc.*`, `calu.ide.arcview`)."""
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DRIVE = re.compile(r"[A-Za-z]:")

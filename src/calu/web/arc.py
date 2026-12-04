@@ -20,15 +20,15 @@ from __future__ import annotations
 
 import getpass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from calu.arc import sessions
-from calu.arc.model import ArcError, Message
+from calu.arc.model import ArcError
 from calu.arc.store import DatabaseArcStore
-from calu.arc.tui.client import ArcClient, Snapshot
+from calu.arc.tui.client import ArcClient
 from calu.config import ArcConfig
 from calu.db import Db
 from calu.store.config import ConfigStore
@@ -83,54 +83,6 @@ async def _client(db: Db, channel: str | None) -> tuple[ArcClient, ArcConfig]:
     return client, config
 
 
-def _message(message: Message) -> dict[str, Any]:
-    """Shape a message for the page.
-
-    Args:
-        message: The message.
-
-    Returns:
-        Its id, ISO time, nick, sender ("agent" or "user"), kind and text.
-    """
-    return {
-        "id": message.id,
-        "at": message.created_at.isoformat(),
-        "nick": message.nick,
-        "sender": message.sender,
-        "kind": message.kind,
-        "text": message.text,
-    }
-
-
-def snapshot_json(snapshot: Snapshot, user: str, enabled: bool) -> dict[str, Any]:
-    """Shape a snapshot for the page.
-
-    Args:
-        snapshot: What `ArcClient.snapshot` read.
-        user: The person at the browser.
-        enabled: Whether ARC is switched on.
-
-    Returns:
-        `{"enabled", "user", "channel", "topic", "channels", "messages", "members"}`; the
-        channel is None when there is none.
-    """
-    return {
-        "enabled": enabled,
-        "user": user,
-        "channel": snapshot.channel,
-        "topic": snapshot.topic,
-        "channels": [
-            {"name": r.name, "topic": r.topic, "members": r.members, "unread": r.unread}
-            for r in snapshot.channels
-        ],
-        "messages": [_message(m) for m in snapshot.messages],
-        "members": [
-            {"nick": m.nick, "kind": m.kind, "state": m.state, "where": m.where, "wake": m.wake}
-            for m in snapshot.members
-        ],
-    }
-
-
 async def arc_json(request: Request, state: HasDb) -> Response:
     """Return what the ARC page shows, as JSON.
 
@@ -141,14 +93,14 @@ async def arc_json(request: Request, state: HasDb) -> Response:
         state: The web app's shared state.
 
     Returns:
-        `snapshot_json` of the snapshot.
+        The snapshot as `calu.arc.tui.client.Snapshot.as_json` shapes it.
 
     Raises:
         psycopg.Error: On database errors (the app answers them with 503).
     """
     client, config = await _client(state.db, request.query_params.get("channel"))
     snapshot = await client.snapshot()
-    return JSONResponse(snapshot_json(snapshot, client.user, config.enabled))
+    return JSONResponse(snapshot.as_json(client.user, config.enabled))
 
 
 async def arc_line(request: Request, state: HasDb) -> Response:

@@ -295,7 +295,7 @@ conversation in, picked from a list), `/kick nick`, `/wake nick off|mention|all`
 | `calu arc` | a full-screen terminal client (Textual), its own package `calu.arc.tui` | the database, with the user login |
 | `calu arc list\|who\|tail\|say\|join\|part\|invite\|kick\|wake\|topic\|archive\|prune` | the command line, database only, like `calu sessions` and `calu resolve` | the database |
 | web | a tab "ARC" in `calu web`: `/arc`, `/arc/<channel>`, a WebSocket for new messages; module `calu.web.arc` with its own templates and script | the database |
-| VSCode | a view "ARC" of the calu extension in a view container of its own in the panel, shown and hidden without the chat; files `src/arc/` and `webview/arc/` | `calu ide`, new requests `ide.arc.*` answered by `calu.arc.ide` |
+| VSCode | a view "ARC" of the calu extension in a view container of its own in the panel, shown and hidden without the chat; files `src/arc/` and `webview/arc/` | `calu ide`, new requests `ide.arc.*` answered by `calu.ide.arcview` (section 14) |
 
 The look follows the chat: the same fonts, colours and message spacing (`media/chat.css`
 and the web interface's stylesheet are the references), dark and light. The PyCharm plugin
@@ -354,7 +354,7 @@ Existing files, each touched in one small place:
 | `src/calu/session.py` | creates the `ArcLink`; gives it the main agent's text, takes its notes for the next tool call, lets it start a turn when idle, answers `arc.command`. About six call sites; the logic is in `link.py` |
 | `src/calu/protocol/messages.py`, `server.py` | the event `arc.message`, the request `arc.command`; the generated TypeScript types follow |
 | `src/calu/context/` | the source "arc" for a turn entry |
-| `src/calu/ide/bridge.py` | merges the handlers of `calu.arc.ide`, as it does for the file requests |
+| `src/calu/ide/bridge.py` | merges the handlers of `calu.ide.arcview`, as it does for the file requests |
 | `src/calu/web/app.py` | the routes of the tab and its entry in the navigation |
 | `extensions/vscode/package.json`, `src/extension.ts` | the view container, the view, its registration |
 | the chat front ends (VSCode webview, web pane, `calu attach`) | show an `arc.message` item; register `/arc` among the slash commands |
@@ -452,5 +452,10 @@ owner:
 - **`arc.message` is not carried to ACP editors**: ACP has no message of a third party, and
   in the agent's stream it would read as Claude's words. The full-screen client shows a live
   one as a notice until step 6 gives it an item of its own.
+- **The bridge's requests are in `calu.ide.arcview`, not `calu.arc.ide`.** In `calu.arc`
+  they made an import cycle with the package `calu.ide`; the herd's requests sit in that
+  package for the same reason (`calu.ide.herdview`).
+- **The web tab polls** every 3 s, as the triage page does, instead of a WebSocket per tab
+  (6.4). The VSCode view polls too, through the bridge.
 - **A refusal note names the refused line by its first word only**, so that a line refused
   for a secret does not come back in the note, which the chat log and the trace keep.
