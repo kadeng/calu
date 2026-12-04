@@ -4,16 +4,23 @@ Three grammars, all without I/O:
 
     who                         writes                       parsed by
     the main agent, in its      /arc #channel text           arc_lines, parse_arc(agent=True)
-    answer                      /arc who #channel
+    answer                      /arc msg #channel nick text
+                                /arc who #channel
+                                /arc info #channel nick
+                                /arc info set #channel {json}
                                 /arc list
-    a person, in a session's    the agent's three, and       parse_arc(agent=False)
+    a person, in a session's    the agent's six, and         parse_arc(agent=False)
     chat                        /arc join #channel [as nick] [wake off|mention|all]
                                 /arc part #channel
                                 /arc wake #channel off|mention|all
                                 /arc nick #channel nick
-    a person, in an ARC         /join /part /topic /who /list /nick /me /invite /kick
-    client                      /wake /archive /help, and text without a slash
-                                                             parse_client
+    a person, in an ARC         /join /part /topic /who /list /nick /me /msg /info
+    client                      /invite /kick /wake /archive /help, and text without a
+                                slash                        parse_client
+
+`/arc info set` and `/info set` with no nick replace the information of the one who asks
+(an agent's own member, or the person); `/info set nick {json}` in a client replaces
+another member's, which people may do.
 
 A parser returns one of the command shapes below, or raises `ArcError` with a sentence for
 whoever wrote the line. Whether the command is allowed and what it does is decided where it
@@ -24,25 +31,30 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
-from calu.arc.model import WAKES, ArcError, Wake, channel_name, nick_name
+from calu.arc.model import WAKES, ArcError, Wake, channel_name, extra_json, nick_name
 
 PREFIX = "/arc"
 """What a line of an agent or of a person in a session's chat starts with."""
 
 AGENT_USAGE = (
-    'write "/arc #channel your message", "/arc who #channel" or "/arc list". Joining, '
-    "leaving and the other channel commands are a person's"
+    'write "/arc #channel your message", "/arc msg #channel nick message" (to one member), '
+    '"/arc who #channel", "/arc info #channel nick", "/arc info set #channel {json}" (your '
+    'own information) or "/arc list". Joining, leaving and the other channel commands are '
+    "a person's"
 )
 
 PERSON_USAGE = (
     "/arc join #channel [as nick] [wake off|mention|all] | /arc part #channel | "
     "/arc wake #channel off|mention|all | /arc nick #channel nick | /arc who #channel | "
+    "/arc info #channel nick | /arc info set #channel {json} | /arc msg #channel nick text | "
     "/arc list | /arc #channel text"
 )
 
 CLIENT_HELP = (
     "/join #channel [as nick] | /part | /topic text | /who | /list | /nick nick | /me text | "
+    "/msg nick text | /info nick | /info set [nick] {json} | "
     "/invite session [as nick] [wake off|mention|all] | /kick nick | "
     "/wake nick off|mention|all | /archive | text without a slash posts to the channel"
 )
@@ -53,11 +65,32 @@ _PEOPLE_ONLY = frozenset({"join", "part", "wake", "nick", "invite", "kick", "top
 
 @dataclass(frozen=True)
 class Say:
-    """Post a line to a channel; `me` for a line in the third person (`/me`)."""
+    """Post a line to a channel; `me` for a line in the third person (`/me`).
+
+    With `to` the line is a direct message to that member of the channel (`/msg`).
+    """
 
     channel: str | None
     text: str
     me: bool = False
+    to: str | None = None
+
+
+@dataclass(frozen=True)
+class Info:
+    """Show what `calu.arc.info.member_info` tells about a member of a channel."""
+
+    channel: str | None
+    nick: str
+
+
+@dataclass(frozen=True)
+class SetInfo:
+    """Replace the information attached to a member: `nick` None means the one who asks."""
+
+    channel: str | None
+    extra: dict[str, Any]
+    nick: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +184,8 @@ class Help:
 
 Command = (
     Say
+    | Info
+    | SetInfo
     | Who
     | ListChannels
     | Join
@@ -256,7 +291,8 @@ def parse_arc(arguments: str, agent: bool) -> Command:
             who is in one. False for a person, who also has join, part, wake and nick.
 
     Returns:
-        `Say`, `Who` or `ListChannels`; for a person also `Join`, `Part`, `SetWake` (with
+        `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the one who
+        asks), `Who` or `ListChannels`; for a person also `Join`, `Part`, `SetWake` (with
         `nick` None) or `Rename`. Every channel is in its stored form.
 
     Raises:
@@ -277,6 +313,16 @@ def parse_arc(arguments: str, agent: bool) -> Command:
         return ListChannels()
     if word == "who" and len(words) == 1:
         return Who(channel_name(words[0]))
+    if word == "msg" and len(words) >= 3:
+        channel, nick, text = rest.split(None, 2)
+        return Say(channel_name(channel), text.strip(), to=nick_name(nick))
+    if word == "info" and words[:1] == ["set"]:
+        if len(words) < 3:
+            raise ArcError(f"/arc info set needs a channel and a JSON object: {usage}")
+        channel, extra = rest.split(None, 2)[1:]
+        return SetInfo(channel_name(channel), extra_json(extra))
+    if word == "info" and len(words) == 2:
+        return Info(channel_name(words[0]), nick_name(words[1]))
     if agent:
         if word in _PEOPLE_ONLY:
             raise ArcError(f"only a person can {word}: {usage}")
@@ -304,11 +350,13 @@ def parse_client(line: str) -> Command:
 
     Returns:
         The command. `channel` is None where the person named none: the client takes the
-        channel in view.
+        channel in view. `/msg nick text` is a `Say` with `to`; `/info nick` an `Info`;
+        `/info set {json}` a `SetInfo` for the person, `/info set nick {json}` one for
+        that member.
 
     Raises:
         ArcError: If the line is empty, the command is not known or lacks an argument, or a
-            channel, nick or wake value is not valid.
+            channel, nick, wake value or JSON object is not valid.
     """
     text = line.strip()
     if not text:
@@ -343,6 +391,17 @@ def parse_client(line: str) -> Command:
             return Rename(None, nick_name(words[0]))
         case "me" if rest:
             return Say(None, rest, me=True)
+        case "msg" if len(words) >= 2:
+            nick, text = rest.split(None, 1)
+            return Say(None, text.strip(), to=nick_name(nick))
+        case "info" if words[:1] == ["set"]:
+            after = rest.split(None, 1)[1] if len(words) > 1 else ""
+            if not after or after.startswith("{"):
+                return SetInfo(None, extra_json(after or "?"))
+            nick, _, extra = after.partition(" ")
+            return SetInfo(None, extra_json(extra.strip() or "?"), nick_name(nick))
+        case "info" if len(words) == 1:
+            return Info(None, nick_name(words[0]))
         case "invite" if words:
             nick, wake = _options(words[1:], "/invite session [as nick] [wake off|mention|all]")
             return Invite(words[0], nick, wake)

@@ -5,7 +5,7 @@ const at = '2026-12-04T10:02:00+00:00';
 const time = (): string => '10:02';
 
 function message(kind: ArcMessageRow['kind'], sender: ArcMessageRow['sender'], text: string): ArcMessageRow {
-  return { id: 1, at, nick: 'frontend', sender, kind, text };
+  return { id: 1, at, nick: 'frontend', sender, kind, text, to: kind === 'msg' ? 'backend' : '' };
 }
 
 describe('parseArcToHost', () => {
@@ -41,6 +41,15 @@ describe('messageParts', () => {
       classes: ['person', 'me'],
     });
     expect(messageParts(message('join', 'agent', 'joined'), time).classes).toEqual(['agent', 'event']);
+  });
+
+  it('shows a direct message with its recipient, marked as direct', () => {
+    expect(messageParts(message('msg', 'agent', 'rebase first'), time)).toEqual({
+      time: '10:02',
+      nick: '<frontend → backend>',
+      text: 'rebase first',
+      classes: ['agent', 'direct'],
+    });
   });
 });
 

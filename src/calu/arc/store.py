@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from calu.arc.model import (
     DEFAULT_WAKE,
@@ -244,6 +245,22 @@ class ArcStore(Protocol):
         """
         ...
 
+    async def set_extra(self, channel: str, nick: str, extra: dict[str, Any]) -> Member:
+        """Replace the information attached to a member (`/info set`).
+
+        Args:
+            channel: The channel's name.
+            nick: The member's nick.
+            extra: A JSON object (`calu.arc.model.extra_json` checked it).
+
+        Returns:
+            The member with the new information.
+
+        Raises:
+            ArcError: If the channel does not exist or has no member of that nick.
+        """
+        ...
+
     async def set_topic(self, channel: str, topic: str, *, nick: str) -> Channel:
         """Set or clear a channel's topic. The channel records a `topic` event.
 
@@ -269,28 +286,32 @@ class ArcStore(Protocol):
         text: str,
         kind: MessageKind = "say",
         max_chars: int = MAX_CHARS_DEFAULT,
+        to_nick: str | None = None,
     ) -> Message:
         """Store a line a member wrote.
 
         Args:
             member_id: The member's id.
             text: The line (`calu.arc.model.message_text`).
-            kind: "say", or "me" for a line in the third person.
+            kind: "say", or "me" for a line in the third person; ignored with `to_nick`.
             max_chars: The longest line allowed.
+            to_nick: The nick of the recipient of a direct message (kind "msg"), a member of
+                the same channel other than the sender; None for a line to the channel.
 
         Returns:
             The stored message.
 
         Raises:
-            ArcError: If the text is refused, or the member has left or its channel is
-                archived.
+            ArcError: If the text is refused, the member has left or its channel is
+                archived, or the recipient is no other member of the channel.
         """
         ...
 
     async def unread(self, member: Member, limit: int) -> tuple[list[Message], int]:
         """Read what a member has not been given yet: the messages after its `read_through`.
 
-        The member's own messages are left out. Nothing is marked as read (`mark_read`).
+        The member's own messages are left out, and so are direct messages to other
+        members. Nothing is marked as read (`mark_read`).
 
         Args:
             member: The member.
@@ -312,13 +333,17 @@ class ArcStore(Protocol):
         """
         ...
 
-    async def tail(self, channel: str, limit: int = 50, after: int = 0) -> list[Message]:
+    async def tail(
+        self, channel: str, limit: int = 50, after: int = 0, viewer: int | None = None
+    ) -> list[Message]:
         """Read the newest messages of a channel.
 
         Args:
             channel: The channel's name.
             limit: The most messages to return.
             after: Only messages with a larger id.
+            viewer: The member who reads. A direct message is included only if the viewer
+                sent or received it; None leaves every direct message out.
 
         Returns:
             The newest `limit` of them, oldest first; empty for a channel that does not
@@ -337,7 +362,7 @@ class ArcStore(Protocol):
             seconds: How far back to count.
 
         Returns:
-            The number of its `say` and `me` messages of the last `seconds` seconds.
+            The number of its `say`, `me` and `msg` messages of the last `seconds` seconds.
         """
         ...
 
@@ -441,13 +466,19 @@ _CHANNEL = (
 )
 _MEMBER = (
     "SELECT m.id, m.channel_id, c.name, m.nick, m.kind, m.conversation, m.user_name, m.wake,"
-    " m.read_through, m.joined_at, m.joined_by, m.left_at"
+    " m.read_through, m.joined_at, m.joined_by, m.left_at, m.extra"
     " FROM arc_members m JOIN arc_channels c ON c.id = m.channel_id"
 )
 _MESSAGE = (
     "SELECT g.id, g.channel_id, c.name, g.member_id, g.nick, g.sender, g.kind, g.text,"
-    " g.created_at FROM arc_messages g JOIN arc_channels c ON c.id = g.channel_id"
+    " g.created_at, g.to_member_id, coalesce(r.nick, '')"
+    " FROM arc_messages g JOIN arc_channels c ON c.id = g.channel_id"
+    " LEFT JOIN arc_members r ON r.id = g.to_member_id"
 )
+
+_VISIBLE = " AND (g.to_member_id IS NULL OR g.member_id = %s OR g.to_member_id = %s)"
+"""The condition that keeps a direct message only for its sender and recipient; its two
+parameters are the viewer's member id."""
 
 
 def _channel(row: Sequence[Any]) -> Channel:
@@ -491,6 +522,7 @@ def _member(row: Sequence[Any]) -> Member:
         joined_at=row[9],
         joined_by=row[10],
         left_at=row[11],
+        extra=dict(row[12] or {}),
     )
 
 
@@ -513,6 +545,8 @@ def _message(row: Sequence[Any]) -> Message:
         kind=row[6],
         text=row[7],
         created_at=row[8],
+        to_member_id=row[9],
+        to_nick=row[10],
     )
 
 
@@ -568,6 +602,7 @@ async def _insert_message(
     sender: MemberKind,
     kind: MessageKind,
     text: str,
+    to: Member | None = None,
 ) -> Message:
     """Insert a message into a channel whose row the transaction has locked.
 
@@ -579,8 +614,10 @@ async def _insert_message(
         member_id: The member that posted it, or None.
         nick: The nick the message is shown under.
         sender: What posted it.
-        kind: The message's kind.
+        kind: The message's kind; "msg" together with `to`, which the table's check
+            constraint requires.
         text: The text, checked.
+        to: The recipient of a direct message, or None.
 
     Returns:
         The stored message.
@@ -589,9 +626,9 @@ async def _insert_message(
         RuntimeError: If the database returned no row for the insert.
     """
     cur = await conn.execute(
-        b"INSERT INTO arc_messages (channel_id, member_id, nick, sender, kind, text)"
-        b" VALUES (%s, %s, %s, %s, %s, %s) RETURNING id, created_at",
-        (channel.id, member_id, nick, sender, kind, text),
+        b"INSERT INTO arc_messages (channel_id, member_id, nick, sender, kind, text, to_member_id)"
+        b" VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, created_at",
+        (channel.id, member_id, nick, sender, kind, text, to.id if to else None),
     )
     row = await cur.fetchone()
     if row is None:
@@ -606,6 +643,8 @@ async def _insert_message(
         kind=kind,
         text=text,
         created_at=row[1],
+        to_member_id=to.id if to else None,
+        to_nick=to.nick if to else "",
     )
 
 
@@ -878,6 +917,30 @@ class DatabaseArcStore:
             await conn.execute(b"UPDATE arc_members SET wake = %s WHERE id = %s", (wake, member.id))
             return await _open_member(conn, room, nick)
 
+    async def set_extra(self, channel: str, nick: str, extra: dict[str, Any]) -> Member:
+        """Replace the information attached to a member (`ArcStore.set_extra`).
+
+        Args:
+            channel: The channel's name.
+            nick: The member's nick.
+            extra: A JSON object the caller checked (`calu.arc.model.extra_json`); the
+                table's check constraint refuses one that is no object or too long.
+
+        Returns:
+            The member with the new information.
+
+        Raises:
+            ArcError: If the channel does not exist or has no member of that nick.
+        """
+        name, nick = channel_name(channel), nick_name(nick)
+        async with self._db.exclusive() as conn, conn.transaction():
+            room = await _locked_channel(conn, name)
+            member = await _open_member(conn, room, nick)
+            await conn.execute(
+                b"UPDATE arc_members SET extra = %s WHERE id = %s", (Jsonb(extra), member.id)
+            )
+            return await _open_member(conn, room, nick)
+
     async def set_topic(self, channel: str, topic: str, *, nick: str) -> Channel:
         """Set or clear a channel's topic (`ArcStore.set_topic`).
 
@@ -911,14 +974,16 @@ class DatabaseArcStore:
         text: str,
         kind: MessageKind = "say",
         max_chars: int = MAX_CHARS_DEFAULT,
+        to_nick: str | None = None,
     ) -> Message:
         """Store a line a member wrote (`ArcStore.post`).
 
         Args:
             member_id: The member's id.
             text: The line.
-            kind: "say" or "me".
+            kind: "say" or "me"; ignored with `to_nick`.
             max_chars: The longest line allowed.
+            to_nick: The recipient's nick for a direct message, or None.
 
         Returns:
             The stored message.
@@ -936,8 +1001,14 @@ class DatabaseArcStore:
             room = await _locked_channel(conn, member.channel)
             if room.archived_at is not None:
                 raise ArcError(f"{room.name} is archived")
+            to = None
+            if to_nick is not None:
+                to = await _open_member(conn, room, nick_name(to_nick))
+                if to.id == member.id:
+                    raise ArcError("a direct message goes to another member, not to yourself")
+                kind = "msg"
             return await _insert_message(
-                conn, room, member.id, member.nick, member.kind, kind, line
+                conn, room, member.id, member.nick, member.kind, kind, line, to
             )
 
     async def unread(self, member: Member, limit: int) -> tuple[list[Message], int]:
@@ -951,8 +1022,10 @@ class DatabaseArcStore:
             The newest `limit` unread messages, oldest first, and how many older unread
             ones were left out.
         """
-        where = " WHERE g.channel_id = %s AND g.id > %s AND g.member_id IS DISTINCT FROM %s"
-        params = (member.channel_id, member.read_through, member.id)
+        where = (
+            " WHERE g.channel_id = %s AND g.id > %s AND g.member_id IS DISTINCT FROM %s" + _VISIBLE
+        )
+        params = (member.channel_id, member.read_through, member.id, member.id, member.id)
         rows = await self._db.all(
             _MESSAGE + where + " ORDER BY g.id DESC LIMIT %s", (*params, max(limit, 0))
         )
@@ -971,13 +1044,16 @@ class DatabaseArcStore:
             (through, member_id, through),
         )
 
-    async def tail(self, channel: str, limit: int = 50, after: int = 0) -> list[Message]:
+    async def tail(
+        self, channel: str, limit: int = 50, after: int = 0, viewer: int | None = None
+    ) -> list[Message]:
         """Read the newest messages of a channel (`ArcStore.tail`).
 
         Args:
             channel: The channel's name.
             limit: The most messages to return.
             after: Only messages with a larger id.
+            viewer: The member who reads; direct messages only of the viewer. None: none.
 
         Returns:
             The newest `limit` of them, oldest first.
@@ -985,9 +1061,14 @@ class DatabaseArcStore:
         Raises:
             ArcError: If `channel` is no channel name.
         """
+        # A member id is never 0, so a viewer of None sees no direct message.
+        seen = viewer if viewer is not None else 0
         rows = await self._db.all(
-            _MESSAGE + " WHERE c.name = %s AND g.id > %s ORDER BY g.id DESC LIMIT %s",
-            (channel_name(channel), after, max(limit, 0)),
+            _MESSAGE
+            + " WHERE c.name = %s AND g.id > %s"
+            + _VISIBLE
+            + " ORDER BY g.id DESC LIMIT %s",
+            (channel_name(channel), after, seen, seen, max(limit, 0)),
         )
         return [_message(row) for row in reversed(rows)]
 
@@ -999,10 +1080,11 @@ class DatabaseArcStore:
             seconds: How far back to count.
 
         Returns:
-            The number of its `say` and `me` messages of the last `seconds` seconds.
+            The number of its `say`, `me` and `msg` messages of the last `seconds` seconds.
         """
         return await self._db.scalar(
-            "SELECT count(*) FROM arc_messages WHERE member_id = %s AND kind IN ('say', 'me')"
+            "SELECT count(*) FROM arc_messages WHERE member_id = %s"
+            " AND kind IN ('say', 'me', 'msg')"
             " AND created_at > now() - make_interval(secs => %s)",
             (member_id, seconds),
         )

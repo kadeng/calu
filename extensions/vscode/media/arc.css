@@ -19,6 +19,7 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .arc-messages .person .nick { color: var(--vscode-textLink-foreground); }
 .arc-messages .event { color: var(--vscode-descriptionForeground); }
 .arc-messages .me .text { font-style: italic; }
+.arc-messages .direct { background: var(--vscode-editor-inactiveSelectionBackground); }
 .arc-form { padding: 4px 10px; }
 .arc-form input { width: 100%; box-sizing: border-box; padding: 4px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); font: inherit; }
 .arc-form input:focus { outline: 1px solid var(--vscode-focusBorder); }

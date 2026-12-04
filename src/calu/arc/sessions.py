@@ -18,7 +18,8 @@ from calu.db import Db
 
 _NEWEST = (
     "SELECT DISTINCT ON (s.claude_session_id) s.claude_session_id, s.id::text, s.name,"
-    " s.state, s.directory, h.hostname, coalesce(p.name, ''), s.ended_at IS NULL"
+    " s.state, s.directory, h.hostname, coalesce(p.name, ''), s.ended_at IS NULL,"
+    " coalesce(s.model, ''), coalesce(s.effort, '')"
     " FROM sessions s JOIN hosts h ON h.id = s.host_id"
     " LEFT JOIN projects p ON p.id = s.project_id"
     " WHERE s.claude_session_id IS NOT NULL AND {where}"
@@ -47,6 +48,21 @@ class Run:
     """The registered project's name; "" for none."""
     live: bool
     """True if the run has not ended."""
+    model: str = ""
+    """The Claude model of the run; "" if not recorded."""
+    effort: str = ""
+    """The reasoning effort of the run; "" for Claude Code's default."""
+
+    def status(self) -> str:
+        """Say in one word or phrase whether the conversation works now, for `/info`.
+
+        Returns:
+            "active" while a turn runs (the states "running", "checking", "tool_call" and
+            "starting"), "idle", "waiting for a decision" (the state "escalated"), or
+            `NOT_RUNNING` for a run that has ended or stopped.
+        """
+        text = self.state_text()
+        return "active" if text in ("running", "checking", "tool_call", "starting") else text
 
     def state_text(self) -> str:
         """Say what the conversation is doing, for a member list.
@@ -89,6 +105,8 @@ def _run(row: Sequence[Any]) -> Run:
         hostname=row[5],
         project=row[6],
         live=row[7],
+        model=row[8],
+        effort=row[9],
     )
 
 

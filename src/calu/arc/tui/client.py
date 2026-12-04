@@ -8,6 +8,9 @@ table `sessions` of the database (`calu.arc.sessions`).
 
     line typed                        effect
     text without a slash, /me text    posts to the channel in view; the person joins if needed
+    /msg nick text                    a direct message to one member of the channel in view
+    /info nick                        what `calu.arc.info` tells about that member
+    /info set [nick] {json}           replaces the information of the person, or of that member
     /join #channel [as nick]          the person joins; the channel comes into view
     /part [#channel]                  the person leaves
     /topic [text]                     sets or clears the topic of the channel in view
@@ -31,6 +34,7 @@ from calu.arc.commands import (
     CLIENT_HELP,
     Archive,
     Help,
+    Info,
     Invite,
     Join,
     Kick,
@@ -38,12 +42,14 @@ from calu.arc.commands import (
     Part,
     Rename,
     Say,
+    SetInfo,
     SetWake,
     Topic,
     Who,
     parse_client,
 )
-from calu.arc.model import ArcError, Channel, Member, Message
+from calu.arc.info import info_text, member_info
+from calu.arc.model import ArcError, Channel, Member, Message, nick_name
 from calu.arc.sessions import Run
 from calu.arc.store import ArcStore, ensure_person
 from calu.config import ArcConfig
@@ -106,7 +112,8 @@ class Snapshot:
         Returns:
             `{"enabled", "user", "channel", "topic", "channels", "messages", "members"}`;
             the channel is None when there is none. A message is `{"id", "at" (ISO time),
-            "nick", "sender", "kind", "text"}`.
+            "nick", "sender", "kind", "text", "to"}`; "to" is the recipient's nick of a
+            direct message (kind "msg") and "" otherwise.
         """
         return {
             "enabled": enabled,
@@ -125,6 +132,7 @@ class Snapshot:
                     "sender": m.sender,
                     "kind": m.kind,
                     "text": m.text,
+                    "to": m.to_nick,
                 }
                 for m in self.messages
             ],
@@ -192,7 +200,8 @@ class ArcClient:
 
         Returns:
             The channels with their unread counts, and for the channel in view its topic,
-            its newest `SCROLLBACK` messages and its members.
+            its newest `SCROLLBACK` messages and its members. A direct message is among
+            the messages only if the person sent or received it.
         """
         rooms = await self.store.channels()
         mine = await self._mine()
@@ -211,9 +220,12 @@ class ArcClient:
             return snapshot
         room = next(r for r in rooms if r.name == self.channel)
         snapshot.topic = room.topic
-        snapshot.messages = await self.store.tail(room.name, SCROLLBACK)
-        snapshot.members = await self._member_rows(room)
         member = mine.get(room.name)
+        # Direct messages only where the person sent or received them.
+        snapshot.messages = await self.store.tail(
+            room.name, SCROLLBACK, viewer=member.id if member else None
+        )
+        snapshot.members = await self._member_rows(room)
         if member is not None and snapshot.messages:
             await self.store.mark_read(member.id, snapshot.messages[-1].id)
         return snapshot
@@ -274,12 +286,13 @@ class ArcClient:
 
         Raises:
             ArcError: If the line is refused; the message says why. While ARC is switched
-                off, a line that posts, joins, invites, renames, or sets a topic or a wake
-                is refused; leaving, kicking, archiving and the answers still work.
+                off, every line that writes is refused: a post, a direct message, a join,
+                an invite, a nick, a topic, a wake or information. Leaving, kicking,
+                archiving and the answers, `/info` among them, still work.
         """
         command = parse_client(line)
         settings = self._settings()
-        writes = not isinstance(command, (Help, Who, ListChannels, Part, Kick, Archive))
+        writes = not isinstance(command, (Help, Who, Info, ListChannels, Part, Kick, Archive))
         if writes and not settings.enabled:
             raise ArcError("ARC is switched off (the setting arc.enabled)")
         match command:
@@ -294,13 +307,35 @@ class ArcClient:
                     f"{m.nick} ({m.what()})" for m in await self.store.members(target)
                 )
                 return f"{target}: {names or 'nobody'}"
-            case Say(text=text, me=me):
+            case Say(text=text, me=me, to=to):
                 target = self._in_view(None)
                 member = await ensure_person(self.store, target, self.user, by=self.by)
                 await self.store.post(
-                    member.id, text, kind="me" if me else "say", max_chars=settings.max_chars
+                    member.id,
+                    text,
+                    kind="me" if me else "say",
+                    max_chars=settings.max_chars,
+                    to_nick=to,
                 )
                 return ""
+            case Info(nick=nick):
+                target = self._in_view(None)
+                wanted = nick_name(nick)
+                members = await self.store.members(target)
+                found = next((m for m in members if m.nick == wanted), None)
+                if found is None:
+                    raise ArcError(f"nobody in {target} is called {wanted}")
+                runs = await self._newest_runs([found.conversation] if found.conversation else [])
+                return info_text(member_info(found, runs.get(found.conversation or "")))
+            case SetInfo(extra=extra, nick=nick):
+                target = self._in_view(None)
+                if nick is None:
+                    me = (await self._mine()).get(target)
+                    if me is None:
+                        raise ArcError(f"you are not in {target}")
+                    nick = me.nick
+                changed = await self.store.set_extra(target, nick, extra)
+                return f"the information of {changed.nick} is replaced"
             case Join(channel=channel, nick=nick):
                 mine = await self._mine()
                 if channel not in mine:
@@ -358,4 +393,5 @@ class ArcClient:
                 target = self._in_view(channel)
                 await self.store.archive(target, by=self.by)
                 return f"{target} is archived"
-        raise ArcError(CLIENT_HELP)  # pragma: no cover - parse_client gives nothing else
+        # Every shape of `parse_client` has its case above; a shape added later is refused.
+        raise ArcError(CLIENT_HELP)  # pragma: no cover

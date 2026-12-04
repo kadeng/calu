@@ -356,3 +356,45 @@ async def test_the_terminal_clients_actions_on_the_database(db_url: str) -> None
         assert me.read_through == view.messages[-1].id
     finally:
         await owner.close()
+
+
+async def test_the_command_line_sends_direct_messages_and_tells_about_members(
+    db_url: str,
+) -> None:
+    """`calu arc msg` and `calu arc info [--set]`, with a session's run on the database."""
+    owner = await connect(db_url)
+    try:
+        await setup(owner, db_url, "test:model")
+        db = Db(owner)
+        parser = build_parser()
+        row = DatabaseSessionStore(db)
+        session_id = await row.start(
+            SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
+        )
+        await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001", "claude-haiku-5-5")
+        await row.set_state("idle")
+
+        async def arc(user: str, *words: str) -> str:
+            """Run `calu arc <words>` as the person `user` and return what it prints."""
+            return await arc_cli.report(db, parser.parse_args(["arc", *words]), user)
+
+        await arc("kai", "join", "dev")
+        await arc("kai", "invite", "dev", "aaaa1111", "--nick", "backend")
+        await arc("lea", "join", "dev")
+        said = await arc("kai", "msg", "dev", "backend", "rebase", "first")
+        assert said.endswith(" #dev <kai → backend> rebase first")
+        # The sender sees it in the tail; another person does not.
+        assert (await arc("kai", "tail", "dev")).endswith("<kai → backend> rebase first")
+        assert "rebase first" not in await arc("lea", "tail", "dev")
+
+        assert await arc("kai", "info", "dev", "backend", "--set", '{"task": "auth"}') == (
+            "the information of backend in #dev is replaced"
+        )
+        info = (await arc("kai", "info", "dev", "backend")).splitlines()
+        assert info[:4] == ["nick: backend", "channel: #dev", "authority: agent", "status: idle"]
+        assert "model: claude-haiku-5-5" in info and "folder: /w/calu" in info
+        assert f"session-id: {session_id}" in info and 'extra: {"task": "auth"}' in info
+        with pytest.raises(ArcError, match="no JSON"):
+            await arc("kai", "info", "dev", "backend", "--set", "task=auth")
+    finally:
+        await owner.close()

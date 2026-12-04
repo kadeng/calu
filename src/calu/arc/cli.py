@@ -1,9 +1,11 @@
 """The command line of ARC, `calu arc ACTION`.
 
-The actions are list, who, tail, say, join, part, invite, kick, wake, topic, archive and
-prune. They use the database only, with the user login. The person at the command line is
-a member of kind "user" under the OS user's name. A person who writes to a channel is
-joined into it if needed (`calu.arc.store.ensure_person`).
+The actions are list, who, tail, say, msg (a direct message to one member), info (what
+`calu.arc.info` tells about a member; with --set, replace its information), join, part,
+invite, kick, wake, topic, archive and prune. They use the database only, with the user
+login. The person at the command line is a member of kind "user" under the OS user's name.
+A person who writes to a channel is joined into it if needed
+(`calu.arc.store.ensure_person`).
 
 A channel is named with or without its "#": a shell takes `#calu-dev` for a comment, so
 `calu arc say calu-dev "rebase before you go on"` is the usual form.
@@ -22,7 +24,8 @@ import anyio
 import psycopg
 
 from calu.arc import sessions
-from calu.arc.model import WAKES, ArcError, Member, Message, nick_from, nick_name
+from calu.arc.info import info_text, member_info
+from calu.arc.model import WAKES, ArcError, Member, Message, extra_json, nick_from, nick_name
 from calu.arc.store import ArcStore, DatabaseArcStore, ensure_person
 from calu.config import ArcConfig
 from calu.controls import visible
@@ -35,6 +38,8 @@ ACTIONS = (
     "who",
     "tail",
     "say",
+    "msg",
+    "info",
     "join",
     "part",
     "invite",
@@ -50,6 +55,8 @@ USAGE = {
     "who": "calu arc who CHANNEL",
     "tail": "calu arc tail CHANNEL [-n N] [--follow]",
     "say": "calu arc say CHANNEL TEXT",
+    "msg": "calu arc msg CHANNEL NICK TEXT",
+    "info": "calu arc info CHANNEL NICK [--set JSON]",
     "join": "calu arc join CHANNEL [--nick NICK]",
     "part": "calu arc part CHANNEL",
     "invite": "calu arc invite CHANNEL SESSION [--nick NICK] [--wake off|mention|all]",
@@ -87,6 +94,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "for say and topic, the session for invite, the nick for kick and wake",
     )
     parser.add_argument("--nick", help="join, invite: the member's nick in the channel")
+    parser.add_argument(
+        "--set",
+        metavar="JSON",
+        help="info: replace the member's information with this JSON object, "
+        'e.g. \'{"task": "auth"}\'',
+    )
     parser.add_argument(
         "--wake",
         choices=WAKES,
@@ -146,6 +159,23 @@ def member_line(member: Member, run: sessions.Run | None, you: str) -> str:
     )
 
 
+async def _person_member(store: ArcStore, channel: str, user: str) -> Member | None:
+    """Find the person's membership of a channel, to show the person's direct messages.
+
+    Args:
+        store: The store.
+        channel: The channel's name.
+        user: The person's name.
+
+    Returns:
+        The person's open member of the channel, or None if the person is not in it.
+
+    Raises:
+        ArcError: If `channel` is no channel name.
+    """
+    return next((m for m in await store.members(channel) if m.user_name == user), None)
+
+
 async def _settings(db: Db) -> ArcConfig:
     """Read the `arc` settings that apply everywhere (no project's own).
 
@@ -182,7 +212,8 @@ async def report(db: Db, args: argparse.Namespace, user: str) -> str:
     """Carry out one action of `calu arc` other than `tail --follow`.
 
     Side effects: the writing actions change ARC's tables as the user login, recorded as
-    `cli:<user>`; `say`, `join` and `topic` may join the person into the channel.
+    `cli:<user>`; `say`, `msg`, `join` and `topic` may join the person into the channel.
+    `info --set` replaces a member's information; `info` without it only reads.
 
     Args:
         db: The connection, with the user login.
@@ -194,8 +225,8 @@ async def report(db: Db, args: argparse.Namespace, user: str) -> str:
 
     Raises:
         ArcError: If the arguments do not fit the action, or the store refuses it. Also if
-            ARC is switched off and the action is say, join, topic or invite; the other
-            actions work then.
+            ARC is switched off and the action writes: say, msg, join, topic, invite or
+            info --set. The other actions work then, info without --set among them.
         psycopg.Error: On database errors.
     """
     store: ArcStore = DatabaseArcStore(db)
@@ -226,8 +257,17 @@ async def report(db: Db, args: argparse.Namespace, user: str) -> str:
         )
     if action == "tail":
         (channel,) = _words(args, 1, 1)
-        messages = await store.tail(channel, args.lines)
+        mine = await _person_member(store, channel, user)
+        messages = await store.tail(channel, args.lines, viewer=mine.id if mine else None)
         return "\n".join(message_line(message) for message in messages) or "no message yet"
+    if action == "info" and args.set is None:
+        channel, nick = _words(args, 2, 2)
+        wanted = nick_name(nick)
+        found = next((m for m in await store.members(channel) if m.nick == wanted), None)
+        if found is None:
+            raise ArcError(f"nobody in {channel} is called {wanted}")
+        runs = await sessions.newest(db, [found.conversation] if found.conversation else [])
+        return info_text(member_info(found, runs.get(found.conversation or "")))
     if action == "kick":
         channel, nick = _words(args, 2, 2)
         gone = await store.part(channel, nick, by=by, kicked_by=nick_from(user, "user"))
@@ -257,6 +297,17 @@ async def report(db: Db, args: argparse.Namespace, user: str) -> str:
         me = await ensure_person(store, channel, user, by=by)
         message = await store.post(me.id, " ".join(text), max_chars=settings.max_chars)
         return message_line(message, channel=True)
+    if action == "msg":
+        channel, nick, *text = _words(args, 3, None)
+        me = await ensure_person(store, channel, user, by=by)
+        message = await store.post(
+            me.id, " ".join(text), max_chars=settings.max_chars, to_nick=nick
+        )
+        return message_line(message, channel=True)
+    if action == "info":
+        channel, nick = _words(args, 2, 2)
+        changed = await store.set_extra(channel, nick, extra_json(args.set))
+        return f"the information of {changed.nick} in {changed.channel} is replaced"
     if action == "join":
         (channel,) = _words(args, 1, 1)
         if args.nick:
@@ -291,11 +342,13 @@ async def follow(
     channel: str,
     lines: int,
     out: Callable[[str], None] = print,
+    user: str = "",
 ) -> None:
     """Print a channel's newest messages, then every new one, until cancelled.
 
     A notification is a hint: after each one, and once when `LISTEN` is in force, the
-    channel's messages after the last printed one are read from the store.
+    channel's messages after the last printed one are read from the store. A direct
+    message is printed only if the person sent or received it.
 
     Args:
         db: The connection for reading, with the user login.
@@ -303,14 +356,17 @@ async def follow(
         channel: The channel's name.
         lines: How many of the newest messages to print first.
         out: Called with each line to print.
+        user: The person who reads; "" shows no direct message.
 
     Raises:
         ArcError: If `channel` is no channel name.
         psycopg.Error: On database errors, also when the listening connection breaks.
     """
     store = DatabaseArcStore(db)
+    mine = await _person_member(store, channel, user) if user else None
+    viewer = mine.id if mine else None
     last = 0
-    for message in await store.tail(channel, lines):
+    for message in await store.tail(channel, lines, viewer=viewer):
         out(message_line(message))
         last = message.id
     dirty = Dirty()
@@ -321,6 +377,6 @@ async def follow(
         tg.start_soon(notifier.run)
         while True:
             await dirty.wait()
-            for message in await store.tail(channel, 500, after=last):
+            for message in await store.tail(channel, 500, after=last, viewer=viewer):
                 out(message_line(message))
                 last = message.id

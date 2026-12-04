@@ -11,6 +11,7 @@ import pytest
 from calu.arc.link import ANSWERS, HEAD, NEW, ArcLink
 from calu.arc.memory import MemoryArcStore
 from calu.arc.model import ArcError, Wake
+from calu.arc.sessions import Run
 from calu.config import ArcConfig
 
 pytestmark = pytest.mark.anyio
@@ -350,3 +351,82 @@ async def test_without_a_store_a_conversation_or_the_setting_nothing_happens() -
     with pytest.raises(ArcError, match="no conversation yet"):
         await unborn.command("join #dev", "vscode")
     assert len(store.lines) == 1  # only the join at the top
+
+
+async def test_a_direct_message_reaches_its_recipient_only_and_wakes_it_unless_off() -> None:
+    store = MemoryArcStore()
+    backend, frontend = await two_agents(store)
+    await store.join("#dev", "other", by="cli:kai", conversation="conv-c", wake="all")
+    other = link_for(store, "conv-c")
+    for link in (backend, frontend, other):
+        await link.sync()
+        await link.settle(link.take())  # type: ignore[arg-type]
+
+    (sent,) = await backend.agent_text("/arc msg #dev frontend please rebase first")
+    assert (sent.kind, sent.to_nick) == ("msg", "frontend")
+    await frontend.sync()
+    await other.sync()
+    assert frontend.wants_turn(), "a direct message counts as a mention"
+    assert not other.wants_turn(), "the others are not given it, also under wake all"
+    note = frontend.take()
+    assert note is not None
+    assert note.text.endswith("#dev <backend, an agent, directly to you> please rebase first")
+    assert other.take() is None
+
+    await store.set_wake("#dev", "frontend", "off")
+    await backend.agent_text("/arc msg #dev frontend and run the tests")
+    await frontend.sync()
+    assert not frontend.wants_turn(), "off stays absolute"
+
+
+async def test_an_agent_asks_about_a_member_and_sets_its_own_information() -> None:
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store)
+    await backend.settle(backend.take())  # type: ignore[arg-type]
+    run = Run(
+        conversation="conv-b",
+        session_id="row-b",
+        name="",
+        state="running",
+        directory="/w/web",
+        hostname="box",
+        project="web",
+        live=True,
+        model="claude-haiku-5-5",
+        effort="high",
+    )
+
+    async def newest(conversations: object) -> dict[str, Run]:
+        return {"conv-b": run}
+
+    backend.runs = newest
+    await backend.agent_text('/arc info set #dev {"task": "auth refactor"}')
+    await backend.agent_text("/arc info #dev frontend\n/arc info #dev backend")
+    note = backend.take()
+    assert note is not None
+    text = note.text
+    assert "Your information in #dev is replaced." in text
+    assert "frontend in #dev:\nnick: frontend" in text
+    assert "authority: agent" in text and "status: active" in text
+    assert "model: claude-haiku-5-5 (high)" in text and "folder: /w/web" in text
+    assert "host: box" in text and "session-id: row-b" in text
+    assert "Another member's folder is not yours to edit" in text
+    (mine,) = await store.memberships("conv-a")
+    assert mine.extra == {"task": "auth refactor"}
+    assert "backend in #dev:\nnick: backend" in text and 'extra: {"task": "auth refactor"}' in text
+
+
+async def test_a_person_uses_info_and_msg_from_the_sessions_chat_and_join_numbers_a_nick() -> None:
+    store = MemoryArcStore()
+    await store.join("#dev", "calu-backend", by="cli:kai", conversation="conv-x")
+    link = link_for(store, "conv-a")
+    answer, _ = await link.command("join #dev", "vscode")
+    assert answer == "This session is in #dev as calu-backend-2, wake mention"
+    answer, message = await link.command("msg #dev calu-backend rebase please", "vscode")
+    assert message is not None and message.kind == "msg" and message.sender == "user"
+    assert answer == "#dev <kai → calu-backend> rebase please"
+    answer, _ = await link.command('info set #dev {"pr": 12}', "vscode")
+    assert answer == "The information of calu-backend-2 in #dev is replaced"
+    answer, _ = await link.command("info #dev calu-backend-2", "vscode")
+    assert "authority: agent" in answer and 'extra: {"pr": 12}' in answer
+    assert "not yours to edit" not in answer, "that sentence is for agents"
