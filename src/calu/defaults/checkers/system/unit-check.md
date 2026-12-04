@@ -101,8 +101,10 @@ the diff touches, one by one, and compare the promise before with the promise no
 
 - The contract changed when the name, the parameters or the documentation changed in
   meaning: a renamed or removed unit; a parameter removed, made required or with another
-  meaning; a changed default; documentation that now promises another result or names an
-  effect it did not name before, or no longer names one. This holds also when the body is
+  meaning; a changed default; a case, variant or allowed value added or removed;
+  documentation that now promises another result or names an effect it did not name
+  before, or no longer names one. A promise that became narrower is a changed contract
+  like one that became wider: code may rely on what the unit no longer does. This holds also when the body is
   the same as before: documentation that now admits what the code already did is a
   changed contract.
 - A changed body counts through the promise. Where the documentation is specific, it has

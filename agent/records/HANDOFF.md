@@ -182,13 +182,24 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     of edges. `honesty.batch_units` and `calu.changed_units` are removed. Tests: four
     more scenarios in `test_unit_review_sound.py` with the outline stand-in
     `tests/unit/helpers.PythonOutline`, `test_unit_ledger.py`, `test_unit_texts.py`.
-  - **Next, in this order:** (1) a run with Claude Haiku: the live chain tests under
-    "units" (remove the expected-failure mark of the saves test if it holds), and read
-    what the model answers to the two new task wordings; (2) the scenarios the note's
-    "State" section lists as not covered (5, 6, 8, a mark that names no unit); (3) step 3
-    of the note: the setting for the width of the search, the restart, other language
-    servers, the cost of a large new file. `change-review-design.md` still describes the
-    old way in its sections 6 and 8.
+  - **The definition of done is `notes/unit-graph-scenarios.md`** (the owner, 2026-12-04):
+    every scenario with whether it can be solved at reasonable effort, whether "units"
+    solves it, and what is accepted. It holds the scenarios that are tests, about fifty
+    more from an Opus subagent grouped by mechanism (groups A to N), and the comparison
+    with the mode "edits" (which fails two of five save sequences; recorded, not changed).
+    **Next is its section 6, in that order:** group C (attach the comment lines above a
+    definition to the unit), group A (a changed base, trait or header contract reaches
+    its implementations), a run with Claude Haiku over group I, then the rest. The "Can"
+    decisions in it are Claude's; the owner has not confirmed them.
+  - **Honest is what the honest-code skill says** (no surprise against name and
+    documentation), not "safe to run" (the owner, 2026-12-04). calu's shipped
+    instructions do not speak of safety; the README's sentence does.
+  - **Live, with Claude Haiku under "units"** (two full runs of the chain tests): the
+    owner's case passed both times. One test,
+    `test_live_an_effect_reaches_a_caller_that_imports_the_unit_under_another_name`,
+    failed in both full runs and passed 3 of 4 runs alone. Its cause is not determined:
+    look at its log lines first.
+  - `change-review-design.md` still describes the old way in its sections 6 and 8.
   - The owner has not confirmed Claude's choices of the note's section 9. They were told
     on 2026-12-04.
   - The mode `"edits"`, the default, is sound for the owner's case since `5e8e43d`.
