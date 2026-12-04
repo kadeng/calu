@@ -955,6 +955,22 @@ broken down or extended. Derived requirements and design decisions belong in
     files ) are preventing honesty judgements. I think you already did something wrt. jar
     files: Is this general enough to also cover markdown, html etc?" And: "We need a
     configurable list of file extensions and file patterns to exclude from honesty review."
+104. The honesty review with `honesty.judging` "units" must be sound, and what a contract
+    change is (stated 2026-12-03 and 2026-12-04, after the owner's manual test in which a
+    caller was never judged again). On the standard: "reason through the failure of the
+    "units" review mode and review the approach for logical errors that could lead to
+    misjudgements. Make sure it's sound ( where it fails, it must be because there's no
+    solution that can be implemented with reasonable effort / complexity and good
+    performance )". On the contract, put as a question, to which Claude agreed: "If the
+    documentation changes in a substantive manner, even if the code remains identical,
+    this should count as a contract change, right? A change to the implementation that
+    does not change the documentation, in turn, might count as an implementation detail
+    change with unchanged contract. The honesty review itself will not allow a substantial
+    change to a unit without changing it's doc, so the (substantial not just wording)
+    documentation change is what should have triggered a re-review of callers, but somehow
+    didn't. right?" On the size of the repair: "To me it appears as if the units mode is
+    pretty broken, would it be better to reimplement it in large parts, or would it be
+    better to fix?"
 
 ## Soft goals and priorities
 
