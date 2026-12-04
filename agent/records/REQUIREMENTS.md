@@ -985,7 +985,16 @@ broken down or extended. Derived requirements and design decisions belong in
     baseclasses of something have changed, and subclasses of these baseclasses are used
     somewhere - without an LSP, there's no way that Haiku can resolve this with limited
     effort." (The owner sent the last passage twice; this is the corrected one, with "We
-    cannot".)
+    cannot".) The decision, with comments on how the code that uses a unit is found:
+    "Option C, with a few comments: Using a LSP does not mean we cannot also grep or use
+    some kind of symbol search index to find what it doesn't (across language barriers,
+    dynamic dispatch with strings that name functions or such ). The general idea was to
+    use LSP where we can and resolve to grepping or maybe a fulltext index where we can't.
+    A LSP can then also "explain away" grep results that are invalid. We also need to
+    filter out obviously irrelevant grep results just by filetype or grep context of a few
+    lines (without looking at the whole file ). The depth to which we do this is a
+    tradeoff and maybe should be configurable. We can start simple and improve coverage
+    stepwise once the basic system works to cover edge cases."
 
 ## Soft goals and priorities
 

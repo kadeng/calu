@@ -146,12 +146,15 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     for the last honest content. Others: a review closes marks on units it did not judge
     (E2, the most serious one that was new); callers are left out by file, not by unit
     (E4); `unit-check.md` defines a contract by behaviour (E6).
-  - **Waiting for the owner:** which path of the note's section 6. A (Claude's first
-    recommendation): F3 first, then F4, F5, F6. B: the small repairs first. **C, from the
-    owner's words of 2026-12-04:** the mode is a graph of units and needs a language
-    server; a file without one is judged by its change, as the mode `"edits"` does; for a
-    file with an outline the state is per unit. C is not designed; the note lists what to
-    settle first. Do not start building before the owner has chosen.
+  - **The owner chose path C** of the note's section 6 on 2026-12-04: the mode is a graph
+    of units and needs a language server; a file without one is judged by its change, as
+    the mode `"edits"` does; for a file with an outline the state is per unit. The code
+    that uses a unit is found as `calu.refindex` does it today (search, then the language
+    server, then the judge), with the width of the search as a setting; start simple.
+  - **Next: a design note for path C**, before any code. First settle what the note lists:
+    how each language server's outline delimits a unit and whether a doc comment above a
+    definition is inside it; what `calu.honesty_graph` and `NavigatorIndex.units_around`
+    carry already; what a second, per-unit level costs in `HonestyState`.
   - Every fix gets unit tests with scripted models that judge by content, each seen to
     fail without its fix. A starting point is the probe `tests/unit/test_zz_probe_units.py`
     in this checkout: untracked, not committed, it prints every request of the owner's
