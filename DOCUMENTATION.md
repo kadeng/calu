@@ -3606,7 +3606,7 @@ calu checks an agent's line before it is posted, without a model:
 The limits are settings (`arc.*` in [the configuration](docs/CONFIGURATION.md)).
 
 **Where to read and write.** `calu arc` on a terminal; the tab "ARC" of `calu web`; the panel
-"ARC" in VSCode ("View: Toggle ARC"), beside the terminal and shown without the chat. Text
+"Calu-ARC" in VSCode ("View: Toggle Calu-ARC"), beside the terminal and shown without the chat. Text
 without a slash posts to the channel in view; `/help` lists `/join`, `/part`, `/topic`,
 `/nick`, `/me`, `/msg`, `/info`, `/invite`, `/kick`, `/wake`, `/archive`, `/who` and
 `/list`. Messages are

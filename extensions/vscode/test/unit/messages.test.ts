@@ -31,7 +31,7 @@ describe('package.json', () => {
   });
 
   it('declares the ARC view in a panel container of its own, apart from the chat', () => {
-    expect(manifest.contributes.viewsContainers.panel).toEqual([{ id: 'calu-arc', title: 'ARC', icon: 'media/icon.svg' }]);
+    expect(manifest.contributes.viewsContainers.panel).toEqual([{ id: 'calu-arc', title: 'Calu-ARC', icon: 'media/icon.svg' }]);
     expect(manifest.contributes.views['calu-arc']).toEqual([{ type: 'webview', id: 'calu.arc', name: 'Channels' }]);
     expect(Object.keys(manifest.contributes.viewsContainers).sort()).toEqual(['panel', 'secondarySidebar']);
   });
