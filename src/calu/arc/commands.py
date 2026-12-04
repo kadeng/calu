@@ -6,10 +6,11 @@ Three grammars, all without I/O:
     the main agent, in its      /arc #channel text           arc_lines, parse_arc(agent=True)
     answer                      /arc msg #channel nick text
                                 /arc who #channel
+                                /arc history #channel [N]
                                 /arc info #channel nick
                                 /arc info set #channel {json}
                                 /arc list
-    a person, in a session's    the agent's six, and         parse_arc(agent=False)
+    a person, in a session's    the agent's seven, and       parse_arc(agent=False)
     chat                        /arc join #channel [as nick] [wake off|mention|all]
                                 /arc part #channel
                                 /arc wake #channel off|mention|all
@@ -40,14 +41,15 @@ PREFIX = "/arc"
 
 AGENT_USAGE = (
     'write "/arc #channel your message", "/arc msg #channel nick message" (to one member), '
-    '"/arc who #channel", "/arc info #channel nick", "/arc info set #channel {json}" (your '
-    'own information) or "/arc list". Joining, leaving and the other channel commands are '
-    "a person's"
+    '"/arc who #channel", "/arc history #channel [N]" (the newest N messages, at most 100), '
+    '"/arc info #channel nick", "/arc info set #channel {json}" (your own information) or '
+    '"/arc list". Joining, leaving and the other channel commands are a person\'s'
 )
 
 PERSON_USAGE = (
     "/arc join #channel [as nick] [wake off|mention|all] | /arc part #channel | "
     "/arc wake #channel off|mention|all | /arc nick #channel nick | /arc who #channel | "
+    "/arc history #channel [N] | "
     "/arc info #channel nick | /arc info set #channel {json} | /arc msg #channel nick text | "
     "/arc list | /arc #channel text"
 )
@@ -58,6 +60,12 @@ CLIENT_HELP = (
     "/invite session [as nick] [wake off|mention|all] | /kick nick | "
     "/wake nick off|mention|all | /archive | text without a slash posts to the channel"
 )
+
+DEFAULT_HISTORY = 20
+"""How many messages `/arc history #channel` shows when no number is given."""
+
+MAX_HISTORY = 100
+"""The most messages one `/arc history` shows."""
 
 _FENCE = re.compile(r" {0,3}(```|~~~)")
 _PEOPLE_ONLY = frozenset({"join", "part", "wake", "nick", "invite", "kick", "topic", "archive"})
@@ -98,6 +106,14 @@ class Who:
     """List the members of a channel."""
 
     channel: str | None
+
+
+@dataclass(frozen=True)
+class History:
+    """Show the newest `count` messages of a channel, also those from before the join."""
+
+    channel: str
+    count: int = 20
 
 
 @dataclass(frozen=True)
@@ -184,6 +200,7 @@ class Help:
 
 Command = (
     Say
+    | History
     | Info
     | SetInfo
     | Who
@@ -292,8 +309,9 @@ def parse_arc(arguments: str, agent: bool) -> Command:
 
     Returns:
         `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the one who
-        asks), `Who` or `ListChannels`; for a person also `Join`, `Part`, `SetWake` (with
-        `nick` None) or `Rename`. Every channel is in its stored form.
+        asks), `History` (`DEFAULT_HISTORY` messages unless a number from 1 to
+        `MAX_HISTORY` is given), `Who` or `ListChannels`; for a person also `Join`, `Part`,
+        `SetWake` (with `nick` None) or `Rename`. Every channel is in its stored form.
 
     Raises:
         ArcError: If the line is none of the commands, lacks an argument, or names a
@@ -313,6 +331,11 @@ def parse_arc(arguments: str, agent: bool) -> Command:
         return ListChannels()
     if word == "who" and len(words) == 1:
         return Who(channel_name(words[0]))
+    if word == "history" and 1 <= len(words) <= 2:
+        count = int(words[1]) if len(words) == 2 and words[1].isdigit() else -1
+        if len(words) == 2 and not 1 <= count <= MAX_HISTORY:
+            raise ArcError(f"/arc history takes a number of messages from 1 to {MAX_HISTORY}")
+        return History(channel_name(words[0]), count if len(words) == 2 else DEFAULT_HISTORY)
     if word == "msg" and len(words) >= 3:
         channel, nick, text = rest.split(None, 2)
         return Say(channel_name(channel), text.strip(), to=nick_name(nick))

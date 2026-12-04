@@ -430,3 +430,63 @@ async def test_a_person_uses_info_and_msg_from_the_sessions_chat_and_join_number
     answer, _ = await link.command("info #dev calu-backend-2", "vscode")
     assert "authority: agent" in answer and 'extra: {"pr": 12}' in answer
     assert "not yours to edit" not in answer, "that sentence is for agents"
+
+
+async def test_an_agent_gets_a_history_only_when_it_asks_for_one() -> None:
+    store = MemoryArcStore()
+    kai = await store.join("#dev", "kai", by="cli:kai", user_name="kai", wake="off")
+    other = await store.join("#dev", "other", by="cli:kai", conversation="conv-c")
+    await store.post(kai.id, "before backend joined")
+    await store.post(kai.id, "for other alone", to_nick="other")
+    backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    await store.post(other.id, "for backend alone", to_nick="backend")
+    link = link_for(store, "conv-a", ArcConfig(agent_per_minute=2))
+    await link.sync()
+
+    first = link.take()
+    assert first is not None
+    assert "before backend joined" not in first.text, "no history at the join"
+    assert "/arc history #dev 20" in first.text
+    await link.settle(first)
+    # The first note delivered the direct message that came after the join.
+    (before,) = await store.memberships("conv-a")
+
+    assert await link.agent_text("/arc history #dev 10") == []
+    note = link.take()
+    assert note is not None
+    head, *lines = note.text.split("\n")
+    assert "The newest 5 message(s) of #dev" in head
+    assert lines == [
+        "#dev * kai joined",
+        "#dev * other joined",
+        "#dev <kai, a person> before backend joined",
+        "#dev * backend joined",
+        "#dev <other, an agent → backend> for backend alone",
+    ]
+    texts = [m.text for m in note.messages]
+    assert "before backend joined" in texts and "for backend alone" in texts
+    assert "for other alone" not in texts, "another member's direct message stays out"
+    assert note.read == (), "a history marks nothing as read"
+    await link.settle(note)
+    (member,) = await store.memberships("conv-a")
+    assert member.read_through == before.read_through
+
+    await link.agent_text("/arc history #dev 1")
+    await link.agent_text("/arc history #dev 1")
+    refused = link.take()
+    assert refused is not None and "2 histories within a minute" in refused.text
+    assert await link.command("history #nowhere", "vscode") == ("no message in #nowhere yet", None)
+
+
+async def test_a_person_reads_a_history_from_the_sessions_chat() -> None:
+    store = MemoryArcStore()
+    agent = await store.join("#dev", "backend", by="cli:kai", conversation="conv-b")
+    await store.post(agent.id, "pushed to main")
+    link = link_for(store, "conv-a")
+    answer, _ = await link.command("history #dev 5", "vscode")
+    assert answer.splitlines() == [
+        "#dev * backend joined",
+        "#dev <backend, an agent> pushed to main",
+    ]
+    (member,) = await store.memberships("conv-b")
+    assert member.read_through < store.lines[-1].id, "the agent's read position is untouched"
