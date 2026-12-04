@@ -106,6 +106,7 @@ class ArcClient:
         settings: Callable[[], ArcConfig],
         find_run: FindRun,
         newest_runs: NewestRuns,
+        origin: str = "cli",
     ) -> None:
         """Use a store as a person.
 
@@ -115,9 +116,12 @@ class ArcClient:
             settings: Gives the `arc` settings in force.
             find_run: Finds the conversation a person names in `/invite`.
             newest_runs: Reads the newest runs of the agent members, for their state.
+            origin: The kind of client, for the record of what it changes: "cli" for the
+                terminal, "web" for `calu web`.
         """
         self.store = store
         self.user = user
+        self.origin = origin
         self._settings = settings
         self._find_run = find_run
         self._newest_runs = newest_runs
@@ -129,9 +133,9 @@ class ArcClient:
         """Name this client for the record of what it changes.
 
         Returns:
-            "cli:<user>".
+            "<origin>:<user>", e.g. "cli:kai" or "web:kai".
         """
-        return f"cli:{self.user}"
+        return f"{self.origin}:{self.user}"
 
     async def _mine(self) -> dict[str, Member]:
         """Read the person's memberships.
