@@ -140,11 +140,12 @@ class DictNavigator:
         """
         return self.uses.get(at, [])
 
-    def outline(self, path: str) -> list[OutlineUnit]:
+    def outline(self, path: str, text: str | None = None) -> list[OutlineUnit]:
         """Know no units.
 
         Args:
             path: The file, unused.
+            text: A text to outline instead, unused.
 
         Returns:
             Nothing.

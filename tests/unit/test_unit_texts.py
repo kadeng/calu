@@ -1,0 +1,141 @@
+"""Tests of `calu.unit_texts` and of `calu.refindex.navigator.nested_names`. They read no file."""
+
+from calu.refindex.navigator import OutlineUnit, nested_names
+from calu.unit_texts import TOP, differing, own_texts
+
+SAMPLE = """\
+import os
+
+class Greeter:
+    '''Greets.'''
+
+    def greet(self, name):
+        '''Greets one.'''
+        def inner(text):
+            return text.upper()
+        return inner(name)
+
+    def size(self):
+        return 3
+
+print(Greeter().greet(os.getcwd()))
+"""
+
+OUTLINE = [
+    OutlineUnit("Greeter", 3, 13),
+    OutlineUnit("Greeter.greet", 6, 10),
+    OutlineUnit("Greeter.greet.inner", 8, 9),
+    OutlineUnit("Greeter.size", 12, 13),
+]
+
+
+def test_every_line_of_the_file_is_in_exactly_one_own_text() -> None:
+    """The own texts, without the stand-in lines, hold each line of the file once."""
+    units = own_texts(SAMPLE, OUTLINE)
+    kept = [
+        line
+        for unit in units.values()
+        for line in unit.text.splitlines()
+        if not line.startswith("[unit ")
+    ]
+    assert sorted(kept) == sorted(SAMPLE.splitlines())
+
+
+def test_a_unit_s_own_text_leaves_out_the_units_inside_it_and_names_them() -> None:
+    """A class keeps its head and documentation; each method is one stand-in line."""
+    units = own_texts(SAMPLE, OUTLINE)
+    assert list(units) == [TOP, "Greeter", "Greeter.greet", "Greeter.greet.inner", "Greeter.size"]
+    assert units["Greeter"].text.splitlines() == [
+        "class Greeter:",
+        "    '''Greets.'''",
+        "",
+        "[unit Greeter.greet]",
+        "",
+        "[unit Greeter.size]",
+    ]
+    assert "[unit Greeter.greet.inner]" in units["Greeter.greet"].text
+    assert "return text.upper()" not in units["Greeter.greet"].text
+    assert units[TOP].text.splitlines() == [
+        "import os",
+        "",
+        "[unit Greeter]",
+        "",
+        "print(Greeter().greet(os.getcwd()))",
+    ]
+
+
+def test_each_unit_names_the_unit_directly_around_it() -> None:
+    """The parent of a method is its class, of a class the top level, of the top level None."""
+    units = own_texts(SAMPLE, OUTLINE)
+    assert units[TOP].parent is None
+    assert units["Greeter"].parent == TOP
+    assert units["Greeter.greet"].parent == "Greeter"
+    assert units["Greeter.greet.inner"].parent == "Greeter.greet"
+
+
+def test_a_changed_method_body_changes_only_that_method() -> None:
+    """Neither the class nor the top level differs when a line inside a method changes."""
+    later = SAMPLE.replace("return 3", "return 4")
+    changed, removed = differing(own_texts(SAMPLE, OUTLINE), own_texts(later, OUTLINE))
+    assert (changed, removed) == (["Greeter.size"], [])
+
+
+def test_a_unit_that_only_moved_is_unchanged() -> None:
+    """Lines added above shift every unit; none of them differs."""
+    later = "import sys\n\n" + SAMPLE
+    moved = [OutlineUnit(u.name, u.first_line + 2, u.last_line + 2) for u in OUTLINE]
+    changed, removed = differing(own_texts(SAMPLE, OUTLINE), own_texts(later, moved))
+    assert (changed, removed) == ([TOP], [])
+
+
+def test_a_removed_method_is_named_and_changes_its_class() -> None:
+    """Without `size`, `Greeter.size` is removed and the own text of `Greeter` differs."""
+    later = SAMPLE.replace("    def size(self):\n        return 3\n", "")
+    shorter = [OutlineUnit("Greeter", 3, 11), *OUTLINE[1:3]]
+    changed, removed = differing(own_texts(SAMPLE, OUTLINE), own_texts(later, shorter))
+    assert (changed, removed) == (["Greeter"], ["Greeter.size"])
+
+
+def test_blank_lines_and_trailing_white_space_do_not_change_a_unit() -> None:
+    """An empty line added inside a method leaves every unit as it was."""
+    later = SAMPLE.replace("        return 3\n", "\n        return 3   \n")
+    grown = [*OUTLINE[:3], OutlineUnit("Greeter.size", 12, 14)]
+    grown[0] = OutlineUnit("Greeter", 3, 14)
+    assert differing(own_texts(SAMPLE, OUTLINE), own_texts(later, grown)) == ([], [])
+
+
+def test_two_units_of_one_name_are_numbered() -> None:
+    """The second definition of a name is `name#2`."""
+    text = "def f():\n    return 1\ndef f():\n    return 2\n"
+    units = own_texts(text, [OutlineUnit("f", 1, 2), OutlineUnit("f", 3, 4)])
+    assert list(units) == [TOP, "f", "f#2"]
+    assert "return 2" in units["f#2"].text
+
+
+def test_a_unit_beyond_the_text_is_left_out() -> None:
+    """An outline of another text does not break the cut: lines that are not there are cut."""
+    units = own_texts("x = 1\n", [OutlineUnit("f", 5, 9)])
+    assert list(units) == [TOP]
+
+
+def test_a_file_without_text_has_an_empty_top_level() -> None:
+    """The top level is there also for an empty file."""
+    assert own_texts("", [])[TOP].text == ""
+
+
+def test_a_nested_unit_is_named_after_the_units_its_lines_lie_in() -> None:
+    """`greet.inner`, as a server names it by its container alone, becomes the full name."""
+    named = nested_names(
+        [
+            OutlineUnit("greet.inner", 8, 9),
+            OutlineUnit("Greeter.greet", 6, 10),
+            OutlineUnit("Greeter", 3, 13),
+            OutlineUnit("plain", 20, 21),
+        ]
+    )
+    assert [unit.name for unit in named] == [
+        "Greeter",
+        "Greeter.greet",
+        "Greeter.greet.inner",
+        "plain",
+    ]

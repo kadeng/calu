@@ -14,14 +14,13 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-04, morning. The session stopped for compaction, paused by the owner before
-any work on path C (step A0). Honesty for this project was set to "enforce" again by the
+State: 2026-12-04. The owner lifted the pause on path C: the design note is written and
+step 1 of it is built (step A0). Honesty for this project was set to "enforce" again by the
 owner. The owner's installation predates the commits since `5e8e43d`'s parent: it needs a
 reinstall for the fixes of 2026-12-03 and for the Honesty card's links
 (`extensions/vscode/calu.vsix`, built 22:24 on 2026-12-03). The browser test layer was not
-run on 2026-12-03 (the owner stopped it). Everything is committed and pushed, except the
-probe named in step A0, which is untracked on purpose; `git status` and
-`git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
+run on 2026-12-03 (the owner stopped it). `git status` and `git log origin/main..HEAD` say
+what is committed and what is pushed. The owner's other sessions push to `main` too
 (design notes): fetch and merge before every push. The test container `calu-uitest` runs
 the scripted server again, with `honesty.mode` "enforce".
 
@@ -156,23 +155,37 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     the mode `"edits"` does; for a file with an outline the state is per unit. The code
     that uses a unit is found as `calu.refindex` does it today (search, then the language
     server, then the judge), with the width of the search as a setting; start simple.
-  - **Next: a design note for path C**, before any code. **The owner said on 2026-12-04:
-    "Before you go deep into implementing, please pause."** So: no code for path C until
-    the owner has seen the design and said go. Begin by asking what the owner wants to
-    discuss; the pause came while the outline was being measured.
-  - Done for the design so far (the note's section 6, path C): the edges exist
-    (`calu.refindex.CombinedIndex`: search, language server, judge), with three gaps; the
-    nodes have their building block (`CodeNavigator.outline`, `OutlineUnit`); basedpyright's
-    outline is measured for Python (docstring and decorator inside the unit, a `#` comment
-    above a definition outside, ranges nest).
-  - Still to settle: the other 17 language servers (none installed here); whether the text
-    of a class includes its methods; the name `greet.inner` of a nested function; what
-    `calu.honesty_graph` carries; what a per-unit level costs in `HonestyState`; projects
-    with files of both kinds; the setting for the width of the search.
-  - Every fix gets unit tests with scripted models that judge by content, each seen to
-    fail without its fix. A starting point is the probe `tests/unit/test_zz_probe_units.py`
-    in this checkout: untracked, not committed, it prints every request of the owner's
-    scenario and of the caller that a diff does not show. Turn it into tests, or delete it.
+  - **The design is `notes/unit-graph-design.md`** (PLAN D332), written on the owner's
+    word of 2026-12-04 ("Write or update the design note, then begin implementing"; start
+    simple, valid for the common case, Claude may decide clear trade-offs and must tell).
+    Read it first: the invariant, two pointers per unit (`honest`, `followed`), one settled
+    content per file, the three kinds of edges, why it is valid, the trade-offs, the steps.
+    Its section 9 lists Claude's choices the owner has not confirmed one by one. An
+    adversarial subagent reviewed the note; what was taken over is in its section 8a.
+  - **Step 1 is built: the settled content**, for `honesty.judging` "units" only.
+    `HonestyState.settled` and `review_plan(from_settled=True)`: every diff starts at the
+    last content that was honest with its users judged; a file is unreviewed at any other
+    content, also a trusted one; a file whose honesty is known gets only the contract
+    question (`ReviewFile.contracts_only`). The session looks up the users before it
+    applies a round's results and keeps back the result of a file whose lookup failed
+    (`Session._follow_unit_contracts`, `_judge_dependents` returns whether it worked).
+    Only a file shown whole and judged honest in the same batch is left out
+    (`ContractOfUnit.judged_with`). `unit-check.md` defines a contract by documentation.
+    Tests: `tests/unit/test_unit_review_sound.py`, seven scenarios with
+    `calu.testing.judging_unit_checker`; five were seen to fail with their fix switched
+    off. Closes E1, E3, E5, E6, E7, and E4 at file level. Files are still one unit each.
+  - **Also built, for step 2:** `LspNavigator.outline(path, text)` outlines an earlier
+    text (measured with basedpyright, under the file's own URI), `nested_names` gives a
+    nested function its full name, `NavigatorIndex.outline_of`, and `calu.unit_texts`
+    (`own_texts`, `differing`).
+  - **Next: step 2, units.** The ledger (`honest`, `followed` per unit) for files with an
+    outline; one honesty and one contract task per unit, with the unit's own text; marks
+    opened and closed per judged unit (E2); the three edges; a unit stays "to judge again"
+    until judged honest; `honesty.batch_units` goes. Scenarios 4 to 8 and 12 of the
+    soundness note, with an outline stand-in. Then step 3 (the note's section 7).
+  - Not done for step 1: the live chain tests under "units" with Claude Haiku (the saves
+    test is still marked as an expected failure there), and a measurement of the changed
+    instructions on the 27 cases of the change review's measurement 5.
   - The mode `"edits"`, the default, is sound for the owner's case since `5e8e43d`.
 - **A1. Worktrees for subagents: checked, not yet enabled** (high priority; requirement 99,
   the owner: "let's consider this a high-prio work item in the plan to make sure this works

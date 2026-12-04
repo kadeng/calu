@@ -55,6 +55,7 @@ from calu.refindex.navigator import (
     OutlineUnit,
     Position,
     name_column,
+    nested_names,
 )
 
 BASEDPYRIGHT = ("basedpyright-langserver", "--stdio")
@@ -423,18 +424,23 @@ class LspNavigator:
         answer = self._ask("textDocument/implementation", at)
         return [spot for spot in self._positions(answer) if not spot.outside]
 
-    def outline(self, path: str) -> list[OutlineUnit]:
+    def outline(self, path: str, text: str | None = None) -> list[OutlineUnit]:
         """List the units a file defines, from the server's `textDocument/documentSymbol`.
 
         Both answer shapes of the protocol are read: nested symbols with their children, and
         the flat list with a container name. A unit is a symbol of `UNIT_KINDS`; the name of
         an enclosing unit or container (`CONTAINER_KINDS`) comes before its own, with a dot.
+        A unit whose lines lie inside another unit's is named after that unit
+        (`nested_names`), whatever container the server named.
 
-        Side effects: `textDocument/didOpen` with the file's text before the request and
-        `textDocument/didClose` after it.
+        Side effects: `textDocument/didOpen` with the text before the request and
+        `textDocument/didClose` after it. The server reads the file from disk again after
+        the close, so a `text` that is not the file's content does not stay its view of it.
 
         Args:
             path: The file, relative to the project directory.
+            text: The text to outline under the file's name, for example an earlier
+                content of it; None reads the file.
 
         Returns:
             The units with the lines they span, outer ones before the ones inside them.
@@ -445,10 +451,11 @@ class LspNavigator:
         client = self._client_or_fail()
         self._asked_last = path
         uri = (self.root / path).as_uri()
-        try:
-            text = (self.root / path).read_text("utf-8", errors="replace")
-        except OSError as exc:
-            raise LspError(f"{path} cannot be read ({exc}).") from exc
+        if text is None:
+            try:
+                text = (self.root / path).read_text("utf-8", errors="replace")
+            except OSError as exc:
+                raise LspError(f"{path} cannot be read ({exc}).") from exc
         document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
         client.notify("textDocument/didOpen", {"textDocument": document})
         try:
@@ -482,7 +489,7 @@ class LspNavigator:
                 walk(symbol.get("children") or [], inner)
 
         walk(answer or [], "")
-        return found
+        return nested_names(found)
 
     def symbols(self, name: str) -> list[Position]:
         """List the functions and methods whose name is exactly `name`.

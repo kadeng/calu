@@ -1349,13 +1349,9 @@ class Session:
         self._changes = ChangeQueue(self._review_changes, self.config.honesty.settle_s)
         """When the changed files are reviewed in the background (`honesty.judging`
         "units"; `_note_change`)."""
-        self._review_outcome: ReviewOutcome | None = None
-        """What the model answered in the round of the honesty review that just ended
-        (`_review_once`), for `_review_job` to decide about a further round; None if the
-        round asked no model."""
-        self._contracts_followed: set[tuple[str, str, str]] = set()
-        """(path, unit, SHA-256 of the file's content) of the changed contracts whose users
-        `_follow_unit_contracts` has searched already."""
+        self._review_followed = False
+        """Whether the round of the honesty review that just ended (`_review_once`) recorded
+        units to judge again, for `_review_job` to decide about a further round."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._command_remarks: list[str] = []
@@ -3414,8 +3410,9 @@ class Session:
 
         The review has up to `REVIEW_ROUNDS` rounds (`_review_once` each). A further round
         runs when the round before named units whose contract changed and code that uses
-        them was found (`_follow_unit_contracts`, only with `honesty.judging` "units"); the
-        answer handed on is the last round's.
+        them was recorded as to judge again (`_review_followed`, only with
+        `honesty.judging` "units"); the answer handed on is the last round's. What is
+        still to judge again after the last round stays so, and the state is not clean.
 
         Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
         `run.done`, and frees the session for the next review. Never raises, except for
@@ -3426,13 +3423,13 @@ class Session:
         """
         try:
             with run.scope:
-                self._review_outcome = None
+                self._review_followed = False
                 run.result = await self._review_once(run)
                 for _round in range(REVIEW_ROUNDS - 1):
                     # A round that named units whose contract changed, with code that uses
                     # them: that code is judged in a further round, the new contract shown.
-                    outcome, self._review_outcome = self._review_outcome, None
-                    if outcome is None or not await self._follow_unit_contracts(outcome):
+                    followed, self._review_followed = self._review_followed, False
+                    if not followed:
                         break
                     # The files are the same as in the round before; what changed is the
                     # units to judge again, so this round must not be skipped as a repeat.
@@ -3578,9 +3575,14 @@ class Session:
                 needs_person=bool(outside),
             )
         self._review_failed = None
+        # The code that uses a unit whose contract changed is recorded before the verdicts
+        # are, so the state is never clean in between. A file whose users could not be
+        # looked up keeps its result back: it stays unreviewed and the next review asks.
+        self._review_followed, waiting = await self._follow_unit_contracts(outcome)
+        judged = {path: r for path, r in outcome.results.items() if path not in waiting}
         async with self._honesty_lock:
             changes, store, seen = await anyio.to_thread.run_sync(
-                self._apply_review, {**plan.shortcuts, **outcome.results}
+                self._apply_review, {**plan.shortcuts, **judged}
             )
             for sha256 in changes.withdrawn:
                 await self.recorder.attempt(
@@ -3641,52 +3643,55 @@ class Session:
             )
         )
         await self.announce_honesty()
-        self._review_outcome = outcome
         return result
 
-    async def _follow_unit_contracts(self, outcome: ReviewOutcome) -> bool:
+    async def _follow_unit_contracts(self, outcome: ReviewOutcome) -> tuple[bool, set[str]]:
         """Record the users of the units whose contract a review found changed.
 
         Only a review by `UnitReviewer` names such units (`UnitOutcome.contracts`), and only
-        with `honesty.dependents` on. Each unit is followed once per content of its file
-        (`_contracts_followed`). The users are found and recorded as to judge again by
-        `_judge_dependents`.
+        with `honesty.dependents` on. The users are found and recorded as to judge again by
+        `_judge_dependents`, one changed unit at a time. Left out are the units of a file
+        that the same batch showed whole and judged honest
+        (`ContractOfUnit.judged_with`): they were judged with the change in view.
 
-        Side effects: as `_judge_dependents`; adds to `_contracts_followed`; emits a `log`
-        event that names the units the review called changed, or "none".
+        A unit is not remembered as followed here. The caller applies the result of its
+        file afterwards, which moves the file's settled content (`HonestyState.settled`),
+        and the next review compares with that.
+
+        Side effects: as `_judge_dependents`; emits a `log` event that says how many files
+        were asked which contracts changed, which units were named, and how many named
+        units were not used because their file has a finding.
 
         Args:
-            outcome: The outcome of a review that ran.
+            outcome: The outcome of a review round that ran, before its results are applied.
 
         Returns:
-            True if units to judge again were added, so that another round of the review
-            has something to judge.
+            (True if units to judge again were added, so that another round of the review
+            has something to judge; the files with a changed unit whose users could not be
+            looked up, whose results the caller must not apply).
         """
         if not isinstance(outcome, UnitOutcome) or not self.config.honesty.dependents:
-            return False
+            return False, set()
         named = ", ".join(f"{c.path}:{c.symbol}" for c in outcome.contracts) or "none"
-        await self._emit_safely(
-            Log(level="info", message=f"honesty: review: changed contracts named: {named}")
+        message = (
+            f"honesty: review: {outcome.asked} file(s) asked which contracts changed; "
+            f"named: {named}"
         )
-        changes: list[ContractChange] = []
+        if outcome.unused:
+            message += (
+                f"; {outcome.unused} named unit(s) not used, their file has a finding "
+                "(asked again when it has none)"
+            )
+        await self._emit_safely(Log(level="info", message=message))
+        before = sum(len(state.recheck) for state in self._states.values())
+        failed: set[str] = set()
         for contract in outcome.contracts:
             # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
             name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
-            review = outcome.results.get(contract.path)
-            key = (contract.path, name, review.sha256 if review else "")
-            if key in self._contracts_followed:
-                continue
-            self._contracts_followed.add(key)
-            changes.append(
-                ContractChange(contract.path, name, 0, contract.before or name, contract.now)
-            )
-        if not changes:
-            return False
-        before = sum(len(state.recheck) for state in self._states.values())
-        # A file this review found honest was judged with the changed units in its context.
-        honest = {path for path, review in outcome.results.items() if not review.findings}
-        await self._judge_dependents(changes, judged=honest)
-        return sum(len(state.recheck) for state in self._states.values()) > before
+            change = ContractChange(contract.path, name, 0, contract.before or name, contract.now)
+            if not await self._judge_dependents([change], judged=contract.judged_with):
+                failed.add(contract.path)
+        return sum(len(state.recheck) for state in self._states.values()) > before, failed
 
     async def _changed_units(self, files: Sequence[ReviewFile]) -> dict[str, list[str]]:
         """Name the units each changed file's diff touches, for one task each.
@@ -3803,6 +3808,9 @@ class Session:
     ) -> tuple[ReviewPlan, str]:
         """Compute the plan of an honesty review (reads git and files; for a worker thread).
 
+        With `honesty.judging` "units" each file is compared with its settled content
+        (`HonestyState.review_plan` with `from_settled`).
+
         Args:
             written: Files that commands wrote since the last look (`_take_written`); they
                 are watched from now on.
@@ -3826,7 +3834,7 @@ class Session:
                 if not state.snapshot().clean:
                     outside.append(checkout.label)
                 continue
-            plans.append(state.review_plan(max_files))
+            plans.append(state.review_plan(max_files, self._judges_units()))
         plan = merge_plans(plans) if plans else ReviewPlan(self.honesty.baseline)
         note = ""
         if outside:
@@ -9390,7 +9398,7 @@ class Session:
         changes: Sequence[ContractChange],
         deadline: float | None = None,
         judged: Collection[str] = (),
-    ) -> None:
+    ) -> bool:
         """Record the code that uses each changed unit as to judge again.
 
         For each change: the combined index finds the places that use the unit, within
@@ -9418,8 +9426,13 @@ class Session:
                 model is asked any more, for all changes together; None for no such limit.
             judged: Files, relative to the session directory, whose units are not recorded:
                 the same review judged them honest with the changed units in its context.
+
+        Returns:
+            True if the users of every change were looked up and recorded; False after a
+            failure, when an honesty review is required.
         """
         cfg = self.config.honesty
+        worked = True
         try:
             for change in changes:
                 nested = self._nested_worktree_of(change)
@@ -9472,6 +9485,7 @@ class Session:
                     message += f" ({found.problem})"
                 await self._emit_safely(Log(level="info", message=message))
         except Exception as exc:
+            worked = False
             log.exception("finding the code that uses a changed unit failed")
             for state in list(self._states.values()):
                 state.review_required = True
@@ -9485,6 +9499,7 @@ class Session:
                 )
             )
         await self.announce_honesty()
+        return worked
 
     async def _git_head(self) -> str | None:
         """Return the commit id of the workspace's git HEAD, cached for `GIT_HEAD_TTL_S`.

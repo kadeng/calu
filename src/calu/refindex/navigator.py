@@ -79,11 +79,43 @@ class OutlineUnit:
     """The last line it spans."""
 
 
+def nested_names(units: Sequence[OutlineUnit]) -> list[OutlineUnit]:
+    """Name each unit of one file after the units its lines lie inside.
+
+    A navigator may name only the immediate container of a unit: `greet.inner` for a
+    function inside the method `Greeter.greet`. The names must tell the units of a file
+    apart, so the nesting is read from the lines instead.
+
+    Args:
+        units: The units of one file as a navigator named them.
+
+    Returns:
+        The same units, outer ones before the ones inside them (by first line, then the
+        longer one first). The name of a unit whose lines lie inside another unit's is
+        that unit's name, a dot, and its own last name part; a name that already begins
+        that way is kept. Of two units with the same lines, the later one counts as inside.
+    """
+    ordered = sorted(units, key=lambda unit: (unit.first_line, -unit.last_line))
+    named: list[OutlineUnit] = []
+    for unit in ordered:
+        around = [
+            outer
+            for outer in named
+            if outer.first_line <= unit.first_line and unit.last_line <= outer.last_line
+        ]
+        name = unit.name
+        if around and not name.startswith(around[-1].name + "."):
+            name = f"{around[-1].name}.{name.rpartition('.')[2]}"
+        named.append(OutlineUnit(name, unit.first_line, unit.last_line))
+    return named
+
+
 class CodeNavigator(Protocol):
     """A program that answers questions about names in the code of one language.
 
-    Every question is about the files as they are on disk now. The methods block until the
-    answer is there; `NavigatorIndex` calls them from a worker thread, one at a time.
+    Every question is about the files as they are on disk now, except an `outline` that is
+    given a text. The methods block until the answer is there; `NavigatorIndex` calls them
+    from a worker thread, one at a time.
     """
 
     def covers(self, path: str) -> bool:
@@ -107,11 +139,14 @@ class CodeNavigator(Protocol):
         """
         ...
 
-    def outline(self, path: str) -> list[OutlineUnit]:
+    def outline(self, path: str, text: str | None = None) -> list[OutlineUnit]:
         """List the units a file defines, with the lines each one spans.
 
         Args:
             path: The file, relative to the project directory.
+            text: The text to outline as that file, for example an earlier content of it;
+                None for the file as it is on disk. The navigator's knowledge of the file
+                on disk is the same afterwards.
 
         Returns:
             Its functions, methods, classes and other types, outer ones before the ones
@@ -247,6 +282,37 @@ class NavigatorIndex:
             paths: The files, relative to the project directory.
         """
         self.navigator.changed(paths)
+
+    async def outline_of(self, path: str, text: str | None = None) -> list[OutlineUnit] | None:
+        """Outline a file, or a text as that file, in a worker thread, one question at a time.
+
+        Side effects: starts the navigator if needed.
+
+        Args:
+            path: The file, relative to the project directory.
+            text: The text to outline as that file; None for the file on disk.
+
+        Returns:
+            The units (`CodeNavigator.outline`); None if the navigator is not installed,
+            failed, or does not read that kind of file.
+        """
+
+        def ask() -> list[OutlineUnit] | None:
+            """Start the navigator and ask it.
+
+            Returns:
+                As `outline_of`.
+            """
+            if not self.navigator.covers(path):
+                return None
+            try:
+                self.navigator.start()
+                return self.navigator.outline(path, text)
+            except NavigatorError:
+                return None
+
+        async with self._one_at_a_time:
+            return await anyio.to_thread.run_sync(ask)
 
     async def units_around(self, places: Sequence[tuple[str, int]]) -> list[str | None]:
         """Name the unit around each of some lines, from the navigator's outline of the files.

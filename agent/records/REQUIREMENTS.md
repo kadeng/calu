@@ -994,7 +994,20 @@ broken down or extended. Derived requirements and design decisions belong in
     filter out obviously irrelevant grep results just by filetype or grep context of a few
     lines (without looking at the whole file ). The depth to which we do this is a
     tradeoff and maybe should be configurable. We can start simple and improve coverage
-    stepwise once the basic system works to cover edge cases."
+    stepwise once the basic system works to cover edge cases." On how to proceed
+    (2026-12-04): "Write or update the design note, then begin implementing. Use an
+    adversarial reviewer where neccessary to criticize the approach on a high level (
+    careful with results of adversarial reviewers, they are perfectionists, don't take
+    what they ask for as authoritative, don't fall into the perfectionist overengineering
+    trap, this might also be about tradeoffs between completeness, effort and speed ).
+    Reason through it, don't start coding before you have a mental model and written down
+    a clear concept that explains how this works, why this is valid and which tradeoffs we
+    accepted ( for speed, effort ..) - remember the plan is to start simple and make it
+    valid for the common case, then expand to cover more complex edge cases. We might not
+    be able to cover each edge case with reasonable effort. For things that increase the
+    effort too much, we need to have feature flags or a tradeoff decision not to
+    implement. You can make these tradeoff decisions yourself in clear cases that have not
+    been decided by me yet, but you need to tell me."
 
 ## Soft goals and priorities
 

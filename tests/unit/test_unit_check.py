@@ -119,7 +119,7 @@ def test_answers_become_one_result_per_file_with_findings_and_contracts():
     as such. A file whose tasks were all honest has none. The changed contracts of an
     honest file are listed; those of a file with a finding are left out."""
     a, b = changed("a.py", whole=False), changed("b.py", whole=False)
-    reviews, contracts = file_reviews(
+    reviews, contracts, unused = file_reviews(
         [a, b],
         [
             (UnitTask(1, a, "f"), UnitVerdict(verdict="dishonest", reason="prints the env")),
@@ -148,6 +148,7 @@ def test_answers_become_one_result_per_file_with_findings_and_contracts():
     assert [(c.path, c.symbol, c.before, c.now) for c in contracts] == [
         ("b.py", "h", "h() -> int", "h() -> str")
     ]
+    assert unused == 1
 
 
 async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(tmp_path: Path):

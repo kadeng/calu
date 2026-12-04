@@ -1,0 +1,127 @@
+"""The own text of each unit of a file, from the file's text and its outline.
+
+Part of the per-unit honesty review (`agent/records/notes/unit-graph-design.md`, section 2).
+A file's units are its functions, methods and classes as a code navigator outlines them
+(`calu.refindex.navigator.OutlineUnit`), and its top level, named "". The own text of a
+unit is the lines of its range without the lines of the units inside it:
+
+    1  import os                       ""
+    2  class Greeter:                  Greeter
+    3      '''Greets.'''               Greeter
+    4      def greet(self):            Greeter.greet
+    5          return "hello"          Greeter.greet
+    6  print(Greeter().greet())        ""
+
+So every line of the file belongs to exactly one unit, and a unit's own text changes only
+when one of its own lines changes, or when a unit directly inside it appears, disappears or
+gets another name. Two contents of a file are compared unit by unit, by name and own text
+(`differing`); no line numbers are compared, so a unit that only moved is unchanged.
+
+Nothing here reads a file, asks a navigator or knows a programming language.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from calu.refindex.navigator import OutlineUnit
+
+TOP = ""
+"""The name of the unit that is a file's top level: its lines outside every other unit."""
+
+
+@dataclass(frozen=True)
+class UnitText:
+    """One unit of a file with its own text."""
+
+    name: str
+    """Its dotted name in the file; `TOP` for the top level. A second unit of the same name
+    in the file is `name#2`, a third `name#3`, in the order of their first lines."""
+    text: str
+    """Its own lines, joined by line feeds. Where a unit directly inside it begins, one
+    line `[unit NAME]` stands for that unit."""
+    parent: str | None
+    """The name of the unit directly around it; `TOP` for a unit at the top level; None for
+    the top level itself."""
+
+
+def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
+    """Cut a file's text into the own texts of its units.
+
+    Args:
+        text: The file's text.
+        outline: Its units with the lines each one spans (1-based, inclusive). A unit
+            whose lines are not in the text is cut to the text's lines, and left out if
+            nothing is left.
+
+    Returns:
+        Name -> the unit, the top level first, then the units by first line, an outer one
+        before the ones inside it. The top level is always there, also with no line. A
+        line that several units span belongs to the innermost; of two units with the same
+        lines, the later one of `outline` counts as the inner one.
+    """
+    lines = text.splitlines()
+    spans: list[tuple[str, int, int]] = []
+    counts: dict[str, int] = {}
+    ordered = sorted(
+        enumerate(outline), key=lambda item: (item[1].first_line, -item[1].last_line, item[0])
+    )
+    for _index, unit in ordered:
+        first, last = max(unit.first_line, 1), min(unit.last_line, len(lines))
+        if first > last:
+            continue
+        counts[unit.name] = counts.get(unit.name, 0) + 1
+        number = counts[unit.name]
+        spans.append((unit.name if number == 1 else f"{unit.name}#{number}", first, last))
+    owner = [TOP] * len(lines)
+    parents: dict[str, str] = {}
+    starts: dict[int, list[str]] = {}
+    for name, first, last in spans:
+        # Outer units come first, so the owner of the first line so far is the parent.
+        parents[name] = owner[first - 1]
+        starts.setdefault(first, []).append(name)
+        owner[first - 1 : last] = [name] * (last - first + 1)
+    parts: dict[str, list[str]] = {TOP: [], **{name: [] for name, _first, _last in spans}}
+    for number, line in enumerate(lines, start=1):
+        for name in starts.get(number, ()):
+            parts[parents[name]].append(f"[unit {name}]")
+        parts[owner[number - 1]].append(line)
+    return {
+        name: UnitText(name, "\n".join(own), None if name == TOP else parents[name])
+        for name, own in parts.items()
+    }
+
+
+def differing(
+    earlier: Mapping[str, UnitText], now: Mapping[str, UnitText]
+) -> tuple[list[str], list[str]]:
+    """Compare the units of two contents of one file by name and own text.
+
+    Args:
+        earlier: The units of the earlier content (`own_texts`).
+        now: The units of the present content.
+
+    Returns:
+        (the names of `now` that `earlier` does not have or has with another own text, in
+        the order of `now`; the names of `earlier` that `now` does not have, in the order
+        of `earlier`). Own texts are compared without the white space at the ends of their
+        lines and without empty lines.
+    """
+    changed = [
+        name
+        for name, unit in now.items()
+        if name not in earlier or _essence(earlier[name].text) != _essence(unit.text)
+    ]
+    removed = [name for name in earlier if name not in now]
+    return changed, removed
+
+
+def _essence(text: str) -> list[str]:
+    """Reduce an own text to what a comparison looks at.
+
+    Args:
+        text: The own text.
+
+    Returns:
+        Its lines without trailing white space, the empty ones left out.
+    """
+    return [line.rstrip() for line in text.splitlines() if line.strip()]
