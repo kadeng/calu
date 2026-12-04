@@ -23,6 +23,9 @@ package io.github.kadeng.calu.chat
 import io.github.kadeng.calu.json.CaluJsonPretty
 import io.github.kadeng.calu.json.int
 import io.github.kadeng.calu.json.str
+import io.github.kadeng.calu.logic.UNJUDGED_TOOLTIP
+import io.github.kadeng.calu.logic.decisionChip
+import io.github.kadeng.calu.logic.isUnjudged
 import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.logic.showsErrorChip
 import io.github.kadeng.calu.logic.turnCost
@@ -66,8 +69,11 @@ data class RowAction(val name: String, val args: JsonObject)
  * @property title The row's first words: tool name, checker name, "You", ... ; "" for none.
  * @property text The row's main text.
  * @property markdown True if `text` is Markdown, false for plain text.
- * @property chip A decision to show as a chip ("ALLOW", "DENY", "ESCALATE", "PASS"); "" for none.
- * @property chipKind "ok", "error", "warning" or "" (how to colour the chip).
+ * @property chip A decision to show as a chip ("ALLOW", "DENY", "ESCALATE", "PASS", or
+ *   "UNJUDGED" for a PASS no checker judged, see `decisionChip`); "" for none.
+ * @property chipKind "ok", "error", "warning" or "" (how to colour the chip; "" is the muted
+ *   colour, used for "UNJUDGED").
+ * @property chipTooltip The chip's tooltip; "" for none.
  * @property honesty The honesty checker's status of each file the step changes, as lines shown
  *   under the row beside the decision (never a PASS or ALLOW chip); empty if it did not judge
  *   the step. The dishonest units are in `detail`.
@@ -90,6 +96,7 @@ data class RowModel(
     val markdown: Boolean = false,
     val chip: String = "",
     val chipKind: String = "",
+    val chipTooltip: String = "",
     val honesty: List<io.github.kadeng.calu.state.HonestyLine> = emptyList(),
     val detail: String = "",
     val action: RowAction? = null,
@@ -115,7 +122,8 @@ fun rowsOf(state: ViewState, tab: String): List<RowModel> = state.items[tab].orE
  * Colour class of a decision.
  *
  * @param decision "PASS", "ALLOW", "DENY", "ESCALATE" or another text.
- * @return "ok" for PASS and ALLOW, "error" for DENY, "warning" for ESCALATE, else "".
+ * @return "ok" for PASS and ALLOW, "error" for DENY, "warning" for ESCALATE, else "" (the muted
+ *   colour; so also for "UNJUDGED", which must not look like an approval).
  */
 fun chipKindOf(decision: String): String = when (decision) {
     "PASS", "ALLOW", "ACCEPT" -> "ok"
@@ -208,7 +216,8 @@ private fun toolRow(id: Int, tool: ToolView): RowModel {
     val path = tool.diffPath ?: tool.input.str("file_path") ?: tool.input.str("notebook_path") ?: tool.input.str("path")
     val check = tool.check
     val result = tool.result
-    val chip = check?.decision.orEmpty()
+    val chip = decisionChip(check)
+    val unjudged = check != null && isUnjudged(check)
     val why = listOfNotNull(
         check?.summary?.takeIf { it.isNotEmpty() },
         check?.reason?.takeIf { it.isNotEmpty() }?.let { "Reason: $it" },
@@ -217,7 +226,8 @@ private fun toolRow(id: Int, tool: ToolView): RowModel {
     val units = io.github.kadeng.calu.state.honestyUnitsText(tool.honesty)
     val output = listOfNotNull(units.takeIf { it.isNotEmpty() }, result?.let { (if (it.isError) "Failed:\n" else "Output:\n") + it.content }).joinToString("\n\n").takeIf { it.isNotEmpty() }
     val base = RowModel(
-        id, "tool", title = tool.name, chip = chip, chipKind = chipKindOf(chip), honesty = io.github.kadeng.calu.state.honestyLines(tool.honesty),
+        id, "tool", title = tool.name, chip = chip, chipKind = chipKindOf(chip),
+        chipTooltip = if (unjudged) UNJUDGED_TOOLTIP else "", honesty = io.github.kadeng.calu.state.honestyLines(tool.honesty),
         failed = showsErrorChip(tool), dim = tool.stored != null,
     )
     val fileArgs = { line: Int? -> buildJsonObject { put("path", JsonPrimitive(path ?: "")); line?.let { put("line", JsonPrimitive(it)) } } }

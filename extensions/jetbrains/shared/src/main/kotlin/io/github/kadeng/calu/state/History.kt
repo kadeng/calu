@@ -71,6 +71,8 @@ sealed interface HistoryEntry {
      * @property summary What the checker said the step does ("" if nothing).
      * @property result The beginning of what the tool returned; `null` if the record holds none.
      * @property subagent True if a subagent made the call.
+     * @property judged False only if the record says that no checker judged the step (`judged`
+     *   false: the session ran without checkers); true otherwise, also for a record without it.
      */
     data class Step(
         val toolUseId: String?,
@@ -81,6 +83,7 @@ sealed interface HistoryEntry {
         val summary: String,
         val result: String?,
         val subagent: Boolean,
+        val judged: Boolean = true,
     ) : HistoryEntry {
         override val kind: String get() = "step"
     }
@@ -160,6 +163,7 @@ private fun stepEntry(step: JsonObject): HistoryEntry.Step? {
         summary = text(step, "summary"),
         result = step.str("result_summary")?.takeIf { it.isNotEmpty() },
         subagent = text(step, "agent_id").isNotEmpty(),
+        judged = judgedOf(step),
     )
 }
 

@@ -496,9 +496,9 @@ private fun onToolUse(state: ViewState, p: JsonObject): ViewState {
  * "checker" message after the tool item in the list of the agent that made the call.
  *
  * @param state The current state (not modified).
- * @param p The params `{tool_use_id?, tool_name, route, decision, reason?, step_summary?,
+ * @param p The params `{tool_use_id?, tool_name, route, decision, judged?, reason?, step_summary?,
  *   comment?, git_head?, agent_id?}` (untrusted; `route`, `decision` and `tool_name` of another
- *   type are converted to text).
+ *   type are converted to text; only a JSON `false` in `judged` counts as false, see `judgedOf`).
  * @return The new state.
  */
 private fun onCheckResult(state: ViewState, p: JsonObject): ViewState {
@@ -520,6 +520,7 @@ private fun onCheckResult(state: ViewState, p: JsonObject): ViewState {
                     summary = p.str("step_summary") ?: "",
                     comment = p.str("comment") ?: "",
                     checkerRoute = checkerRoute,
+                    judged = judgedOf(p),
                 ),
                 honesty = parseHonestyResult(p) ?: old?.honesty,
                 gitHead = p.str("git_head") ?: old?.gitHead,

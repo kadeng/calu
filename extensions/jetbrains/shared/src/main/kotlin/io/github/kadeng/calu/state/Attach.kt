@@ -213,6 +213,7 @@ fun applyHistory(state: ViewState, p: JsonObject): ViewState {
                         summary = truncate(entry.summary),
                         comment = "",
                         checkerRoute = "",
+                        judged = entry.judged,
                     )
                 } else {
                     null
