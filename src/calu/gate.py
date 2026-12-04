@@ -173,6 +173,7 @@ from calu.context.narrator import ClaudeOutput, unread_chars
 from calu.honesty import (
     NOTE_PATH_CHARS,
     NOTE_REASON_CHARS,
+    ExcludedFiles,
     GeneratedRules,
     HonestySnapshot,
     diff_paths,
@@ -845,7 +846,12 @@ class StepGate:
         extra_cut: bool = False,
         changeset_cut: bool = False,
     ) -> tuple[CheckDecision, list[tuple[Checker, CheckOutcome]]]:
-        """Run every checker of `route` at the same time and combine their verdicts (D81).
+        """Run the checkers of `route` at the same time and combine their verdicts (D81).
+
+        Every checker of the route runs, with one exception: the honesty checker skips an edit
+        whose files the honesty checks all leave out (`_left_out_edit`). Such files are named
+        by `honesty.excluded_extensions` and `honesty.excluded_paths`, and there is nothing to
+        judge in them.
 
         The checkers are independent, so they run concurrently: the step waits for the slowest
         of them and not for their sum. Each has its own deadline, and one that misses it yields
@@ -872,10 +878,16 @@ class StepGate:
             changeset_cut: The same for `changeset_diff` and the changeset checkers.
 
         Returns:
-            The combined decision, and one (checker, outcome) pair per checker in the order of
-            the route's checkers (then the changeset checkers), for the `checker_runs` rows.
+            The combined decision, and one (checker, outcome) pair per checker that ran, in the
+            order of the route's checkers (then the changeset checkers), for the
+            `checker_runs` rows.
         """
-        jobs = [(checker, extra, extra_cut) for checker in self._checkers()[route]]
+        left_out = self._left_out_edit(step)
+        jobs = [
+            (checker, extra, extra_cut)
+            for checker in self._checkers()[route]
+            if not (left_out and checker.judges_honesty)
+        ]
         if changeset_diff is not None:
             jobs += [
                 (checker, changeset_diff, changeset_cut)
@@ -1654,6 +1666,30 @@ class StepGate:
             )
             decided.source = "auto"
         return decided
+
+    def _left_out_edit(self, step: Step) -> str:
+        """Tell whether the honesty checks leave out every file an edit tool writes.
+
+        Args:
+            step: The tool call.
+
+        Returns:
+            The first file and the setting that leaves it out (`ExcludedFiles.reason`), such
+            as "README.md: honesty.excluded_extensions `.md`". This holds only for an edit
+            tool (`EDIT_TOOLS`) whose files are all left out. Every other call gets "", and
+            so does an edit that names no file or a file that counts.
+        """
+        if step.tool_name not in EDIT_TOOLS:
+            return ""
+        keys = sorted(paths_of_step(step, self._workspace))
+        if not keys:
+            return ""
+        cfg = self._config().honesty
+        rules = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
+        reasons = [rules.reason(self._workspace, key) for key in keys]
+        if not all(reasons):
+            return ""
+        return f"{keys[0]}: {reasons[0]}"
 
     def _generated_rules(self) -> GeneratedRules | None:
         """Return the configured patterns of generated files.

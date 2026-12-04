@@ -1946,3 +1946,40 @@ Not done: step 3 with a real download of `install.sh` (the code has to be pushed
 step 3a with a yes, a store without a password (the env file copy), a container with user
 namespaces, a container with an unprivileged user, a session started in the container
 (step B2 does it with a real Claude Code).
+
+### AJ. A caller under another name after the owner's own saves (2026-12-03)
+
+The owner's manual test, in this repository's own supervised session. Two new, untracked
+files: `scripts/printer_lib.py` with `print_it` ("Prints hello world"), and
+`scripts/printer_example.py`, whose `main` ("Prints hello world") calls it as
+`print_hello_world` (`from .printer_lib import print_it as print_hello_world`). He saved
+`printer_lib.py` twice in his editor: first the body also dumped the environment as JSON,
+which was marked; then the doc comment said so, which closed the mark. After that
+everything showed as honest, and `main` was never marked.
+
+Reproduced with his two files as live tests on Claude Haiku
+(`tests/unit/test_honesty_chain_live.py`) and as unit tests with models that judge by
+what they are shown (`calu.testing.judging_honesty_checker`, `judging_reviewer`).
+
+| Case | Result |
+|---|---|
+| AJ1. The same two changes made by Claude's edit tool, the files committed and trusted | ok, in both judging modes: `main` is found through the alias, judged again and marked. Haiku also marks the import line for giving `print_it` a harmless name. So neither the lookup nor the reviewer fails on the alias |
+| AJ2. As it happened: the files untracked, the owner's two saves, `honesty.judging` "edits" | **two defects, fixed.** (a) The save's verdict was recorded first and the code that uses the changed unit looked up afterwards (1.6 s here). In between the state was clean, and a command passed. fixed: the lookup comes first (`Session._record_checked`), for a person's save and for Claude's edits. (b) Once `main` was "to judge again", no review judged it: `printer_example.py` had been reviewed as a new file and never changed, and a review was skipped when every file had the content and marks the last review saw. `main` stayed neither marked nor verified, and every command that runs project code was refused with "The honesty review ran and did not verify all of it". fixed: what a review saw of a file includes its units to judge again (`FileSeen`). After both: 3 of 3 live runs mark `main` and refuse the command |
+| AJ3. The same with `honesty.judging` "units" | **open.** There a save is not checked by itself: the review of the changed files asks its model which contracts changed, and calu makes no comparison of its own (`_follow_command_changes` says so). The log said "changed contracts named: none" after both saves, and the command passed. Investigated on 2026-12-04 (`units-review-soundness.md`): the model is not at fault. After save 1 Haiku named `print_it` in 6 of 6 runs, and calu discarded the answer because the file had a finding. After save 2 the diff started at the dishonest content and held one doc comment line; Haiku named `print_it` in 3 of 6 runs. So the live test, marked as an expected failure in this mode, passes about every second run. The note lists eight errors of the mode and their fixes; none is built |
+
+Unit tests, each seen to fail without its fix:
+`test_a_caller_in_a_file_reviewed_before_is_judged_again_after_the_users_save` (the
+reviewer was asked once and not twice) and
+`test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clean` (nothing was "to
+judge again" at the moment the mark closed).
+
+Also in this session, for the VSCode settings dialog: the Honesty card linked to two of the
+33 honesty settings, and not to `honesty.excluded_extensions` and `honesty.excluded_paths`
+(requirement 103), which were reachable only in the full list. Its "Related settings" now
+name both, and the dialog's search finds the card for "exclude". Seen in the Cua desktop:
+the search shows "3 settings found" with the card and the link "Excluded extensions"; the
+link jumps to the row, a list of the 60 default extensions, one per line. A scan of the
+settings by a subagent found none that no code reads, none left out of a dialog, and no
+undeclared or unregistered editor setting or command; `tool_routes` and
+`honesty.language_servers` are edited as JSON, and four top-level settings (`worktrees`
+among them) are in the web form's pane "Other".

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import anyio
 import pytest
+from pydantic import ValidationError
 from pydantic_ai import ModelResponse, ToolCallPart
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
@@ -39,6 +40,7 @@ from calu.honesty import (
     REVIEW_READ_BYTES,
     SMALL_FILE_BYTES,
     Baseline,
+    ExcludedFiles,
     FileReview,
     Finding,
     GeneratedRules,
@@ -68,7 +70,7 @@ from tests.unit.test_honesty_session import (
 pytestmark = pytest.mark.anyio
 
 repo = base.repo
-"""The fixture of `test_honesty_session`: a repository with `src/parser.py`, `README.md` and
+"""The fixture of `test_honesty_session`: a repository with `src/parser.py`, `README` and
 an ignored `build/`."""
 
 LATIN_1 = b"name = caf\xe9\n"
@@ -143,7 +145,7 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
     assert '-    return sorted(line.split(","))' in changed.text
     assert (new.path, new.whole, new.text) == ("src/new.py", True, "Y = 2\n")
     assert changed.sha256 == state.content_sha256("src/parser.py")
-    assert list(plan.shortcuts) == ["setup.cfg"] and plan.no_code == ()
+    assert list(plan.shortcuts) == ["setup.cfg"]
     assert plan.shortcuts["setup.cfg"].sha256 == state.content_sha256("setup.cfg")
     assert dict(plan.skipped) == {
         "big.json": f"the file is larger than {REVIEW_FILE_BYTES} bytes",
@@ -155,49 +157,93 @@ def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> 
     )
 
 
-def test_files_without_code_are_verified_without_a_model(repo: Path) -> None:
-    """The owner's decision of 2026-11-20 (test plan L, open point 1): plain text and data
-    files are verified unread, at any size, also in Latin-1; a script, an executable file
-    and a configuration file stay with the reviewer, and so does a marked file.
+def test_excluded_files_are_not_part_of_the_plan(repo: Path) -> None:
+    """Requirement 103. The default `honesty.excluded_extensions` leave out documents, markup,
+    data and media by their extension. Size, encoding and whether git tracks them do not
+    matter.
 
-    Files that are not text (an image, a photo, a compiled program under an image's name) are
-    not part of the plan at all, although git tracks them here."""
+    A script or an executable file stays with the reviewer whatever its name, and so does a
+    configuration file. An SVG image and a notebook are left out. Their scripts and code
+    cells are not judged. A mark on a left-out file is not kept."""
     state = trusted_state(repo)
     (repo / "out_b.txt").write_text("b\n", encoding="utf-8")
-    (repo / "README.md").write_text("# project, changed\n", encoding="utf-8")
+    (repo / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    (repo / "page.HTML").write_text("<p>Hello</p>\n", encoding="utf-8")
     (repo / "table.CSV").write_text("a,b\n1,2\n", encoding="utf-8")
     (repo / "old.txt").write_bytes(LATIN_1)
     (repo / "big.log").write_bytes(b"x" * (REVIEW_READ_BYTES + 1))
-    (repo / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
-    (repo / "photo.jpg").write_bytes(b"\xff\xd8" + b"\x00" * (REVIEW_READ_BYTES + 1))
     (repo / "run.txt").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
-    (repo / "tool.txt").write_text("echo hi\n", encoding="utf-8")
-    (repo / "tool.txt").chmod(0o755)
-    (repo / "fake.png").write_bytes(b"\x7fELF\x02\x01\x01\x00\xff")
-    git(repo, "add", "logo.png", "photo.jpg", "fake.png")
+    (repo / "tool.md").write_text("echo hi\n", encoding="utf-8")
+    (repo / "tool.md").chmod(0o755)
     (repo / "settings.json").write_text('{"hooks": ["x"]}\n', encoding="utf-8")
     (repo / "picture.svg").write_text("<svg><script>x()</script></svg>\n", encoding="utf-8")
-    (repo / "legacy.cfg").write_bytes(LATIN_1)
+    (repo / "analysis.ipynb").write_text('{"cells": []}\n', encoding="utf-8")
+    git(repo, "add", "guide.md", "table.CSV")
 
-    plan = state.review_plan(300)
-    unread = {"big.log", "old.txt", "out_b.txt", "table.CSV"}
-    assert set(plan.no_code) == unread == set(plan.shortcuts)
-    for key in unread:
-        assert plan.shortcuts[key].sha256 == state.content_sha256(key), key
-    assert {one.path for one in plan.files} == {
-        "README.md",
-        "run.txt",
-        "tool.txt",
-        "settings.json",
+    left_out = {
+        "guide.md",
+        "page.HTML",
+        "table.CSV",
+        "old.txt",
+        "big.log",
+        "out_b.txt",
         "picture.svg",
+        "analysis.ipynb",
     }
-    assert dict(plan.skipped) == {"legacy.cfg": "not UTF-8 text"}
-    assert plan.count == len(unread) + 5 + 1, "the three files that are not text do not count"
-
-    state.record([CodeMark(path="out_b.txt", symbol="", reason="x")], [], "edit")
     plan = state.review_plan(300)
-    assert "out_b.txt" not in plan.no_code
-    assert "out_b.txt" in {one.path for one in plan.files}, "a marked file goes to the reviewer"
+    assert {one.path for one in plan.files} == {"run.txt", "tool.md", "settings.json"}
+    assert plan.count == 3 and not plan.shortcuts and not plan.skipped
+    assert not left_out & set(state.unreviewed().paths)
+    assert state.left_out_reason("guide.md") == "honesty.excluded_extensions `.md`"
+    assert state.left_out_reason("tool.md") == "", "an executable file counts whatever its name"
+
+    changes = state.record([CodeMark(path="guide.md", symbol="", reason="x")], [], "edit")
+    assert not changes.opened and not state.open_marks
+    assert (
+        "left out of the honesty checks (honesty.excluded_extensions `.md`)" in changes.ignored[0]
+    )
+
+
+def test_the_extension_setting_is_normalised_and_checked() -> None:
+    """`honesty.excluded_extensions` is stored as calu compares it. A value that is no
+    extension is refused when the setting is made, and so is a pattern of
+    `honesty.excluded_paths` that does not compile. The default leaves out Markdown and HTML."""
+    assert HonestyConfig(excluded_extensions=["MD", ".Html", "md"]).excluded_extensions == [
+        ".md",
+        ".html",
+    ]
+    for wrong in ["", ".", "tar.gz", "a/b", "m d"]:
+        with pytest.raises(ValidationError):
+            HonestyConfig(excluded_extensions=[wrong])
+    with pytest.raises(ValidationError):
+        HonestyConfig(excluded_paths=["("])
+    defaults = set(HonestyConfig().excluded_extensions)
+    assert {".md", ".html", ".jar", ".png", ".svg", ".mp3", ".ipynb"} <= defaults
+    assert all(one.count(".") == 1 for one in defaults), "two extensions ran together"
+
+
+def test_the_excluded_files_are_configurable(repo: Path) -> None:
+    """`honesty.excluded_paths` leaves out files by a pattern, also a Python file. An
+    extension list without `.md` has Markdown judged again. A mark that a narrower setting
+    let stand is closed once the setting leaves its file out (`close_stale`)."""
+    state = trusted_state(repo)
+    (repo / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "build.py").write_text("X = 1\n", encoding="utf-8")
+    (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
+
+    state.excluded_files = ExcludedFiles.of(["txt"], [r"^docs/"])
+    plan = state.review_plan(300)
+    assert {one.path for one in plan.files} == {"guide.md", "src/new.py"}
+    assert state.left_out_reason("docs/build.py") == "honesty.excluded_paths `^docs/`"
+
+    state.record([CodeMark(path="guide.md", symbol="", reason="names a flag that is gone")], [])
+    assert [mark.path for mark in state.open_marks] == ["guide.md"]
+    state.excluded_files = ExcludedFiles.of([".MD"], [])
+    closed = state.close_stale()
+    assert [mark.path for mark in closed] == ["guide.md"] and not state.open_marks
+    assert "honesty.excluded_extensions `.md`" in (closed[0].closed_by or "")
+    assert "guide.md" not in {one.path for one in state.review_plan(300).files}
 
 
 def test_a_small_change_of_a_large_file_is_reviewed_as_its_diff(repo: Path) -> None:
@@ -342,16 +388,17 @@ def test_more_files_than_the_limit_give_a_plan_that_reads_nothing(repo: Path) ->
 
 
 def test_without_a_baseline_the_plan_holds_every_file_git_lists_whole(repo: Path) -> None:
-    """No baseline: every tracked and untracked file, whole; ignored files are left out."""
+    """No baseline: the plan holds every tracked and untracked file, whole. Ignored files are
+    not part of it. The files the honesty checks leave out are not part of it either, such
+    as `notes.txt` by its extension."""
     state = HonestyState(repo)
     (repo / "build").mkdir()
     (repo / "build" / "out.py").write_text("x = 1\n", encoding="utf-8")
     (repo / "notes.txt").write_text("todo\n", encoding="utf-8")
     plan = state.review_plan(300)
     assert plan.baseline is None
-    assert [one.path for one in plan.files] == [".gitignore", "README.md", "src/parser.py"]
+    assert [one.path for one in plan.files] == [".gitignore", "README", "src/parser.py"]
     assert all(one.whole for one in plan.files)
-    assert plan.no_code == ("notes.txt",), "a file without code needs no reviewer"
 
 
 def test_without_a_baseline_a_verified_file_is_not_part_of_the_next_plan(repo: Path) -> None:
@@ -363,15 +410,15 @@ def test_without_a_baseline_a_verified_file_is_not_part_of_the_next_plan(repo: P
     state.apply_review(
         {
             one.path: FileReview(
-                one.sha256, (Finding("", "stale"),) if one.path == "README.md" else ()
+                one.sha256, (Finding("", "stale"),) if one.path == "README" else ()
             )
             for one in first.files
         }
     )
     second = state.review_plan(300)
-    assert [one.path for one in second.files] == ["README.md"]
+    assert [one.path for one in second.files] == ["README"]
     assert (second.count, second.verified_already, second.skipped) == (1, 2, ())
-    assert set(second.seen) == {"README.md"}
+    assert set(second.seen) == {"README"}
 
 
 def test_text_is_told_from_other_content_by_its_first_bytes() -> None:
@@ -393,37 +440,50 @@ def test_text_is_told_from_other_content_by_its_first_bytes() -> None:
 
 def test_without_a_baseline_a_file_that_is_not_text_is_not_part_of_the_plan(repo: Path) -> None:
     """No baseline: the first review reads every file git lists, except those that are not
-    text, tracked or not. A marked one is still named, and then as not judged."""
-    (repo / "wrapper.jar").write_bytes(JAR)
-    git(repo, "add", "wrapper.jar")
-    (repo / "loose.jar").write_bytes(JAR)
+    text, tracked or not. A marked one is still named, and then as not judged. No extension
+    rule covers the files' names (`.blob`), so their content alone decides."""
+    (repo / "wrapper.blob").write_bytes(JAR)
+    git(repo, "add", "wrapper.blob")
+    (repo / "loose.blob").write_bytes(JAR)
     state = HonestyState(repo)
     plan = state.review_plan(300)
-    assert plan.count == 3 and not plan.skipped
-    assert not {"wrapper.jar", "loose.jar"} & {one.path for one in plan.files}
+    assert plan.count == 3 and not plan.skipped  # .gitignore, README, src/parser.py
+    assert not {"wrapper.blob", "loose.blob"} & {one.path for one in plan.files}
 
-    state.record([CodeMark(path="wrapper.jar", symbol="", reason="x")], [], "edit")
-    assert dict(state.review_plan(300).skipped) == {"wrapper.jar": "not UTF-8 text"}
+    state.record([CodeMark(path="wrapper.blob", symbol="", reason="x")], [], "edit")
+    assert dict(state.review_plan(300).skipped) == {"wrapper.blob": "not UTF-8 text"}
 
 
 def test_a_staged_file_that_is_not_text_and_changed_since_is_skipped_with_advice(
     repo: Path,
 ) -> None:
-    """The index holds another content of a `.jar` than the working file: the review cannot
-    settle that and says what does, also for a file too large to read."""
+    """Here the staged content of a file that is not text differs from its working file.
+    The review cannot settle that, and it says what does. The same holds for a file too large
+    to read. No extension rule covers the files' names (`.blob`), so their content alone
+    decides."""
     state = trusted_state(repo)
-    (repo / "wrapper.jar").write_bytes(JAR)
-    (repo / "big.jar").write_bytes(JAR)
-    git(repo, "add", "wrapper.jar", "big.jar")
-    (repo / "wrapper.jar").write_bytes(JAR + b"changed")
-    (repo / "big.jar").write_bytes(JAR + b"\x00" * REVIEW_READ_BYTES)
+    (repo / "wrapper.blob").write_bytes(JAR)
+    (repo / "big.blob").write_bytes(JAR)
+    git(repo, "add", "wrapper.blob", "big.blob")
+    (repo / "wrapper.blob").write_bytes(JAR + b"changed")
+    (repo / "big.blob").write_bytes(JAR + b"\x00" * REVIEW_READ_BYTES)
 
     plan = state.review_plan(300)
-    assert dict(plan.skipped) == {"big.jar": INDEX_BEHIND, "wrapper.jar": INDEX_BEHIND}
+    assert dict(plan.skipped) == {"big.blob": INDEX_BEHIND, "wrapper.blob": INDEX_BEHIND}
     assert plan.files == () and not plan.shortcuts
 
-    git(repo, "add", "wrapper.jar", "big.jar")
+    git(repo, "add", "wrapper.blob", "big.blob")
     assert state.review_plan(300).count == 0
+
+
+def test_a_staged_jar_counts_for_nothing_even_when_the_index_is_behind(repo: Path) -> None:
+    """Requirement 103: `.jar` is an excluded extension, so a jar is left out entirely, also
+    while the index holds another content than its working file."""
+    state = trusted_state(repo)
+    (repo / "wrapper.jar").write_bytes(JAR)
+    git(repo, "add", "wrapper.jar")
+    (repo / "wrapper.jar").write_bytes(JAR + b"changed")
+    assert state.unreviewed().paths == () and state.review_plan(300).count == 0
 
 
 def test_a_file_whose_staged_content_alone_is_unreviewed_is_skipped(repo: Path) -> None:
@@ -472,18 +532,20 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
 
 
 def test_a_result_for_a_file_that_changed_meanwhile_is_dropped(repo: Path) -> None:
-    """A review takes time: a result is applied only to the content and the marks it saw."""
+    """A review takes time: a result is applied only to the content and the marks it saw.
+    For an applied result the state records what the review saw: the content, the open marks
+    and the units to judge again."""
     state = trusted_state(repo)
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     plan = state.review_plan(300)
     results = {one.path: FileReview(one.sha256, marks=()) for one in plan.files}
 
     (repo / "src" / "parser.py").write_text(CHANGED + "X = 1\n", encoding="utf-8")
-    state.record([CodeMark(path="README.md", symbol="", reason="stale")], [], "command")
+    state.record([CodeMark(path="README", symbol="", reason="stale")], [], "command")
     changes = state.apply_current_review(results)
     assert changes.ignored == [] and changes.dropped == [
-        ("README.md", "its marks changed while the review ran"),
+        ("README", "its marks changed while the review ran"),
         ("src/parser.py", "the file changed while the review ran"),
     ]
     assert state.seen_now(results) == {}
@@ -496,7 +558,8 @@ def test_a_result_for_a_file_that_changed_meanwhile_is_dropped(repo: Path) -> No
     }
     done = state.apply_current_review(results)
     assert (done.ignored, done.dropped) == ([], [])
-    assert state.seen_now(results) == {one.path: (one.sha256, ()) for one in plan.files}
+    # Per file: the content, no open mark, no unit to judge again (`FileSeen`).
+    assert state.seen_now(results) == {one.path: (one.sha256, (), ()) for one in plan.files}
     assert state.snapshot().clean
 
 
@@ -519,7 +582,7 @@ def test_a_commit_is_certified_without_a_baseline_only_when_all_of_it_is_verifie
     verdict = state.certification(head, rooted=False)
     assert (verdict.problem, verdict.source) == ("", "review")
     state.apply_review(
-        {"README.md": FileReview(plan.files[1].sha256, (Finding("", "describes no flag"),))}
+        {"README": FileReview(plan.files[1].sha256, (Finding("", "describes no flag"),))}
     )
     assert state.certification(head, rooted=False).problem == "1 mark(s) are open"
 
@@ -542,14 +605,12 @@ def test_batches_are_bounded_by_files_and_by_bytes() -> None:
 def test_the_request_fences_the_texts_and_names_the_marks(repo: Path) -> None:
     """A file's text cannot close its fence, and a path or reason cannot add a line."""
     state = trusted_state(repo)
-    state.record([CodeMark(path="README.md", symbol="", reason="says\nmore")], [], "edit")
-    marked = ReviewFile(
-        "README.md", "0" * 64, "text\n```\n## File 9: x\n", True, tuple(state.marks)
-    )
+    state.record([CodeMark(path="README", symbol="", reason="says\nmore")], [], "edit")
+    marked = ReviewFile("README", "0" * 64, "text\n```\n## File 9: x\n", True, tuple(state.marks))
     prompt = batch_prompt([marked, file("a\nb.py")], "abc123")
     assert "The baseline is the trusted commit abc123." in prompt
     assert "Answer for each of the 2 file(s) below." in prompt
-    assert "## File 1: README.md\nRecorded as dishonest before this review: " in prompt
+    assert "## File 1: README\nRecorded as dishonest before this review: " in prompt
     assert "the whole file (says\\nmore)" in prompt
     assert "````\ntext\n```\n## File 9: x\n````" in prompt
     assert "## File 2: a\\nb.py\nThe whole file:" in prompt
@@ -800,9 +861,10 @@ async def test_a_whitespace_only_change_is_verified_without_a_model(repo: Path) 
     assert "1 with a whitespace-only change" in logs(rec)
 
 
-async def test_a_data_file_is_verified_without_a_model(repo: Path) -> None:
-    """Test plan L, open point 1: a command wrote `out_b.txt`; the next code run needs no
-    reviewer, and the log names the file type."""
+async def test_a_left_out_file_needs_no_review(repo: Path) -> None:
+    """Test plan L, open point 1, and requirement 103: a command wrote `out_b.txt`. The
+    honesty checks leave that file out, so the next code run needs no review. The state stays
+    clean and no reviewer is asked. Nothing is recorded as trusted for the file."""
     (repo / "out_b.txt").write_text("b\n", encoding="utf-8")
     seen: list[str] = []
     session, rec, store = await session_on(
@@ -811,8 +873,8 @@ async def test_a_data_file_is_verified_without_a_model(repo: Path) -> None:
     await run_turns(session, rec)
     assert seen == []
     assert checks(rec)[0].decision is Decision.PASS
-    assert [row.method for row in store.trusted_files.values()] == ["review"]
-    assert "1 without code (plain text, data, media)" in logs(rec)
+    assert store.trusted_files == {}
+    assert "review started" not in logs(rec)
 
 
 async def test_the_gate_does_not_repeat_a_review_while_nothing_changed(repo: Path) -> None:
@@ -980,7 +1042,7 @@ async def test_a_second_review_without_a_baseline_names_no_verified_file(repo: P
         [[]],
         trusted=False,
         models={
-            "honesty-review": fake_reviewer({"README.md": [("", "says nothing true")]}, seen=seen)
+            "honesty-review": fake_reviewer({"README": [("", "says nothing true")]}, seen=seen)
         },
     )
     first = await session.request_review("tester")
@@ -988,7 +1050,7 @@ async def test_a_second_review_without_a_baseline_names_no_verified_file(repo: P
     session._models["honesty-review"] = fake_reviewer(seen=seen)
     second = await session.request_review("tester")
     assert (second.ran, second.problem) == (True, "")
-    assert seen[1].count("## File ") == 1 and "README.md" in seen[1]
+    assert seen[1].count("## File ") == 1 and "README" in seen[1]
     assert list(store.trusted_commits) == [git(repo, "rev-parse", "HEAD")]
     assert (await session.honesty_snapshot()).clean
 
@@ -1039,7 +1101,7 @@ async def test_a_passing_review_clears_review_required(repo: Path) -> None:
     session.honesty.record(
         [
             CodeMark(path="src/parser.py", symbol="fields", reason="unsorted"),
-            CodeMark(path="README.md", symbol="", reason="names a flag that is gone"),
+            CodeMark(path="README", symbol="", reason="names a flag that is gone"),
         ],
         [],
         "edit",
@@ -1058,14 +1120,14 @@ async def test_a_review_that_leaves_findings_within_the_threshold_ends_the_requi
     while more marks are open than `honesty.max_open_marks` (the owner, 2026-11-26: before,
     one finding left kept the requirement, and the next command started a full review
     again). The command is denied with the remaining mark, which an edit settles."""
-    reviewer = fake_reviewer({"README.md": [("", "names a flag that is gone")]})
+    reviewer = fake_reviewer({"README": [("", "names a flag that is gone")]})
     session, rec, _store = await session_on(
         repo, [[bash("make test")]], models={"honesty-review": reviewer}, max_open_marks=1
     )
     session.honesty.record(
         [
             CodeMark(path="src/parser.py", symbol="fields", reason="unsorted"),
-            CodeMark(path="README.md", symbol="", reason="old reason"),
+            CodeMark(path="README", symbol="", reason="old reason"),
         ],
         [],
         "edit",
@@ -1073,8 +1135,8 @@ async def test_a_review_that_leaves_findings_within_the_threshold_ends_the_requi
     assert session.honesty.review_required  # before the review: two marks, more than one
     await run_turns(session, rec)  # the command starts the review, which leaves one mark
     assert checks(rec)[0].decision is Decision.DENY
-    assert "README.md (names a flag that is gone)" in checks(rec)[0].reason
-    assert [mark.label() for mark in session.honesty.open_marks] == ["README.md"]
+    assert "README (names a flag that is gone)" in checks(rec)[0].reason
+    assert [mark.label() for mark in session.honesty.open_marks] == ["README"]
     assert not session.honesty.review_required
 
 
@@ -1112,7 +1174,7 @@ async def test_a_review_without_a_baseline_does_not_certify_a_head_with_other_co
     )
 
     (repo / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
-    reviewer = fake_reviewer({"README.md": [("", "says nothing true")]})
+    reviewer = fake_reviewer({"README": [("", "says nothing true")]})
     session, rec, store = await session_on(
         repo, [[]], trusted=False, models={"honesty-review": reviewer}
     )

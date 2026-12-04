@@ -376,6 +376,26 @@ export function setupSummary(rows: readonly SetupRow[]): SetupSummary {
 // ------------------------------------------------------------------ honesty card
 
 /**
+ * The settings the Honesty card links to under "Related settings", in the order shown. A
+ * link jumps to the setting's row in the full list. The card shows a link only for a key the
+ * bridge lists, so an older calu that lacks a setting gets no link for it.
+ *
+ * The last two decide which files the honesty checks leave out, by file name extension and
+ * by path (requirement 103). They are rows of the full list like every setting, but nobody
+ * finds them there without knowing their names.
+ *
+ * A Python test reads this list from this file and compares it with the settings of calu's
+ * configuration: `test_every_setting_the_honesty_card_links_to_exists` in
+ * `tests/unit/test_settings_links.py`. A key that the configuration no longer has fails it.
+ */
+export const HONESTY_LINKS = [
+  'honesty.sufficient_trust',
+  'honesty.max_open_marks',
+  'honesty.excluded_extensions',
+  'honesty.excluded_paths',
+] as const;
+
+/**
  * Split the description of a choice setting into one text per choice.
  *
  * The description of `honesty.mode` has the form "`off`: text. `track`: text. `enforce`: text.

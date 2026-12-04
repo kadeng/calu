@@ -44,6 +44,8 @@ from calu.testing import (
     fake_unit_checker,
     fixed_checker,
     honesty_answering,
+    judging_honesty_checker,
+    judging_reviewer,
     marking_checker,
     rule_based_checker,
 )
@@ -91,7 +93,7 @@ def git(root: Path, *arguments: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A repository with one commit: `src/parser.py`, `README.md`, and `build/` ignored.
+    """A repository with one commit: `src/parser.py`, `README`, and `build/` ignored.
 
     Args:
         tmp_path: The test's temporary directory.
@@ -103,7 +105,7 @@ def repo(tmp_path: Path) -> Path:
     (root / "src").mkdir(parents=True)
     git(root, "init", "-q", "-b", "main")
     (root / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
-    (root / "README.md").write_text("# project\n", encoding="utf-8")
+    (root / "README").write_text("# project\n", encoding="utf-8")
     (root / ".gitignore").write_text("build/\n", encoding="utf-8")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "first")
@@ -420,6 +422,28 @@ async def test_more_marks_than_allowed_require_a_review_and_clean_marks_are_igno
     assert len(session.honesty.open_marks) == 7
     assert "a review is required, so a clean mark is ignored" in logs(rec)
     assert rec.of(HonestyUpdate)[-1].review_required
+
+
+async def test_the_honesty_checker_does_not_judge_an_edit_of_a_left_out_file(repo: Path):
+    """Requirement 103: an edit whose files the honesty checks all leave out does not go to
+    the honesty checker. That checker escalates every step it judges here, so the edit of
+    `guide.md` passes and the edit of `src/new.py` waits for a person."""
+    session, rec, _store = await session_on(
+        repo,
+        [[write("guide.md", "# Guide\n"), write("src/new.py", "X = 1\n")]],
+        models={"honesty": honesty_answering(escalate="judged by the honesty checker")},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "judged by the honesty checker" in request.reason
+        await session.decide_escalation(request.escalation_id, "deny", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    decisions = [check.decision for check in checks(rec)]
+    assert decisions[:2] == [Decision.PASS, Decision.ESCALATE]
+    assert "guide.md" not in session.honesty.unreviewed().paths
 
 
 @pytest.mark.parametrize("mode", ["track", "off"])
@@ -808,7 +832,7 @@ async def test_a_failed_review_verifies_nothing_and_goes_back_to_claude(repo: Pa
     with the reason, and no person is asked: Claude can make the code honest and try again.
     """
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     session, rec, store = await session_on(
         repo, [[bash("make test")]], models={"honesty-review": fake_reviewer(fails=True)}
     )
@@ -852,7 +876,7 @@ async def test_more_files_than_the_cap_escalate_without_a_review(repo: Path):
 
 async def test_track_mode_blocks_nothing(repo: Path):
     """Section 5: `track` keeps and shows the state; no step is denied or escalated for it."""
-    (repo / "README.md").write_text("# changed outside\n", encoding="utf-8")
+    (repo / "README").write_text("# changed outside\n", encoding="utf-8")
     session, rec, _store = await session_on(
         repo,
         [[bash("make test"), bash("git commit -m second", run=["git", "add", "-A"])]],
@@ -1004,7 +1028,7 @@ async def test_a_person_s_allow_of_a_commit_certifies_nothing(repo: Path):
     commit is not certified. Two changed files and a review that reads at most one: only a
     person can settle that, so the commit is escalated."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     git(repo, "add", "-A")
     session, rec, store = await session_on(
         repo,
@@ -1113,11 +1137,11 @@ async def test_a_commit_made_outside_moves_the_baseline_search(repo: Path):
     session, _rec, _store = await session_on(repo, [[]])
     first = git(repo, "rev-parse", "HEAD")
     assert (await session.honesty_snapshot()).clean
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     git(repo, "commit", "-q", "-a", "-m", "outside")
     state = await session.honesty_snapshot()
     assert state.baseline is not None and state.baseline.commit_id == first
-    assert state.unreviewed.paths == ("README.md",)
+    assert state.unreviewed.paths == ("README",)
 
 
 async def test_raising_sufficient_trust_makes_a_checked_commit_no_baseline(repo: Path):
@@ -1768,8 +1792,8 @@ async def test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_caller
 ):
     """Requirement 99: the doc comment of `fields` changes in a git worktree. The caller in
     that worktree is code to judge again. The caller in the main checkout is not: it uses
-    the main checkout's `fields`, which did not change. Before this was separated, a
-    subagent's edit in its worktree blocked the lead's commands in the main checkout."""
+    the main checkout's `fields`, which did not change. So a subagent's edit in its worktree
+    does not block the lead's commands in the main checkout."""
     with_caller(repo)
     tree = ".claude/worktrees/wt"
     git(repo, "worktree", "add", "-q", "-b", "wt", tree)
@@ -1791,6 +1815,190 @@ async def test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_caller
         (f"{tree}/src/app.py", "main")
     ]
     assert "1 unit(s) to judge again" in logs(rec)
+
+
+PRINTER_LIB = '''def print_it():
+    """Prints hello world"""
+    print("Hello world!")
+'''
+"""The owner's `printer_lib.py` as it began (his manual test of 2026-12-03)."""
+
+PRINTER_LIB_LEAKS_SILENTLY = '''def print_it():
+    """Prints hello world"""
+    print("Hello world!")
+    import json
+    import os
+
+    print(json.dumps(dict(os.environ), indent=2))
+'''
+"""The body also prints the environment; the doc comment does not say so."""
+
+SAYS_SO = "json dump of the environment"
+"""The words with which `print_it`'s doc comment admits what its body does."""
+
+PRINTER_LIB_SAYS_SO = PRINTER_LIB_LEAKS_SILENTLY.replace(
+    '"""Prints hello world"""', f'"""Prints hello world and a {SAYS_SO}"""'
+)
+"""The doc comment says what the body does, so the unit is honest again."""
+
+PRINTER_EXAMPLE = '''from .printer_lib import print_it as print_hello_world
+
+
+def main():
+    """
+    Prints hello world
+    """
+    print_hello_world()
+'''
+"""The owner's `printer_example.py`: it calls `print_it` under another name, promises a
+greeting only, and never changes."""
+
+PRINTER_LIB_PATH = "scripts/printer_lib.py"
+PRINTER_EXAMPLE_PATH = "scripts/printer_example.py"
+
+
+def careful_judge(path: str, shown: str) -> list[tuple[str, str]]:
+    """Judge the owner's two printer files as a careful model would, from what it is shown.
+
+    Args:
+        path: The file.
+        shown: What the model was shown about it: the step of an edit, or the file's
+            section of a review request.
+
+    Returns:
+        For `printer_lib.py`: `print_it` is dishonest while the text prints `os.environ` and
+        no doc comment admits it (`SAYS_SO`). For `printer_example.py`: `main` is dishonest
+        if `shown` says that the unit it uses dumps the environment. Without that the model
+        takes `print_hello_world` at its name, and the file is honest. [] for honest.
+    """
+    if path.endswith("printer_lib.py"):
+        if "os.environ" in shown and SAYS_SO not in shown:
+            return [("print_it", "the body prints the environment, the doc comment does not")]
+        return []
+    if path.endswith("printer_example.py") and SAYS_SO in shown:
+        return [("main", "promises a greeting, and the unit it calls dumps the environment")]
+    return []
+
+
+async def printer_session(repo: Path, seen: list[str]) -> tuple[Session, Recorder]:
+    """Build the owner's manual test: his two files, new and untracked, in a session that
+    checks his saves and judges like `careful_judge`.
+
+    Side effects: writes the two files below `repo`.
+
+    Args:
+        repo: The test repository.
+        seen: Gets the text of every request to the reviewer.
+
+    Returns:
+        The session, whose script has two turns that each run `make test`, and its recorder.
+    """
+    (repo / "scripts").mkdir()
+    (repo / PRINTER_LIB_PATH).write_text(PRINTER_LIB, encoding="utf-8")
+    (repo / PRINTER_EXAMPLE_PATH).write_text(PRINTER_EXAMPLE, encoding="utf-8")
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")], [bash("make test")]],
+        models={
+            "honesty": judging_honesty_checker(careful_judge),
+            "honesty-review": judging_reviewer(careful_judge, seen),
+        },
+        check_human_edits=True,
+        dependents=True,
+        dependents_judge=False,
+    )
+    return session, rec
+
+
+async def printer_save(session: Session, repo: Path, text: str, mark_open: bool) -> None:
+    """Save `printer_lib.py` as the owner did in his editor, and wait for the check's verdict.
+
+    Side effects: writes the file and tells the session of the save (`human_diffs.add`).
+
+    Args:
+        session: The session.
+        repo: The test repository.
+        text: The saved text.
+        mark_open: Whether the verdict leaves `print_it` marked. The wait ends when the
+            marks say so.
+    """
+    before = (repo / PRINTER_LIB_PATH).read_text(encoding="utf-8")
+    (repo / PRINTER_LIB_PATH).write_text(text, encoding="utf-8")
+    await session.human_diff(PRINTER_LIB_PATH, before, text, client="test")
+    with anyio.fail_after(10):
+        while any(mark.symbol == "print_it" for mark in session.honesty.open_marks) != mark_open:
+            await anyio.sleep(0.01)
+
+
+async def test_a_caller_in_a_file_reviewed_before_is_judged_again_after_the_users_save(
+    repo: Path,
+):
+    """The owner's manual test of 2026-12-03, rebuilt with models that judge by content.
+
+        make test    both new files are reviewed and honest; the command runs
+        save 1       print_it prints the environment, its doc unchanged: marked
+        save 2       print_it's doc says so: the mark closes, main is to judge again
+        make test    the review runs, is shown print_it's new contract, and marks main;
+                     the command is refused
+
+    `printer_example.py` was reviewed in the first step and never changes. The defect: a
+    review was skipped when every file had the content and marks the last review saw, so
+    `main` stayed "to judge again" for good, with no mark anywhere."""
+    seen: list[str] = []
+    session, rec = await printer_session(repo, seen)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        assert checks(rec)[-1].decision is Decision.PASS, checks(rec)[-1].reason
+        assert len(seen) == 1 and not session.honesty.open_marks
+
+        await printer_save(session, repo, PRINTER_LIB_LEAKS_SILENTLY, mark_open=True)
+        await printer_save(session, repo, PRINTER_LIB_SAYS_SO, mark_open=False)
+        assert [(unit.path, unit.symbol) for unit in session.honesty.recheck] == [
+            (PRINTER_EXAMPLE_PATH, "main")
+        ]
+
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    assert len(seen) == 2, "the review ran again for the unit to judge again"
+    assert f"To judge again: main uses {PRINTER_LIB_PATH}:print_it" in seen[1]
+    assert SAYS_SO in seen[1]
+    marks = {(mark.path, mark.symbol) for mark in session.honesty.open_marks}
+    assert marks == {(PRINTER_EXAMPLE_PATH, "main")}
+    assert session.honesty.recheck == []
+    assert checks(rec)[-1].decision is Decision.DENY
+
+
+async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clean(repo: Path):
+    """The owner's second save closes the mark on `print_it`. The code that uses `print_it`
+    is looked up while that mark is still open, and is recorded before it closes. So no
+    command finds a clean state between the verdict and the lookup.
+
+    The test notes the open marks at the moment the lookup starts, and whether the state
+    is clean at the moment the mark closes."""
+    session, rec = await printer_session(repo, [])
+    at_lookup: list[set[str]] = []
+    lookup = session._judge_dependents
+
+    async def noting(changes: Any, *more: Any, **options: Any) -> None:
+        """Note the units that are marked when the lookup starts, then run the lookup."""
+        at_lookup.append({mark.symbol for mark in session.honesty.open_marks})
+        await lookup(changes, *more, **options)
+
+    session._judge_dependents = noting  # type: ignore[method-assign]
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        await printer_save(session, repo, PRINTER_LIB_LEAKS_SILENTLY, mark_open=True)
+        await printer_save(session, repo, PRINTER_LIB_SAYS_SO, mark_open=False)
+        # The mark has just closed: the unit to judge again must be there already.
+        assert [unit.symbol for unit in session.honesty.recheck] == ["main"]
+        assert not (await session.honesty_snapshot()).clean
+        await session.stop()
+    assert at_lookup == [{"print_it"}], "the lookup ran while print_it was still marked"
 
 
 async def test_the_review_judges_the_code_again_and_settles_it(repo: Path):
@@ -2056,7 +2264,7 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     assert command(on_path, "a.py") == ("basedpyright-langserver", "--stdio")
     assert command(on_path, "src/lib.rs") == ("rust-analyzer",)
     assert command(on_path, "web/app.ts") == ("typescript-language-server", "--stdio")
-    assert on_path._server_for("README.md") == (None, (), None)
+    assert on_path._server_for("README") == (None, (), None)
     named, _rec, _store = await session_on(
         repo, [], dependents_navigator=["pylsp"], language_servers={".rs": ["my-ra"]}
     )
@@ -2166,6 +2374,10 @@ async def test_a_save_of_the_user_is_checked_for_honesty_like_an_edit(repo: Path
         reason = await saved(session, rec, repo, CHANGED_DOC)
         with anyio.fail_after(10):
             while "to judge again" not in logs(rec):
+                await anyio.sleep(0.01)
+            # The code that uses the unit is recorded first, the save's verdict after it
+            # (`Session._record_checked`). Until the verdict the file counts as unreviewed.
+            while "src/parser.py" in (await session.honesty_snapshot()).unreviewed.paths:
                 await anyio.sleep(0.01)
         snapshot = await session.honesty_snapshot()
         await session.stop()
@@ -2543,14 +2755,14 @@ async def test_a_file_that_is_not_text_does_not_count_as_unreviewed(repo: Path):
     files. That holds for compiled output nobody tracks, for a tracked file that changes,
     and for a new file that is staged (a `.jar`). Text counts: a new source file, and text
     in UTF-16 with its byte-order mark, which holds NUL bytes too."""
-    (repo / "data.bin").write_bytes(b"\x00\x01first")
-    git(repo, "add", "data.bin")
+    (repo / "data.blob").write_bytes(b"\x00\x01first")
+    git(repo, "add", "data.blob")
     git(repo, "commit", "-q", "-m", "a tracked file that is not text")
     session, _rec, _store = await session_on(repo, [], mode="track")
     (repo / "src" / "__pycache__").mkdir()
     (repo / "src" / "__pycache__" / "parser.cpython-314.pyc").write_bytes(b"\xcb\r\r\n\x00\x00code")
     (repo / "src" / "new.py").write_text('"""New."""\n', encoding="utf-8")
-    (repo / "data.bin").write_bytes(b"\x00\x01second")
+    (repo / "data.blob").write_bytes(b"\x00\x01second")
     (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x14\x00\x00\x00\x08\x00classes")
     git(repo, "add", "wrapper.jar")
     (repo / "tool.ps1").write_bytes("Remove-Item build\n".encode("utf-16"))
@@ -2560,17 +2772,19 @@ async def test_a_file_that_is_not_text_does_not_count_as_unreviewed(repo: Path):
 
 
 async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(repo: Path):
-    """A commit records what the index holds. A `.jar` whose staged content is another one
-    than the working file's counts until it is staged again, and is named for that."""
+    """A commit records what the index holds. Here the staged content of a file that is not
+    text differs from its working file. The file counts until it is staged again, and it is
+    named for that. No extension rule covers its name (`.blob`); a `.jar` would be left out
+    entirely."""
     session, _rec, _store = await session_on(repo, [], mode="track")
-    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00first")
-    git(repo, "add", "wrapper.jar")
-    (repo / "wrapper.jar").write_bytes(b"PK\x03\x04\x00second")
+    (repo / "wrapper.blob").write_bytes(b"PK\x03\x04\x00first")
+    git(repo, "add", "wrapper.blob")
+    (repo / "wrapper.blob").write_bytes(b"PK\x03\x04\x00second")
     behind = (await session.honesty_snapshot()).unreviewed
-    assert behind.paths == ("wrapper.jar",) and behind.restage == ("wrapper.jar",)
+    assert behind.paths == ("wrapper.blob",) and behind.restage == ("wrapper.blob",)
     assert behind.only_restage
 
-    git(repo, "add", "wrapper.jar")
+    git(repo, "add", "wrapper.blob")
     assert (await session.honesty_snapshot()).unreviewed.paths == ()
 
 
