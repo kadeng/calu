@@ -40,6 +40,13 @@
           "title": "calu",
           "icon": "media/icon.svg"
         }
+      ],
+      "panel": [
+        {
+          "id": "calu-arc",
+          "title": "ARC",
+          "icon": "media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -48,6 +55,13 @@
           "type": "webview",
           "id": "calu.chat",
           "name": "Chat"
+        }
+      ],
+      "calu-arc": [
+        {
+          "type": "webview",
+          "id": "calu.arc",
+          "name": "Channels"
         }
       ]
     },

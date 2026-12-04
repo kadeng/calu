@@ -25,9 +25,15 @@ describe('package.json', () => {
   });
 
   it('puts the chat into the secondary side bar, which needs VSCode 1.106', () => {
-    expect(manifest.contributes.viewsContainers).toEqual({ secondarySidebar: [{ id: 'calu', title: 'calu', icon: 'media/icon.svg' }] });
+    expect(manifest.contributes.viewsContainers.secondarySidebar).toEqual([{ id: 'calu', title: 'calu', icon: 'media/icon.svg' }]);
     expect(manifest.contributes.views.calu).toEqual([{ type: 'webview', id: 'calu.chat', name: 'Chat' }]);
     expect(manifest.engines.vscode).toBe('^1.106.0');
+  });
+
+  it('declares the ARC view in a panel container of its own, apart from the chat', () => {
+    expect(manifest.contributes.viewsContainers.panel).toEqual([{ id: 'calu-arc', title: 'ARC', icon: 'media/icon.svg' }]);
+    expect(manifest.contributes.views['calu-arc']).toEqual([{ type: 'webview', id: 'calu.arc', name: 'Channels' }]);
+    expect(Object.keys(manifest.contributes.viewsContainers).sort()).toEqual(['panel', 'secondarySidebar']);
   });
 
   it('binds the comment command to ctrl+alt+k / cmd+alt+k in text editors', () => {
