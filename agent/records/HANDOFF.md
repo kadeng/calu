@@ -14,8 +14,13 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-04, early morning. Everything is committed and pushed, except the probe
-named in step A0, which is untracked on purpose; `git status` and
+State: 2026-12-04, morning. The session stopped for compaction, paused by the owner before
+any work on path C (step A0). Honesty for this project was set to "enforce" again by the
+owner. The owner's installation predates the commits since `5e8e43d`'s parent: it needs a
+reinstall for the fixes of 2026-12-03 and for the Honesty card's links
+(`extensions/vscode/calu.vsix`, built 22:24 on 2026-12-03). The browser test layer was not
+run on 2026-12-03 (the owner stopped it). Everything is committed and pushed, except the
+probe named in step A0, which is untracked on purpose; `git status` and
 `git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
 (design notes): fetch and merge before every push. The test container `calu-uitest` runs
 the scripted server again, with `honesty.mode` "enforce".
@@ -151,10 +156,19 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     the mode `"edits"` does; for a file with an outline the state is per unit. The code
     that uses a unit is found as `calu.refindex` does it today (search, then the language
     server, then the judge), with the width of the search as a setting; start simple.
-  - **Next: a design note for path C**, before any code. First settle what the note lists:
-    how each language server's outline delimits a unit and whether a doc comment above a
-    definition is inside it; what `calu.honesty_graph` and `NavigatorIndex.units_around`
-    carry already; what a second, per-unit level costs in `HonestyState`.
+  - **Next: a design note for path C**, before any code. **The owner said on 2026-12-04:
+    "Before you go deep into implementing, please pause."** So: no code for path C until
+    the owner has seen the design and said go. Begin by asking what the owner wants to
+    discuss; the pause came while the outline was being measured.
+  - Done for the design so far (the note's section 6, path C): the edges exist
+    (`calu.refindex.CombinedIndex`: search, language server, judge), with three gaps; the
+    nodes have their building block (`CodeNavigator.outline`, `OutlineUnit`); basedpyright's
+    outline is measured for Python (docstring and decorator inside the unit, a `#` comment
+    above a definition outside, ranges nest).
+  - Still to settle: the other 17 language servers (none installed here); whether the text
+    of a class includes its methods; the name `greet.inner` of a nested function; what
+    `calu.honesty_graph` carries; what a per-unit level costs in `HonestyState`; projects
+    with files of both kinds; the setting for the width of the search.
   - Every fix gets unit tests with scripted models that judge by content, each seen to
     fail without its fix. A starting point is the probe `tests/unit/test_zz_probe_units.py`
     in this checkout: untracked, not committed, it prints every request of the owner's

@@ -347,6 +347,39 @@ So the first step keeps the three stages and makes the width of the search a set
 today's width (the unit's own language) as its first value and every code file as the
 next. The judge's 12 lines of context are the filter for the hits a wider search adds.
 
+**What exists for the nodes, and one measurement (2026-12-04).** The building block is
+there: `CodeNavigator.outline(path)` (`calu.refindex.navigator`) returns a file's units as
+`OutlineUnit` with a dotted name, a first and a last line, outer units before the ones
+inside them; the file's top-level code is the unit named "".
+`NavigatorIndex.units_around` names the innermost unit around a line, and
+`calu.changed_units` places the changed lines of a diff in units. So the text of one unit
+is a slice of lines.
+
+The real basedpyright, asked through `LspNavigator` about a sample Python file:
+
+| Case | Inside the unit's range |
+|---|---|
+| the docstring | yes |
+| a decorator | yes: the range starts at the decorator |
+| a `#` comment above a definition, also above a decorator | no: it lies in no unit, so it is top-level code |
+| a method; a function nested in a method | yes, each a unit of its own, inside the outer unit's range |
+| the module docstring, imports, constants, code after the definitions | in no unit: the file's top level |
+
+What follows for the design, for Python only:
+
+- The documentation that is the contract, the docstring, is inside the unit.
+- Ranges nest: the range of a class holds its methods. The design has to say whether the
+  text of a class is its whole range or what lies between its methods.
+- The function nested in `Greeter.greet` was named `greet.inner`, not
+  `Greeter.greet.inner`. Not looked at: whether calu builds that name or the server does.
+
+Only basedpyright is installed on the development machine. calu knows a server for 18
+languages (`calu.refindex.servers.KNOWN`); the other 17 are not measured. The script was
+`/tmp/calu-outline/measure.py PROJECT FILE [COMMAND...]` with a sample file of 43 lines; it
+is not in the repository and is quick to write again: it builds `LspNavigator(root)`, calls
+`start()`, `outline(name)` and `close()`, and prints each unit's lines and the lines in no
+unit.
+
 What it changes in this note's findings: the errors stand. E1, E3, E5 and E8 are about what
 is remembered and do not depend on how a file is cut. E2 was reproduced with the real
 basedpyright, E4 with an outline stand-in. The lead's probe ran the mode without a
