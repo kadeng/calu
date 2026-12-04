@@ -18,6 +18,7 @@ from typing import Literal
 
 import anyio
 import pytest
+from pydantic_ai.models import Model
 
 import calu.session
 from calu.checkers import Decision
@@ -159,7 +160,7 @@ async def unit_session(
     seen: list[tuple[str, str]] | None = None,
     judged_by: Judge = judge,
     judging: Literal["units", "edits"] = "units",
-    **more: int,
+    review_batch_files: int = 8,
 ) -> tuple[Session, Recorder]:
     """Build a session on files that git does not track, with per-unit judging by default.
 
@@ -174,7 +175,7 @@ async def unit_session(
         judging: `honesty.judging`. With "edits" the honesty checker of a save and the
             reviewer judge by `judged_by`; `contracts` and `seen` are not used, because
             that mode asks no model which contracts changed.
-        more: Further `honesty.*` settings with a number as value.
+        review_batch_files: `honesty.review_batch_files`, how many files one batch holds.
 
     Returns:
         The session, whose script has two turns that each run `make test`, and its recorder.
@@ -183,7 +184,7 @@ async def unit_session(
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text, encoding="utf-8")
     model = judging_unit_checker(judged_by, contracts, seen)
-    models = {"honesty": model, "honesty-review": model}
+    models: dict[str, str | Model] = {"honesty": model, "honesty-review": model}
     if judging == "edits":
         models = {
             "honesty": judging_honesty_checker(judged_by),
@@ -198,7 +199,7 @@ async def unit_session(
         check_human_edits=True,
         dependents=True,
         dependents_judge=False,
-        **more,
+        review_batch_files=review_batch_files,
     )
     return session, rec
 
