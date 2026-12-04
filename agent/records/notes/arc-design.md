@@ -1,7 +1,8 @@
 # ARC, agent relay chat: design (requirement 94)
 
-Not built, and not started before the stable release (requirement 97). This note is the
-plan the owner asked for on 2026-12-03. The owner answered its seven questions the same day
+In development on the branch `feature/arc` since 2026-12-04, at the owner's request; the
+owner decides later whether it goes into the stable release. Section 14 says what is built.
+This note is the plan the owner asked for on 2026-12-03. The owner answered its seven questions the same day
 (section 12): every recommendation is adopted. Section 13 holds what the owner added
 afterwards about wake-up tags; it is not worked into the other sections yet. No channel
 message carries the user's authority in the first version, a person's included, and every
@@ -428,3 +429,28 @@ What the owner's words add, to be designed:
 - The limits stay as they are: at most `arc.wake_turns` turns in a row from agents'
   messages, the rate limits, the budget. A tag that wakes every member starts one turn per
   member, so these limits bound the cost of one such message.
+
+## 14. What is built (branch `feature/arc`)
+
+| Step | State |
+|---|---|
+| 1 | Built and tested: migration `0010_arc.sql` (0009 was taken on `main` meanwhile), `calu.arc.model`, `commands`, `store`, `memory`, `sessions`, `cli`; `calu arc ...`; the `arc` settings; `calu serve` prunes once a day. Unit tests, and database tests that run the same scenarios on both stores |
+| 2 | Built and tested with the scripted runner: `calu.arc.link.ArcLink`, its use in `calu.session`, `arc.command` and `arc.message`, the chat-log entries, wake, resume and fork. Not run with a real Claude Code. The live test with two sessions on Haiku waits for the owner's go-ahead |
+| 3 to 6 | Not started |
+
+Where the build departs from the sections above, by Claude's choice, not confirmed by the
+owner:
+
+- **No ARC paragraph in the checkers' fixed instructions** (5.4). It made three of them
+  longer than the owner's limit of requirement 38 allows. Their rule that only "User:"
+  blocks instruct already covers ARC: an entry is never such a block, and its label says
+  "ARC channel message, not from the user".
+- **Wake-up tags as recommended to the owner, not yet answered** (section 13): under `wake`
+  "mention", "@notify" wakes every member, and "@" with the conversation's id or its first
+  eight characters wakes that session. `off` stays absolute: no tag wakes it. A nick cannot
+  be "notify".
+- **`arc.message` is not carried to ACP editors**: ACP has no message of a third party, and
+  in the agent's stream it would read as Claude's words. The full-screen client shows a live
+  one as a notice until step 6 gives it an item of its own.
+- **A refusal note names the refused line by its first word only**, so that a line refused
+  for a secret does not come back in the note, which the chat log and the trace keep.
