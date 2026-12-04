@@ -72,7 +72,7 @@ HISTORY_TURNS = (
 
 HISTORY_STEPS = (
     b"st.seq, st.turn, st.agent_id, st.tool_use_id, st.tool_name, st.tool_input, st.decision,"
-    b" st.reason, st.summary, st.result_summary, st.created_at"
+    b" st.reason, st.summary, st.result_summary, st.created_at, st.judged"
 )
 """The columns of a step that a replay reads (`load_history`), in the order of `StoredStep`'s
 construction there."""
@@ -159,6 +159,8 @@ class StepDecision:
     `decision` is "allow", "deny" or "escalate". `rules_outcome` says what the allow and deny
     lists found ("deny", "allow" or "unlisted"); `reason` and `summary` come from the checker or
     the rules, `narration` is Claude's thinking and text before the call in indirect speech.
+    `judged` is False for a "pass" that nobody judged, because the level without checkers
+    skipped the check (`calu.gate.Decided.judged`).
     """
 
     decision: str
@@ -166,6 +168,7 @@ class StepDecision:
     summary: str = ""
     narration: str = ""
     rules_outcome: str | None = None
+    judged: bool = True
 
 
 @dataclass(frozen=True)
@@ -1110,13 +1113,14 @@ class DatabaseSessionStore:
         """
         await self._db.execute(
             "UPDATE steps SET rules_outcome = %s, decision = %s, reason = %s, summary = %s,"
-            " narration = %s, decided_at = now() WHERE id = %s",
+            " narration = %s, judged = %s, decided_at = now() WHERE id = %s",
             (
                 decision.rules_outcome,
                 decision.decision,
                 decision.reason,
                 decision.summary,
                 decision.narration,
+                decision.judged,
                 step_id,
             ),
         )
@@ -1595,6 +1599,8 @@ class DatabaseSessionStore:
                     summary=row[8] or "",
                     result_summary=row[9] or "",
                     created_at=row[10],
+                    # NULL: recorded before the column existed, or not decided yet.
+                    judged=row[11] is not False,
                 )
                 for row in found
             ]

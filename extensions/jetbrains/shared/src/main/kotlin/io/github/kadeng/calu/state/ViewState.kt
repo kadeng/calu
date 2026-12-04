@@ -344,6 +344,9 @@ data class ServerHelp(
  * @property comment The checker's remark made while approving ("" if none).
  * @property checkerRoute The route to pass to `editChecker {route}` ("" if a rule decided and no
  *   checker judged the step).
+ * @property judged False only for a PASS that no checker judged: the session runs without
+ *   checkers (`auto_escalate.unchecked`) and Claude Code's own approval let the call run. The
+ *   chip then reads "UNJUDGED" (`decisionChip`). True otherwise, also when calu sent no `judged`.
  */
 @Serializable
 data class ToolCheck(
@@ -353,6 +356,7 @@ data class ToolCheck(
     val summary: String,
     val comment: String,
     val checkerRoute: String,
+    val judged: Boolean = true,
 )
 
 /**

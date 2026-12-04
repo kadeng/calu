@@ -137,7 +137,7 @@ fun readLine(tool: ToolView): Int = tool.input.int("offset")?.takeIf { it > 0 } 
  */
 fun menuFor(tool: ToolView): ItemMenu? {
     val kind = toolKind(tool)
-    val decision = tool.check?.decision ?: "not checked"
+    val decision = decisionChip(tool.check).ifEmpty { "not checked" }
     return when (kind) {
         "edit" -> ItemMenu(
             kind,

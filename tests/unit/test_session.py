@@ -61,22 +61,23 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize(
-    "config",
+    ("config", "judged"),
     [
-        Config(auto_escalate=AutoEscalate(unchecked=True)),
-        Config(changes=ChangesConfig(check_edits="after")),
+        (Config(auto_escalate=AutoEscalate(unchecked=True)), False),
+        (Config(changes=ChangesConfig(check_edits="after")), True),
     ],
     ids=["unchecked", "checked after the write"],
 )
 async def test_an_edit_that_no_checker_judges_first_still_gets_its_diff(
-    tmp_path: Path, config: Config
+    tmp_path: Path, config: Config, judged: bool
 ):
     """The diff of an edit comes from its input and the file, not from a checker: the level
     without checkers and `changes.check_edits` "after" emit `edit.diff` too, so a client can
-    open it."""
+    open it. Only the level without checkers leaves the PASS unjudged ("UNJUDGED" in the
+    clients); an edit checked after its write is judged then."""
     (tmp_path / "a.txt").write_text("old\n", encoding="utf-8")
     edit = {"file_path": "a.txt", "old_string": "old", "new_string": "new"}
-    session, rec, _store = make_session(
+    session, rec, store = make_session(
         tmp_path, [[{"tool": "Edit", "input": edit, "result": "ok"}, {"text": "Done."}]], config
     )
     async with anyio.create_task_group() as tg:
@@ -85,9 +86,12 @@ async def test_an_edit_that_no_checker_judges_first_still_gets_its_diff(
         await rec.wait_for(TurnResult)
         await session.stop()
 
-    assert [c.tool_name + ":" + c.decision for c in rec.of(CheckResult)] == ["Edit:PASS"]
+    (check,) = rec.of(CheckResult)
+    assert (check.tool_name, check.decision, check.judged) == ("Edit", "PASS", judged)
     (diff,) = rec.of(EditDiff)
     assert (diff.path, diff.before, diff.after) == ("a.txt", "old\n", "new\n")
+    (recorded,) = store.steps.values()
+    assert recorded.decision is not None and recorded.decision.judged is judged
 
 
 async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
@@ -118,6 +122,8 @@ async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
     checks = {c.tool_name + ":" + c.decision for c in rec.of(CheckResult)}
     # PASS: the checkers have no objection, and Claude Code's auto mode decides as well (D21).
     assert checks == {"Read:PASS", "Bash:PASS", "Edit:PASS", "Bash:DENY"}
+    # With checkers every PASS is judged ("UNJUDGED" is only for the level without them).
+    assert all(c.judged for c in rec.of(CheckResult))
     diff = rec.of(EditDiff)[0]
     assert (diff.path, diff.before, diff.after) == ("a.txt", "old\n", "new\n")
     denied = [r for r in rec.of(ToolResult) if r.is_error]

@@ -106,6 +106,25 @@ def rendered(renderer: TraceRenderer, events: list[Event], resolved_by: str = ""
 # ---------------------------------------------------------------------------- small helpers
 
 
+def test_a_pass_that_nobody_judged_is_traced_as_unjudged():
+    text = rendered(
+        TraceRenderer(narrated=False),
+        [
+            SessionState(state="idle", session_id="claude-1"),
+            UserInput(text="edit it"),
+            ToolUse(tool_use_id="t1", name="Edit", input={"file_path": "a.py"}),
+            CheckResult(
+                tool_use_id="t1",
+                tool_name="Edit",
+                route=Route.EDIT,
+                decision=Decision.PASS,
+                judged=False,
+            ),
+        ],
+    )
+    assert "### Tool call 1: Edit: UNJUDGED" in text
+
+
 def test_quote_prefixes_every_line_so_that_text_cannot_pass_for_a_heading():
     assert quote("## Turn 9\n\nsecond") == "> ## Turn 9\n>\n> second"
     assert quote("") == ">"

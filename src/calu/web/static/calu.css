@@ -288,6 +288,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
   border-color: color-mix(in srgb, var(--bad) 32%, transparent);
 }
 .decision.pass, .decision.allow { color: var(--muted); }
+/* A pass that nobody judged (the level without checkers): not an approval. */
+.decision.unjudged { color: var(--muted); font-style: italic; border-style: dotted; }
 @keyframes pulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) {
   .state::before { animation: none !important; }

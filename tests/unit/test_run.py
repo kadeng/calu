@@ -59,6 +59,18 @@ def test_a_check_result_shows_the_decision_and_the_comment():
     assert line == "  [command checker: ALLOW] Lists files. (harmless) comment: Use -1."
 
 
+def test_a_pass_that_nobody_judged_is_printed_as_unjudged():
+    event = CheckResult(
+        tool_use_id="t1",
+        tool_name="Edit",
+        route=Route.EDIT,
+        decision=Decision.PASS,
+        step_summary="Edits a.py.",
+        judged=False,
+    )
+    assert format_event(event) == "  [edit checker: UNJUDGED] Edits a.py."
+
+
 def test_the_honesty_checkers_result_is_shown_per_file_and_never_as_a_decision():
     """The honesty checker's status per file follows the decision line; no ALLOW or PASS."""
     event = CheckResult(
