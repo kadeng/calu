@@ -250,6 +250,9 @@ section 10).
 
 ### Path C: units as a graph, and only with a language server (the owner, 2026-12-04)
 
+**The owner chose path C on 2026-12-04**, with comments on the edges of the graph; they
+are at the end of this section. Paths A and B stay here as a record of what was weighed.
+
 After paths A and B were written, the owner said two things that change the frame
 (requirement 104):
 
@@ -318,6 +321,31 @@ Not designed, and to settle before path C is chosen:
   this purpose.
 - **The cost in `HonestyState`**, which both modes use: its verified state gets a second
   level.
+
+**The edges: the owner's comments, and what exists.** The owner: a language server does not
+exclude a search; use the server where it can answer and a search, or a full-text index,
+where it cannot (across languages, dispatch by a string that names a function); the server
+also explains away search hits that are wrong; hits that are plainly irrelevant are
+filtered by the kind of file or by a few lines of context, without reading the whole file;
+how deep this goes is a trade-off and may be a setting; start simple and widen step by
+step.
+
+Most of that is built (`calu.refindex`, requirement 52): `CombinedIndex` runs the word
+search, then the language server, which confirms a place or drops it as another
+definition, then a judge model that reads 12 lines before and after each place that is
+left. A later stage can only confirm a place or drop it with a reason, so a weak stage
+never hides a user of a unit. What is missing against the owner's comments:
+
+| Comment | Missing |
+|---|---|
+| across languages | by default only files of the unit's own language are searched (`SearchIndex`, `same_language`). On this repository 40 % of the hits for Python units were unrelated words in the Kotlin and TypeScript code, so it was left for later on 2026-11-27 |
+| a string that names a function | kept for Python only: a string that is exactly the name, or a dotted path that ends in it |
+| the depth as a setting | there are switches for the lookup, the judge, the language server and a time limit, and none for how wide the search goes |
+| a full-text index | none; the search reads the files at each lookup and keeps the hits per file. Enough to start with |
+
+So the first step keeps the three stages and makes the width of the search a setting, with
+today's width (the unit's own language) as its first value and every code file as the
+next. The judge's 12 lines of context are the filter for the hits a wider search adds.
 
 What it changes in this note's findings: the errors stand. E1, E3, E5 and E8 are about what
 is remembered and do not depend on how a file is cut. E2 was reproduced with the real
