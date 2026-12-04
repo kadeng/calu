@@ -187,9 +187,10 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     solves it, and what is accepted. It holds the scenarios that are tests, about fifty
     more from an Opus subagent grouped by mechanism (groups A to N), and the comparison
     with the mode "edits" (which fails two of five save sequences; recorded, not changed).
-    **Next is its section 6, in that order:** group C (attach the comment lines above a
-    definition to the unit), group A (a changed base, trait or header contract reaches
-    its implementations), a run with Claude Haiku over group I, then the rest. The "Can"
+    Group C is built (the comment and attribute lines above a definition belong to the
+    unit, `calu.unit_texts.ABOVE_STARTS`). **Next is its section 6, in that order:**
+    group A (a changed base, trait or header contract reaches its implementations), a
+    run with Claude Haiku over group I, then the rest. The "Can"
     decisions in it are Claude's; the owner has not confirmed them.
   - **Honest is what the honest-code skill says** (no surprise against name and
     documentation), not "safe to run" (the owner, 2026-12-04). calu's shipped

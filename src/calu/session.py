@@ -3837,9 +3837,9 @@ class Session:
 
         The three kinds of users of the design's section 2: the code that references the
         unit (searched by `_judge_dependents`), the unit around it, and the units inside
-        it that use what its changed lines bind (`UnitChange.inside`). With an unchanged
-        promise (`UnitChange.promise_changed`) only the last kind is recorded, without a
-        search.
+        it that use what its changed lines bind (`UnitChange.inside`). When the promise
+        did not change (`UnitChange.promise_changed` is False), only the last kind is
+        recorded, without a search.
 
         Side effects: as `_judge_dependents`.
 

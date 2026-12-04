@@ -47,7 +47,7 @@ was judged against a contract that has changed since.
 | Id | Scenario | Can | Units | Why |
 |---|---|---|---|---|
 | S5 | A unit is "to judge again"; its file is saved with a change elsewhere before it is judged | yes | ? | built (a held unit always gets a task, `test_unit_ledger.py`); no session test |
-| S6 | Only a doc comment above a definition changes, in a language whose server leaves it out of the unit's range | open | no | the change counts as one of the enclosing unit; needs the server's comment ranges, per server |
+| S6 | Only a doc comment above a definition changes, in a language whose server leaves it out of the unit's range | yes | test (`test_unit_texts.py`) | the comment and attribute lines directly above a unit belong to it (group C); not run with a real server of such a language |
 | S13 | A restart while a unit is marked or to judge again in a file at its baseline content | yes | no | design section 8: withhold the stored trust of the cause's file. Step 3 |
 | S14 | The log tells apart: not asked, asked and not used, asked and nothing named | yes | test (S1 asserts the "not used" line) | the per-unit questions have no log line of their own yet |
 | S18 | A unit stops doing what its documentation promises ("less"), and a caller relies on it | yes | ? | the scripted judges of the tests catch "more" and "promises more"; no scenario for "less" |
@@ -78,7 +78,7 @@ server but basedpyright is installed, so every "measure" is open.
 |---|---|---|---|---|
 | A. The contract reaches the implementations | PY-4 (an override without documentation), TS-3, RS-3 (trait and impl), KT-2, JV-2, JS-2 (`.d.ts` beside `.js`), C-1 (header and `.c`) | When the documentation of a base method, trait method, interface member or header declaration changes, each implementation is judged again, and an implementation without documentation of its own is judged against the documentation it inherits | yes: `CodeNavigator.implementations` exists, the edge is the same in every language | no. calu follows only upward, from an override to the callers of its base |
 | B. A binding that passes a unit on | PY-1 (four re-exports in a row), PY-2 (a registry in one file, used from another), TS-2 (`export { x as y }`), RS-2 (`pub use ... as`), RS-6 (a macro), C-2 (`#define`), JS-1 (`module.exports`), KT-1 | The user of the new name is judged, though the binding itself did not change | open. Python: yes, by a further search round for a top-level name bound to the unit. Other languages: depends on what each language server's references follow; measure | Python up to three hops and inside one file; other languages: no |
-| C. Documentation above the definition | TS-1, RS-1, KT, JV, C; S6 | A changed doc comment above a definition is a change of that unit | yes: attach the comment lines directly above a unit to it. calu has a list of comment line starts already | no. The lines belong to the enclosing unit |
+| C. Documentation above the definition | TS-1, RS-1, KT, JV, C; S6 | A changed doc comment above a definition is a change of that unit | yes: attach the comment and attribute lines directly above a unit to it | test (`test_unit_texts.py`): the cut of a TypeScript text with a made-up outline. No real language server of these languages has been asked, and no test runs a review of such a file from the save to the mark |
 | D. A use the language server explains away | PY-5 (a structural Protocol), RS-10 (`cfg` variants), the variant of TS-4 | A call that resolves to another definition of the same name still reaches the changed unit | no, for now: it needs knowledge of one language's typing. A cheaper safe rule may exist (keep such a hit for the judge model) | no |
 | E. A constant or a field | PY-7 (a module constant's value), PY-6 (a documented dataclass field) | The functions of other files that read it are judged again | open: the word edge works inside one file. Across files it needs constants and fields as units, which the outline may name | inside the file: test (S15). Across files: no |
 | F. A call nobody writes | RS-5 (`Drop`, `Deref`, `Display`), C-4 (destructors, operators), PY-8 and HON-3 (pytest fixtures), JV-3 (`@BeforeEach`) | The code that triggers the call is judged again | no: it needs rules of one language or framework | no. The unit itself is judged, and the unit around it |
@@ -111,8 +111,8 @@ changed.
 
 In the order Claude proposes:
 
-1. Group C (documentation above the definition): small, and without it TypeScript, Rust,
-   Kotlin, Java and C lose the most common contract change.
+1. Group C (documentation above the definition): built on 2026-12-04 in
+   `calu.unit_texts`; open is a run with a real language server of such a language.
 2. Group A (the contract reaches the implementations).
 3. Group I: a run with Claude Haiku over those scenarios, and S18.
 4. Groups J and K, S5, S13 (the restart).

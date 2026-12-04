@@ -3,7 +3,8 @@
 Part of the per-unit honesty review (`agent/records/notes/unit-graph-design.md`, section 2).
 A file's units are its functions, methods and classes as a code navigator outlines them
 (`calu.refindex.navigator.OutlineUnit`), and its top level, named "". The own text of a
-unit is the lines of its range without the lines of the units inside it:
+unit is the lines of its range without the lines of the units inside it. The comment and
+attribute lines directly above a unit belong to it too (`ABOVE_STARTS`).
 
     1  import os                       ""
     2  class Greeter:                  Greeter
@@ -27,6 +28,15 @@ from calu.refindex.navigator import OutlineUnit
 
 TOP = ""
 """The name of the unit that is a file's top level: its lines outside every other unit."""
+
+ABOVE_STARTS = ("//", "/*", "*", "#", "--", "@")
+"""The line starts that belong to the definition below them when they stand directly above it.
+
+They are the starts of a line comment and of a line of a block comment in most languages,
+which covers a doc comment. They are also the starts of an attribute or annotation
+(`#[derive(...)]`, `@Override`). A navigator may leave such lines out of the unit's range.
+A docstring's quotes are not in the list: a class's docstring can stand directly above its
+first method."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +67,9 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         Name -> the unit, the top level first, then the units by first line, an outer one
         before the ones inside it. The top level is always there, also with no line. A
         line that several units span belongs to the innermost; of two units with the same
-        lines, the later one of `outline` counts as the inner one.
+        lines, the later one of `outline` counts as the inner one. The lines directly
+        above a unit's first line that begin with one of `ABOVE_STARTS` belong to the
+        unit too, unless a unit other than the enclosing one spans them.
     """
     lines = text.splitlines()
     spans: list[tuple[str, int, int]] = []
@@ -74,12 +86,22 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         spans.append((unit.name if number == 1 else f"{unit.name}#{number}", first, last))
     owner = [TOP] * len(lines)
     parents: dict[str, str] = {}
-    starts: dict[int, list[str]] = {}
     for name, first, last in spans:
         # Outer units come first, so the owner of the first line so far is the parent.
         parents[name] = owner[first - 1]
-        starts.setdefault(first, []).append(name)
         owner[first - 1 : last] = [name] * (last - first + 1)
+    starts: dict[int, list[str]] = {}
+    for name, first, _last in spans:
+        # The comment and attribute lines directly above a unit are its documentation.
+        begin = first
+        while (
+            begin > 1
+            and owner[begin - 2] == parents[name]
+            and lines[begin - 2].lstrip().startswith(ABOVE_STARTS)
+        ):
+            begin -= 1
+            owner[begin - 1] = name
+        starts.setdefault(begin, []).append(name)
     parts: dict[str, list[str]] = {TOP: [], **{name: [] for name, _first, _last in spans}}
     for number, line in enumerate(lines, start=1):
         for name in starts.get(number, ()):
