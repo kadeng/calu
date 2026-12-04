@@ -42,6 +42,7 @@ import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
 import { CLAUDE_DOCS_URL } from './shared/bootstrap';
 import { statusBarEntry } from './shared/chatModel';
+import { ARC_VIEW_ID, ArcViewProvider } from './arc/arcView';
 import type { ChatSettings, WebviewMessage } from './shared/messages';
 import { rootInstallCommand } from './shared/serverCommand';
 import type { FixAction } from './shared/settingsModel';
@@ -534,6 +535,11 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     settings: readQuestionSettings,
     log: (line) => output.appendLine(line),
   });
+
+  // ARC: the chat channels of agents and people, in a panel of their own, through the bridge
+  // of the folder whose chat is in front (`arc/arcView.ts`).
+  const arc = new ArcViewProvider(context.extensionUri, () => (panes.front.folder ? panes.front.bridge : undefined));
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider(ARC_VIEW_ID, arc), arc);
 
   // ---------------------------------------------------------------- registrations
 

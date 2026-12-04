@@ -24,6 +24,7 @@ import type {
   RequestResults,
   SessionSnapshot,
 } from './protocol.generated';
+import type { ArcLineResult, ArcSnapshot } from './shared/arc';
 
 // ------------------------------------------------------------------ error codes
 
@@ -448,6 +449,10 @@ export interface BridgeRequestParams {
   'ide.question.stop': { question_id: string };
   /** Ends a thread's session. */
   'ide.question.close': { question_id: string };
+  /** ARC's chat channels: what the ARC view shows; `channel` chooses the one in view. */
+  'ide.arc.snapshot': { channel?: string } & WithPassword;
+  /** ARC: a line the person typed in the view, carried out as `calu arc` would. */
+  'ide.arc.line': { channel: string; line: string } & WithPassword;
   /** The answer to an `ide.question.lookup` notification: `result`, or `error` (a message). */
   'ide.question.lookup_result': { lookup_id: string; result?: LookupResult; error?: string };
   'ide.shutdown': Record<string, never>;
@@ -485,6 +490,8 @@ export interface BridgeRequestResults {
   'ide.question.stop': Record<string, never>;
   'ide.question.close': Record<string, never>;
   'ide.question.lookup_result': Record<string, never>;
+  'ide.arc.snapshot': ArcSnapshot;
+  'ide.arc.line': ArcLineResult;
   'ide.shutdown': Record<string, never>;
 }
 
