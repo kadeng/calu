@@ -5,8 +5,13 @@ mounted, and runs Calu and Claude Code inside it. The database stays on the host
 way to try Calu without installing it next to your own work, and to keep the sessions of
 several repositories apart, one container each.
 
-The image contains nothing of Calu or Claude Code: Ubuntu 24.04, uv, git and curl. Calu is
-installed afterwards from the host, by `calu container join`, in the host's version. Claude
+`calu container create` does the container part of this from inside Calu, and `calu wizard`
+guides through the whole setup with Claude, every command waiting for your approval
+([Calu wizard](../../DOCUMENTATION.md#calu-wizard)). This example shows the same steps as a
+shell script and commands you run yourself.
+
+The image contains nothing of Calu or Claude Code: Ubuntu 24.04, uv, git, curl and tmux. Calu
+is installed afterwards from the host, by `calu container join`, in the host's version. Claude
 Code needs no installation of its own, because Calu starts the copy that comes with its Agent
 SDK.
 
@@ -23,8 +28,8 @@ host: calu setup (the database), calu container join, calu sessions, calu web
 
 | File | Content |
 |---|---|
-| [`Dockerfile`](Dockerfile) | Ubuntu 24.04 with uv 0.12.23 (the version Calu's installer pins), git, curl. The build argument `CALU_USER` adds an unprivileged user |
 | [`create-container.sh`](create-container.sh) | Asks for the container's name, the repository's URL and the path on the host; clones, builds the image, creates the container, and prints the next commands |
+| [`src/calu/defaults/container/Dockerfile`](../../src/calu/defaults/container/Dockerfile) | Calu's image, the one the wizard builds too: Ubuntu 24.04 with uv 0.12.23 (the version Calu's installer pins), git, curl, tmux and tzdata. The build argument `CALU_USER` adds an unprivileged user |
 
 ## What you need on the host
 

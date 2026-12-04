@@ -85,6 +85,7 @@ import psycopg
 from calu import (
     admin,
     asuser,
+    container_tools,
     containers,
     doctor,
     herd,
@@ -96,6 +97,7 @@ from calu import (
     servers,
     session_requests,
     temp_rules,
+    wizard,
 )
 from calu import keys as db_keys
 from calu.acp import serve_acp
@@ -123,6 +125,7 @@ from calu.db import place as db_place
 from calu.db import rds as rds_auth
 from calu.db.connection import open_stored
 from calu.db.target import (
+    DockerBlock,
     PasswordAuth,
     RdsIamAuth,
     Target,
@@ -2488,8 +2491,14 @@ def cmd_container(
     store: CredentialStore,
     run: containers.Runner = containers.run_command,
     fetch: Callable[[str], str] = containers.fetch_installer,
+    terminal: container_tools.Terminal = container_tools.run_on_terminal,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Join a running dev container to the local database, or list the joined ones.
+    """Join a container to the local database, list the joined ones, or prepare a container.
+
+    `join` and `list` use the database (and ask for the user password); the other actions
+    use only Docker, ask nothing and are `_container_step` (`calu.container_tools`):
+    `status`, `create`, `add-user`, `install` and `serve`.
 
     `join NAME` does steps 1 to 7 of `agent/records/notes/dev-containers-design.md`,
     section 5.2 (`calu.containers`):
@@ -2509,23 +2518,29 @@ def cmd_container(
     then a line per step as it runs, then the plan's other notes.
 
     Args:
-        args: Parsed arguments (`action`, `name`, `yes`, `no_install`, `calu_source`,
-            `calu_ref`).
+        args: Parsed arguments: `action`, and the options of that action (`join`: `name`,
+            `yes`, `no_install`, `calu_source`, `calu_ref`; the others: `_container_step`).
         store: The credential store.
         run: Runs docker (tests pass a fake).
         fetch: Downloads `install.sh` (tests pass a fake).
+        terminal: Runs `git clone` and `docker build` of `create` (tests pass a fake).
+        sleep: Waits while `serve --stop` lets a server end (tests pass a fake).
 
     Raises:
-        CliError: If NAME is missing or given to `list`, `--yes` and `--no-install` are both
-            given, the database is not calu's local one or holds no database yet, or a step
-            cannot be done (`containers.ContainerError`).
+        CliError: If `--yes` and `--no-install` are both given, the database is not calu's
+            local one or holds no database yet, or a step cannot be done
+            (`containers.ContainerError`).
         CredentialError: On a wrong password.
         local_db.DockerError: If the database cannot be started.
         psycopg.Error: On database errors.
     """
+    if args.action not in ("join", "list"):
+        try:
+            _container_step(args, run, terminal, sleep)
+        except containers.ContainerError as exc:
+            raise CliError(str(exc)) from None
+        return
     if args.action == "list":
-        if args.name:
-            raise CliError("container list takes no NAME")
 
         async def show(db: Db) -> str:
             """List the rows.
@@ -2541,14 +2556,142 @@ def cmd_container(
 
         _herd_command(store, show)
         return
-    if not args.name:
-        raise CliError("container join needs the NAME of a running container")
     if args.yes and args.no_install:
         raise CliError("--yes and --no-install contradict each other; give one of them")
     try:
         _join_container(args, store, run, fetch)
     except containers.ContainerError as exc:
         raise CliError(str(exc)) from None
+
+
+def _local_database(store: CredentialStore, command: str) -> DockerBlock:
+    """Return the stored local database in Docker, which the container commands need.
+
+    Side effects: asks for the user password if the `db-admin` entry has one and none was
+    typed in this command (`_db_admin_target`).
+
+    Args:
+        store: The credential store.
+        command: The command that needs it, for the messages.
+
+    Returns:
+        The stored database's Docker settings (port, data directory, restart choice).
+
+    Raises:
+        CliError: If the stored database is not calu's local one in Docker or holds no
+            database yet, or as `_db_admin_target`.
+        CredentialError: If the store is corrupt or the password is wrong.
+        TargetError: If the entry holds no database login this version can read.
+    """
+    owner = _db_admin_target(store)
+    block = owner.docker
+    if block is None:
+        raise CliError(
+            f"{command} needs calu's local database in Docker, and the stored one is "
+            f"{owner.place}; `calu setup --database docker` sets one up"
+        )
+    if not local_db.initialized(block.data):
+        raise CliError(f"{block.data} holds no database yet; `calu setup` creates it")
+    return block
+
+
+def _container_step(
+    args: argparse.Namespace,
+    run: containers.Runner,
+    terminal: container_tools.Terminal,
+    sleep: Callable[[float], None],
+) -> None:
+    """Carry out one of the steps of `calu container` that use only Docker and ask nothing.
+
+    - `status [NAME] [--json]`: the host's containers without calu's database, or one in
+      detail; changes nothing.
+    - `create NAME --folder DIR [--clone URL] [--mount PATH] [--user USER [--uid --gid]]
+      [--no-sandbox-support]`: the folder (cloned or empty), calu's image, the container.
+    - `add-user NAME USER [--uid --gid]`: an unprivileged user in a running container.
+    - `install NAME PROGRAM...`: programs with the container's package manager.
+    - `serve NAME --user USER --projects DIR`: `calu serve` started detached in the tmux
+      session "calu"; `--status` says what the session holds; `--stop` ends it with Ctrl-C.
+
+    Prints what was done, and the next step a person has to take where there is one.
+
+    Args:
+        args: Parsed arguments of that action.
+        run: Runs docker.
+        terminal: Runs `git clone` and `docker build`.
+        sleep: Waits while a server ends.
+
+    Raises:
+        CliError: If the options contradict each other.
+        containers.ContainerError: If Docker does not answer or a step cannot be done.
+    """
+    container_tools.check_docker(run)
+    names = local_db.names()
+    if args.action == "status":
+        if args.name:
+            found = container_tools.details(run, names, args.name)
+            print(container_tools.as_json(found) if args.json else found.text())
+        else:
+            listed = container_tools.list_containers(run, names)
+            if args.json:
+                print(container_tools.as_json(listed))
+            else:
+                print("\n".join(item.line() for item in listed) or "no container")
+        return
+    name = args.name
+    if args.action == "create":
+        folder = Path(args.folder).expanduser().resolve()
+        user = None
+        if args.user:
+            default = container_tools.default_ids(folder)
+            ids = (args.uid or default[0], args.gid or default[1])
+            user = container_tools.NewUser(args.user, *ids)
+        elif args.uid or args.gid:
+            raise CliError("--uid and --gid go with --user")
+        target = args.mount or f"{container_tools.PROJECTS}/{folder.name}"
+        spec = container_tools.NewContainer(
+            name,
+            folder,
+            target,
+            user,
+            not args.no_sandbox_support,
+            container_tools.uses_apparmor(run),
+        )
+        container_tools.check_new(run, spec, args.clone)
+        container_tools.create(spec, run, terminal, args.clone)
+        print(f"{name} runs; {folder} is {target} in it (projects directory {spec.projects})")
+        print(f"next, on the host: calu container join {name}")
+        return
+    if args.action == "add-user":
+        if not container_tools.USER_PATTERN.match(args.user) or args.user == "root":
+            raise CliError(f"{args.user!r}: lower-case letters, digits, '_' and '-'")
+        default = container_tools.default_ids(None)
+        user = container_tools.NewUser(args.user, args.uid or default[0], args.gid or default[1])
+        container_tools.add_user(run, name, user)
+        print(f"{name}: user {user.name} created (uid {user.uid}, gid {user.gid})")
+        return
+    if args.action == "install":
+        done = container_tools.install(run, name, args.programs)
+        print(f"{name}: installed {', '.join(done)}" if done else f"{name}: all there already")
+        return
+    if args.status:
+        print(
+            f"{name}: tmux session {container_tools.SESSION!r}: "
+            f"{container_tools.server_state(run, name)}"
+        )
+        return
+    attach = shlex.join(container_tools.attach_command(name))
+    if args.stop:
+        closed = container_tools.stop_server(run, name, sleep)
+        print(f"{name}: calu serve stopped" if closed else f"{name}: no server session")
+        return
+    if not args.user or not args.projects:
+        raise CliError("serve needs --user and --projects (or --status, --stop)")
+    container_tools.start_server(run, name, args.user, args.projects)
+    print(
+        f"{name}: calu serve started in the tmux session {container_tools.SESSION!r}; it waits "
+        f"for the calu user password.\nA person attaches, types it, and detaches with "
+        f"{container_tools.DETACH_KEYS}:\n  {attach}"
+    )
 
 
 def _join_container(
@@ -2574,15 +2717,7 @@ def _join_container(
     """
     name = args.name
     names = local_db.names()
-    owner = _db_admin_target(store)
-    block = owner.docker
-    if block is None:
-        raise CliError(
-            f"calu container join needs calu's local database in Docker, and the stored one is "
-            f"{owner.place}; `calu setup --database docker` sets one up"
-        )
-    if not local_db.initialized(block.data):
-        raise CliError(f"{block.data} holds no database yet; `calu setup` creates it")
+    block = _local_database(store, "calu container join")
     login = load_target(store, logins.USER, logins.USER_PROMPT)
     password = _typed.get("user", "") if store.needs_password(logins.USER) else None
     print(f"step 1: the local database runs on the network {names.network} as {names.alias}")
@@ -4769,6 +4904,61 @@ def _token_from_file(args: argparse.Namespace) -> None:
     args.token = token
 
 
+def _without_checker_keys(
+    environ: Mapping[str, str], hidden: Collection[str] | None = None
+) -> dict[str, str]:
+    """Return calu's environment without the variables Claude Code must not see.
+
+    Args:
+        environ: calu's environment.
+        hidden: Names of the variables to leave out; None takes `PROVIDER_KEYS` and the names
+            defined in calu's env file (`user_env_file`), which `main` loaded.
+
+    Returns:
+        A copy of `environ` without them.
+    """
+    if hidden is None:
+        from dotenv import dotenv_values
+
+        hidden = set(PROVIDER_KEYS)
+        if user_env_file().is_file():
+            hidden |= set(dotenv_values(user_env_file()))
+    return {name: value for name, value in environ.items() if name not in hidden}
+
+
+def cmd_wizard(
+    args: argparse.Namespace,
+    store: CredentialStore,
+    execute: Callable[[str, list[str], Mapping[str, str]], object] = os.execve,
+) -> None:
+    """Start Claude Code's own terminal UI with calu's setup skills (`calu.wizard`).
+
+    It is not a calu session: Claude Code runs as this user with this user's Claude Code
+    login, every command and write waits for the person's approval, and auto mode and the
+    bypass of permission prompts are locked off. The environment it gets is this process's
+    without calu's checker keys (`_without_checker_keys`).
+
+    Args:
+        args: Parsed arguments: `request`, the words of the first message (may be empty).
+        store: Unused; the wizard uses no credential of calu's.
+        execute: Replaces this process with Claude Code (tests pass a fake).
+
+    Raises:
+        CliError: Without a terminal, or if Claude Code or calu's plugins cannot be found or
+            Claude Code cannot be started.
+    """
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise CliError("calu wizard is Claude Code's terminal UI and needs a terminal")
+    try:
+        claude = claude_path(None)
+        environment = _without_checker_keys(os.environ)
+        wizard.start(args.request, claude, environment, execute)
+    except LaunchError as exc:
+        raise CliError(str(exc)) from exc
+    except OSError as exc:
+        raise CliError(f"cannot start Claude Code: {exc}") from exc
+
+
 def claude_login_command(
     action: str,
     method: str | None,
@@ -4807,15 +4997,7 @@ def claude_login_command(
         arguments.append(f"--{method}")
     if action == "status":
         arguments.append("--text")
-    if hidden is None:
-        from dotenv import dotenv_values
-
-        from calu.config import PROVIDER_KEYS, user_env_file
-
-        hidden = set(PROVIDER_KEYS)
-        if user_env_file().is_file():
-            hidden |= set(dotenv_values(user_env_file()))
-    environment = {name: value for name, value in environ.items() if name not in hidden}
+    environment = _without_checker_keys(environ, hidden)
     if run_as is None:
         return [claude, *arguments], environment
     environment[LAUNCH_ENV] = run_as.spec(claude).dump()
@@ -8101,6 +8283,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from-sudo", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(handler=cmd_login)
 
+    p = sub.add_parser(
+        "wizard",
+        help="Claude Code with calu's setup skills (containers, configuration); you approve "
+        "every step",
+        description="Start Claude Code's own terminal UI, not a calu session, with the skills "
+        "for setting up calu in a container and for calu's configuration. It runs as you, "
+        "with your Claude Code login, in this directory. Every command and every write waits "
+        "for your approval; auto mode and the bypass of permission prompts are locked off. "
+        "Steps that need the calu user password, a key or sudo are yours to run.",
+    )
+    p.add_argument(
+        "request",
+        nargs="*",
+        help="the first message, e.g. `set up calu in a container for this project` "
+        "(default: Claude asks what to set up)",
+    )
+    p.set_defaults(handler=cmd_wizard)
+
     p = sub.add_parser("acp", help="serve a running session to an ACP editor (stdin/stdout)")
     p.add_argument(
         "address",
@@ -8556,31 +8756,92 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "container",
         help="dev containers that use this machine's local calu database",
-        description="Join a running dev container to calu's local database: its network, "
-        "calu in the host's version, the user login, a check (DOCUMENTATION.md, \"In a dev "
-        'container"). `list` shows the joined containers.',
-    )
-    p.add_argument("action", choices=["join", "list"])
-    p.add_argument("name", nargs="?", help="join: the running container's name or id")
-    p.add_argument(
-        "--yes", action="store_true", help="join: install missing Claude Code, socat, bubblewrap"
-    )
-    p.add_argument(
-        "--no-install",
-        action="store_true",
-        help="join: install none of them; print the commands instead",
-    )
-    p.add_argument(
-        "--calu-source",
-        metavar="URL",
-        help="join: the git repository to install calu from (default: the host's)",
-    )
-    p.add_argument(
-        "--calu-ref",
-        metavar="REF",
-        help="join: the branch, tag or commit to install (default: the host's commit)",
+        description="Prepare a long-running container for calu and join it to calu's local "
+        'database (DOCUMENTATION.md, "In a dev container"). `join` and `list` use the '
+        "database; the other actions use only Docker and ask nothing, so that `calu wizard` "
+        "can call them.",
     )
     p.set_defaults(handler=cmd_container)
+    actions = p.add_subparsers(dest="action", required=True, metavar="ACTION")
+    q = actions.add_parser(
+        "join",
+        help="join a running container: network, calu in the host's version, the user login",
+    )
+    q.add_argument("name", help="the running container's name or id")
+    q.add_argument(
+        "--yes", action="store_true", help="install missing Claude Code, socat, bubblewrap"
+    )
+    q.add_argument(
+        "--no-install", action="store_true", help="install none of them; print the commands"
+    )
+    q.add_argument(
+        "--calu-source",
+        metavar="URL",
+        help="the git repository to install calu from (default: the host's)",
+    )
+    q.add_argument(
+        "--calu-ref",
+        metavar="REF",
+        help="the branch, tag or commit to install (default: the host's commit)",
+    )
+    actions.add_parser("list", help="the joined containers (from the database)")
+    q = actions.add_parser(
+        "status", help="the host's containers, or one in detail; changes nothing"
+    )
+    q.add_argument("name", nargs="?", help="a container to describe in detail")
+    q.add_argument("--json", action="store_true", help="print JSON")
+    q = actions.add_parser(
+        "create", help="a new container from calu's image, with a project folder mounted"
+    )
+    q.add_argument("name", help="the new container's name")
+    q.add_argument("--folder", required=True, metavar="DIR", help="the project folder on the host")
+    q.add_argument(
+        "--clone", metavar="URL", help="clone this git repository into the (empty) folder first"
+    )
+    q.add_argument(
+        "--mount", metavar="PATH", help="where it is mounted (default: /projects/<folder name>)"
+    )
+    q.add_argument(
+        "--user",
+        metavar="NAME",
+        help="also an unprivileged user for Claude Code (default: root only)",
+    )
+    q.add_argument("--uid", type=int, help="its uid (default: the folder's owner, or yours)")
+    q.add_argument("--gid", type=int, help="its gid (default: as the uid)")
+    q.add_argument(
+        "--no-sandbox-support",
+        action="store_true",
+        help="leave out seccomp, systempaths and apparmor 'unconfined', which Claude Code's "
+        "sandbox needs and which make the container less isolated",
+    )
+    q = actions.add_parser("add-user", help="an unprivileged user in a running container")
+    q.add_argument("name", help="the container")
+    q.add_argument("user", help="the new user's name")
+    q.add_argument("--uid", type=int, help="its uid (default: yours, or 1000)")
+    q.add_argument("--gid", type=int, help="its gid (default: yours, or 1000)")
+    q = actions.add_parser(
+        "install", help="install programs in a running container with its package manager"
+    )
+    q.add_argument("name", help="the container")
+    q.add_argument(
+        "programs",
+        nargs="+",
+        choices=sorted(containers.PACKAGES),
+        metavar="PROGRAM",
+        help=f"one or more of {', '.join(sorted(containers.PACKAGES))}",
+    )
+    q = actions.add_parser(
+        "serve",
+        help='calu serve in the container\'s tmux session "calu": start, --status, --stop',
+    )
+    q.add_argument("name", help="the container")
+    q.add_argument("--user", metavar="USER", help="the user Claude Code runs as (start)")
+    q.add_argument("--projects", metavar="DIR", help="the projects directory (start)")
+    serve_choice = q.add_mutually_exclusive_group()
+    serve_choice.add_argument("--status", action="store_true", help="what the session holds")
+    serve_choice.add_argument(
+        "--stop", action="store_true", help="end the server with Ctrl-C and close the session"
+    )
 
     p = sub.add_parser(
         "keys",

@@ -12,8 +12,9 @@
 # What it does, in this order:
 #   1. clones the repository into the path on the host, with your own git and credentials;
 #      an existing checkout of the same repository there is used as it is
-#   2. builds the image of the Dockerfile next to this script (Ubuntu 24.04 with uv, nothing
-#      of calu or Claude Code)
+#   2. builds calu's image from src/calu/defaults/container/Dockerfile of this checkout, the
+#      one `calu container wizard` builds (Ubuntu 24.04 with uv and tmux, nothing of calu
+#      or Claude Code), sent to `docker build -` on standard input
 #   3. creates the container, started with --restart unless-stopped, so it runs until you
 #      stop it and comes back after a reboot:
 #        the checkout       bind-mounted at /projects/<basename of the path>
@@ -38,6 +39,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dockerfile="$here/../../src/calu/defaults/container/Dockerfile"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -107,17 +109,18 @@ else
     git clone -- "$repo" "$path"
 fi
 
-# 2. The image.
+# 2. The image: the tags are those `calu container wizard` gives the same builds.
+[ -f "$dockerfile" ] || die "$dockerfile is missing; run this script from a calu checkout"
 if [ -n "$user" ]; then
-    image="calu-dockerized:$user-$(id -u)-$(id -g)"
+    image="calu-container:$user-$(id -u)-$(id -g)"
     home="/home/$user"
     build_args=(--build-arg "CALU_USER=$user" --build-arg "CALU_UID=$(id -u)" --build-arg "CALU_GID=$(id -g)")
 else
-    image="calu-dockerized:root"
+    image="calu-container:root"
     home="/root"
     build_args=()
 fi
-docker build -t "$image" "${build_args[@]}" "$here"
+docker build -t "$image" "${build_args[@]}" - <"$dockerfile"
 
 # 3. The container.
 security=()
