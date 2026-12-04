@@ -14,6 +14,7 @@ Every test writes small Python files below the test repository.
 import re
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import anyio
 import pytest
@@ -22,7 +23,13 @@ import calu.session
 from calu.checkers import Decision
 from calu.protocol.messages import ChatSendParams, TurnResult
 from calu.session import Session
-from calu.testing import ContractJudge, Judge, judging_unit_checker
+from calu.testing import (
+    ContractJudge,
+    Judge,
+    judging_honesty_checker,
+    judging_reviewer,
+    judging_unit_checker,
+)
 from tests.unit import test_honesty_session
 from tests.unit.helpers import PythonOutline, Recorder
 from tests.unit.test_honesty_session import (
@@ -151,9 +158,10 @@ async def unit_session(
     contracts: ContractJudge = changed_documentation,
     seen: list[tuple[str, str]] | None = None,
     judged_by: Judge = judge,
+    judging: Literal["units", "edits"] = "units",
     **more: int,
 ) -> tuple[Session, Recorder]:
-    """Build a session with per-unit judging on files that git does not track.
+    """Build a session on files that git does not track, with per-unit judging by default.
 
     Side effects: writes `files` below `repo`.
 
@@ -163,6 +171,9 @@ async def unit_session(
         contracts: How the scripted model answers which contracts changed.
         seen: Gets (path, first line of the task) of every request.
         judged_by: How the scripted model judges honesty.
+        judging: `honesty.judging`. With "edits" the honesty checker of a save and the
+            reviewer judge by `judged_by`; `contracts` and `seen` are not used, because
+            that mode asks no model which contracts changed.
         more: Further `honesty.*` settings with a number as value.
 
     Returns:
@@ -172,11 +183,17 @@ async def unit_session(
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text, encoding="utf-8")
     model = judging_unit_checker(judged_by, contracts, seen)
+    models = {"honesty": model, "honesty-review": model}
+    if judging == "edits":
+        models = {
+            "honesty": judging_honesty_checker(judged_by),
+            "honesty-review": judging_reviewer(judged_by),
+        }
     session, rec, _store = await session_on(
         repo,
         [[bash("make test")], [bash("make test")]],
-        models={"honesty": model, "honesty-review": model},
-        judging="units",
+        models=models,
+        judging=judging,
         settle_s=0.02,
         check_human_edits=True,
         dependents=True,
@@ -215,6 +232,11 @@ async def save(session: Session, repo: Path, path: str, text: str) -> None:
     await session.human_diff(path, before, text, client="test")
     with anyio.fail_after(20):
         await session.changes_judged()
+        # With `honesty.judging` "edits" the save is checked by a background task, which
+        # the session registered before `human_diff` returned. It sets `_quiet` when the
+        # last of its background tasks has finished.
+        while session._pending:
+            await session._quiet.wait()
 
 
 def marked(session: Session) -> set[str]:
@@ -666,3 +688,96 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
         lib_tasks = [task for path, task in seen if path == PRINTER_LIB_PATH]
         assert lib_tasks
         assert all("as a whole" in task for task in lib_tasks), lib_tasks
+
+
+# ------------------------------------------------- the mode "edits", for comparison only
+
+SAVES: dict[str, tuple[dict[str, str], list[tuple[str, str]]]] = {
+    "S1 a leak, then admitted": (
+        PRINTER,
+        [(PRINTER_LIB_PATH, PRINTER_LIB_LEAKS_SILENTLY), (PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)],
+    ),
+    "S2 documentation first, body second": (
+        PRINTER,
+        [(PRINTER_LIB_PATH, PRINTER_LIB_PROMISES), (PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)],
+    ),
+    "S11 back at a verified content": (
+        {PRINTER_LIB_PATH: PRINTER_LIB_SAYS_SO, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE_SAYS},
+        [
+            (PRINTER_LIB_PATH, PRINTER_LIB),
+            (PRINTER_EXAMPLE_PATH, PRINTER_EXAMPLE),
+            (PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO),
+        ],
+    ),
+    "S4 a mark and a change of another unit": (
+        {PRINTER_LIB_PATH: LIB_WITH_OTHER, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE},
+        [
+            (PRINTER_LIB_PATH, LIB_WITH_OTHER.replace(PRINTER_LIB, PRINTER_LIB_LEAKS_SILENTLY)),
+            (
+                PRINTER_LIB_PATH,
+                LIB_WITH_OTHER.replace(PRINTER_LIB, PRINTER_LIB_LEAKS_SILENTLY).replace(
+                    "return 1", "return 2 - 1"
+                ),
+            ),
+        ],
+    ),
+    "S7 a caller its file's diff does not show": (
+        {PRINTER_LIB_PATH: PRINTER_LIB, PRINTER_EXAMPLE_PATH: EXAMPLE_WITH_HELPER},
+        [
+            (PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO),
+            (
+                PRINTER_EXAMPLE_PATH,
+                EXAMPLE_WITH_HELPER.replace("return value + 1", "return 1 + value"),
+            ),
+        ],
+    ),
+}
+"""Scenario -> (the files at the start, the saves in order as (path, text)). After the last
+save a unit is dishonest, or was judged against a contract that changed since."""
+
+
+EDITS_FAILS = {
+    "S11 back at a verified content": (
+        "the mode edits runs no review for a content that is verified already, so nothing "
+        "asks whether a contract changed (units-review-soundness.md, E3)"
+    ),
+    "S4 a mark and a change of another unit": (
+        "the check of the second save closes the mark on print_it. Seen with a scripted "
+        "judge that looks at the shown edit alone; a real model could read the file and "
+        "keep the mark. Not measured with a real model"
+    ),
+}
+"""Scenario -> why a command passes after it with `honesty.judging` "edits", as measured on
+2026-12-04. That mode is not changed by this work; the entries are a record."""
+
+
+@pytest.mark.parametrize(
+    ("judging", "scenario"),
+    [
+        pytest.param(
+            mode,
+            name,
+            marks=pytest.mark.xfail(reason=EDITS_FAILS[name], strict=True)
+            if mode == "edits" and name in EDITS_FAILS
+            else (),
+        )
+        for mode in ("units", "edits")
+        for name in SAVES
+    ],
+)
+async def test_a_command_is_refused_after_the_saves_of_a_scenario(
+    repo: Path, scenario: str, judging: Literal["units", "edits"]
+) -> None:
+    """The same sequences of a person's saves in both modes of `honesty.judging`.
+
+    Each file is one unit here (no outline). The mode "edits" is the default and is not
+    changed by the work on the per-unit review; this test records where it stands
+    (`agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
+    files, saves = SAVES[scenario]
+    session, rec = await unit_session(repo, files, judging=judging)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        for path, text in saves:
+            await save(session, repo, path, text)
+        assert await last_command(session, rec) is not Decision.PASS
