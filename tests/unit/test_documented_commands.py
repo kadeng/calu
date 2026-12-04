@@ -30,6 +30,7 @@ DOCUMENTS = [
     "docs/CONFIGURATION.md",
     "AGENTS.md",
     "agent/records/HANDOFF.md",
+    "examples/dockerized/README.md",
 ]
 FENCE = re.compile(r"^\s*(?:```|~~~)")
 """The opening or closing line of a fenced code block."""
