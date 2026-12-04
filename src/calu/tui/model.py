@@ -71,6 +71,7 @@ HANDLED: frozenset[str] = frozenset(
         "auto_escalate.changed",
         "pause.changed",
         "statusbar.update",
+        "arc.message",
         "permission_mode.changed",
         "honesty.update",
         "usage.update",
@@ -1569,6 +1570,14 @@ class SessionModel:
             case m.StatusbarUpdate():
                 self.statusbar = m.StatusbarInfo.model_validate(event.model_dump())
                 change.status = True
+            case m.ArcMessage():
+                # A message of an ARC chat channel. This client has no item of its own for
+                # it yet: a live one is a notice, a replayed one is not shown.
+                if time is not None:
+                    who = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
+                    change.notices.append(
+                        Notice(_short(f"{event.channel} {who} {event.text}", 200))
+                    )
             case m.PermissionModeChanged():
                 self.permission_mode = event.mode
                 change.status = True

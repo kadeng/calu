@@ -10,6 +10,7 @@ from calu.arc.model import (
     message_text,
     nick_from,
     nick_name,
+    tagged,
     topic_text,
 )
 
@@ -29,6 +30,16 @@ def test_a_nick_is_lower_case_and_may_be_typed_with_an_at_sign() -> None:
     for bad in ("", "a b", "a" * 25, "näme", "a:b"):
         with pytest.raises(ArcError, match="no nick"):
             nick_name(bad)
+
+
+def test_notify_is_a_tag_for_everybody_and_no_nick() -> None:
+    with pytest.raises(ArcError, match="cannot be a nick"):
+        nick_name("Notify")
+    assert tagged("@notify: main is red", "notify") and tagged("hey @NOTIFY", "Notify")
+    assert tagged("(@3f2a9c11)", "3f2a9c11")
+    for text in ("notify me", "mail a@notify.org", "@notify-me", "@@notify", "@notifyall"):
+        assert not tagged(text, "notify")
+    assert not tagged("@ anything", "")
 
 
 def test_a_nick_is_made_from_any_name() -> None:

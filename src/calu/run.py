@@ -64,6 +64,7 @@ import psycopg
 from pydantic import ValidationError
 
 from calu import asuser, herd, keys, localsocket, preflight
+from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.claude.runner import ClaudeRunner, Fork
 from calu.claude.transcripts import turn_texts, user_inputs
@@ -80,8 +81,10 @@ from calu.db import (
     LoginRefused,
     Notifier,
 )
+from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
 from calu.launch import RunAs
 from calu.protocol.messages import (
+    ArcMessage,
     AssistantText,
     AssistantThinking,
     AutoEscalateChanged,
@@ -499,6 +502,10 @@ def format_event(event: Event) -> str | None:
             on = [name for name, held in event.settings.model_dump().items() if held]
             waits = ", ".join(on) if on else "nothing beyond what the checkers escalate"
             return f"*** what waits for a human: {waits}"
+        case ArcMessage():
+            # A channel message of ARC; the store refuses control characters in its text.
+            line = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
+            return f"[{event.channel}] {line} {event.text}"
         case PauseChanged():
             by = f" by {event.client}" if event.client else ""
             if event.paused and event.until is not None:
@@ -1136,6 +1143,10 @@ async def _run(
     (`calu.briefing.BRIEFING`). That text names calu by its cover name and not by "calu"
     (`calu.disguise`, requirement 82), so Claude is not told calu's real name.
 
+    The session takes part in ARC, the agent relay chat, through this database: its link
+    gets a store on `db` (`calu.arc.store.DatabaseArcStore`), and the notifications
+    `arc_message` and `arc_changed` make it read its chat channels again.
+
     Args:
         db: Connection for queries; it reconnects by itself.
         notifier: Notifier on the connection for notifications; it reconnects by itself.
@@ -1310,6 +1321,12 @@ async def _run(
     # of this session; the session reads the stored trust again at its next step.
     notifier.on(TRUST_CHANGED, lambda _payload: session.trust_changed())
     notifier.on_listening(session.trust_changed)
+    # ARC, the agent relay chat: the session's link gets the database, and the session reads
+    # its chat channels after each announcement of a message or of a membership change.
+    session.arc.store = DatabaseArcStore(db)
+    notifier.on(ARC_MESSAGE, lambda _payload: session.arc_changed())
+    notifier.on(ARC_CHANGED, lambda _payload: session.arc_changed())
+    notifier.on_listening(session.arc_changed)
     # A change committed before LISTEN took effect, or while the listening connection was away,
     # was never announced to this session: look once each time the subscription is in force.
     notifier.on_listening(dirty.hint)

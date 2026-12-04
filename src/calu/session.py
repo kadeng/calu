@@ -139,6 +139,10 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.models import Model
 
 from calu import __version__, asuser, dirty_files, human_diffs, machine
+from calu.arc.commands import PREFIX as ARC_PREFIX
+from calu.arc.link import ArcLink, Delivery
+from calu.arc.model import ArcError
+from calu.arc.model import Message as ChannelMessage
 from calu.briefing import settings_note
 from calu.call_locks import CallLocks
 from calu.change_queue import ChangeQueue
@@ -282,6 +286,8 @@ from calu.protocol.messages import (
     SWITCHABLE_PERMISSION_MODES,
     AgentInfo,
     AgentsUpdate,
+    ArcCommandResult,
+    ArcMessage,
     AssistantText,
     AssistantThinking,
     AutoEscalateChanged,
@@ -359,6 +365,7 @@ from calu.traces import (
     session_directory,
 )
 from calu.traces.finalize import final_redactor, finalize, plans, repository_of
+from calu.traces.redact import redact_deterministic
 from calu.write_sets import WRITE_SET_NOT_REVERTED as WRITE_SET_NOT_REVERTED
 from calu.write_sets import WRITE_SET_NOTE as WRITE_SET_NOTE
 from calu.write_sets import WRITE_SET_PROMPT as WRITE_SET_PROMPT
@@ -434,6 +441,11 @@ CROSS_SESSION_LABEL = "Message from another Claude session, not from the user"
 """Turn entry label of a message from another session (`calu.context.foreign`)."""
 CROSS_SESSION_PENDING = "(content not shown; its narration is pending)"
 CROSS_SESSION_HIDDEN = "(content not shown: it could not be narrated)"
+
+ARC_LABEL = "ARC channel message, not from the user"
+"""Turn entry label of a message of an ARC chat channel (`calu.arc`, `Session._arc_record`).
+The entry is never a "User:" block, and the checkers' instructions treat everything but the
+user's messages as data, so the label alone tells them who wrote it."""
 
 HARNESS_ASKED = (
     "Claude Code's own approval asked for a confirmation; calu's checkers had no objection to "
@@ -1410,6 +1422,20 @@ class Session:
         )
         """The status bar (`statusbar.set`): side questions on a schedule whose answers go to
         every client (`calu.statusbar`); it outlives runs."""
+        self.arc = ArcLink(
+            conversation=lambda: self.session_id,
+            settings=lambda: self.config.arc,
+            leaks=self._arc_leaks,
+            person=session_os_user,
+            default_nick=lambda: self.project or self.workspace.name,
+            names=self._arc_names,
+        )
+        """The session's side of ARC, the agent relay chat (`calu.arc.link`): what its agent
+        posts to chat channels and what they send it. Whoever has the database sets its
+        `store` (`calu.run`); without one the link does nothing. It outlives runs."""
+        self._arc_sent: dict[str, Delivery] = {}
+        """The ARC notes handed to the runner and not yet reported back as received, by
+        their text (`_take_arc_note`, `_arc_wake`, `_arc_arrived`)."""
         self.gate = StepGate(
             workspace,
             self.desk,
@@ -5685,6 +5711,11 @@ class Session:
         time leaves its `sessions` row, which `_run` ends as "failed" or "stopped". It
         records no Claude session id, no fork origin and no inherited turns.
 
+        ARC, the agent relay chat: once the runner is ready, the session reads the chat
+        channels of its conversation (`ArcLink.sync`). A fork is joined into the channels
+        of the conversation it forks from, which writes memberships and join events to the
+        database (`ArcLink.forked`). The first note of the run introduces each channel.
+
         Args:
             tg: Task group that runs the session; it must outlive the session.
             resume_id: Claude session id to resume, or None for a new session.
@@ -5795,6 +5826,14 @@ class Session:
         # `calu run --resume <id>` (test plan M15).
         plain_resume = resume_id if fork is None else None
         await self._record_claude_session(runner.session_id or chosen or plain_resume)
+        # ARC: this run tells the agent about its channels again. A fork joins the channels
+        # of the conversation it forks from; a resume has its memberships already.
+        self._arc_sent.clear()
+        self.arc.begin_run()
+        if fork is not None and resume_id is not None:
+            await self.arc.forked(resume_id)
+        else:
+            await self.arc.sync()
         if self._permission_mode is None and runner.permission_mode is not None:
             # Claude Code reports its mode with the first turn; until then the mode calu
             # started it in is the best a client can be shown.
@@ -6625,6 +6664,9 @@ class Session:
         and the checkers' texts in the reason, `checker_words`) has calu's name replaced
         (`calu.disguise`); the rest of the reason stays as written.
 
+        The result's `main_note` also carries what the session's ARC chat channels have for
+        the main agent (`_take_arc_note`): an introduction, answers, unread channel messages.
+
         Args:
             step: The tool call.
             started: When `pre_tool_use` began (`time.monotonic`). The lock wait and the
@@ -6800,6 +6842,8 @@ class Session:
                     self._take_appeal_note(),
                     self._honesty_notice(),
                     self._take_command_remarks(),
+                    # What the session's chat channels have for the agent (`calu.arc`).
+                    self._take_arc_note(),
                 )
                 if note
             ),
@@ -7907,6 +7951,12 @@ class Session:
         that holds `APPEAL_MARKER` starts an appeal of the open marks (`_appeal_seen`). In
         an appeal, a model can close marks.
 
+        ARC, the agent relay chat, has three places here. A text of the main agent with a
+        `/arc` line is carried out in the background (`_arc_said`), which can post a
+        message to a chat channel. A message from calu that Claude received is searched
+        for ARC's notes (`_arc_arrived`). After a `turn.result` a waiting channel message
+        may start a turn (`_arc_wake`).
+
         After every tool result, the decoy files are compared in the background
         (`_check_decoys`). With `changes.check_edits` "after", an edit of the edit tools is
         then checked as well (`_check_tool_edit`). The status bar counts the interactions
@@ -7926,6 +7976,9 @@ class Session:
             self._marker_seen()
         elif isinstance(event, ToolResult):
             self._results_since_marker += 1
+        if isinstance(event, AssistantText) and event.agent_id is None and ARC_PREFIX in event.text:
+            # A subagent's text is not read for `/arc` lines: only the main agent is a member.
+            self._spawn(self._arc_said, event.text)
         if isinstance(event, PermissionModeChanged):
             # Claude Code's report of its mode; no work of Claude, and repeated reports of the
             # same mode are not passed on.
@@ -7938,10 +7991,16 @@ class Session:
         try:
             match event:
                 case UserInput() if event.source != "user":
-                    self._record_cross_session(event.text, event.source)
+                    # ARC's notes inside it become one entry per channel message; what is
+                    # left of the text is recorded as before.
+                    rest = self._arc_arrived(event.text)
+                    if rest:
+                        self._record_cross_session(rest, event.source)
                 case UserInput():
-                    # The user wrote: calu may start turns for late notes again (`_tell_late`).
+                    # The user wrote: calu may start turns for late notes again (`_tell_late`),
+                    # and so may channel messages of agents (`_arc_wake`).
                     self._late_turns = 0
+                    self.arc.user_spoke()
                     # The checkers judge by the user's words. An image is part of what the
                     # user said and they do not see it, so they are told that there was one.
                     seen = event.text
@@ -8050,6 +8109,8 @@ class Session:
                     # A note that arrived during the turn's last moments has no tool call
                     # left to travel with: it starts a turn, unless a queued message did.
                     await self._tell_late()
+                    # So does a channel message that may wake the session, if it is still idle.
+                    await self._arc_wake()
                 elif not isinstance(event, (UsageUpdate, Log)):
                     # A report about the account's limits is no work of Claude, nor is a
                     # diagnostic line: the one that follows a switch of the permission mode
@@ -8172,6 +8233,204 @@ class Session:
             # The trace of a narrated session holds what the checkers read (D232).
             self.traces.narration(outputs, narration)
         return narration
+
+    # ------------------------------------------------------------------ ARC, agent relay chat
+
+    def _arc_event(self, message: ChannelMessage, own: bool) -> ArcMessage:
+        """Build the event that shows the clients a channel message.
+
+        Args:
+            message: The message as the store holds it.
+            own: True if this session's own agent posted it.
+
+        Returns:
+            The `arc.message` event.
+        """
+        return ArcMessage(
+            id=message.id,
+            channel=message.channel,
+            nick=message.nick,
+            sender=message.sender,
+            kind=message.kind,
+            text=message.text,
+            created_at=message.created_at,
+            own=own,
+        )
+
+    async def _arc_narrate(self, record: StepRecord, head: str, text: str, own: bool) -> None:
+        """Narrate a channel message into its turn entry; never raises.
+
+        Args:
+            record: The entry created by `_arc_record`.
+            head: calu's own words at the start of the entry, which name the channel and
+                the sender.
+            text: The message's text.
+            own: True if this session's own agent wrote it; it is then narrated as Claude's
+                text, else as a channel message of another agent or a person.
+        """
+        narration = await self._narrate_safely([ClaudeOutput("text" if own else "channel", text)])
+        record.summary = head + (narration or CROSS_SESSION_HIDDEN)
+
+    def _arc_record(self, message: ChannelMessage, own: bool = False) -> None:
+        """Record a channel message as an entry of the turn in the checkers' chat log.
+
+        The entry has the label `ARC_LABEL` and is never a "User:" block. calu writes who
+        sent it from the stored row (the channel, the nick, an agent or a person), so the
+        text cannot change that. The text itself is narrated in the background, as a
+        message of another Claude session is. Until then, and with narration off, a
+        placeholder stands for it: a channel message never reaches a checker verbatim.
+
+        Side effects: adds the entry to the context; may fold old turns; starts the
+        narration as a background task.
+
+        Args:
+            message: The message as the store holds it.
+            own: True if this session's own agent posted it.
+        """
+        if own:
+            who = "Claude, this session's agent,"
+        else:
+            who = f"the {'person' if message.sender == 'user' else 'agent'} {message.nick}"
+        said = "wrote" if message.kind in ("say", "me") else "caused the event"
+        head = f"In the ARC channel {message.channel} {who} {said}: "
+        record = StepRecord(tool_name=ARC_LABEL, summary=head + CROSS_SESSION_PENDING)
+        if self.narrator is None:
+            record.summary = head + CROSS_SESSION_HIDDEN
+        self.context.step(record)
+        self._fold_if_due()
+        if self.narrator is not None and self._run_state.tg is not None:
+            self._spawn(self._arc_narrate, record, head, message.text, own)
+
+    async def _arc_said(self, text: str) -> None:
+        """Carry out the `/arc` lines of a text of the main agent (`ArcLink.agent_text`).
+
+        A line that passes the link's checks is posted to its channel. No checker judges
+        it first: a line of text is no tool call. Each posted message is recorded in the
+        checkers' chat log (`_arc_record`) and shown to the clients (`arc.message`). A
+        refused line and an answer wait in the link as a note for the agent. Never raises.
+
+        Args:
+            text: The agent's text.
+        """
+        for message in await self.arc.agent_text(text):
+            self._arc_record(message, own=True)
+            await self._emit_safely(self._arc_event(message, own=True))
+
+    def _take_arc_note(self) -> str:
+        """Take ARC's note for the main agent's next checked tool call (`ArcLink.take`).
+
+        The note holds what the link has to tell: the introduction to a channel, answers
+        to the agent's `/arc` lines, and the channel messages the agent has not read.
+
+        Side effect: remembers the note in `_arc_sent` until the runner reports that
+        Claude received it (`_arc_arrived`).
+
+        Returns:
+            The note; "" if there is nothing to tell.
+        """
+        delivery = self.arc.take()
+        if delivery is None:
+            return ""
+        self._arc_sent[delivery.text] = delivery
+        return delivery.text
+
+    def _arc_arrived(self, text: str) -> str:
+        """Handle the ARC notes inside a message that Claude received from calu.
+
+        For each note of `_arc_sent` that the text holds: its channel messages are
+        recorded in the checkers' chat log (`_arc_record`), shown to the clients
+        (`arc.message`), and marked as read in the store (`ArcLink.settle`, in the
+        background).
+
+        Args:
+            text: The message as the runner reported it.
+
+        Returns:
+            The text without the notes that delivered channel messages: their content is
+            in the chat log entry by entry. A note without channel messages (an
+            introduction, an answer) stays in the text.
+        """
+        for note, delivery in list(self._arc_sent.items()):
+            if note not in text:
+                continue
+            del self._arc_sent[note]
+            if delivery.messages:
+                text = text.replace(note, "").strip()
+            for message in delivery.messages:
+                self._arc_record(message)
+                self._spawn(self._emit_safely, self._arc_event(message, own=False))
+            self._spawn(self.arc.settle, delivery)
+        return text
+
+    async def _arc_wake(self) -> None:
+        """Start a turn for channel messages that may wake the idle session.
+
+        Does nothing unless the session is idle and the link says that a waiting message
+        may start a turn (`ArcLink.wants_turn`: the member's `wake`, and at most
+        `arc.wake_turns` turns in a row from agents' messages). Otherwise it sends ARC's
+        note as a message of calu's own (`ClaudeRunner.send_note`), which starts a turn.
+        The runner reports it as not from the user.
+
+        Side effects: takes the note; writes to the runner; marks the session busy. Never
+        raises: a failed write is logged, and the messages it took are told again in a
+        later run.
+        """
+        runner = self.runner
+        if runner is None or self._run_state.run_done.is_set() or self.state != "idle":
+            return
+        if not self.arc.wants_turn():
+            return
+        delivery = self.arc.take(starts_turn=True)
+        if delivery is None:
+            return
+        self._arc_sent[delivery.text] = delivery
+        try:
+            await runner.send_note(delivery.text)
+        except Exception:
+            log.exception("sending an ARC note to Claude failed")
+            self._arc_sent.pop(delivery.text, None)
+            return
+        await self._mark_busy()
+
+    async def _arc_sync(self) -> None:
+        """Read the session's channels again, then wake the idle session if a message may.
+
+        Side effects: as `ArcLink.sync` and `_arc_wake`. Never raises.
+        """
+        await self.arc.sync()
+        await self._arc_wake()
+
+    def arc_changed(self) -> None:
+        """Note that ARC's channels, memberships or messages changed.
+
+        Called for the notifications `arc_message` and `arc_changed` of the database and
+        whenever the listening connection is in force again. A notification is a hint:
+        the session reads its channels in the background (`_arc_sync`), and only while a
+        run lives. Never raises.
+        """
+        self._spawn(self._arc_sync)
+
+    async def arc_command(self, command: str, client: str) -> ArcCommandResult:
+        """Carry out a `/arc` line a person typed in this session's chat (`arc.command`).
+
+        The line joins this session's conversation into a channel, takes it out, changes
+        its `wake` or its nick, lists channels or members, or posts a line as the person
+        (`ArcLink.command`).
+
+        Side effects: changes ARC's tables in the database.
+
+        Args:
+            command: The text after `/arc`.
+            client: The name of the client the person uses, for the record.
+
+        Returns:
+            The answer for the person; `ok` False with the reason if the line was refused.
+        """
+        try:
+            text, _message = await self.arc.command(command, client)
+        except ArcError as exc:
+            return ArcCommandResult(ok=False, text=str(exc))
+        return ArcCommandResult(text=text)
 
     def _record_cross_session(self, text: str, source: str = "cross_session") -> None:
         """Record a message that is not the user's as a turn entry, not as user input.
@@ -8737,6 +8996,33 @@ class Session:
         }
         self._trace_secrets.update(Secrets.from_environment(names))
         return self._trace_secrets
+
+    def _arc_leaks(self, text: str) -> bool:
+        """Tell whether a channel message would carry a secret out (`calu.arc.link`).
+
+        The test is the first stage of the trace redaction (`redact_deterministic`): the
+        secret values calu knows (`_known_secrets`) and the shapes of keys and tokens. No
+        model is asked.
+
+        Side effects: as `_known_secrets`.
+
+        Args:
+            text: The message an agent wants to post.
+
+        Returns:
+            True if that stage would replace anything in the text.
+        """
+        return redact_deterministic(text, self._known_secrets()) != text
+
+    def _arc_names(self) -> list[str]:
+        """Give the names under which a channel message can address this session with "@".
+
+        Returns:
+            Claude's session id of the conversation and its first eight characters; empty
+            while the session has no conversation.
+        """
+        conversation = self.session_id
+        return [conversation, conversation[:8]] if conversation else []
 
     async def _finalize_for_commit(self, step: Step) -> tuple[str, str]:
         """Run the final redaction pass of the trace files before a commit of Claude's (D246).

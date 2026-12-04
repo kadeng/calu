@@ -58,9 +58,11 @@ class ClaudeOutput:
     (`calu.context.foreign`); it is narrated as that session's words. `kind` "notice" is a
     text that calu or Claude Code put into the conversation by itself (a checker's note, a
     task notification); it is narrated as that, not as the user's or another session's words.
+    `kind` "channel" is a message of an ARC chat channel that another agent or a person
+    wrote (`calu.arc`); it is narrated as that, never as the words of this session's user.
     """
 
-    kind: Literal["thinking", "text", "message", "notice"]
+    kind: Literal["thinking", "text", "message", "notice", "channel"]
     text: str
 
 
@@ -83,7 +85,8 @@ def render_input(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) 
 
     Returns:
         Markdown: one section per block with the text in a fence, labelled by who wrote it:
-        "Claude" for thinking and text alike, or another session, or calu and Claude Code.
+        "Claude" for thinking and text alike, or another session, or calu and Claude Code,
+        or a chat channel's other agents and people.
     """
     sections: list[str] = []
     remaining = max_chars
@@ -100,6 +103,8 @@ def render_input(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) 
             "text": "Claude",
             "message": "Message from another Claude session (not from the user)",
             "notice": "Automatic message from calu or Claude Code (not from the user)",
+            "channel": "Message in a chat channel, written by another agent or by a person "
+            "(not by the user of this session)",
         }[output.kind]
         sections.append(f"{label}:\n{fence(text)}")
     return "# Texts to narrate\n\n" + "\n\n".join(reversed(sections))

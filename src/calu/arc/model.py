@@ -44,6 +44,10 @@ MAX_NAME_CHARS = 32
 
 MAX_NICK_CHARS = 24
 
+NOTIFY_TAG = "notify"
+"""The word of the tag "@notify", which addresses every member of a channel (`tagged`). No
+member can have it as a nick."""
+
 MAX_TOPIC_CHARS = 300
 """The longest topic: the event that records a new topic quotes it and must fit a message."""
 
@@ -179,13 +183,16 @@ def nick_name(text: str) -> str:
         The nick in lower case.
 
     Raises:
-        ArcError: If the nick is not 1 to 24 of a-z, 0-9, "-" and "_".
+        ArcError: If the nick is not 1 to 24 of a-z, 0-9, "-" and "_", or is the reserved
+            word of `NOTIFY_TAG` ("notify").
     """
     nick = text.strip().lower().removeprefix("@")
     if not _NICK.fullmatch(nick):
         raise ArcError(
             f"{text.strip()!r} is no nick: a nick is 1 to {MAX_NICK_CHARS} of a-z, 0-9, - and _"
         )
+    if nick == NOTIFY_TAG:
+        raise ArcError(f"{nick!r} cannot be a nick: @{NOTIFY_TAG} addresses every member")
     return nick
 
 
@@ -292,6 +299,29 @@ def topic_text(text: str) -> str:
             f"the topic has {len(topic)} characters and a topic has at most {MAX_TOPIC_CHARS}"
         )
     return topic
+
+
+def tagged(text: str, word: str) -> bool:
+    """Tell whether a message holds a tag: "@" and a word, as a whole word.
+
+    Args:
+        text: The message's text.
+        word: The tag's word without its "@", e.g. `NOTIFY_TAG`, a nick, a session's name
+            or id. Upper and lower case are the same. An empty word is never found.
+
+    Returns:
+        True if the text holds "@word" with none of a-z, 0-9, "-", "_" and "@" directly
+        before it and none of a-z, 0-9, "-" and "_" directly after it. Every other
+        character ends a word. So does a letter outside a-z.
+
+    Example:
+        `tagged("@notify: main is red", "notify")` is True; `tagged("mail a@notify.org",
+        "notify")` and `tagged("@notify-me", "notify")` are False.
+    """
+    if not word:
+        return False
+    pattern = rf"(?<![a-z0-9_@-])@{re.escape(word.lower())}(?![a-z0-9_-])"
+    return re.search(pattern, text.lower()) is not None
 
 
 def mentions(text: str, nick: str) -> bool:

@@ -37,6 +37,8 @@ NOT_CARRIED_BY_ACP = {
     "step.held",  # ACP has no state of a tool call that waits for another one's decision
     "pause.changed",  # ACP has no pause; a held call is a tool call in progress there
     "statusbar.update",  # ACP has no status line; the editor's own agent panel shows the work
+    # ACP has no message of a third party; in the agent's stream it would read as Claude's
+    "arc.message",
 }
 """Events the ACP adapter deliberately drops, because the protocol has nowhere to put them."""
 

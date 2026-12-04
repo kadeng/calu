@@ -81,6 +81,7 @@ from calu.protocol.messages import (
     MAX_FRAME_BYTES,
     NO_BROWSER_ORIGINS,
     REQUESTS,
+    ArcCommandParams,
     AutoEscalate,
     AutoEscalateSetParams,
     ChatQueuedParams,
@@ -1365,6 +1366,9 @@ class Client:
             case "statusbar.set":
                 assert isinstance(params, StatusbarSetParams)
                 return await session.statusbar.set(params.command, client=self.name or "unknown")
+            case "arc.command":
+                assert isinstance(params, ArcCommandParams)
+                return await session.arc_command(params.command, client=self.name or "unknown")
             case "honesty.clear":
                 assert isinstance(params, HonestyClearParams)
                 await session.clear_mark(params.mark_id, client=self.name or "unknown")
