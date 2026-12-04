@@ -371,7 +371,7 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
         assert mark.symbol == "print_it"
         await session.clear_mark(mark.id, client="test")
         assert await last_command(session, rec) is not Decision.PASS
-        assert marked(session) == {"main"}
+        assert marked(session) == {"main"}, checks(rec)[-1].reason
 
 
 async def test_the_users_are_recorded_before_the_verdict_is(
