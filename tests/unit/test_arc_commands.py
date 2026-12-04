@@ -6,6 +6,7 @@ import pytest
 from calu.arc.commands import (
     Archive,
     Help,
+    Info,
     Invite,
     Join,
     Kick,
@@ -13,6 +14,7 @@ from calu.arc.commands import (
     Part,
     Rename,
     Say,
+    SetInfo,
     SetWake,
     Topic,
     Who,
@@ -89,6 +91,37 @@ def test_a_person_in_a_sessions_chat_also_manages_the_membership() -> None:
     for bad in ("join", "join #x as", "join #x loudly", "wake #x", "wake #x never", "nick #x", "x"):
         with pytest.raises(ArcError):
             parse_arc(bad, agent=False)
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_direct_messages_and_information_in_an_arc_line(agent: bool) -> None:
+    assert parse_arc("msg #calu-dev Frontend please rebase first", agent=agent) == Say(
+        "#calu-dev", "please rebase first", to="frontend"
+    )
+    assert parse_arc("info #calu-dev @backend", agent=agent) == Info("#calu-dev", "backend")
+    assert parse_arc('info set calu-dev {"task": "auth", "pr": 12}', agent=agent) == SetInfo(
+        "#calu-dev", {"task": "auth", "pr": 12}
+    )
+    for line, why in (
+        ("info set #calu-dev", "needs a channel and a JSON object"),
+        ("info set #calu-dev not json", "no JSON"),
+        ("info set #calu-dev [1, 2]", "JSON object"),
+        ("msg #calu-dev backend", "/arc #channel"),
+    ):
+        with pytest.raises(ArcError, match=why):
+            parse_arc(line, agent=agent)
+
+
+def test_a_client_has_msg_and_info() -> None:
+    assert parse_client("/msg backend rebase first") == Say(None, "rebase first", to="backend")
+    assert parse_client("/info @backend") == Info(None, "backend")
+    assert parse_client('/info set {"away": true}') == SetInfo(None, {"away": True})
+    assert parse_client('/info set backend {"task": "auth"}') == SetInfo(
+        None, {"task": "auth"}, "backend"
+    )
+    for line in ("/msg backend", "/info set", "/info set backend", "/info a b", '/info set {"a"'):
+        with pytest.raises(ArcError):
+            parse_client(line)
 
 
 def test_a_client_line_without_a_slash_posts_to_the_channel_in_view() -> None:

@@ -195,15 +195,53 @@ async def archive_ends_the_memberships_and_a_join_reopens(store: ArcStore) -> No
 
 
 async def the_rate_counts_a_members_own_lines(store: ArcStore) -> None:
-    """`posted_within` counts `say` and `me` of one member, not events and not the others'."""
+    """`posted_within` counts `say`, `me` and `msg` of one member, not events, not the others'."""
     backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
     frontend = await store.join("#dev", "frontend", by="cli:kai", conversation="conv-b")
     await store.post(backend.id, "one")
     await store.post(backend.id, "waves", kind="me")
+    await store.post(backend.id, "just for you", to_nick="frontend")
     await store.post(frontend.id, "two")
-    assert await store.posted_within(backend.id, 60) == 2
+    assert await store.posted_within(backend.id, 60) == 3
     assert await store.posted_within(frontend.id, 60) == 1
     assert await store.posted_within(backend.id, 0) == 0
+
+
+async def a_direct_message_reaches_its_recipient_only(store: ArcStore) -> None:
+    """A `msg` is unread for its recipient only, and `tail` shows it to its two members."""
+    backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    frontend = await store.join("#dev", "frontend", by="cli:kai", conversation="conv-b")
+    other = await store.join("#dev", "other", by="cli:kai", conversation="conv-c")
+    sent = await store.post(backend.id, "rebase first", to_nick="@Frontend")
+    assert (sent.kind, sent.to_member_id, sent.to_nick) == ("msg", frontend.id, "frontend")
+    assert sent.line() == "<backend → frontend> rebase first"
+
+    # frontend also has other's join to read; the direct message is among its unread.
+    (got,) = [m for m in (await store.unread(frontend, 20))[0] if m.kind == "msg"]
+    assert got.id == sent.id and got.to_nick == "frontend"
+    assert sent.id not in [m.id for m in (await store.unread(other, 20))[0]]
+
+    assert sent.id in [m.id for m in await store.tail("#dev", viewer=backend.id)]
+    assert sent.id in [m.id for m in await store.tail("#dev", viewer=frontend.id)]
+    assert sent.id not in [m.id for m in await store.tail("#dev", viewer=other.id)]
+    assert sent.id not in [m.id for m in await store.tail("#dev")]
+
+    with pytest.raises(ArcError, match="not to yourself"):
+        await store.post(backend.id, "hello me", to_nick="backend")
+    with pytest.raises(ArcError, match="nobody"):
+        await store.post(backend.id, "hello?", to_nick="nobody")
+
+
+async def a_member_carries_the_information_attached_to_it(store: ArcStore) -> None:
+    """`set_extra` replaces a member's object; `members` and `memberships` return it."""
+    await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    changed = await store.set_extra("#dev", "backend", {"task": "auth refactor", "pr": 12})
+    assert changed.extra == {"task": "auth refactor", "pr": 12}
+    (member,) = await store.memberships("conv-a")
+    assert member.extra == {"task": "auth refactor", "pr": 12}
+    assert (await store.set_extra("#dev", "backend", {})).extra == {}
+    with pytest.raises(ArcError, match="nobody"):
+        await store.set_extra("#dev", "nobody", {"a": 1})
 
 
 CASES: tuple[Callable[[ArcStore], Awaitable[None]], ...] = (
@@ -216,5 +254,7 @@ CASES: tuple[Callable[[ArcStore], Awaitable[None]], ...] = (
     a_person_who_writes_is_a_member,
     archive_ends_the_memberships_and_a_join_reopens,
     the_rate_counts_a_members_own_lines,
+    a_direct_message_reaches_its_recipient_only,
+    a_member_carries_the_information_attached_to_it,
 )
 """Every scenario; each takes an empty store."""

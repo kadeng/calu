@@ -81,12 +81,13 @@ export interface ArcMessage {
   channel: string;
   created_at: string;
   id: number;
-  kind: "say" | "me" | "join" | "part" | "topic" | "nick" | "notice";
+  kind: "say" | "me" | "msg" | "join" | "part" | "topic" | "nick" | "notice";
   nick: string;
   own?: boolean;
   sender: "agent" | "user";
   seq?: number;
   text: string;
+  to?: string;
 }
 /**
  * A fragment of assistant text while it is generated (token streaming).
