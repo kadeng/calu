@@ -56,8 +56,13 @@ export interface EscalationDraft {
   note: string;
   /** Per question: the chosen option labels and the free text. */
   choices: { labels: string[]; text: string }[];
-  /** The temporary rule to add with the decision; starts as the checker's suggestion. */
+  /** The text of the temporary rule; starts as the checker's suggestion. */
   rule: string;
+  /**
+   * True once the user ticked "Create this temporary rule"; starts false, so a suggested rule
+   * is never added by a click on Allow or Deny alone.
+   */
+  ruleOn: boolean;
   /** Its duration as `/rule` takes it ("1d"). */
   ruleFor: string;
   /** Its scope. */
@@ -96,7 +101,8 @@ const RESULT_PREVIEW_LINES = 12;
 
 /**
  * Return the draft of an escalation card, creating one if needed: no note, no choices, and as
- * the rule the checker's suggestion (`suggestedRule`), for one day and this session.
+ * the rule the checker's suggestion (`suggestedRule`), for one day and this session, with
+ * "Create this temporary rule" not ticked.
  *
  * @param ctx The render context (its `escDrafts` may get a new entry).
  * @param esc The escalation.
@@ -105,11 +111,26 @@ const RESULT_PREVIEW_LINES = 12;
 export function draftOf(ctx: Ctx, esc: EscalationView): EscalationDraft {
   let draft = Object.hasOwn(ctx.escDrafts, esc.key) ? ctx.escDrafts[esc.key] : undefined;
   if (!draft) {
-    draft = { note: '', choices: [], rule: esc.suggestedRule ?? '', ruleFor: '1d', ruleScope: 'session' };
+    draft = { note: '', choices: [], rule: esc.suggestedRule ?? '', ruleOn: false, ruleFor: '1d', ruleScope: 'session' };
     Object.defineProperty(ctx.escDrafts, esc.key, { value: draft, enumerable: true, writable: true, configurable: true });
   }
   while (draft.choices.length < esc.questions.length) draft.choices.push({ labels: [], text: '' });
   return draft;
+}
+
+/**
+ * Return the temporary rule that goes with a decision on an escalation card: one only if the
+ * user ticked "Create this temporary rule" and the field holds more than white space. A
+ * suggested rule that the user did not tick is never sent.
+ *
+ * @param draft The card's draft.
+ * @returns The rule with its trimmed text, duration and scope, or undefined.
+ */
+export function ruleToSend(
+  draft: EscalationDraft,
+): { text: string; duration: string; scope: 'session' | 'project' | 'global' } | undefined {
+  const text = draft.rule.trim();
+  return draft.ruleOn && text ? { text, duration: draft.ruleFor, scope: draft.ruleScope } : undefined;
 }
 
 /**
@@ -706,24 +727,36 @@ function renderEscalation(esc: EscalationView | undefined, ctx: Ctx): HTMLElemen
 
 /**
  * Build the temporary rule fields of an escalation card (design section 5): the rule, filled
- * with the checker's suggestion, its duration and its scope. If the field is not empty,
- * `decide` in `main.ts` sends the rule with the decision, and the chat host adds it
+ * with the checker's suggestion; below it the checkbox "Create this temporary rule"; then its
+ * duration and its scope.
+ *
+ * The box is not ticked until the user ticks it; `onInput` in `main.ts` stores its state in
+ * `draft.ruleOn`. `decide` in `main.ts` sends the rule with the decision only when the box is
+ * ticked and the field is not empty (`ruleToSend`). The chat host adds the rule
  * (`ide.rules.add`) before it sends the decision.
  *
  * @param esc The escalation.
- * @param draft Its draft (`rule`, `ruleFor`, `ruleScope`).
+ * @param draft Its draft (`rule`, `ruleOn`, `ruleFor`, `ruleScope`).
  * @returns The fields, disabled while the decision is being sent.
  */
 function ruleFields(esc: EscalationView, draft: EscalationDraft): HTMLElement {
   const box = el('div', 'esc-rule', undefined, { 'data-testid': `escalation-rule-${esc.key}` });
   const text = el('input', 'esc-note', undefined, {
     type: 'text',
-    placeholder: 'Temporary rule (optional; added with your decision if not empty)',
+    placeholder: 'Temporary rule (optional; added only if the box below is ticked)',
     'aria-label': 'Temporary rule',
     'data-esc-rule': esc.key,
     maxlength: '1000',
   });
   text.value = draft.rule;
+  const on = el('input', '', undefined, {
+    type: 'checkbox',
+    'data-esc-rule-on': esc.key,
+    'data-testid': `escalation-rule-on-${esc.key}`,
+  });
+  on.checked = draft.ruleOn;
+  const onLabel = el('label', 'esc-rule-on');
+  onLabel.append(on, el('span', '', 'Create this temporary rule'));
   const duration = el('select', '', undefined, { 'aria-label': 'For how long', 'data-esc-rule-for': esc.key });
   for (const value of ['30m', '1h', '1d', '3d', '7d']) duration.append(el('option', '', value, { value }));
   duration.value = draft.ruleFor;
@@ -732,10 +765,10 @@ function ruleFields(esc: EscalationView, draft: EscalationDraft): HTMLElement {
     scope.append(el('option', '', label, { value }));
   }
   scope.value = draft.ruleScope;
-  text.disabled = duration.disabled = scope.disabled = Boolean(esc.pending);
+  text.disabled = on.disabled = duration.disabled = scope.disabled = Boolean(esc.pending);
   const line = el('div', 'esc-rule-line');
   line.append(el('span', '', 'for'), duration, el('span', '', 'applies to'), scope);
-  box.append(text, line);
+  box.append(text, onLabel, line);
   return box;
 }
 

@@ -328,9 +328,42 @@ async def test_an_escalation_can_be_resolved_from_the_page(db_url: str) -> None:
         await conn.close()
 
 
+async def test_a_suggested_rule_is_not_added_unless_its_box_is_ticked(db_url: str) -> None:
+    """Design section 5: the field holds the checker's suggestion, but the box "Create this
+    temporary rule" starts unticked, and Allow without it adds no rule."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        session_id, escalation = await populate(db)
+        await db.execute(
+            "UPDATE sessions SET claude_session_id = 'c1' WHERE id = %s::uuid", (session_id,)
+        )
+        await db.execute(
+            "UPDATE escalations SET context = context || %s::jsonb WHERE id = %s",
+            ('{"suggested_rule": "Claude may run ls."}', escalation),
+        )
+        async with await client_for(db) as client:
+            page = (await client.get(f"/escalations/{escalation}")).text
+            assert 'value="Claude may run ls."' in page
+            (box,) = [t for t in page.split("<input")[1:] if 'name="create_rule"' in t]
+            assert 'type="checkbox"' in box and "checked" not in box.split(">", 1)[0]
+            assert "Create this temporary rule" in page
+            answered = await client.post(
+                f"/escalations/{escalation}/resolve",
+                data={"decision": "allow", "rule": "Claude may run ls.", "rule_for": "1h"},
+            )
+            assert answered.status_code == 200
+            assert "Added temporary rule" not in answered.text
+            assert await temp_rules.listed(db) == []
+            assert await herd.escalations(db) == []
+    finally:
+        await conn.close()
+
+
 async def test_a_decision_on_the_escalation_page_can_add_a_temporary_rule(db_url: str) -> None:
-    """Design section 5: the field holds the checker's suggestion; a refused rule is said and
-    the decision still goes."""
+    """Design section 5: with the box ticked, the rule in the field is added; a refused rule
+    is said and the decision still goes."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -348,7 +381,12 @@ async def test_a_decision_on_the_escalation_page_can_add_a_temporary_rule(db_url
             assert 'name="rule"' in page and 'value="Claude may run ls."' in page
             answered = await client.post(
                 f"/escalations/{escalation}/resolve",
-                data={"decision": "allow", "rule": "Claude may run ls.", "rule_for": "1h"},
+                data={
+                    "decision": "allow",
+                    "rule": "Claude may run ls.",
+                    "create_rule": "1",
+                    "rule_for": "1h",
+                },
             )
             assert "Added temporary rule #" in answered.text
             (rule,) = await temp_rules.listed(db)

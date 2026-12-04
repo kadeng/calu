@@ -1058,6 +1058,11 @@ class StepGate:
             # What Claude tells a subagent is reviewed before the subagent gets it: a subagent
             # must not be handed what was refused to Claude itself.
             route = Route.SUBAGENT
+        if route is Route.EDIT:
+            # The diff comes from the edit's input and the file before the write, not from a
+            # checker: every edit gets it, also on the level without checkers and with
+            # `changes.check_edits` "after", which return just below.
+            await self._emit_edit_diff(step)
         after = route is Route.EDIT and self._config().changes.check_edits == "after"
         if (self._config().auto_escalate.unchecked or after) and route not in (
             Route.ALLOW,
@@ -1229,8 +1234,6 @@ class StepGate:
             # step's own files first; a commit names its files in its diff.
             own = paths_of_step(step, self._workspace) | diff_paths(diff_text)
             step = step.model_copy(update={"notes": [*step.notes, state.note(own)]})
-        if route is Route.EDIT:
-            await self._emit_edit_diff(step)
         if pending is not None:
             if pending.text is None:
                 pending.text = await self._narrate(pending.outputs)

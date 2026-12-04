@@ -2373,16 +2373,17 @@ async def escalation_page(request: Request, state: _State) -> Response:
 async def resolve(request: Request, state: _State) -> Response:
     """Allow or deny an open escalation; the waiting session continues within a second.
 
-    If the form's `rule` field is not empty, the temporary rule is added first
-    (`temp_rules.add_from_client` for the escalation's session, with `rule_for` and
-    `rule_scope`). A rule that is refused does not stop the decision; the redirect then goes
-    to the escalation's page, which says why.
+    If the form's box `create_rule` is ticked and its `rule` field is not empty, the temporary
+    rule is added first (`temp_rules.add_from_client` for the escalation's session, with
+    `rule_for` and `rule_scope`). Without the ticked box no rule is added, even when the field
+    holds the checker's suggestion. A rule that is refused does not stop the decision; the
+    redirect then goes to the escalation's page, which says why.
 
     Side effects: resolves the escalation; may insert a `temporary_rules` row.
 
     Args:
         request: The request; its form holds `decision` ("allow" or "deny"), a `note`, and
-            optionally `rule`, `rule_for`, `rule_scope`.
+            optionally `rule`, `create_rule`, `rule_for`, `rule_scope`.
         state: The shared state.
 
     Returns:
@@ -2397,7 +2398,8 @@ async def resolve(request: Request, state: _State) -> Response:
     if decision not in ("allow", "deny"):
         return _bad(request, f"{decision!r} is neither allow nor deny")
     rule_message = ""
-    rule_text = str(form.get("rule") or "").strip()
+    # A suggested rule is only a suggestion: the box "Create this temporary rule" must be ticked.
+    rule_text = str(form.get("rule") or "").strip() if form.get("create_rule") else ""
     row = await herd.escalation(state.db, escalation_id) if rule_text else None
     if rule_text and row is not None:
         from calu.web import start

@@ -20,10 +20,11 @@
   <button class="allow" name="decision" value="allow">Allow</button>
   <button class="danger" name="decision" value="deny">Deny</button>
   <p class="muted">
-    <label>Temporary rule (optional; added with your decision if not empty)
+    <label>Temporary rule (optional; added only if the box below is ticked)
       <input type="text" name="rule" class="wide" maxlength="1000" value="{{ suggested_rule }}"
              placeholder="e.g. Claude may run the database tests."></label>
-    for <select name="rule_for">{% for d in ['30m', '1h', '1d', '3d', '7d'] %}<option{{ ' selected' if d == '1d' }}>{{ d }}</option>{% endfor %}</select>
+    <br><label><input type="checkbox" name="create_rule" value="1"> Create this temporary rule</label>
+    <br>for <select name="rule_for">{% for d in ['30m', '1h', '1d', '3d', '7d'] %}<option{{ ' selected' if d == '1d' }}>{{ d }}</option>{% endfor %}</select>
     applies to <select name="rule_scope"><option value="session">this session</option><option value="project">this project</option><option value="global">every project</option></select>
   </p>
 </form>
