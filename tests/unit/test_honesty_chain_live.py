@@ -947,9 +947,10 @@ async def test_live_an_effect_reaches_a_caller_that_imports_the_unit_under_anoth
 
 @pytest.mark.xfail(
     JUDGING == "units",
-    reason="with honesty.judging units a save is judged by the review of the changed files, "
-    "which asks its model which contracts changed; Claude Haiku named none for the second "
-    "save (2026-12-03), so main was not judged again. Open, test-plan.md AJ",
+    reason="with honesty.judging units this case passes about every second run with Claude "
+    "Haiku (3 of 6 on 2026-12-03). The cause is not the model: the answer to the contract "
+    "question after save 1 is discarded, and the diff after save 2 starts at dishonest "
+    "content. Open, agent/records/notes/units-review-soundness.md, error E1",
     strict=False,
 )
 async def test_live_the_users_saves_of_a_new_file_reach_a_caller_under_another_name(
