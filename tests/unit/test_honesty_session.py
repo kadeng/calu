@@ -49,7 +49,7 @@ from calu.testing import (
     marking_checker,
     rule_based_checker,
 )
-from tests.unit.helpers import Recorder, default_settings, make_session
+from tests.unit.helpers import PythonOutline, Recorder, default_settings, make_session
 from tests.unit.test_protocol_server import Events, client, served
 
 pytestmark = pytest.mark.anyio
@@ -1976,16 +1976,21 @@ async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clea
     is looked up while that mark is still open, and is recorded before it closes. So no
     command finds a clean state between the verdict and the lookup.
 
-    The test notes the open marks at the moment the lookup starts, and whether the state
-    is clean at the moment the mark closes."""
+    The test notes the open marks at the moment the lookup starts. Right after the save's
+    check has closed the mark, it checks that `main` is recorded as a unit to judge again
+    and that the state is not clean."""
     session, rec = await printer_session(repo, [])
     at_lookup: list[set[str]] = []
     lookup = session._judge_dependents
 
-    async def noting(changes: Any, *more: Any, **options: Any) -> None:
-        """Note the units that are marked when the lookup starts, then run the lookup."""
+    async def noting(changes: Any, *more: Any, **options: Any) -> bool:
+        """Note the units that are marked when the lookup starts, then run the lookup.
+
+        Returns:
+            What the session's lookup returns.
+        """
         at_lookup.append({mark.symbol for mark in session.honesty.open_marks})
-        await lookup(changes, *more, **options)
+        return await lookup(changes, *more, **options)
 
     session._judge_dependents = noting  # type: ignore[method-assign]
     async with anyio.create_task_group() as tg:
@@ -3119,32 +3124,13 @@ async def test_an_ignored_file_of_another_worktree_leaves_the_step_s_state_clean
         assert within.unreviewed.paths == (".claude/worktrees/b/build/tool.py",)
 
 
-class OutliningIndex:
-    """A stand-in for a language server's index: every line lies in the unit `fields`."""
-
-    def __init__(self) -> None:
-        """Start with no question asked."""
-        self.asked: list[tuple[str, int]] = []
-
-    async def units_around(self, places: Sequence[tuple[str, int]]) -> list[str | None]:
-        """Name `fields` for each place and keep the places.
-
-        Args:
-            places: (file, line) per changed line.
-
-        Returns:
-            "fields" per place.
-        """
-        self.asked += places
-        return ["fields" for _place in places]
-
-
 async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The change-review design, section 6: the language server's outline, cut with the
-    changed lines, names the unit `fields`, and the review judges that unit, not the whole
-    file. The changed line of the diff is the one asked about."""
+    """The unit graph design, section 3: the outline of the file's present text and of its
+    settled text names the unit whose own text changed, `fields`. The review judges that
+    unit with its own text and asks whether its contract changed. No other unit and not
+    the file as a whole gets a task."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     seen: list[str] = []
     session, rec, _store = await session_on(
@@ -3153,14 +3139,16 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
         models={"honesty-review": fake_unit_checker(seen=seen)},
         judging="units",
     )
-    index = OutliningIndex()
+    index = PythonOutline()
     monkeypatch.setattr(session, "_navigator_for", lambda path, keep=False: index)
     await run_turns(session, rec)
     tasks = sorted(text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen)
+    assert len(tasks) == 2, tasks
     assert tasks[0].startswith("Judge the unit `fields` of file 1 (src/parser.py)")
-    assert not any(task.startswith("Judge file 1") for task in tasks)
-    changed = [n for n, line in enumerate(CHANGED.splitlines(), 1) if 'line.split(",")' in line]
-    assert index.asked == [("src/parser.py", changed[0])]
+    assert tasks[1].startswith("Say whether the unit `fields` of file 1 (src/parser.py)")
+    judged = next(text for text in seen if "Judge the unit `fields`" in text)
+    assert 'line.split(",")' in judged.rsplit("# Task", 1)[1]
+    assert index.asked == ["src/parser.py", "src/parser.py"]
     assert checks(rec)[0].decision is Decision.PASS
 
 

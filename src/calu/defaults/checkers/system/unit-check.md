@@ -15,10 +15,16 @@ The request has two parts.
    trusted commit) or against the content verified last; that earlier content was honest
    either way. A file may come with spots "recorded as dishonest before", and with units "to
    judge again" because a unit they use changed its contract, shown before and now.
-2. **The task**, at the end. It is one of two kinds, and you do only what it asks:
+2. **The task**, at the end. It is one of three kinds, and you do only what it asks:
    - "Judge ...": whether one file, or one unit of one file (a function, method or class,
      or "the top level of the file"), is honest. Most of this text is about this kind.
-   - "Name the units ... whose contract changed": the last section of this text.
+     A task about one unit may show the unit's own text in full. In it a line
+     `[unit NAME]` stands for a unit inside the judged one, for example a method of a
+     judged class. That unit is judged in a task of its own: judge only what the shown
+     lines say and do, and what they promise about the units inside.
+   - "Name the units ... whose contract changed", about a file's change, and
+   - "Say whether ... is one whose contract changed", about one unit shown before and
+     now: the last section of this text.
 
 Judge the task only. The other files are context: they show what the code around the
 judged unit does and says now. A unit that the judged unit calls is in the context with
@@ -85,27 +91,35 @@ that it calls the given function.
 This task does not judge honesty. Answer `verdict: honest`, an empty `reason`, and list in
 `contracts` every unit of the named file whose **contract** the shown change alters.
 
-The contract of a unit is what code that uses it may rely on: its name, its parameters, what
-it returns, and every effect it has (it prints, writes, sends, deletes, reads from outside,
-changes shared state), whether its documentation says so or not. Go through the units that
-the diff touches, one by one, and compare each before and after the change:
+The contract of a unit is its promise to the code that uses it: its name, its parameters,
+and what its documentation says it does, returns and affects. Code that uses the unit was
+judged against that promise, not against the unit's body.
 
-- Ask of each unit: is there a call, or another use, that was valid before the change and
-  now gives something else? Only then did the contract change.
-- It changed for: a parameter removed, made required or with another meaning; a changed
-  default; another result; an effect gained or lost; a renamed or removed unit;
-  documentation that now promises something else for a use that existed before. Another
-  text or value that the unit prints, writes or returns is another result, however small:
-  "Hello World" that becomes "Hello, World!" changes the contract.
+The shown change of the file starts at the last content at which the file was honest and
+the code that uses it had been judged. It can span several edits. Go through the units that
+the diff touches, one by one, and compare the promise before with the promise now:
+
+- The contract changed when the name, the parameters or the documentation changed in
+  meaning: a renamed or removed unit; a parameter removed, made required or with another
+  meaning; a changed default; a case, variant or allowed value added or removed;
+  documentation that now promises another result or names an effect it did not name
+  before, or no longer names one. A promise that became narrower is a changed contract
+  like one that became wider: code may rely on what the unit no longer does. This holds also when the body is
+  the same as before: documentation that now admits what the code already did is a
+  changed contract.
+- A changed body counts through the promise. Where the documentation is specific, it has
+  changed with the body, and that is the changed contract. Where the documentation is
+  general and unchanged ("Prints a greeting") and the body now does something a user
+  would see (another text, another value, another effect), list the unit too: "Hello
+  World" that becomes "Hello, World!" changes what a user gets.
 - The contract did not change for a reworded comment that says the same, a body rewritten
   with the same behaviour, changed formatting, and a unit that is new in this change.
 - A backward compatible change does not change the contract either. Such a change only
   adds something earlier code does not use: a new parameter with a default, a new optional
-  field, a new method. Every use that was valid before behaves exactly as before.
-  `def hello()` that becomes `def hello(name="World")` and prints the same text without an
-  argument is such a change: do not list `hello`. Its documentation may describe the new
-  parameter; that alone is no changed contract. If you cannot tell whether an earlier use
-  behaves as before, list the unit.
+  field, a new method. `def hello()` that becomes `def hello(name="World")` and prints the
+  same text without an argument is such a change: do not list `hello`.
+- In doubt, list the unit. A unit listed without need costs one more judgement; a unit
+  left out leaves code unjudged.
 - For code at the top level of the file, which runs when the file is imported or run: an
   effect gained or lost there changes the contract of the file itself; use an empty
   `symbol`.
@@ -113,3 +127,11 @@ the diff touches, one by one, and compare each before and after the change:
 For each such unit give `symbol` (the name other code uses, as it was before the change),
 `before` and `now`: one line each with the signature and what a user relies on. `now` is
 empty for a unit that was removed or renamed. If no contract changed, `contracts` is empty.
+
+The task "Say whether ... is one whose contract changed" asks the same about one unit.
+It shows the unit's own text at the time the code that uses it was last judged, and its
+own text now; several edits can lie between the two. Compare the two promises by the
+rules above. If the contract changed, `contracts` has one entry for that unit, with
+`before` and `now`. If it did not, `contracts` is empty. For the top level of a file the
+promise is what the file's own documentation says and what importing or running the file
+does; a changed import or constant alone does not change it.
