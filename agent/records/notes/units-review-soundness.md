@@ -5,6 +5,10 @@ Written on 2026-12-04, after the owner's manual test of 2026-12-03
 is `change-review-design.md`. Nothing of this note is built yet. The mode `"edits"`, the
 default, is not affected by what follows unless a section says so.
 
+**Since then:** the owner chose path C of section 6. Its design is
+`unit-graph-design.md`, which says what is built. Sections 3 and 5 below describe the
+code as it was on 2026-12-04, before that work.
+
 The owner's standard for this review (requirement 104): the approach must be sound. Where
 it still fails, it must be because no solution exists that can be built with reasonable
 effort and complexity and with good performance.

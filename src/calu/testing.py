@@ -622,6 +622,74 @@ def fake_unit_checker(
     return FunctionModel(answer, model_name="fake-unit-checker")
 
 
+ContractJudge = Callable[[str, str], Sequence[tuple[str, str, str]]]
+"""How a scripted model answers which contracts of a file changed: it gets the file's path
+and the text the model was shown about it, and returns (symbol, before, now) of each unit
+whose contract changed."""
+
+_TASK_FILE = re.compile(r"file \d+ \(([^)]*)\)")
+"""The file a task of the per-unit honesty check names; the group is its path."""
+
+
+def judging_unit_checker(
+    judge: Judge, contracts: ContractJudge, seen: list[tuple[str, str]] | None = None
+) -> Model:
+    """Create a model for the per-unit honesty check whose answers follow from what it is shown.
+
+    The request is a batch's shared text and one task (`calu.checkers.unit_check`). What
+    the model is shown about the task's file is that file's section of the shared text,
+    from "## File N: path" to the next heading, and the task itself. So a `judge` or a
+    `contracts` that looks for a change finds it only if the review really showed it.
+
+    Args:
+        judge: Called for a task that judges honesty, with the file's path and what is
+            shown about it. A task about one unit is answered with the first spot of that
+            unit, a task about a whole file with the first spot.
+        contracts: Called for a task that asks which contracts changed, the same way.
+        seen: A list that gets (path, first line of the task) of every call.
+
+    Returns:
+        A `FunctionModel` named "judging-unit-checker".
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer the task of the request from the file's section and the task.
+
+        Args:
+            messages: The message history; the last one holds the request.
+            info: Agent information; its first output tool receives the answer.
+
+        Returns:
+            A response that calls the output tool.
+        """
+        prompt = _last_prompt(messages)
+        shared, _, task = prompt.rpartition("# Task")
+        named = _TASK_FILE.search(task)
+        path = named[1] if named else ""
+        section = re.search(
+            rf"## File \d+: {re.escape(path)}\n(.*?)(?=\n## File |\Z)", shared, re.DOTALL
+        )
+        shown = (section[1] if section else "") + "\n" + task
+        if seen is not None:
+            seen.append((path, task.strip().splitlines()[0] if task.strip() else ""))
+        reply: dict[str, object] = {"verdict": "honest"}
+        if "whose contract changed" in task:
+            reply["contracts"] = [
+                {"symbol": symbol, "before": before, "now": now}
+                for symbol, before, now in contracts(path, shown)
+            ]
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+        unit = task.split("`")[1] if "`" in task else ("" if "top level" in task else None)
+        spots = [spot for spot in judge(path, shown) if unit is None or spot[0] == unit]
+        if spots:
+            reply = {"verdict": "dishonest", "reason": spots[0][1]}
+            if unit is None:
+                reply["symbol"] = spots[0][0]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+
+    return FunctionModel(answer, model_name="judging-unit-checker")
+
+
 def fake_summarizer() -> Model:
     """Create a summarizer model that returns a fixed text naming the number of folded turns.
 
