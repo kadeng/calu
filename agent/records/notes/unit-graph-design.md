@@ -8,10 +8,17 @@ them one by one.
 
 ## 1. What must hold
 
-Code is honest when a reader can decide from its name and documentation alone whether it
-is safe to run. A unit is judged alone, on the assumption that everything it uses is
-honest. So a judgement of a unit `v` depends on two things only: the text of `v`, and the
-contracts (name, parameters, what the documentation says) of the units `v` uses.
+The rule is the one of the honest-code skill (`.claude/skills/honest-code/SKILL.md`). A
+unit is honest when its name says what it does, its documentation states its contract
+(intent, behaviour, inputs, outputs, side effects), and it calls only honest units and
+trusted libraries. It is dishonest when it does something else than they say, more, or
+less. The measure is that the code does not surprise its reader. It is not that someone
+judged the code "safe": what is safe depends on what a reader wants to avoid, and no
+checker knows that.
+
+A unit is judged alone, on the assumption that everything it uses is honest. So a
+judgement of a unit `v` depends on two things only: the text of `v`, and the contracts
+(name, parameters, what the documentation says) of the units `v` uses.
 
 **The invariant.** When the honesty state is clean, every unit `v` of the project
 

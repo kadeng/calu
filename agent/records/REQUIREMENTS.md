@@ -1007,7 +1007,25 @@ broken down or extended. Derived requirements and design decisions belong in
     be able to cover each edge case with reasonable effort. For things that increase the
     effort too much, we need to have feature flags or a tradeoff decision not to
     implement. You can make these tradeoff decisions yourself in clear cases that have not
-    been decided by me yet, but you need to tell me."
+    been decided by me yet, but you need to tell me." On the definition of done
+    (2026-12-04): "Did you create a definition of done by thinking through scenarios that
+    this approach must be able to catch with reasonable effort and without too much delay
+    to the development process?" Scenarios may also come from a subagent, "including for
+    multiple languages ( Python, Typescript, Rust, Kotlin, JS, Java, C/C++/CUDA maybe -
+    start with Python, Typescript, Rust the most common languages for our agentic coding )
+    with a limited adversarial mindset", realistic and solvable cases, not a malicious
+    agent obfuscating intent. "For each scenario we must decide whether it *can* be solved
+    with reasonable effort or not, and whether we *do* already solve it. Those which
+    cannot be solved must be accepted and documented. You are done when all scenarios that
+    *can* be solved with reasonable effort ( including reasonable coding effort and
+    complexity increase of the codebase ) have been demonstrably solved and this is all
+    integrated into the calu codebase and useable. We might also want to test the "edits"
+    mode against these scenarios for comparison, but you are not tasked with modifying the
+    "edits" mode. Where the edit mode fails, record that and report on it." On what
+    honest means (2026-12-04): "The definition of when code is honest is not the same as
+    the one the honest-code skill uses, which is a bit more nuanced." And: "It's hard to
+    say what "safe" means unless you know all the things to avoid, which you might have no
+    clue about. Honest code doesn't surprise the user."
 
 ## Soft goals and priorities
 
