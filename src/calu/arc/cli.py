@@ -73,7 +73,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     Args:
         parser: The parser of the `arc` command.
     """
-    parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument(
+        "action",
+        nargs="?",
+        choices=ACTIONS,
+        help="without an action: the full-screen client on a terminal",
+    )
     parser.add_argument(
         "words",
         nargs="*",

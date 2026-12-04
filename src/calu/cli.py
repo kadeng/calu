@@ -7506,12 +7506,16 @@ def cmd_rule(args: argparse.Namespace, store: CredentialStore) -> None:
 def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
     """Carry out one action of `calu arc`, the command line of the agent relay chat.
 
-    Every action goes to `calu.arc.cli.report`, which returns the text printed here. The
-    exception is `tail --follow`: `calu.arc.cli.follow` prints the channel's new messages
-    until Ctrl-C, on a second connection that only listens.
+    Every action goes to `calu.arc.cli.report`, which returns the text printed here. Two
+    exceptions use a second connection that only listens for ARC's notifications:
 
-    Side effects: may ask for the user password (`_user_target`); the writing actions
-    change ARC's tables with the user login, recorded as `cli:<OS user>`.
+    - `tail --follow`: `calu.arc.cli.follow` prints the channel's new messages until Ctrl-C.
+    - no action: the full-screen client (`calu.arc.tui.start.run_app`) takes over the
+      terminal until the person quits it.
+
+    Side effects: may ask for the user password (`_user_target`); the writing actions and
+    the lines typed in the full-screen client change ARC's tables with the user login,
+    recorded as `cli:<OS user>`.
 
     Args:
         args: Parsed arguments (`calu.arc.cli.add_arguments`).
@@ -7521,11 +7525,41 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
         CliError: As `_user_target`; if the arguments do not fit the action; if the action
             is refused (`calu.arc.model.ArcError`).
         CredentialError: On a wrong password.
-        psycopg.Error: On database errors.
+        psycopg.Error: On database errors, also when the listening connection of the
+            full-screen client breaks (the client ends then).
         KeyboardInterrupt: On Ctrl-C during `tail --follow`.
     """
     user = _os_user()
     target = _user_target(store)
+
+    async def screen(db: Db) -> str:
+        """Run the full-screen client until the person quits it.
+
+        Args:
+            db: The connection for reading and writing.
+
+        Returns:
+            "" (the client draws on the terminal).
+        """
+        # Imported here: Textual is loaded only by the command that draws a screen.
+        from calu.arc.tui.start import run_app
+        from calu.config import ArcConfig
+        from calu.store.config import ConfigStore
+
+        async def settings() -> ArcConfig:
+            """Read the `arc` settings that apply everywhere.
+
+            Returns:
+                The settings group, global, not a project's.
+            """
+            return (await ConfigStore(db, Path.cwd(), None).load()).config.arc
+
+        listening = await open_stored(target)
+        try:
+            await run_app(db, listening, user, settings)
+        finally:
+            await listening.close()
+        return ""
 
     async def follow(db: Db) -> str:
         """Print the channel's messages as they arrive, until cancelled.
@@ -7555,7 +7589,11 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
         return await arc_cli.report(db, args, user)
 
     try:
-        if args.action == "tail" and args.follow:
+        if args.action is None:
+            if args.words:
+                raise CliError(f"{args.words[0]!r} is no action of calu arc")
+            asyncio.run(_with_admin(target, screen))
+        elif args.action == "tail" and args.follow:
             if len(args.words) != 1:
                 raise CliError(f"usage: {arc_cli.USAGE['tail']}")
             asyncio.run(_with_admin(target, follow))
