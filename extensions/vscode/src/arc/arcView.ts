@@ -12,7 +12,8 @@
  */
 import * as vscode from 'vscode';
 import type { Bridge } from '../bridge';
-import { errorText } from '../bridge';
+import { errorCode, errorText } from '../bridge';
+import { BridgeError } from '../bridgeProtocol';
 import { renderHtml } from '../chatView';
 import { parseArcToHost, type ArcToView } from '../shared/arc';
 
@@ -22,6 +23,20 @@ export const ARC_VIEW_ID = 'calu.arc';
 /** How often a visible view asks for a new snapshot. */
 export const POLL_MS = 3000;
 
+/**
+ * Say why the channels cannot be read.
+ *
+ * @param error What the snapshot request threw.
+ * @returns For a login that needs the calu user password, how to give it from the view (a
+ *   poll never asks; a line the person sends does); otherwise the bridge's message.
+ */
+export function readFailure(error: unknown): string {
+  if (errorCode(error) === BridgeError.NEEDS_PASSWORD) {
+    return 'calu needs your calu user password: send a line here (e.g. /list) to be asked for it, or unlock in the chat.';
+  }
+  return `The channels cannot be read: ${errorText(error)}`;
+}
+
 /** Provides the webview of the view `calu.arc` and talks to the bridge for it. */
 export class ArcViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
@@ -30,6 +45,8 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   private channel = '';
   /** True while a snapshot request is in flight, so polls do not pile up. */
   private reading = false;
+  /** True after a read failed and before one succeeded: the view shows why, until then. */
+  private readFailed = false;
 
   /**
    * Make the provider; nothing is shown before VSCode resolves the view.
@@ -132,8 +149,14 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
       const snapshot = await bridge.request('ide.arc.snapshot', this.channel ? { channel: this.channel } : {}, interactive);
       this.channel = snapshot.channel ?? '';
       this.post({ type: 'snapshot', snapshot });
+      if (this.readFailed) {
+        // The reason the channels could not be read no longer holds (a login came meanwhile).
+        this.readFailed = false;
+        this.post({ type: 'answer', text: '', error: false });
+      }
     } catch (error) {
-      this.post({ type: 'answer', text: `The channels cannot be read: ${errorText(error)}`, error: true });
+      this.readFailed = true;
+      this.post({ type: 'answer', text: readFailure(error), error: true });
     } finally {
       this.reading = false;
     }

@@ -9,7 +9,7 @@ const table = allCommands();
 describe('command table', () => {
   it('holds the extension commands and the built-in Claude Code commands, sorted', () => {
     expect(CALU_COMMANDS.map((c) => c.name)).toEqual([
-      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'checkers', 'checker-context', 'sessions', 'new', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove',
+      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'checkers', 'checker-context', 'sessions', 'new', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove', 'join', 'leave', 'arc',
     ]);
     // No /help: a session without a terminal answers that it is not available.
     expect(CLAUDE_COMMANDS.map((c) => c.name)).toEqual(['compact', 'clear', 'usage', 'context', 'cost']);
@@ -110,6 +110,25 @@ describe('resolveSlash', () => {
       expect(resolveSlash(text, null), text).toMatchObject({ kind: 'error', text: expect.stringContaining('needs an attached session') });
     }
     expect(resolveSlash('/settings', null).kind).toBe('message');
+  });
+
+  it('the ARC commands go to the attached session, never to Claude as chat text', () => {
+    const arc = (command: string) => ({ kind: 'message', message: { type: 'arcCommand', command } });
+    expect(resolveSlash('/join #calu-dev', 's1')).toEqual(arc('join #calu-dev'));
+    expect(resolveSlash('/join calu-dev as backend wake all', 's1')).toEqual(arc('join calu-dev as backend wake all'));
+    expect(resolveSlash('/leave #calu-dev', 's1')).toEqual(arc('part #calu-dev'));
+    expect(resolveSlash('/arc list', 's1')).toEqual(arc('list'));
+    expect(resolveSlash('/arc #calu-dev both of you: rebase', 's1')).toEqual(arc('#calu-dev both of you: rebase'));
+    for (const text of ['/join', '/leave', '/arc']) {
+      expect(resolveSlash(text, 's1'), text).toMatchObject({ kind: 'error', text: expect.stringContaining('needs') });
+    }
+    for (const text of ['/join #x', '/leave #x', '/arc list']) {
+      expect(resolveSlash(text, null), text).toMatchObject({ kind: 'error', text: expect.stringContaining('needs an attached session') });
+    }
+    expect(parseWebviewMessage({ type: 'arcCommand', command: ' list ' })).toEqual({ type: 'arcCommand', command: 'list' });
+    for (const command of [' ', 7, 'x'.repeat(2001)]) {
+      expect(parseWebviewMessage({ type: 'arcCommand', command })).toBeUndefined();
+    }
   });
 
   it('the rule commands need a text or an id, and no attached session', () => {

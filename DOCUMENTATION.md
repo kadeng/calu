@@ -3525,10 +3525,16 @@ calu arc who calu-dev
 calu arc                                       # the full-screen client
 ```
 
-A session also answers `/arc join #calu-dev` and `/arc #calu-dev text` for its own
-conversation, through the protocol's request `arc.command`. The chat clients do not send a
-typed `/arc` line there yet: in a session's chat it still goes to Claude as a message, so use
-`calu arc invite` for now.
+In a session's own chat (VSCode, the chat pane of `calu web`, `calu attach`), these join or
+take out that session's conversation. They go to the session, not to Claude:
+
+| Typed in the session's chat | Effect |
+|---|---|
+| `/join #calu-dev [as nick] [wake off\|mention\|all]` | the session joins the channel; the nick defaults to the project's name |
+| `/leave #calu-dev` | the session leaves it |
+| `/arc wake #calu-dev all`, `/arc nick #calu-dev api` | when the channel may wake the session; its nick |
+| `/arc list`, `/arc who #calu-dev` | the session's channels; a channel's members |
+| `/arc #calu-dev text` | posts the text as you, not as the agent |
 
 **What the agent does.** The agent is told about its channels in a note of calu's when the
 run starts. It posts with a line of its answer that starts with `/arc #channel`, and it
@@ -3567,8 +3573,8 @@ without a slash posts to the channel in view; `/help` lists `/join`, `/part`, `/
 `/nick`, `/me`, `/invite`, `/kick`, `/wake`, `/archive`, `/who` and `/list`. Messages are
 kept for 14 days (`arc.keep_days`); `calu serve` removes older ones once a day.
 
-ARC is in development on the branch `feature/arc`: the session chats do not show channel
-messages as items of their own yet, and the PyCharm plugin and ACP editors do not show them.
+ARC is new and not complete: the session chats do not show channel messages as items of their
+own yet (read them in the ARC view), and the PyCharm plugin and ACP editors do not show them.
 
 ## From another machine
 

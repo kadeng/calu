@@ -159,6 +159,13 @@ export type WebviewMessage =
    */
   | { type: 'setStatusbar'; command: string }
   /**
+   * An ARC command for the attached session's conversation (`arc.command`): `command` is the
+   * text after `/arc` ("join #ch [as nick] [wake ...]", "part #ch", "wake #ch value",
+   * "nick #ch nick", "list", "who #ch", "#ch text"). The session carries it out; the host
+   * shows its answer as a notice.
+   */
+  | { type: 'arcCommand'; command: string }
+  /**
    * Open a file by absolute path; the host accepts only paths it knows from tool file links.
    * `line` (1-based) puts the cursor there.
    */
@@ -254,6 +261,8 @@ export const MAX_UNIT_TEXT = 1000;
 export const MAX_RECHECK_IDS = 1000;
 /** Longest `setStatusbar.command`, in characters (`StatusbarSetParams.command` of the protocol). */
 export const STATUSBAR_COMMAND_MAX = 4000;
+/** Longest `arcCommand.command`, in characters (`ArcCommandParams.command` of the protocol). */
+export const ARC_COMMAND_MAX = 2000;
 
 /** Display settings of the chat view (from the `calu.chat.*` settings). */
 export interface ChatSettings {
@@ -439,6 +448,10 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case 'setStatusbar':
       return typeof m.command === 'string' && m.command.length <= STATUSBAR_COMMAND_MAX
         ? { type: 'setStatusbar', command: m.command.trim() }
+        : undefined;
+    case 'arcCommand':
+      return typeof m.command === 'string' && m.command.trim() !== '' && m.command.length <= ARC_COMMAND_MAX
+        ? { type: 'arcCommand', command: m.command.trim() }
         : undefined;
     case 'setPermissionMode':
       return PERMISSION_MODES.includes(m.mode as PermissionModeId)

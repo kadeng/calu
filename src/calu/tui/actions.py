@@ -304,6 +304,25 @@ class Actions:
             exchange.error = outcome.message or "no answer"
         return outcome
 
+    async def arc_command(self, command: str) -> Outcome:
+        """Carry out an ARC command for the session's conversation (`arc.command`).
+
+        The session joins its conversation into a chat channel, takes it out, changes its
+        `wake` or nick, lists channels or members, or posts a line as the person.
+
+        Args:
+            command: The text after `/arc`, e.g. "join #calu-dev" or "part #calu-dev".
+
+        Returns:
+            The outcome: the session's answer as its message; not ok if the session refused
+            the line or the request failed.
+        """
+        outcome = await self.request("arc.command", {"command": command.strip()})
+        if outcome.ok and isinstance(outcome.data, dict):
+            outcome.ok = outcome.data.get("ok") is not False
+            outcome.message = f"ARC: {outcome.data.get('text') or ''}"
+        return outcome
+
     async def set_statusbar(self, command: str) -> Outcome:
         """Switch the session's status bar on or off, or change it (`statusbar.set`).
 

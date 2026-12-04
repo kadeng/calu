@@ -330,6 +330,26 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it('sends an ARC command with arc.command and shows the answer, a refusal as an error', async () => {
+    const { bridge, view, host } = await started({
+      'session.call': (p) => {
+        if (p.method !== 'arc.command') return {};
+        const command = (p.params as { command: string }).command;
+        if (command === 'join #calu-dev') return { ok: true, text: 'This session is in #calu-dev as calu, wake mention' };
+        return { ok: false, text: 'this session is not in #ops' };
+      },
+    });
+    await host.handle({ type: 'arcCommand', command: 'join #calu-dev' });
+    expect(bridge.last('session.call')).toEqual({ method: 'arc.command', params: { command: 'join #calu-dev' } });
+    await host.handle({ type: 'arcCommand', command: 'part #ops' });
+    const notices = (view.state.items.main ?? []).filter((i) => i.kind === 'notice');
+    expect(notices.map((i) => (i.kind === 'notice' ? [i.level, i.text] : []))).toEqual([
+      ['info', 'ARC: This session is in #calu-dev as calu, wake mention'],
+      ['error', 'ARC: this session is not in #ops'],
+    ]);
+    host.dispose();
+  });
+
   it('puts a message back into the input when it could not be sent', async () => {
     const { view, host } = await started({
       'session.call': (p) => {

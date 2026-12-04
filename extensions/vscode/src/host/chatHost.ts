@@ -538,6 +538,15 @@ export class ChatHost implements Disposable {
           this.notice('info', describeStatusbar(statusbarOf(info as Record<string, unknown>)));
         });
         return;
+      case 'arcCommand':
+        // ARC: the session carries the line out for its own conversation (join, part, wake,
+        // nick, list, who, or a line posted as the person). Never chat text, so Claude does not
+        // read it; the answer is a notice, a refusal an error notice.
+        await this.run('ARC', async () => {
+          const result = (await this.bridge.session('arc.command', { command: message.command })) as { ok?: boolean; text?: string };
+          this.notice(result.ok === false ? 'error' : 'info', `ARC: ${result.text ?? ''}`);
+        });
+        return;
       case 'unlock':
         await this.unlock();
         return;

@@ -417,7 +417,7 @@ def test_the_command_table_is_consistent_and_says_why_something_is_unavailable()
     assert len(ids) == len(set(ids))
     names = [command.name for command in COMMANDS if command.name]
     assert len(names) == len(set(names)) and all(name.startswith("/") for name in names)
-    assert completions("/a") == ["/allow", "/answer", "/agent"]
+    assert completions("/a") == ["/allow", "/answer", "/agent", "/arc"]
     assert "/btw" in slash_names() and by_slash("/exit") is by_slash("/quit")
     none = Capabilities()
     side = next(command for command in COMMANDS if command.id == "side")

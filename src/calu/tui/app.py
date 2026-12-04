@@ -2960,6 +2960,39 @@ class CaluApp(App[None]):
         self._breakpoints()
         self.composer.focus()
 
+    def _cmd_join(self, rest: str) -> None:
+        """Join this session into an ARC chat channel (`/join #channel ...`, `arc.command`).
+
+        Args:
+            rest: The channel and its options; empty says what the command needs.
+        """
+        if not rest.strip():
+            self.report(Outcome(False, "/join needs a channel: /join #channel [as nick]"))
+            return
+        self._request(self.actions.arc_command(f"join {rest}"))
+
+    def _cmd_leave(self, rest: str) -> None:
+        """Take this session out of an ARC chat channel (`/leave #channel`, `arc.command`).
+
+        Args:
+            rest: The channel; empty says what the command needs.
+        """
+        if not rest.strip():
+            self.report(Outcome(False, "/leave needs a channel: /leave #channel"))
+            return
+        self._request(self.actions.arc_command(f"part {rest}"))
+
+    def _cmd_arc(self, rest: str) -> None:
+        """Carry out an ARC command for this session (`/arc ...`, `arc.command`).
+
+        Args:
+            rest: The text after `/arc`; empty says what the command takes.
+        """
+        if not rest.strip():
+            self.report(Outcome(False, "/arc needs a command: /arc join #channel, /arc list, ..."))
+            return
+        self._request(self.actions.arc_command(rest))
+
     def _cmd_statusbar(self, rest: str) -> None:
         """Switch the status bar on or off, or change it (`/statusbar ...`, `statusbar.set`).
 
