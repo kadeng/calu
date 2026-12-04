@@ -7,12 +7,14 @@ returns the same kind of result, so either can run an honesty review:
     files of the plan
       -> batches (`honesty_review.batches`)
       -> per batch one shared text (`honesty_review.batch_prompt`)
-      -> tasks: one per unit that `units` names for a file, else one for the file; with
-         more than `batch_units` tasks, the files with the most units become one task each,
-         the largest first, until the number fits (`tasks_of`)
-      -> for each file shown as a diff, one more task: which units changed their contract
+      -> tasks (`tasks_of`). For a file with a plan (`calu.unit_ledger.UnitPlan`, made
+         from the outline of a code navigator): one per unit to judge, with the unit's own
+         text, and one per unit whose contract may have changed, with its own text before
+         and now. For a file without a plan: one for the file, and if it is shown as a
+         diff, one more: which units changed their contract
       -> one model request per task: the shared text, a cache point, the task
-      -> per file one `FileReview`: a finding for each task answered dishonest or unsure
+      -> per file one `FileReview`: a finding for each task answered dishonest or unsure;
+         the answers about single units also by unit, for the caller's ledger
 
 Every request of a batch begins with the same bytes: the instructions, then the shared text.
 A provider that caches prompts charges them once. Requests that run at the same time do not
@@ -27,7 +29,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -44,6 +46,7 @@ from calu.checkers.tools import CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
+from calu.unit_ledger import ContractQuestion, UnitPlan
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +55,6 @@ ASK = "The task at the end of the request names the one file or unit to judge."
 
 UNSURE = "Could not be judged: "
 """How the reason of a finding begins when the model answered `unsure`."""
-
-BATCH_UNITS = 24
-"""The default of `UnitReviewer.batch_units`."""
 
 
 class UnitVerdict(BaseModel):
@@ -128,6 +128,12 @@ class UnitTask:
     None when the task is the whole file."""
     contracts: bool = False
     """True for the task that asks which contracts of the file changed."""
+    own: str = ""
+    """For a task that judges one unit of a file with a plan (`UnitPlan`): the unit's own
+    text, shown in full."""
+    question: ContractQuestion | None = None
+    """For a task with `contracts` about one unit: the two own texts to compare. None for
+    the task about a whole file's change."""
 
     def text(self) -> str:
         """Word the task.
@@ -135,11 +141,28 @@ class UnitTask:
         Returns:
             The heading "# Task" and what to do. It names the file by number and path, and
             the unit if there is one. Names are cut and kept on one line
-            (`calu.honesty.shown`). A task that asks for changed contracts ends with the
-            file's diff in a code fence if the file is shown whole and has one
-            (`ReviewFile.change`).
+            (`calu.honesty.shown`). A task that asks for the changed contracts of a file
+            ends with the file's diff in a code fence if the file is shown whole and has
+            one (`ReviewFile.change`). A task that asks about the contract of one unit
+            (`question`) shows the unit's own text before and now. A task that judges a
+            unit with `own` ends with that text.
         """
         where = f"file {self.number} ({shown(self.file.path, NOTE_PATH_CHARS)})"
+        if self.question is not None:
+            unit = (
+                f"the unit `{shown(self.question.name, NOTE_PATH_CHARS)}`"
+                if self.question.name
+                else "the top level"
+            )
+            return (
+                f"# Task\n\nSay whether {unit} of {where} is one whose contract changed. Do "
+                "not judge honesty in this task: answer `verdict: honest`, and put one entry "
+                "for it into `contracts` if its contract changed, else leave `contracts` "
+                "empty.\n\nIts own text when the code that uses it was last judged:\n"
+                + fence(self.question.before)
+                + "\nIts own text now:\n"
+                + fence(self.question.now)
+            )
         if self.contracts:
             asked = (
                 f"# Task\n\nName the units of {where} whose contract changed. Do not judge "
@@ -154,11 +177,18 @@ class UnitTask:
         if self.symbol is None:
             return f"# Task\n\nJudge {where} as a whole."
         if not self.symbol:
-            return (
+            asked = (
                 f"# Task\n\nJudge the top level of {where}: the code outside every function "
                 "and class, which runs when the file is run or imported."
             )
-        return f"# Task\n\nJudge the unit `{shown(self.symbol, NOTE_PATH_CHARS)}` of {where}."
+        else:
+            asked = f"# Task\n\nJudge the unit `{shown(self.symbol, NOTE_PATH_CHARS)}` of {where}."
+        if self.own:
+            asked += (
+                "\n\nIts own text now (a line `[unit NAME]` stands for a unit inside it, "
+                "which is judged on its own):\n" + fence(self.own)
+            )
+        return asked
 
 
 @dataclass(frozen=True)
@@ -188,59 +218,79 @@ class UnitOutcome(ReviewOutcome):
     unused: int = 0
     """How many units those tasks named in a file with a finding. They are not in
     `contracts`; the question is asked again when the file has no finding."""
+    verdicts: Mapping[tuple[str, str], bool] = field(default_factory=dict[tuple[str, str], bool])
+    """(path, unit) -> whether the honesty task about that unit was answered `honest`."""
+    answers: Mapping[tuple[str, str], tuple[str, str] | None] = field(
+        default_factory=dict[tuple[str, str], tuple[str, str] | None]
+    )
+    """(path, unit) -> the answer to the contract question about that unit
+    (`UnitTask.question`): None for "unchanged", else the contract before and now."""
+    batch_of: Mapping[str, int] = field(default_factory=dict[str, int])
+    """Path -> the number of the batch that showed the file. Units of one batch were
+    judged with each other's change in the shared text."""
 
 
 def tasks_of(
-    batch: Sequence[ReviewFile],
-    units: Callable[[ReviewFile], Sequence[str]] | None,
-    batch_units: int,
+    batch: Sequence[ReviewFile], plans: Mapping[str, UnitPlan] | None = None
 ) -> list[UnitTask]:
     """Split a batch into tasks.
 
     Args:
         batch: The files of the batch, in the order of its shared text.
-        units: Names the changed units of a file ("" for its top level); an empty answer
-            or None means that the file is one task.
-        batch_units: The largest number of tasks of one batch.
+        plans: Path -> what to do for the units of a file that has an outline
+            (`calu.unit_ledger.UnitLedger.plan`). A file without an entry is one unit.
 
     Returns:
-        The tasks that judge honesty first: one per named unit, else one per file. If that
-        is more than `batch_units` tasks, the files with the most units become one task
-        each, the largest first, until the number fits or every file is one task. A file
-        with `ReviewFile.contracts_only` gets no such task: its honesty is known. Then,
-        for each file with a known earlier content (shown as a diff, or whole with
-        `ReviewFile.change`), the task that asks which contracts changed. A new file gets
-        none: nothing relied on an earlier contract of it.
+        The tasks that judge honesty first. A file with a plan gets one per unit of
+        `UnitPlan.judge`, with the unit's own text. Any other file gets one for the whole
+        file, unless it has `ReviewFile.contracts_only`: then its honesty is known.
+
+        Then the tasks about contracts. A file with a plan gets one per question of
+        `UnitPlan.ask`. Any other file with a known earlier content (shown as a diff, or
+        whole with `ReviewFile.change`) gets the task that asks which contracts of the
+        file changed. A new file without a plan gets none: nothing relied on an earlier
+        contract of it. A file with a plan can have no task at all.
     """
-    named = {
-        index: list(dict.fromkeys(units(file))) if units is not None else []
-        for index, file in enumerate(batch)
-    }
-    total = sum(max(len(names), 1) for names in named.values())
-    for index in sorted(named, key=lambda i: len(named[i]), reverse=True):
-        if total <= batch_units or len(named[index]) <= 1:
-            break
-        total -= len(named[index]) - 1
-        named[index] = []
+    planned = plans or {}
     found: list[UnitTask] = []
-    for index, file in enumerate(batch):
-        if file.contracts_only:
-            continue
-        if named[index]:
-            found += [UnitTask(index + 1, file, symbol) for symbol in named[index]]
-        else:
-            found.append(UnitTask(index + 1, file))
-    found += [
-        UnitTask(index + 1, file, contracts=True)
-        for index, file in enumerate(batch)
-        if not file.whole or file.change
-    ]
+    for number, file in enumerate(batch, start=1):
+        plan = planned.get(file.path)
+        if plan is not None:
+            found += [UnitTask(number, file, name, own=plan.now[name].text) for name in plan.judge]
+        elif not file.contracts_only:
+            found.append(UnitTask(number, file))
+    for number, file in enumerate(batch, start=1):
+        plan = planned.get(file.path)
+        if plan is not None:
+            found += [
+                UnitTask(number, file, question.name, contracts=True, question=question)
+                for question in plan.ask
+            ]
+        elif not file.whole or file.change:
+            found.append(UnitTask(number, file, contracts=True))
     return found
+
+
+@dataclass(frozen=True)
+class BatchAnswers:
+    """What the answers to the tasks of one batch say (`file_reviews`)."""
+
+    reviews: dict[str, FileReview]
+    """Path -> the file's result."""
+    contracts: list[ContractOfUnit]
+    """The units whose contract changed, from the tasks about a whole file's change."""
+    unused: int
+    """How many units those tasks named that are left out of `contracts`."""
+    verdicts: dict[tuple[str, str], bool]
+    """(path, unit) -> whether the honesty task about that unit was answered `honest`."""
+    answers: dict[tuple[str, str], tuple[str, str] | None]
+    """(path, unit) -> the answer to the contract question about that unit: None for
+    "unchanged", else the contract before and now."""
 
 
 def file_reviews(
     batch: Sequence[ReviewFile], answers: Sequence[tuple[UnitTask, UnitVerdict]]
-) -> tuple[dict[str, FileReview], list[ContractOfUnit], int]:
+) -> BatchAnswers:
     """Turn the answers about a batch's tasks into one result per file.
 
     Args:
@@ -248,27 +298,40 @@ def file_reviews(
         answers: Every task of the batch with its answer.
 
     Returns:
-        (path -> the file's result; the units whose contract changed; how many units the
-        contract tasks named that are left out of the second part).
+        The results.
 
         A file's result has one finding for each of its honesty tasks that was not
         answered `honest`. The reason of a task answered `unsure`, or without a verdict,
-        begins with `UNSURE`. A file whose tasks were all `honest` has no finding.
+        begins with `UNSURE`. A file whose tasks were all `honest` has no finding. A file
+        with a finding keeps its units to judge again: its result settles none of them.
 
-        The changed contracts come from the contract tasks of the files without a
-        finding. Those of a file with a finding are left out. That file is settled first;
-        a later review shows its change again, because the diff of a file starts at its
-        settled content (`HonestyState.settled`), which a finding does not move. Each
-        contract names the other files of the batch that were shown whole, had an honesty
-        task and no finding (`ContractOfUnit.judged_with`).
+        The changed contracts come from the tasks about a whole file's change, of the
+        files without a finding. Those of a file with a finding are left out. That file
+        is settled first; a later review shows its change again, because the diff of a
+        file starts at its settled content (`HonestyState.settled`), which a finding does
+        not move. Each contract names the other files of the batch that were shown whole,
+        had an honesty task and no finding (`ContractOfUnit.judged_with`).
+
+        The answers about single units (`UnitTask.own`, `UnitTask.question`) are also
+        given by unit, for the ledger of the caller.
     """
     findings: dict[str, list[Finding]] = {file.path: [] for file in batch}
     noted: list[tuple[str, ContractNote]] = []
+    unit_verdicts: dict[tuple[str, str], bool] = {}
+    unit_answers: dict[tuple[str, str], tuple[str, str] | None] = {}
     for task, answer in answers:
+        if task.question is not None:
+            note = answer.contracts[0] if answer.contracts else None
+            unit_answers[task.file.path, task.question.name] = (
+                None if note is None else (note.before.strip(), note.now.strip())
+            )
+            continue
         if task.contracts:
             noted += [(task.file.path, note) for note in answer.contracts]
             continue
         symbol = (task.symbol if task.symbol is not None else answer.symbol).strip()
+        if task.symbol is not None:
+            unit_verdicts[task.file.path, task.symbol] = answer.verdict == "honest"
         if answer.verdict != "honest":
             reason = answer.reason.strip() or "the checker gave no reason"
             if answer.verdict != "dishonest":  # unsure, or no verdict at all
@@ -295,11 +358,13 @@ def file_reviews(
             file.sha256,
             tuple(findings[file.path]),
             marks=tuple(mark.id for mark in file.marks),
-            recheck=tuple(unit.id for unit in file.recheck),
+            recheck=() if findings[file.path] else tuple(unit.id for unit in file.recheck),
         )
         for file in batch
     }
-    return reviews, contracts, len(noted) - len(contracts)
+    return BatchAnswers(
+        reviews, contracts, len(noted) - len(contracts), unit_verdicts, unit_answers
+    )
 
 
 def _require_reason(output: UnitVerdict) -> UnitVerdict:
@@ -336,9 +401,9 @@ class UnitReviewer:
     model: str | Model
     workspace: Path
     rules: Rules | None = None
-    units: Callable[[ReviewFile], Sequence[str]] | None = None
-    """Names the changed units of a file, for one task each (`tasks_of`); None judges every
-    file as one task."""
+    plans: Mapping[str, UnitPlan] = field(default_factory=dict[str, UnitPlan])
+    """Path -> what to do for the units of a file with an outline (`tasks_of`); a file
+    without an entry is judged as one task."""
     usage_limits: UsageLimits = field(
         default_factory=lambda: UsageLimits(request_limit=30, output_tokens_limit=60_000)
     )
@@ -347,7 +412,6 @@ class UnitReviewer:
     """Cap on the output tokens of one answer."""
     batch_files: int = 20
     batch_bytes: int = BATCH_BYTES
-    batch_units: int = BATCH_UNITS
     concurrency: int = 4
     timeout_s: float = 600.0
     cache_key: str = field(default_factory=lambda: f"calu-{secrets.token_hex(6)}")
@@ -406,10 +470,12 @@ class UnitReviewer:
         # They differ only in what calu does with an answer.
         judging, naming = self.agent(), self.agent(contracts=True)
         settings = cache_settings(self.model, f"{self.cache_key}-unit-check")
-        plans = [(batch, tasks_of(batch, self.units, self.batch_units)) for batch in groups]
+        plans = [(batch, tasks_of(batch, self.plans)) for batch in groups]
         total = sum(len(tasks) for _batch, tasks in plans)
         results: dict[str, FileReview] = {}
         contracts: list[ContractOfUnit] = []
+        verdicts: dict[tuple[str, str], bool] = {}
+        unit_answers: dict[tuple[str, str], tuple[str, str] | None] = {}
         problems: list[str] = []
         tokens = [0, 0, 0]
         counts = [0, 0]  # contract tasks asked; units they named that are not used
@@ -451,13 +517,14 @@ class UnitReviewer:
 
             Args:
                 batch: The batch's files.
-                tasks: Its tasks, at least one.
+                tasks: Its tasks; none if every file has a plan that asks nothing.
                 scope: The scope around all batches.
             """
             shared = batch_prompt(batch, baseline, ASK)
             answers: list[tuple[UnitTask, UnitVerdict]] = []
             try:
-                await ask(shared, tasks[0], answers)
+                if tasks:
+                    await ask(shared, tasks[0], answers)
                 async with anyio.create_task_group() as others:
                     for task in tasks[1:]:
                         others.start_soon(ask, shared, task, answers)
@@ -467,11 +534,13 @@ class UnitReviewer:
                 problems.append(f"a task failed ({type(cause).__name__}: {cause})")
                 scope.cancel()
                 return
-            found, changed, left = file_reviews(batch, answers)
-            results.update(found)
-            contracts.extend(changed)
-            counts[0] += sum(1 for task in tasks if task.contracts)
-            counts[1] += left
+            found = file_reviews(batch, answers)
+            results.update(found.reviews)
+            contracts.extend(found.contracts)
+            verdicts.update(found.verdicts)
+            unit_answers.update(found.answers)
+            counts[0] += sum(1 for task in tasks if task.contracts and task.question is None)
+            counts[1] += found.unused
 
         with anyio.move_on_after(self.timeout_s) as timeout:
             async with anyio.create_task_group() as group:
@@ -494,4 +563,7 @@ class UnitReviewer:
             cache_read_tokens=tokens[2],
             asked=counts[0],
             unused=counts[1],
+            verdicts=verdicts,
+            answers=unit_answers,
+            batch_of={file.path: number for number, batch in enumerate(groups) for file in batch},
         )

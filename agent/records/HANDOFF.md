@@ -174,18 +174,23 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
     Tests: `tests/unit/test_unit_review_sound.py`, seven scenarios with
     `calu.testing.judging_unit_checker`; five were seen to fail with their fix switched
     off. Closes E1, E3, E5, E6, E7, and E4 at file level. Files are still one unit each.
-  - **Also built, for step 2:** `LspNavigator.outline(path, text)` outlines an earlier
-    text (measured with basedpyright, under the file's own URI), `nested_names` gives a
-    nested function its full name, `NavigatorIndex.outline_of`, and `calu.unit_texts`
-    (`own_texts`, `differing`).
-  - **Next: step 2, units.** The ledger (`honest`, `followed` per unit) for files with an
-    outline; one honesty and one contract task per unit, with the unit's own text; marks
-    opened and closed per judged unit (E2); the three edges; a unit stays "to judge again"
-    until judged honest; `honesty.batch_units` goes. Scenarios 4 to 8 and 12 of the
-    soundness note, with an outline stand-in. Then step 3 (the note's section 7).
-  - Not done for step 1: the live chain tests under "units" with Claude Haiku (the saves
-    test is still marked as an expected failure there), and a measurement of the changed
-    instructions on the 27 cases of the change review's measurement 5.
+  - **Step 2 is built: units.** `LspNavigator.outline(path, text)` outlines an earlier
+    text (measured with basedpyright, under the file's own URI); `calu.unit_texts` cuts a
+    file into own texts; `calu.unit_ledger` keeps `honest` and `followed` per unit;
+    `calu.checkers.unit_check` asks one honesty task and one contract question per unit;
+    `Session._unit_plans`, `_follow_units`, `_follow_unit` wire it, with the three kinds
+    of edges. `honesty.batch_units` and `calu.changed_units` are removed. Tests: four
+    more scenarios in `test_unit_review_sound.py` with the outline stand-in
+    `tests/unit/helpers.PythonOutline`, `test_unit_ledger.py`, `test_unit_texts.py`.
+  - **Next, in this order:** (1) a run with Claude Haiku: the live chain tests under
+    "units" (remove the expected-failure mark of the saves test if it holds), and read
+    what the model answers to the two new task wordings; (2) the scenarios the note's
+    "State" section lists as not covered (5, 6, 8, a mark that names no unit); (3) step 3
+    of the note: the setting for the width of the search, the restart, other language
+    servers, the cost of a large new file. `change-review-design.md` still describes the
+    old way in its sections 6 and 8.
+  - The owner has not confirmed Claude's choices of the note's section 9. They were told
+    on 2026-12-04.
   - The mode `"edits"`, the default, is sound for the owner's case since `5e8e43d`.
 - **A1. Worktrees for subagents: checked, not yet enabled** (high priority; requirement 99,
   the owner: "let's consider this a high-prio work item in the plan to make sure this works

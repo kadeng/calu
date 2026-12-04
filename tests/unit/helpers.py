@@ -1,5 +1,6 @@
 """Shared helpers of the unit tests."""
 
+import ast
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from calu.claude import FakeRunner, FakeScript
 from calu.config import CheckerConfig, Config
 from calu.defaults import default_instructions
 from calu.protocol.messages import Event
+from calu.refindex.navigator import OutlineUnit
 from calu.session import Session
 from calu.setup import CHECKER_DEFAULTS
 from calu.setup import recommended_rules as default_rule_rows
@@ -163,3 +165,67 @@ def make_session(
         snapshot_root=workspace.parent / f"{workspace.name}-snapshots",
     )
     return session, rec, store
+
+
+class PythonOutline:
+    """A stand-in for the index on a language server: it outlines Python text itself.
+
+    It has the one method the per-unit honesty review asks an index
+    (`calu.refindex.navigator.NavigatorIndex.outline_of`), and it starts no process. A
+    test puts it into `Session._navigators` under "python", or returns it from a patched
+    `Session._navigator_for`.
+    """
+
+    def __init__(self, workspace: Path | None = None) -> None:
+        """Start with no question asked.
+
+        Args:
+            workspace: The directory files are read from when no text is given; None if
+                the test always gives the text.
+        """
+        self.workspace = workspace
+        self.asked: list[str] = []
+        """The path of every outline that was asked for."""
+
+    async def outline_of(self, path: str, text: str | None = None) -> list[OutlineUnit] | None:
+        """Outline a Python text as a language server would.
+
+        Args:
+            path: The file's name, kept in `asked`.
+            text: The text; None reads the file below `workspace`.
+
+        Returns:
+            Every function and class with its dotted name and its lines, a decorator
+            included; None for a path that does not end in `.py`, for text that does not
+            parse, and when no text is given and there is no workspace.
+        """
+        self.asked.append(path)
+        if not path.endswith(".py"):
+            return None
+        if text is None:
+            if self.workspace is None:
+                return None
+            text = (self.workspace / path).read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return None
+        found: list[OutlineUnit] = []
+
+        def walk(node: ast.AST, prefix: str) -> None:
+            """Collect the definitions below a node.
+
+            Args:
+                node: The node.
+                prefix: The dotted name of the definition around it, with a dot, or "".
+            """
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                    first = min([child.lineno, *(d.lineno for d in child.decorator_list)])
+                    found.append(OutlineUnit(prefix + child.name, first, child.end_lineno or first))
+                    walk(child, f"{prefix}{child.name}.")
+                else:
+                    walk(child, prefix)
+
+        walk(tree, "")
+        return found

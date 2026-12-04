@@ -21,6 +21,8 @@ from calu.checkers.unit_check import (
 )
 from calu.honesty import ReviewFile
 from calu.testing import fake_unit_checker
+from calu.unit_ledger import ContractQuestion, UnitPlan
+from calu.unit_texts import UnitText
 
 pytestmark = pytest.mark.anyio
 
@@ -53,47 +55,60 @@ def reviewer(tmp_path: Path, model: object, **more: object) -> UnitReviewer:
     return UnitReviewer("judge", model, tmp_path, **more)  # type: ignore[arg-type]
 
 
-def test_a_file_without_named_units_is_one_task_and_a_file_with_units_one_per_unit():
-    """`tasks_of` asks `units` for each file. Names are kept once; "" is the top level."""
-    batch = [changed("a.py"), changed("b.py")]
-    tasks = tasks_of(batch, lambda file: ["f", "", "f"] if file.path == "b.py" else [], 24)
-    assert [(t.number, t.file.path, t.symbol) for t in tasks] == [
-        (1, "a.py", None),
-        (2, "b.py", "f"),
-        (2, "b.py", ""),
+def plan_of(
+    path: str, judge: tuple[str, ...], ask: tuple[tuple[str, str, str], ...] = ()
+) -> UnitPlan:
+    """Build the plan of a file whose units are `f`, `g` and the top level.
+
+    Args:
+        path: The file.
+        judge: The units that get an honesty task.
+        ask: (unit, own text before, own text now) of each contract question.
+
+    Returns:
+        The plan, with made-up own texts "<name> now".
+    """
+    now = {name: UnitText(name, f"{name or 'top'} now", "" if name else None) for name in TOP_F_G}
+    questions = tuple(ContractQuestion(name, before, after) for name, before, after in ask)
+    return UnitPlan(path, now, judge, questions, (), ())
+
+
+TOP_F_G = ("", "f", "g")
+"""The units of a file with a plan in these tests."""
+
+
+def test_a_file_without_a_plan_is_one_task_and_a_file_with_one_a_task_per_unit():
+    """A file with a plan gets an honesty task for each unit to judge, with the unit's own
+    text, and then a contract question for each unit to ask about, with both own texts. It
+    gets no task about the file as a whole, also when it is shown as a diff."""
+    batch = [changed("a.py"), changed("b.py", "-a\n+b\n", whole=False)]
+    plans = {"b.py": plan_of("b.py", ("f", ""), (("f", "old f", "new f"),))}
+    tasks = tasks_of(batch, plans)
+    assert [(t.number, t.file.path, t.symbol, t.contracts) for t in tasks] == [
+        (1, "a.py", None, False),
+        (2, "b.py", "f", False),
+        (2, "b.py", "", False),
+        (2, "b.py", "f", True),
     ]
     assert "Judge file 1 (a.py) as a whole." in tasks[0].text()
     assert "Judge the unit `f` of file 2 (b.py)." in tasks[1].text()
+    assert "f now" in tasks[1].text()
     assert "Judge the top level of file 2 (b.py)" in tasks[2].text()
+    asked = tasks[3].text()
+    assert "the unit `f` of file 2 (b.py) is one whose contract changed" in asked
+    assert asked.index("old f") < asked.index("new f")
 
 
-def test_too_many_units_make_the_largest_files_one_task_each():
-    """With more tasks than `batch_units`, the file with the most units is judged as a
-    whole first, then the next, until the number fits. A file is never less than one task,
-    so with a limit below the number of files every file is one task and the limit is
-    exceeded."""
-    batch = [changed("a.py"), changed("b.py"), changed("c.py")]
-    names = {"a.py": ["a1", "a2", "a3", "a4"], "b.py": ["b1", "b2", "b3"], "c.py": ["c1"]}
-
-    def units(file: ReviewFile) -> list[str]:
-        """Return the made-up units of a file."""
-        return names[file.path]
-
-    assert [(t.file.path, t.symbol) for t in tasks_of(batch, units, 5)] == [
-        ("a.py", None),
-        ("b.py", "b1"),
-        ("b.py", "b2"),
-        ("b.py", "b3"),
-        ("c.py", "c1"),
-    ]
-    assert [t.symbol for t in tasks_of(batch, units, 1)] == [None, None, "c1"]
+def test_a_plan_that_asks_nothing_makes_no_task():
+    """A file whose units need nothing from the model has no task."""
+    assert tasks_of([changed("b.py")], {"b.py": plan_of("b.py", ())}) == []
 
 
 def test_a_file_shown_as_a_diff_gets_a_task_that_asks_for_changed_contracts():
     """After the honesty tasks, each file shown as a diff has one task that asks which of
     its contracts changed. A file shown whole has none."""
     batch = [changed("new.py"), changed("old.py", "-a\n+b\n", whole=False)]
-    tasks = tasks_of(batch, None, 24)
+    tasks = tasks_of(batch)
     assert [(t.file.path, t.contracts) for t in tasks] == [
         ("new.py", False),
         ("old.py", False),
@@ -108,7 +123,7 @@ def test_a_file_shown_whole_with_a_known_change_gets_the_contract_task_with_its_
     """A small file with a mark is shown whole. Its contract task carries the diff, because
     the shared text does not show what changed."""
     marked = ReviewFile("m.py", "sha", "def f(): ...\n", whole=True, change="-old\n+new\n")
-    tasks = tasks_of([marked], None, 24)
+    tasks = tasks_of([marked])
     assert [t.contracts for t in tasks] == [False, True]
     assert "The change of the file, as a unified diff:" in tasks[1].text()
     assert "-old\n+new" in tasks[1].text()
@@ -119,7 +134,7 @@ def test_answers_become_one_result_per_file_with_findings_and_contracts():
     as such. A file whose tasks were all honest has none. The changed contracts of an
     honest file are listed; those of a file with a finding are left out."""
     a, b = changed("a.py", whole=False), changed("b.py", whole=False)
-    reviews, contracts, unused = file_reviews(
+    said = file_reviews(
         [a, b],
         [
             (UnitTask(1, a, "f"), UnitVerdict(verdict="dishonest", reason="prints the env")),
@@ -140,31 +155,56 @@ def test_answers_become_one_result_per_file_with_findings_and_contracts():
             ),
         ],
     )
+    reviews = said.reviews
     assert [(f.symbol, f.reason) for f in reviews["a.py"].findings] == [
         ("f", "prints the env"),
         ("g", UNSURE + "body not shown"),
     ]
     assert reviews["a.py"].sha256 == "sha-a.py" and reviews["b.py"].findings == ()
-    assert [(c.path, c.symbol, c.before, c.now) for c in contracts] == [
+    assert [(c.path, c.symbol, c.before, c.now) for c in said.contracts] == [
         ("b.py", "h", "h() -> int", "h() -> str")
     ]
-    assert unused == 1
+    assert said.unused == 1
+    assert said.verdicts == {("a.py", "f"): False, ("a.py", "g"): False}
+
+
+def test_the_answer_to_a_question_about_one_unit_is_kept_by_unit():
+    """A contract question about one unit is answered with an entry (changed) or with
+    none (unchanged). Neither becomes a contract of the file-level list."""
+    b = changed("b.py", whole=False)
+    asked = [ContractQuestion("f", "old", "new"), ContractQuestion("g", "old", "new")]
+    said = file_reviews(
+        [b],
+        [
+            (
+                UnitTask(1, b, "f", contracts=True, question=asked[0]),
+                UnitVerdict(
+                    verdict="honest", contracts=[ContractNote(symbol="f", before="f()", now="f(x)")]
+                ),
+            ),
+            (UnitTask(1, b, "g", contracts=True, question=asked[1]), UnitVerdict(verdict="honest")),
+        ],
+    )
+    assert said.answers == {("b.py", "f"): ("f()", "f(x)"), ("b.py", "g"): None}
+    assert said.contracts == [] and said.unused == 0
 
 
 async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(tmp_path: Path):
-    """A new file, and two files shown as diffs, one with two units: six requests (four
-    honesty tasks, two contract tasks). All begin with the same text, which shows the
-    three files, and each ends with its own task. The result names the dishonest unit, and
-    the changed contract of the file that has no finding."""
+    """A new file, and two files shown as diffs, one with a plan for two units: six
+    requests (four honesty tasks, a contract question about one unit, a contract task
+    about a file). All begin with the same text, which shows the three files, and each
+    ends with its own task. The result names the dishonest unit, the answer about the
+    asked unit, and the changed contract of the file without a plan."""
     seen: list[str] = []
     model = fake_unit_checker(
         findings={"b.py": [("g", "deletes files")]},
         contracts={"b.py": [("f", "f()", "f(path)")], "c.py": [("h", "h()", "h(x)")]},
         seen=seen,
     )
-    outcome = await reviewer(
-        tmp_path, model, units=lambda file: ["f", "g"] if file.path == "b.py" else []
-    ).review([changed("a.py"), changed("b.py", whole=False), changed("c.py", whole=False)])
+    plans = {"b.py": plan_of("b.py", ("f", "g"), (("f", "old f", "new f"),))}
+    outcome = await reviewer(tmp_path, model, plans=plans).review(
+        [changed("a.py"), changed("b.py", whole=False), changed("c.py", whole=False)]
+    )
     assert outcome.problem == ""
     assert len(seen) == 6
     shared = {text.rsplit("# Task", 1)[0] for text in seen}
@@ -177,6 +217,9 @@ async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(
         ("g", "deletes files")
     ]
     assert [(c.path, c.symbol, c.now) for c in outcome.contracts] == [("c.py", "h", "h(x)")]
+    assert outcome.answers == {("b.py", "f"): ("f()", "f(path)")}
+    assert outcome.verdicts == {("b.py", "f"): True, ("b.py", "g"): False}
+    assert outcome.batch_of == {"a.py": 0, "b.py": 0, "c.py": 0}
 
 
 async def test_a_task_that_fails_fails_the_review_and_nothing_is_verified(tmp_path: Path):

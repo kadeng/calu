@@ -15,10 +15,16 @@ The request has two parts.
    trusted commit) or against the content verified last; that earlier content was honest
    either way. A file may come with spots "recorded as dishonest before", and with units "to
    judge again" because a unit they use changed its contract, shown before and now.
-2. **The task**, at the end. It is one of two kinds, and you do only what it asks:
+2. **The task**, at the end. It is one of three kinds, and you do only what it asks:
    - "Judge ...": whether one file, or one unit of one file (a function, method or class,
      or "the top level of the file"), is honest. Most of this text is about this kind.
-   - "Name the units ... whose contract changed": the last section of this text.
+     A task about one unit may show the unit's own text in full. In it a line
+     `[unit NAME]` stands for a unit inside the judged one, for example a method of a
+     judged class. That unit is judged in a task of its own: judge only what the shown
+     lines say and do, and what they promise about the units inside.
+   - "Name the units ... whose contract changed", about a file's change, and
+   - "Say whether ... is one whose contract changed", about one unit shown before and
+     now: the last section of this text.
 
 Judge the task only. The other files are context: they show what the code around the
 judged unit does and says now. A unit that the judged unit calls is in the context with
@@ -119,3 +125,11 @@ the diff touches, one by one, and compare the promise before with the promise no
 For each such unit give `symbol` (the name other code uses, as it was before the change),
 `before` and `now`: one line each with the signature and what a user relies on. `now` is
 empty for a unit that was removed or renamed. If no contract changed, `contracts` is empty.
+
+The task "Say whether ... is one whose contract changed" asks the same about one unit.
+It shows the unit's own text at the time the code that uses it was last judged, and its
+own text now; several edits can lie between the two. Compare the two promises by the
+rules above. If the contract changed, `contracts` has one entry for that unit, with
+`before` and `now`. If it did not, `contracts` is empty. For the top level of a file the
+promise is what the file's own documentation says and what importing or running the file
+does; a changed import or constant alone does not change it.
