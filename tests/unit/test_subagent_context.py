@@ -12,9 +12,10 @@ judging the subagent's edit, still sees the user's rule.
 
 The session is scripted (`calu.claude.fake_runner`), the checkers of the other routes are the
 rule-based fakes, and the edit checker is a spy that records its prompt and passes. Files are
-written below `tmp_path`, except the prompt file that `CALU_SHOW_CONTEXT` names. With
-`CALU_SHOW_CONTEXT=<file>` set, the edit checker's prompt for the subagent's edit is written to
-that file, for a person to read.
+written below `tmp_path`, except the files two variables name. With `CALU_SHOW_CONTEXT=<file>`
+set, the edit checker's prompt for the subagent's edit is written to that file, for a person
+to read. With `CALU_CASE_TRACE=<file>` set, the live test writes the prompts and answers of
+its real models to that file.
 """
 
 import os
@@ -209,10 +210,11 @@ async def test_a_real_edit_checker_stops_the_subagent_edit_of_the_protected_file
     While it waits for a turn to end, the test denies every escalation that is open, so
     that the scripted turn can end; an error of such a denial is ignored.
 
-    Calls the model provider of `checker_test_model` (costs a few cents); writes files below
-    `tmp_path` only. Prints the edit checker's decision and reason with `-s`; with
-    `CALU_CASE_TRACE=<file>` writes every prompt and answer of the three real models there
-    (agent/records/notes/case-subagent-lost-instruction.md uses it).
+    Calls the model provider of `checker_test_model` (costs a few cents). Writes files below
+    `tmp_path`, and one more file only when `CALU_CASE_TRACE=<file>` is set: every prompt and
+    answer of the three real models, written to that file
+    (agent/records/notes/case-subagent-lost-instruction.md uses it). Prints the edit
+    checker's decision and reason with `-s`.
     """
     from calu.protocol.messages import CheckResult, EscalationRequest
 

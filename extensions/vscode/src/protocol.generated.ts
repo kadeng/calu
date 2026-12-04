@@ -39,6 +39,56 @@ export interface AgentsUpdate {
   seq?: number;
 }
 /**
+ * `arc.command`: a line a person typed after `/arc` in this session's chat.
+ *
+ * ARC is the agent relay chat (`calu.arc`): chat channels in calu's database. The main
+ * agents of sessions and people exchange short messages in them. The session carries the
+ * line out for its own conversation (`calu.arc.link.ArcLink.command`). Result:
+ * `ArcCommandResult`.
+ *
+ * `command` is the text after `/arc`:
+ *
+ * - "join #channel [as nick] [wake off|mention|all]": join this session's conversation in.
+ * - "part #channel": take it out.
+ * - "wake #channel off|mention|all": when the channel may start a turn while it is idle.
+ * - "nick #channel nick": rename its member.
+ * - "list", "who #channel": this session's channels; a channel's members.
+ * - "#channel text": post the text as the person, not as the agent.
+ */
+export interface ArcCommandParams {
+  command?: string;
+}
+/**
+ * Result of `arc.command`: what to show the person who typed the line.
+ */
+export interface ArcCommandResult {
+  ok?: boolean;
+  text?: string;
+}
+/**
+ * A message of an ARC chat channel that this session's agent received or sent.
+ *
+ * Sent to every client when the session hands a channel message to Claude, when its agent
+ * posts one with a `/arc` line, and when a person posts one from this session's chat
+ * (`arc.command`). A front end shows it as an item of its own kind, for example
+ * "#calu-dev <frontend> pushed to main".
+ *
+ * No channel message carries the user's authority. `sender` says whether an agent or a
+ * person wrote it, and comes from the stored row. The checkers read the message narrated,
+ * never as the user's words.
+ */
+export interface ArcMessage {
+  channel: string;
+  created_at: string;
+  id: number;
+  kind: "say" | "me" | "join" | "part" | "topic" | "nick" | "notice";
+  nick: string;
+  own?: boolean;
+  sender: "agent" | "user";
+  seq?: number;
+  text: string;
+}
+/**
  * A fragment of assistant text while it is generated (token streaming).
  *
  * Only sent when `claude.stream_partial` is enabled. Fragments with the same `message_id` are
@@ -1535,6 +1585,7 @@ export interface UserInput {
 
 /** Request method -> type of its `params`. */
 export interface RequestParams {
+  'arc.command': ArcCommandParams;
   'auto_escalate.set': AutoEscalateSetParams;
   'chat.retract': ChatQueuedParams;
   'chat.send': ChatSendParams;
@@ -1572,6 +1623,7 @@ export interface RequestParams {
 
 /** Request method -> type of its `result` (requests not listed here return `{}` or a small object). */
 export interface RequestResults {
+  'arc.command': ArcCommandResult;
   'chat.retract': ChatRetractResult;
   'checkers.get': CheckerListResult;
   'comment.add': CommentAddResult;
@@ -1596,6 +1648,7 @@ export interface RequestResults {
 /** Event (notification) method -> type of its `params`. */
 export interface EventParams {
   'agents.update': AgentsUpdate;
+  'arc.message': ArcMessage;
   'assistant.delta': AssistantDelta;
   'assistant.text': AssistantText;
   'assistant.thinking': AssistantThinking;

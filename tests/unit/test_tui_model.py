@@ -58,6 +58,23 @@ def test_the_model_handles_exactly_the_events_of_the_protocol() -> None:
     assert {event.method for event in EVENTS} == HANDLED
 
 
+def test_a_live_channel_message_is_a_notice_and_a_replayed_one_is_not_shown() -> None:
+    model = SessionModel()
+    params = {
+        "id": 7,
+        "channel": "#dev",
+        "nick": "frontend",
+        "sender": "agent",
+        "kind": "say",
+        "text": "pushed to main",
+        "created_at": "2026-12-04T10:00:00Z",
+    }
+    live = model.apply("arc.message", params, time=1.0)
+    assert [notice.text for notice in live.notices] == ["#dev <frontend> pushed to main"]
+    assert model.apply("arc.message", params).notices == []
+    assert model.blocks == []
+
+
 def test_a_turn_becomes_blocks_in_order_with_one_step_per_tool_call() -> None:
     model = SessionModel()
     feed(model, scenarios.simple_turn())

@@ -297,6 +297,35 @@ class StatusbarSetParams(BaseModel):
     command: str = Field(default="", max_length=4000)
 
 
+class ArcCommandParams(BaseModel):
+    """`arc.command`: a line a person typed after `/arc` in this session's chat.
+
+    ARC is the agent relay chat (`calu.arc`): chat channels in calu's database. The main
+    agents of sessions and people exchange short messages in them. The session carries the
+    line out for its own conversation (`calu.arc.link.ArcLink.command`). Result:
+    `ArcCommandResult`.
+
+    `command` is the text after `/arc`:
+
+    - "join #channel [as nick] [wake off|mention|all]": join this session's conversation in.
+    - "part #channel": take it out.
+    - "wake #channel off|mention|all": when the channel may start a turn while it is idle.
+    - "nick #channel nick": rename its member.
+    - "list", "who #channel": this session's channels; a channel's members.
+    - "#channel text": post the text as the person, not as the agent.
+    """
+
+    command: str = Field(default="", max_length=2000)
+
+
+class ArcCommandResult(BaseModel):
+    """Result of `arc.command`: what to show the person who typed the line."""
+
+    ok: bool = True
+    """False if the line was refused; `text` then says why."""
+    text: str = ""
+
+
 class StatusbarInfo(BaseModel):
     """The session's status bar: its settings and the newest status text (`statusbar.set`).
 
@@ -1073,6 +1102,7 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "auto_escalate.set": AutoEscalateSetParams,
     "pause.set": PauseSetParams,
     "statusbar.set": StatusbarSetParams,
+    "arc.command": ArcCommandParams,
     "honesty.clear": HonestyClearParams,
     "honesty.trust": HonestyTrustParams,
     "honesty.review": EmptyParams,
@@ -1656,6 +1686,36 @@ class StatusbarUpdate(Event, StatusbarInfo):
     method: ClassVar[str] = "statusbar.update"
 
 
+class ArcMessage(Event):
+    """A message of an ARC chat channel that this session's agent received or sent.
+
+    Sent to every client when the session hands a channel message to Claude, when its agent
+    posts one with a `/arc` line, and when a person posts one from this session's chat
+    (`arc.command`). A front end shows it as an item of its own kind, for example
+    "#calu-dev <frontend> pushed to main".
+
+    No channel message carries the user's authority. `sender` says whether an agent or a
+    person wrote it, and comes from the stored row. The checkers read the message narrated,
+    never as the user's words.
+    """
+
+    method: ClassVar[str] = "arc.message"
+    id: int
+    """The message's id in the database; it orders the messages of a channel."""
+    channel: str
+    """The channel's name with its "#"."""
+    nick: str
+    sender: Literal["agent", "user"]
+    """What wrote it: the main agent of a conversation, or a person."""
+    kind: Literal["say", "me", "join", "part", "topic", "nick", "notice"]
+    """"say" and "me" are lines a member wrote; the others are events of the channel."""
+    text: str
+    """One line of plain text, at most 1,000 characters, without control characters."""
+    created_at: datetime
+    own: bool = False
+    """True if this session's own agent posted it."""
+
+
 EVENTS: list[type[Event]] = [
     SessionState,
     AssistantText,
@@ -1676,6 +1736,7 @@ EVENTS: list[type[Event]] = [
     AutoEscalateChanged,
     PauseChanged,
     StatusbarUpdate,
+    ArcMessage,
     PermissionModeChanged,
     HonestyUpdate,
     UsageUpdate,
