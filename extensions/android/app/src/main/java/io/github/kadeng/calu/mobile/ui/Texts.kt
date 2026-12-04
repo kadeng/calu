@@ -93,5 +93,7 @@ fun muteText(muteUntil: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()):
 }
 
 /** The title of a session in the lists: its name, or else the last part of its directory. */
-fun sessionTitle(session: SessionInfo): String =
-    session.name.ifBlank { session.where.substringAfter(':').trimEnd('/').substringAfterLast('/').ifBlank { session.id } }
+fun sessionTitle(session: SessionInfo): String {
+    val directory = session.where.substringAfter(':').trimEnd('/').substringAfterLast('/')
+    return session.name.ifBlank { directory.ifBlank { session.id } }
+}

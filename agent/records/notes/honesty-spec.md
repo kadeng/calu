@@ -88,11 +88,14 @@ between the baseline and the present state for the files that are unreviewed or 
   if new), fenced as data like every other untrusted text.
 - It works in batches of files run concurrently (bounded concurrency), each batch one agent
   run with a bounded request budget; it may read other files with its tools.
-- Deterministic shortcuts before any model call: a file whose change is whitespace-only is
-  verified without a model, and so is a file that holds no code (plain text, tabular data,
-  media by extension; no execute bit, no `#!` or program header; `honesty.NO_CODE_EXTENSIONS`,
-  the owner's decision of 2026-11-20, PLAN D252). (Further shortcuts, such as recognising a uniform rename, are
+- Deterministic shortcut before any model call: a file whose change is whitespace-only is
+  verified without a model. (Further shortcuts, such as recognising a uniform rename, are
   welcome if they are simple and tested; they are not required.)
+- Not part of a review at all: the files the honesty checks leave out
+  (`HonestyState.left_out`). These are files that are not text, files with an extension of
+  `honesty.excluded_extensions`, and files whose path matches `honesty.excluded_paths`
+  (PLAN D330, requirement 103). Until 2026-12-03 plain text, data and media were verified
+  without a model instead (PLAN D252), and Markdown went to the reviewer.
 - Output per file: honest, or findings (symbol, reason). Honest files become verified at
   their present content; findings replace that file's marks. When no finding remains, review
   required is cleared.

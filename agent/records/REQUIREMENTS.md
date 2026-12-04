@@ -950,6 +950,51 @@ broken down or extended. Derived requirements and design decisions belong in
 102. Binary files are not part of honesty reviews (stated 2026-12-03, when the Gradle wrapper's
     `.jar` of the Android app stopped a commit as unreviewed): "please fix: a jar file is seen
     as unreviewed, this must be excluded from honesty reviews as a binary".
+103. Non-code files out of the honesty review, configurable (stated 2026-12-03): "Please fix:
+    A lot of files that are obviously non-code files ( Markdown, jar files, maybe zip or png
+    files ) are preventing honesty judgements. I think you already did something wrt. jar
+    files: Is this general enough to also cover markdown, html etc?" And: "We need a
+    configurable list of file extensions and file patterns to exclude from honesty review."
+104. The honesty review with `honesty.judging` "units" must be sound, and what a contract
+    change is (stated 2026-12-03 and 2026-12-04, after the owner's manual test in which a
+    caller was never judged again). On the standard: "reason through the failure of the
+    "units" review mode and review the approach for logical errors that could lead to
+    misjudgements. Make sure it's sound ( where it fails, it must be because there's no
+    solution that can be implemented with reasonable effort / complexity and good
+    performance )". On the contract, put as a question, to which Claude agreed: "If the
+    documentation changes in a substantive manner, even if the code remains identical,
+    this should count as a contract change, right? A change to the implementation that
+    does not change the documentation, in turn, might count as an implementation detail
+    change with unchanged contract. The honesty review itself will not allow a substantial
+    change to a unit without changing it's doc, so the (substantial not just wording)
+    documentation change is what should have triggered a re-review of callers, but somehow
+    didn't. right?" On the size of the repair: "To me it appears as if the units mode is
+    pretty broken, would it be better to reimplement it in large parts, or would it be
+    better to fix?" On what a unit is: "Why is the "units" variant judging entire files at
+    all, the idea was that it considers code to be a graph, where the nodes are anything
+    that executes code ( like functions, methods, procedures, code blocks ) - whatever
+    that means in the language. We called these things that execute code "units", but a
+    unit does not correspond to a file. It can correspond to a file in the case of plain
+    scripts, but that's rare in most languages." On the language server: "I don't think
+    the "units" mode makes much sense without language server, since in that case we have
+    no way to partition files into units unless we ask the LLM to parse it ( which is not
+    the same as asking it to judge an entire file or batch ). We cannot ask an LLM to judge
+    whether a file with 50 functions in it (or such) is honest, but we can ask it to
+    extract function names and their line number ranges (or so). Would just be too slow.
+    If we then ask it to judge a batch of files where 7 methods of classes that are
+    baseclasses of something have changed, and subclasses of these baseclasses are used
+    somewhere - without an LSP, there's no way that Haiku can resolve this with limited
+    effort." (The owner sent the last passage twice; this is the corrected one, with "We
+    cannot".) The decision, with comments on how the code that uses a unit is found:
+    "Option C, with a few comments: Using a LSP does not mean we cannot also grep or use
+    some kind of symbol search index to find what it doesn't (across language barriers,
+    dynamic dispatch with strings that name functions or such ). The general idea was to
+    use LSP where we can and resolve to grepping or maybe a fulltext index where we can't.
+    A LSP can then also "explain away" grep results that are invalid. We also need to
+    filter out obviously irrelevant grep results just by filetype or grep context of a few
+    lines (without looking at the whole file ). The depth to which we do this is a
+    tradeoff and maybe should be configurable. We can start simple and improve coverage
+    stepwise once the basic system works to cover edge cases."
 
 ## Soft goals and priorities
 

@@ -14,7 +14,13 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-03, late afternoon. Everything is committed and pushed; `git status` and
+State: 2026-12-04, morning. The session stopped for compaction, paused by the owner before
+any work on path C (step A0). Honesty for this project was set to "enforce" again by the
+owner. The owner's installation predates the commits since `5e8e43d`'s parent: it needs a
+reinstall for the fixes of 2026-12-03 and for the Honesty card's links
+(`extensions/vscode/calu.vsix`, built 22:24 on 2026-12-03). The browser test layer was not
+run on 2026-12-03 (the owner stopped it). Everything is committed and pushed, except the
+probe named in step A0, which is untracked on purpose; `git status` and
 `git log origin/main..HEAD` confirm it. The owner's other sessions push to `main` too
 (design notes): fetch and merge before every push. The test container `calu-uitest` runs
 the scripted server again, with `honesty.mode` "enforce".
@@ -135,6 +141,39 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
 ### A. What exists works without friction
 
+- **A0. NEXT, high priority: the per-unit honesty review is not sound as built**
+  (requirement 104, PLAN D331). Read `notes/units-review-soundness.md` first: it has the
+  eight errors, each with its cause and code place, the fixes F1 to F8 with their cost,
+  what has no fix at reasonable cost, and 14 test scenarios. In short:
+  - A contract is the promise: name, parameters, what the documentation says (the owner).
+  - Four errors come from one conflation: `HonestyState.apply_review` records the content
+    a review read as "verified" also when it has findings, and the mode `"units"` takes it
+    for the last honest content. Others: a review closes marks on units it did not judge
+    (E2, the most serious one that was new); callers are left out by file, not by unit
+    (E4); `unit-check.md` defines a contract by behaviour (E6).
+  - **The owner chose path C** of the note's section 6 on 2026-12-04: the mode is a graph
+    of units and needs a language server; a file without one is judged by its change, as
+    the mode `"edits"` does; for a file with an outline the state is per unit. The code
+    that uses a unit is found as `calu.refindex` does it today (search, then the language
+    server, then the judge), with the width of the search as a setting; start simple.
+  - **Next: a design note for path C**, before any code. **The owner said on 2026-12-04:
+    "Before you go deep into implementing, please pause."** So: no code for path C until
+    the owner has seen the design and said go. Begin by asking what the owner wants to
+    discuss; the pause came while the outline was being measured.
+  - Done for the design so far (the note's section 6, path C): the edges exist
+    (`calu.refindex.CombinedIndex`: search, language server, judge), with three gaps; the
+    nodes have their building block (`CodeNavigator.outline`, `OutlineUnit`); basedpyright's
+    outline is measured for Python (docstring and decorator inside the unit, a `#` comment
+    above a definition outside, ranges nest).
+  - Still to settle: the other 17 language servers (none installed here); whether the text
+    of a class includes its methods; the name `greet.inner` of a nested function; what
+    `calu.honesty_graph` carries; what a per-unit level costs in `HonestyState`; projects
+    with files of both kinds; the setting for the width of the search.
+  - Every fix gets unit tests with scripted models that judge by content, each seen to
+    fail without its fix. A starting point is the probe `tests/unit/test_zz_probe_units.py`
+    in this checkout: untracked, not committed, it prints every request of the owner's
+    scenario and of the caller that a diff does not show. Turn it into tests, or delete it.
+  - The mode `"edits"`, the default, is sound for the owner's case since `5e8e43d`.
 - **A1. Worktrees for subagents: checked, not yet enabled** (high priority; requirement 99,
   the owner: "let's consider this a high-prio work item in the plan to make sure this works
   and then enable it by default"). Done on 2026-12-03 (`test-plan.md`, "Worktrees with a
@@ -182,6 +221,13 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   owner approved that the same day. Unit tests only. The owner's installation has
   it after the next reinstall; until then this session still reads the cover name in
   paths.
+- **A2c. The owner's manual test of 2026-12-03: a caller that was never judged again**
+  (`test-plan.md` AJ). Two defects fixed for `honesty.judging` "edits": the code that uses
+  a changed unit is recorded before the verdict (`Session._record_checked`), and a file
+  with a new unit to judge again is no longer taken for already reviewed (`FileSeen`).
+  **Open:** with `honesty.judging` "units" the same scenario fails about every second run
+  with Claude Haiku. The cause is not the model: step A0. The owner has not said which
+  mode his project runs. He removed his two test files from `scripts/` himself.
 - **A3. Still unmeasured with a real Claude Code:** a file its generator rewrote (no
   escalation), a declaration file (honest), "Send now" while a background subagent runs
   (needs the VSCode chat or the full-screen client, and a foreground command the model

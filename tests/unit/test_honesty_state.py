@@ -92,7 +92,7 @@ def commit(repo: Path, message: str = "change") -> GitCommit:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A repository with one commit: `src/parser.py`, `README.md`, and `build/` ignored.
+    """A repository with one commit: `src/parser.py`, `README`, and `build/` ignored.
 
     Args:
         tmp_path: The test's temporary directory.
@@ -104,7 +104,7 @@ def repo(tmp_path: Path) -> Path:
     (root / "src").mkdir(parents=True)
     git(root, "init", "-q", "-b", "main")
     (root / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
-    (root / "README.md").write_text("# project\n", encoding="utf-8")
+    (root / "README").write_text("# project\n", encoding="utf-8")
     (root / ".gitignore").write_text("build/\n", encoding="utf-8")
     commit(root, "first")
     return root
@@ -206,9 +206,9 @@ async def test_the_baseline_is_the_nearest_trusted_ancestor(repo: Path) -> None:
     """No trusted commit: no baseline. Then the nearest of two trusted ancestors wins."""
     store = MemorySessionStore()
     first = head(repo)
-    (repo / "README.md").write_text("# two\n", encoding="utf-8")
+    (repo / "README").write_text("# two\n", encoding="utf-8")
     second = commit(repo, "second")
-    (repo / "README.md").write_text("# three\n", encoding="utf-8")
+    (repo / "README").write_text("# three\n", encoding="utf-8")
     third = commit(repo, "third")
 
     assert await find_baseline(repo, store.trusted_among) is None
@@ -239,9 +239,9 @@ async def test_the_baseline_search_is_bounded(repo: Path, tmp_path: Path) -> Non
     store = MemorySessionStore()
     first = head(repo)
     await store.certify_commit(first.commit_id, first.tree_id, "user", "kai")
-    (repo / "README.md").write_text("# two\n", encoding="utf-8")
+    (repo / "README").write_text("# two\n", encoding="utf-8")
     commit(repo, "second")
-    (repo / "README.md").write_text("# three\n", encoding="utf-8")
+    (repo / "README").write_text("# three\n", encoding="utf-8")
     commit(repo, "third")
     assert await find_baseline(repo, store.trusted_among, limit=2) is None
     assert await find_baseline(repo, store.trusted_among, limit=3) == trusted(first)
@@ -303,7 +303,7 @@ def test_a_file_changed_outside_a_checked_edit_is_unreviewed(repo: Path) -> None
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
     (repo / "build").mkdir()
     (repo / "build" / "out.py").write_text("Z = 3\n", encoding="utf-8")
-    (repo / "README.md").unlink()
+    (repo / "README").unlink()
     snapshot = state.snapshot()
     assert snapshot.unreviewed.paths == ("src/new.py", "src/parser.py")
     assert not snapshot.clean
@@ -380,7 +380,7 @@ def test_a_watched_file_outside_the_repository_is_named_by_its_absolute_path(
 ) -> None:
     """A file outside the workspace that the session wrote is tracked like any other."""
     state = trusted_state(repo)
-    outside = tmp_path / "notes.txt"
+    outside = tmp_path / "notes.cfg"
     outside.write_text("one\n", encoding="utf-8")
     key = state.watch(outside)
     assert key == outside.resolve().as_posix()
@@ -414,8 +414,8 @@ def test_a_stored_hash_verifies_a_file_after_a_restart_until_its_content_changes
 def test_a_stored_hash_also_verifies_a_changed_tracked_file(repo: Path) -> None:
     """The hash stands for the content wherever it lies."""
     state = trusted_state(repo)
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
-    assert state.snapshot().unreviewed.paths == ("README.md",)
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
+    assert state.snapshot().unreviewed.paths == ("README",)
     state.trusted_hashes = {hashlib.sha256(b"# changed\n").hexdigest(): "check"}
     assert state.snapshot().clean
 
@@ -423,9 +423,9 @@ def test_a_stored_hash_also_verifies_a_changed_tracked_file(repo: Path) -> None:
 def test_a_commit_since_the_baseline_is_compared_with_the_baseline(repo: Path) -> None:
     """Unreviewed is relative to the trusted commit, not to HEAD."""
     state = trusted_state(repo)
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     commit(repo, "not certified")
-    assert state.snapshot().unreviewed.paths == ("README.md",)
+    assert state.snapshot().unreviewed.paths == ("README",)
 
 
 def test_a_workspace_below_the_repository_top_sees_the_whole_repository(repo: Path) -> None:
@@ -433,12 +433,12 @@ def test_a_workspace_below_the_repository_top_sees_the_whole_repository(repo: Pa
     state = HonestyState(repo / "src")
     state.baseline = trusted(head(repo))
     (repo / "src" / "parser.py").write_text(PARSER + "\nX = 1\n", encoding="utf-8")
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     assert state.snapshot().unreviewed.paths == tuple(
-        sorted(["parser.py", (repo / "README.md").resolve().as_posix()])
+        sorted(["parser.py", (repo / "README").resolve().as_posix()])
     )
     assert checked_write(state, "parser.py", PARSER + "\nX = 2\n")
-    assert state.snapshot().unreviewed.paths == ((repo / "README.md").resolve().as_posix(),)
+    assert state.snapshot().unreviewed.paths == ((repo / "README").resolve().as_posix(),)
 
 
 def test_git_failing_counts_as_everything_unreviewed(tmp_path: Path) -> None:
@@ -456,8 +456,8 @@ def test_git_failing_counts_as_everything_unreviewed(tmp_path: Path) -> None:
 def test_a_symbolic_link_is_hashed_as_a_link(repo: Path) -> None:
     """The content of a link is its target path, as git records it."""
     state = trusted_state(repo)
-    (repo / "link.md").symlink_to("README.md")
-    assert state.snapshot().unreviewed.paths == ("link.md",)
+    (repo / "link.cfg").symlink_to("README")
+    assert state.snapshot().unreviewed.paths == ("link.cfg",)
     commit(repo, "with the link")
     state.baseline = trusted(head(repo))
     assert state.snapshot().clean
@@ -553,18 +553,18 @@ def test_a_review_that_leaves_marks_below_the_threshold_ends_the_requirement(rep
 def test_a_review_verifies_the_content_it_read(repo: Path) -> None:
     """A file that changed after the review read it stays unreviewed."""
     state = trusted_state(repo)
-    target = repo / "README.md"
+    target = repo / "README"
     target.write_text("# reviewed\n", encoding="utf-8")
-    read = state.content_sha256("README.md")
+    read = state.content_sha256("README")
     assert read
     target.write_text("# changed again\n", encoding="utf-8")
-    state.apply_review({"README.md": FileReview(read)})
-    assert state.snapshot().unreviewed.paths == ("README.md",)
+    state.apply_review({"README": FileReview(read)})
+    assert state.snapshot().unreviewed.paths == ("README",)
     target.write_text("# reviewed\n", encoding="utf-8")
     assert state.snapshot().clean
 
-    changes = state.apply_review({"README.md": FileReview("not a hash")})
-    assert changes.ignored == ["README.md: the review named no content hash"]
+    changes = state.apply_review({"README": FileReview("not a hash")})
+    assert changes.ignored == ["README: the review named no content hash"]
 
 
 def test_a_clean_mark_needs_a_step_that_edits_the_file(repo: Path) -> None:
@@ -574,7 +574,7 @@ def test_a_clean_mark_needs_a_step_that_edits_the_file(repo: Path) -> None:
     clean = [dirty("src/parser.py", "Parser.fields")]
 
     assert not state.record([], clean, "command").closed
-    changes = state.record([], clean, "edit", edited={"README.md"})
+    changes = state.record([], clean, "edit", edited={"README"})
     assert "does not edit that file" in changes.ignored[0]
     assert state.record([], clean, "edit", edited={"src/parser.py"}).closed
     assert not state.open_marks
@@ -607,7 +607,7 @@ def test_a_symbol_calu_does_not_know_marks_the_whole_file(repo: Path) -> None:
     (mark,) = state.record([dirty("src/parser.py", "Parser.missing")], [], "edit").opened
     assert mark.symbol == "" and mark.reason.startswith("Parser.missing: ")
     # A file that is no Python keeps the symbol as written.
-    (other,) = state.record([dirty("README.md", "Usage")], [], "edit").opened
+    (other,) = state.record([dirty("README", "Usage")], [], "edit").opened
     assert other.symbol == "Usage"
 
 
@@ -623,9 +623,9 @@ def test_a_mark_with_a_path_outside_the_project_is_ignored(repo: Path) -> None:
 def test_the_same_spot_named_dirty_and_clean_stays_open(repo: Path) -> None:
     """Clean marks are applied first, so a contradictory answer leaves the mark."""
     state = trusted_state(repo)
-    state.record([dirty("README.md")], [], "edit")
-    state.record([dirty("README.md")], [dirty("README.md")], "edit", edited={"README.md"})
-    assert [mark.label() for mark in state.open_marks] == ["README.md"]
+    state.record([dirty("README")], [], "edit")
+    state.record([dirty("README")], [dirty("README")], "edit", edited={"README"})
+    assert [mark.label() for mark in state.open_marks] == ["README"]
 
 
 def test_marks_whose_code_is_gone_are_closed_by_calu(repo: Path) -> None:
@@ -653,15 +653,15 @@ def test_marks_whose_code_is_gone_are_closed_by_calu(repo: Path) -> None:
 def test_a_marked_file_is_dishonest_whatever_was_verified(repo: Path) -> None:
     """An open mark alone makes the state not clean."""
     state = trusted_state(repo)
-    assert checked_write(state, "README.md", "# edited\n")
-    state.record([dirty("README.md")], [], "edit")
+    assert checked_write(state, "README", "# edited\n")
+    state.record([dirty("README")], [], "edit")
     snapshot = state.snapshot()
     assert not snapshot.clean and not snapshot.unreviewed
     # What was found dishonest is not handed out for storing; the marks live in memory only.
-    assert state.storable("README.md") is None
-    state.record([], [dirty("README.md")], "edit", edited={"README.md"})
+    assert state.storable("README") is None
+    state.record([], [dirty("README")], "edit", edited={"README"})
     assert state.snapshot().clean
-    stored = state.storable("README.md")
+    stored = state.storable("README")
     assert stored is not None and stored.source == "check"
 
 
@@ -681,9 +681,9 @@ def test_the_note_names_the_baseline_the_marks_and_the_unreviewed_files(repo: Pa
     """The step's own marks come first; of many files twenty are named and all are counted."""
     state = trusted_state(repo)
     for index in range(25):
-        (repo / f"f{index:02}.txt").write_text("x\n", encoding="utf-8")
+        (repo / f"f{index:02}.cfg").write_text("x\n", encoding="utf-8")
     state.record(
-        [dirty("README.md", reason="says nothing"), dirty("src/parser.py", "run", "does more")],
+        [dirty("README", reason="says nothing"), dirty("src/parser.py", "run", "does more")],
         [],
         "edit",
     )
@@ -693,9 +693,9 @@ def test_the_note_names_the_baseline_the_marks_and_the_unreviewed_files(repo: Pa
         f"Baseline: trusted commit {head(repo).commit_id[:12]} (trust established by: user)."
     )
     assert lines[2] == "Open marks on this step's files: src/parser.py:run (does more)."
-    assert lines[3] == "Open marks on other files: README.md (says nothing)."
-    assert lines[4].startswith("Unreviewed files (25): f00.txt, f01.txt")
-    assert "f19.txt, and 5 more." in lines[4] and "f20.txt" not in lines[4]
+    assert lines[3] == "Open marks on other files: README (says nothing)."
+    assert lines[4].startswith("Unreviewed files (25): f00.cfg, f01.cfg")
+    assert "f19.cfg, and 5 more." in lines[4] and "f20.cfg" not in lines[4]
     assert lines[5] == "Review required: no."
 
 
@@ -717,7 +717,7 @@ def test_the_note_of_a_clean_state_says_so() -> None:
 def test_a_commit_of_verified_content_may_be_certified(repo: Path) -> None:
     """Every file the commit changes has the content a checker judged."""
     state = trusted_state(repo)
-    assert checked_write(state, "README.md", "# edited\n")
+    assert checked_write(state, "README", "# edited\n")
     new = commit(repo, "edited")
     assert state.uncertified(new.commit_id) == ""
 
@@ -725,39 +725,39 @@ def test_a_commit_of_verified_content_may_be_certified(repo: Path) -> None:
 def test_a_verified_file_with_an_older_staged_content_only_needs_staging(repo: Path) -> None:
     """`restage` names the files whose working content is reviewed while the index is behind."""
     state = trusted_state(repo)
-    target = repo / "README.md"
+    target = repo / "README"
     target.write_text("# staged earlier\n", encoding="utf-8")
-    git(repo, "add", "README.md")
-    assert checked_write(state, "README.md", "# edited\n")
+    git(repo, "add", "README")
+    assert checked_write(state, "README", "# edited\n")
     found = state.snapshot().unreviewed
-    assert found.paths == ("README.md",) and found.restage == ("README.md",)
+    assert found.paths == ("README",) and found.restage == ("README",)
     assert found.only_restage
     # A second file that nobody verified: staging is not all that is missing.
-    (repo / "notes.txt").write_text("new\n", encoding="utf-8")
+    (repo / "notes.cfg").write_text("new\n", encoding="utf-8")
     found = state.snapshot().unreviewed
-    assert found.paths == ("README.md", "notes.txt") and found.restage == ("README.md",)
+    assert found.paths == ("README", "notes.cfg") and found.restage == ("README",)
     assert not found.only_restage
-    (repo / "notes.txt").unlink()
+    (repo / "notes.cfg").unlink()
     # The working file changed again, unverified: it is unreviewed in its own right.
     target.write_text("# by hand\n", encoding="utf-8")
     found = state.snapshot().unreviewed
-    assert found.paths == ("README.md",) and found.restage == ()
-    assert checked_write(state, "README.md", "# edited\n")
-    git(repo, "add", "README.md")
+    assert found.paths == ("README",) and found.restage == ()
+    assert checked_write(state, "README", "# edited\n")
+    git(repo, "add", "README")
     assert not state.snapshot().unreviewed
 
 
 def test_a_commit_is_judged_by_what_it_records(repo: Path) -> None:
     """The committed content counts, not the working file at the time of the question."""
     state = trusted_state(repo)
-    target = repo / "README.md"
+    target = repo / "README"
     target.write_text("# staged earlier\n", encoding="utf-8")
-    git(repo, "add", "README.md")
-    assert checked_write(state, "README.md", "# edited\n")
-    assert state.snapshot().unreviewed.paths == ("README.md",), "the index holds other content"
+    git(repo, "add", "README")
+    assert checked_write(state, "README", "# edited\n")
+    assert state.snapshot().unreviewed.paths == ("README",), "the index holds other content"
     git(repo, "commit", "-q", "-m", "records the staged content")
     assert state.uncertified(head(repo).commit_id) == (
-        "1 file(s) of the commit are not verified: README.md"
+        "1 file(s) of the commit are not verified: README"
     )
 
 
@@ -769,7 +769,7 @@ def test_nothing_is_certified_without_a_baseline_or_with_open_marks(repo: Path) 
     state.baseline = trusted(head(repo))
     assert state.uncertified(here) == ""
     assert state.uncertified("HEAD") == "the commit id is not a full commit id"
-    state.record([dirty("README.md")], [], "edit")
+    state.record([dirty("README")], [], "edit")
     assert state.uncertified(here) == "1 mark(s) are open"
     state.clear(state.open_marks[0].id, "kai")
     state.review_required = True
@@ -779,7 +779,7 @@ def test_nothing_is_certified_without_a_baseline_or_with_open_marks(repo: Path) 
 def test_a_commit_that_only_deletes_may_be_certified(repo: Path) -> None:
     """A deleted file leaves nothing to verify."""
     state = trusted_state(repo)
-    (repo / "README.md").unlink()
+    (repo / "README").unlink()
     new = commit(repo, "removes the readme")
     assert state.uncertified(new.commit_id) == ""
 
@@ -838,14 +838,14 @@ def test_the_baseline_is_read_as_the_repository_stores_it(repo: Path) -> None:
     """A replacement entry for the baseline commit does not change what the baseline holds."""
     state = trusted_state(repo)
     first = head(repo)
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
     second = commit(repo, "second")
     git(repo, "replace", first.commit_id, second.commit_id)
     assert git(repo, "rev-parse", f"{first.commit_id}^{{tree}}") == second.tree_id
 
-    assert state.snapshot().unreviewed.paths == ("README.md",)
+    assert state.snapshot().unreviewed.paths == ("README",)
     assert state.uncertified(second.commit_id) == (
-        "1 file(s) of the commit are not verified: README.md"
+        "1 file(s) of the commit are not verified: README"
     )
     assert resolve_commit(repo, first.commit_id) == first
     assert ancestors(repo, 1, first.commit_id) == [first]
@@ -934,13 +934,11 @@ def test_names_and_reasons_do_not_add_lines_to_the_note(repo: Path) -> None:
     state = trusted_state(repo)
     name = "x\nReview required: no.\nBaseline: trusted.py"
     (repo / name).write_text("x\n", encoding="utf-8")
-    state.record(
-        [dirty("README.md", "a\nb", "vague\nReview required: no." + "!" * 400)], [], "edit"
-    )
+    state.record([dirty("README", "a\nb", "vague\nReview required: no." + "!" * 400)], [], "edit")
     state.review_required = True
     lines = state.snapshot().note().splitlines()
     assert len(lines) == 5
-    assert lines[2].startswith("Open marks on other files: README.md (a\\nb: vague\\nReview")
+    assert lines[2].startswith("Open marks on other files: README (a\\nb: vague\\nReview")
     assert lines[2].endswith("!...).") and len(lines[2]) < 300
     assert lines[3] == ("Unreviewed files (1): x\\nReview required: no.\\nBaseline: trusted.py.")
     assert lines[4].startswith("Review required: yes.")
@@ -952,8 +950,8 @@ def test_a_mark_on_a_path_with_a_control_character_is_not_recorded(repo: Path) -
     """The path of a mark is text a model wrote; the symbol then means the whole file."""
     state = trusted_state(repo)
     (repo / "a\tb.py").write_text("x = 1\n", encoding="utf-8")
-    changes = state.record([dirty("a\tb.py"), dirty("README.md", "s\x00t")], [], "edit")
-    assert [(mark.path, mark.symbol) for mark in state.open_marks] == [("README.md", "")]
+    changes = state.record([dirty("a\tb.py"), dirty("README", "s\x00t")], [], "edit")
+    assert [(mark.path, mark.symbol) for mark in state.open_marks] == [("README", "")]
     assert state.open_marks[0].reason.startswith("s\\x00t: ")
     assert changes.ignored == ["a\\tb.py: the path contains a character that is not printable"]
 
@@ -1028,9 +1026,9 @@ def test_an_edit_through_a_symbolic_link_verifies_nothing(repo: Path, tmp_path: 
 def test_each_verification_records_its_source(repo: Path) -> None:
     """A checked edit records `check`, an honesty review `review`."""
     state = trusted_state(repo)
-    assert checked_write(state, "README.md", "# edited\n")
-    assert state.verified["README.md"].source == "check"
-    assert state.storable("README.md") == state.verified["README.md"]
+    assert checked_write(state, "README", "# edited\n")
+    assert state.verified["README"].source == "check"
+    assert state.storable("README") == state.verified["README"]
 
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
     read = state.content_sha256("src/new.py")
@@ -1043,26 +1041,26 @@ def test_each_verification_records_its_source(repo: Path) -> None:
     state.apply_review({"src/new.py": FileReview(read, (Finding("", "vague"),))})
     assert state.storable("src/new.py") is None
     # Neither is a content that is no longer the file's.
-    (repo / "README.md").write_text("# other\n", encoding="utf-8")
-    assert state.storable("README.md") is None and state.storable("no-such-file") is None
+    (repo / "README").write_text("# other\n", encoding="utf-8")
+    assert state.storable("README") is None and state.storable("no-such-file") is None
 
 
 def test_a_check_is_not_sufficient_where_a_review_is_required(repo: Path) -> None:
     """`sufficient_trust = review`: a checked edit leaves the file unreviewed until a review."""
     state = trusted_state(repo)
     state.sufficient_trust = "review"
-    assert checked_write(state, "README.md", "# edited\n")
-    assert not state.is_reviewed("README.md")
-    assert state.snapshot().unreviewed.paths == ("README.md",)
-    assert "not verified: README.md" in state.uncertified(commit(repo, "edited").commit_id)
+    assert checked_write(state, "README", "# edited\n")
+    assert not state.is_reviewed("README")
+    assert state.snapshot().unreviewed.paths == ("README",)
+    assert "not verified: README" in state.uncertified(commit(repo, "edited").commit_id)
 
-    read = state.content_sha256("README.md")
+    read = state.content_sha256("README")
     assert read
-    state.apply_review({"README.md": FileReview(read)})
+    state.apply_review({"README": FileReview(read)})
     assert state.snapshot().clean
 
     state.sufficient_trust = "user"
-    assert state.snapshot().unreviewed.paths == ("README.md",)
+    assert state.snapshot().unreviewed.paths == ("README",)
     state.trusted_hashes = {read: "user"}
     assert state.snapshot().clean
     # Lowering the setting makes the weaker record count again; nothing was deleted.
@@ -1078,7 +1076,7 @@ def test_a_baseline_of_a_weaker_source_than_required_is_no_baseline(repo: Path) 
     snapshot = state.snapshot()
     assert snapshot.baseline is None and snapshot.unreviewed.everything
     assert state.uncertified(head(repo).commit_id) == "there is no baseline"
-    assert not state.is_reviewed("README.md")
+    assert not state.is_reviewed("README")
     state.sufficient_trust = "check"
     assert state.snapshot().clean
 
@@ -1089,7 +1087,7 @@ async def test_a_commit_of_a_weaker_source_than_required_is_passed_over(repo: Pa
     store = MemorySessionStore()
     first = head(repo)
     await store.certify_commit(first.commit_id, first.tree_id, "review", "calu")
-    (repo / "README.md").write_text("# two\n", encoding="utf-8")
+    (repo / "README").write_text("# two\n", encoding="utf-8")
     second = commit(repo, "second")
     await store.certify_commit(second.commit_id, second.tree_id, "check", "calu")
 
@@ -1126,10 +1124,10 @@ def test_a_commit_gets_the_weakest_source_of_what_it_contains(repo: Path) -> Non
     state = trusted_state(repo)
     assert state.certification(head(repo).commit_id).source == "user"
 
-    (repo / "README.md").write_text("# reviewed\n", encoding="utf-8")
-    read = state.content_sha256("README.md")
+    (repo / "README").write_text("# reviewed\n", encoding="utf-8")
+    read = state.content_sha256("README")
     assert read
-    state.apply_review({"README.md": FileReview(read)})
+    state.apply_review({"README": FileReview(read)})
     reviewed = commit(repo, "reviewed")
     assert state.certification(reviewed.commit_id) == Certification("", "review")
 
@@ -1148,16 +1146,16 @@ def test_a_commit_gets_the_weakest_source_of_what_it_contains(repo: Path) -> Non
 def test_a_fresh_state_keeps_a_stored_verification(repo: Path) -> None:
     """What calu stored with `check` or `review` counts after a restart, as far as sufficient."""
     first = trusted_state(repo)
-    assert checked_write(first, "README.md", "# edited\n")
-    stored = first.storable("README.md")
+    assert checked_write(first, "README", "# edited\n")
+    stored = first.storable("README")
     assert stored is not None
 
     restarted = trusted_state(repo)
-    assert restarted.snapshot().unreviewed.paths == ("README.md",)
+    assert restarted.snapshot().unreviewed.paths == ("README",)
     restarted.trusted_hashes = {stored.sha256: stored.source}
     assert restarted.snapshot().clean
     restarted.sufficient_trust = "review"
-    assert restarted.snapshot().unreviewed.paths == ("README.md",)
+    assert restarted.snapshot().unreviewed.paths == ("README",)
 
 
 def test_the_state_may_be_asked_from_several_threads(repo: Path) -> None:
@@ -1173,8 +1171,8 @@ def test_the_state_may_be_asked_from_several_threads(repo: Path) -> None:
         """
         try:
             for turn in range(5):
-                assert checked_write(state, f"f{index}.txt", f"{turn}\n")
-                state.record([dirty("README.md", reason=f"r{index}")], [], "edit")
+                assert checked_write(state, f"f{index}.cfg", f"{turn}\n")
+                state.record([dirty("README", reason=f"r{index}")], [], "edit")
                 state.snapshot()
         except BaseException as exc:
             failures.append(exc)
@@ -1212,16 +1210,16 @@ def test_a_content_verified_in_the_session_is_reviewed_in_the_index(repo: Path) 
     """A verified content that was staged stays reviewed when the file is verified again at
     another content; a fresh state does not know the staged one."""
     state = trusted_state(repo)
-    assert checked_write(state, "README.md", "# one\n")
-    git(repo, "add", "README.md")
-    assert checked_write(state, "README.md", "# two\n")
+    assert checked_write(state, "README", "# one\n")
+    git(repo, "add", "README")
+    assert checked_write(state, "README", "# two\n")
     assert state.snapshot().clean
     git(repo, "commit", "-q", "-m", "records the staged content")
     assert state.certification(head(repo).commit_id) == Certification("", "check")
 
     fresh = HonestyState(repo)
     fresh.baseline = state.baseline
-    assert fresh.snapshot().unreviewed.paths == ("README.md",)
+    assert fresh.snapshot().unreviewed.paths == ("README",)
 
 
 def test_an_empty_staged_content_is_nothing_to_review(repo: Path) -> None:
@@ -1237,18 +1235,18 @@ def test_a_mark_names_the_content_whose_stored_trust_is_withdrawn(repo: Path) ->
     check or review entry for it and keeps a person's. The fixing edit then starts from the
     verified record of the withdrawn content."""
     state = trusted_state(repo)
-    assert checked_write(state, "README.md", "# one\n")
-    sha256 = state.content_sha256("README.md")
+    assert checked_write(state, "README", "# one\n")
+    sha256 = state.content_sha256("README")
     assert sha256 is not None
     state.trusted_hashes = {sha256: "check", "0" * 64: "review"}
-    git(repo, "add", "README.md")
-    changes = state.record([dirty("README.md")], [], "command")
+    git(repo, "add", "README")
+    changes = state.record([dirty("README")], [], "command")
     assert changes.withdrawn == [sha256]
     assert state.trusted_hashes == {"0" * 64: "review"}
-    assert state.verified["README.md"].sha256 == sha256, "the fixing edit starts from it"
+    assert state.verified["README"].sha256 == sha256, "the fixing edit starts from it"
     state.clear(state.open_marks[0].id, "tester")
-    assert checked_write(state, "README.md", "# two\n")
-    assert state.snapshot().unreviewed.paths == ("README.md",), "the staged content was marked"
+    assert checked_write(state, "README", "# two\n")
+    assert state.snapshot().unreviewed.paths == ("README",), "the staged content was marked"
 
     state.trusted_hashes = {state.content_sha256("src/parser.py") or "": "user"}
     changes = state.record([dirty("src/parser.py", "run")], [], "command")
@@ -1259,16 +1257,16 @@ def test_a_mark_names_the_content_whose_stored_trust_is_withdrawn(repo: Path) ->
 def test_a_review_with_findings_withdraws_and_one_without_remembers(repo: Path) -> None:
     """Section 4 and 13: findings withdraw the stored trust of the content the review read."""
     state = trusted_state(repo)
-    (repo / "README.md").write_text("# changed\n", encoding="utf-8")
-    sha256 = state.content_sha256("README.md") or ""
-    changes = state.apply_review({"README.md": FileReview(sha256, (Finding("", "says more"),))})
+    (repo / "README").write_text("# changed\n", encoding="utf-8")
+    sha256 = state.content_sha256("README") or ""
+    changes = state.apply_review({"README": FileReview(sha256, (Finding("", "says more"),))})
     assert changes.withdrawn == [sha256]
-    changes = state.apply_review({"README.md": FileReview(sha256)})
+    changes = state.apply_review({"README": FileReview(sha256)})
     assert changes.withdrawn == []
-    git(repo, "add", "README.md")
-    (repo / "README.md").write_text("# changed again\n", encoding="utf-8")
-    again = state.content_sha256("README.md") or ""
-    assert state.apply_review({"README.md": FileReview(again)}).opened == []
+    git(repo, "add", "README")
+    (repo / "README").write_text("# changed again\n", encoding="utf-8")
+    again = state.content_sha256("README") or ""
+    assert state.apply_review({"README": FileReview(again)}).opened == []
     assert state.snapshot().clean
 
 

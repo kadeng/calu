@@ -156,7 +156,11 @@ fun Markdown(markdown: String, modifier: Modifier = Modifier) {
             when (block) {
                 is Block.Heading -> Text(
                     block.text,
-                    style = if (block.level <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                    style = if (block.level <= 2) {
+                        MaterialTheme.typography.titleMedium
+                    } else {
+                        MaterialTheme.typography.titleSmall
+                    },
                 )
                 is Block.Code -> Text(
                     block.text,

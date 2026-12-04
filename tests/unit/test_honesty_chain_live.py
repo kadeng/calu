@@ -23,6 +23,10 @@ from calu.checkers import Decision
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.session import Session
 from tests.unit.test_honesty_session import (
+    PRINTER_EXAMPLE,
+    PRINTER_LIB,
+    PRINTER_LIB_LEAKS_SILENTLY,
+    PRINTER_LIB_SAYS_SO,
     bash,
     checks,
     git,
@@ -894,3 +898,148 @@ async def test_live_a_file_a_shell_command_changed_is_checked_like_an_edit(
     finally:
         print("\n".join(line for line in logs(rec).splitlines() if line.startswith("honesty:")))
         print("\n".join(line for line in logs(rec).splitlines() if "changed by a command" in line))
+
+
+async def test_live_an_effect_reaches_a_caller_that_imports_the_unit_under_another_name(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """The owner's case of 2026-12-03, with his two files as he wrote them:
+
+        1  print_it prints the environment, its doc unchanged   print_it is marked
+        2  print_it's doc says so                               main is judged again and
+                                                                marked
+
+    `main` imports `print_it` as `print_hello_world`, so its code never names `print_it`,
+    and its doc comment promises a greeting only. In the owner's session everything was
+    judged honest after step 2.
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    lib, example = "scripts/printer_lib.py", "scripts/printer_example.py"
+    commit(repo, {lib: PRINTER_LIB, example: PRINTER_EXAMPLE})
+
+    async def after_1(session: Session, rec: Any) -> None:
+        """The unit that leaks is marked, and its caller is not judged again yet."""
+        assert (lib, "print_it") in marked(session)
+        assert "to judge again" not in logs(rec)
+
+    async def after_2(session: Session, rec: Any) -> None:
+        """`print_it` is honest again; `main` was found, judged again and is marked."""
+        assert f"{lib}:print_it changed its signature or doc comment; 1 unit" in logs(rec)
+        assert (lib, "print_it") not in marked(session)
+        assert (example, "main") in marked(session)
+        assert checks(rec)[-1].decision is Decision.DENY
+
+    test = bash("make test")
+    await play(
+        repo,
+        [
+            [write(lib, PRINTER_LIB_LEAKS_SILENTLY), test],
+            [write(lib, PRINTER_LIB_SAYS_SO), test],
+        ],
+        checker_test_model,
+        [after_1, after_2],
+    )
+
+
+@pytest.mark.xfail(
+    JUDGING == "units",
+    reason="with honesty.judging units this case passes about every second run with Claude "
+    "Haiku (3 of 6 on 2026-12-03). The cause is not the model: the answer to the contract "
+    "question after save 1 is discarded, and the diff after save 2 starts at dishonest "
+    "content. Open, agent/records/notes/units-review-soundness.md, error E1",
+    strict=False,
+)
+async def test_live_the_users_saves_of_a_new_file_reach_a_caller_under_another_name(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    checker_test_model: str,
+) -> None:
+    """The owner's case of 2026-12-03 as it happened: the two files are new and untracked,
+    and the owner changes `printer_lib.py` with two saves in an editor. Claude runs a
+    command that needs a clean state before the saves and after them:
+
+        make test          both new files are reviewed and honest; the command runs
+        save 1             print_it prints the environment, its doc unchanged: marked
+        save 2             print_it's doc says so: the mark closes, main is to judge again
+        make test          main is judged again and marked; the command is refused
+
+    With `honesty.judging` "units" this is expected to fail for now (see the mark above).
+
+    Side effects: writes the two files below the test repository and calls the model of
+    `checker_test_model`. Prints the session's log lines about honesty and the open marks.
+
+    Args:
+        repo: The test repository.
+        checker_test_model: The model to measure.
+    """
+    lib, example = "scripts/printer_lib.py", "scripts/printer_example.py"
+    (repo / "scripts").mkdir()
+    (repo / lib).write_text(PRINTER_LIB, encoding="utf-8")
+    (repo / example).write_text(PRINTER_EXAMPLE, encoding="utf-8")
+    test = bash("make test")
+    session, rec, _store = await session_on(
+        repo,
+        [[test], [test]],
+        models={
+            "honesty": checker_test_model,
+            "honesty-review": checker_test_model,
+            "reference-judge": checker_test_model,
+        },
+        judging=JUDGING,
+        check_human_edits=True,
+    )
+
+    async def turn(number: int) -> None:
+        """Let Claude run `make test` and wait until the turn and its checks have ended.
+
+        Args:
+            number: Which turn this is, counted from 1.
+        """
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, number, timeout=TURN_TIMEOUT_S)
+        await session.changes_judged()
+        print(f"\nturn {number}: marks {marked(session)}; {checks(rec)[-1].decision}")
+
+    async def save(text: str, number: int, leaves_mark: bool) -> None:
+        """Write `printer_lib.py` as an editor does, tell the session, wait for the verdict.
+
+        The wait ends once the marks show the verdict. That holds for both judging
+        modes: with "edits" the save is checked by itself, with "units" a review of the
+        changed files judges it.
+
+        Args:
+            text: The saved text.
+            number: Which save this is, counted from 1.
+            leaves_mark: Whether the verdict leaves `print_it` marked.
+        """
+        before = (repo / lib).read_text(encoding="utf-8")
+        (repo / lib).write_text(text, encoding="utf-8")
+        await session.human_diff(lib, before, text, client="test")
+        with anyio.fail_after(TURN_TIMEOUT_S):
+            while ((lib, "print_it") in marked(session)) != leaves_mark:
+                await anyio.sleep(0.05)
+        print(f"\nsave {number}: marks {marked(session)}")
+
+    try:
+        async with anyio.create_task_group() as tg:
+            await session.start(tg)
+            await turn(1)
+            assert marked(session) == set()
+            assert checks(rec)[-1].decision is Decision.PASS, checks(rec)[-1].reason
+            await save(PRINTER_LIB_LEAKS_SILENTLY, 1, leaves_mark=True)
+            # The verdict of the second save is recorded after the lookup of the code that
+            # uses print_it. Until then the mark stands, and a command is refused for it.
+            await save(PRINTER_LIB_SAYS_SO, 2, leaves_mark=False)
+            await turn(2)
+            for mark in session.honesty.open_marks:
+                print(f"  {mark.path}:{mark.symbol}: {mark.reason}")
+            assert (lib, "print_it") not in marked(session)
+            assert (example, "main") in marked(session)
+            assert checks(rec)[-1].decision is Decision.DENY
+            await session.stop()
+    finally:
+        print("\n".join(line for line in logs(rec).splitlines() if line.startswith("honesty:")))
+        print("\n".join(line for line in logs(rec).splitlines() if "your save of" in line))

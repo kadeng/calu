@@ -551,7 +551,12 @@ function cardSpecs(shown: SettingsData): CardSpec[] {
       keywords: 'checkers checker instructions edit enabled',
       render: () => renderCheckersCard(shown, ui.cards, cardHost),
     },
-    { id: 'honesty', label: 'Honesty', keywords: 'honesty mode off track enforce-commit enforce before commits', render: () => renderHonestyCard(ui.cards, cardHost) },
+    {
+      id: 'honesty',
+      label: 'Honesty',
+      keywords: 'honesty mode off track enforce-commit enforce before commits exclude excluded extensions paths file types left out trust marks',
+      render: () => renderHonestyCard(ui.cards, cardHost),
+    },
     {
       id: 'rules',
       label: 'Temporary rules',

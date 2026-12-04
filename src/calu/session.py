@@ -249,6 +249,7 @@ from calu.gate import combine_decisions as combine_decisions
 from calu.honesty import (
     NOTE_LIMIT,
     NOTE_PATH_CHARS,
+    ExcludedFiles,
     FileReview,
     FileSeen,
     GeneratedRules,
@@ -2261,15 +2262,17 @@ class Session:
           agent (`_take_command_remarks`). For an ESCALATE of such a checker a person is
           asked first, and this call waits for the decision (`_remark_on_command_edit`).
 
-        Then, for the honesty checkers' answers, as after a tool call of Claude:
+        Then, for the honesty checkers' answers, as after a tool call of Claude
+        (`_record_checked`), in this order:
 
+        - the code that uses a unit whose contract the change altered is recorded as to
+          judge again (`_judge_dependents`), unless the checker said that the contract stays
+          as it was. This comes first, so that the state is not clean between a verdict
+          that closes a mark and the lookup of the code that uses the unit;
         - their marks are recorded (`_apply_record`);
         - the file is verified at the new content if they passed it, `before` was the file's
           last clean text, and the file still has the new text (compared without regard to
-          line ends);
-        - the code that uses a unit whose contract the change altered is recorded as to
-          judge again (`_judge_dependents`), unless the checker said that the contract stays
-          as it was.
+          line ends).
 
         Such checks run one after the other. The step is not stored in the database.
 
@@ -2412,13 +2415,11 @@ class Session:
                             ),
                         )
                     )
-                await self._apply_record(pending)
+                await self._record_checked(pending)
                 if by is not None:
                     # After the marks are recorded, so that the log line and the remark
                     # never speak of a state that is not there yet.
                     await self._remark_on_command_edit(path, every, step, by)
-                if pending.contracts:
-                    await self._judge_dependents(pending.contracts)
             except Exception as exc:
                 log.exception("checking a written change failed")
                 failed = by.failed if by is not None else HUMAN_EDIT_FAILED
@@ -3542,9 +3543,8 @@ class Session:
                     f"({len(plan.files)} by the reviewer in "
                     f"{len(batches(plan.files, cfg.review_batch_files, cfg.review_batch_bytes))} "
                     "batch(es), "
-                    f"{len(plan.shortcuts) - len(plan.no_code) - len(plan.generated)} with a "
+                    f"{len(plan.shortcuts) - len(plan.generated)} with a "
                     "whitespace-only change, "
-                    f"{len(plan.no_code)} without code (plain text, data, media), "
                     f"{len(plan.generated)} generated (honesty.generated_paths, "
                     "honesty.generated_contents), "
                     f"{len(plan.skipped)} that the review cannot judge)"
@@ -3849,7 +3849,7 @@ class Session:
             (what `HonestyState.apply_current_review` changed; the (SHA-256, path) of each
             verification to store in the database with the source "review"; for each file
             whose result was applied, the content the review judged and the file's open marks
-            now (`HonestyState.seen_now`)).
+            and units to judge again now (`HonestyState.seen_now`)).
         """
         by_state: dict[int, tuple[HonestyState, dict[str, FileReview]]] = {}
         for path, review in results.items():
@@ -4230,6 +4230,7 @@ class Session:
             state.context_lines = cfg.review_context_lines
             state.file_bytes = cfg.review_file_bytes
             state.generated = GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
+            state.excluded_files = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
             wanted = self._trust_needed(known[root]) if root in known else cfg.sufficient_trust
             if state.sufficient_trust != wanted:
                 state.sufficient_trust = wanted
@@ -4459,11 +4460,13 @@ class Session:
 
         The state is specified in `agent/records/notes/honesty-spec.md`, section 2.
 
-        For a call that succeeded, the record kept at the gate is applied (`_apply_record`).
-        If the edit changed the signature or doc comment of definitions, the code that uses
-        them is then recorded as to judge again (`_judge_dependents`). A definition whose
-        contract the honesty checker called unchanged is only named in a `log` event. For a
-        call that failed or was denied, the record is dropped and nothing changes.
+        For a call that succeeded, the record kept at the gate is applied
+        (`_record_checked`). If the edit changed the signature or doc comment of
+        definitions, the code that uses them is recorded as to judge again first
+        (`_judge_dependents`), and the record's verdict after that (`_apply_record`), so that
+        the state is never clean in between. A definition whose contract the honesty checker
+        called unchanged is only named in a `log` event. For a call that failed or was
+        denied, the record is dropped and nothing changes.
 
         After a call that succeeded, with `honesty.judging` "units", a background review of
         the changed files is due (`_note_change`); with many files not judged yet, this
@@ -4482,16 +4485,36 @@ class Session:
         if not ok or self.config.honesty.mode == "off":
             return
         if pending is not None:
-            await self._apply_record(pending)
+            await self._record_checked(pending)
             for cause in pending.same_contracts:
                 await self._emit_safely(
                     Log(level="info", message=CONTRACT_UNCHANGED.format(cause=cause))
                 )
-            if pending.contracts:
-                await self._judge_dependents(pending.contracts)
         # The call may have written files: with `honesty.judging` "units" they are judged
         # from the queue.
         await self._note_change()
+
+    async def _record_checked(self, pending: PendingHonesty) -> None:
+        """Record a checked change: first the code that uses a changed unit, then the verdict.
+
+        The order closes a gap. The verdict can make the state clean: a doc comment that now
+        says what the code does closes the mark on its unit. The code that uses the unit is
+        not clean then, because it was judged against the old contract. Looking it up takes
+        time (a search, maybe a language server and a model). If the verdict were recorded
+        first, a command of another agent, or of Claude after a person's save, would find a
+        clean state in between and run. So the units to judge again are recorded
+        (`_judge_dependents`) while the old verdict still stands, and the new verdict
+        (`_apply_record`) after them.
+
+        Side effects: those of `_judge_dependents`, if `pending.contracts` is not empty,
+        and of `_apply_record`. Never raises.
+
+        Args:
+            pending: What to apply, with the contract changes of the edit.
+        """
+        if pending.contracts:
+            await self._judge_dependents(pending.contracts)
+        await self._apply_record(pending)
 
     async def _apply_record(self, pending: PendingHonesty) -> None:
         """Change the honesty state by one record of marks, an edit or a commit.

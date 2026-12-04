@@ -44,7 +44,8 @@ class KeystoreTest {
     fun theKeyIsCreatedOnceAndSignsThroughTheKeystore() {
         val vault = AndroidKeyVault(KEY_ALIAS)
         val identity = vault.identity()
-        assertEquals(authorizedKeysLine(identity.publicKey), authorizedKeysLine(AndroidKeyVault(KEY_ALIAS).identity().publicKey))
+        val again = AndroidKeyVault(KEY_ALIAS).identity()
+        assertEquals(authorizedKeysLine(identity.publicKey), authorizedKeysLine(again.publicKey))
         assertEquals(256, identity.publicKey.params.order.bitLength())
 
         val message = "a message to sign".toByteArray()
@@ -80,7 +81,7 @@ class KeystoreTest {
     }
 
     @Test
-    fun aSealedSecretOpensAgainAndHidesItsText() {
+    fun sealedSecretRoundTripsWithoutPlainText() {
         val box = KeystoreSecretBox(BOX_ALIAS)
         val sealed = box.seal("user-pw")
         assertTrue("user-pw" !in sealed)
