@@ -54,6 +54,14 @@ TRUST_CHANGED = "trust_changed"
 SESSION_REQUESTED = "session_requested"
 """Channel of new requests for a session, which `calu serve` answers (migration 0032)."""
 
+ARC_MESSAGE = "arc_message"
+"""Channel of new messages in ARC's chat channels, payload `{"channel_id", "id"}`
+(`calu.arc.store`, migration 0010)."""
+
+ARC_CHANGED = "arc_changed"
+"""Channel of changes to ARC's chat channels and their memberships, payload `{"table"}`
+(migration 0010)."""
+
 
 async def listen(conn: psycopg.AsyncConnection, channels: Iterable[str]) -> None:
     """Subscribe a connection to notification channels.

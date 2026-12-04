@@ -1234,6 +1234,40 @@ class StatusbarConfig(ConfigModel):
     much room. A longer text scrolls in the chat and is cut in the terminal client."""
 
 
+class ArcConfig(ConfigModel):
+    """ARC, agent relay chat: chat channels for agents and people (requirement 94).
+
+    The main agents of sessions and people exchange short messages in named channels kept
+    in calu's database (agent/records/notes/arc-design.md). A person joins a session's
+    conversation into a channel. No channel message carries the user's authority, a
+    person's included.
+    """
+
+    enabled: bool = True
+    """Off: a session neither sends nor receives channel messages, and the ARC clients say
+    so. Memberships stay as they are."""
+    max_chars: int = Field(default=400, ge=20, le=1000)
+    """The longest channel message, in characters. A longer one is refused, not cut. Channels
+    are for short notices; code and data go another way (a commit, a branch, a file)."""
+    agent_per_minute: int = Field(default=6, ge=1, le=60)
+    """How many messages one agent may post to one channel within a minute."""
+    agent_per_hour: int = Field(default=60, ge=1, le=1000)
+    """How many messages one agent may post to one channel within an hour."""
+    wake_turns: int = Field(default=3, ge=0, le=20)
+    """How many turns in a row channel messages of agents may start in an idle session. A
+    message of a person, in the session's own chat or in a channel, starts the count again.
+    Beyond the limit the agents' messages wait for the next turn. 0: agents' messages never
+    start a turn."""
+    backlog: int = Field(default=20, ge=1, le=200)
+    """How many missed messages of a channel a session is told at most when it runs again;
+    a line says how many older ones were left out."""
+    keep_days: int = Field(default=14, ge=1, le=365)
+    """How many days channel messages are kept. `calu arc prune` removes older ones, and so
+    does `calu serve` once a day."""
+    max_channels: int = Field(default=8, ge=1, le=50)
+    """How many channels one conversation may be in."""
+
+
 class HumanDiffsConfig(ConfigModel):
     """The user's own edits in the IDE, recorded as diffs inside the project (D253).
 
@@ -1438,6 +1472,8 @@ class Config(ConfigModel):
     later (agent/records/PLAN.md D253); off by default."""
     statusbar: StatusbarConfig = Field(default_factory=StatusbarConfig)
     """The status bar of a session (`/statusbar`): how many lines of text it shows."""
+    arc: ArcConfig = Field(default_factory=ArcConfig)
+    """ARC, agent relay chat: the limits of channel messages and of the turns they start."""
 
     @field_validator("hidden_env")
     @classmethod

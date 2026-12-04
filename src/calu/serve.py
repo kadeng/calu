@@ -45,6 +45,7 @@ import anyio
 import psycopg
 
 from calu import asuser, herd, keys, projects_dir, servers, session_requests
+from calu.arc.store import DatabaseArcStore
 from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
 from calu.launch import RunAs
@@ -62,6 +63,7 @@ from calu.run import (
 )
 from calu.servers import Hosted, StartRefused
 from calu.session_requests import SessionRequest
+from calu.store.config import ConfigStore
 
 if TYPE_CHECKING:
     from pydantic_ai.models import Model
@@ -73,6 +75,9 @@ log = logging.getLogger(__name__)
 POLL_S = 5.0
 """Longest time between two looks for pending requests: a notification may be lost while the
 listening connection is away."""
+
+ARC_PRUNE_S = 24 * 3600.0
+"""How long a server waits between two removals of ARC's old messages (`Server._prune_arc`)."""
 
 FINISH_WAIT_S = 5.0
 """How long a stopping server waits for the database to record a request's outcome."""
@@ -218,6 +223,13 @@ class Server:
     async def _serve(self, db: Db, notifier: Notifier) -> None:
         """Claim requests and start their sessions until cancelled.
 
+        Beside that loop it runs the server's own tasks:
+
+        - the notifications and the relay;
+        - the heartbeat (`_beat`);
+        - `_prune_arc`, once a day. It deletes old messages of ARC's chat channels, ended
+          memberships and empty archived channels.
+
         Args:
             db: The connection for claiming and finishing requests.
             notifier: The connection that hears of new requests.
@@ -249,6 +261,7 @@ class Server:
                 tg.start_soon(self.relay.run)
             if self.server_id is not None:
                 tg.start_soon(self._beat, db)
+            tg.start_soon(self._prune_arc, db)
             say(
                 f"[serve] answering session requests for {self.user}@{self.hostname} in "
                 f"{self.projects}; start one with `calu start` in a project directory there"
@@ -276,6 +289,30 @@ class Server:
                             log.warning("recording the end of the server failed: %s", exc)
         if refused:
             raise refused[0]
+
+    async def _prune_arc(self, db: Db) -> None:
+        """Remove old messages of ARC's chat channels, now and then once a day, until cancelled.
+
+        It removes what `calu arc prune` removes (`calu.arc.store.ArcStore.prune`). These
+        are the messages older than `arc.keep_days` days, the memberships that ended before
+        then, and archived channels without a message. The setting is the global one, not
+        a project's. It is read before every removal.
+
+        Side effects: deletes rows of `arc_messages`, `arc_members` and `arc_channels`; logs
+        how many messages went. A failure is logged and tried again a day later.
+
+        Args:
+            db: The server's connection.
+        """
+        while True:
+            try:
+                settings = await ConfigStore(db, self.projects, None).load()
+                removed = await DatabaseArcStore(db).prune(settings.config.arc.keep_days)
+                if removed:
+                    log.info("removed %d old message(s) of ARC's channels", removed)
+            except (psycopg.Error, TimeoutError, ValueError) as exc:
+                log.warning("removing old messages of ARC's channels failed: %s", exc)
+            await anyio.sleep(ARC_PRUNE_S)
 
     async def _beat(self, db: Db) -> None:
         """Stamp this server's heartbeat every `herd.HEARTBEAT_S` seconds until cancelled.

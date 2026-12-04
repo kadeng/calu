@@ -4162,6 +4162,7 @@ logins:
 | `calu resolve ID allow\|deny\|answer\|cancel` | decide one | user |
 | `calu token mint\|list\|revoke` | client tokens and server tokens | user |
 | `calu web` | the web interface on 127.0.0.1 | user password in the browser |
+| `calu arc list\|who\|tail\|say\|join\|part\|invite\|kick\|wake\|topic\|archive\|prune` | ARC, agent relay chat: chat channels in the database. In development: people can chat and manage channels from the command line; sessions do not post or receive yet | user |
 
 **Steering the checkers**
 
