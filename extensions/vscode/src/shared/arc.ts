@@ -10,7 +10,7 @@
  *     webview ── {type: 'line', channel, line} ─────────► host ── ide.arc.line ──► calu ide
  *             ── {type: 'channel', channel} ────────────►      ── ide.arc.snapshot ──►
  *             ◄─ {type: 'snapshot', snapshot} ───────────
- *             ◄─ {type: 'answer', text, error} ──────────
+ *             ◄─ {type: 'answer', text, error, toLine?} ─
  */
 
 /** A channel in the list (`ArcClient.snapshot`, `Snapshot.as_json`). */
@@ -63,8 +63,14 @@ export type ArcLineResult = { ok: true; answer: string; channel: string | null }
 /** A message of the view's script to the extension host. */
 export type ArcToHost = { type: 'ready' } | { type: 'channel'; channel: string } | { type: 'line'; channel: string; line: string };
 
-/** A message of the extension host to the view's script. */
-export type ArcToView = { type: 'snapshot'; snapshot: ArcSnapshot } | { type: 'answer'; text: string; error: boolean };
+/**
+ * A message of the extension host to the view's script. An answer with `toLine` true answers
+ * the line the person sent last: what it did, or why it was refused; the view puts a refused
+ * line back into the input. An answer without it says why the channels cannot be read.
+ */
+export type ArcToView =
+  | { type: 'snapshot'; snapshot: ArcSnapshot }
+  | { type: 'answer'; text: string; error: boolean; toLine?: boolean };
 
 /** The longest line the view sends; the bridge refuses longer ones. */
 export const MAX_LINE = 2000;

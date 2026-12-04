@@ -149,7 +149,7 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   private async send(channel: string, line: string): Promise<void> {
     const bridge = this.bridge();
     if (!bridge) {
-      this.post({ type: 'answer', text: 'Open a folder to use calu.', error: true });
+      this.post({ type: 'answer', text: 'Open a folder to use calu.', error: true, toLine: true });
       return;
     }
     try {
@@ -157,12 +157,12 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
       const result = await bridge.request('ide.arc.line', { channel, line });
       if (result.ok) {
         if (result.channel) this.channel = result.channel;
-        this.post({ type: 'answer', text: result.answer, error: false });
+        this.post({ type: 'answer', text: result.answer, error: false, toLine: true });
       } else {
-        this.post({ type: 'answer', text: result.message, error: true });
+        this.post({ type: 'answer', text: result.message, error: true, toLine: true });
       }
     } catch (error) {
-      this.post({ type: 'answer', text: `Not sent: ${errorText(error)}`, error: true });
+      this.post({ type: 'answer', text: `Not sent: ${errorText(error)}`, error: true, toLine: true });
     }
     await this.read(true);
   }

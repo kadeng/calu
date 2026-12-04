@@ -5,4 +5,5 @@
 !dist/webview.js
 !dist/shell.js
 !dist/settings.js
+!dist/arc.js
 !media/**
