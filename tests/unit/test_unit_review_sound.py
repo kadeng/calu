@@ -161,6 +161,7 @@ async def unit_session(
     judged_by: Judge = judge,
     judging: Literal["units", "edits"] = "units",
     review_batch_files: int = 8,
+    turns: int = 2,
 ) -> tuple[Session, Recorder]:
     """Build a session on files that git does not track, with per-unit judging by default.
 
@@ -176,9 +177,12 @@ async def unit_session(
             reviewer judge by `judged_by`; `contracts` and `seen` are not used, because
             that mode asks no model which contracts changed.
         review_batch_files: `honesty.review_batch_files`, how many files one batch holds.
+        turns: How many turns the script has. A turn that calu starts itself to tell Claude
+            of a new mark (`Session._tell_late`) takes one of them.
 
     Returns:
-        The session, whose script has two turns that each run `make test`, and its recorder.
+        The session, whose script has `turns` turns that each run `make test`, and its
+        recorder.
     """
     for path, text in files.items():
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +196,7 @@ async def unit_session(
         }
     session, rec, _store = await session_on(
         repo,
-        [[bash("make test")], [bash("make test")]],
+        [[bash("make test")] for _ in range(turns)],
         models=models,
         judging=judging,
         settle_s=0.02,
@@ -343,7 +347,19 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
 
     The contract answer of that review was not used. The file is honest now and not
     settled, so the next review asks which contracts changed, and main is judged. Without
-    the settled content the state was clean after the person's click."""
+    the settled content the state was clean after the person's click.
+
+    The turns, in the order the session runs them:
+
+        turn 1   Claude's first command passes
+        save     the background review marks print_it falsely
+        turn 2   calu's own turn tells Claude of the mark (`Session._tell_late`); its
+                 command is refused for the open mark
+        click    the person closes the mark
+        turn 3   Claude's next command: the gate's review judges main, which is marked
+
+    The test waits for turn 2 before the click, so that turn 2's review cannot come after
+    it."""
     false_once = [True]
 
     def judge_wrong_once(path: str, shown: str) -> Sequence[tuple[str, str]]:
@@ -362,16 +378,24 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
             return [("print_it", "a false finding")]
         return judge(path, shown)
 
-    session, rec = await unit_session(repo, PRINTER, judged_by=judge_wrong_once)
+    session, rec = await unit_session(repo, PRINTER, judged_by=judge_wrong_once, turns=3)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
         await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)
         (mark,) = session.honesty.open_marks
         assert mark.symbol == "print_it"
+        # Turn 2 is calu's own, which tells Claude of the mark; the click comes after it.
+        with anyio.fail_after(20):
+            await rec.wait_for(TurnResult, 2)
+        assert checks(rec)[-1].decision is not Decision.PASS
         await session.clear_mark(mark.id, client="test")
-        assert await last_command(session, rec) is not Decision.PASS
-        assert marked(session) == {"main"}, checks(rec)[-1].reason
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 3)
+        decision, reason = checks(rec)[-1].decision, checks(rec)[-1].reason
+        await session.stop()
+        assert decision is not Decision.PASS
+        assert marked(session) == {"main"}, reason
 
 
 async def test_the_users_are_recorded_before_the_verdict_is(
