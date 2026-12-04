@@ -7572,7 +7572,7 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
         """
         listening = await open_stored(target)
         try:
-            await arc_cli.follow(db, listening, args.words[0], args.lines)
+            await arc_cli.follow(db, listening, args.words[0], args.lines, user=user)
         finally:
             await listening.close()
         return ""

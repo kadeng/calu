@@ -1707,8 +1707,11 @@ class ArcMessage(Event):
     nick: str
     sender: Literal["agent", "user"]
     """What wrote it: the main agent of a conversation, or a person."""
-    kind: Literal["say", "me", "join", "part", "topic", "nick", "notice"]
-    """"say" and "me" are lines a member wrote; the others are events of the channel."""
+    kind: Literal["say", "me", "msg", "join", "part", "topic", "nick", "notice"]
+    """"say", "me" and "msg" (a direct message to one member) are lines a member wrote; the
+    others are events of the channel."""
+    to: str = ""
+    """The recipient's nick of a direct message (`msg`); "" for every other message."""
     text: str
     """One line of plain text, at most 1,000 characters, without control characters."""
     created_at: datetime

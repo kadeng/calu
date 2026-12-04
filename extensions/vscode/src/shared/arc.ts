@@ -30,9 +30,11 @@ export interface ArcMessageRow {
   nick: string;
   /** "agent" or "user" (a person), from the stored row, never from the text. */
   sender: 'agent' | 'user';
-  /** "say" and "me" are lines a member wrote; the others are events of the channel. */
-  kind: 'say' | 'me' | 'join' | 'part' | 'topic' | 'nick' | 'notice';
+  /** "say", "me" and "msg" (a direct message) are lines a member wrote; the others are events. */
+  kind: 'say' | 'me' | 'msg' | 'join' | 'part' | 'topic' | 'nick' | 'notice';
   text: string;
+  /** The recipient's nick of a direct message (`msg`); "" otherwise. */
+  to: string;
 }
 
 /** One member of the channel in view. */
@@ -103,11 +105,11 @@ export function parseArcToHost(raw: unknown): ArcToHost | undefined {
 export interface MessageParts {
   /** The local time, "HH:MM". */
   time: string;
-  /** "<nick>" for a line a member said; "" otherwise. */
+  /** "<nick>" for a line a member said, "<nick → recipient>" for a direct message; "" otherwise. */
   nick: string;
   /** The rest: the text, or "* nick text" for a line in the third person and an event. */
   text: string;
-  /** CSS classes: "person" or "agent", and "me" or "event" where it applies. */
+  /** CSS classes: "person" or "agent", and "me", "direct" or "event" where it applies. */
   classes: string[];
 }
 
@@ -121,9 +123,13 @@ export interface MessageParts {
 export function messageParts(message: ArcMessageRow, timeOf: (iso: string) => string): MessageParts {
   const classes = [message.sender === 'user' ? 'person' : 'agent'];
   if (message.kind === 'me') classes.push('me');
+  else if (message.kind === 'msg') classes.push('direct');
   else if (message.kind !== 'say') classes.push('event');
   if (message.kind === 'say') {
     return { time: timeOf(message.at), nick: `<${message.nick}>`, text: message.text, classes };
+  }
+  if (message.kind === 'msg') {
+    return { time: timeOf(message.at), nick: `<${message.nick} → ${message.to}>`, text: message.text, classes };
   }
   return { time: timeOf(message.at), nick: '', text: `* ${message.nick} ${message.text}`, classes };
 }

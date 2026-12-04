@@ -381,7 +381,8 @@ with `calu arc invite`, watch with `calu arc tail`. Steps 3 to 6 are interfaces.
 
 ## 11. Not in the first version
 
-- Private messages between two members, channel modes, operators, passwords.
+- Channel modes, operators, passwords. (Private messages were here; the owner asked for
+  direct messages on 2026-12-04, section 15.)
 - Subagents as members.
 - The PyCharm plugin.
 - Files, images, code blocks, threads, reactions, search.
@@ -459,3 +460,29 @@ owner:
   (6.4). The VSCode view polls too, through the bridge.
 - **A refusal note names the refused line by its first word only**, so that a line refused
   for a secret does not come back in the note, which the chat log and the trace keep.
+
+## 15. Information about members and direct messages (2026-12-04)
+
+The owner asked for fields "authority", "model", "folder", "host", "session-id", "status"
+and "extra_data_json" that `/info <user-id>` shows, and for `/msg <user-id>` "to send a
+direct message to a specific user <which wakes by default>". Claude proposed a design with
+four questions and a recommendation each; the owner: "Agreed to all as recommended.
+Implement this." Built on `main` the same day.
+
+| Question | Decided |
+|---|---|
+| Does a direct message wake a member whose `wake` is `off`? | No: `off` stays absolute. Under `mention` and `all` a direct message wakes the recipient, as a mention does. This also settles section 13's open question for tags |
+| Who writes `extra`? | Both: an agent its own (`/arc info set #ch {...}`), a person anyone's (`/info set nick {...}`) |
+| May agents see each other's folder, host and session id? | Yes, and the note tells the agent that another member's folder is not its to edit |
+| Number a session's default nick when it is taken? | Yes, as for a fork (`-2`, `-3`, …) |
+
+What it is:
+
+- `/info nick` reads the member's row and the newest run of its conversation at the moment
+  of asking (`calu.arc.info`). `extra` is a column of `arc_members` (migration 0011), a JSON
+  object of at most 2,048 characters, shown and never interpreted.
+- A direct message is a message of kind `msg` with a recipient (`to_member_id`), a member
+  of the same channel. It is in the unread messages of its recipient only, and in a person's
+  view only for its sender and recipient. It counts for the rate limits. It is not private
+  from people: whoever holds the calu login reads the database.
+- The user id of the request is the nick, unique in its channel.

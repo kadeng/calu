@@ -8393,6 +8393,7 @@ class Session:
             text=message.text,
             created_at=message.created_at,
             own=own,
+            to=message.to_nick,
         )
 
     async def _arc_narrate(self, record: StepRecord, head: str, text: str, own: bool) -> None:
@@ -8413,10 +8414,11 @@ class Session:
         """Record a channel message as an entry of the turn in the checkers' chat log.
 
         The entry has the label `ARC_LABEL` and is never a "User:" block. calu writes who
-        sent it from the stored row (the channel, the nick, an agent or a person), so the
-        text cannot change that. The text itself is narrated in the background, as a
-        message of another Claude session is. Until then, and with narration off, a
-        placeholder stands for it: a channel message never reaches a checker verbatim.
+        sent it from the stored row: the channel, the nick, an agent or a person, and for
+        a direct message that it went to one member. So the text cannot change that. The
+        text itself is narrated in the background, as a message of another Claude session
+        is. Until then, and with narration off, a placeholder stands for it: a channel
+        message never reaches a checker verbatim.
 
         Side effects: adds the entry to the context; may fold old turns; starts the
         narration as a background task.
@@ -8429,7 +8431,14 @@ class Session:
             who = "Claude, this session's agent,"
         else:
             who = f"the {'person' if message.sender == 'user' else 'agent'} {message.nick}"
-        said = "wrote" if message.kind in ("say", "me") else "caused the event"
+        if message.kind == "msg":
+            said = (
+                f"wrote directly to {message.to_nick}"
+                if own
+                else "wrote directly to this session's agent"
+            )
+        else:
+            said = "wrote" if message.kind in ("say", "me") else "caused the event"
         head = f"In the ARC channel {message.channel} {who} {said}: "
         record = StepRecord(tool_name=ARC_LABEL, summary=head + CROSS_SESSION_PENDING)
         if self.narrator is None:

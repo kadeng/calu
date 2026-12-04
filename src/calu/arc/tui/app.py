@@ -57,10 +57,11 @@ def message_text(message: Message) -> Text:
         message: The message.
 
     Returns:
-        The local time, then "<nick> text" for a line, "* nick text" for a line in the third
-        person and for an event. Events are dim. The nick of every person (sender "user",
-        not only the one at this client) is bold. Of a line in the third person, the text
-        after the nick is italic.
+        The local time, then "<nick> text" for a line, "<nick → recipient> text" for a
+        direct message, "* nick text" for a line in the third person and for an event.
+        Events are dim. The nick of every person (sender "user", not only the one at this
+        client) is bold. The text of a direct message is bold. Of a line in the third
+        person, the text after the nick is italic.
     """
     time = message.created_at.astimezone().strftime("%H:%M")
     line = Text(f"{time} ", style="dim")
@@ -69,6 +70,9 @@ def message_text(message: Message) -> Text:
     if message.kind == "say":
         line.append(f"<{nick}>", style=style)
         line.append(" " + visible(message.text))
+    elif message.kind == "msg":
+        line.append(f"<{nick} → {visible(message.to_nick)}>", style=style)
+        line.append(" " + visible(message.text), style="bold")
     elif message.kind == "me":
         line.append(f"* {nick} ", style=style)
         line.append(visible(message.text), style="italic")

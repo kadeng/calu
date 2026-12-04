@@ -102,6 +102,46 @@ async def test_the_client_joins_posts_invites_and_manages() -> None:
         await client.run("/dance")
 
 
+async def test_the_client_sends_direct_messages_and_shows_information() -> None:
+    store = MemoryArcStore()
+    client = client_for(store)
+    await client.run("/join #dev")
+    await client.run("/invite conv-b")
+    other = await store.join("#dev", "other", by="cli:kai", conversation="conv-c")
+
+    assert await client.run("/msg frontend-work rebase first") == ""
+    direct = store.lines[-1]
+    assert (direct.kind, direct.to_nick, direct.sender) == ("msg", "frontend-work", "user")
+    # The person sees the direct message; another member's view does not hold it.
+    assert direct.id in [m.id for m in (await client.snapshot()).messages]
+    assert direct.id not in [m.id for m in await store.tail("#dev", viewer=other.id)]
+
+    assert await client.run('/info set frontend-work {"task": "auth"}') == (
+        "the information of frontend-work is replaced"
+    )
+    assert await client.run('/info set {"away": true}') == "the information of kai is replaced"
+    info = await client.run("/info frontend-work")
+    assert info.splitlines() == [
+        "nick: frontend-work",
+        "channel: #dev",
+        "authority: agent",
+        "status: active",
+        "folder: /w/web",
+        "host: box",
+        "session-id: row-b",
+        "conversation: conv-b",
+        "wake: mention",
+        info.splitlines()[9],  # the join time
+        'extra: {"task": "auth"}',
+    ]
+    assert info.splitlines()[9].startswith("joined: ")
+    assert (await client.run("/info kai")).splitlines()[2] == "authority: person"
+    with pytest.raises(ArcError, match="nobody in #dev is called nobody"):
+        await client.run("/info nobody")
+    with pytest.raises(ArcError, match="not to yourself"):
+        await client.run("/msg kai hello me")
+
+
 async def test_other_channels_count_their_unread_lines_and_the_one_in_view_is_read() -> None:
     store = MemoryArcStore()
     client = client_for(store)

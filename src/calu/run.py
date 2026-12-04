@@ -64,6 +64,7 @@ import psycopg
 from pydantic import ValidationError
 
 from calu import asuser, herd, keys, localsocket, preflight
+from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.claude.runner import ClaudeRunner, Fork
@@ -504,7 +505,10 @@ def format_event(event: Event) -> str | None:
             return f"*** what waits for a human: {waits}"
         case ArcMessage():
             # A channel message of ARC; the store refuses control characters in its text.
-            line = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
+            if event.kind == "msg":
+                line = f"<{event.nick} → {event.to}>"
+            else:
+                line = f"<{event.nick}>" if event.kind == "say" else f"* {event.nick}"
             return f"[{event.channel}] {line} {event.text}"
         case PauseChanged():
             by = f" by {event.client}" if event.client else ""
@@ -1144,8 +1148,9 @@ async def _run(
     (`calu.disguise`, requirement 82), so Claude is not told calu's real name.
 
     The session takes part in ARC, the agent relay chat, through this database: its link
-    gets a store on `db` (`calu.arc.store.DatabaseArcStore`), and the notifications
-    `arc_message` and `arc_changed` make it read its chat channels again.
+    gets a store on `db` (`calu.arc.store.DatabaseArcStore`) and a reader of the members'
+    sessions for `/arc info` (`calu.arc.sessions.newest`). The notifications `arc_message`
+    and `arc_changed` make it read its chat channels again.
 
     Args:
         db: Connection for queries; it reconnects by itself.
@@ -1324,6 +1329,7 @@ async def _run(
     # ARC, the agent relay chat: the session's link gets the database, and the session reads
     # its chat channels after each announcement of a message or of a membership change.
     session.arc.store = DatabaseArcStore(db)
+    session.arc.runs = functools.partial(arc_sessions.newest, db)
     notifier.on(ARC_MESSAGE, lambda _payload: session.arc_changed())
     notifier.on(ARC_CHANGED, lambda _payload: session.arc_changed())
     notifier.on_listening(session.arc_changed)
