@@ -90,6 +90,7 @@ from calu.protocol.messages import (
     ToolUse,
     TurnResult,
     UserInput,
+    shown_decision,
 )
 
 AGENT_TOOLS = ("Agent", "Task")
@@ -737,7 +738,8 @@ class TraceRenderer:
             a subagent's task "Task of subagent K: <DECISION>", and of what it handed back
             (the subagent's own event) "Result handed back by tool call N (<tool>):
             <DECISION>"; quoted, the checker's summary of the step, and its reason and comment
-            to Claude where there is one.
+            to Claude where there is one. <DECISION> is UNJUDGED for a PASS that nobody
+            judged (`shown_decision`).
         """
         if (
             event.route is Route.SUBAGENT
@@ -751,7 +753,8 @@ class TraceRenderer:
             title = f"task of subagent {self._agents[event.tool_use_id or ''][0]}"
         else:
             title = self._call_title(event.tool_use_id, event.tool_name)
-        heading = self._heading(event.agent_id, f"{title}: {event.decision.value}")
+        decision = shown_decision(event.decision.value, event.judged)
+        heading = self._heading(event.agent_id, f"{title}: {decision}")
         parts: list[str] = []
         for label, text in (
             ("Summary", event.step_summary),

@@ -347,7 +347,7 @@ class RowView(private val host: RowHost) : JPanel(BorderLayout()) {
         val right = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply { isOpaque = false }
         if (m.streaming) right.add(JBLabel(com.intellij.ui.AnimatedIcon.Default()))
         if (held) right.add(Chip("HELD", "warning").apply { toolTipText = "calu holds this step until the open decision is made" })
-        if (m.chip.isNotEmpty()) right.add(Chip(m.chip, m.chipKind))
+        if (m.chip.isNotEmpty()) right.add(Chip(m.chip, m.chipKind).apply { toolTipText = m.chipTooltip.ifEmpty { null } })
         if (m.failed) right.add(Chip("FAILED", "error").apply { toolTipText = "The tool call ended with an error" })
         if (right.componentCount > 0) p.add(right, BorderLayout.EAST)
         if (m.honesty.isNotEmpty()) {

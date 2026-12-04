@@ -103,6 +103,7 @@ from calu.protocol.messages import (
     TurnResult,
     UsageUpdate,
     UserInput,
+    shown_decision,
 )
 from calu.store import ConfigStore, DatabaseSessionStore, ProjectSettings, UnknownProject
 from calu.store.config import RELOAD_DEBOUNCE_S
@@ -463,7 +464,8 @@ def format_event(event: Event) -> str | None:
             comment = f" comment: {event.comment}" if event.comment else ""
             return "\n".join(
                 [
-                    f"  [{event.route} checker: {event.decision}] {event.step_summary}"
+                    f"  [{event.route} checker: "
+                    f"{shown_decision(event.decision.value, event.judged)}] {event.step_summary}"
                     f"{f' ({event.reason})' if event.reason else ''}{comment}",
                     *check_honesty_lines(event),
                 ]

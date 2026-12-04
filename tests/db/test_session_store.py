@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 
+from calu import herd
 from calu.comments import Comment, Excerpt
 from calu.context.turns import StepRecord, TurnRecord
 from calu.db import Db, connect
@@ -423,6 +424,34 @@ async def test_the_history_of_a_session_comes_back_from_the_database(db_url: str
         empty = await other.load_history("claude-unknown")
         assert empty.turns == [] and empty.steps == [] and empty.chat_summary == ""
         assert empty.claude_session_id == "claude-unknown"
+    finally:
+        await conn.close()
+
+
+async def test_the_history_says_which_pass_nobody_judged(db_url: str) -> None:
+    """Migration 0009: a "pass" of the level without checkers comes back unjudged, so the
+    clients show "UNJUDGED"; a judged step and one without a decision (NULL) count as
+    judged."""
+    store, conn = await session_store(db_url)
+    try:
+        await store.start(IDENTITY)
+        await store.set_claude_session("claude-j")
+        ids = [
+            await store.add_step(StepRow(seq=n, tool_name="Edit", tool_input={}, turn=1))
+            for n in (1, 2, 3)
+        ]
+        await store.decide_step(ids[0], StepDecision(decision="pass"))
+        await store.decide_step(ids[1], StepDecision(decision="pass", judged=False))
+
+        history = await store.load_history()
+        assert [(s.seq, s.decision, s.judged) for s in history.steps] == [
+            (1, "pass", True),
+            (2, "pass", False),
+            (3, None, True),
+        ]
+        # The history page of `calu web` reads the word it shows from its own query.
+        page = await herd.steps(Db(conn), store.session_id or "")
+        assert [(s.seq, s.decision) for s in page] == [(1, "pass"), (2, "unjudged"), (3, None)]
     finally:
         await conn.close()
 
