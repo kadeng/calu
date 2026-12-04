@@ -105,6 +105,40 @@ class RowsTest {
     }
 
     @Test
+    fun `a PASS that no checker judged shows a muted UNJUDGED chip with a tooltip`() {
+        val state = applyEvents(
+            initialViewState(),
+            listOf(
+                ev("tool.use", """{"tool_use_id":"b1","name":"Bash","input":{"command":"ls"}}"""),
+                ev("check.result", """{"tool_use_id":"b1","tool_name":"Bash","route":"command","decision":"PASS","judged":false}"""),
+            ),
+        )
+        assertEquals(false, state.tools["b1"]?.check?.judged)
+        val row = rowsOf(state, MAIN).single()
+        assertEquals("UNJUDGED", row.chip)
+        assertEquals("", row.chipKind, "the muted colour, not the colour of an approval")
+        assertEquals("No checker judged this call: the session runs without checkers", row.chipTooltip)
+    }
+
+    @Test
+    fun `a PASS without judged, or with judged true, keeps its PASS chip`() {
+        for (judged in listOf("", ",\"judged\":true", ",\"judged\":\"no\"")) {
+            val state = applyEvents(
+                initialViewState(),
+                listOf(
+                    ev("tool.use", """{"tool_use_id":"b1","name":"Bash","input":{"command":"ls"}}"""),
+                    ev("check.result", """{"tool_use_id":"b1","tool_name":"Bash","route":"command","decision":"PASS"$judged}"""),
+                ),
+            )
+            assertEquals(true, state.tools["b1"]?.check?.judged, judged)
+            val row = rowsOf(state, MAIN).single()
+            assertEquals("PASS", row.chip, judged)
+            assertEquals("ok", row.chipKind, judged)
+            assertEquals("", row.chipTooltip, judged)
+        }
+    }
+
+    @Test
     fun `an edit without a held diff opens the file and says so`() {
         val state = applyEvents(initialViewState(), listOf(ev("tool.use", """{"tool_use_id":"e2","name":"Write","input":{"file_path":"/p/a.txt"}}""")))
         val row = rowsOf(state, MAIN).single()

@@ -7081,6 +7081,9 @@ class Session:
             # No checker ran (rules, policy): narrate for the context without delaying the call.
             # The record of a second check is not narrated: the first one is.
             self._spawn(self._narrate_record, record, pending.outputs)
+        # Only a PASS can be unjudged: a decision changed to DENY or ESCALATE afterwards is
+        # calu's own (`Decided.judged`).
+        judged = decided.judged or result.decision is not Decision.PASS
         if step_id is not None:
             for checker, run in decided.runs:
                 await self.recorder.add_checker_run(
@@ -7100,6 +7103,7 @@ class Session:
                         summary=result.step_summary,
                         narration=pending.text or "",
                         rules_outcome=decided.rules,
+                        judged=judged,
                     ),
                 ),
             )
@@ -7114,6 +7118,7 @@ class Session:
                 step_summary=result.step_summary,
                 comment=comment,
                 git_head=await self._git_head(),
+                judged=judged,
                 **_honesty_result(decided.runs),
             )
         )

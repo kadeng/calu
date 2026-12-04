@@ -248,6 +248,7 @@ export interface CheckResult {
   git_head?: string | null;
   honesty?: HonestyFileStatus[];
   honesty_escalation?: string;
+  judged?: boolean;
   reason?: string;
   route: Route;
   seq?: number;
@@ -973,12 +974,15 @@ export interface SessionHistoryResult {
  * One recorded tool call of a stored session (a row of `steps`).
  *
  * `decision` is "pass", "allow", "deny" or "escalate"; `summary` is what the checker said the
- * step does, `result_summary` the beginning of what the tool returned.
+ * step does, `result_summary` the beginning of what the tool returned. `judged` is False for
+ * a "pass" that nobody judged (`CheckResult.judged`); a step recorded before calu stored that
+ * counts as judged.
  */
 export interface StoredStep {
   agent_id?: string | null;
   created_at?: string | null;
   decision?: string | null;
+  judged?: boolean;
   reason?: string;
   result_summary?: string;
   seq: number;

@@ -136,6 +136,19 @@ class ChatModelTest {
     }
 
     @Test
+    fun `names the chip of a decision, UNJUDGED only for a PASS no checker judged`() {
+        fun check(decision: String, judged: Boolean) =
+            ToolCheck(route = "command", decision = decision, reason = "", summary = "", comment = "", checkerRoute = "command", judged = judged)
+        assertEquals("", decisionChip(null))
+        assertEquals("UNJUDGED", decisionChip(check("PASS", judged = false)))
+        assertEquals("PASS", decisionChip(check("PASS", judged = true)))
+        assertEquals("ALLOW", decisionChip(check("ALLOW", judged = false)))
+        assertEquals("DENY", decisionChip(check("DENY", judged = false)))
+        assertTrue(isUnjudged(check("pass", judged = false)))
+        assertFalse(isUnjudged(check("ESCALATE", judged = false)))
+    }
+
+    @Test
     fun `separates the directory from the file name`() {
         assertEquals(PathParts("src/app/", "main.py"), splitPath("src/app/main.py"))
         assertEquals(PathParts("", "main.py"), splitPath("main.py"))

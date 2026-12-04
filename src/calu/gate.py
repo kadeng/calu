@@ -390,8 +390,9 @@ class Decided:
     deterministic refusal of a compound commit line, or of a commit whose diff calu could not read),
     "honesty" (the honesty state stops a step that executes project code or commits), "clock",
     "question", "internal" or "unchecked" (no checker ran, because `auto_escalate.unchecked`
-    is on). `rules` is what the allow and deny lists found ("deny", "allow",
-    "unlisted") or None for a tool the lists do not cover. `runs` holds one model call per checker
+    is on, or because `changes.check_edits` "after" checks an edit after its write). `rules`
+    is what the allow and deny lists found ("deny", "allow", "unlisted") or None for a tool the
+    lists do not cover. `runs` holds one model call per checker
     that ran, in the order of the route's checkers (agent/records/PLAN.md D81) -- for a commit
     followed by the changeset checkers -- and is empty when no checker ran.
     """
@@ -406,6 +407,11 @@ class Decided:
     baseline, no open mark, no unreviewed file, no review required). Only then does the session
     certify the commit it creates (`Session`, specification section 5). Always False while
     `honesty.mode` is "off"."""
+    judged: bool = True
+    """False when the level without checkers (`auto_escalate.unchecked`) skipped the check that
+    would otherwise have run, so the approval is Claude Code's own and nobody judged the step.
+    Clients then show "UNJUDGED" instead of "PASS". True for every other outcome, also for an
+    edit that `changes.check_edits` "after" checks after its write."""
     hold_left: float = field(default_factory=lambda: float(HOLD_BUDGET_S))
     """Seconds of the step's `HOLD_BUDGET_S` that its waits behind open escalations have not
     used: the wait before the check and the wait after it (`StepGate._settle`). The wait after
@@ -1058,6 +1064,11 @@ class StepGate:
             # What Claude tells a subagent is reviewed before the subagent gets it: a subagent
             # must not be handed what was refused to Claude itself.
             route = Route.SUBAGENT
+        if route is Route.EDIT:
+            # The diff comes from the edit's input and the file before the write, not from a
+            # checker: every edit gets it, also on the level without checkers and with
+            # `changes.check_edits` "after", which return just below.
+            await self._emit_edit_diff(step)
         after = route is Route.EDIT and self._config().changes.check_edits == "after"
         if (self._config().auto_escalate.unchecked or after) and route not in (
             Route.ALLOW,
@@ -1078,7 +1089,13 @@ class StepGate:
                 step_summary=label,
             )
             return self._auto_escalate(
-                Decided(route=route, decision=unchecked, source="unchecked", rules=rules),
+                Decided(
+                    route=route,
+                    decision=unchecked,
+                    source="unchecked",
+                    rules=rules,
+                    judged=not self._config().auto_escalate.unchecked,
+                ),
                 "",
                 step,
             )
@@ -1229,8 +1246,6 @@ class StepGate:
             # step's own files first; a commit names its files in its diff.
             own = paths_of_step(step, self._workspace) | diff_paths(diff_text)
             step = step.model_copy(update={"notes": [*step.notes, state.note(own)]})
-        if route is Route.EDIT:
-            await self._emit_edit_diff(step)
         if pending is not None:
             if pending.text is None:
                 pending.text = await self._narrate(pending.outputs)
