@@ -1,0 +1,5 @@
+{
+  "name": "calu-setup",
+  "version": "1.0.0",
+  "description": "Set up and configure calu: in a container, its settings, checkers, rules and keys. Loaded by `calu wizard` only."
+}
