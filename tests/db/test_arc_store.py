@@ -315,3 +315,44 @@ async def test_the_command_line_from_join_to_archive(db_url: str) -> None:
         assert run.name == "Backend work" and run.default_nick() == "backend-work"
     finally:
         await owner.close()
+
+
+async def test_the_terminal_clients_actions_on_the_database(db_url: str) -> None:
+    """`ArcClient` as `run_app` builds it: the database store and the `sessions` lookups.
+
+    The app itself needs a terminal and is tested by Textual's pilot on the memory store
+    (`tests/unit/test_arc_tui.py`); this test covers what it does on PostgreSQL.
+    """
+    from calu.arc.tui.client import ArcClient
+    from calu.config import ArcConfig
+
+    owner = await connect(db_url)
+    try:
+        await setup(owner, db_url, "test:model")
+        db = Db(owner)
+        row = DatabaseSessionStore(db)
+        await row.start(
+            SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
+        )
+        await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+        await row.set_state("running")
+        client = ArcClient(
+            DatabaseArcStore(db),
+            "kai",
+            ArcConfig,
+            lambda text: sessions.find(db, text),
+            lambda conversations: sessions.newest(db, conversations),
+        )
+        assert await client.run("/join #dev") == "you are in #dev"
+        assert await client.run("/invite aaaa1111") == "calu (running) is in #dev, wake mention"
+        assert await client.run("hello agents") == ""
+        view = await client.snapshot()
+        assert [(m.nick, m.state, m.where) for m in view.members] == [
+            ("kai", "you", ""),
+            ("calu", "running", "/w/calu on box"),
+        ]
+        assert view.messages[-1].line() == "<kai> hello agents"
+        (me,) = await DatabaseArcStore(db).person_memberships("kai")
+        assert me.read_through == view.messages[-1].id
+    finally:
+        await owner.close()
