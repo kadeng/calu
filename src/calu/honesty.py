@@ -508,6 +508,15 @@ class ReviewFile:
     """The file's unified diff against its earlier content, for a question about what
     changed. Only set for a file that is shown `whole` although an earlier content is
     known: a small file with marks or units to judge again. "" otherwise."""
+    earlier: str | None = None
+    """Only from a plan made with `from_settled`: the text of the file's settled content,
+    for a comparison unit by unit; the present text for a file that is at its settled
+    content; None if no earlier content is known (a new file)."""
+    contracts_only: bool = False
+    """True for a file whose present content is known to be honest (a trusted content, or
+    one whose marks a person closed) and differs from its settled content
+    (`HonestyState.settled`). Its honesty is not judged again; only which contracts
+    changed since the settled content is asked. Such a file is shown as a diff."""
 
 
 @dataclass(frozen=True)
@@ -1822,6 +1831,17 @@ class HonestyState:
         self.verified: dict[str, Verified] = {}
         """Path -> the content that a checked edit or an honesty review verified in this
         session, with its source."""
+        self.settled: dict[str, str] = {}
+        """Path -> the SHA-256 of the file's settled content: the last content that was
+        honest and whose users were judged against it
+        (`agent/records/notes/unit-graph-design.md`, section 2); "" for a file with no
+        earlier content. Only a review plan made with `from_settled` adds a path
+        (`_settled_base`), so the dictionary stays empty with `honesty.judging` "edits".
+        A result without a finding moves the entry (`apply_review`). A file whose
+        content differs from its entry is unreviewed (`unreviewed`)."""
+        self._settled_text: dict[str, str] = {}
+        """Path -> the text of the settled content, kept while the file differs from it and
+        the text is not the baseline's."""
         self._recheck_seen: dict[str, int] = {}
         """Path -> the id the next mark or unit to judge again would have got when the last
         edit of the file reached the gate (`expect_edit`). Units of the file with a smaller id
@@ -2374,6 +2394,8 @@ class HonestyState:
 
         For every reviewed file: its open marks are closed, the file is recorded as verified
         by the source "review" at the content the review read, and each finding opens a mark.
+        A file without a finding that has a settled content (`settled`) gets the content the
+        review read as its settled content; with a finding the settled content stays.
         A file with findings is dishonest while they are open; `storable` hands out nothing
         for it, and the stored trust of its present content is to be withdrawn
         (`MarkChanges.withdrawn`). A result without a SHA-256 changes nothing for its file.
@@ -2408,6 +2430,9 @@ class HonestyState:
                 self._marked(key, changes)
             else:
                 self._remember_verified(key, self.verified[key])
+                if key in self.settled:
+                    self.settled[key] = review.sha256
+                    self._settled_text.pop(key, None)
         # The review ran: the requirement is what its result leaves, not what it was before.
         self.review_required = len(self.open_marks) > self.max_open_marks
         changes.review_required = self.review_required
@@ -2525,7 +2550,7 @@ class HonestyState:
         return sorted(key for key in found if not self.left_out(key)), ""
 
     @_locked
-    def review_plan(self, max_files: int) -> ReviewPlan:
+    def review_plan(self, max_files: int, from_settled: bool = False) -> ReviewPlan:
         """Compute what an honesty review has to do now (specification section 4).
 
         The files to judge are the unreviewed files and the files with an open mark, without
@@ -2587,9 +2612,23 @@ class HonestyState:
         `file_bytes` is skipped. So a small change of a large file is reviewed, and a large new
         file is not.
 
+        With `from_settled`, three things differ
+        (`agent/records/notes/unit-graph-design.md`):
+
+        - The earlier content a file is compared with is its settled content
+          (`_settled_base`), not the content verified last. A review that found the file
+          dishonest does not move it, so the diff shows everything since the file was last
+          honest with its users judged.
+        - Each file of the plan gets an entry in `settled`, if it has none.
+        - A file without marks whose present content is reviewed, and differs from its
+          settled content, is not left out: the reviewer gets its diff with
+          `ReviewFile.contracts_only`. Without an earlier text, or with a diff larger than
+          `file_bytes`, it is verified without a model, and no contract question is asked.
+
         Args:
             max_files: `honesty.review_max_files`. With more files to judge the plan has only
                 `count` and a `problem`, and no file is read.
+            from_settled: True for a review with `honesty.judging` "units".
 
         Returns:
             The plan. `problem` is set, and nothing else but `count`, when there are more
@@ -2649,7 +2688,10 @@ class HonestyState:
                 seen[key] = (ids.sha256, mark_ids, recheck_ids)
                 skipped.append((key, "not UTF-8 text"))
                 continue
-            if not held and self._reviewed_source(key, ids) is not None:
+            reviewed = not held and self._reviewed_source(key, ids) is not None
+            # Honest by itself, and the code that uses it was judged against another content.
+            contracts_only = reviewed and from_settled and self._unsettled(key, ids.sha256)
+            if reviewed and not contracts_only:
                 if base is None:
                     already += 1
                     continue
@@ -2664,11 +2706,18 @@ class HonestyState:
                 continue
             self.shared.texts.put(ids.sha256, text)
             against: Literal["baseline", "verified"] = "baseline"
-            before = self._last_verified_text(key, ids.sha256)
-            if before is not None:
-                against = "verified"
-            elif top is not None:
-                before = self._baseline_text(top, tree, key)
+            if from_settled:
+                before, against = self._settled_base(key, ids, top, tree)
+            else:
+                before = self._last_verified_text(key, ids.sha256)
+                if before is not None:
+                    against = "verified"
+                elif top is not None:
+                    before = self._baseline_text(top, tree, key)
+            if contracts_only and before is None:
+                # No earlier text to compare with: no contract question can be asked.
+                shortcuts[key] = FileReview(ids.sha256, marks=())
+                continue
             excerpts = ""
             if held and before is not None and len(data) > SMALL_FILE_BYTES:
                 # A large file with marks or units to judge again: its change, and those
@@ -2680,7 +2729,15 @@ class HonestyState:
                 shortcuts[key] = FileReview(ids.sha256, marks=())
                 continue
             shown_text = text if whole else change_diff(before or "", text, key, self.context_lines)
-            if len(shown_text.encode("utf-8")) + len(excerpts.encode("utf-8")) > self.file_bytes:
+            too_large = (
+                len(shown_text.encode("utf-8")) + len(excerpts.encode("utf-8")) > self.file_bytes
+            )
+            if too_large and contracts_only:
+                # The content is honest, and its change is too large to ask about. It
+                # is settled without the contract question; a skip would never end.
+                shortcuts[key] = FileReview(ids.sha256, marks=())
+                continue
+            if too_large:
                 what = (
                     "the file"
                     if whole
@@ -2706,6 +2763,14 @@ class HonestyState:
                         if whole and before is not None
                         else ""
                     ),
+                    earlier=(
+                        None
+                        if not from_settled
+                        else text
+                        if self.settled.get(key) == ids.sha256
+                        else before
+                    ),
+                    contracts_only=contracts_only,
                 )
             )
         return ReviewPlan(
@@ -2719,6 +2784,67 @@ class HonestyState:
             seen=seen,
             review_required=self.review_required,
         )
+
+    def _unsettled(self, key: str, present: str) -> bool:
+        """Say whether a file differs from its settled content.
+
+        Args:
+            key: The file.
+            present: The SHA-256 of its present content.
+
+        Returns:
+            True if `settled` has an entry for the file and it is another content.
+        """
+        return key in self.settled and self.settled[key] != present
+
+    def _settled_base(
+        self, key: str, present: ContentIds, top: Path | None, tree: Mapping[str, tuple[str, str]]
+    ) -> tuple[str | None, Literal["baseline", "verified"]]:
+        """Return the text a review compares a file with, and record its settled content.
+
+        A file without an entry in `settled` gets one here:
+
+            its present content is reviewed already   -> the present content
+            a content verified earlier in this
+            session is known with its text            -> that content; its text is kept
+            the baseline holds a text for the path    -> the baseline's content
+            otherwise                                 -> "" (no earlier content)
+
+        Side effects: may add to `settled` and `_settled_text`; asks git for the baseline's
+        content.
+
+        Args:
+            key: The file.
+            present: The hashes of its present content.
+            top: The repository's top directory; None without a baseline that counts.
+            tree: The baseline's listing (`_tree`); empty without one.
+
+        Returns:
+            (the text, where it is from). For a file that differs from its settled content:
+            that content's text, from "verified", or if that text is no longer kept, the
+            baseline's. For a file at its settled content: the baseline's text. The text is
+            None if there is none; the source is then "baseline".
+        """
+        base = self._baseline_text(top, tree, key) if top is not None else None
+        if key not in self.settled:
+            if self._reviewed_source(key, present) is not None:
+                self.settled[key] = present.sha256
+                return base, "baseline"
+            earlier = self._last_verified_text(key, present.sha256)
+            if earlier is not None:
+                self.settled[key] = self.verified[key].sha256
+                self._settled_text[key] = earlier
+                return earlier, "verified"
+            self.settled[key] = (
+                hashlib.sha256(base.encode()).hexdigest() if base is not None else ""
+            )
+            return base, "baseline"
+        if self.settled[key] != present.sha256:
+            kept = self._settled_text.get(key) or self.shared.texts.get(self.settled[key])
+            if kept is not None:
+                self._settled_text[key] = kept
+                return kept, "verified"
+        return base, "baseline"
 
     def _last_verified_text(self, key: str, present: str) -> str | None:
         """Return the text of the content of a file that this session verified last.
@@ -3160,6 +3286,10 @@ class HonestyState:
             a content verified earlier in this session, or
             empty.
 
+        A file with a settled content (`settled`) is unreviewed at every other content,
+        also at one that is verified by itself or that a person certified: the code that
+        uses the file was judged against the settled content.
+
         Every other staged content makes its path unreviewed: also for a path whose working
         file is deleted, for a path with a merge conflict, and for a submodule whose staged
         commit is not the baseline's. After a restart a staged content that differs from the
@@ -3244,6 +3374,12 @@ class HonestyState:
                 continue
             ids = self._content(key)
             if ids is None or self._verified_source(key, ids) is None:
+                found.add(key)
+        for key in self.settled:
+            # Honest by itself is not enough: the code that uses this file was judged
+            # against another content of it.
+            ids = self._content(key) if key not in found else None
+            if ids is not None and self._unsettled(key, ids.sha256):
                 found.add(key)
         paths = tuple(sorted(key for key in found if not self.left_out(key)))
         restage = tuple(

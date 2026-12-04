@@ -857,17 +857,17 @@ class HonestyConfig(ConfigModel):
     of the honesty checker's model. It needs `mode` other than "off" and the honesty checker
     enabled; a save made outside an attached editor is not seen."""
     judging: Literal["edits", "units"] = "edits"
-    """How an honesty review asks its model (agent/records/notes/change-review-design.md).
+    """How an honesty review asks its model (agent/records/notes/change-review-design.md,
+    agent/records/notes/unit-graph-design.md).
     `edits`, the default: one request per batch of files, which answers for every file.
-    `units`: the batch is a shared context and each changed file, or each changed unit of
-    it, is one request of its own with one question. The requests of a batch run at the
-    same time after the first, so a verdict takes about as long as one answer however many
-    files changed; with a provider that caches prompts it costs about one and a half times
-    the input. Being built: the further parts of that design follow under this value."""
-    batch_units: int = Field(default=24, ge=1)
-    """With `judging` "units": the largest number of requests for one batch. With more
-    changed units, the files with the most units are judged as one request each. 1 makes
-    every file one request."""
+    `units`: the batch is a shared context, and each question is a request of its own.
+    For a file whose language has a language server, each changed unit (function, method,
+    class, the top level) is judged by its own text, and asked whether its contract
+    changed since the code that uses it was last judged; a file without one is judged as
+    one unit, by its change. The requests of a batch run at the same time after the first,
+    so a verdict takes about as long as one answer however many units changed. A changed
+    unit costs up to two requests over a shared text that a provider with a prompt cache
+    charges once. Being built: this value is not measured against `edits` yet."""
     settle_s: float = Field(default=2.0, ge=0)
     """With `judging` "units": how many seconds after the last write the changed files are
     reviewed in the background, so that several edits in a row are judged once. A command
