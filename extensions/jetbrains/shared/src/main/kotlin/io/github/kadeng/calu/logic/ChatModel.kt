@@ -25,6 +25,7 @@ import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.Item
 import io.github.kadeng.calu.state.MAIN
 import io.github.kadeng.calu.state.RateLimit
+import io.github.kadeng.calu.state.ToolCheck
 import io.github.kadeng.calu.state.ToolFile
 import io.github.kadeng.calu.state.ToolView
 import io.github.kadeng.calu.state.UsageView
@@ -220,6 +221,36 @@ fun decisionKind(decision: String?): String = when (decision.orEmpty().uppercase
     "ESCALATE" -> "escalate"
     else -> "pending"
 }
+
+/** The text of the chip of a PASS that no checker judged (`ToolCheck.judged` false). */
+const val UNJUDGED_CHIP = "UNJUDGED"
+
+/** The tooltip of the "UNJUDGED" chip. */
+const val UNJUDGED_TOOLTIP = "No checker judged this call: the session runs without checkers"
+
+/**
+ * Name the text of a tool call's decision chip.
+ *
+ *     decision PASS, judged false     -> "UNJUDGED"
+ *     any other decision              -> the decision as calu sent it
+ *     not checked yet (`null`)        -> ""
+ *
+ * @param check The routing and decision of the call; `null` before `check.result`.
+ * @return The chip's text; "" for no chip.
+ */
+fun decisionChip(check: ToolCheck?): String = when {
+    check == null -> ""
+    isUnjudged(check) -> UNJUDGED_CHIP
+    else -> check.decision
+}
+
+/**
+ * Tell whether a decision is a PASS that no checker judged (the session runs without checkers).
+ *
+ * @param check The routing and decision of the call.
+ * @return True if `judged` is false and the decision is PASS (any letter case).
+ */
+fun isUnjudged(check: ToolCheck): Boolean = !check.judged && check.decision.uppercase(Locale.ROOT) == "PASS"
 
 /**
  * Tell whether a tool row shows the "error" chip next to the checker's decision.

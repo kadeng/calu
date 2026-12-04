@@ -50,7 +50,9 @@ HISTORY_TURN_COLUMNS = (
 `turn_record`."""
 
 HISTORY_STEP_COLUMNS = (
-    b"st.seq, st.turn, st.tool_name, st.decision, coalesce(st.reason, ''),"
+    b"st.seq, st.turn, st.tool_name,"
+    b" CASE WHEN st.decision = 'pass' AND st.judged IS FALSE THEN 'unjudged'"
+    b" ELSE st.decision END, coalesce(st.reason, ''),"
     b" coalesce(st.summary, ''), coalesce(st.result_summary, ''), st.created_at, st.agent_id,"
     b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id"
 )
@@ -999,6 +1001,8 @@ class StepRow:
     turn: int | None
     tool_name: str
     decision: str | None
+    """"pass", "allow", "deny" or "escalate"; "unjudged" for a pass that nobody judged (the
+    level without checkers, `steps.judged` false); None while undecided."""
     reason: str
     summary: str
     result_summary: str
