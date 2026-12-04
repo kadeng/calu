@@ -1,0 +1,314 @@
+"""ARC's names, limits and shapes (agent/records/notes/arc-design.md, sections 2 and 4).
+
+    channel   a named room, "#calu-dev": "#" and 1 to 32 of a-z 0-9 - _
+    member    a conversation of Claude Code (its main agent) or a person, in one channel
+    nick      the member's name in that channel, unique in it: 1 to 24 of a-z 0-9 - _
+    message   one short line a member posted, or an event the channel records
+
+Everything here is pure: it checks and formats text and reads nothing. It imports nothing
+from calu, so every part of ARC (the store, the session's link, the clients) can use it.
+The table definitions of migration 0010 enforce the same forms.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+Wake = Literal["off", "mention", "all"]
+"""When a channel may start a turn in a member's idle session: never, for a message that
+names the member or comes from a person, or for every message."""
+
+WAKES: tuple[Wake, ...] = ("off", "mention", "all")
+
+DEFAULT_WAKE: Wake = "mention"
+
+MemberKind = Literal["agent", "user"]
+"""What a member is: the main agent of a conversation, or a person."""
+
+MessageKind = Literal["say", "me", "join", "part", "topic", "nick", "notice"]
+"""`say` and `me` are lines a member wrote; the others are events the channel records."""
+
+MAX_CHARS_DEFAULT = 400
+"""The longest message unless `arc.max_chars` says otherwise."""
+
+MAX_CHARS_LIMIT = 1000
+"""The longest message any setting allows; the table's check constraint has the same bound."""
+
+MAX_NAME_CHARS = 32
+"""Characters of a channel's name after its "#"."""
+
+MAX_NICK_CHARS = 24
+
+MAX_TOPIC_CHARS = 300
+"""The longest topic: the event that records a new topic quotes it and must fit a message."""
+
+_NAME = re.compile(rf"#[a-z0-9_-]{{1,{MAX_NAME_CHARS}}}")
+_NICK = re.compile(rf"[a-z0-9_-]{{1,{MAX_NICK_CHARS}}}")
+_NOT_NICK = re.compile(r"[^a-z0-9_-]+")
+_FENCE = re.compile(r"```|~~~")
+
+
+class ArcError(ValueError):
+    """A request ARC refuses; the message says why, for the person or agent who made it."""
+
+
+@dataclass(frozen=True)
+class Channel:
+    """A channel as the store holds it."""
+
+    id: int
+    name: str
+    """With its "#", e.g. "#calu-dev"."""
+    topic: str
+    created_at: datetime
+    created_by: str
+    archived_at: datetime | None = None
+    """When a person archived it; None while it is open."""
+
+
+@dataclass(frozen=True)
+class Member:
+    """One membership: a conversation or a person in one channel under one nick."""
+
+    id: int
+    channel_id: int
+    channel: str
+    """The channel's name."""
+    nick: str
+    kind: MemberKind
+    conversation: str | None
+    """Claude's session id for an agent; None for a person."""
+    user_name: str | None
+    """The person's name; None for an agent."""
+    wake: Wake
+    read_through: int
+    """The id of the last message delivered to this member."""
+    joined_at: datetime
+    joined_by: str
+    left_at: datetime | None = None
+
+    def what(self) -> str:
+        """Say what the member is, for a sentence about it.
+
+        Returns:
+            "an agent" or "a person".
+        """
+        return what(self.kind)
+
+
+@dataclass(frozen=True)
+class Message:
+    """A line or an event of a channel. `id` gives the order within the database."""
+
+    id: int
+    channel_id: int
+    channel: str
+    """The channel's name."""
+    member_id: int | None
+    """The member that posted it; None when that row is gone or a non-member caused the event."""
+    nick: str
+    sender: MemberKind
+    """What posted it, copied from the member's row when the message was stored. It is never
+    read from the nick or the text."""
+    kind: MessageKind
+    text: str
+    created_at: datetime
+
+    def line(self) -> str:
+        """Render the message as one line in IRC's manner, without the time and the channel.
+
+        Returns:
+            "<nick> text" for `say`, "* nick text" for everything else (`me` and the
+            events, whose stored text starts with what the nick did: "joined").
+        """
+        if self.kind == "say":
+            return f"<{self.nick}> {self.text}"
+        return f"* {self.nick} {self.text}"
+
+
+def what(kind: MemberKind) -> str:
+    """Name a kind of member in a sentence.
+
+    Args:
+        kind: The member's kind.
+
+    Returns:
+        "an agent" or "a person".
+    """
+    return "an agent" if kind == "agent" else "a person"
+
+
+def channel_name(text: str) -> str:
+    """Check a channel's name and return it in its stored form.
+
+    The "#" may be missing: a shell takes a word that starts with "#" for a comment, so the
+    command line accepts `calu-dev` for `#calu-dev`. Upper case is lowered.
+
+    Args:
+        text: The name as typed, with or without the "#".
+
+    Returns:
+        The name with its "#", in lower case.
+
+    Raises:
+        ArcError: If the name is not "#" and 1 to 32 of a-z, 0-9, "-" and "_".
+    """
+    name = text.strip().lower()
+    if not name.startswith("#"):
+        name = "#" + name
+    if not _NAME.fullmatch(name):
+        raise ArcError(
+            f"{text.strip()!r} is no channel name: a name is # and 1 to {MAX_NAME_CHARS} "
+            "of a-z, 0-9, - and _, e.g. #calu-dev"
+        )
+    return name
+
+
+def nick_name(text: str) -> str:
+    """Check a nick and return it in its stored form.
+
+    Args:
+        text: The nick as typed; a leading "@" is dropped and upper case is lowered.
+
+    Returns:
+        The nick in lower case.
+
+    Raises:
+        ArcError: If the nick is not 1 to 24 of a-z, 0-9, "-" and "_".
+    """
+    nick = text.strip().lower().removeprefix("@")
+    if not _NICK.fullmatch(nick):
+        raise ArcError(
+            f"{text.strip()!r} is no nick: a nick is 1 to {MAX_NICK_CHARS} of a-z, 0-9, - and _"
+        )
+    return nick
+
+
+def nick_from(name: str, fallback: str = "agent") -> str:
+    """Make a nick from any name, such as a session's or a project's.
+
+    Args:
+        name: Any text, e.g. "Calu Backend (2)".
+        fallback: The nick when `name` holds none of the allowed characters; it must be a
+            valid nick itself.
+
+    Returns:
+        `name` in lower case with every run of other characters replaced by one "-", without
+        "-" at its ends, cut to 24 characters; `fallback` if nothing is left.
+
+    Example:
+        `nick_from("Calu Backend (2)")` is "calu-backend-2".
+    """
+    nick = _NOT_NICK.sub("-", name.lower()).strip("-")[:MAX_NICK_CHARS].strip("-")
+    return nick or fallback
+
+
+def free_nick(nick: str, taken: Collection[str]) -> str:
+    """Return a nick that nobody in a channel has, starting from a wished one.
+
+    Args:
+        nick: The wished nick, valid.
+        taken: The nicks of the channel's members.
+
+    Returns:
+        `nick` if it is free, else `nick` with "-2", "-3", ... (the first free number). The
+        base is cut where the result would exceed 24 characters.
+
+    Example:
+        `free_nick("backend", {"backend", "backend-2"})` is "backend-3".
+    """
+    if nick not in taken:
+        return nick
+    number = 2
+    while True:
+        suffix = f"-{number}"
+        candidate = nick[: MAX_NICK_CHARS - len(suffix)] + suffix
+        if candidate not in taken:
+            return candidate
+        number += 1
+
+
+def message_text(text: str, max_chars: int = MAX_CHARS_DEFAULT) -> str:
+    """Check the text of a message and return it as it is stored.
+
+    A message is one short line of plain text. Nothing is cut: a text that does not fit is
+    refused, so that the sender shortens it and knows what the others read.
+
+    Args:
+        text: The text as written; white space at its ends is dropped.
+        max_chars: The longest message allowed, at most `MAX_CHARS_LIMIT`.
+
+    Returns:
+        The text without white space at its ends.
+
+    Raises:
+        ArcError: If the text is empty, has more than one line, holds a code fence or a
+            control character, or is longer than `max_chars`.
+    """
+    line = text.strip()
+    if not line:
+        raise ArcError("the message is empty")
+    if "\n" in line or "\r" in line:
+        raise ArcError("a channel message is one line; this one has several")
+    if _FENCE.search(line):
+        raise ArcError(
+            "a channel message holds no code: say where the code is (a commit, a branch, "
+            "a file), not the code itself"
+        )
+    if any(unicodedata.category(char) == "Cc" for char in line):
+        raise ArcError("the message holds a control character")
+    limit = min(max_chars, MAX_CHARS_LIMIT)
+    if len(line) > limit:
+        raise ArcError(
+            f"the message has {len(line)} characters and a channel message has at most "
+            f"{limit}: shorten it, and say where the rest is"
+        )
+    return line
+
+
+def topic_text(text: str) -> str:
+    """Check a channel's topic and return it as it is stored.
+
+    Args:
+        text: The topic as written; white space at its ends is dropped. "" clears the topic.
+
+    Returns:
+        The topic without white space at its ends.
+
+    Raises:
+        ArcError: If the topic has more than one line, holds a control character or is
+            longer than `MAX_TOPIC_CHARS`.
+    """
+    topic = text.strip()
+    if any(unicodedata.category(char) == "Cc" for char in topic):
+        raise ArcError("a topic is one line without control characters")
+    if len(topic) > MAX_TOPIC_CHARS:
+        raise ArcError(
+            f"the topic has {len(topic)} characters and a topic has at most {MAX_TOPIC_CHARS}"
+        )
+    return topic
+
+
+def mentions(text: str, nick: str) -> bool:
+    """Tell whether a message names a member.
+
+    Args:
+        text: The message's text.
+        nick: The member's nick, valid.
+
+    Returns:
+        True if the text holds "@nick" as a whole word, or "nick:" or "nick," at the start
+        of the text or after white space. Upper and lower case are the same.
+
+    Example:
+        `mentions("backend: rebase please", "backend")` and `mentions("ask @backend",
+        "backend")` are True; `mentions("the backend is slow", "backend")` is False.
+    """
+    name = re.escape(nick)
+    pattern = rf"(?<![a-z0-9_@-])@{name}(?![a-z0-9_-])|(?:^|\s){name}[:,]"
+    return re.search(pattern, text.lower()) is not None

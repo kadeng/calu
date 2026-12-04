@@ -99,6 +99,8 @@ from calu import (
 )
 from calu import keys as db_keys
 from calu.acp import serve_acp
+from calu.arc import cli as arc_cli
+from calu.arc.model import ArcError
 from calu.attach import attach, unreachable
 from calu.claude.transcripts import transcripts, user_inputs
 from calu.config import (
@@ -7501,6 +7503,68 @@ def cmd_rule(args: argparse.Namespace, store: CredentialStore) -> None:
     _admin_command(store, work, args)
 
 
+def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
+    """Carry out one action of `calu arc`, the command line of the agent relay chat.
+
+    Every action goes to `calu.arc.cli.report`, which returns the text printed here. The
+    exception is `tail --follow`: `calu.arc.cli.follow` prints the channel's new messages
+    until Ctrl-C, on a second connection that only listens.
+
+    Side effects: may ask for the user password (`_user_target`); the writing actions
+    change ARC's tables with the user login, recorded as `cli:<OS user>`.
+
+    Args:
+        args: Parsed arguments (`calu.arc.cli.add_arguments`).
+        store: The credential store.
+
+    Raises:
+        CliError: As `_user_target`; if the arguments do not fit the action; if the action
+            is refused (`calu.arc.model.ArcError`).
+        CredentialError: On a wrong password.
+        psycopg.Error: On database errors.
+        KeyboardInterrupt: On Ctrl-C during `tail --follow`.
+    """
+    user = _os_user()
+    target = _user_target(store)
+
+    async def follow(db: Db) -> str:
+        """Print the channel's messages as they arrive, until cancelled.
+
+        Args:
+            db: The connection for reading.
+
+        Returns:
+            "" (the lines were printed as they came).
+        """
+        listening = await open_stored(target)
+        try:
+            await arc_cli.follow(db, listening, args.words[0], args.lines)
+        finally:
+            await listening.close()
+        return ""
+
+    async def once(db: Db) -> str:
+        """Carry out the action.
+
+        Args:
+            db: The connection.
+
+        Returns:
+            The text to print.
+        """
+        return await arc_cli.report(db, args, user)
+
+    try:
+        if args.action == "tail" and args.follow:
+            if len(args.words) != 1:
+                raise CliError(f"usage: {arc_cli.USAGE['tail']}")
+            asyncio.run(_with_admin(target, follow))
+        else:
+            print(asyncio.run(_with_admin(target, once)))
+    except ArcError as exc:
+        raise CliError(str(exc)) from None
+
+
 def cmd_lightcycles(args: argparse.Namespace, store: CredentialStore) -> None:
     """Serve MetaTron for the browser, an easter egg (`calu.lightcycles`).
 
@@ -8495,6 +8559,17 @@ def build_parser() -> argparse.ArgumentParser:
         "MISTRAL_API_KEY (set reads the value from a prompt, never from the command line)",
     )
     p.set_defaults(handler=cmd_keys)
+
+    p = sub.add_parser(
+        "arc",
+        help="ARC, agent relay chat: channels in which sessions' agents and people talk",
+        description="Chat channels in calu's database. A person joins a session's "
+        "conversation into a channel (`invite`); its agent then posts short messages to it "
+        "and receives the others'. No channel message carries the user's authority. A "
+        'channel is named with or without its #: `calu arc say calu-dev "rebase first"`.',
+    )
+    arc_cli.add_arguments(p)
+    p.set_defaults(handler=cmd_arc)
 
     # An easter egg, hidden from `calu --help`: the list of commands is fixed before it is
     # added, and it gets no `help`, so argparse prints no row for it.

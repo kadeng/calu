@@ -1,0 +1,317 @@
+"""ARC on PostgreSQL: the store, the table's own limits, the notifications, the command line.
+
+The scenarios of `tests/unit/arc_store_cases.py` run here on `DatabaseArcStore`, the same
+ones the in-memory twin passes. The rest is what only the database has. Every test works in
+a fresh test database (`db_url`) and touches nothing else.
+"""
+
+import json
+from collections.abc import Awaitable, Callable
+
+import anyio
+import psycopg
+import pytest
+
+from calu.arc import cli as arc_cli
+from calu.arc import sessions
+from calu.arc.model import ArcError
+from calu.arc.store import ArcStore, DatabaseArcStore
+from calu.cli import build_parser
+from calu.db import Db, connect, migrate
+from calu.db.notify import ARC_CHANGED, ARC_MESSAGE, Notifier
+from calu.setup import setup
+from calu.store import DatabaseSessionStore, SessionIdentity
+from tests.db.test_cli_reports import (
+    prepared,  # ruff: ignore[unused-import] (a fixture, used by name)
+    run,
+)
+from tests.db.test_trust import user_login
+from tests.unit.arc_store_cases import CASES
+
+pytestmark = [pytest.mark.db, pytest.mark.anyio]
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.__name__)
+async def test_the_database_store_follows_the_rules_of_every_store(
+    db_url: str, case: Callable[[ArcStore], Awaitable[None]]
+) -> None:
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        await case(DatabaseArcStore(Db(conn)))
+    finally:
+        await conn.close()
+
+
+async def test_the_user_login_may_do_everything_the_store_does(db_url: str) -> None:
+    """Sessions and the command line use the role `calu_admin`, not the owner."""
+    conn = await connect(await user_login(db_url))
+    try:
+        store = DatabaseArcStore(Db(conn))
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        await store.post(backend.id, "hello")
+        await store.mark_read(backend.id, 99)
+        await store.set_topic("#dev", "a topic", nick="kai")
+        await store.rename("#dev", "backend", "api")
+        await store.set_wake("#dev", "api", "all")
+        await store.part("#dev", "api", by="cli:kai")
+        await store.archive("#dev", by="cli:kai")
+        assert await store.prune(14) == 0
+        assert len(await store.tail("#dev")) == 5
+    finally:
+        await conn.close()
+
+
+async def test_the_tables_enforce_the_forms_themselves(db_url: str) -> None:
+    """A client that skips the module cannot store what the module refuses."""
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        store = DatabaseArcStore(Db(conn))
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        message = (
+            "INSERT INTO arc_messages (channel_id, member_id, nick, sender, kind, text)"
+            " VALUES (%s, %s, 'backend', %s, %s, %s)"
+        )
+        member = (
+            "INSERT INTO arc_members (channel_id, nick, kind, conversation, user_name,"
+            " joined_by) VALUES (%s, %s, %s, %s, %s, 'test')"
+        )
+        room = backend.channel_id
+        refused: list[tuple[str, tuple[object, ...]]] = [
+            ("INSERT INTO arc_channels (name, created_by) VALUES (%s, 'test')", ("no-hash",)),
+            ("INSERT INTO arc_channels (name, created_by) VALUES (%s, 'test')", ("#Upper",)),
+            ("INSERT INTO arc_channels (name, created_by) VALUES (%s, 'test')", ("#dev",)),
+            (message, (room, backend.id, "agent", "say", "x" * 1001)),
+            (message, (room, backend.id, "agent", "say", "two\nlines")),
+            (message, (room, backend.id, "agent", "shout", "hello")),
+            (message, (room, backend.id, "robot", "say", "hello")),
+            (member, (room, "backend", "agent", "conv-b", None)),  # the nick is taken
+            (member, (room, "other", "agent", "conv-a", None)),  # the conversation is in it
+            (member, (room, "Bad Nick", "agent", "conv-b", None)),
+            (member, (room, "both", "agent", "conv-b", "kai")),  # an agent has no user name
+            (member, (room, "neither", "user", None, None)),
+        ]
+        for statement, params in refused:
+            with pytest.raises(psycopg.errors.IntegrityError):
+                await conn.execute(statement.encode(), params)
+        assert len(await store.tail("#dev")) == 1 and len(await store.members("#dev")) == 1
+    finally:
+        await conn.close()
+
+
+async def test_messages_and_membership_changes_are_announced(db_url: str) -> None:
+    """`arc_message` carries the channel and the id; a moved read cursor announces nothing."""
+    conn = await connect(db_url)
+    listening = await connect(db_url)
+    messages: list[dict[str, object]] = []
+    changes: list[dict[str, object]] = []
+    try:
+        await migrate(conn)
+        store = DatabaseArcStore(Db(conn))
+        notifier = Notifier(listening)
+        notifier.on(ARC_MESSAGE, lambda payload: messages.append(dict(payload)))
+        notifier.on(ARC_CHANGED, lambda payload: changes.append(dict(payload)))
+
+        async def until(condition: Callable[[], bool]) -> None:
+            """Wait at most five seconds until `condition` holds."""
+            with anyio.fail_after(5):
+                while not condition():
+                    await anyio.sleep(0.02)
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(notifier.run)
+            await until(lambda: notifier.listening)
+
+            backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+            await until(lambda: len(messages) == 1 and len(changes) >= 2)
+            assert messages[0] == {"channel_id": backend.channel_id, "id": backend.read_through}
+            assert {change["table"] for change in changes} == {"arc_channels", "arc_members"}
+
+            del changes[:]
+            posted = await store.post(backend.id, "hello")
+            await store.mark_read(backend.id, posted.id)
+            await store.set_wake("#dev", "backend", "off")
+            await until(lambda: len(messages) == 2 and len(changes) >= 1)
+            assert messages[1] == {"channel_id": backend.channel_id, "id": posted.id}
+            # The post and the moved cursor announced no change: only the new `wake` did.
+            assert changes == [{"table": "arc_members"}]
+            tg.cancel_scope.cancel()
+    finally:
+        await conn.close()
+        await listening.close()
+
+
+async def test_prune_removes_what_is_older_than_the_days_kept(db_url: str) -> None:
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        store = DatabaseArcStore(Db(conn))
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        await store.join("#old", "backend", by="cli:kai", conversation="conv-a")
+        await store.join("#dev", "gone", by="cli:kai", conversation="conv-b")
+        await store.post(backend.id, "early")
+        await store.part("#dev", "gone", by="cli:kai")
+        await store.archive("#old", by="cli:kai")
+        await conn.execute("UPDATE arc_messages SET created_at = created_at - interval '15 days'")
+        await conn.execute("UPDATE arc_members SET left_at = left_at - interval '15 days'")
+        await conn.execute("UPDATE arc_channels SET archived_at = archived_at - interval '15 days'")
+        await store.post(backend.id, "today")
+
+        assert await store.prune(14) == 5  # three joins, one line, one part
+        assert [m.text for m in await store.tail("#dev")] == ["today"]
+        assert [room.name for room in await store.channels(archived=True)] == ["#dev"]
+        cur = await conn.execute("SELECT nick FROM arc_members")
+        assert await cur.fetchall() == [("backend",)]
+        assert await store.prune(14) == 0
+    finally:
+        await conn.close()
+
+
+async def test_follow_prints_the_newest_lines_and_then_each_new_one(db_url: str) -> None:
+    conn = await connect(db_url)
+    listening = await connect(db_url)
+    printed: list[str] = []
+    try:
+        await migrate(conn)
+        db = Db(conn)
+        store = DatabaseArcStore(db)
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        await store.post(backend.id, "one")
+        await store.post(backend.id, "two")
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(arc_cli.follow, db, listening, "dev", 1, printed.append)
+            with anyio.fail_after(5):
+                while len(printed) < 1:
+                    await anyio.sleep(0.02)
+            with pytest.raises(ArcError, match="control"):
+                await store.post(backend.id, "three \x1b[2J")
+            other = await store.join("#other", "backend", by="cli:kai", conversation="conv-a")
+            await store.post(other.id, "elsewhere")
+            await store.post(backend.id, "four")
+            with anyio.fail_after(5):
+                while len(printed) < 2:
+                    await anyio.sleep(0.02)
+            await anyio.sleep(0.2)  # time for a line that must not come
+            tg.cancel_scope.cancel()
+        # Only this channel's lines, each once, in order. The store refused "three".
+        assert [line.split(" ", 1)[1] for line in printed] == ["<backend> two", "<backend> four"]
+    finally:
+        await conn.close()
+        await listening.close()
+
+
+@pytest.mark.usefixtures("prepared")
+async def test_calu_arc_runs_through_the_real_command_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`calu arc ...` from `calu.cli.main` to the database and back to the terminal.
+
+    The fixture `prepared` of `tests/db/test_cli_reports.py` points the command line at the
+    test database, so no password is asked. The test prints nothing itself. It reads what
+    the commands printed: channel text that it wrote.
+    """
+    assert await run(["arc", "join", "calu-dev", "--nick", "op"]) == 0
+    assert await run(["arc", "say", "calu-dev", "rebase", "before", "you", "go", "on"]) == 0
+    assert await run(["arc", "tail", "calu-dev", "-n", "1"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "you are in #calu-dev as op"
+    assert out[1].endswith(" #calu-dev <op> rebase before you go on")
+    assert out[2].endswith(" <op> rebase before you go on")
+
+    # A refused action ends with an error line and a non-zero code, not a traceback.
+    assert await run(["arc", "kick", "calu-dev", "nobody"]) != 0
+    assert "nobody in #calu-dev is called nobody" in capsys.readouterr().err
+    assert await run(["arc", "tail", "calu-dev", "extra", "--follow"]) != 0
+    assert "usage: calu arc tail" in capsys.readouterr().err
+
+
+async def test_the_command_line_from_join_to_archive(db_url: str) -> None:
+    """Every action of `calu arc`, parsed by the real parser and carried out on the database."""
+    owner = await connect(db_url)
+    try:
+        await setup(owner, db_url, "test:model")
+        db = Db(owner)
+        parser = build_parser()
+
+        async def arc(*words: str) -> str:
+            """Run `calu arc <words>` as the person "kai" and return what it prints."""
+            return await arc_cli.report(db, parser.parse_args(["arc", *words]), "kai")
+
+        # Two conversations with a `sessions` row each: one named, one stopped.
+        first = DatabaseSessionStore(db)
+        row = await first.start(
+            SessionIdentity(hostname="box", os_user="u", directory="/w/calu", pid=7, os="Linux")
+        )
+        await first.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+        await db.execute("UPDATE sessions SET name = 'Backend work' WHERE id = %s", (row,))
+        await first.set_state("idle")
+        second = DatabaseSessionStore(Db(owner))
+        await second.start(
+            SessionIdentity(hostname="box", os_user="u", directory="/w/web", pid=8, os="Linux")
+        )
+        await second.set_claude_session("bbbb2222-0000-4000-8000-000000000002")
+        await second.end("stopped")
+
+        assert "no channel yet" in await arc("list")
+        assert await arc("join", "calu-dev") == "you are in #calu-dev as kai"
+        assert await arc("invite", "calu-dev", "backend work") == (
+            "backend-work (idle, /w/calu) is in #calu-dev, wake mention"
+        )
+        assert await arc("invite", "#calu-dev", "bbbb", "--nick", "Frontend", "--wake", "all") == (
+            "frontend (not running, /w/web) is in #calu-dev, wake all"
+        )
+        with pytest.raises(ArcError, match="no session matches"):
+            await arc("invite", "calu-dev", "zzzz")
+        with pytest.raises(ArcError, match="already"):
+            await arc("invite", "calu-dev", "aaaa1111")
+
+        said = await arc("say", "calu-dev", "both", "of", "you:", "rebase")
+        assert said.endswith(" #calu-dev <kai> both of you: rebase")
+        assert (
+            (await arc("tail", "calu-dev", "-n", "2")).splitlines()[0].endswith("* frontend joined")
+        )
+        who = (await arc("who", "calu-dev")).splitlines()
+        assert who[0].split() == ["kai", "a", "person:", "kai", "(you)"]
+        assert who[1].endswith("an agent, idle; /w/calu on box; wake mention")
+        assert who[2].endswith("an agent, not running; /w/web on box; wake all")
+
+        assert await arc("wake", "calu-dev", "frontend", "off") == "frontend in #calu-dev: wake off"
+        assert await arc("topic", "calu-dev", "release", "0.2") == "#calu-dev: release 0.2"
+        assert (await arc("list")).split() == ["#calu-dev", "3", "member(s)", "release", "0.2"]
+        assert await arc("kick", "calu-dev", "frontend") == "frontend is out of #calu-dev"
+        assert (await arc("tail", "calu-dev", "-n", "1")).endswith("* frontend was kicked by kai")
+        assert await arc("part", "calu-dev") == "you left #calu-dev"
+        with pytest.raises(ArcError, match="you are not in"):
+            await arc("part", "calu-dev")
+        for words in (
+            ("who",),
+            ("say", "calu-dev"),
+            ("wake", "calu-dev", "x", "loud"),
+            ("list", "x"),
+        ):
+            with pytest.raises(ArcError, match="usage: calu arc"):
+                await arc(*words)
+
+        # Switched off: nobody posts or joins; reading and taking members out still work.
+        await owner.execute(
+            "INSERT INTO config (scope, scope_id, key, value) VALUES ('global', '', 'settings', %s)"
+            " ON CONFLICT (scope, scope_id, key) DO UPDATE SET value = excluded.value",
+            (json.dumps({"arc": {"enabled": False, "keep_days": 3}}),),
+        )
+        for words in (
+            ("say", "calu-dev", "hi"),
+            ("join", "calu-dev"),
+            ("invite", "calu-dev", "bbbb"),
+        ):
+            with pytest.raises(ArcError, match="switched off"):
+                await arc(*words)
+        assert "backend-work" in await arc("who", "calu-dev")
+        assert await arc("prune") == "removed 0 message(s) older than 3 day(s)"
+        assert await arc("archive", "calu-dev") == "#calu-dev is archived"
+        assert "no channel yet" in await arc("list")
+
+        run = await sessions.find(db, "AAAA1111".lower())
+        assert run.name == "Backend work" and run.default_nick() == "backend-work"
+    finally:
+        await owner.close()

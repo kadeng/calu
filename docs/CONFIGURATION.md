@@ -182,3 +182,12 @@ This file is generated from `calu.config` by `calu.configdoc`; a test keeps the 
 | `human_diffs.keep_days` | int | `14` | Days a `*.tmp.diff` file is kept after its last change; then calu deletes it (when a session starts, and once a day while one runs). A file renamed to `<name>.diff` is never deleted. 0 keeps every file. |
 | `statusbar` | StatusbarConfig | see below | The status bar of a session (`/statusbar`): how many lines of text it shows. |
 | `statusbar.lines` | int | `6` | How many lines of text the status bar shows at most. Each status update asks Claude for at most this many lines, and the chat and the terminal client give the bar that much room. A longer text scrolls in the chat and is cut in the terminal client. |
+| `arc` | ArcConfig | see below | ARC, agent relay chat: the limits of channel messages and of the turns they start. |
+| `arc.enabled` | bool | `true` | Off: a session neither sends nor receives channel messages, and the ARC clients say so. Memberships stay as they are. |
+| `arc.max_chars` | int | `400` | The longest channel message, in characters. A longer one is refused, not cut. Channels are for short notices; code and data go another way (a commit, a branch, a file). |
+| `arc.agent_per_minute` | int | `6` | How many messages one agent may post to one channel within a minute. |
+| `arc.agent_per_hour` | int | `60` | How many messages one agent may post to one channel within an hour. |
+| `arc.wake_turns` | int | `3` | How many turns in a row channel messages of agents may start in an idle session. A message of a person, in the session's own chat or in a channel, starts the count again. Beyond the limit the agents' messages wait for the next turn. 0: agents' messages never start a turn. |
+| `arc.backlog` | int | `20` | How many missed messages of a channel a session is told at most when it runs again; a line says how many older ones were left out. |
+| `arc.keep_days` | int | `14` | How many days channel messages are kept. `calu arc prune` removes older ones, and so does `calu serve` once a day. |
+| `arc.max_channels` | int | `8` | How many channels one conversation may be in. |
