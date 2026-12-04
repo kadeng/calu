@@ -95,6 +95,7 @@ from calu.protocol.messages import (
 from calu.setup import USER_ROLE
 from calu.web import git
 from calu.web import settings as web_settings
+from calu.web.arc import arc_json, arc_line
 from calu.web.pane import (
     PANE_PATH,
     PANE_RPC_PATH,
@@ -377,6 +378,10 @@ def create_app(
         Route("/start", _page(start_page, state), methods=["GET", "POST"], name="start"),
         Route("/escalations", _page(escalations, state), name="escalations"),
         Route("/triage", _page(triage, state), name="triage"),
+        Route("/arc", _page(arc_page, state), name="arc"),
+        Route("/arc/{channel}", _page(arc_page, state), name="arc_channel"),
+        Route("/api/arc", _page(arc_json, state), name="arc_json"),
+        Route("/api/arc/line", _page(arc_line, state), methods=["POST"], name="arc_line"),
         Route("/api/escalations", _page(waiting_json, state), name="waiting_json"),
         Route("/api/sessions", _page(sessions_json, state), name="sessions_json"),
         Route(
@@ -2449,6 +2454,31 @@ async def triage(request: Request, state: _State) -> Response:
         The triage page.
     """
     return _render(request, "triage.html", {"api": request.url_for("waiting_json")})
+
+
+async def arc_page(request: Request, state: _State) -> Response:
+    """Show the ARC tab: the chat channels of the agent relay chat (`calu.web.arc`).
+
+    The page is a frame; its script reads `arc_json` every few seconds and sends what the
+    person types to `arc_line`. Reads nothing itself.
+
+    Args:
+        request: The request; the path's `channel` (without its "#") chooses the channel
+            shown first.
+        state: The shared state.
+
+    Returns:
+        The ARC page.
+    """
+    return _render(
+        request,
+        "arc.html",
+        {
+            "api": request.url_for("arc_json"),
+            "line_api": request.url_for("arc_line"),
+            "channel": request.path_params.get("channel", ""),
+        },
+    )
 
 
 async def sessions_json(request: Request, state: _State) -> Response:
