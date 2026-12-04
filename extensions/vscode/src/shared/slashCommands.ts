@@ -95,6 +95,11 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('rule', 'calu', 'Add a temporary rule for the checkers: /rule [3d] [--project | --global] text (1m to 7d, default 1d, this session)'),
   command('rules', 'calu', 'List the active temporary rules'),
   command('rule-remove', 'calu', 'Remove a temporary rule: /rule-remove <id>'),
+  command('join', 'calu', 'Join this session into an ARC chat channel: /join #channel [as nick] [wake off|mention|all]'),
+  command('leave', 'calu', 'Take this session out of an ARC chat channel: /leave #channel'),
+  command('arc', 'calu', 'ARC chat channels of this session: /arc join|part|wake|nick|who #channel …, /arc list, /arc #channel text', [
+    { value: 'list', description: "This session's channels" },
+  ]),
 ];
 
 /**
@@ -189,8 +194,10 @@ export type SlashResult =
  * @param attachedId Id of the attached session, or `null`.
  * @returns "chat" for a text that does not start with "/", for Claude Code's commands and for
  *   unknown commands; the message or view action of an extension command. "/btw question" is
- *   the side question `sideAsk`, and "/btw" alone opens the side questions. "error" for an
- *   argument that is not one of the command's values, or a command that needs a session while
+ *   the side question `sideAsk`, and "/btw" alone opens the side questions. "/join", "/leave"
+ *   and "/arc" become the ARC command `arcCommand` of the attached session ("/leave #ch" is
+ *   "part #ch"). "error" for an argument that is not one of the command's values, for a
+ *   command that needs an argument and has none, or a command that needs a session while
  *   none is attached.
  */
 export function resolveSlash(text: string, attachedId: string | null): SlashResult {
@@ -273,6 +280,16 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       if (!id || Number(id[1]) < 1) return { kind: 'error', text: '/rule-remove needs the id of a rule; /rules lists them.' };
       return { kind: 'message', message: { type: 'ruleRemove', id: Number(id[1]) } };
     }
+    case 'join':
+      // ARC: never chat text, so Claude does not read the line; the session carries it out.
+      if (!arg) return { kind: 'error', text: '/join needs a channel: /join #channel [as nick] [wake off|mention|all]' };
+      return needsSession({ type: 'arcCommand', command: `join ${arg}` });
+    case 'leave':
+      if (!arg) return { kind: 'error', text: '/leave needs a channel: /leave #channel' };
+      return needsSession({ type: 'arcCommand', command: `part ${arg}` });
+    case 'arc':
+      if (!arg) return { kind: 'error', text: '/arc needs a command: /arc join #channel, /arc list, /arc #channel text, …' };
+      return needsSession({ type: 'arcCommand', command: arg });
     default:
       return { kind: 'chat' };
   }

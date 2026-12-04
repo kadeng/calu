@@ -630,6 +630,34 @@ async def test_statusbar_shows_the_status_text_above_the_composer_until_switched
         assert "status bar off" in run.line("composer-head")
 
 
+async def test_join_leave_and_arc_go_to_the_session_not_to_claude() -> None:
+    """`/join`, `/leave` and `/arc` become `arc.command`; the answer shows in the head."""
+    session = FakeSession()
+    session.results["arc.command"] = {"ok": True, "text": "This session is in #calu-dev as calu"}
+    async with running("simple_turn", session=session) as run:
+        for line in ("/join #calu-dev", "/leave #calu-dev", "/arc list"):
+            await run.type(line)
+            await run.press("enter")
+            await run.pilot.pause()
+        assert run.session.sent("arc.command") == [
+            {"command": "join #calu-dev"},
+            {"command": "part #calu-dev"},
+            {"command": "list"},
+        ]
+        assert "ARC: This session is in #calu-dev as calu" in run.line("composer-head")
+        assert run.session.sent("chat.send") == [], "no line went to Claude"
+        session.results["arc.command"] = {"ok": False, "text": "this session is not in #ops"}
+        await run.type("/leave #ops")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert "ARC: this session is not in #ops" in run.line("composer-head")
+        await run.type("/join")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert "/join needs a channel" in run.line("composer-head")
+        assert len(run.session.sent("arc.command")) == 4
+
+
 async def test_a_session_without_side_questions_says_so() -> None:
     session = FakeSession()
     snapshot = session.snapshot
