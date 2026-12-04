@@ -1343,6 +1343,22 @@ may run make in this project.").
 | Web pane | same code as the VSCode chat; not looked at in the browser |
 | Web escalation page, full-screen terminal client | open |
 
+### T2. The box "Create this temporary rule" (2026-12-04)
+
+The owner's decision of 2026-12-04 (`temporary-rules-design.md` section 7, item 10): a suggested
+rule is added only after the user ticks the box below it; the box starts unticked. Scripted
+backend, `scenario: rule`, a new session for each case.
+
+| Case | Result |
+|---|---|
+| VSCode chat: the card shows the suggestion, below it the unticked box, then duration and scope | ok. Screenshot: `screenshots/escalation-rule-box-unticked.png` |
+| Allow without ticking, then `/rules` | ok: the step ran ("Allowed"), "No temporary rules are active." |
+| Tick the box (click on its label), Allow, then `/rules` | ok: "Temporary rule added: #9 this session …", listed by `/rules`. Screenshot: `screenshots/escalation-rule-box-ticked-added.png` |
+| The rule that goes with a decision (`ruleToSend`): unticked, ticked, ticked with white space; the box survives a rebuilt card | unit tests (`test/unit/escalationRule.test.ts`) |
+| Web escalation page: the box unticked in the page; a post with the suggestion and without `create_rule` adds no rule; with it, the rule is added | database tests (`tests/db/test_web.py`); not looked at in a browser |
+| Web chat pane | the same webview bundle (`npm run build:pane`, its copy checked by `pane.test.ts`); not looked at in the browser |
+| Full-screen and line terminal clients | n/a: they only show the suggestion as `/rule …` and never add it |
+
 ### R. The switches of calu's built-in rules (D291, 2026-11-27)
 
 | Case | Result |
