@@ -1983,3 +1983,29 @@ settings by a subagent found none that no code reads, none left out of a dialog,
 undeclared or unregistered editor setting or command; `tool_routes` and
 `honesty.language_servers` are edited as JSON, and four top-level settings (`worktrees`
 among them) are in the web form's pane "Other".
+
+### AK. ARC, the agent relay chat, steps 1 to 5 (2026-12-04, branch `feature/arc`)
+
+Requirement 94, `arc-design.md` (its section 14 says what is built and where it departs).
+Automated: the store's scenarios on both stores (`tests/unit/arc_store_cases.py`), the
+database tests (`tests/db/test_arc_store.py`, `test_web_arc.py`, `test_ide_arc_db.py`), two
+scripted sessions in one process (`tests/unit/test_arc_session.py`), Textual's pilot
+(`tests/unit/test_arc_tui.py`), a headless browser (`tests/browser/test_arc.py`), and the
+extension's vitest tests (`test/unit/arc.test.ts`, `packaging.test.ts`).
+
+By hand, in a second Cua desktop (`calu-uitest-2`, the scripted server, the container's own
+database):
+
+| Case | Result |
+|---|---|
+| AK1. `calu arc join`, `topic`, `say`, `list` in the container | ok |
+| AK2. The VSCode view "ARC" in the panel: channels, topic, messages, members, input | **fixed (this session).** First blank: `.vscodeignore` names every bundle and left `dist/arc.js` out of the package. Now listed, and `packaging.test.ts` checks every bundle of `esbuild.mjs`. Then ok (`screenshots/arc-vscode-view.png`) |
+| AK3. A line typed in the view; a line from the command line arrives by the poll; its `<b>` is text | ok |
+| AK4. A refused line (`/kick nobody`): the reason in the error colour, the line kept in the input | fixed: the view had emptied the input; it now puts a refused line back |
+| AK5. A click on another channel | ok |
+| AK6. The web tab in both themes | ok, seen in the browser test's screenshots (`screenshots/arc-web-tab-light.png`) |
+
+Not run: `calu arc` without an action against a real database (on the development machine
+that would be the owner's); a session's agent with a real Claude Code (the live test with
+two sessions on Haiku waits for the owner's go-ahead); the view with a password-protected
+login; a theme switch in VSCode.

@@ -113,16 +113,27 @@ function draw(view: ArcSnapshot): void {
   }
 }
 
+/** The line sent last, until its answer came: a refused one goes back into the input. */
+let pending: string | undefined;
+
 window.addEventListener('message', (event: MessageEvent<ArcToView>) => {
   const message = event.data;
-  if (message.type === 'snapshot') draw(message.snapshot);
-  else if (message.type === 'answer') say(message.text, message.error);
+  if (message.type === 'snapshot') {
+    draw(message.snapshot);
+  } else if (message.type === 'answer') {
+    say(message.text, message.error);
+    if (message.toLine) {
+      if (pending !== undefined && message.error && !input.value) input.value = pending;
+      pending = undefined;
+    }
+  }
 });
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   const line = input.value;
   if (!line.trim()) return;
+  pending = line;
   vscode.postMessage({ type: 'line', channel: snapshot?.channel ?? '', line });
   input.value = '';
 });
