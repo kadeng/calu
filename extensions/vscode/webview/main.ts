@@ -89,7 +89,7 @@ import {
 } from '../src/shared/viewState';
 import { actionButton, actionLink, copyText, el, icon, iconButton, logo, reveal, sameChildren, setSection, shown } from './dom';
 import { HonestyGraphView } from './honestyGraph';
-import { draftOf, itemDeps, renderItem, renderSubagentHead, subagentHeadDeps, type Ctx } from './items';
+import { draftOf, itemDeps, renderItem, renderSubagentHead, ruleToSend, subagentHeadDeps, type Ctx } from './items';
 import { markdown } from './markdown';
 import { usagePanelSections } from '../src/shared/usagePanel';
 import { closePopup, closePopupIfOutside, openPopup, openPopupId, refreshPopup } from './popup';
@@ -2292,8 +2292,9 @@ function onRowClick(toolUseId: string): void {
 
 /**
  * Send the decision or the answer of an escalation card and disable the card's buttons until
- * the host's state arrives. A decision carries the card's temporary rule if its field is not
- * empty (`rule`); the chat host (`ChatHost.handle`, case "decide") adds the rule first.
+ * the host's state arrives. A decision carries the card's temporary rule (`rule`) only if the
+ * user ticked "Create this temporary rule" and its field is not empty (`ruleToSend`); the chat
+ * host (`ChatHost.handle`, case "decide") adds the rule first.
  *
  * @param key The escalation's key.
  * @param decision "allow" or "deny"; with `answer` true the answer text is built from the
@@ -2315,8 +2316,9 @@ function decide(key: string, decision: 'allow' | 'deny', answer: boolean, card: 
     }
     vscode.postMessage({ type: 'decide', escalationId: key, decision: 'allow', answer: text });
   } else {
-    // A temporary rule goes with the decision only if its field is not empty (design §5).
-    const rule = draft.rule.trim() ? { text: draft.rule.trim(), duration: draft.ruleFor, scope: draft.ruleScope } : undefined;
+    // A temporary rule goes with the decision only if the user ticked "Create this temporary
+    // rule" and its field is not empty (design §5).
+    const rule = ruleToSend(draft);
     vscode.postMessage({ type: 'decide', escalationId: key, decision, ...(note ? { note } : {}), ...(rule ? { rule } : {}) });
   }
   card?.querySelectorAll('button').forEach((b) => (b.disabled = true));
@@ -2716,8 +2718,8 @@ function onChange(event: Event): void {
 }
 
 /**
- * Handle typing: the composer (draft, height, completion list) and the fields of escalation
- * cards (their drafts).
+ * Handle typing and ticking: the composer (draft, height, completion list) and the fields of
+ * escalation cards, including the box "Create this temporary rule" (their drafts).
  *
  * @param event An `input` event anywhere in the document.
  * @returns Nothing.
@@ -2733,13 +2735,14 @@ function onInput(event: Event): void {
     return;
   }
   if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return;
-  const { escNote, escAnswer, escRule, escRuleFor, escRuleScope } = target.dataset;
-  const key = escNote ?? escAnswer ?? escRule ?? escRuleFor ?? escRuleScope;
+  const { escNote, escAnswer, escRule, escRuleOn, escRuleFor, escRuleScope } = target.dataset;
+  const key = escNote ?? escAnswer ?? escRule ?? escRuleOn ?? escRuleFor ?? escRuleScope;
   const esc = key !== undefined ? own(view.escalations, key) : undefined;
   if (!esc) return;
   const draft = draftOf(ctx, esc);
   if (escNote !== undefined) draft.note = target.value;
   else if (escRule !== undefined) draft.rule = target.value;
+  else if (escRuleOn !== undefined) draft.ruleOn = target instanceof HTMLInputElement && target.checked;
   else if (escRuleFor !== undefined) draft.ruleFor = target.value;
   else if (escRuleScope !== undefined) {
     draft.ruleScope = target.value === 'project' || target.value === 'global' ? target.value : 'session';

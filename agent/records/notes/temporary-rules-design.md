@@ -112,17 +112,21 @@ only a person can judge each time.
 ### What the dialog shows
 
 Below the usual Allow and Deny, one editable text field, filled with the suggestion if there is
-one:
+one, and below it a checkbox that is off until the user ticks it (owner's decision 10,
+2026-12-04):
 
 ```
-  Temporary rule (optional; added only if the field is not empty)
+  Temporary rule (optional; added only if the box below is ticked)
   [Claude may run the project's database tests against local containers.______]
+  [ ] Create this temporary rule
   for [1d v]   scope [this session v]
 ```
 
-- If the field is empty or holds only white space, no rule is added. The user can clear the
-  suggestion, change it, or write a rule where the checker suggested none.
-- The rule is added when the user presses Allow or Deny. With Deny, the field is the place for a
+- No rule is added unless the box is ticked, so a click on Allow never approves the
+  suggestion by itself. With the box ticked, a field that is empty or holds only white space
+  still adds nothing. The user can clear the suggestion, change it, or write a rule where the
+  checker suggested none.
+- The rule is added when the user presses Allow or Deny with the box ticked. With Deny, the field is the place for a
   refusal ("ask before any network access from tests").
 - The rule is added by the client with the user login, before the decision is sent. If adding
   fails, the decision is still sent, and the dialog says that the rule was not added.
@@ -210,6 +214,10 @@ Now:
    the commands too, which the plan below did not list.
 9. 2026-11-27: no lifting flag on a rule; calu's built-in rules become settings (section 6,
    end).
+10. 2026-12-04: a suggested rule must not be added by a click on Allow alone, where the user
+    may overlook that a general rule was approved. Below the rule's text field is a checkbox
+    "Create this temporary rule", off until the user ticks it; only with it ticked is the rule
+    added. This replaces "added if the field is not empty" of item 2 and section 5.
 
 ## 8. Plan of work
 
