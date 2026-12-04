@@ -438,7 +438,7 @@ async def test_an_agent_gets_a_history_only_when_it_asks_for_one() -> None:
     other = await store.join("#dev", "other", by="cli:kai", conversation="conv-c")
     await store.post(kai.id, "before backend joined")
     await store.post(kai.id, "for other alone", to_nick="other")
-    backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
     await store.post(other.id, "for backend alone", to_nick="backend")
     link = link_for(store, "conv-a", ArcConfig(agent_per_minute=2))
     await link.sync()
