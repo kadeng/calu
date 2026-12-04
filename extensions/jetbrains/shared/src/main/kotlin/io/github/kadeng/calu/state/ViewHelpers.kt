@@ -502,6 +502,17 @@ fun checkerMessage(e: JsonObject): String? {
     return null
 }
 
+/**
+ * Read whether a checker judged a step, from a `check.result` or a recorded step.
+ *
+ * Only the JSON value `false` counts as false; an absent `judged`, or one of another type, counts
+ * as true, so a server without the field shows its decisions as before.
+ *
+ * @param o The event params or the recorded step (untrusted).
+ * @return False if `o.judged` is the boolean false, else true.
+ */
+fun judgedOf(o: JsonObject): Boolean = o["judged"].asBool() != false
+
 // ------------------------------------------------------------------ questions a view asks
 
 /**
