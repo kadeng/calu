@@ -106,8 +106,8 @@ Use `applyEvent` from `src/shared/viewState.ts` unchanged; never mutate the stat
 | `usage {rateLimits, costUsd, numTurns, context}` | account limits (`type, status, utilization, resets_at`), cost, context window (`tokens, maxTokens, percent, model`; `null` until asked) |
 | `focus {tab, seq}` or `null` | switch to `tab` once per new `seq` (set by a new escalation) |
 | `queue: QueuedView[]` | messages sent but not taken in yet (`id, text, delivery, to`), shown above the input |
-| `agents: AgentInfo[]` | subagents: one tab each (`agent_id, description, subagent_type, background, status`) plus the tab Main |
-| `subagents[agentId]: SubagentView` | `task` (launch prompt) and `result {content, isError, final}` of a subagent, for the head of its tab |
+| `agents: AgentInfo[]` | subagents: one tab each (`agent_id, description, subagent_type, background, status, task`) plus the tab Main |
+| `subagents[agentId]: SubagentView` | `task` (launch prompt) and `result {content, isError, final}` of a subagent, for the head of its tab. A subagent has no entry when the replay no longer held its launch. Its head then shows `AgentInfo.task` and says that its start and earlier steps are not shown |
 | `turnCount` | number of `turn.result` events since the transcript was cleared |
 | `turnBase` | number of turns the conversation had before the first replayed one; `null` until `ui.history` was applied. While it is known, a user message with `turn` 1 is the first of the conversation: its Rewind and Fork buttons are disabled with a tooltip that says why |
 | `items[agentKey]: Item[]` | the transcript per tab (`MAIN = "main"`). Kinds: `user` (`source` user/cross_session/system, `images`, `turn` = `turnBase + turnCount + 1` when it arrived, `uuid` = Claude Code's id of the message or `null`, `to` = the subagent a message in a subagent's tab was sent to, `stored`), `assistant` and `thinking` (`streaming`), `tool` (→ `tools[toolUseId]`), `checker`, `escalation` (→ `escalations[key]`), `turn`, `launch` (first item of a subagent tab), `notice`, `relay` (in Main: "Sent to subagent <name>", a link to the tab `to`), `divider` (above and below the recorded turns) |

@@ -778,6 +778,8 @@ async def test_a_subagent_launched_without_the_field_is_reviewed_when_it_ends(tm
     )
     (update,) = [event for event in events if isinstance(event, AgentsUpdate)]
     assert update.agents[0].background is True and update.agents[0].status == "running"
+    # The task travels with the subagent's record, for a client whose replay lacks the launch.
+    assert update.agents[0].task == "Reply with DONE"
     await stop(
         {"agent_id": "a1", "agent_type": "general-purpose", "last_assistant_message": "DONE"},
         None,
@@ -785,6 +787,7 @@ async def test_a_subagent_launched_without_the_field_is_reviewed_when_it_ends(tm
     )
     (result,) = gate.reviewed
     assert (result.agent_id, result.result, result.background) == ("tu1", "DONE", True)
+    assert result.prompt == "Reply with DONE"
 
 
 @pytest.mark.anyio

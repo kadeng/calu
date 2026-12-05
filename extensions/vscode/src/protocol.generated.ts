@@ -22,6 +22,9 @@ export type Route = "command" | "edit" | "changeset" | "allow" | "escalate" | "s
 
 /**
  * A subagent. `agent_id` is the id of the Agent tool call that started it.
+ *
+ * `task` is the prompt of that call. A client that attaches late gets the task from here
+ * even when the replay no longer holds the call's `tool.use`.
  */
 export interface AgentInfo {
   agent_id: string;
@@ -30,6 +33,7 @@ export interface AgentInfo {
   sdk_agent_id?: string | null;
   status?: "running" | "completed" | "failed" | "stopped";
   subagent_type?: string | null;
+  task?: string;
 }
 /**
  * The complete list of subagents of this session, sent whenever it changes.

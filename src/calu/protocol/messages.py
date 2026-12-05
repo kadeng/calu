@@ -1458,7 +1458,11 @@ class TurnResult(Event):
 
 
 class AgentInfo(BaseModel):
-    """A subagent. `agent_id` is the id of the Agent tool call that started it."""
+    """A subagent. `agent_id` is the id of the Agent tool call that started it.
+
+    `task` is the prompt of that call. A client that attaches late gets the task from here
+    even when the replay no longer holds the call's `tool.use`.
+    """
 
     agent_id: str
     sdk_agent_id: str | None = None
@@ -1466,6 +1470,7 @@ class AgentInfo(BaseModel):
     subagent_type: str | None = None
     background: bool = False
     status: Literal["running", "completed", "failed", "stopped"] = "running"
+    task: str = ""
 
 
 class HonestyUpdate(Event, HonestyInfo):
