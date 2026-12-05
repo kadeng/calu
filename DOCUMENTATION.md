@@ -3230,6 +3230,12 @@ These stay free:
   Calu sees a path written in the command line. It does not see one inside `bash -c "..."`,
   in a variable, or a module name (`python -m b.tests`).
 
+The command checker reads the whole command. A command may run another checkout's code in a
+form Calu did not count for that checkout, such as `bash < ../b/x.sh` or
+`cat ../b/x.py | python`. The checker denies it. It asks to rewrite the command in one of two
+ways: change into that checkout first (`cd ../b && bash x.sh`), or name the path directly
+(`bash ../b/x.sh`). Calu then counts the step for that checkout.
+
 The rule covers the cases a step shows plainly. It is a checker rule, not a complete detector.
 One case it does not catch: a worktree without its own virtual environment runs with the main
 checkout's interpreter, which imports the main checkout's code through an editable install.

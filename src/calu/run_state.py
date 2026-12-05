@@ -31,6 +31,7 @@ from calu.checkers.tools import StepTime
 from calu.context.narrator import ClaudeOutput
 from calu.dependents import ContractChange
 from calu.protocol.messages import ChatImage, QueuedMessage
+from calu.write_log import WriteLog
 
 STEP_TIMES_KEPT = 500
 """How many step times a session keeps in memory for `step_times` (agent/records/PLAN.md D32)."""
@@ -189,6 +190,11 @@ class RunState:
     """The user's texts for a subagent that calu asked the main agent to relay with
     `SendMessage` (`Session.send_chat`), until the relay is seen: a `SendMessage` that carries
     one of them is the user's words, not Claude's, and is not reviewed as a task."""
+    writes: WriteLog = field(default_factory=WriteLog)
+    """The run's edit calls and shell commands, the agent that worked in each checkout
+    last, and the contents checked after their write (`calu.write_log`). The session reads
+    it to decide whose change a change found after a command is. `Session.stop` empties
+    it."""
     turns_ended: int = 0
     """How many turns of this run have ended (`TurnResult` events)."""
     written: dict[str, int] = field(default_factory=dict[str, int])

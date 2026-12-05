@@ -22,11 +22,19 @@ information, can replace the language server without a change anywhere else.
    otherwise be missed. The base methods are found by asking `symbols` for the unit's name
    and then `implementations` of each match.
 2. **Resolving a place**: `definitions` at the place. If one of them is the unit, the place
-   refers to it. If all of them are somewhere else, it does not. If there is none, the
-   navigator does not know. Two cases are not taken as "somewhere else". A language with
-   declarations apart from definitions (C, C++): the unit is each line the navigator
-   names for it. And a definition that is an import statement of the asking file: a server
-   that cannot follow an import answers with the import itself.
+   refers to it. If all of them are in other units of the project directory or in
+   libraries, it does not. If there is none, the navigator does not know. Four cases are
+   not taken as "another unit":
+   - A language with declarations apart from definitions (C, C++): the unit is each line
+     the navigator names for it.
+   - A definition that is an import statement of the asking file: a server that cannot
+     follow an import answers with the import itself.
+   - A definition in another checkout of the repository (`NavigatorIndex.other_roots`). A
+     worktree's server may resolve an import to the main checkout's copy of the unit's
+     file. The place stays undecided.
+   - A definition in a declaration file (`lib.d.ts` beside `lib.js`). It is the unit if
+     the file declares the unit's module and the unit's name there. Else the place stays
+     undecided.
 
 A navigator that is not ready answers with too little and without an error (measured with
 basedpyright, `agent/records/notes/spike-results.md`). So `NavigatorIndex` marks every answer
@@ -34,8 +42,9 @@ of a navigator that
 is not ready as not complete, and never resolves a place with it.
 """
 
+import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -260,6 +269,11 @@ class NavigatorIndex:
     """The project directory."""
     navigator: CodeNavigator
     """The program that answers the questions."""
+    other_roots: Sequence[Path] | Callable[[], Sequence[Path]] = ()
+    """The roots of the repository's checkouts, for `resolve_blocking`: a definition in
+    another checkout does not rule a place out. Given as a list, or as a function that is
+    called at each question, so that a worktree created later counts. The list may hold the
+    project directory itself, which is ignored. Empty: no other checkout is known."""
     _one_at_a_time: anyio.Lock = field(default_factory=anyio.Lock, init=False, repr=False)
     _lines: dict[Unit, tuple[tuple[int, int] | None, frozenset[tuple[str, int]]]] = field(
         default_factory=dict[Unit, tuple[tuple[int, int] | None, frozenset[tuple[str, int]]]],
@@ -463,14 +477,34 @@ class NavigatorIndex:
         Returns:
             `UNIT` if one of the definitions or declarations of the name is the unit, or a
             line the navigator names as the unit's own definition or declaration
-            (`_lines_of`). `OTHER` if there are definitions and none is the unit (one
-            outside the project included). `UNKNOWN` if there is none, the navigator does
-            not cover the file, fails, or was not ready before the question or after the
-            answer. Also `UNKNOWN` if a definition is an import statement of the place's
-            own file (`in_import`): a server that cannot follow an import answers with the
-            import itself, which says nothing about what was imported. A call through a
-            base class is defined at the base method and so is `OTHER` here; `find` is what
-            reports such calls.
+            (`_lines_of`), or the unit's declaration in the declaration file of its module
+            (`_declares`).
+
+            `OTHER` if there are definitions, none is the unit, and no case of the list
+            below holds. Each definition then lies in another unit of the project
+            directory, or outside every checkout. The standard library and installed
+            packages lie outside.
+
+            A call through a base class is defined at the base method. So it is `OTHER`
+            here, and `find` reports such calls. A caller must not take `OTHER` while
+            `find` is not complete. `CombinedIndex` does not.
+
+            `UNKNOWN` in every other case:
+
+            - There is no definition. Or the navigator does not cover the file, fails, or
+              was not ready before the question or after the answer.
+            - A definition lies in another checkout of the repository
+              (`_in_other_checkout`, from `other_roots`). The typical case is a git
+              worktree without packages of its own. Its server resolves an import through
+              the main checkout's `node_modules` or editable install. The definition is
+              then the file at the same relative path in the main checkout: a copy of the
+              unit's file, not another unit. Without `other_roots` this case never holds.
+            - A definition lies in a declaration file of the project directory
+              (`DECLARATION_ENDINGS`) that is not the unit's file, and `_declares` cannot
+              tell that it declares the unit.
+            - A definition is an import statement of the place's own file (`in_import`). A
+              server that cannot follow an import answers with the import itself, which
+              says nothing about what was imported.
         """
         if not self.navigator.covers(place.path):
             return Resolution.UNKNOWN
@@ -492,6 +526,15 @@ class NavigatorIndex:
             return Resolution.UNKNOWN
         if any(not spot.outside and (spot.path, spot.line) in own for spot in found):
             return Resolution.UNIT
+        declared_apart = [
+            spot
+            for spot in found
+            if not spot.outside and spot.path != unit.path and declared_module(spot.path)
+        ]
+        if any(self._declares(spot, unit) for spot in declared_apart):
+            return Resolution.UNIT
+        if declared_apart or any(self._in_other_checkout(spot) for spot in found):
+            return Resolution.UNKNOWN
         if any(
             not spot.outside
             and spot.path == place.path
@@ -545,6 +588,64 @@ class NavigatorIndex:
             self._lines.clear()
         self._lines[unit] = (state, frozenset(lines))
         return self._lines[unit][1]
+
+    def _in_other_checkout(self, spot: Position) -> bool:
+        """Say whether a position lies in another checkout of the repository.
+
+        Roots may nest: a worktree below `.claude/worktrees/` lies inside the main
+        checkout's root. So a file belongs to the deepest root that contains it.
+
+        Side effects: reads symbolic links, to compare real paths.
+
+        Args:
+            spot: A position the navigator named, inside or outside the project directory.
+
+        Returns:
+            True if the deepest root that contains the file's real path is one of
+            `other_roots` and not the project directory. False for a file of the project
+            directory itself. False for a file outside every checkout, such as a library.
+            Always False without `other_roots`.
+        """
+        given = self.other_roots() if callable(self.other_roots) else self.other_roots
+        if not given:
+            return False
+        mine = Path(os.path.realpath(self.root))
+        path = Path(os.path.realpath(mine / spot.path))
+        depth = len(mine.parts) if path.is_relative_to(mine) else -1
+        for other in given:
+            real = Path(os.path.realpath(other))
+            if real != mine and len(real.parts) > depth and path.is_relative_to(real):
+                return True
+        return False
+
+    def _declares(self, spot: Position, unit: Unit) -> bool:
+        """Say whether a line of a declaration file is known to declare the unit.
+
+        A TypeScript server resolves a use of a JavaScript function to the `.d.ts` beside
+        the `.js` file. That declaration and the function are one unit.
+
+        Side effects: asks the navigator for the outline of the declaration file.
+
+        Args:
+            spot: A definition the navigator named, in a declaration file inside the
+                project directory.
+            unit: The unit.
+
+        Returns:
+            True if two things hold. The declaration file belongs to the unit's module
+            (`same_module`). And in the navigator's outline of that file, the innermost
+            unit around the line has the unit's dotted name. False otherwise, also when
+            the navigator cannot outline the file.
+        """
+        if not same_module(spot.path, unit.path):
+            return False
+        try:
+            units = self.navigator.outline(spot.path)
+        except NavigatorError:
+            return False
+        around = [one for one in units if one.first_line <= spot.line <= one.last_line]
+        around.sort(key=lambda one: (one.first_line, -one.last_line))
+        return bool(around) and around[-1].name == unit.qualname
 
     def _bases(self, unit: Unit, own: Position) -> list[Position]:
         """Find the base-class and Protocol methods that the unit implements.
@@ -606,6 +707,48 @@ class NavigatorIndex:
         except OSError, IndexError:
             text = ""
         return Place(path, line, column, text)
+
+
+DECLARATION_ENDINGS = (".d.ts", ".d.mts", ".d.cts", ".pyi")
+"""How the name of a declaration file ends: a file that declares the names of a module whose
+code is in another file (TypeScript's declarations of a JavaScript file, a Python stub). A C
+or C++ header is not listed: `NavigatorIndex._lines_of` asks the navigator for the unit's
+declarations, and a use that resolves to one of them means the unit."""
+
+
+def declared_module(path: str) -> str:
+    """Name the module a declaration file declares, by the file's name alone.
+
+    Args:
+        path: A file.
+
+    Returns:
+        The path without its declaration ending (`DECLARATION_ENDINGS`); "" for a file that
+        is no declaration file.
+    """
+    for ending in DECLARATION_ENDINGS:
+        if path.endswith(ending) and len(path) > len(ending):
+            return path[: -len(ending)]
+    return ""
+
+
+def same_module(declaration: str, source: str) -> bool:
+    """Say whether a declaration file lies beside a source file and has its name.
+
+    Examples: `lib.d.ts` beside `lib.js`, `lib.d.mts` beside `lib.mjs`, `lib.pyi` beside
+    `lib.py`. A built `dist/lib.d.ts` may declare the same module as `src/lib.js`. The
+    names do not show that, so the answer for it is False.
+
+    Args:
+        declaration: A file, relative to the project directory.
+        source: Another file, relative to the project directory.
+
+    Returns:
+        True if `declaration` is a declaration file and the two paths are equal without
+        their endings. The ending of `source` is its last suffix.
+    """
+    module = declared_module(declaration)
+    return bool(module) and module == str(Path(source).with_suffix(""))
 
 
 IMPORT_START = re.compile(

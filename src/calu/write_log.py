@@ -1,0 +1,436 @@
+"""Who changed a file: the write log of a session and the attribution of a found change.
+
+A session finds some changes of files only after they were written: when a shell command
+ends, it compares the files of the command's checkouts with what they were when the
+command's check began. Several agents work at the same time, so the change need not be the
+command's. This module keeps what the session knows about its tool calls and decides from it
+whose change a found change is (`agent/records/notes/checker-notes-attribution.md`,
+section 7):
+
+    rule  condition                                        the change is
+    1     the edit checkers judged this content already    nobody's: it is skipped
+    2     recorded edit calls lead from the bytes before   those calls' (`Cause.EDITS`)
+          to the bytes now
+    3     an edit call of the file is still open           looked at again when it closes
+    4a    no command of another agent ran in the file's    the command's agent's
+          checkout while the command ran                   (`Cause.COMMAND`)
+    4     an agent edited or ran a command in the file's   that agent's (`Cause.WORKTREE`)
+          checkout last
+    5     nothing of the above                             unknown (`Cause.UNKNOWN`)
+
+Rule 2 is exact: it compares SHA-256 hashes of file contents. Rules 4a and 4 are
+heuristics.
+
+Rules 1 to 3 need a record that is there. A lost record therefore skips no check. Rules 2
+and 4a need the record of the command. Without it the change still goes to the last agent
+of the file's checkout (rule 4). Without that agent the cause is unknown (rule 5). In both
+cases the change is checked.
+
+`WriteLog` is the data: one per run of a session, in memory, bounded. `attribute` is the
+decision, a function that only reads the log. The module imports nothing from calu and
+reads no file: the session gives it the hashes.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections import OrderedDict
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ABSENT = ""
+"""The content hash of a file that does not exist."""
+
+CALLS_KEPT = 256
+"""How many edit calls and how many commands a `WriteLog` keeps; the oldest goes first."""
+
+CONTENTS_KEPT = 1024
+"""How many checked contents a `WriteLog` keeps; the oldest goes first."""
+
+
+@dataclass
+class EditRecord:
+    """One call of an edit tool (Edit, Write, MultiEdit, NotebookEdit)."""
+
+    tool_use_id: str
+    """Claude's id of the call."""
+    agent: str | None
+    """The protocol id of the agent that made the call; None for the main agent."""
+    file: str
+    """The edited file, as the session names files in this log."""
+    sha_before: str
+    """The SHA-256 of the file's bytes when the call's check began; `ABSENT` for no file."""
+    sha_expected: str | None
+    """The SHA-256 of the content the tool input produces from those bytes; None if it
+    cannot be predicted."""
+    whole: bool
+    """True for a call that replaces the whole content (Write): its result does not depend
+    on the bytes before."""
+    opened: int
+    """The log's position when the call's check began."""
+    closed: int | None = None
+    """The log's position when the call ended; None while it is open."""
+    sha_after: str | None = None
+    """The SHA-256 of the file's bytes read when the call ended (`ABSENT` for no file);
+    None while the call is open, and for a file that could not be read."""
+
+    def step(self) -> tuple[str | None, str] | None:
+        """Say which change of content this call provably made.
+
+        The call made a change only if the file held the predicted content when the call
+        ended. A file with other bytes was written by something else as well, and a call
+        whose result cannot be predicted proves nothing.
+
+        Returns:
+            (hash of the content before, hash of the content after). The first is None for
+            a call that replaces the whole content, so it applies from any starting content.
+            The result is None for an open call. It is also None for a call whose file did
+            not hold the predicted content at its end.
+        """
+        if self.closed is None or self.sha_after is None or self.sha_after != self.sha_expected:
+            return None
+        return (None if self.whole else self.sha_before), self.sha_after
+
+
+@dataclass
+class CommandRecord:
+    """One call of a shell tool."""
+
+    tool_use_id: str
+    """Claude's id of the call."""
+    agent: str | None
+    """The protocol id of the agent that made the call; None for the main agent."""
+    roots: frozenset[Path]
+    """The roots of the checkouts the command belongs to or writes to, as far as the
+    session knows."""
+    opened: int
+    """The log's position when the command's check began."""
+    closed: int | None = None
+    """The log's position when the command ended; None while it is open."""
+
+
+@dataclass(frozen=True)
+class Worker:
+    """The agent that edited or ran a command in a checkout last."""
+
+    agent: str | None
+    """Its protocol id; None for the main agent."""
+
+
+class Cause(enum.Enum):
+    """What `attribute` found out about a change. The module docstring has the rules."""
+
+    CHECKED = "checked"
+    EDITS = "edits"
+    OPEN_EDIT = "open edit"
+    COMMAND = "command"
+    WORKTREE = "worktree"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class Attribution:
+    """Whose change a found change is."""
+
+    cause: Cause
+    """The rule that decided."""
+    agent: str | None = None
+    """The agent the change is attributed to, None for the main agent: with `EDITS` the
+    agent of the last edit call of the chain, with `COMMAND` the command's agent, with
+    `WORKTREE` the last agent of the checkout. Without meaning for the other causes."""
+    calls: tuple[str, ...] = ()
+    """With `EDITS`: the ids of the edit calls that lead from the content before to the
+    content now, in order."""
+    alone: bool = False
+    """With `COMMAND`: True if no other command at all ran in the file's checkout
+    meanwhile, so the change is this one command's. False if other commands of the same
+    agent ran there: the change is one of that agent's commands'."""
+
+
+@dataclass
+class WriteLog:
+    """What a session remembers about the tool calls that write files. See the module.
+
+    Every method returns at once and none raises. The session calls them from its event
+    loop only.
+    """
+
+    edits: OrderedDict[str, EditRecord] = field(default_factory=OrderedDict[str, EditRecord])
+    """The edit calls by `tool_use_id`, oldest first; at most `CALLS_KEPT`."""
+    commands: OrderedDict[str, CommandRecord] = field(
+        default_factory=OrderedDict[str, CommandRecord]
+    )
+    """The shell commands by `tool_use_id`, oldest first; at most `CALLS_KEPT`."""
+    last: OrderedDict[Path, Worker] = field(default_factory=OrderedDict[Path, Worker])
+    """Checkout root -> the agent that edited a file of it or ran a command in it last; at
+    most `CALLS_KEPT` roots."""
+    checked: OrderedDict[tuple[str, str], None] = field(
+        default_factory=OrderedDict[tuple[str, str], None]
+    )
+    """(file, SHA-256 of a content) for the contents the checkers of the edit route judged
+    after the write, or are judging; at most `CONTENTS_KEPT`."""
+    position: int = 0
+    """Counts the events the log was told of, so that their order is known."""
+
+    def _next(self) -> int:
+        """Advance the log's position.
+
+        Returns:
+            The new position.
+        """
+        self.position += 1
+        return self.position
+
+    def clear(self) -> None:
+        """Forget everything: the calls, the last agents, the checked contents."""
+        self.edits.clear()
+        self.commands.clear()
+        self.last.clear()
+        self.checked.clear()
+
+    def worked(self, agent: str | None, roots: Iterable[Path]) -> None:
+        """Note that an agent edits a file of some checkouts or runs a command in them.
+
+        Args:
+            agent: The agent's protocol id; None for the main agent.
+            roots: The roots of the checkouts.
+        """
+        for root in roots:
+            self.last[root] = Worker(agent)
+            self.last.move_to_end(root)
+        while len(self.last) > CALLS_KEPT:
+            self.last.popitem(last=False)
+
+    def last_agent(self, root: Path | None) -> Worker | None:
+        """Name the agent that edited or ran a command in a checkout last.
+
+        Args:
+            root: The checkout's root; None for a file outside every checkout.
+
+        Returns:
+            The agent; None if nothing is known about the checkout.
+        """
+        return None if root is None else self.last.get(root)
+
+    def edit_begins(
+        self,
+        tool_use_id: str,
+        agent: str | None,
+        file: str,
+        sha_before: str,
+        sha_expected: str | None,
+        whole: bool,
+    ) -> None:
+        """Record an edit call whose check begins. A second call for one id replaces the first.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+            agent: The calling agent's protocol id; None for the main agent.
+            file: The edited file.
+            sha_before: The hash of the file's bytes now; `ABSENT` for no file.
+            sha_expected: The hash of the content the call will produce; None if unknown.
+            whole: Whether the call replaces the whole content.
+        """
+        self.edits.pop(tool_use_id, None)
+        self.edits[tool_use_id] = EditRecord(
+            tool_use_id, agent, file, sha_before, sha_expected, whole, self._next()
+        )
+        while len(self.edits) > CALLS_KEPT:
+            self.edits.popitem(last=False)
+
+    def edit_ends(self, tool_use_id: str, sha_after: str | None) -> bool:
+        """Close the record of an edit call. Only the first call for an id does anything.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+            sha_after: The hash of the file's bytes now; `ABSENT` for no file, None if the
+                file could not be read.
+
+        Returns:
+            True if an open record was closed.
+        """
+        record = self.edits.get(tool_use_id)
+        if record is None or record.closed is not None:
+            return False
+        record.closed = self._next()
+        record.sha_after = sha_after
+        return True
+
+    def open_edit(self, tool_use_id: str) -> EditRecord | None:
+        """Return the record of an edit call that has not ended.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+
+        Returns:
+            The record; None if there is none or it is closed.
+        """
+        record = self.edits.get(tool_use_id)
+        return record if record is not None and record.closed is None else None
+
+    def edit_open_on(self, file: str) -> bool:
+        """Say whether an edit call of a file has not ended.
+
+        Args:
+            file: The file.
+
+        Returns:
+            True if the log holds an open edit record of it.
+        """
+        return any(one.file == file and one.closed is None for one in self.edits.values())
+
+    def command_begins(self, tool_use_id: str, agent: str | None, roots: Collection[Path]) -> None:
+        """Record a shell command whose check begins. A second call for one id replaces the first.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+            agent: The calling agent's protocol id; None for the main agent.
+            roots: The roots of the checkouts the command belongs to or writes to.
+        """
+        self.commands.pop(tool_use_id, None)
+        self.commands[tool_use_id] = CommandRecord(
+            tool_use_id, agent, frozenset(roots), self._next()
+        )
+        while len(self.commands) > CALLS_KEPT:
+            self.commands.popitem(last=False)
+
+    def command_ends(self, tool_use_id: str) -> None:
+        """Close the record of a shell command. Only the first call for an id does anything.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+        """
+        record = self.commands.get(tool_use_id)
+        if record is not None and record.closed is None:
+            record.closed = self._next()
+
+    def note_checked(self, file: str, sha: str) -> None:
+        """Note that the checkers of the edit route judge a content of a file.
+
+        Args:
+            file: The file.
+            sha: The SHA-256 of the content.
+        """
+        self.checked[file, sha] = None
+        self.checked.move_to_end((file, sha))
+        while len(self.checked) > CONTENTS_KEPT:
+            self.checked.popitem(last=False)
+
+    def forget_checked(self, file: str, sha: str) -> None:
+        """Take back `note_checked`, for a check that failed.
+
+        Args:
+            file: The file.
+            sha: The SHA-256 of the content.
+        """
+        self.checked.pop((file, sha), None)
+
+    def was_checked(self, file: str, sha: str) -> bool:
+        """Say whether the checkers of the edit route judged a content of a file.
+
+        Args:
+            file: The file.
+            sha: The SHA-256 of the content.
+
+        Returns:
+            True if `note_checked` was called for it and the entry is still kept.
+        """
+        return (file, sha) in self.checked
+
+
+def edit_chain(log: WriteLog, file: str, before: str, now: str, since: int) -> list[EditRecord]:
+    """Find the edit calls that lead from one content of a file to another.
+
+    Only calls that ended after `since` count, and each only for the change it provably
+    made (`EditRecord.step`).
+
+    Args:
+        log: The write log.
+        file: The file.
+        before: The hash of the content at the log position `since`.
+        now: The hash of the present content.
+        since: The log position from which the change is looked for.
+
+    Returns:
+        A shortest row of records: the first starts at `before` or replaces the whole
+        content, each next starts at the content the one before it wrote, and the last
+        wrote `now`. Empty if there is none.
+    """
+    steps: list[tuple[EditRecord, str | None, str]] = []
+    for record in log.edits.values():
+        step = record.step()
+        if record.file == file and step is not None and (record.closed or 0) > since:
+            steps.append((record, step[0], step[1]))
+    # Breadth first over the contents reached; each content keeps the row that reached it.
+    reached: dict[str, list[EditRecord]] = {before: []}
+    frontier = [before]
+    while frontier:
+        following: list[str] = []
+        for content in frontier:
+            for record, start, end in steps:
+                if (start is None or start == content) and end not in reached:
+                    reached[end] = [*reached[content], record]
+                    following.append(end)
+        if now in reached:
+            return reached[now]
+        frontier = following
+    return []
+
+
+def attribute(
+    log: WriteLog,
+    *,
+    file: str,
+    root: Path | None,
+    before: str,
+    now: str,
+    command: str,
+    wait_for_edits: bool = True,
+) -> Attribution:
+    """Decide whose change a change is that was found after a shell command.
+
+    The rules are tried in the order of the module docstring. Nothing is changed.
+
+    Args:
+        log: The session's write log.
+        file: The changed file, named as in the log's edit records.
+        root: The root of the file's checkout; None for a file outside every checkout.
+        before: The hash of the file's bytes when the command's check began; `ABSENT` if
+            it did not exist then.
+        now: The hash of its bytes now.
+        command: Claude's id of the command after which the change was found.
+        wait_for_edits: False leaves out rule 3, for a change that was looked at again
+            already.
+
+    Returns:
+        The attribution. Rules 2 and 4a need the record of the command. A lost record of
+        the command explains nothing and skips no check. The change then goes to the last
+        agent of the file's checkout (`WORKTREE`). It is `UNKNOWN` when no such agent is
+        known. `CHECKED` and `OPEN_EDIT` do not need the command's record.
+    """
+    if log.was_checked(file, now):
+        return Attribution(Cause.CHECKED)
+    found = log.commands.get(command)
+    if found is not None:
+        chain = edit_chain(log, file, before, now, found.opened)
+        if chain:
+            return Attribution(
+                Cause.EDITS, chain[-1].agent, tuple(one.tool_use_id for one in chain)
+            )
+    if wait_for_edits and log.edit_open_on(file):
+        return Attribution(Cause.OPEN_EDIT)
+    if found is not None:
+        others = [
+            other
+            for other in log.commands.values()
+            if other is not found
+            and (other.closed is None or other.closed > found.opened)
+            and (root is None or root in other.roots)
+        ]
+        if all(other.agent == found.agent for other in others):
+            return Attribution(Cause.COMMAND, found.agent, alone=not others)
+    worker = log.last_agent(root)
+    if worker is not None:
+        return Attribution(Cause.WORKTREE, worker.agent)
+    return Attribution(Cause.UNKNOWN)

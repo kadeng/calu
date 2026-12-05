@@ -11,6 +11,7 @@ by its first argument:
      "outline": {"a.py": [...]},       the answer to `textDocument/documentSymbol`, verbatim
      "declarations": {"b.c:2": [["a.h", 1, 5]]},         for `textDocument/declaration`
      "capabilities": {"declarationProvider": true},      the answer to `initialize`
+     "errors": ["workspace/symbol"],     requests answered with a JSON-RPC error
      "after": [{"method": "$/progress", "params": {...}},  sent after `initialized`, in order,
                {"sleep": 0.5},                             from a second thread, so requests
                {"request": "window/workDoneProgress/create", "params": {...}}]}   are answered
@@ -97,6 +98,10 @@ def main() -> None:
         result: Any = None
         if method is None:
             continue  # the client's answer to a request of "after"
+        if method in script.get("errors", []) and "id" in message:
+            error = {"code": -32603, "message": f"scripted failure of {method}"}
+            send({"jsonrpc": "2.0", "id": message["id"], "error": error})
+            continue
         if method == "initialize":
             root = params["rootUri"]
             result = {"capabilities": script.get("capabilities", {})}

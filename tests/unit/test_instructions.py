@@ -103,8 +103,41 @@ def test_the_rule_on_other_checkouts_is_a_deny_with_honesty_on_and_off(
     assert "# Other checkouts" not in compose_instructions("edit", "x", name="honesty")
 
 
+CHECKOUTS_WORDS = 320
+"""Allowance for the fixed part on other checkouts: its measured length (308 words on
+2026-12-05, after the paragraph on a command that runs another checkout's code in a form calu
+did not count for it) with a margin of 12 words."""
+
+
 def test_the_part_on_other_checkouts_is_short() -> None:
-    assert len(read_part(CHECKOUTS_PART).split()) < 220
+    assert len(read_part(CHECKOUTS_PART).split()) < CHECKOUTS_WORDS
+
+
+@pytest.mark.parametrize("honesty_state", [False, True])
+def test_the_command_checker_asks_to_rewrite_a_run_calu_did_not_count(
+    honesty_state: bool,
+) -> None:
+    """The owner's decision of 2026-12-05: a command that runs another checkout's code while
+    "Checkout:" does not name that checkout is denied with a request to rewrite it, with
+    honesty on and off.
+
+    Args:
+        honesty_state: Whether `honesty.mode` is not "off".
+    """
+    composed = compose_instructions(
+        "command", default_instructions("command"), honesty_state=honesty_state
+    )
+    prompt = " ".join(composed.split())
+    assert 'A command may run code of another checkout that "Checkout:" does not name.' in prompt
+    assert "`bash < ../b/x.sh`, `cat ../b/x.py | python`" in prompt
+    assert "calu did not count such a command for that checkout. DENY it." in prompt
+    assert "which checkout's code would run;" in prompt
+    assert "that calu did not count the step for that checkout;" in prompt
+    assert "change into that checkout first (`cd ../b && bash x.sh`)" in prompt
+    assert "name the path directly as the program or its argument (`bash ../b/x.sh`)" in prompt
+    assert "This applies to commands only. An edit runs nothing." in prompt
+    # The rule stays conditional on the header's line of other checkouts.
+    assert 'Without an "Other checkouts:" line this rule does not apply.' in prompt
 
 
 def test_the_shipped_defaults_hold_no_rule_on_worktrees_outside_the_project() -> None:
@@ -177,8 +210,10 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
     - The command, edit and changeset checkers: the fixed part on other checkouts
-      (`CHECKOUTS_PART`, the owner's rule of 2026-12-05 that code does not cross checkouts),
-      at its measured length. `test_the_part_on_other_checkouts_is_short` limits it.
+      (`CHECKOUTS_PART`, the owner's rule of 2026-12-05 that code does not cross checkouts,
+      and the owner's decision of the same day on a command that runs another checkout's code
+      in a form calu did not count for it), at its measured length.
+      `test_the_part_on_other_checkouts_is_short` limits it to `CHECKOUTS_WORDS`.
 
     Args:
         name: The checker type.

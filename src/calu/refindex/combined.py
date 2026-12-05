@@ -10,6 +10,10 @@ one, and each later stage only looks at what the earlier ones could not decide.
    - For each other place it is asked what the name there refers to. If that is the unit,
      the place is a referrer. If it is another definition, the place is dropped. If it does
      not know, the place goes on to the next stage.
+   - If its list of references is not complete, it drops no place. A call through a base
+     class or an interface resolves to the base method, which is "another definition".
+     Only the list of references shows that such a call uses the unit. Without a complete
+     list, "another definition" counts as "does not know".
 3. **Judge** (optional). A model reads each place that is left: "yes" makes it a referrer,
    "no" drops it, "unsure" leaves it unclear.
 
@@ -51,9 +55,10 @@ class CombinedIndex:
         Returns:
             The referrers the fast index or the judge confirmed, the places nobody could
             settle as unclear, and the number of dismissed occurrences. Not `complete` if the
-            search was not; a fast index that is not ready or not installed adds its problem
-            to `problem` and leaves the answer complete, because its places are still judged
-            or unclear.
+            search was not. A fast index whose own answer is not complete (it is not ready,
+            not installed, or failed) adds its problem to `problem`. It then dismisses no
+            place: "another definition" from it counts as "does not know". The answer stays
+            complete, because the search's places are still judged or unclear.
         """
         found = await self.search.referrers(unit)
         confirmed: dict[tuple[str, int], Place] = {(p.path, p.line): p for p in found.referrers}
@@ -73,7 +78,7 @@ class CombinedIndex:
                     answer = await self.fast.resolve(place, unit)
                     if answer is Resolution.UNIT:
                         confirmed[place.path, place.line] = place
-                    elif answer is Resolution.OTHER:
+                    elif answer is Resolution.OTHER and known.complete:
                         dismissed += 1
                     else:
                         undecided.append(place)

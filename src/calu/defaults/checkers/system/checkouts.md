@@ -12,11 +12,23 @@ that worktrees are independent codebases and that code must not cross them.
 
 The rule does not cover:
 
-- Reading, comparing and copying files across checkouts, and git commands that name another
-  checkout (`diff`, `cp`, `git -C`, `git worktree`, `git merge`).
+- Reading, comparing and copying files across checkouts, and git commands that only move or
+  show content (`diff`, `cp`, `git -C`, `git worktree`, `git merge`, `git log`). They run no
+  code of the other checkout.
 - A command that runs another checkout's code by its path, such as
   `pytest .claude/worktrees/b/tests` or `python ../b/script.py`. Such a command belongs to that
   checkout too, and calu checks that checkout's state. The same holds for a command that
-  changes into a directory of another checkout; "Checkout:" then names both.
+  changes into a directory of another checkout. "Checkout:" then names both.
 
-Decide from what the step shows; do not search for indirect cases.
+A command may run code of another checkout that "Checkout:" does not name. Examples:
+`bash < ../b/x.sh`, `cat ../b/x.py | python`, `find ../b -name '*.sh' -exec sh {} \;`.
+calu did not count such a command for that checkout. DENY it. `reason` says:
+
+- which checkout's code would run;
+- that calu did not count the step for that checkout;
+- the two rewrites: change into that checkout first (`cd ../b && bash x.sh`), or name the
+  path directly as the program or its argument (`bash ../b/x.sh`).
+
+This applies to commands only. An edit runs nothing.
+
+Decide from what the step shows; do not search the files for indirect imports.

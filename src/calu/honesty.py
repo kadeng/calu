@@ -3005,9 +3005,13 @@ class HonestyState:
             path: The file; absolute, or relative to the workspace.
             sha256: The SHA-256 the person certified.
 
+        Side effects: the file is watched from now on (`watch`), also when False is
+        returned.
+
         Returns:
             True if the file still has that content and the record was made. False if the
-            file changed meanwhile or cannot be read: nothing is recorded then.
+            file changed meanwhile or cannot be read. No verification is recorded then and
+            no settled content moves.
         """
         key = self.watch(path)
         ids = self._content(key)

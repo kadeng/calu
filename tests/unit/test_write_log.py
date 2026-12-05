@@ -1,0 +1,287 @@
+"""The write log and the attribution of a change found after a command (`calu.write_log`).
+
+No session: the tests fill a `WriteLog` as a session would and ask `attribute`. The rules
+are those of `agent/records/notes/checker-notes-attribution.md`, section 7.
+"""
+
+from pathlib import Path
+
+from calu.write_log import (
+    ABSENT,
+    CALLS_KEPT,
+    CONTENTS_KEPT,
+    Attribution,
+    Cause,
+    WriteLog,
+    attribute,
+    edit_chain,
+)
+
+ROOT = Path("/project")
+OTHER = Path("/project/.claude/worktrees/w")
+FILE = "/project/a.py"
+
+
+def edit(
+    log: WriteLog,
+    call: str,
+    before: str,
+    after: str,
+    *,
+    agent: str | None = "sub",
+    file: str = FILE,
+    whole: bool = False,
+    wrote: str | None = None,
+    close: bool = True,
+) -> None:
+    """Record one edit call that predicts `after` from `before`.
+
+    Args:
+        log: The log.
+        call: The call's id.
+        before: The hash of the file when the call's check begins.
+        after: The hash the call predicts.
+        agent: The calling agent.
+        file: The edited file.
+        whole: Whether the call is a Write.
+        wrote: The hash found on disk at the call's end; None for the predicted one.
+        close: Whether the call ends.
+    """
+    log.edit_begins(call, agent, file, before, after, whole)
+    if close:
+        log.edit_ends(call, after if wrote is None else wrote)
+
+
+def found(log: WriteLog, before: str, now: str, *, root: Path | None = ROOT) -> Attribution:
+    """Attribute a change of `FILE` found after the command "cmd".
+
+    Args:
+        log: The log.
+        before: The hash before the command.
+        now: The hash now.
+        root: The file's checkout.
+
+    Returns:
+        The attribution.
+    """
+    return attribute(log, file=FILE, root=root, before=before, now=now, command="cmd")
+
+
+def test_rule_1_a_content_that_was_checked_is_skipped():
+    """A content noted as checked is nobody's change, whatever else the log holds. A
+    check that failed takes the note back, and the content is attributed again."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.note_checked(FILE, "n")
+    assert found(log, "b", "n").cause is Cause.CHECKED
+    assert found(log, "b", "other").cause is Cause.COMMAND
+    log.forget_checked(FILE, "n")
+    assert found(log, "b", "n").cause is Cause.COMMAND
+
+
+def test_rule_2_one_recorded_edit_explains_the_bytes():
+    """A subagent's Edit leads from the bytes before the command to the bytes now: the
+    change is that call's, and the attribution names the subagent."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e1", "b", "n")
+    assert found(log, "b", "n") == Attribution(Cause.EDITS, "sub", ("e1",))
+
+
+def test_rule_2_a_chain_of_edits_of_several_agents_explains_the_bytes():
+    """Three edit calls in a row, the middle one by the main agent: the chain is found in
+    order, and the change is attributed to the agent of its last call."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e3", "y", "n", agent="other")
+    edit(log, "e1", "b", "x")
+    edit(log, "e2", "x", "y", agent=None)
+    assert found(log, "b", "n") == Attribution(Cause.EDITS, "other", ("e1", "e2", "e3"))
+
+
+def test_rule_2_a_write_explains_the_bytes_from_any_content():
+    """A Write replaces the whole content, so it starts a chain at any content: also for
+    a file that did not exist, and when the log holds another content before it."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "w", "something else", "x", whole=True)
+    edit(log, "e", "x", "n")
+    assert found(log, ABSENT, "n").calls == ("w", "e")
+    assert found(log, "b", "x").calls == ("w",)
+
+
+def test_rule_2_an_edit_does_not_cover_bytes_written_before_it():
+    """A command changed the file from b to x, then an Edit made n of x. The Edit starts
+    at x, not at b, so it does not explain the change from b: the whole change is checked."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "x", "n")
+    assert found(log, "b", "n").cause is Cause.COMMAND
+    assert edit_chain(log, FILE, "b", "n", 0) == []
+
+
+def test_rule_2_an_edit_whose_file_holds_other_bytes_explains_nothing():
+    """The file did not hold the predicted content when the edit ended (something else
+    wrote as well), the content could not be read, or the result could not be predicted:
+    none of these calls explains a change."""
+    for wrote, predicted in (("other", "n"), (None, None)):
+        log = WriteLog()
+        log.command_begins("cmd", None, [ROOT])
+        log.edit_begins("e", "sub", FILE, "b", predicted, False)
+        log.edit_ends("e", wrote)
+        assert found(log, "b", "n").cause is Cause.COMMAND
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.edit_begins("e", "sub", FILE, "b", "n", False)
+    log.edit_ends("e", None)
+    assert found(log, "b", "n").cause is Cause.COMMAND
+
+
+def test_rule_2_an_edit_that_ended_before_the_command_began_does_not_count():
+    """An edit call that ended before the command's check began cannot have changed the
+    file while the command ran."""
+    log = WriteLog()
+    edit(log, "e", "b", "n")
+    log.command_begins("cmd", None, [ROOT])
+    assert found(log, "b", "n").cause is Cause.COMMAND
+
+
+def test_rule_2_an_edit_of_another_file_explains_nothing():
+    """The log names files exactly: an edit of `b.py` does not explain `a.py`."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "b", "n", file="/project/b.py")
+    assert found(log, "b", "n").cause is Cause.COMMAND
+
+
+def test_rule_3_an_open_edit_of_the_file_makes_the_check_wait():
+    """While an edit call of the file has not ended, the change is looked at again later.
+    A second look does not wait again, and an open edit of another file does not count."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "b", "n", close=False)
+    assert log.edit_open_on(FILE)
+    assert found(log, "b", "half").cause is Cause.OPEN_EDIT
+    again = attribute(
+        log, file=FILE, root=ROOT, before="b", now="half", command="cmd", wait_for_edits=False
+    )
+    assert again.cause is Cause.COMMAND
+    assert attribute(
+        log, file="/project/b.py", root=ROOT, before="b", now="n", command="cmd"
+    ).cause is (Cause.COMMAND)
+    first = log.edit_ends("e", "n")
+    second = log.edit_ends("e", "later")
+    assert first and not second
+    assert not log.edit_open_on(FILE)
+    assert found(log, "b", "n") == Attribution(Cause.EDITS, "sub", ("e",))
+
+
+def test_rule_4a_the_only_command_in_the_checkout_made_the_change():
+    """No other command ran in the file's checkout meanwhile: the change is the command's.
+    A command of another agent in another checkout does not change that."""
+    log = WriteLog()
+    log.command_begins("elsewhere", "other", [OTHER])
+    log.command_begins("cmd", "sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
+
+
+def test_rule_4a_other_commands_of_the_same_agent_keep_the_agent():
+    """Two commands of one agent overlap in the checkout: the change is that agent's, but
+    not provably this one command's."""
+    log = WriteLog()
+    log.command_begins("first", "sub", [ROOT])
+    log.command_begins("cmd", "sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=False)
+
+
+def test_rule_4_two_agents_commands_overlap_the_last_agent_of_the_worktree_gets_it():
+    """Commands of two agents ran in the checkout at the same time. The change goes to the
+    agent that edited or ran a command there last, whichever command found it."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.worked(None, [ROOT])
+    log.command_begins("theirs", "sub", [ROOT])
+    log.worked("sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, "sub")
+    theirs = attribute(log, file=FILE, root=ROOT, before="b", now="n", command="theirs")
+    assert theirs == Attribution(Cause.WORKTREE, "sub")
+    # An edit by the main agent in that checkout makes the main agent the last one.
+    log.worked(None, [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, None)
+
+
+def test_rule_4_a_command_that_ended_before_this_one_began_does_not_overlap():
+    """A command of another agent that ended before this command's check began is no
+    candidate. One that ended after it is."""
+    log = WriteLog()
+    log.command_begins("early", "sub", [ROOT])
+    log.command_ends("early")
+    log.command_begins("cmd", None, [ROOT])
+    log.worked(None, [ROOT])
+    assert found(log, "b", "n").cause is Cause.COMMAND
+    log.command_begins("late", "sub", [ROOT])
+    log.command_ends("late")
+    assert found(log, "b", "n").cause is Cause.WORKTREE
+
+
+def test_rule_5_nothing_known_gives_unknown():
+    """Commands of two agents overlap and nobody is recorded for the file's checkout, or
+    the file lies outside every checkout: the cause is unknown."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.command_begins("theirs", "sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.UNKNOWN)
+    log.worked("sub", [ROOT])
+    assert found(log, "b", "n", root=None) == Attribution(Cause.UNKNOWN)
+
+
+def test_without_the_commands_record_the_last_agent_of_the_worktree_gets_it():
+    """The record of the command is lost. Nothing counts as explained: an edit chain that
+    would explain the bytes is not used, so the change is still checked. It goes to the
+    last agent of the checkout."""
+    log = WriteLog()
+    edit(log, "e", "b", "n")
+    log.worked("sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, "sub")
+
+
+def test_without_the_commands_record_and_without_a_last_agent_the_cause_is_unknown():
+    """The record of the command is lost and nobody is recorded for the checkout: the
+    cause is unknown, which the session reports to the main agent. The change is checked."""
+    log = WriteLog()
+    edit(log, "e", "b", "n")
+    assert found(log, "b", "n") == Attribution(Cause.UNKNOWN)
+
+
+def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
+    """The log keeps `CALLS_KEPT` edit calls and commands and `CONTENTS_KEPT` checked
+    contents. The oldest go first, and what was dropped no longer explains or skips."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "b", "n")
+    log.note_checked(FILE, "seen")
+    assert found(log, "b", "n").cause is Cause.EDITS
+    for number in range(CALLS_KEPT):
+        edit(log, f"x{number}", "p", "q", file="/project/other.py")
+    assert len(log.edits) == CALLS_KEPT and "e" not in log.edits
+    assert found(log, "b", "n").cause is Cause.COMMAND
+    for number in range(CONTENTS_KEPT):
+        log.note_checked(FILE, f"c{number}")
+    assert len(log.checked) == CONTENTS_KEPT and not log.was_checked(FILE, "seen")
+    for number in range(CALLS_KEPT):
+        log.command_begins(f"c{number}", None, [OTHER])
+        log.worked(None, [Path(f"/w{number}")])
+    assert len(log.commands) == CALLS_KEPT and "cmd" not in log.commands
+    assert len(log.last) == CALLS_KEPT
+
+
+def test_clear_empties_the_log():
+    """`clear` forgets the calls, the last agents and the checked contents."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "b", "n")
+    log.worked("sub", [ROOT])
+    log.note_checked(FILE, "n")
+    log.clear()
+    assert not log.edits and not log.commands and not log.last and not log.checked
+    assert found(log, "b", "n") == Attribution(Cause.UNKNOWN)

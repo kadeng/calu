@@ -14,8 +14,10 @@ TypeScript cases at the end start a real server and are skipped where none is in
 """
 
 import json
+import os
 import shutil
 import sys
+import venv
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +28,9 @@ from calu.config import Config, HonestyConfig
 from calu.dependents import ContractChange, find_dependents
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
-from calu.refindex.lsp import LspNavigator, kind_index
+from calu.refindex.lsp import LspNavigator, kind_index, lsp_index
 from calu.refindex.model import Place, Resolution, Unit
-from calu.refindex.navigator import NavigatorIndex, in_import
+from calu.refindex.navigator import NavigatorIndex, Position, in_import
 from calu.refindex.servers import (
     KNOWN,
     ServerKind,
@@ -196,6 +198,8 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     inner = session._navigator_for(".claude/worktrees/b/src/parser.py")
     assert main is not None and inner is not None and main is not inner
     assert main.root == repo.resolve() and inner.root == (repo / ".claude/worktrees/b").resolve()
+    # Each index is told the roots of the checkouts, as they are when it is asked.
+    assert callable(main.other_roots) and set(main.other_roots()) == {main.root, inner.root}
     assert session._navigator_for("src/other.py") is main
     assert session._checkout_path(".claude/worktrees/b/src/parser.py")[1] == "src/parser.py"
 
@@ -213,6 +217,12 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     session.checkouts.refresh()
     session._navigator_for("src/parser.py")
     assert all(root == repo.resolve() for root, _language in session._navigators)
+    # The removed checkout's server is stopped for good, like the one that was bounded out.
+    gone = again.find(Unit("src/parser.py", "fields", 4))
+    assert not gone.complete and "stopped for good" in gone.problem
+    for index in (main, inner, rust, again):
+        assert isinstance(index.navigator, LspNavigator)
+        assert index.navigator.launched is None  # no process was started
 
 
 # ---------------------------------------------------------------- finding a server
@@ -316,31 +326,45 @@ def test_a_typescript_server_must_fit_the_projects_typescript(
 # ---------------------------------------------------------------- readiness
 
 
-def scripted(tmp_path: Path, rule: str, script: dict[str, Any]) -> NavigatorIndex:
+def scripted(
+    tmp_path: Path,
+    rule: str,
+    script: dict[str, Any],
+    files: dict[str, str] | None = None,
+    other_roots: tuple[Path, ...] = (),
+) -> NavigatorIndex:
     """Build an index on the scripted server, with one readiness rule.
 
-    The project has `a.ts` with `decide` on line 1, and `b.ts`, whose line 1 imports it,
-    whose line 2 calls it and whose line 3 calls something else of that name.
+    Without `files` the project has three files. `a.ts` has `decide` on line 1. Line 1 of
+    `b.ts` imports it, line 2 calls it, and line 3 calls something else of that name.
+    `c.ts` defines another `decide`.
 
     Args:
         tmp_path: The test's temporary directory.
         rule: The readiness rule (`calu.refindex.servers.READY_RULES`).
         script: What the scripted server sends and answers.
+        files: The project's files instead, as text by path; the server covers `.ts`.
+        other_roots: The roots of the repository's checkouts, as the index gets them.
 
     Returns:
-        The index; the caller closes it.
+        The index on the directory `project` of `tmp_path`; the caller closes it.
     """
     root = tmp_path / "project"
     root.mkdir(parents=True)
-    (root / "a.ts").write_text("export function decide() {}\n", "utf-8")
-    (root / "b.ts").write_text(
-        "import { decide } from './a';\ndecide();\nother.decide();\n", "utf-8"
-    )
-    (root / "c.ts").write_text("function decide() {}\n", "utf-8")
+    if files is None:
+        files = {
+            "a.ts": "export function decide() {}\n",
+            "b.ts": "import { decide } from './a';\ndecide();\nother.decide();\n",
+            "c.ts": "function decide() {}\n",
+        }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, "utf-8")
     plan = tmp_path / "script.json"
     plan.write_text(json.dumps(script), "utf-8")
     kind = ServerKind("typescript", (".ts",), ("unused",), ready_rule=rule)
-    return kind_index(root, kind, (sys.executable, str(SERVER), str(plan)))
+    command = (sys.executable, str(SERVER), str(plan))
+    return kind_index(root, kind, command, other_roots=other_roots)
 
 
 UNIT = Unit("a.ts", "decide", 1)
@@ -373,9 +397,14 @@ def end(token: str) -> dict[str, Any]:
 
 
 def test_a_server_without_a_rule_dismisses_nothing(tmp_path: Path) -> None:
-    """A server calu knows nothing about is never ready. It confirms a use, and a place
-    that it resolves elsewhere stays undecided (rule 9: such a place is a use to judge)."""
-    with scripted(tmp_path, "", ELSEWHERE) as index:
+    """A server calu knows nothing about is never ready. It confirms a use: a reference it
+    lists is a user. That answer is not complete. A place that it resolves elsewhere stays
+    undecided (rule 9: such a place is a use to judge)."""
+    script = {**ELSEWHERE, "references": {"a.ts:1": [["b.ts", 2, 0]]}}
+    with scripted(tmp_path, "", script) as index:
+        listed = index.find(UNIT)
+        assert [(place.path, place.line) for place in listed.referrers] == [("b.ts", 2)]
+        assert not listed.complete
         assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.UNKNOWN
         assert not index.navigator.ready
 
@@ -454,7 +483,8 @@ def test_jdtls_is_ready_after_service_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule "jdtls": the notification `language/status` of type "ServiceReady" came, also
-    when other status messages followed it, and no work-done progress is open."""
+    when other status messages followed it, and no work-done progress is open. The last
+    case opens a progress after "ServiceReady": the server is not ready until it ends."""
     monkeypatch.setattr("calu.refindex.lsp.START_TIMEOUT_S", 0.5)
 
     def status(kind: str) -> dict[str, Any]:
@@ -473,6 +503,15 @@ def test_jdtls_is_ready_after_service_ready(
         assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.UNKNOWN
     ready = {**ELSEWHERE, "after": [status("Starting"), status("ServiceReady"), status("Message")]}
     with scripted(tmp_path / "ready", "jdtls", ready) as index:
+        assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.OTHER
+    # After "ServiceReady" a work-done progress opens and ends 2 s later.
+    create = {"request": "window/workDoneProgress/create", "params": {"token": "t"}}
+    work = [status("ServiceReady"), create, begin("t"), {"sleep": 2.0}, end("t")]
+    with scripted(tmp_path / "working", "jdtls", {**ELSEWHERE, "after": work}) as index:
+        assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.UNKNOWN
+        client = index.navigator._client  # type: ignore[attr-defined]
+        assert client.seen("language/status:ServiceReady") and client.progress_open() == 1
+        assert client.wait_until(lambda: index.navigator.ready, 10.0)
         assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.OTHER
 
 
@@ -536,6 +575,201 @@ def test_a_declaration_and_a_definition_are_the_same_unit(tmp_path: Path) -> Non
     with scripted(tmp_path, "tsgo", script) as index:
         assert index.resolve_blocking(Place("b.ts", 2, 0), UNIT) is Resolution.UNIT
         assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.UNIT
+
+
+def spots(places: Any) -> set[tuple[str, int]]:
+    """Name places by file and line.
+
+    Args:
+        places: `Place` objects.
+
+    Returns:
+        (file, line) of each.
+    """
+    return {(place.path, place.line) for place in places}
+
+
+IN_MAIN, IN_OWN, IN_LIBRARY, IN_NESTED, THROUGH_LINK = 2, 3, 4, 5, 6
+"""The lines of `b.ts` in `among_checkouts`, by where the server says `decide` is defined."""
+
+
+def among_checkouts(tmp_path: Path, known: bool = True) -> NavigatorIndex:
+    """Build an index on the scripted server for a checkout among other checkouts.
+
+    The index's checkout is `project`. Beside it lies `main`, another checkout. Inside it
+    lies `wt`, a nested worktree. `project/link` is a symbolic link to `main`.
+    `site-packages` beside them belongs to no checkout. Each of the lines 2 to 6 of `b.ts`
+    calls `decide`, and the server names another definition for each:
+
+        IN_MAIN       `../main/a.ts`
+        IN_OWN        `c.ts`, another unit of the checkout
+        IN_LIBRARY    `../site-packages/lib/a.ts`
+        IN_NESTED     `wt/a.ts`
+        THROUGH_LINK  `link/a.ts`, which is `../main/a.ts`
+
+    Args:
+        tmp_path: The test's temporary directory.
+        known: Whether the index gets the roots of the three checkouts.
+
+    Returns:
+        The index; the caller closes it.
+    """
+    (tmp_path / "main").mkdir(parents=True)
+    files = {
+        "a.ts": "export function decide() {}\n",
+        "b.ts": "import { decide } from './a';\n" + "decide();\n" * 5,
+        "c.ts": "function decide() {}\n",
+        "wt/a.ts": "export function decide() {}\n",
+    }
+    defined = {
+        IN_MAIN: "../main/a.ts",
+        IN_OWN: "c.ts",
+        IN_LIBRARY: "../site-packages/lib/a.ts",
+        IN_NESTED: "wt/a.ts",
+        THROUGH_LINK: "link/a.ts",
+    }
+    script = {"definitions": {f"b.ts:{line}": [[path, 1, 16]] for line, path in defined.items()}}
+    root = tmp_path / "project"
+    roots = (root, tmp_path / "main", root / "wt") if known else ()
+    index = scripted(tmp_path, "tsgo", script, files, other_roots=roots)
+    (root / "link").symlink_to(tmp_path / "main")
+    return index
+
+
+def resolved(index: NavigatorIndex, line: int) -> Resolution:
+    """Ask the index of `among_checkouts` about the call on one line of `b.ts`.
+
+    Args:
+        index: The index.
+        line: The line.
+
+    Returns:
+        What `decide` there resolves to, compared with `UNIT`.
+    """
+    return index.resolve_blocking(Place("b.ts", line, 0), UNIT)
+
+
+@pytest.mark.anyio
+async def test_a_definition_in_another_checkout_rules_no_place_out(tmp_path: Path) -> None:
+    """Review finding B3. A worktree's server resolves an import to the main checkout's
+    copy of the unit's file. Such a place stays undecided: it is a use to be judged
+    (rule 9). A definition in another unit of the index's own checkout rules a place out."""
+    with among_checkouts(tmp_path) as index:
+        assert resolved(index, IN_MAIN) is Resolution.UNKNOWN
+        assert resolved(index, IN_OWN) is Resolution.OTHER
+        answer = await CombinedIndex(SearchIndex(index.root, nested=["wt"]), index).referrers(UNIT)
+    assert answer.complete and ("b.ts", IN_MAIN) in spots(answer.unclear)
+    assert ("b.ts", IN_OWN) not in spots(answer.unclear) | spots(answer.referrers)
+
+
+def test_a_definition_in_a_library_rules_a_place_out(tmp_path: Path) -> None:
+    """A definition outside every checkout is another definition: the standard library, an
+    installed package. The server dismisses such a place without a judge. An index that
+    knows no other checkout takes a definition in one for a library's, too."""
+    with among_checkouts(tmp_path) as index:
+        assert resolved(index, IN_LIBRARY) is Resolution.OTHER
+    with among_checkouts(tmp_path / "alone", known=False) as alone:
+        assert resolved(alone, IN_LIBRARY) is Resolution.OTHER
+        assert resolved(alone, IN_MAIN) is Resolution.OTHER
+
+
+def test_a_definition_in_a_nested_worktree_rules_no_place_out(tmp_path: Path) -> None:
+    """A worktree below a checkout lies inside the checkout's root and is another
+    checkout. For the enclosing checkout's index, a definition there decides nothing."""
+    with among_checkouts(tmp_path) as index:
+        assert resolved(index, IN_NESTED) is Resolution.UNKNOWN
+
+
+def test_a_link_into_another_checkout_rules_no_place_out(tmp_path: Path) -> None:
+    """A symbolic link inside the checkout leads into another checkout. A definition
+    behind it lies in that checkout by its real path, and decides nothing."""
+    with among_checkouts(tmp_path) as index:
+        assert resolved(index, THROUGH_LINK) is Resolution.UNKNOWN
+
+
+def symbol(name: str, line: int) -> dict[str, Any]:
+    """Build a function of one line for the scripted server's outline of a file.
+
+    Args:
+        name: The function's name.
+        line: Its 1-based line.
+
+    Returns:
+        The protocol's `DocumentSymbol`.
+    """
+    at = {"line": line - 1, "character": 0}
+    return {"name": name, "kind": 12, "range": {"start": at, "end": at}}
+
+
+def test_a_declaration_file_beside_the_units_file_declares_the_unit(tmp_path: Path) -> None:
+    """Review finding S7. A TypeScript server resolves a use of a JavaScript function to
+    the `.d.ts` beside the `.js` file. The declaration of the unit's name there is the
+    unit. Another declaration of that file, and a declaration file elsewhere, decide
+    nothing: the place stays a use to be judged."""
+    files = {
+        "lib.js": "export function one() {}\nexport function two() {}\n",
+        "lib.d.ts": "export function one(): number;\nexport function two(): number;\n",
+        "dist/lib.d.ts": "export function one(): number;\n",
+        "user.ts": "import { one } from './lib';\none();\none();\none();\n",
+    }
+    script = {
+        "definitions": {
+            "user.ts:2": [["lib.d.ts", 1, 16]],
+            "user.ts:3": [["lib.d.ts", 2, 16]],
+            "user.ts:4": [["dist/lib.d.ts", 1, 16]],
+        },
+        "outline": {"lib.d.ts": [symbol("one", 1), symbol("two", 2)]},
+    }
+    unit = Unit("lib.js", "one", 1)
+    with scripted(tmp_path, "tsgo", script, files) as index:
+        assert index.resolve_blocking(Place("user.ts", 2, 0), unit) is Resolution.UNIT
+        assert index.resolve_blocking(Place("user.ts", 3, 0), unit) is Resolution.UNKNOWN
+        assert index.resolve_blocking(Place("user.ts", 4, 0), unit) is Resolution.UNKNOWN
+
+
+REPO_TS = """export interface Repo {
+  save(name: string): void;
+}
+export class FileRepo implements Repo {
+  save(name: string): void {}
+}
+"""
+
+REPO_USER_TS = """import { Repo } from './repo';
+export function run(repo: Repo): void {
+  repo.save('a');
+}
+"""
+
+
+@pytest.mark.anyio
+async def test_a_failed_list_of_references_rules_no_place_out(tmp_path: Path) -> None:
+    """Review finding S8. `repo.save('a')` calls `FileRepo.save` through the interface
+    `Repo`, so the server resolves it to the interface's method: another definition. Only
+    the list of references, which follows base methods, shows the use. When that list
+    fails (here `workspace/symbol` answers with an error), the index's own answer is not
+    complete, and the combined index rules out no place. The call stays a use to be judged."""
+    files = {"repo.ts": REPO_TS, "user.ts": REPO_USER_TS}
+    script: dict[str, Any] = {
+        "definitions": {"user.ts:3": [["repo.ts", 2, 2]]},
+        "references": {"repo.ts:2": [["user.ts", 3, 7]]},
+        "symbols": [["Repo.save", "repo.ts", 2, 2], ["FileRepo.save", "repo.ts", 5, 2]],
+        "implementations": {"repo.ts:2": [["repo.ts", 5, 2]]},
+    }
+    unit = Unit("repo.ts", "FileRepo.save", 5)
+    with scripted(tmp_path / "works", "tsgo", script, files) as index:
+        assert index.resolve_blocking(Place("user.ts", 3, 7), unit) is Resolution.OTHER
+        answer = await CombinedIndex(SearchIndex(index.root), index).referrers(unit)
+    assert ("user.ts", 3) in spots(answer.referrers) and not answer.problem
+
+    script["errors"] = ["workspace/symbol"]
+    with scripted(tmp_path / "fails", "tsgo", script, files) as index:
+        listed = index.find(unit)
+        assert not listed.complete and "workspace/symbol" in listed.problem
+        assert index.resolve_blocking(Place("user.ts", 3, 7), unit) is Resolution.OTHER
+        answer = await CombinedIndex(SearchIndex(index.root), index).referrers(unit)
+    assert ("user.ts", 3) in spots(answer.unclear)
+    assert answer.complete and "workspace/symbol" in answer.problem
 
 
 # ---------------------------------------------------------------- doctor and the warning
@@ -706,11 +940,12 @@ export const box = new Box().secret();
 """
 
 
-def real_typescript(root: Path) -> NavigatorIndex | None:
+def real_typescript(root: Path, other_roots: tuple[Path, ...] = ()) -> NavigatorIndex | None:
     """Build an index on the TypeScript server of calu's VSCode extension, if it works.
 
     Args:
         root: The project the server is started in.
+        other_roots: The roots of the repository's checkouts, as the index gets them.
 
     Returns:
         The index on the first server `find_server` accepts there (TypeScript 7's
@@ -723,7 +958,7 @@ def real_typescript(root: Path) -> NavigatorIndex | None:
         return None
     if doctor.server_start_problem(found.command, root, None):
         return None
-    return kind_index(root, found.kind, found.command)
+    return kind_index(root, found.kind, found.command, other_roots=other_roots)
 
 
 @pytest.fixture
@@ -820,3 +1055,106 @@ def test_a_real_typescript_server_answers_about_calus_extension_at_once() -> Non
         answer = index.find(Unit("src/shared/question.ts", "isRunning", line))
     assert answer.complete, answer.problem
     assert any(place.path != "src/shared/question.ts" for place in answer.referrers)
+
+
+# ---------------------------------------------------------------- a worktree and real servers
+
+
+def write(root: Path, files: dict[str, str]) -> None:
+    """Write text files below a directory, with their folders.
+
+    Args:
+        root: The directory.
+        files: Text by path, relative to `root`.
+    """
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, "utf-8")
+
+
+async def kept_use(index: NavigatorIndex, unit: Unit, use: Place) -> None:
+    """Check that a use in a worktree, which the server resolves outside it, is kept.
+
+    Args:
+        index: The index on a real server, started in the worktree. It knows the main
+            checkout's root, where the server finds the definition.
+        unit: A unit of the worktree.
+        use: A place of the worktree that uses it.
+
+    Raises:
+        AssertionError: If the server does not resolve the place to a file outside the
+            worktree (then the test does not show finding B3), or if the place is neither
+            a user nor a use to be judged.
+    """
+    index.navigator.start()
+    defined = index.navigator.definitions(Position(use.path, use.line, use.column))
+    assert defined and all(spot.outside for spot in defined), defined
+    assert index.resolve_blocking(use, unit) is Resolution.UNKNOWN
+    answer = await CombinedIndex(SearchIndex(index.root), index).referrers(unit)
+    assert (use.path, use.line) in spots(answer.referrers) | spots(answer.unclear)
+
+
+@pytest.mark.anyio
+async def test_a_worktrees_typescript_server_keeps_a_use_it_resolves_in_the_main_checkout(
+    tmp_path: Path,
+) -> None:
+    """Review finding B3 with a real TypeScript server. The main checkout is a workspace
+    monorepo: `node_modules/@org/lib` links to `packages/lib`. A directory below it holds
+    the same files, as a worktree does, and has no `node_modules`. The server of that
+    directory resolves `@org/lib` to the main checkout's file. The use of the worktree's
+    own `one` stays a use to be judged. No git repository is created."""
+    package = '{"name": "@org/lib", "version": "1.0.0", "main": "src/index.ts"}\n'
+    code = "export function one(): number {\n  return 1;\n}\n"
+    lib = {"packages/lib/package.json": package, "packages/lib/src/index.ts": code}
+    main = tmp_path / "main"
+    write(main, lib)
+    (main / "node_modules" / "@org").mkdir(parents=True)
+    (main / "node_modules" / "@org" / "lib").symlink_to(Path("../../packages/lib"))
+    worktree = main / ".claude" / "worktrees" / "b"
+    options = '{"module": "commonjs", "moduleResolution": "node", "strict": true}'
+    use = 'import { one } from "@org/lib";\n\nexport const two = one() + 1;\n'
+    write(
+        worktree,
+        {
+            **lib,
+            "packages/app/src/use.ts": use,
+            "tsconfig.json": f'{{"compilerOptions": {options}, "include": ["packages/**/*.ts"]}}',
+        },
+    )
+    index = real_typescript(worktree, other_roots=(main, worktree))
+    if index is None:
+        pytest.skip("no working TypeScript language server in extensions/vscode")
+    with index:
+        await kept_use(
+            index,
+            Unit("packages/lib/src/index.ts", "one", 1),
+            Place("packages/app/src/use.ts", 3, 19),
+        )
+
+
+@pytest.mark.anyio
+async def test_a_worktrees_basedpyright_keeps_a_use_it_resolves_in_the_main_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding B3 with basedpyright. The main checkout has a virtual environment
+    whose `.pth` file names the main checkout's `lib`, as an editable install does. A
+    directory below it holds the same files, as a worktree does, and has no environment.
+    Its server runs with the main checkout's interpreter first on the path and resolves
+    `mypkg.core` to the main checkout's file. The use of the worktree's own `one` stays a
+    use to be judged. Creates a virtual environment without pip; no git repository."""
+    found = find_server(kinds_for("a.py", {}), Path(__file__).resolve().parents[2])
+    if not found.command or "basedpyright" not in found.command[0]:
+        pytest.skip("basedpyright is not installed")
+    lib = {"lib/mypkg/__init__.py": "", "lib/mypkg/core.py": "def one():\n    return 1\n"}
+    main = tmp_path / "main"
+    write(main, lib)
+    venv.create(main / ".venv", with_pip=False, symlinks=True)
+    packages = next((main / ".venv" / "lib").glob("python*/site-packages"))
+    (packages / "mypkg.pth").write_text(f"{main / 'lib'}\n", "utf-8")
+    monkeypatch.setenv("PATH", f"{main / '.venv' / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    worktree = main / ".claude" / "worktrees" / "b"
+    write(worktree, {**lib, "app/use.py": "from mypkg.core import one\n\ntwo = one() + 1\n"})
+    if doctor.server_start_problem(found.command, worktree, None):
+        pytest.skip("basedpyright does not start")
+    with lsp_index(worktree, found.command, other_roots=(main, worktree)) as index:
+        await kept_use(index, Unit("lib/mypkg/core.py", "one", 1), Place("app/use.py", 3, 6))

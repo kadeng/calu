@@ -426,6 +426,49 @@ async def test_a_finished_edit_is_reported_to_the_gate_before_the_agent_goes_on(
 
 
 @pytest.mark.anyio
+async def test_the_hooks_after_a_call_name_its_agent_as_the_hook_before_it_does(tmp_path: Path):
+    """The hook input names a subagent by the SDK's id. The PreToolUse hook maps it to the
+    protocol id, the id of the Agent call that started the subagent. The PostToolUse hooks
+    of Bash and of the edit tools map it the same way, so one call has one agent id before
+    and after it runs. A call of the main agent has None in all three."""
+    before: list[Any] = []
+    after: list[Any] = []
+
+    class Recording(AllowAll):
+        async def pre_tool_use(self, step):
+            before.append(step)
+            return GateResult(Verdict.PASS)
+
+        async def tool_succeeded(self, step):
+            after.append(step)
+
+        async def review_write_set(self, step):
+            after.append(step)
+            return ""
+
+    runner = SdkRunner(tmp_path, ClaudeConfig())
+    runner._task_to_tool_use["sdk-agent-1"] = "toolu_agent"
+    hooks = runner._options(Recording(), None).hooks  # type: ignore[arg-type]
+    assert hooks is not None
+    pre: Any = hooks["PreToolUse"][0].hooks[0]
+    (edits,) = [m for m in hooks["PostToolUse"] if m.matcher and "Edit" in m.matcher]
+    (shell,) = [m for m in hooks["PostToolUse"] if m.matcher == "Bash"]
+    post_edit: Any = edits.hooks[0]
+    post_command: Any = shell.hooks[0]
+    write = {"tool_name": "Write", "tool_input": {"file_path": "a.py", "content": "x"}}
+    bash = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+    for agent in ("sdk-agent-1", None):
+        who = {"agent_id": agent, "cwd": str(tmp_path)}
+        await pre({**write, **who}, "toolu_w", None)
+        await post_edit({**write, **who}, "toolu_w", None)
+        await pre({**bash, **who}, "toolu_b", None)
+        await post_command({**bash, **who}, "toolu_b", None)
+    assert [step.agent_id for step in before] == ["toolu_agent", "toolu_agent", None, None]
+    assert [step.agent_id for step in after] == ["toolu_agent", "toolu_agent", None, None]
+    assert [step.tool_name for step in after] == ["Write", "Bash", "Write", "Bash"]
+
+
+@pytest.mark.anyio
 async def test_an_attached_image_is_sent_as_an_image_block_and_reported_with_the_replay(
     tmp_path: Path,
 ):
