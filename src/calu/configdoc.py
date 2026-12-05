@@ -21,8 +21,7 @@ from calu.config import Config
 HEADER = """# calu configuration
 
 Every value below is a row in the database, not a file in the project: a session may read the
-configuration and Claude cannot change it (`agent/records/PLAN.md` §6.2). Read and change it
-with the user login:
+configuration and Claude cannot change it. Read and change it with the user login:
 
 ```bash
 calu config list --changed                       # what is set, where it comes from, defaults
@@ -45,7 +44,8 @@ interface has the same settings as a form (`calu web`, "Settings"). A running se
 change at its next step; what Claude Code reads when it starts -- its model, effort and
 permission mode -- applies to the next session.
 
-This file is generated from `calu.config` by `calu.configdoc`; a test keeps the two in step.
+This file is generated from the docstrings in `src/calu/config.py`; change them there, not
+here.
 """
 """What the generated file starts with, before the tables."""
 

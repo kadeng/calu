@@ -8027,9 +8027,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="with --resume: branch the conversation off before turn N instead of continuing it;"
         " the fork gets its own session id (`calu sessions` and the web interface show the"
-        " turns). The working tree is left alone: the files keep what the dropped turn wrote"
-        " (D46)",
-    )
+        " turns). The working tree is left alone: the files keep what the dropped turn wrote",
+    )  # The decision: agent/records/PLAN.md D46.
     p.add_argument(
         "--socket",
         nargs="?",
