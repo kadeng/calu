@@ -21,12 +21,8 @@ Each section starts with what it is for and can be read on its own. Every settin
 type and default is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md), which is generated from
 the code; this file names settings and links there.
 
-The decisions behind Calu are in [agent/records/PLAN.md](agent/records/PLAN.md); how it is
-tested, including the tests driven by screenshot in a container, in
-[docs/TESTING.md](docs/TESTING.md) and [agent/records/notes/test-plan.md](agent/records/notes/test-plan.md).
-What Calu protects against, and the weaker choices that are deliberate, are in
-[agent/records/notes/security.md](agent/records/notes/security.md).
-Contributing starts at [AGENTS.md](AGENTS.md).
+To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is tested is in
+[docs/TESTING.md](docs/TESTING.md).
 
 **Experimental or not yet tested for real**
 
@@ -862,8 +858,7 @@ begins after the change; a call that is already being checked or running keeps t
 started with. To use locking for one project only, set it in the project's scope
 (`calu config set locking.enabled true --project NAME`, or the scope selector of the settings
 dialog). When the lock directory cannot be used, every command and edit is denied with the
-reason. The design and its decisions:
-`agent/records/notes/locking.md`.
+reason.
 
 ---
 
@@ -2116,7 +2111,8 @@ calu config set claude.model opus     # Claude's model, for the next session
 
 This section describes Calu's optional tracking and enforcement of *honest* code. Read it
 when you want to rely on names and documentation during review, or want to keep an agent
-from hiding behaviour behind a harmless name.
+from hiding behaviour behind a harmless name. For an introduction with diagrams and examples,
+read [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) first.
 
 **Status: off by default.** The honesty checker ships disabled and `honesty.mode` is `off`.
 
@@ -2417,7 +2413,7 @@ before it is written. Calu therefore checks it afterwards. With `honesty.mode` o
 | What a checker can do | Nothing is undone. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
 | When a checker escalates | An ESCALATE of the edit checker opens an escalation, and you decide. The change stays written either way: "allow" accepts it, "deny" tells Claude to undo it. A checker that only wants Claude to ask you something says so in a comment instead |
 | When Claude's turn has ended | The check can end after Claude's turn. Calu then starts a turn with the note, as a message marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
-| Switch | `changes.check_command_edits` (on by default; until 2026-12-01 it was `honesty.check_command_edits`, and a stored value moves with the update) |
+| Switch | `changes.check_command_edits` (on by default; earlier versions called it `honesty.check_command_edits`, and a stored value moves with the update) |
 
 With `honesty.mode` `off`, the same switch applies and three things differ:
 
