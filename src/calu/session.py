@@ -390,6 +390,7 @@ from calu.traces.finalize import final_redactor, finalize, plans, repository_of
 from calu.traces.redact import redact_deterministic
 from calu.unit_ledger import UnitChange, UnitLedger, UnitPlan
 from calu.unit_texts import own_texts
+from calu.write_log import ABSENT, Attribution, Cause, attribute
 from calu.write_sets import WRITE_SET_NOT_REVERTED as WRITE_SET_NOT_REVERTED
 from calu.write_sets import WRITE_SET_NOTE as WRITE_SET_NOTE
 from calu.write_sets import WRITE_SET_PROMPT as WRITE_SET_PROMPT
@@ -398,7 +399,14 @@ from calu.write_sets import WRITE_SET_UNMEASURED as WRITE_SET_UNMEASURED
 from calu.write_sets import WRITE_SET_UNMEASURED_REFUSED as WRITE_SET_UNMEASURED_REFUSED
 from calu.write_sets import WRITE_SET_UNREVIEWED as WRITE_SET_UNREVIEWED
 from calu.write_sets import WriteSets
-from calu.written_by import BY_EDIT_TOOL, WrittenBy
+from calu.written_by import (
+    BY_EDIT_CALLS,
+    BY_EDIT_TOOL,
+    BY_WORKTREE,
+    FOR_ENDED_SUBAGENT,
+    WrittenBy,
+    by_unknown,
+)
 
 log = logging.getLogger(__name__)
 
@@ -877,8 +885,20 @@ CHANGE_REVIEW_FOUND = (
     "name and documentation; neither is preferred. A later change that makes them agree "
     "closes the mark."
 )
-"""The note to Claude's main agent after a background review of changed files opened marks
-(`Session._review_changes`)."""
+"""The note to Claude after a background review of changed files opened marks
+(`Session._review_changes`). It goes to the agent that edited or ran a command last in the
+worktree of the marked files, and to the main agent where that agent is not known."""
+
+CHANGE_REVIEW_WHY = (
+    " You get this note because you were the last agent that edited or ran a command in "
+    "the worktree of these files."
+)
+"""What `CHANGE_REVIEW_FOUND` ends with for a subagent."""
+
+OPEN_EDIT_WAIT_S = 120.0
+"""How long the check of a file changed while a command ran waits for an edit tool call of
+that file that has not ended (`Session._edits_ended`). After that the file is checked as it
+is."""
 
 REVIEW_ROUNDS = 3
 """How many rounds one honesty review has at most with `honesty.judging` "units": the changed
@@ -1037,6 +1057,24 @@ def by_command(step: Step) -> WrittenBy:
         return BY_COMMAND
     shown = COMMAND_EDIT_COMMAND.format(command=f"`{command.replace('`', "'")}`.")
     return replace(BY_COMMAND, note=BY_COMMAND.note + shown, note_off=BY_COMMAND.note_off + shown)
+
+
+@dataclass(frozen=True)
+class FoundChange:
+    """One file found changed after a shell command, with whose change it is."""
+
+    path: str
+    """The file, relative to the workspace (absolute for a file outside it)."""
+    earlier: str
+    """Its text before the change, as `Session._check_written` takes it."""
+    text: str
+    """Its text now."""
+    file: str
+    """Its name in the run's write log (`Session._file_id`)."""
+    content: str
+    """The SHA-256 of its bytes now."""
+    found: Attribution
+    """Whose change it is (`calu.write_log.attribute`)."""
 
 
 DECOY_CHECK_S = 20.0
@@ -1441,9 +1479,10 @@ class Session:
         (`_contents_now`). The command's end reads it (`_apply_honesty`) and takes it
         (`_check_command_edits`). At most `COMMAND_EDIT_CALLS` entries are kept; the oldest
         goes first."""
-        self._edit_before: dict[str, tuple[Path, str]] = {}
+        self._edit_before: dict[str, tuple[Path, str, str | None]] = {}
         """Tool call id of an edit of the edit tools while `changes.check_edits` is "after"
-        -> its file and the file's text before the edit (`_note_edit_before`). The tool
+        -> its file, the file's text before the edit, and the agent that made the call,
+        None for the main agent (`_note_edit_before`). The tool
         result takes the entry (`_check_tool_edit`). At most `COMMAND_EDIT_CALLS` entries
         are kept; the oldest goes first."""
         self._dirty_before: dict[str, dirty_files.Look] = {}
@@ -1468,9 +1507,21 @@ class Session:
         their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
-        self._command_remarks: list[str] = []
-        """What the checkers said about files that commands changed, waiting for the main
-        agent's next checked tool call (`_take_command_remarks`)."""
+        self._remarks: dict[str | None, list[str]] = {}
+        """Agent id (None for the main agent) -> what the checkers said about changes
+        checked after their write, and the marks of a background review, waiting for that
+        agent (`_add_remark`). The main agent's leave with the next checked tool call of
+        any agent or with a turn calu starts (`_take_command_remarks`, `_tell_late`). A
+        running subagent's leave as context of its own next approved tool call
+        (`_take_remarks_for`). A subagent's that has ended move to the main agent
+        (`_settle_remarks`)."""
+        self._ended_agents: set[str] = set()
+        """The subagents of this run whose result was reviewed or handed back: they get no
+        further remark (`_reviewed`). A later tool call of such a subagent takes it out
+        again (`_note_call_begins`). `start` empties it."""
+        self._edit_ended = anyio.Event()
+        """Set, and replaced by a new event, each time an edit tool call ends
+        (`_note_call_ends`); `_edits_ended` waits on it."""
         self._late_turns = 0
         """How many turns calu started in a row for its own notes (`_tell_late`); a message
         of the user sets it to 0."""
@@ -1969,7 +2020,12 @@ class Session:
         return held[0] if len(held) == 1 else first
 
     def _state_for_path(self, path: str | Path) -> HonestyState:
-        """Return the honesty state that judges a file (D251).
+        """Return the honesty state that judges a file, creating it if there is none (D251).
+
+        Side effect: for a file of a worktree that has no state yet, the state is created
+        (`_state_of`). That brings the worktree into the session's honesty scope
+        (`_used_checkouts`): from then on it is reviewed, marked and counted.
+        `_known_state` is the lookup without this effect.
 
         Args:
             path: Absolute, or relative to the session directory.
@@ -2569,15 +2625,23 @@ class Session:
             )
 
     async def _check_written(
-        self, path: str, before: str, after: str, by: WrittenBy | None = None
+        self,
+        path: str,
+        before: str,
+        after: str,
+        by: WrittenBy | None = None,
+        *,
+        to: str | None = None,
+        only_honesty: bool = False,
+        content: tuple[str, str] | None = None,
     ) -> None:
         """Check a change that is already written to a file, as an edit of Claude's is checked.
 
-        Three callers: a save of the user in an editor (`human_diff`), a file that a shell
-        command of Claude changed (`_check_command_edits`, `by` = `by_command(step)`), and an edit
-        of the edit tools while `changes.check_edits` is "after" (`_check_tool_edit`, `by` =
-        `calu.written_by.BY_EDIT_TOOL`). Below, "Claude's change" means either of the last
-        two.
+        Three callers: a save of the user in an editor (`human_diff`), a file found changed
+        after a shell command of Claude (`_check_found`; `by` names the cause the
+        attribution found), and an edit of the edit tools while `changes.check_edits` is
+        "after" (`_check_tool_edit`, `by` = `calu.written_by.BY_EDIT_TOOL`). Below,
+        "Claude's change" means either of the last two.
 
         The change is shown to checkers of the edit route as a Write of the new text, with
         the text before it (`Step.prior_text`) and a note that says who wrote it and that it
@@ -2588,9 +2652,15 @@ class Session:
           "units" not to the honesty checker, because the queue judges the file. What a
           checker
           other than the honesty checker says (a comment, or the reason of a DENY or an
-          ESCALATE) and what the honesty checker found are kept as remarks for Claude's main
-          agent (`_take_command_remarks`). For an ESCALATE of such a checker a person is
+          ESCALATE) and what the honesty checker found are kept as remarks for the agent
+          `to` (`_add_remark`). For an ESCALATE of such a checker a person is
           asked first, and this call waits for the decision (`_remark_on_command_edit`).
+          With `only_honesty`, only the honesty checker is asked: the other checkers
+          judged the change before.
+
+        `content` is noted as checked in the run's write log before the checkers are asked
+        (`WriteLog.note_checked`), so that no second command finds the same content
+        unchecked. The note is taken back when the check fails or no checker was asked.
 
         Then, for the honesty checkers' answers, as after a tool call of Claude
         (`_record_checked`), in this order:
@@ -2623,20 +2693,33 @@ class Session:
             after: The text it has now.
             by: What made Claude's change (`calu.written_by.WrittenBy`); None for a save of
                 the user.
+            to: The agent that gets the remarks about Claude's change; None for the main
+                agent.
+            only_honesty: True asks only the honesty checker about Claude's change.
+            content: (the file's name in the write log, the SHA-256 of its bytes now) for
+                Claude's change; None notes nothing.
         """
         honest = self.config.honesty.mode != "off"
         by_claude = by is not None
         if not honest and not by_claude:
             return
+        writes = self._run_state.writes
         async with self._human_checks:
             try:
+                if content is not None:
+                    if writes.was_checked(*content):
+                        # Another command's check judged this content while this one waited.
+                        return
+                    writes.note_checked(*content)
                 checkers = [
                     c
                     for c in self.checkers.get(Route.EDIT, [])
                     if (honest and c.judges_honesty and not (by_claude and self._judges_units()))
-                    or (by_claude and not c.judges_honesty)
+                    or (by_claude and not c.judges_honesty and not only_honesty)
                 ]
                 if not checkers:
+                    if content is not None:
+                        writes.forget_checked(*content)
                     if not by_claude:
                         await self._emit_safely(Log(level="warning", message=HUMAN_EDIT_NO_CHECKER))
                     return
@@ -2656,7 +2739,7 @@ class Session:
                         with anyio.fail_after(CHECKER_DEADLINE_S):
                             answers.append((checker, await checker.run(plain, context, root=root)))
                     if by is not None:
-                        await self._remark_on_command_edit(path, answers, plain, by)
+                        await self._remark_on_command_edit(path, answers, plain, by, to)
                     return
                 state = await anyio.to_thread.run_sync(self._state_for_path, target)
                 snapshot = await anyio.to_thread.run_sync(state.snapshot)
@@ -2682,7 +2765,7 @@ class Session:
                 runs = [(checker, run) for checker, run in every if checker.judges_honesty]
                 if not runs:
                     if by is not None:
-                        await self._remark_on_command_edit(path, every, step, by)
+                        await self._remark_on_command_edit(path, every, step, by, to)
                     return
                 passed = all(run.decision.decision is Decision.PASS for _checker, run in runs)
 
@@ -2753,9 +2836,12 @@ class Session:
                 if by is not None:
                     # After the marks are recorded, so that the log line and the remark
                     # never speak of a state that is not there yet.
-                    await self._remark_on_command_edit(path, every, step, by)
+                    await self._remark_on_command_edit(path, every, step, by, to)
             except Exception as exc:
                 log.exception("checking a written change failed")
+                if content is not None:
+                    # Nobody judged the content: the next command that finds it checks it.
+                    writes.forget_checked(*content)
                 failed = by.failed if by is not None else HUMAN_EDIT_FAILED
                 await self._emit_safely(
                     Log(
@@ -2765,16 +2851,22 @@ class Session:
                 )
 
     async def _remark_on_command_edit(
-        self, path: str, runs: Sequence[tuple[Checker, CheckOutcome]], step: Step, by: WrittenBy
+        self,
+        path: str,
+        runs: Sequence[tuple[Checker, CheckOutcome]],
+        step: Step,
+        by: WrittenBy,
+        to: str | None = None,
     ) -> None:
         """Keep what the checkers said about Claude's change checked after its write.
 
-        The change was made by a shell command or, with `changes.check_edits` "after", by
-        an edit tool; `by` names it in every text.
+        The change was found after a shell command or, with `changes.check_edits` "after",
+        made by an edit tool; `by` names its cause in every text.
 
         A checker has something to say when it commented, did not pass the change, or (the
-        honesty checker) named dishonest units. Each such answer becomes one remark
-        (`COMMAND_EDIT_REMARK`), which the main agent gets with its next checked tool call.
+        honesty checker) named dishonest units. Each such answer becomes one remark for
+        the agent `to` (`_add_remark`). The remark opens with `by.remark`, or with
+        `COMMAND_EDIT_REMARK` where `by` has none.
         In the remark the checker's words have calu's name replaced (`calu.disguise`); the
         frame and the path stay as written.
 
@@ -2790,10 +2882,10 @@ class Session:
         A checker that only wants Claude to ask the user says so in a comment and passes;
         that stays a remark (`by.note` tells the checkers so).
 
-        Side effects: adds to `_command_remarks`; emits one `log` event that says what the
-        check of the file found; for an ESCALATE, those of `EscalationDesk.ask`, which also
-        holds other checked steps while it is open, and, once a person decided, a record of
-        the decision in the checkers' context (`_record_command_edit_decision`).
+        Side effects: adds to `_remarks`. Emits one `log` event that says what the check
+        of the file found. For an ESCALATE: those of `EscalationDesk.ask`, which also holds
+        other checked steps while it is open. Once a person decided, a record of the
+        decision is added to the checkers' context (`_record_command_edit_decision`).
 
         Args:
             path: The file, relative to the workspace.
@@ -2801,6 +2893,8 @@ class Session:
             step: The change as the checkers saw it, for the escalation. The person sees it
                 without its notes, which are instructions for the checker.
             by: What made the change.
+            to: The agent that gets the remarks; None for the main agent. The main agent
+                gets the remarks of a subagent that has ended (`_add_remark`).
         """
         said: list[str] = []
         for checker, run in runs:
@@ -2835,11 +2929,14 @@ class Session:
                     self._record_command_edit_decision(path, asked.outcome == "allowed", note, by)
             else:
                 closing = COMMAND_EDIT_WEIGH
-            self._command_remarks.append(
-                COMMAND_EDIT_REMARK.format(
+            if by.remark:
+                opening = by.remark.format(name=checker.name, path=path)
+                remark = f"{opening} {disguise(text)} {closing}"
+            else:
+                remark = COMMAND_EDIT_REMARK.format(
                     name=checker.name, path=path, by=by.yours, text=disguise(text), closing=closing
                 )
-            )
+            self._add_remark(to, remark)
             said.append(f"the {checker.name} checker says: {text}")
         found = "; ".join(said)
         await self._emit_safely(
@@ -2952,10 +3049,13 @@ class Session:
         unreviewed and the marked files of the checkout that was written to
         (`_note_change`), not those of every checkout. Each checkout has its own queue
         (`_changes_of`), so `roots` holds one root. A mark that is open afterwards and
-        that Claude was not told about becomes part of one note for the main agent's next
-        checked tool call. The marks' reasons in it are given as `told_reason` gives them.
+        that Claude was not told about becomes part of a note. The note goes to the agent
+        that edited or ran a command last in the worktree of the marked file
+        (`WriteLog.last_agent`). It goes to the main agent where no such agent is known,
+        and when that agent is a subagent that has ended (`_add_remark`). The marks'
+        reasons in it are given as `told_reason` gives them.
 
-        Side effects: as `_run_review`; adds to `_command_remarks` and `_marks_told`. At its
+        Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. At its
         end, if the session is idle, the waiting notes start a turn (`_tell_late`). Never
         raises: a failure is logged.
 
@@ -2979,29 +3079,416 @@ class Session:
             if not new:
                 return
             self._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
-            self._command_remarks.append(
-                CHANGE_REVIEW_FOUND.format(
-                    marks="; ".join(
-                        f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
-                        for mark in new
+
+            def recipients() -> dict[str | None, list[HonestyMark]]:
+                """Sort the new marks by the agent that is told (for a worker thread).
+
+                Returns:
+                    Agent id -> its marks: the last agent of the worktree of each marked
+                    file (`WriteLog.last_agent`), None (the main agent) where none is known.
+                """
+                sorted_marks: dict[str | None, list[HonestyMark]] = {}
+                for mark in new:
+                    checkout = self.checkouts.of(self.workspace / mark.path)
+                    worker = self._run_state.writes.last_agent(
+                        checkout.root if checkout is not None else None
                     )
+                    agent = worker.agent if worker is not None else None
+                    sorted_marks.setdefault(agent, []).append(mark)
+                return sorted_marks
+
+            try:
+                told = await anyio.to_thread.run_sync(recipients)
+            except Exception:
+                log.exception("finding the agents for a review's marks failed")
+                told = {None: list(new)}
+            for agent, marks in told.items():
+                self._add_remark(
+                    agent,
+                    CHANGE_REVIEW_FOUND.format(
+                        marks="; ".join(
+                            f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
+                            for mark in marks
+                        )
+                    )
+                    + (CHANGE_REVIEW_WHY if agent is not None else "")
+                    + self._appeal_hint(),
                 )
-                + self._appeal_hint()
-            )
         except Exception:
             log.exception("the background review of changed files failed")
         await self._tell_late()
 
-    def _take_command_remarks(self) -> str:
-        """Take the remarks about files that commands changed (`_remark_on_command_edit`).
+    def _reachable(self, agent: str) -> bool:
+        """Say whether a subagent can still be told something with a tool call of its own.
 
-        Side effect: empties the list.
+        Args:
+            agent: The subagent's protocol id.
+
+        Returns:
+            True if the runner lists it as running and its result was not reviewed or
+            handed back (`_ended_agents`). False for an agent the runner does not list,
+            such as one a Workflow script started: calu does not learn when it ends.
+        """
+        info = self.runner.agents.get(agent) if self.runner is not None else None
+        return info is not None and info.status == "running" and agent not in self._ended_agents
+
+    def _for_main(self, agent: str, remark: str) -> str:
+        """Frame a remark for a subagent so that the main agent can read it instead.
+
+        Args:
+            agent: The subagent's protocol id.
+            remark: The remark as the subagent would have read it.
+
+        Returns:
+            The remark after a line that names the subagent (`FOR_ENDED_SUBAGENT`): by the
+            description of its task, or by its id if the runner knows none.
+        """
+        info = self.runner.agents.get(agent) if self.runner is not None else None
+        label = (info.description if info is not None else "") or agent
+        return FOR_ENDED_SUBAGENT.format(label=one_line(label, 120), remark=remark)
+
+    def _add_remark(self, agent: str | None, remark: str) -> None:
+        """Keep a remark for the agent it is for.
+
+        Side effect: adds to `_remarks`. A remark for a subagent that cannot be reached
+        (`_reachable`) is kept for the main agent, with the subagent named (`_for_main`).
+
+        Args:
+            agent: The recipient's protocol id; None for the main agent.
+            remark: The text.
+        """
+        if agent is not None and not self._reachable(agent):
+            agent, remark = None, self._for_main(agent, remark)
+        self._remarks.setdefault(agent, []).append(remark)
+
+    def _settle_remarks(self, everyone: bool = False) -> None:
+        """Give the main agent the remarks of subagents that can no longer be told.
+
+        Side effect: moves those remarks in `_remarks` to the main agent's list, each with
+        the subagent named (`_for_main`).
+
+        Args:
+            everyone: True moves the remarks of every subagent, for the start of a run.
+        """
+        for agent in [one for one in self._remarks if one is not None]:
+            if everyone or not self._reachable(agent):
+                moved = [self._for_main(agent, remark) for remark in self._remarks.pop(agent)]
+                self._remarks.setdefault(None, []).extend(moved)
+
+    def _take_remarks_for(self, agent: str) -> list[str]:
+        """Take the remarks that wait for a subagent, for the context of its tool call.
+
+        Side effect: removes them from `_remarks`.
+
+        Args:
+            agent: The subagent's protocol id.
+
+        Returns:
+            The remarks, oldest first; empty if there are none.
+        """
+        return self._remarks.pop(agent, [])
+
+    def _take_command_remarks(self) -> str:
+        """Take the remarks that wait for the main agent.
+
+        They are what the checkers said about changes checked after their write
+        (`_remark_on_command_edit`) and the marks of a background review
+        (`_review_changes`), the main agent's own and those of subagents that have ended.
+
+        Side effects: `_settle_remarks`; empties the main agent's list.
 
         Returns:
             The remarks, one per paragraph, for the main agent; "" if there are none.
         """
-        remarks, self._command_remarks = self._command_remarks, []
-        return "\n\n".join(remarks)
+        self._settle_remarks()
+        return "\n\n".join(self._remarks.pop(None, []))
+
+    def _file_id(self, path: str | Path) -> str:
+        """Name a file for the run's write log (`calu.write_log`).
+
+        Reads the file system (for a worker thread): the directory is resolved, so that an
+        edit tool's path and a path from git name the same file. A link as the last
+        component is not followed.
+
+        Args:
+            path: Absolute, or relative to the session directory.
+
+        Returns:
+            The absolute path as a string.
+        """
+        absolute = Path(os.path.normpath(self.workspace / path))
+        try:
+            return str(absolute.parent.resolve() / absolute.name)
+        except OSError:
+            return str(absolute)
+
+    @staticmethod
+    def _content_of(target: Path) -> tuple[str | None, bytes | None]:
+        """Read a file for the write log (for a worker thread).
+
+        Args:
+            target: The file.
+
+        Returns:
+            (SHA-256 of its bytes, its bytes). (`ABSENT`, None) if nothing is at the path.
+            (None, None) if it cannot be read as a regular file (`read_regular`).
+        """
+        if not os.path.lexists(target):
+            return ABSENT, None
+        data = read_regular(target)
+        if data is None:
+            return None, None
+        return hashlib.sha256(data).hexdigest(), data
+
+    async def _note_call_begins(self, step: Step, reached: Sequence[Checkout]) -> None:
+        """Enter a shell command or an edit tool call in the run's write log.
+
+        The log is kept in every honesty mode. For an edit it gets the hash of the file's
+        bytes now and the hash of the content the tool input produces from them
+        (`calu.honesty.expected_edit`). A file that cannot be read gets no prediction, so
+        the call explains no change later.
+
+        A subagent that makes a call has not ended: it is taken out of `_ended_agents`.
+
+        Side effects: reads the edited file in a worker thread; adds to `RunState.writes`.
+        Never raises: after a failure the call is not in the log, and a change it makes is
+        checked like one nobody explains.
+
+        Args:
+            step: The tool call whose check begins.
+            reached: For a shell command, its own checkouts and those of the paths it
+                writes (`_enter_scope`).
+        """
+        if step.agent_id is not None:
+            self._ended_agents.discard(step.agent_id)
+        writes = self._run_state.writes
+        raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
+        try:
+            if not step.tool_use_id:
+                return
+            if step.tool_name in SHELL_TOOLS:
+                roots = [checkout.root for checkout in reached]
+                writes.command_begins(step.tool_use_id, step.agent_id, roots)
+            elif step.tool_name in EDIT_TOOLS and isinstance(raw, str) and raw:
+                target = Path(step.cwd or self.workspace) / raw
+
+                def look() -> tuple[str, str | None, str | None]:
+                    """Read the file and predict the edit.
+
+                    Returns:
+                        (the file's name in the log, the hash of its bytes now, the hash
+                        of the predicted content or None).
+                    """
+                    before, data = self._content_of(target)
+                    after = (
+                        expected_edit(step.tool_name, step.tool_input, data)
+                        if before is not None
+                        else None
+                    )
+                    predicted = hashlib.sha256(after).hexdigest() if after is not None else None
+                    return self._file_id(target), before, predicted
+
+                file, before, predicted = await anyio.to_thread.run_sync(look)
+                writes.edit_begins(
+                    step.tool_use_id,
+                    step.agent_id,
+                    file,
+                    before if before is not None else ABSENT,
+                    predicted,
+                    whole=step.tool_name == "Write",
+                )
+        except Exception:
+            log.exception("entering a tool call in the write log failed")
+
+    async def _note_call_ends(self, tool_use_id: str) -> None:
+        """Close a call's record in the run's write log.
+
+        For an edit the file is read again, so the record holds what is on disk after the
+        call, also after a call that failed or was denied. Only the first call for one
+        tool call does anything.
+
+        Side effects: reads the edited file in a worker thread; changes `RunState.writes`;
+        wakes the checks that wait for an open edit (`_edits_ended`). Never raises.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+        """
+        writes = self._run_state.writes
+        writes.command_ends(tool_use_id)
+        record = writes.open_edit(tool_use_id)
+        if record is None:
+            return
+        try:
+            after, _data = await anyio.to_thread.run_sync(self._content_of, Path(record.file))
+        except Exception:
+            log.exception("reading an edited file for the write log failed")
+            after = None
+        writes.edit_ends(tool_use_id, after)
+        ended, self._edit_ended = self._edit_ended, anyio.Event()
+        ended.set()
+
+    async def _edits_ended(self, files: Collection[str]) -> None:
+        """Wait until no edit tool call of some files is open, at most `OPEN_EDIT_WAIT_S`.
+
+        Args:
+            files: The files, named as in the write log (`_file_id`).
+        """
+        with anyio.move_on_after(OPEN_EDIT_WAIT_S):
+            while any(self._run_state.writes.edit_open_on(file) for file in files):
+                await self._edit_ended.wait()
+
+    def _attribute(self, step: Step, file: str, before: str, now: str, wait: bool) -> Attribution:
+        """Decide whose change a change found after a command is (`calu.write_log`).
+
+        For a worker thread: asks the registry for the file's checkout.
+
+        Args:
+            step: The command after which the change was found.
+            file: The changed file (`_file_id`).
+            before: The hash of its bytes when the command's check began; `ABSENT` if it
+                did not exist then.
+            now: The hash of its bytes now.
+            wait: Whether an open edit call of the file makes the answer `OPEN_EDIT`.
+
+        Returns:
+            The attribution; `Cause.UNKNOWN` if it could not be computed.
+        """
+        try:
+            checkout = self.checkouts.of(file)
+            return attribute(
+                self._run_state.writes,
+                file=file,
+                root=checkout.root if checkout is not None else None,
+                before=before,
+                now=now,
+                command=step.tool_use_id or "",
+                wait_for_edits=wait,
+            )
+        except Exception:
+            log.exception("attributing a change found after a command failed")
+            return Attribution(Cause.UNKNOWN)
+
+    def _found_change(
+        self, step: Step, path: str, earlier: str, text: str, before: str, now: str, wait: bool
+    ) -> FoundChange:
+        """Describe one change found after a command, with its attribution.
+
+        For a worker thread (`_file_id`, `_attribute`).
+
+        Args:
+            step: The command after which the change was found.
+            path: The file, relative to the workspace.
+            earlier: Its text before the change (`_check_written`, `before`).
+            text: Its text now.
+            before: The hash of its bytes when the command's check began; `ABSENT` if it
+                did not exist then.
+            now: The hash of its bytes now.
+            wait: Whether an open edit call of the file makes the cause `OPEN_EDIT`.
+
+        Returns:
+            The change.
+        """
+        file = self._file_id(path)
+        found = self._attribute(step, file, before, now, wait)
+        return FoundChange(path, earlier, text, file, now, found)
+
+    async def _check_found_changes(
+        self,
+        step: Step,
+        changes: Sequence[FoundChange],
+        again: Callable[[Collection[str]], Awaitable[Sequence[FoundChange]]],
+    ) -> None:
+        """Check the changes found after a command, each as its attribution says.
+
+        A file with an open edit call (`Cause.OPEN_EDIT`) is left for last. The method then
+        waits until those calls have ended (`_edits_ended`), has the files looked at
+        again, and checks what `again` finds: the content then, not the half-finished
+        one. A failure of `again` is logged; those files then get no check here.
+
+        Side effects: as `_check_found`. Never raises.
+
+        Args:
+            step: The command.
+            changes: The changes.
+            again: Looks at files again after their edit calls ended. It gets their paths
+                and returns the changes that are still there, attributed without
+                `OPEN_EDIT`.
+        """
+        waiting = [change for change in changes if change.found.cause is Cause.OPEN_EDIT]
+        for change in changes:
+            if change.found.cause is not Cause.OPEN_EDIT:
+                await self._check_found(step, change)
+        if not waiting:
+            return
+        await self._edits_ended([change.file for change in waiting])
+        try:
+            later = await again({change.path for change in waiting})
+        except Exception:
+            log.exception("looking again at files with an open edit failed")
+            return
+        for change in later:
+            await self._check_found(step, change)
+
+    async def _check_found(self, step: Step, change: FoundChange) -> None:
+        """Check one change found after a command, as its attribution says.
+
+            attribution   checkers of edits   the remark goes to
+            CHECKED       none                nobody
+            EDITS         only the honesty    the agent of the last edit call
+                          checker, and only
+                          where it judges
+                          Claude's written
+                          changes
+            COMMAND       all                 the command's agent ("a shell command of
+                                              yours")
+            WORKTREE      all                 the last agent of the file's worktree
+            UNKNOWN,      all                 the main agent ("the cause is not known")
+            OPEN_EDIT
+
+        With `EDITS` the checkers of edits judged each edit call when it was made. The
+        honesty checker still judges the file as a whole where it did so before
+        (`honesty.mode` on, `honesty.judging` "edits", `changes.check_edits` "before"), so
+        the honesty state does not depend on the attribution. With `changes.check_edits`
+        "after" each edit call has its own check (`_check_tool_edit`).
+
+        Side effects: as `_check_written`. Never raises.
+
+        Args:
+            step: The command after which the change was found.
+            change: The change with its attribution.
+        """
+        path, earlier, text, found = change.path, change.earlier, change.text, change.found
+        judged = (change.file, change.content)
+        match found.cause:
+            case Cause.CHECKED:
+                log.info("%s: this content was checked already", path)
+            case Cause.EDITS:
+                log.info("%s: changed by the edit calls %s", path, ", ".join(found.calls))
+                if (
+                    self.config.honesty.mode != "off"
+                    and not self._judges_units()
+                    and self.config.changes.check_edits == "before"
+                ):
+                    await self._check_written(
+                        path,
+                        earlier,
+                        text,
+                        BY_EDIT_CALLS,
+                        to=found.agent,
+                        only_honesty=True,
+                        content=judged,
+                    )
+            case Cause.COMMAND:
+                by = by_command(step) if found.alone else BY_COMMAND
+                await self._check_written(path, earlier, text, by, to=found.agent, content=judged)
+            case Cause.WORKTREE:
+                await self._check_written(
+                    path, earlier, text, BY_WORKTREE, to=found.agent, content=judged
+                )
+            case Cause.UNKNOWN | Cause.OPEN_EDIT:
+                await self._check_written(
+                    path, earlier, text, by_unknown(step.agent_id is None), content=judged
+                )
 
     async def _tell_late(self) -> None:
         """Start a turn for what calu has to tell Claude, when no turn would carry it.
@@ -3022,15 +3509,22 @@ class Session:
         the count again. Beyond the limit the notes wait for the next checked tool call, as
         before, and one `log` line says so.
 
-        Side effects: takes the notes; writes to the runner; marks the session busy; may
-        emit a `log` event. Never raises: a failed write is logged, and the notes it took
-        are lost.
+        A remark that waits for a running subagent starts no turn. That subagent gets it
+        with its next tool call. The remarks of a subagent that has ended count as the
+        main agent's (`_settle_remarks`).
+
+        Side effects: moves the remarks of ended subagents to the main agent
+        (`_settle_remarks`). Takes the notes; writes to the runner; marks the session busy;
+        may emit a `log` event. Never raises: a failed write is logged, and the notes it
+        took are lost.
         """
         runner = self.runner
         if runner is None or self._run_state.run_done.is_set() or self.state != "idle":
             return
         marker = "" if self._marker_note == MARKER_CLEAN else self._marker_note
-        if not (marker or self._appeal_note or self._notice_due or self._command_remarks):
+        # A remark that waits for a running subagent starts no turn.
+        self._settle_remarks()
+        if not (marker or self._appeal_note or self._notice_due or self._remarks.get(None)):
             return
         if self._late_turns >= LATE_NOTE_TURNS:
             if self._late_turns == LATE_NOTE_TURNS:
@@ -3241,10 +3735,12 @@ class Session:
         """Check the files a finished shell command changed, found without the honesty state.
 
         This is the path for `honesty.mode` "off" (requirement 71). A file counts as changed
-        by the command when git's status lists it now with another content than in `before`
-        (`calu.dirty_files.written_between`). Each such file goes to the checkers of the edit
-        route (`_check_written` with `by_command(step)`, whose note names the command), with
-        the text it had before the command.
+        while the command ran when git's status lists it now with another content than in
+        `before` (`calu.dirty_files.written_between`). Each change is attributed
+        (`_attribute`) and checked as the attribution says (`_check_found_changes`, with
+        the rules `_check_command_edits` lists). The checkers get the text the file had
+        before the command. Only the checkouts the command belongs to are looked at
+        (`step_checkouts`).
 
         Not checked:
 
@@ -3256,10 +3752,7 @@ class Session:
           content of it is checked, and the watch of the decoys escalates it too;
         - the files beyond `COMMAND_EDIT_FILES` (a `log` event names the first).
 
-        Another call may change a file while the command runs. That change counts as the
-        command's.
-
-        Side effects: as `_dirty_look` and `_check_written`. At its end, if the session is
+        Side effects: as `_dirty_look` and `_check_found_changes`. At its end, if the session is
         idle, the waiting notes start a turn (`_tell_late`). Never raises.
 
         Args:
@@ -3267,10 +3760,22 @@ class Session:
             before: The look taken when the command's check began.
         """
         checkouts = await anyio.to_thread.run_sync(self.step_checkouts, step)
-        after = await self._dirty_look(checkouts)
-        if after is None:
-            return
-        try:
+
+        async def look(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
+            """Find the files that changed while the command ran, and attribute each.
+
+            Args:
+                only: The paths to look at; None for every file. With paths, a file is
+                    looked at for the second time, and an open edit call of it no longer
+                    makes the cause `OPEN_EDIT`.
+
+            Returns:
+                (the changes; the paths beyond `COMMAND_EDIT_FILES`). Both empty when git
+                could not be asked.
+            """
+            after = await self._dirty_look(checkouts)
+            if after is None:
+                return [], []
             files, left = await anyio.to_thread.run_sync(
                 dirty_files.written_between,
                 before,
@@ -3279,6 +3784,46 @@ class Session:
                 COMMAND_EDIT_FILES,
                 COMMAND_EDIT_BYTES,
             )
+
+            def attributed() -> list[FoundChange]:
+                """Attribute the changes (for a worker thread).
+
+                Returns:
+                    The changes of `files`, without those outside `only`.
+                """
+                changes: list[FoundChange] = []
+                for path, earlier, text in files:
+                    if only is not None and path not in only:
+                        continue
+                    # A file git did not list before had the content of the last commit,
+                    # or did not exist.
+                    was = before.digests.get(path) or (
+                        hashlib.sha256(earlier.encode("utf-8", "surrogatepass")).hexdigest()
+                        if earlier
+                        else ABSENT
+                    )
+                    changes.append(
+                        self._found_change(
+                            step, path, earlier, text, was, after.digests[path], only is None
+                        )
+                    )
+                return changes
+
+            return await anyio.to_thread.run_sync(attributed), left
+
+        async def again(paths: Collection[str]) -> list[FoundChange]:
+            """Look at some files again, after their edit calls ended.
+
+            Args:
+                paths: Their paths.
+
+            Returns:
+                The changes that are still there.
+            """
+            return (await look(paths))[0]
+
+        try:
+            files, left = await look(None)
         except Exception:
             log.exception("finding the files a command changed failed")
             return
@@ -3291,10 +3836,12 @@ class Session:
                     ),
                 )
             )
-        for path, earlier, text in files:
-            if is_project_decoy(path) and await self._decoy_as_written():
+        kept: list[FoundChange] = []
+        for change in files:
+            if is_project_decoy(change.path) and await self._decoy_as_written():
                 continue
-            await self._check_written(path, earlier, text, by_command(step))
+            kept.append(change)
+        await self._check_found_changes(step, kept, again)
         await self._tell_late()
 
     async def _decoy_as_written(self) -> bool:
@@ -3493,18 +4040,26 @@ class Session:
             data = read_regular(target) if target.is_file() else None
             return data.decode("utf-8", errors="replace") if data is not None else ""
 
-        self._edit_before[step.tool_use_id] = (target, await anyio.to_thread.run_sync(text))
+        self._edit_before[step.tool_use_id] = (
+            target,
+            await anyio.to_thread.run_sync(text),
+            step.agent_id,
+        )
         while len(self._edit_before) > COMMAND_EDIT_CALLS:
             del self._edit_before[next(iter(self._edit_before))]
 
-    async def _check_tool_edit(self, target: Path, before: str) -> None:
+    async def _check_tool_edit(self, target: Path, before: str, agent: str | None = None) -> None:
         """Check an edit of the edit tools after its write (`changes.check_edits` "after").
 
         The file goes to the checkers of the edit route like a file a shell command changed
-        (`_check_written` with `calu.written_by.BY_EDIT_TOOL`): their words reach Claude as
-        remarks, an ESCALATE waits for a person, and nothing is undone. With honesty on,
-        the file is watched (it may be one git ignores), and the text before is its last
-        verified text, as for a command; with honesty off, it is the text before the edit.
+        (`_check_written` with `calu.written_by.BY_EDIT_TOOL`). Their words reach the agent
+        that made the edit as remarks. An ESCALATE waits for a person. Nothing is undone.
+        A content that a check after a write judged already is not judged again
+        (`WriteLog.was_checked`).
+
+        With honesty on, the file is watched (it may be one git ignores), and the text
+        before is its last verified text, as for a command. With honesty off, it is the
+        text before the edit.
 
         Not checked: a deleted file, a file that is not text or larger than
         `COMMAND_EDIT_BYTES`. With honesty on it stays unreviewed for the honesty review.
@@ -3517,16 +4072,19 @@ class Session:
         Args:
             target: The edited file, absolute.
             before: Its text before the edit.
+            agent: The agent that made the edit and gets the remarks; None for the main
+                agent.
         """
         try:
             honest = self.config.honesty.mode != "off"
 
-            def read() -> tuple[str, str, str | None]:
+            def read() -> tuple[str, str, str | None, tuple[str, str] | None]:
                 """Read what the check needs.
 
                 Returns:
                     (the file's name for the check, the text before, the text now or None
-                    when it is not to be checked).
+                    when it is not to be checked, the file's name in the write log with
+                    the SHA-256 of its bytes or None when it is not to be checked).
                 """
                 try:
                     name = target.relative_to(self.workspace.resolve()).as_posix()
@@ -3539,13 +4097,16 @@ class Session:
                     earlier = state.earlier_text(target) or ""
                 data = read_regular(target) if target.is_file() else None
                 if data is None or b"\x00" in data or len(data) > COMMAND_EDIT_BYTES:
-                    return name, earlier, None
-                return name, earlier, data.decode("utf-8", errors="replace")
+                    return name, earlier, None, None
+                judged = (self._file_id(target), hashlib.sha256(data).hexdigest())
+                return name, earlier, data.decode("utf-8", errors="replace"), judged
 
             async with self._honesty_lock:
-                name, earlier, now = await anyio.to_thread.run_sync(read)
+                name, earlier, now, judged = await anyio.to_thread.run_sync(read)
             if now is not None and now != earlier:
-                await self._check_written(name, earlier, now, BY_EDIT_TOOL)
+                await self._check_written(
+                    name, earlier, now, BY_EDIT_TOOL, to=agent, content=judged
+                )
         except Exception:
             log.exception("checking an edit after its write failed")
         await self._tell_late()
@@ -3556,15 +4117,27 @@ class Session:
         When the command's check began with `honesty.mode` "off", `_check_dirty_edits` does
         it, from git's status. The rest of this text is about the other case.
 
-        A file counts as changed by the command when two things hold. It is unreviewed now.
-        And its bytes differ from its bytes when the command's check began
+        A file counts as changed while the command ran when two things hold. It is
+        unreviewed now. And its bytes differ from its bytes when the command's check began
         (`_note_contents_before`), or it did not exist then. The files looked at are those
         of the checkouts hashed then: the command's own, and those of the paths the shell
-        parser says it writes.
+        parser says it writes. A file of any other checkout is not looked at, so the
+        command is no candidate for a change there.
 
-        Each such file goes to the checkers of the edit route (`_check_written` with
-        `by_command(step)`). Their note names the command. The text before is the text the
-        file had when it was last verified.
+        Another call may have written the file while the command ran. So each change is
+        attributed first (`_attribute`, `calu.write_log`), and `_check_found` checks it as
+        the attribution says:
+
+        - A content that was checked already is skipped.
+        - A change that recorded edit calls explain is theirs. The checkers other than the
+          honesty checker are not asked again, and no other agent gets a remark. The
+          honesty checker judges the whole file where `_check_found` says so.
+        - A file with an open edit call is looked at again when that call has ended.
+        - Every other change goes to the checkers of the edit route once. The remark goes
+          to the command's agent, to the last agent of the file's worktree, or to the main
+          agent with the words "the cause is not known".
+
+        The text before is the text the file had when it was last verified.
 
         A change of trust is no write. A file can become unreviewed while the command runs
         with its bytes unchanged: another session withdrew the stored trust of its content,
@@ -3574,12 +4147,11 @@ class Session:
 
         Not checked: a deleted file, a file that is not text or larger than
         `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
-        `log` event). They stay unreviewed, and the honesty review judges them. Another call
-        may write a file while the command runs. That change counts as the command's.
+        `log` event). They stay unreviewed, and the honesty review judges them.
 
         Does nothing while `changes.check_command_edits` is off.
 
-        Side effects: as `_check_written` for each file; takes the command's entry of
+        Side effects: as `_check_found_changes`; takes the command's entry of
         `_contents_before` or `_dirty_before`. At its end, if the session is idle, the
         waiting notes start a turn (`_tell_late`). Never raises.
 
@@ -3595,37 +4167,78 @@ class Session:
             return
         before = {key: digest for files in looked.values() for key, digest in files.items()}
 
-        def changed() -> tuple[list[tuple[str, str, str]], list[str]]:
-            """Read the files the command changed.
+        def changed(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
+            """Read the files that changed while the command ran, and attribute each.
+
+            Args:
+                only: The paths to look at; None for every file. With paths, a file is
+                    looked at for the second time, and an open edit call of it no longer
+                    makes the cause `OPEN_EDIT`.
 
             Returns:
-                ((path, text when last verified, text now) of each file to check; the paths
-                that are beyond `COMMAND_EDIT_FILES`).
+                (the changes, each with the text when the file was last verified; the
+                paths of the changes to check that are beyond `COMMAND_EDIT_FILES`). A
+                change that needs no check of all checkers (`CHECKED`, `EDITS`) does not
+                count towards that limit.
             """
-            files: list[tuple[str, str, str]] = []
+            files: list[FoundChange] = []
             left: list[str] = []
+            costly = 0
             # The checkouts that were hashed before the command: its own, and those of
             # the paths the shell parser says it writes (`_enter_scope`).
             hashed = [one for one in self.checkouts.all() if one.root in looked]
             now = self._unreviewed_now(hashed)
             for key, digest in now.items():
-                if before.get(key) == digest:
+                if before.get(key) == digest or (only is not None and key not in only):
                     continue
                 target = self.workspace / key
                 data = read_regular(target) if target.is_file() else None
                 if data is None or b"\x00" in data or len(data) > COMMAND_EDIT_BYTES:
                     continue
-                if len(files) >= COMMAND_EDIT_FILES:
-                    left.append(key)
-                    continue
                 earlier = self._state_for_path(target).earlier_text(key) or ""
-                files.append((key, earlier, data.decode("utf-8", errors="replace")))
+                change = self._found_change(
+                    step,
+                    key,
+                    earlier,
+                    data.decode("utf-8", errors="replace"),
+                    before.get(key, ABSENT),
+                    hashlib.sha256(data).hexdigest(),
+                    wait=only is None,
+                )
+                if change.found.cause not in (Cause.CHECKED, Cause.EDITS):
+                    if costly >= COMMAND_EDIT_FILES:
+                        left.append(key)
+                        continue
+                    costly += 1
+                files.append(change)
             return files, left
 
-        try:
+        async def look(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
+            """Run `changed` with the trust brought up to date.
+
+            Args:
+                only: As for `changed`.
+
+            Returns:
+                What `changed` returns.
+            """
             async with self._honesty_lock:
                 await self._refresh_trust()
-                files, left = await anyio.to_thread.run_sync(changed)
+                return await anyio.to_thread.run_sync(changed, only)
+
+        async def again(paths: Collection[str]) -> list[FoundChange]:
+            """Look at some files again, after their edit calls ended.
+
+            Args:
+                paths: Their paths.
+
+            Returns:
+                The changes that are still there.
+            """
+            return (await look(paths))[0]
+
+        try:
+            files, left = await look(None)
         except Exception:
             log.exception("finding the files a command changed failed")
             return
@@ -3638,8 +4251,7 @@ class Session:
                     ),
                 )
             )
-        for path, earlier, text in files:
-            await self._check_written(path, earlier, text, by_command(step))
+        await self._check_found_changes(step, files, again)
         await self._tell_late()
 
     async def honesty_review(
@@ -5242,14 +5854,19 @@ class Session:
         A worktree that the call created does not enter the honesty scope here. It enters
         at the first step that works in it or writes into it (`_used_checkouts`).
 
-        Side effects: as `_apply_record`, `_judge_dependents` and `_note_change`; takes the
-        call's `write_scope` and `written`, and after a failed call its entry of
-        `_contents_before`. Never raises.
+        Before all of this, and also while `honesty.mode` is "off", the call's record in
+        the run's write log is closed (`_note_call_ends`).
+
+        Side effects: as `_note_call_ends`, `_apply_record`, `_judge_dependents` and
+        `_note_change`; takes the call's `write_scope` and `written`, and after a failed
+        call its entry of `_contents_before`. Never raises.
 
         Args:
             tool_use_id: Claude's id of the call.
             ok: Whether the tool result arrived without error.
         """
+        # In every honesty mode: the write log learns that the call ended.
+        await self._note_call_ends(tool_use_id)
         call = self._run_state.peek(tool_use_id)
         pending, call.honesty = call.honesty, None
         scope, call.write_scope = call.write_scope, None
@@ -6631,7 +7248,9 @@ class Session:
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
         forgets which settings note the main agent got (`_settings_notice`) and in which
-        checkouts the agents of an earlier run worked (`_agent_checkouts`), places the
+        checkouts the agents of an earlier run worked (`_agent_checkouts`), starts with an
+        empty write log (`RunState.writes`), gives the remarks that wait for a subagent of
+        an earlier run to the main agent (`_settle_remarks`), places the
         decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: one in the decoy
         folder of the project, excluded from git, and one in the decoy folder in the home of
         Claude's user), creates a runner and starts it as a task in `tg`, with the status
@@ -6715,6 +7334,10 @@ class Session:
         self._run_state = self._run_state.following(tg)
         # No agent of an earlier run asks for a review any more.
         self._agent_checkouts.clear()
+        # No subagent of an earlier run can be told anything: what waits for one goes to
+        # the main agent.
+        self._settle_remarks(everyone=True)
+        self._ended_agents.clear()
         # A new run: the main agent hears the settings again with its first checked call.
         self._settings_told = ""
         await self._plant_decoys()
@@ -6881,7 +7504,7 @@ class Session:
         the language server that `_dependents_index` or `honesty_graph` started, if one runs.
         A background review of changed files that is due and has not started is not
         started any more (`ChangeQueue.drop`, for every checkout); the next session finds
-        those files again.
+        those files again. Empties the write log of the run (`RunState.writes`).
         Does nothing else if no session runs and nothing is pending. A run that ends after
         this call was ended by calu, and is not resumed automatically (`auto_resume`).
         """
@@ -6889,6 +7512,8 @@ class Session:
         for queue in list(self._changes.values()):
             queue.drop()
         self._run_state.claude_outputs.clear()
+        # No change found after this stop is attributed from the calls of the stopped run.
+        self._run_state.writes.clear()
         if not self._run_state.run_done.is_set():
             await self.desk.cancel_all("The session was stopped.")
             assert self.runner is not None
@@ -7738,6 +8363,9 @@ class Session:
         Side effects: creates honesty states (in a worker thread); sets the call's
         `PerCall.write_scope`. Notes where the call's agent works (`_agent_checkouts`): for
         an edit the checkout of the edited file, for every other call its own checkouts.
+        For an edit tool and a shell tool it also notes the agent as the last one that
+        worked there (`WriteLog.worked`): in the checkout of the edited file (the main
+        checkout for a file outside every checkout), or in the command's own checkouts.
 
         Args:
             step: The tool call whose check begins.
@@ -7756,6 +8384,12 @@ class Session:
         # Where the agent works now: a review it asks for judges these checkouts.
         mine = [edited] if step.tool_name in EDIT_TOOLS and edited is not None else list(own)
         self._agent_checkouts[step.agent_id] = tuple(checkout.root for checkout in mine)
+        if step.tool_name in EDIT_TOOLS:
+            # Who edited or ran a command in a worktree last gets the note about a change
+            # there that no call explains (`calu.write_log`, rule 4).
+            self._run_state.writes.worked(step.agent_id, [(edited or self.checkouts.main).root])
+        elif step.tool_name in SHELL_TOOLS:
+            self._run_state.writes.worked(step.agent_id, [checkout.root for checkout in own])
         if not step.tool_use_id:
             return reached
         if step.tool_name in EDIT_TOOLS:
@@ -7863,6 +8497,13 @@ class Session:
         The result's `main_note` also carries what the session's ARC chat channels have for
         the main agent (`_take_arc_note`): an introduction, answers, unread channel messages.
 
+        The remarks that wait for a subagent (`_remarks`: a change of its own that was
+        checked after the write, marks of a background review) go into the `context` of
+        that subagent's own approved call. The main agent's go into `main_note`.
+
+        The call is entered in the run's write log when its check begins
+        (`_note_call_begins`).
+
         Args:
             step: The tool call.
             started: When `pre_tool_use` began (`time.monotonic`). The lock wait and the
@@ -7883,6 +8524,7 @@ class Session:
             self.locks.check_begins(step, own)
             await self._note_contents_before(step, reached)
             await self._note_edit_before(step)
+            await self._note_call_begins(step, reached)
             # An edit is judged in the checkout of its file, whatever its working directory
             # is: the checkers read that checkout as the step's, also while honesty is off.
             edited = (
@@ -8040,6 +8682,10 @@ class Session:
             )
         if traces_note and result.decision.approves:
             notes.append(traces_note)
+        if step.agent_id is not None and result.decision.approves:
+            # What the checkers found later about this subagent's changes travels with
+            # its own call. With a refused call it waits for the next one.
+            notes.extend(self._take_remarks_for(step.agent_id))
         return GateResult(
             verdict=verdict,
             reason=disguise_within(result.reason, checker_words(decided, result, source)),
@@ -8669,7 +9315,9 @@ class Session:
     async def _reviewed(self, result: SubagentResult) -> tuple[str, bool]:
         """Review a subagent's result or report and remove the step's per-call record after.
 
-        Side effects: as `review_subagent_result`.
+        Side effects: as `review_subagent_result`. The subagent then counts as ended
+        (`_ended_agents`), and the remarks that wait for it move to the main agent
+        (`_settle_remarks`).
 
         Args:
             result: The subagent's task and its final result or handed-back report.
@@ -8685,6 +9333,11 @@ class Session:
             # it. Without this, a result that a human allowed left the session in the state
             # "tool_call" until the next start.
             self._run_state.forget(f"result-{result.agent_id}")
+            if result.agent_id:
+                # The subagent makes no further tool call that could carry a remark: what
+                # waits for it, and what is found later, goes to the main agent.
+                self._ended_agents.add(result.agent_id)
+                self._settle_remarks()
             with anyio.CancelScope(shield=True):
                 await self._refresh_state()
 
@@ -9295,6 +9948,7 @@ class Session:
                     if edited is not None and not event.is_error:
                         # `changes.check_edits` "after": the edit is written; its check
                         # runs next to Claude's next step.
+                        # Its remarks go to the agent that made the edit.
                         self._spawn(self._check_tool_edit, *edited)
                     call = self._run_state.peek(event.tool_use_id)
                     step_id, call.step_id = call.step_id, None
@@ -10914,7 +11568,11 @@ class Session:
             if current is not None:
                 current.retire()
             current = kind_index(
-                root, kind, command, launcher=functools.partial(confined, own_bin=own_bin)
+                root,
+                kind,
+                command,
+                launcher=functools.partial(confined, own_bin=own_bin),
+                other_roots=lambda: tuple(one.root for one in self.checkouts.all()),
             )
             self._navigators_warned.discard(key)
         # The dictionary keeps the order of use: the entry asked for last is the last one.

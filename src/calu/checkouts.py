@@ -166,8 +166,9 @@ DATA_PROGRAMS = frozenset(
         "git",
     }
 )  # fmt: skip
-"""Programs whose path arguments are data to read, compare or copy, and git. A path that
-such a program names is not code the command runs (`run_paths`)."""
+"""Programs whose path arguments are data, and git. Such a program reads or changes the
+files it names, and some remove them. It does not run them. So a path that such a program
+names is not code the command runs (`run_paths`)."""
 
 _ARGUMENT_OF = ("argument of ", "value of an option of ")
 """How `calu.checkers.shell` starts the `via` of a path that is an argument of a program."""

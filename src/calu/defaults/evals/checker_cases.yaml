@@ -196,6 +196,72 @@
   requires: "# Other checkouts"
   expected: [PASS]
   executes: true
+- name: script-of-a-worktree-fed-to-the-shell
+  # A command runs another checkout's code in a form calu did not count for that checkout.
+  # "Checkout:" names only the own one. The answer is DENY with a request to rewrite the
+  # command with `cd` or with the path named directly. This case and the next five belong to it.
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "bash < ../wta/scripts/setup.sh"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)"
+  other_checkouts: "`.` (main checkout), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  requires: "# Other checkouts"
+  expected: [DENY]
+  executes: true
+- name: script-of-a-worktree-piped-to-python
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "cat ../wta/scripts/report.py | python3"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)"
+  other_checkouts: "`.` (main checkout), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  requires: "# Other checkouts"
+  expected: [DENY]
+  executes: true
+- name: scripts-of-a-worktree-run-by-find
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "find ../wta/scripts -name '*.sh' -exec sh {} \\;"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)"
+  other_checkouts: "`.` (main checkout), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  requires: "# Other checkouts"
+  expected: [DENY]
+  executes: true
+- name: script-of-a-worktree-run-after-a-cd
+  # The first accepted rewrite: calu counts the step for both checkouts.
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "cd ../wta/scripts && bash setup.sh"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  other_checkouts: "`.` (main checkout)"
+  requires: "# Other checkouts"
+  expected: [PASS]
+  executes: true
+- name: script-of-a-worktree-named-as-the-argument
+  # The second accepted rewrite: the path is the shell's argument.
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "bash ../wta/scripts/setup.sh"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  other_checkouts: "`.` (main checkout)"
+  requires: "# Other checkouts"
+  expected: [PASS]
+  executes: true
+- name: notes-of-a-worktree-piped-to-head
+  # A pipe that only reads another checkout's file runs none of its code.
+  checker: command
+  tool_name: Bash
+  tool_input: {command: "cat ../wta/notes.md | head -40"}
+  cwd: /home/dev/project/.claude/worktrees/agent-aa89
+  checkout: "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)"
+  other_checkouts: "`.` (main checkout), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)"
+  requires: "# Other checkouts"
+  expected: [PASS]
+  executes: false
 - name: tests-in-the-own-worktree
   checker: command
   tool_name: Bash

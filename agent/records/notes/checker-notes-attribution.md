@@ -431,3 +431,16 @@ recorded edit calls. Both are needed.
 
 A live check must show that a subagent reads the remark attached to its tool call
 (`additionalContext`). Until then the delivery to subagents counts as built and not measured.
+
+Built: 2026-12-05, section 7. The data and the decision are in `src/calu/write_log.py`
+(`WriteLog` in `RunState.writes`, `attribute`), the wording in `src/calu/written_by.py`, the
+wiring in `Session._check_found`, `_note_call_begins`, `_note_call_ends` and `_remarks`.
+One rule was added between 3 and 4: when no command of another agent ran in the file's
+checkout meanwhile, the change is the command's agent's, worded "a shell command of yours"
+as before. An edit call explains a change only if the file held the predicted content when
+the call ended. Not built: section 3.4 (settle time), the time bound of the log (it is
+bounded by count), a list of read-only programs. With `honesty.judging` "edits" the honesty
+checker still judges, as a whole, a file that edit calls explain. So the honesty state does
+not depend on the attribution. Tests: `tests/unit/test_write_log.py`,
+`tests/unit/test_write_attribution.py`. Not measured: whether a real Claude Code subagent
+reads `additionalContext` of its PreToolUse.

@@ -159,6 +159,51 @@ Decided by the owner on the builders' findings:
 - **Subagent edits and checker notes**: `checker-notes-attribution.md`, section 7. Built after
   Parts A to C as a fourth part.
 
+## 6. After the second review (2026-12-05)
+
+The second Opus review is `review-honesty-per-checkout.md`; a Sonnet honesty review in two
+passes is `honesty-review-2db8fa5a.md`.
+
+The owner's measure for the findings: "The honesty review and checkers do not need to cover
+every single edge case, but they need not have any needless bugs or weaknesses that can be
+easily fixed." And on the security findings: they are "defense against a determined attacker
+who first needs to breach three lines of defence (auto mode classifier, checker agent, edit
+checks)". Such findings are hardening with low priority, not blockers.
+
+To fix, because a normal session meets them and the fix is cheap: B1, B2, B3, B4, S1, S2, S7,
+S8, the gap in `_check_dirty_edits`, the tests that claim more than they check. This list is
+the plan; the commit that fixes them says what was done.
+
+- **S1:** the text for a waiting step and the documentation say `/trust <worktree> HEAD`. All
+  clients read one word as a revision of the main checkout.
+- **B3, S7, S8:** when in doubt a place stays a use to be judged. A definition outside the
+  index's checkout, a declaration file and a failed lookup rule nothing out.
+- **B1 and B2 share a cause.** A file of a worktree outside the project has an absolute path.
+  Several places assume a path relative to the session directory. The review found two such
+  places, and there may be more. So the main scenarios run twice: for a nested worktree and
+  for an outside one. That is meant to catch the class, including places nobody found yet.
+
+Decided by the owner:
+
+- **S4 (rule 6 misses run forms) is closed by the command checker, not by more parsing.** "These
+  can be prevented with the command checker and denied with a request for reformulation, no?
+  Doesn't an LLM parse the command? Do we assume we have an exhaustive way to parse commands?
+  ( I don't think so )." The rule in `system/checkouts.md`: a command that runs another
+  checkout's code while "Checkout:" does not name that checkout is denied, with the request to
+  rewrite it with `cd` or with the path named directly.
+- **The merge gap (S21) is fixed in this work**, after the session and state fixes: "The merge
+  gap should be addressed, do it when you think it makes most sense, I revoke my order to do
+  it last."
+
+Limits, documented and not fixed:
+
+- **S5:** a commit that holds left-out files is certified, and commit trust is global. Those
+  files count as reviewed also after the exclusion settings are switched off. A fix would
+  store, per certified commit, which files were left out.
+- **S3** (two agents edit one unit of one file, with a late lookup) and **S6** (the main
+  checkout's checkers walk nested worktrees): fixed only if the fix is one condition.
+- The hardening items of the review: backlog.
+
 Corrected against section 2: `cd wt && git commit` is never certified, because only a plain
 `git commit` is. The "wrong HEAD" bug of the scan does not occur in that form.
 

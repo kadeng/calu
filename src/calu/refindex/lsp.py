@@ -45,7 +45,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -985,6 +985,7 @@ def lsp_index(
     suffixes: tuple[str, ...] = (".py", ".pyi"),
     ready_rule: str = "",
     init_options: Mapping[str, Any] | None = None,
+    other_roots: Sequence[Path] | Callable[[], Sequence[Path]] = (),
 ) -> NavigatorIndex:
     """Build the reference index on a language server.
 
@@ -999,6 +1000,8 @@ def lsp_index(
         ready_rule: How the server shows that it has read the project
             (`LspNavigator.ready_rule`).
         init_options: The `initializationOptions` it is started with; None for none.
+        other_roots: The roots of the repository's checkouts, or a function that lists
+            them (`NavigatorIndex.other_roots`).
 
     Returns:
         The index; the server starts with its first question.
@@ -1013,11 +1016,15 @@ def lsp_index(
         ready_rule=ready_rule,
         init_options=init_options or {},
     )
-    return NavigatorIndex(root, navigator)
+    return NavigatorIndex(root, navigator, other_roots)
 
 
 def kind_index(
-    root: Path, kind: ServerKind, command: tuple[str, ...], launcher: Launcher = plain
+    root: Path,
+    kind: ServerKind,
+    command: tuple[str, ...],
+    launcher: Launcher = plain,
+    other_roots: Sequence[Path] | Callable[[], Sequence[Path]] = (),
 ) -> NavigatorIndex:
     """Build the reference index on a known language server (`calu.refindex.servers`).
 
@@ -1027,6 +1034,7 @@ def kind_index(
         command: The command line to start (`find_server`), which may name the program by
             its path.
         launcher: As `lsp_index`.
+        other_roots: As `lsp_index`.
 
     Returns:
         The index; the server starts with its first question.
@@ -1040,4 +1048,5 @@ def kind_index(
         kind.suffixes,
         kind.ready_rule,
         kind.init_options,
+        other_roots,
     )

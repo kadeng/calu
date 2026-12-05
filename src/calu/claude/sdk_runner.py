@@ -1208,7 +1208,8 @@ class SdkRunner:
                 tool_name=str(input_data.get("tool_name", "Bash")),
                 tool_input=input_data.get("tool_input") or {},
                 tool_use_id=tool_use_id,
-                agent_id=input_data.get("agent_id"),
+                # The protocol id, as the call's PreToolUse step has it (`_step_from_hook`).
+                agent_id=self._agent_id(input_data.get("agent_id")),
                 cwd=str(input_data.get("cwd") or self.workspace),
             )
             note = await gate.review_write_set(step)
@@ -1236,7 +1237,8 @@ class SdkRunner:
                 tool_name=str(input_data.get("tool_name", "Edit")),
                 tool_input=input_data.get("tool_input") or {},
                 tool_use_id=tool_use_id,
-                agent_id=input_data.get("agent_id"),
+                # The protocol id, as the call's PreToolUse step has it (`_step_from_hook`).
+                agent_id=self._agent_id(input_data.get("agent_id")),
                 cwd=str(input_data.get("cwd") or self.workspace),
             )
             await gate.tool_succeeded(step)
