@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HumanDiffGate, MAX_CHARS, SaveBases, OFF_PAUSE_MS, enableOffer, humanDiffParams, normaliseLineEnds } from '../../src/shared/humanDiffs';
+import { MAX_CHARS, SaveBases, SaveReports, enableOffer, humanDiffParams, normaliseLineEnds } from '../../src/shared/humanDiffs';
 
 describe('humanDiffParams', () => {
   it('sends the path relative to the folder and the texts with "\\n" line ends', () => {
@@ -16,20 +16,20 @@ describe('humanDiffParams', () => {
   });
 });
 
-describe('HumanDiffGate', () => {
-  it('sends only while attached, and pauses after an "off" answer', () => {
-    const gate = new HumanDiffGate();
-    expect(gate.wanted(false, 0)).toBe(false);
-    expect(gate.wanted(true, 0)).toBe(true);
-    gate.heard(false, 1000);
-    expect(gate.wanted(true, 1000 + OFF_PAUSE_MS - 1)).toBe(false);
-    expect(gate.wanted(true, 1000 + OFF_PAUSE_MS)).toBe(true);
-    gate.heard(false, 0);
-    gate.reset();
-    expect(gate.wanted(true, 1)).toBe(true);
-    gate.heard(false, 0);
-    gate.heard(true, 5);
-    expect(gate.wanted(true, 6)).toBe(true);
+describe('SaveReports', () => {
+  it('logs a line when the outcome changes, and not again while it stays the same', () => {
+    const reports = new SaveReports();
+    expect(reports.line('a.py', { enabled: false, reason: 'off' })).toContain('a.py was not recorded as a diff: off');
+    expect(reports.line('b.py', { enabled: false, reason: 'off' })).toBeNull();
+    expect(reports.line('b.py', { enabled: true, reason: 'not tracked by git' })).toContain('b.py was not recorded as a diff: not tracked by git');
+    expect(reports.line('c.py', { enabled: true, recorded: true, file: 'agent/human-diffs/x.tmp.diff' })).toContain('c.py in agent/human-diffs/x.tmp.diff');
+    expect(reports.line('d.py', { enabled: true, recorded: true, file: 'agent/human-diffs/y.tmp.diff' })).toBeNull();
+  });
+
+  it('takes every answer that is not an object as one without a reason, logged once', () => {
+    const reports = new SaveReports();
+    expect(reports.line('a.py', null)).toContain('no reason given');
+    expect(reports.line('a.py', 'nonsense')).toBeNull();
   });
 });
 

@@ -14,7 +14,7 @@
 
 import * as vscode from 'vscode';
 import type { Bridge } from './bridge';
-import { HumanDiffGate, MAX_CHARS, SaveBases, humanDiffParams } from './shared/humanDiffs';
+import { MAX_CHARS, SaveBases, SaveReports, humanDiffParams } from './shared/humanDiffs';
 
 /** Milliseconds a save waits at most for the file's old text to be read. */
 const READ_WAIT_MS = 1000;
@@ -34,38 +34,39 @@ export interface SaveTarget {
  * Side effects: keeps the base text of each open `file` document in memory (see `SaveBases`);
  * before a save of a document without a known base, the file's text on disk is read (the save
  * waits for it, at most `READ_WAIT_MS`); after the save, one `session.call` goes to that pane's
- * bridge. Each bridge has its own `HumanDiffGate`. Errors are logged and never shown: a save
- * never fails because of this.
+ * bridge. Every save is sent while the pane's session is attached, whatever earlier answers
+ * said. A failed request is logged. So is each change in the outcome of a bridge's answers
+ * (`SaveReports`). Nothing is shown: a save never fails because of this.
  *
  * @param target Names the pane of a file; `undefined` if no pane's folder holds it.
- * @param log Receives one line per failed request.
+ * @param log Receives the log lines.
  * @returns The listeners, to dispose with the extension.
  */
 export function watchSaves(target: (file: vscode.Uri) => SaveTarget | undefined, log: (line: string) => void): vscode.Disposable {
-  const gates = new WeakMap<Bridge, HumanDiffGate>();
+  const reports = new WeakMap<Bridge, SaveReports>();
   /**
-   * Return the gate of a bridge, made at first use.
+   * Return the reports of a bridge, made at first use.
    *
    * @param bridge The bridge.
-   * @returns Its gate.
+   * @returns Its reports.
    */
-  const gateOf = (bridge: Bridge): HumanDiffGate => {
-    let gate = gates.get(bridge);
-    if (!gate) {
-      gate = new HumanDiffGate();
-      gates.set(bridge, gate);
+  const reportsOf = (bridge: Bridge): SaveReports => {
+    let found = reports.get(bridge);
+    if (!found) {
+      found = new SaveReports();
+      reports.set(bridge, found);
     }
-    return gate;
+    return found;
   };
   /**
-   * Tell whether a save of a file is to be sent now.
+   * Tell whether a save of a file is to be sent.
    *
    * @param uri The file.
-   * @returns The file's pane if its session is attached and its gate is open; else `undefined`.
+   * @returns The file's pane if its session is attached; else `undefined`.
    */
   const wantedBy = (uri: vscode.Uri): SaveTarget | undefined => {
     const pane = target(uri);
-    return pane && gateOf(pane.bridge).wanted(pane.attached, Date.now()) ? pane : undefined;
+    return pane?.attached ? pane : undefined;
   };
   const before = new Map<string, string>();
   const bases = new SaveBases();
@@ -126,7 +127,10 @@ export function watchSaves(target: (file: vscode.Uri) => SaveTarget | undefined,
     const params = humanDiffParams(folder.uri.fsPath, document.uri.fsPath, old, document.getText());
     if (!params) return;
     pane.bridge.session('human_diffs.add', params).then(
-      (answer) => gateOf(pane.bridge).heard(answer.enabled, Date.now()),
+      (answer: unknown) => {
+        const line = reportsOf(pane.bridge).line(params.path, answer);
+        if (line) log(line);
+      },
       (error: unknown) => log(`[calu] human_diffs.add failed: ${error instanceof Error ? error.message : String(error)}`),
     );
   });
