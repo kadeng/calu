@@ -11,6 +11,7 @@ The process tests at the end cover `calu ide --cwd`.
 """
 
 import base64
+import dataclasses
 import hashlib
 import json
 import os
@@ -226,7 +227,11 @@ async def test_the_bridge_excludes_the_directory_the_attached_session_names(
 async def test_a_file_the_user_wrote_through_the_bridge_is_unreviewed(
     tmp_path: Path, store: CredentialStore
 ):
-    """The honesty state shows an editor's upload like any change made outside calu."""
+    """The honesty state shows an editor's upload like any change made outside calu.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out, and one of the uploads is a file git ignores.
+    """
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
     git(project, "init", "-q", "-b", "main")
@@ -236,6 +241,7 @@ async def test_a_file_the_user_wrote_through_the_bridge_is_unreviewed(
     git(project, "add", "-A")
     git(project, "commit", "-q", "-m", "first")
     state = HonestyState(project)
+    state.excluded_files = dataclasses.replace(state.excluded_files, ignored=False)
     state.baseline = Baseline(
         git(project, "rev-parse", "HEAD"), git(project, "rev-parse", "HEAD^{tree}"), "user"
     )

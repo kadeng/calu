@@ -195,12 +195,56 @@ class CodeTools:
     `rules` is read at every call, so a changed read deny list takes effect at once. Every file
     access goes through `confine` and `read_lines`, which keep it inside `workspace` after resolving
     symbolic links (module docstring).
+
+    A session roots the tools at the checkout of the step or of the review (requirement 109):
+    `workspace` is then the checkout's root, and the tools reach no other checkout. The
+    paths in the tools' answers are relative to that root. calu's own texts name the same
+    files from the session directory (`named_from`), so a path may be written either way
+    (`own_name`).
     """
 
     workspace: Path
     rules: Rules | None = None
     times: StepTimes | None = field(default=None, repr=False)
     """Where the step times come from; without it the two time tools are not offered."""
+    named_from: Path | None = None
+    """The session directory, when `workspace` is the root of a git worktree of the session;
+    None when `workspace` is the directory that calu's texts name files from."""
+
+    def own_name(self, path: str) -> str:
+        """Write a path as the tools read it: relative to `workspace`. Reads no file.
+
+        Without `named_from` the path stays as it is. With it:
+
+        1. A relative path is taken as relative to `named_from`. An absolute path stays as
+           it is.
+        2. If that place lies in `workspace`, its path relative to `workspace` is the answer.
+        3. Otherwise the path stays as it is. `confine` then reads a relative path below
+           `workspace` and refuses an absolute one.
+
+        A path with a `..` part also stays as it is, and `confine` refuses it.
+
+        Args:
+            path: A path or a glob as the checker model wrote it.
+
+        Returns:
+            The path relative to `workspace` with "/" ("." for `workspace` itself), or
+            `path` unchanged.
+
+        Example:
+            With `workspace` `/p/.claude/worktrees/a` and `named_from` `/p`:
+            `own_name(".claude/worktrees/a/src/x.py")` and `own_name("src/x.py")` are both
+            "src/x.py".
+        """
+        if self.named_from is None or not path.strip() or "\x00" in path:
+            return path
+        if ".." in PurePosixPath(path).parts:
+            return path
+        first = Path(os.path.normpath(self.named_from / path))
+        for top in dict.fromkeys((self.workspace, Path(os.path.realpath(self.workspace)))):
+            if first == top or top in first.parents:
+                return first.relative_to(top).as_posix()
+        return path
 
     def toolset(self) -> FunctionToolset[Any]:
         """Build the toolset to give a checker agent.
@@ -266,7 +310,7 @@ class CodeTools:
         if len(pattern) > MAX_PATTERN_CHARS:
             return f"the pattern is longer than {MAX_PATTERN_CHARS} characters"
         found, notes = await anyio.to_thread.run_sync(
-            self._find, pattern, max(1, min(limit, MAX_PATHS))
+            self._find, self.own_name(pattern), max(1, min(limit, MAX_PATHS))
         )
         tail = "".join(f"\n[{note}]" for note in notes)
         if not found:
@@ -299,7 +343,7 @@ class CodeTools:
             return f"the pattern is longer than {MAX_PATTERN_CHARS} characters"
         wanted = max(1, min(limit, MAX_MATCHES))
         names, payload, notes = await anyio.to_thread.run_sync(
-            self._collect, pattern, path_glob, wanted
+            self._collect, pattern, self.own_name(path_glob), wanted
         )
         try:
             with anyio.fail_after(GREP_TIMEOUT_S):
@@ -419,24 +463,41 @@ class CodeTools:
         system (link targets) and the rules; opens nothing.
 
         Args:
-            path: A path relative to the project root, as the checker model gave it or as a
-                directory walk produced it.
+            path: A path as the checker model gave it: relative to the project root, or in
+                another form that `own_name` accepts.
 
         Returns:
             The resolved absolute path (no symbolic link left in it), which is the project
             directory or inside it.
 
         Raises:
-            ReadRefused: If the path is empty, holds a NUL character, is absolute, has a ".."
-                part, resolves (through symbolic links) to a place outside the project
-                directory, inside calu's own configuration directory or inside the directory of
-                the session traces, or is covered by a read deny rule in its written or its
-                resolved form.
+            ReadRefused: In each of these cases:
+
+                - The path is empty, holds a NUL character or has a ".." part.
+                - It is absolute, and `own_name` does not turn it into a relative one.
+                - It resolves (through symbolic links) to a place outside the project
+                  directory, inside calu's own configuration directory or inside the
+                  directory of the session traces.
+                - A read deny rule covers it in its written or its resolved form.
 
         Example:
             In the project `/w` with the link `/w/cfg -> /home/u/.config/calu`:
             `confine("src/app.py")` is `/w/src/app.py`; `confine("/etc/passwd")`,
             `confine("../x")` and `confine("cfg/credentials.json")` raise `ReadRefused`.
+        """
+        return self._confine_own(self.own_name(path))
+
+    def _confine_own(self, path: str) -> Path:
+        """Check a path relative to `workspace` as `confine` does, and resolve it.
+
+        Args:
+            path: A path relative to `workspace`, from `own_name` or from a directory walk.
+
+        Returns:
+            As `confine`.
+
+        Raises:
+            ReadRefused: As `confine`; also for every absolute path.
         """
         if not path.strip():
             raise ReadRefused("no path given")
@@ -453,9 +514,27 @@ class CodeTools:
         root = Path(os.path.realpath(self.workspace))
         real = Path(os.path.realpath(root / path))
         self._check_resolved(root, real)
-        if self.rules is not None and self.rules.read_denied(self.workspace / written):
+        if self._denied(written):
             raise ReadRefused("the user's read deny list covers this path")
         return real
+
+    def _denied(self, relative: PurePosixPath | Path) -> bool:
+        """Tell whether a read deny rule covers a path of `workspace`.
+
+        Args:
+            relative: The path relative to `workspace`.
+
+        Returns:
+            True if the rules deny the path below `workspace`. With `named_from` set, also
+            True if they deny the same path below the session directory: a worktree holds
+            a copy of the session directory's files, and a rule written for a file there
+            covers its copy.
+        """
+        if self.rules is None:
+            return False
+        if self.rules.read_denied(self.workspace / relative):
+            return True
+        return self.named_from is not None and self.rules.read_denied(self.named_from / relative)
 
     def _check_resolved(self, root: Path, real: Path) -> None:
         """Check a resolved path against the project directory, calu's own files and the rules.
@@ -484,8 +563,7 @@ class CodeTools:
         if self.rules is not None and (
             # Once as the rules name project files (relative to the workspace as configured,
             # which may itself be reached through a link), once as the absolute location.
-            self.rules.read_denied(self.workspace / real.relative_to(root))
-            or self.rules.read_denied(real)
+            self._denied(real.relative_to(root)) or self.rules.read_denied(real)
         ):
             raise ReadRefused("the user's read deny list covers this path (through a link)")
 
@@ -498,7 +576,7 @@ class CodeTools:
         open does not get a file outside the bounds read.
 
         Args:
-            path: Path relative to the project root.
+            path: The file's path as the checker model gave it (`confine`).
 
         Returns:
             The file's lines without their line ends.
@@ -509,7 +587,23 @@ class CodeTools:
                 cannot be opened, cannot be located after opening (no `/proc`), or is not UTF-8
                 text.
         """
-        real = self.confine(path)
+        return self._read(self.confine(path))
+
+    def _read(self, real: Path) -> list[str]:
+        """Return the lines of a file whose path was checked (`read_lines` has the rules).
+
+        Args:
+            real: The file's resolved path, from `confine` or `_confine_own`.
+
+        Returns:
+            The file's lines without their line ends.
+
+        Raises:
+            TooLarge: If the file is larger than `MAX_FILE_BYTES` (a `ReadRefused`).
+            ReadRefused: If the target is not a regular file, cannot be opened, cannot be
+                located after opening (no `/proc`), lies outside the bounds of `confine`
+                once opened, or is not UTF-8 text.
+        """
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         try:
             descriptor = os.open(real, flags)
@@ -555,7 +649,7 @@ class CodeTools:
 
         Blocking (directory listings): iterate it in a worker thread. Directories of
         `SKIP_DIRS` are left out. A symbolic link to a directory is never walked into. A link
-        to a file is yielded only if `confine` accepts it, like every other entry. So nothing
+        to a file is yielded only if `_confine_own` accepts it, like every other entry. So nothing
         outside the project and nothing the read deny lists cover is yielded. At most
         `MAX_SCAN` files are visited, so one call cannot walk a huge tree.
 
@@ -600,7 +694,7 @@ class CodeTools:
                                 "may match; start the glob with a directory to search less"
                             )
                         return
-                    if not self.confine(relative).is_file():
+                    if not self._confine_own(relative).is_file():
                         continue  # a link to a directory, a FIFO, a socket, a dangling link
                 except OSError, ReadRefused:
                     continue
@@ -648,8 +742,8 @@ class CodeTools:
             `(names, payload, notes)`: the paths of the files read (the child refers to them by
             index), the bytes for the child's standard input (`GREP_CHILD`), and notes for the
             checker about what was left out (files over `MAX_FILE_BYTES`, the `MAX_GREP_BYTES`
-            or `WALK_BUDGET_S` limit reached). Files `read_lines` refuses are left out silently:
-            they are binary, denied or gone.
+            or `WALK_BUDGET_S` limit reached). A file that `_confine_own` or `_read` refuses
+            is left out silently: it is binary, denied or gone.
         """
         deadline = time.monotonic() + WALK_BUDGET_S
         head = {"pattern": pattern, "limit": limit, "max_line": MAX_GREP_LINE_CHARS}
@@ -664,7 +758,7 @@ class CodeTools:
                 notes.append(f"the search stopped reading files after {WALK_BUDGET_S:g} s")
                 break
             try:
-                lines = self.read_lines(relative)
+                lines = self._read(self._confine_own(relative))
             except TooLarge:
                 large += 1
                 continue

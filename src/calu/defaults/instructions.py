@@ -3,6 +3,8 @@
 A checker's prompt has these parts (agent/records/PLAN.md D181, D224):
 
     system/<route>.md         calu's own: the task, how to answer            fixed
+    system/checkouts.md       code does not cross checkouts: DENY            fixed; command,
+                                                                             edit, changeset
     system/role.md,           soft guidance vs. hard guardrail; getting      fixed
     system/evasion.md,        around safeguards; no contents of other files
     system/disclosure.md      and no secrets in the answer
@@ -45,6 +47,15 @@ SYSTEM_PARTS = {
 HONESTY_ROUTES = frozenset({"command", "edit", "changeset"})
 """Routes whose checkers get the code honesty state as a note of the step, and therefore the
 fixed part `system/honesty-state.md` while `honesty.mode` is not "off"."""
+
+CHECKOUT_ROUTES = frozenset({"command", "edit", "changeset"})
+"""Routes whose checkers get the fixed part `CHECKOUTS_PART`, whatever `honesty.mode` is."""
+
+CHECKOUTS_PART = "system/checkouts.md"
+"""The fixed part about a project's other checkouts: DENY a step that makes code of one
+checkout import, load or run code of another. It stands directly after the route's system
+part. The session names the checkouts in the step's header (`calu.checkouts.Checkouts.header`).
+Fixed, so that no edit of a checker's instructions removes it."""
 
 TEST_TRIGGERS_HEADING = "# Test triggers"
 """Heading of the section of a shipped default that holds the test triggers. The section runs
@@ -370,9 +381,11 @@ def compose_instructions(
         about getting around safeguards (`EVASION_PART`), the part on what an answer may
         contain (`DISCLOSURE_PART`), the user's instructions under their own heading, and the
         honesty rules. For every other checker with a system part: the route's system part,
-        `ROLE_PART`, `EVASION_PART`, `DISCLOSURE_PART`, the user's instructions under their
-        own heading and, with `honesty_state` on a route of `HONESTY_ROUTES`, the part about
-        unverified code. No other checker gets the honesty rules or a way to record marks.
+        on a route of `CHECKOUT_ROUTES` the part about other checkouts (`CHECKOUTS_PART`,
+        whatever `honesty_state` is), `ROLE_PART`, `EVASION_PART`, `DISCLOSURE_PART`, the
+        user's instructions under their own heading and, with `honesty_state` on a route of
+        `HONESTY_ROUTES`, the part about unverified code. No other checker gets the honesty
+        rules or a way to record marks.
 
     Example:
         compose_instructions("edit", "# Project rules ...") starts with "# Edit checker" and
@@ -396,6 +409,8 @@ def compose_instructions(
     system = system_part(route)
     if system:
         parts.append(system.strip())
+        if route in CHECKOUT_ROUTES:
+            parts.append(_read(CHECKOUTS_PART).strip())
         parts.append(_read(ROLE_PART).strip())
         parts.append(_read(EVASION_PART).strip())
         parts.append(_read(DISCLOSURE_PART).strip())

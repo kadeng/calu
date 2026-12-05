@@ -378,7 +378,9 @@ class HonestyTrustParams(BaseModel):
     rev: str = "HEAD"
     """A commit id or its prefix, a branch, a tag, or "HEAD"."""
     path: str | None = None
-    """A file, absolute or relative to the workspace; None certifies a commit."""
+    """A file; None certifies a commit. The path is absolute, relative to the workspace, or
+    relative to a git worktree of the session. The last form counts only if the workspace has
+    no file at that path and exactly one worktree holds it."""
     checkout: str | None = None
     """The checkout to resolve `rev` in (agent/records/PLAN.md D252): a worktree's name as
     `HonestyInfo.worktrees` lists it (`agent-a1b2` for `.claude/worktrees/agent-a1b2`), its
@@ -570,7 +572,7 @@ class HonestyReviewResult(BaseModel):
     needs_person: bool = False
     """True if only a person can settle what `problem` names. That is the case for:
 
-    - a file the review cannot judge, or a file of a worktree outside the project;
+    - a file the review cannot judge;
     - no baseline, or `honesty.sufficient_trust` "user";
     - more files than one review may read, or git could not list the files.
 

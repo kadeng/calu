@@ -65,6 +65,10 @@ class PendingHonesty:
     """HEAD before a `clean_commit` ran; the commit is certified only if HEAD moved."""
     root: Path | None = None
     """The checkout a `clean_commit` runs in (D251); None for the session directory."""
+    marks_root: Path | None = None
+    """The root of the checkout at which the checkers of the call had their read tools
+    (`Session._step_root`); None for the session directory. A path in `marks` is read from
+    there (`calu.honesty.mark_place`)."""
     contracts: list[ContractChange] = field(default_factory=list[ContractChange])
     """For an edit with `honesty.dependents` on: the definitions whose signature or doc
     comment the edit changes (`calu.dependents.contract_changes`). After the edit succeeded,

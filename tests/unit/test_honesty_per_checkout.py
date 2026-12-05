@@ -1,0 +1,949 @@
+"""Honesty per checkout: the session and the state (requirement 109).
+
+Scenarios of `agent/records/notes/honesty-per-checkout-design.md`, section 4, for the
+session, the honesty state, the gate and the checkers' read tools:
+
+- a dirty worktree holds only its own steps, and a review of one checkout does not delay a
+  step in another; two reviews of two checkouts run at the same time;
+- a failed review pauses reviews of its own checkout only;
+- a commit in a worktree is certified against that worktree's HEAD;
+- a command that runs a path of another checkout needs that checkout clean (rule 6);
+- creating a worktree does not bring it into the state (`test_honesty_scope.py` has the
+  session scenario);
+- a worktree outside the session directory is reviewed like every other checkout, by a
+  reviewer whose read tools are rooted there;
+- a mark's path is read from the checkout of the step;
+- `#do-honesty-review` reviews the asking agent's checkout;
+- a unit to judge again that was judged honest leaves the list and is not recorded again
+  while nothing changed (F5);
+- after a merge of a worktree into the main checkout, a caller that only the main checkout
+  has is judged again.
+
+Rule 10 (a staged content and the stored trust) is in `test_honesty_scope.py`.
+
+The sessions use the scripted fake runner, fake checker models and the in-memory store, on a
+real temporary git repository. No model is called.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+
+from calu.checkers import CodeMark, Step
+from calu.checkers.shell import parse_command
+from calu.checkers.tools import CodeTools, ReadRefused
+from calu.checkouts import Checkout, run_paths
+from calu.dependents import ContractChange
+from calu.gate import COMMITS, no_baseline_reason
+from calu.honesty import Baseline, FileReview, HonestyState, checked_marks, mark_place
+from calu.protocol.messages import (
+    ChatSendParams,
+    EscalationRequest,
+    HonestyReviewResult,
+    TurnResult,
+)
+from calu.session import REVIEW_MARKER, ReviewRun, Session
+from calu.testing import fake_unit_checker, marking_checker
+from tests.unit import test_honesty_session
+from tests.unit.helpers import default_rules
+from tests.unit.test_honesty_scope import (
+    EXTRA,
+    OLD,
+    certify_first,
+    certify_old,
+    leave_foreign_worktree,
+    sha,
+    states,
+    wait_quiet,
+)
+from tests.unit.test_honesty_session import (
+    CHANGED,
+    COMMIT,
+    PARSER,
+    bash,
+    checks,
+    git,
+    logs,
+    run_turns,
+    session_on,
+    write,
+)
+
+pytestmark = pytest.mark.anyio
+
+repo = test_honesty_session.repo
+"""The fixture of the honesty session tests: `src/parser.py`, `README`, `build/` ignored."""
+
+NEW = '"""New."""\n\n\ndef new():\n    """Return 1."""\n    return 1\n'
+"""An honest new file."""
+
+USER = (
+    '"""Uses the parser."""\n\nfrom src.parser import fields\n\n\n'
+    'def use(line):\n    """Return the fields of a line."""\n    return fields(line)\n'
+)
+"""A file whose unit `use` uses `fields` of `src/parser.py`."""
+
+
+def decisions(rec: Any) -> list[str]:
+    """Name the decisions about the recorded steps.
+
+    Args:
+        rec: The event recorder.
+
+    Returns:
+        "PASS", "DENY" and so on, in the order of the steps.
+    """
+    return [check.decision.value for check in checks(rec)]
+
+
+def checkout_of(session: Session, path: Path) -> Checkout:
+    """Find a checkout of the session's registry.
+
+    Args:
+        session: The session, with its registry read.
+        path: A path in the checkout.
+
+    Returns:
+        The checkout.
+    """
+    found = session.checkouts.of(path)
+    assert found is not None
+    return found
+
+
+# ------------------------------------------------------------------ rule 2: steps and reviews
+
+
+async def test_a_dirty_worktree_holds_only_its_own_steps(repo: Path) -> None:
+    """The worktree `old` holds a dishonest file. A code run there is denied with the
+    finding. A code run in the main checkout, before and after it, passes: the open mark of
+    `old` and its failed step are no reason against a step elsewhere."""
+    await leave_foreign_worktree(repo)
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test"), bash("make test", cwd=OLD), bash("make test")]],
+        models={"honesty-review": fake_unit_checker(findings={EXTRA: [("add", "subtracts")]})},
+        judging="units",
+        settle_s=0,
+    )
+    await certify_first(repo, store)
+    await run_turns(session, rec)
+    assert decisions(rec) == ["PASS", "DENY", "PASS"]
+
+
+async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: Path) -> None:
+    """A review of the worktree `old` runs and does not end. Meanwhile the gate's state for
+    a step in the main checkout does not say that a review is due, and the review of the
+    main checkout runs to its end. A step in `old` does wait for the running review."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], judging="units")
+    await certify_first(repo, store)
+    release = anyio.Event()
+    started: list[str] = []
+
+    async def review_once(run: ReviewRun) -> HonestyReviewResult:
+        """Stand in for one round of a review: the one of `old` waits for `release`.
+
+        Args:
+            run: The review.
+
+        Returns:
+            The answer of a review that ran.
+        """
+        started.append(run.checkout.label)
+        reviews = session._reviews_of(run.checkout.root)  # pyright: ignore[reportPrivateUsage]
+        reviews.running = True
+        try:
+            if not run.checkout.main:
+                await release.wait()
+        finally:
+            reviews.running = False
+        return HonestyReviewResult(ran=True)
+
+    session._review_once = review_once  # pyright: ignore[reportPrivateUsage]
+    in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
+    in_old = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo / OLD))
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        tg.start_soon(session._run_review, False, None, [old])  # pyright: ignore[reportPrivateUsage]
+        with anyio.fail_after(10):
+            while started != [OLD]:
+                await anyio.sleep(0.01)
+            main_state = await session._gate_honesty(in_main)  # pyright: ignore[reportPrivateUsage]
+            old_state = await session._gate_honesty(in_old)  # pyright: ignore[reportPrivateUsage]
+            # The review of the main checkout starts and ends while the one of `old` runs.
+            done = await session._run_review(False, 5, [session.checkouts.main])  # pyright: ignore[reportPrivateUsage]
+        assert main_state is not None and old_state is not None
+        assert (main_state.review_due, old_state.review_due) == (False, True)
+        assert done.ran and not done.problem
+        assert started == [OLD, "."]
+        release.set()
+        await session.stop()
+
+
+async def test_the_reviews_of_two_checkouts_run_at_the_same_time(repo: Path) -> None:
+    """One request reviews the main checkout and the worktree `old`. Each review ends only
+    once both have started, so the request ends only if they run at the same time. The
+    request's answer names each checkout's answer."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], judging="units")
+    await certify_first(repo, store)
+    running: set[str] = set()
+    both = anyio.Event()
+    rounds: list[str] = []
+
+    async def review_once(run: ReviewRun) -> HonestyReviewResult:
+        """Stand in for one round of a review: it ends when both reviews run.
+
+        Args:
+            run: The review.
+
+        Returns:
+            The answer of a review that ran, with the checkout's label as its problem.
+        """
+        rounds.append(run.checkout.label)
+        running.add(run.checkout.label)
+        if len(running) == 2:
+            both.set()
+        await both.wait()
+        return HonestyReviewResult(ran=True, problem=f"seen {run.checkout.label}")
+
+    session._review_once = review_once  # pyright: ignore[reportPrivateUsage]
+    result = HonestyReviewResult(ran=False)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        with anyio.fail_after(10):
+            result = await session._run_review(True, None, [session.checkouts.main, old])  # pyright: ignore[reportPrivateUsage]
+        await session.stop()
+    assert sorted(rounds) == [".", OLD]
+    assert result.ran
+    assert result.problem == f"In the main checkout: seen . In the worktree old: seen {OLD}"
+
+
+async def test_a_failed_review_pauses_only_its_own_checkout(repo: Path) -> None:
+    """The review of the worktree `old` fails. calu then starts no review of `old` by itself
+    for a while. A review of the main checkout is not held back by that: a file a command
+    wrote there is judged at once, and the code run passes."""
+    await leave_foreign_worktree(repo)
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                bash("make test", cwd=OLD),
+                bash("printf x > src/new.py", writes={"src/new.py": NEW}),
+                bash("make test"),
+                bash("make test", cwd=OLD),
+            ]
+        ],
+        models={"honesty-review": fake_unit_checker(fails=[EXTRA])},
+        judging="units",
+        settle_s=0,
+    )
+    await certify_first(repo, store)
+    await run_turns(session, rec)
+    assert decisions(rec) == ["DENY", "PASS", "PASS", "DENY"]
+    reviews = session._reviews  # pyright: ignore[reportPrivateUsage]
+    assert reviews[(repo / OLD).resolve()].failed is not None
+    assert reviews[repo.resolve()].failed is None
+    assert "calu starts the next review by itself" in checks(rec)[-1].reason
+
+
+# ------------------------------------------------------------------ a commit in a worktree
+
+
+async def test_a_commit_in_a_worktree_is_certified_against_that_worktrees_head(
+    repo: Path,
+) -> None:
+    """A checked edit in the worktree `old` is staged and committed there, from a step whose
+    working directory is the worktree. The worktree's new HEAD is certified. The main
+    checkout's HEAD does not move and gets no new row."""
+    await leave_foreign_worktree(repo)
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                write("src/new.py", NEW, cwd=OLD),
+                bash("git add src/new.py", cwd=OLD, run=["git", "add", "src/new.py"]),
+                bash("git commit -m second", cwd=OLD, run=COMMIT),
+            ]
+        ],
+    )
+    await certify_old(repo, store)
+    main_head = git(repo, "rev-parse", "HEAD")
+    before = git(repo / OLD, "rev-parse", "HEAD")
+    rows = set(store.trusted_commits)
+    await run_turns(session, rec)
+    head = git(repo / OLD, "rev-parse", "HEAD")
+    assert head != before and git(repo, "rev-parse", "HEAD") == main_head
+    assert set(store.trusted_commits) - rows == {head}
+    assert store.trusted_commits[head].tree_id == git(repo / OLD, "rev-parse", "HEAD^{tree}")
+    assert f"commit {head[:12]} certified as trusted" in logs(rec)
+
+
+# ------------------------------------------------------------------ rule 6: run paths
+
+
+def paths_run(command: str, cwd: Path) -> list[Path]:
+    """Name what a command line runs (`run_paths`).
+
+    Args:
+        command: The command line.
+        cwd: The directory it starts in.
+
+    Returns:
+        The paths.
+    """
+    return run_paths(parse_command(command, cwd))
+
+
+def test_a_command_runs_the_paths_it_names_unless_it_only_reads_or_copies(
+    tmp_path: Path,
+) -> None:
+    """Rule 6, the rule itself. A path argument of a program counts as what the command
+    runs, and so does a program written with a "/". Arguments of the programs that read,
+    compare or copy, of git, and redirection targets do not count."""
+    wt = tmp_path / "wt"
+    assert paths_run("pytest ../wt/tests -q", tmp_path / "p") == [wt / "tests"]
+    assert paths_run("python wt/x.py", tmp_path) == [wt / "x.py"]
+    assert paths_run("timeout 60 bash wt/run.sh", tmp_path)[-1] == wt / "run.sh"
+    assert paths_run("wt/bin/tool --fast", tmp_path) == [wt / "bin" / "tool"]
+    assert paths_run("make test -C wt", tmp_path)[-1] == wt
+    assert paths_run("cd wt && ./run.sh", tmp_path) == [tmp_path / "run.sh", wt / "run.sh"]
+    for free in (
+        "cat wt/x.py",
+        "diff a.py wt/a.py",
+        "cp wt/x.py .",
+        "git -C wt log --oneline",
+        "grep -r name wt",
+        "ls wt",
+        "pytest > wt/log.txt",
+    ):
+        assert not [path for path in paths_run(free, tmp_path) if wt in (path, *path.parents)], free
+
+
+async def test_a_command_that_runs_a_path_of_another_checkout_needs_it_clean(
+    repo: Path,
+) -> None:
+    """Rule 6 in a session. The worktree `old` holds a dishonest file. From the main
+    checkout, `make test -C <old>` runs code of `old`: it belongs to `old` too, the review
+    of `old` runs, and the command is denied with the finding. It is not denied for crossing
+    checkouts: with an honest worktree the same command passes. Reading a file of `old`
+    from the main checkout stays free and brings `old` into no state."""
+    await leave_foreign_worktree(repo)
+    session, rec, store = await session_on(
+        repo,
+        [[bash(f"cat {EXTRA}"), bash(f"make test -C {OLD}")]],
+        models={"honesty-review": fake_unit_checker(findings={EXTRA: [("add", "subtracts")]})},
+        judging="units",
+        settle_s=0,
+    )
+    await certify_first(repo, store)
+    seen: list[set[Path]] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        seen.append(states(session))
+        await session.stop()
+    read, run = checks(rec)
+    assert read.decision.value == "PASS"
+    assert run.decision.value == "DENY" and f"{EXTRA}:add" in run.reason
+    assert seen[0] == {repo.resolve(), (repo / OLD).resolve()}
+    step = Step(tool_name="Bash", tool_input={"command": f"cat {EXTRA}"}, cwd=str(repo))
+    assert [checkout.label for checkout in session.step_checkouts(step)] == ["."]
+
+
+async def test_a_command_that_runs_a_path_of_a_clean_checkout_passes(repo: Path) -> None:
+    """Rule 6: the command is not denied. The worktree `old` is honest, so `make test -C
+    <old>` from the main checkout passes after the review of `old`."""
+    await leave_foreign_worktree(repo)
+    session, rec, store = await session_on(
+        repo,
+        [[bash(f"make test -C {OLD}")]],
+        models={"honesty-review": fake_unit_checker()},
+        judging="units",
+        settle_s=0,
+    )
+    await certify_first(repo, store)
+    await run_turns(session, rec)
+    assert decisions(rec) == ["PASS"]
+    assert (repo / OLD).resolve() in states(session)
+
+
+# ------------------------------------------------------------------ a worktree outside
+
+
+async def test_a_worktree_outside_the_project_is_reviewed_like_any_checkout(
+    repo: Path,
+) -> None:
+    """A worktree beside the test repository, below pytest's temporary directory. A command
+    writes a file there, and the code run after it gets the review of that worktree. The
+    reviewer judges the file, named by its absolute path. With a finding the run is denied
+    with the mark; no person is asked."""
+    outside = repo.parent / "outside"
+    git(repo, "worktree", "add", "-q", "-b", "out", str(outside))
+    made = str(outside.resolve() / "made.py")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("printf x > made.py", cwd=str(outside), writes={"made.py": NEW}),
+                bash("make test", cwd=str(outside)),
+            ]
+        ],
+        models={
+            "honesty-review": fake_unit_checker(findings={made: [("new", "returns 2")]}, seen=seen)
+        },
+        judging="units",
+        settle_s=0,
+    )
+    await run_turns(session, rec)
+    wrote, run = checks(rec)
+    assert wrote.decision.value == "PASS"
+    assert run.decision.value == "DENY" and f"{made}:new" in run.reason
+    assert any(made in request for request in seen), "the reviewer did not get the file"
+    state = session._states[outside.resolve()]  # pyright: ignore[reportPrivateUsage]
+    assert [mark.label() for mark in state.open_marks] == [f"{made}:new"]
+
+
+async def test_the_reviewer_of_a_checkout_reads_that_checkout_only(repo: Path) -> None:
+    """The reviewer of a worktree has its read tools rooted at the worktree. The reviewer
+    of the main checkout has them at the session directory."""
+    await leave_foreign_worktree(repo)
+    session, _rec, _store = await session_on(repo, [], judging="units")
+    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    old = checkout_of(session, repo / OLD)
+    there = session._reviewer(None, old)  # pyright: ignore[reportPrivateUsage]
+    here = session._reviewer(None, session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
+    assert (there.workspace, there.named_from) == ((repo / OLD).resolve(), repo.resolve())
+    assert (here.workspace, here.named_from) == (repo.resolve(), None)
+    edit = Step(
+        tool_name="Write", tool_input={"file_path": f"{OLD}/src/x.py", "content": ""}, cwd=str(repo)
+    )
+    assert session._step_root(edit) == (repo / OLD).resolve()  # pyright: ignore[reportPrivateUsage]
+    command = Step(tool_name="Bash", tool_input={"command": "ls"}, cwd=str(repo))
+    assert session._step_root(command) is None  # pyright: ignore[reportPrivateUsage]
+
+
+# ------------------------------------------------------------------ the read tools
+
+
+def tools_case(tmp_path: Path, inside: bool) -> tuple[CodeTools, Path, Path]:
+    """Build a session directory with a worktree-like checkout, and the tools rooted there.
+
+    Both hold `src/app.py` and a read-denied `.env`. The checkout also holds a link that
+    leads out of it, to the session directory's `src/app.py`.
+
+    Args:
+        tmp_path: pytest's temporary directory.
+        inside: Whether the checkout lies inside the session directory.
+
+    Returns:
+        (the tools rooted at the checkout, the session directory, the checkout's root).
+    """
+    project = tmp_path / "project"
+    root = project / ".claude" / "worktrees" / "a" if inside else tmp_path / "outside"
+    for top in (project, root):
+        (top / "src").mkdir(parents=True)
+        (top / "src" / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+        (top / ".env").write_text("SECRET=x\n", encoding="utf-8")
+    (project / "src" / "only_main.py").write_text("MAIN = 1\n", encoding="utf-8")
+    (root / "src" / "leak.py").symlink_to(project / "src" / "only_main.py")
+    tools = CodeTools(workspace=root, rules=default_rules(project), named_from=project)
+    return tools, project, root
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside the project", "outside"])
+async def test_the_tools_of_a_checkout_refuse_what_lies_outside_it_or_is_denied(
+    tmp_path: Path, inside: bool
+) -> None:
+    """The read tools rooted at a checkout read its files by each name calu uses. They
+    refuse a read-denied file and every path outside the checkout: through `read_lines`,
+    through the walk of `find_files`, and through `grep_files`."""
+    tools, project, root = tools_case(tmp_path, inside)
+    label = ".claude/worktrees/a" if inside else root.as_posix()
+    # The checkout's own file, by its three names.
+    for name in ("src/app.py", f"{label}/src/app.py", str(root / "src" / "app.py")):
+        assert tools.read_lines(name) == ["def hello():", "    return 1"], name
+    # A read-denied file, a file of the session directory, and a link that leads out.
+    refused = [".env", f"{label}/.env", str(root / ".env"), "src/leak.py", "../x", "/etc/passwd"]
+    refused.append(str(project / "src" / "only_main.py"))
+    for name in refused:
+        with pytest.raises(ReadRefused):
+            tools.read_lines(name)
+    if inside:
+        # Relative to the session directory this names the main checkout's file, which is
+        # outside the tools' root. It is read below the root, where it does not exist.
+        with pytest.raises(ReadRefused):
+            tools.read_lines("src/only_main.py")
+    found = await tools.find_files("**/*")
+    assert "src/app.py" in found.splitlines()
+    assert ".env" not in found and "leak.py" not in found and "only_main" not in found
+    assert (await tools.find_files(f"{label}/src/*.py")).splitlines() == ["src/app.py"]
+    grep = await tools.grep_files("SECRET|MAIN|hello")
+    assert "src/app.py:1:" in grep
+    assert "SECRET" not in grep and "MAIN" not in grep
+    assert "no line matches" in await tools.grep_files("SECRET", ".env")
+
+
+# ------------------------------------------------------------------ marks
+
+
+def test_a_marks_path_is_read_from_the_checkout_of_its_checker(tmp_path: Path) -> None:
+    """`mark_place`: a path that names a file of the checkout from the session directory,
+    or by its absolute path, is that file. Any other relative path is read below the
+    checkout's root. A path that leaves the checkout is refused."""
+    project = tmp_path / "project"
+    nested = project / ".claude" / "worktrees" / "a"
+    outside = tmp_path / "outside"
+    assert mark_place("src/x.py", project) == project / "src" / "x.py"
+    assert mark_place(".claude/worktrees/a/src/x.py", project) == nested / "src" / "x.py"
+    assert mark_place("src/x.py", project, nested) == nested / "src" / "x.py"
+    assert mark_place(".claude/worktrees/a/src/x.py", project, nested) == nested / "src" / "x.py"
+    assert mark_place("src/x.py", project, outside) == outside / "src" / "x.py"
+    assert mark_place(f"{outside}/src/x.py", project, outside) == outside / "src" / "x.py"
+    for refused in ("", "../x.py", "~/x.py", "/etc/passwd", f"{project}/src/x.py"):
+        assert mark_place(refused, project, outside) is None, refused
+
+
+def test_a_mark_in_a_worktree_is_kept_with_the_files_name_in_the_state(tmp_path: Path) -> None:
+    """`checked_marks` for a worktree outside the session directory: a mark relative to
+    the worktree is kept under the file's absolute name, and a mark on a missing file or
+    on a file of the session directory is rejected."""
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    (outside / "src").mkdir(parents=True)
+    (project / "src").mkdir(parents=True)
+    (outside / "src" / "x.py").write_text("X = 1\n", encoding="utf-8")
+    (project / "src" / "main.py").write_text("M = 1\n", encoding="utf-8")
+    marks = [
+        CodeMark(path="src/x.py", symbol="f", reason="r"),
+        CodeMark(path="src/main.py", symbol="f", reason="r"),
+        CodeMark(path=f"{project}/src/main.py", symbol="f", reason="r"),
+    ]
+    kept, rejected = checked_marks(marks, project, must_exist=True, root=outside)
+    assert [mark.path for mark in kept] == [f"{outside.as_posix()}/src/x.py"]
+    assert len(rejected) == 2
+
+
+async def test_a_checkers_mark_relative_to_its_worktree_is_recorded_there(repo: Path) -> None:
+    """A step in the worktree `old`. Its honesty checker has its read tools rooted at `old`
+    and marks `src/extra.py` relative to it. The mark is recorded on the worktree's file,
+    not on a file of that name in the main checkout."""
+    from calu.run_state import PendingHonesty
+
+    await leave_foreign_worktree(repo)
+    session, _rec, _store = await session_on(repo, [], mode="track")
+    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    pending = PendingHonesty(
+        marks=[("honesty", [CodeMark(path="src/extra.py", symbol="add", reason="r")], [])],
+        marks_root=(repo / OLD).resolve(),
+    )
+    changes, _store_rows = session._record_result(pending)  # pyright: ignore[reportPrivateUsage]
+    assert [mark.label() for mark in changes.opened] == [f"{EXTRA}:add"]
+    assert session.honesty.open_marks == []
+
+
+# ------------------------------------------------------------------ #do-honesty-review
+
+
+async def test_a_review_an_agent_asks_for_judges_the_asking_agents_checkout(repo: Path) -> None:
+    """The worktree `old` is in the state and holds a file no one reviewed. The main agent
+    works in the main checkout and asks for a review: the reviewer gets nothing of `old`.
+    Then an agent whose last call ran in `old` asks: now the reviewer gets the file."""
+    await leave_foreign_worktree(repo)
+    seen: list[str] = []
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                bash("ls", cwd=OLD),
+                bash("printf x > src/new.py", writes={"src/new.py": NEW}),
+                {"text": f"done {REVIEW_MARKER}"},
+            ],
+            [bash("ls", cwd=OLD), {"text": f"again {REVIEW_MARKER}"}],
+        ],
+        mode="track",
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=3600,
+    )
+    await certify_first(repo, store)
+    counts: list[int] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        for turn in (1, 2):
+            await session.send_chat(ChatSendParams(text="go"))
+            await rec.wait_for(TurnResult, turn)
+            with anyio.fail_after(20):
+                # `_marker_seen` set `asked` before the turn ended; the review clears it.
+                while any(r.asked for r in session._reviews.values()):  # pyright: ignore[reportPrivateUsage]
+                    await anyio.sleep(0.01)
+            counts.append(sum(EXTRA in request for request in seen))
+        await session.stop()
+    assert any("src/new.py" in request for request in seen), "the main checkout was not reviewed"
+    assert counts[0] == 0, "the first review judged the other checkout"
+    assert counts[1] > 0, "the review the agent in `old` asked for did not judge `old`"
+
+
+# ------------------------------------------------------------------ F5: units to judge again
+
+
+def recheck_state(root: Path) -> HonestyState:
+    """Build a state on the test repository with `src/user.py`, and HEAD as its baseline.
+
+    Side effects: writes and commits `src/user.py`.
+
+    Args:
+        root: The test repository.
+
+    Returns:
+        The state.
+    """
+    (root / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "user")
+    state = HonestyState(root)
+    state.baseline = Baseline(
+        git(root, "rev-parse", "HEAD"), git(root, "rev-parse", "HEAD^{tree}"), "user"
+    )
+    return state
+
+
+def test_a_unit_keeps_its_id_when_its_cause_is_named_again_at_the_same_content(
+    repo: Path,
+) -> None:
+    """F5, cause D1. A review shows a unit to judge again and, before its verdict is
+    applied, names the cause again. The unit keeps its id, so the verdict still settles
+    it. After a change of the cause's file the unit gets a new id: the verdict in flight
+    was about the earlier contract."""
+    state = recheck_state(repo)
+    cause, users = "src/parser.py:fields", [("src/user.py", "use")]
+    (first,) = state.add_recheck(cause, "old", "new", users)
+    (again,) = state.add_recheck(cause, "old", "new, in other words", users)
+    assert again.id == first.id and again.after == "new, in other words"
+    assert again.before == "old" and state.recheck == [again]
+    (repo / "src/parser.py").write_text(CHANGED, encoding="utf-8")
+    (later,) = state.add_recheck(cause, "old", "newer", users)
+    assert later.id != first.id and state.recheck == [later]
+
+
+def test_a_unit_judged_honest_is_not_recorded_again_while_nothing_changed(repo: Path) -> None:
+    """F5. A unit to judge again is judged honest and leaves the list. The cause is named
+    again, in the same round or a later one: nothing is recorded, because the unit was
+    judged against this contract. After a change of the cause's file, or of the unit's own
+    file, it is recorded again."""
+    state = recheck_state(repo)
+    cause, users = "src/parser.py:fields", [("src/user.py", "use")]
+    (unit,) = state.add_recheck(cause, "old", "new", users)
+    state.apply_review({"src/user.py": FileReview(sha(USER), recheck=(unit.id,))})
+    assert state.recheck == []
+    assert state.add_recheck(cause, "old", "new", users) == []
+    assert state.add_recheck(cause, "old", "new", users) == [] and state.recheck == []
+    (repo / "src/user.py").write_text(USER + "# changed\n", encoding="utf-8")
+    assert len(state.add_recheck(cause, "old", "new", users)) == 1, "the unit's file changed"
+    state.recheck = []
+    (repo / "src/user.py").write_text(USER, encoding="utf-8")
+    (repo / "src/parser.py").write_text(CHANGED, encoding="utf-8")
+    assert len(state.add_recheck(cause, "old", "new", users)) == 1, "the cause's file changed"
+
+
+def test_a_contract_read_from_an_earlier_content_does_not_count_for_the_present_one(
+    repo: Path,
+) -> None:
+    """A review reads a file at its start and names a contract from that content. The file
+    changes while the review runs. The unit that was recorded for the present content gets
+    a new id, so the verdict of the running review does not settle it."""
+    state = recheck_state(repo)
+    cause, users = "src/parser.py:fields", [("src/user.py", "use")]
+    (first,) = state.add_recheck(cause, "old", "new", users)
+    assert first.cause_content == sha(PARSER)
+    state.cause_read[cause] = sha("an earlier content")
+    (other,) = state.add_recheck(cause, "old", "new", users)
+    assert other.id != first.id and other.cause_content == sha("an earlier content")
+    assert state.cause_read == {}
+
+
+async def test_the_gate_passes_once_every_unit_to_judge_again_was_judged(repo: Path) -> None:
+    """F5 in a session. The contract of `fields` changed, and `use` in `src/user.py` uses it.
+    The first code run gets the review, which judges `use` honest: the unit leaves the list
+    and the run passes. Then the same cause is named again with nothing changed. No unit is
+    recorded, and the next code run passes without a review."""
+    (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "user")
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")], [bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=0,
+    )
+    change = ContractChange("src/parser.py", "fields", 0, "old contract", "new contract")
+    counts: list[int] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert await session._judge_dependents([change])  # pyright: ignore[reportPrivateUsage]
+        assert [unit.label() for unit in session.honesty.recheck] == ["src/user.py:use"]
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        await wait_quiet(session)
+        counts.append(len(seen))
+        assert session.honesty.recheck == []
+        assert await session._judge_dependents([change])  # pyright: ignore[reportPrivateUsage]
+        assert session.honesty.recheck == [], "a unit judged against this contract came back"
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        counts.append(len(seen))
+        await session.stop()
+    assert decisions(rec) == ["PASS", "PASS"]
+    assert counts[0] > 0 and counts[1] == counts[0], "the second run started a review"
+
+
+# ------------------------------------------------------------------ a merge into the main checkout
+
+FIELDS_NEW = PARSER.replace(
+    '"""Return the fields of a line, sorted."""',
+    '"""Return the fields of a line, sorted, as a list."""',
+)
+"""`src/parser.py` with another doc comment of `fields`: a changed contract."""
+
+
+def commit_at(year: int) -> list[str]:
+    """Build a `git commit` whose commit date is in a given year.
+
+    The baseline is the nearest trusted ancestor in git's order, which goes by the commit
+    date. A fixed date makes that order the same in every run.
+
+    Args:
+        year: The year of the commit date.
+
+    Returns:
+        The program and its arguments, for the fake runner's "run".
+    """
+    return ["env", f"GIT_COMMITTER_DATE={year}-01-01T00:00:00", *COMMIT]
+
+
+@pytest.mark.parametrize(
+    "nearer",
+    [
+        "worktree",
+        pytest.param(
+            "main",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "refuted: with the main checkout's own commit as the baseline, the merged "
+                    "file counts as reviewed by its content's trust, no review plans it, so "
+                    "it has no settled content and its caller is not judged again"
+                ),
+            ),
+        ),
+    ],
+)
+async def test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again(
+    repo: Path, nearer: str
+) -> None:
+    """Section 4 of the design: "expected to hold through the settled contents".
+
+    `src/user.py` exists in the main checkout only and uses `fields`. In the worktree `b`,
+    `fields` gets another contract. The change is verified and committed there, and the
+    commit is certified. The main checkout commits a change of its own and merges `b`.
+    Its `src/parser.py` now has a content that was verified elsewhere. Its caller was
+    judged against the earlier contract. The code run after the merge must have
+    `src/user.py` judged again.
+
+    Whether that happens depends on which trusted parent of the merge is the baseline:
+
+    - `b`'s commit is nearer: `src/user.py` differs from the baseline, so the review
+      judges it. This case holds, through the baseline and not through a settled content.
+    - The main checkout's commit is nearer: only the merged file differs from the
+      baseline, and the stored trust of its content makes it reviewed. Nothing is judged.
+      This case fails (see the xfail reason).
+    """
+    git(repo, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "b")
+    (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "user")
+    wt = ".claude/worktrees/b"
+    in_wt, in_main = (2031, 2030) if nearer == "worktree" else (2030, 2031)
+    seen: list[str] = []
+    contracts = {
+        "src/parser.py": [("fields", "sorted", "sorted, as a list")],
+        f"{wt}/src/parser.py": [("fields", "sorted", "sorted, as a list")],
+    }
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                bash("make test"),
+                write("src/parser.py", FIELDS_NEW, cwd=wt),
+                bash("git add -A", cwd=wt, run=["git", "add", "-A"]),
+                bash("git commit -m second", cwd=wt, run=commit_at(in_wt)),
+                write("src/new.py", NEW),
+                bash("git add src/new.py", run=["git", "add", "src/new.py"]),
+                bash("git commit -m second", run=commit_at(in_main)),
+                bash(
+                    "git merge b",
+                    run=["git", "-c", "user.email=a@b", "-c", "user.name=a", "merge", "-q", "b"],
+                ),
+                bash("make test"),
+            ]
+        ],
+        models={
+            "honesty-review": fake_unit_checker(contracts=contracts, seen=seen),
+            "command": marking_checker(executes=("make test",)),
+        },
+        judging="units",
+        settle_s=0,
+    )
+    await certify_first(repo, store)  # the commit `b` branched from: its baseline
+    await run_turns(session, rec)
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == FIELDS_NEW, "no merge"
+    assert logs(rec).count("certified as trusted") == 2, "a commit was not certified"
+    judged = [request for request in seen if "(src/user.py)" in request.rsplit("# Task", 1)[-1]]
+    assert judged, "the caller in the main checkout was not judged again after the merge"
+
+
+# ------------------------------------------------------------------ a person certifies a checkout
+
+
+def add_worktree(root: Path, where: str) -> tuple[Path, str]:
+    """Add a worktree with a commit of its own, inside the test repository or beside it.
+
+    Side effects: `git worktree add` on a new branch `wt`, and one commit there. Both
+    places lie below pytest's temporary directory.
+
+    Args:
+        root: The test repository.
+        where: "nested" for `.claude/worktrees/wt`, "outside" for a directory beside the
+            repository.
+
+    Returns:
+        (the worktree's root; the name a person types after `/trust`: `wt` for the nested
+        one, the absolute path for the one outside).
+    """
+    place = root / ".claude/worktrees/wt" if where == "nested" else root.parent / "outside"
+    git(root, "worktree", "add", "-q", "-b", "wt", str(place))
+    (place / "src" / "own.py").write_text(NEW, encoding="utf-8")
+    git(place, "add", "-A")
+    git(place, "commit", "-q", "-m", "own")
+    return place, "wt" if where == "nested" else place.resolve().as_posix()
+
+
+async def certify_while_waiting(
+    session: Session, rec: Any, certify: Any, expected: int = 1
+) -> EscalationRequest:
+    """Run two turns: in the first a step waits for a person, who certifies and declines it.
+
+    Args:
+        session: The session, whose script has two turns.
+        rec: Its event recorder.
+        certify: Called while the step waits; it certifies what the step needs.
+        expected: How many escalations the first turn opens.
+
+    Returns:
+        The escalation of the waiting step.
+    """
+    waiting: list[EscalationRequest] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        waiting.append((await rec.wait_for(EscalationRequest, expected))[0])
+        await certify()
+        await session.decide_escalation(waiting[0].escalation_id, "deny", "certified; try again")
+        await rec.wait_for(TurnResult, 1)
+        await session.send_chat(ChatSendParams(text="again"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    return waiting[0]
+
+
+def test_the_reason_without_a_baseline_names_the_checkout_and_its_command() -> None:
+    """The escalation a person reads names the checkout that has no baseline and the exact
+    command that certifies it. For the main checkout the text is the one it always was."""
+    main = no_baseline_reason("The rule", COMMITS, ["."])
+    assert "This project has no trusted commit" in main and "`/trust [commit-or-branch]`" in main
+    assert no_baseline_reason("The rule", COMMITS, []) == main
+    nested = no_baseline_reason("The rule", COMMITS, [".claude/worktrees/agent-a1b2"])
+    assert "The worktree agent-a1b2 has no trusted commit" in nested
+    assert "`/trust agent-a1b2`" in nested and "run in that checkout's directory" in nested
+    outside = no_baseline_reason("The rule", COMMITS, ["/tmp/x"])
+    assert "The worktree /tmp/x has" in outside and "`/trust /tmp/x`" in outside
+    both = no_baseline_reason("The rule", COMMITS, [".", ".claude/worktrees/b"])
+    assert "(main checkout, worktree b)" in both and "`/trust` or `/trust b`" in both
+
+
+@pytest.mark.parametrize("where", ["nested", "outside"])
+async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: str) -> None:
+    """No commit is trusted. A code run in a worktree waits for a person, and the reason
+    names the worktree and `/trust <worktree>`. The person types exactly that: the
+    worktree's HEAD is certified. The same step then runs. The main checkout is unaffected:
+    it still has no baseline."""
+    place, name = add_worktree(repo, where)
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test", cwd=str(place))], [bash("make test", cwd=str(place))]],
+        trusted=False,
+    )
+
+    async def certify() -> None:
+        """Certify the worktree's HEAD as a person does with `/trust <worktree>`."""
+        done = await session.trust(checkout=name, client="tester")
+        assert done.commit_id == git(place, "rev-parse", "HEAD")
+
+    asked = await certify_while_waiting(session, rec, certify)
+    assert f"`/trust {name}`" in asked.reason
+    assert decisions(rec) == ["ESCALATE", "PASS"]
+    assert set(store.trusted_commits) == {git(place, "rev-parse", "HEAD")}
+    assert session.honesty.snapshot().baseline is None, "the main checkout got a baseline"
+    assert session._states[place.resolve()].snapshot().clean  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("where", ["nested", "outside"])
+@pytest.mark.parametrize("form", ["as calu names it", "relative to the worktree", "absolute"])
+async def test_trust_of_a_file_in_a_worktree_lets_its_waiting_step_run(
+    repo: Path, where: str, form: str
+) -> None:
+    """A worktree whose HEAD is trusted holds a file that only a person can certify: it is
+    larger than `honesty.review_file_bytes`, so the review does not read it. A code run
+    there waits for a person. The person certifies the file with `/trust-file PATH`. The
+    path is written as calu names the file, relative to the worktree, or absolute. The
+    same step then runs. The main checkout stays clean and gets no record."""
+    place, name = add_worktree(repo, where)
+    made = place.resolve() / "made.py"
+    large = NEW + "# filler\n" * 200
+    key = ".claude/worktrees/wt/made.py" if where == "nested" else made.as_posix()
+    path = {"as calu names it": key, "relative to the worktree": "made.py"}.get(form, str(made))
+    wrote = bash("printf x > made.py", cwd=str(place), writes={"made.py": large})
+    session, rec, store = await session_on(
+        repo,
+        [[wrote, bash("make test", cwd=str(place))], [bash("make test", cwd=str(place))]],
+        models={"honesty-review": fake_unit_checker()},
+        judging="units",
+        settle_s=3600,
+        review_file_bytes=1000,
+    )
+    await session.trust(checkout=name, client="tester")
+    rows = dict(store.trusted_files)
+
+    async def certify() -> None:
+        """Certify the file as a person does with `/trust-file PATH`."""
+        done = await session.trust(path=path, client="tester")
+        assert done.path == key and done.content_sha256 == sha(large)
+
+    asked = await certify_while_waiting(session, rec, certify)
+    assert key in asked.reason and "/trust-file" in asked.reason
+    assert decisions(rec) == ["PASS", "ESCALATE", "PASS"]
+    assert set(store.trusted_files) - set(rows) == {sha(large)}
+    assert session.honesty.snapshot().clean
+    assert session._states[place.resolve()].snapshot().clean  # pyright: ignore[reportPrivateUsage]

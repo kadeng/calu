@@ -128,41 +128,82 @@ def diff_paths(diff: str) -> set[str]:
     return found
 
 
+def mark_place(path: str, workspace: Path, root: Path | None = None) -> Path | None:
+    """Find the file that a checker's mark names. Reads no file.
+
+    A checker's read tools are rooted at one checkout (`calu.checkers.tools.CodeTools`).
+    calu's own texts name a file relative to the session directory, or by its absolute path
+    for a worktree outside that directory. So a mark's path is read in this order:
+
+        an absolute path                 that file, if it lies in the checkout
+        a path that, read from the       that file
+        session directory, lies in
+        the checkout
+        any other relative path          the file below the checkout's root
+
+    Args:
+        path: The path as the checker wrote it.
+        workspace: The session directory, resolved.
+        root: The top directory of the checkout, resolved; None for the session directory.
+
+    Returns:
+        The file's absolute, normalised path; links are not resolved. None for an empty
+        path, a path with a `..` part, a path that starts with `~`, and an absolute path
+        outside the checkout.
+    """
+    text = path.strip()
+    top = workspace if root is None else root
+    written = PurePosixPath(text)
+    if not text or text.startswith("~") or ".." in written.parts:
+        return None
+    first = Path(os.path.normpath(workspace / text))
+    if first == top or top in first.parents:
+        return first
+    return None if written.is_absolute() else Path(os.path.normpath(top / text))
+
+
 def checked_marks(
-    marks: Sequence[CodeMark], workspace: Path, *, must_exist: bool
+    marks: Sequence[CodeMark], workspace: Path, *, must_exist: bool, root: Path | None = None
 ) -> tuple[list[CodeMark], list[str]]:
     """Keep the marks whose path calu may record, and name the rest.
 
     A mark is a field of a checker's structured answer: the model writes the path as text.
-    calu records a mark only for a path that is relative to the project and has no `..`
-    component. A mark that opens a spot must also name an existing file; marks are applied
-    after the tool call succeeded, so a file the step created exists by then. A mark that
-    clears a spot is checked for its shape only, because the file may have been deleted.
+    calu records a mark only for a path that names a file of the checkout and has no `..`
+    component (`mark_place` says how the path is read). A mark that opens a spot must also
+    name an existing file; marks are applied after the tool call succeeded, so a file the
+    step created exists by then. A mark that clears a spot is checked for its shape only,
+    because the file may have been deleted.
 
     Args:
         marks: The marks as the checker wrote them.
-        workspace: The project root; paths are read relative to it.
+        workspace: The session directory, resolved.
         must_exist: Whether the file has to exist (True for dirty marks, False for clean ones).
+        root: The top directory of the checkout the marks belong to, resolved; None for
+            the session directory.
 
     Returns:
-        (the marks to use, one message per rejected mark saying which mark and why). A
-        rejected mark is dropped and reported in the session's log.
+        (the marks to use; one message per rejected mark saying which mark and why). A kept
+        mark has its path relative to `workspace` with "/", or absolute for a file outside
+        it. A rejected mark is dropped and reported in the session's log.
     """
     kept: list[CodeMark] = []
     rejected: list[str] = []
     for mark in marks:
-        path = mark.path.strip()
-        if not path:
+        if not mark.path.strip():
             rejected.append("a mark without a path")
             continue
-        candidate = PurePosixPath(path)
-        if candidate.is_absolute() or path.startswith("~") or ".." in candidate.parts:
+        place = mark_place(mark.path, workspace, root)
+        if place is None:
             rejected.append(f"{mark.label()}: the path must be relative to the project")
             continue
-        if must_exist and not (workspace / path).is_file():
+        if must_exist and not place.is_file():
             rejected.append(f"{mark.label()}: there is no such file in the project")
             continue
-        kept.append(mark.model_copy(update={"path": str(candidate)}))
+        try:
+            name = place.relative_to(workspace).as_posix()
+        except ValueError:
+            name = place.as_posix()
+        kept.append(mark.model_copy(update={"path": name}))
     return kept, rejected
 
 
@@ -197,6 +238,10 @@ NOTE_RECHECK_UNITS = 6
 """How many units to judge again on a step's own files the note shows with the changed
 contract, before and now. With more on those files, none is shown that way, and a checked edit
 settles none of them: the honesty review judges them."""
+
+JUDGED_KEPT = 4096
+"""For how many units to judge again a state remembers that they were judged honest
+(`HonestyState._note_judged`); the oldest goes first."""
 
 NOTE_CONTRACT_CHARS = 700
 """The longest contract text (signature and doc comment) that the note shows for a unit to
@@ -435,6 +480,11 @@ class RecheckUnit:
     comment; for a module, its code that runs at import."""
     after: str
     """The contract of `cause` now; "" for a unit that was removed or renamed."""
+    cause_content: str = ""
+    """The SHA-256 of the content that the file of `cause` had when `after` was read from
+    it; "" when that is not known (the file is gone or cannot be read). While the file
+    keeps this content, the unit keeps its id when `cause` is named again
+    (`HonestyState.add_recheck`)."""
 
     def label(self) -> str:
         """Render the unit to judge again.
@@ -1166,20 +1216,234 @@ def content_ids(path: Path, object_format: str = "sha1") -> ContentIds | None:
     return ContentIds(plain.hexdigest(), blob.hexdigest())
 
 
+IGNORED_REMEMBERED = 50_000
+"""How many answers `IgnoredFiles` remembers before it forgets all of them."""
+
+
+class IgnoredFiles:
+    """Which files git ignores in a checkout, asked in batches and remembered.
+
+    `ignored` asks git about many files with one `git check-ignore`. An answer is remembered
+    with the state of everything it depends on:
+
+    - the `.gitignore` of the checkout's root and of every directory above the file inside
+      the checkout;
+    - the repository's `info/exclude` and the user's ignore file (`core.excludesFile`, or
+      `git/ignore` in the configuration directory);
+    - the checkout's index, because git ignores no file the index holds.
+
+    A later question costs one `stat` per such file and no git call while none of them
+    changed. An answer is remembered only if the last change of each of them is older than
+    `SETTLE_NS`. Where the three files of the last two points are is read from git once per
+    checkout and again when the checkout's `.git` entry changes. One instance serves every
+    thread of the process (`IGNORED`).
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing remembered."""
+        self._lock = threading.Lock()
+        self._answers: dict[tuple[str, str], tuple[tuple[object, ...], bool]] = {}
+        """(checkout root, path in it) -> (the state of what the answer depends on, ignored)."""
+        self._sources: dict[str, tuple[object, tuple[str, ...]]] = {}
+        """Checkout root -> (the state of its `.git` entry; the index, `info/exclude` and the
+        user's ignore file)."""
+
+    def ignored(self, root: Path, paths: Iterable[str]) -> set[str]:
+        """Return the files of a checkout that git ignores.
+
+        Side effects: runs `git check-ignore` once in `root` for the paths without a
+        remembered answer that still holds; if git refuses the batch because of one path (a
+        path behind a symbolic link), once per such path. The first call for a checkout
+        also runs `git rev-parse` and `git config`.
+
+        Args:
+            root: The checkout's top directory.
+            paths: Paths relative to `root`, with "/". The files need not exist.
+
+        Returns:
+            The paths git ignores. A file the index holds is not ignored, whatever the
+            patterns say. A path git cannot be asked about counts as not ignored, and so
+            does every path when `root` is in no repository or git is missing.
+        """
+        wanted = list(dict.fromkeys(paths))
+        if not wanted:
+            return set()
+        base = str(root)
+        try:
+            sources = self._sources_of(root)
+        except GitError:
+            return set()
+        states: dict[str, tuple[int, int, int, int] | None] = {}
+        settled = True
+
+        def state(file: str) -> tuple[int, int, int, int] | None:
+            """Read the state of one file an answer depends on, once per call of `ignored`.
+
+            Side effects: clears `settled` when the file changed less than `SETTLE_NS` ago.
+
+            Args:
+                file: The file's absolute path.
+
+            Returns:
+                Its `_signature`; None if it does not exist or cannot be read.
+            """
+            nonlocal settled
+            if file not in states:
+                try:
+                    states[file] = _signature(os.stat(file))
+                except OSError:
+                    states[file] = None
+                seen = states[file]
+                settled = settled and (seen is None or _settled(seen))
+            return states[file]
+
+        def depends(path: str) -> tuple[object, ...]:
+            """Collect the states of everything the answer for one path depends on.
+
+            Args:
+                path: The path relative to `root`.
+
+            Returns:
+                The states (`state`) of the `.gitignore` of `root` and of every directory
+                between `root` and the path, then of the files of `sources`.
+            """
+            parts = path.split("/")[:-1]
+            folders = [base] + [base + "/" + "/".join(parts[: n + 1]) for n in range(len(parts))]
+            return (
+                *(state(folder + "/.gitignore") for folder in folders),
+                *(state(source) for source in sources),
+            )
+
+        found: set[str] = set()
+        ask: dict[str, tuple[object, ...]] = {}
+        with self._lock:
+            for path in wanted:
+                now = depends(path)
+                known = self._answers.get((base, path))
+                if known is not None and known[0] == now:
+                    if known[1]:
+                        found.add(path)
+                else:
+                    ask[path] = now
+        if not ask:
+            return found
+        answers = self._ask(root, list(ask))
+        with self._lock:
+            if len(self._answers) + len(answers) > IGNORED_REMEMBERED:
+                self._answers.clear()
+            for path, answer in answers.items():
+                if settled:
+                    self._answers[base, path] = (ask[path], answer)
+                else:
+                    self._answers.pop((base, path), None)
+                if answer:
+                    found.add(path)
+        return found
+
+    def _ask(self, root: Path, paths: Sequence[str]) -> dict[str, bool]:
+        """Ask git which of some paths it ignores.
+
+        Args:
+            root: The checkout's top directory.
+            paths: Paths relative to it; not empty.
+
+        Returns:
+            Path -> whether git ignores it, for every path git answered for. A path that git
+            refuses alone is missing.
+        """
+        try:
+            said = run_git(
+                root,
+                ["check-ignore", "-z", "--stdin"],
+                accept=(0, 1),
+                stdin=b"\0".join(os.fsencode(path) for path in paths) + b"\0",
+            )
+        except GitError:
+            if len(paths) == 1:
+                return {}
+            answers: dict[str, bool] = {}
+            for path in paths:
+                answers.update(self._ask(root, [path]))
+            return answers
+        named = {os.fsdecode(raw) for raw in said.split(b"\0") if raw}
+        return {path: path in named for path in paths}
+
+    def _sources_of(self, root: Path) -> tuple[str, ...]:
+        """Find the files outside the working tree that decide what git ignores in a checkout.
+
+        Side effects: for a checkout not asked about before, and after its `.git` entry
+        changed, runs `git rev-parse` and `git config` in `root`.
+
+        Args:
+            root: The checkout's top directory.
+
+        Returns:
+            The absolute paths of the checkout's index, the repository's `info/exclude` and
+            the user's ignore file. Without `core.excludesFile` the last is `git/ignore` in
+            `$XDG_CONFIG_HOME`, or in `~/.config`, of this process. When `root` is a
+            directory below the top of its working tree, the list also holds the
+            `.gitignore` of every directory above `root` up to that top.
+
+        Raises:
+            GitError: If git could not be asked, or `root` is in no repository.
+        """
+        base = str(root)
+        try:
+            entry: object = _signature(os.lstat(base + "/.git"))
+        except OSError:
+            entry = None
+        with self._lock:
+            known = self._sources.get(base)
+        if known is not None and known[0] == entry:
+            return known[1]
+        named = run_git(
+            root,
+            ["rev-parse", "--git-path", "index", "--git-path", "info/exclude", "--show-toplevel"],
+        ).splitlines()
+        found = [os.path.join(base, os.fsdecode(line)) for line in named[:2]]
+        top = os.fsdecode(named[2]) if len(named) > 2 else base
+        above = os.path.dirname(os.path.realpath(base))
+        while above == top or above.startswith(top.rstrip("/") + "/"):
+            found.append(os.path.join(above, ".gitignore"))
+            if above == top:
+                break
+            above = os.path.dirname(above)
+        own = os.fsdecode(
+            run_git(root, ["config", "--type=path", "--get", "core.excludesFile"], accept=(0, 1))
+        ).strip()
+        if not own:
+            home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+            own = os.path.join(home, "git", "ignore")
+        sources = (*found, own)
+        with self._lock:
+            self._sources[base] = (entry, sources)
+        return sources
+
+
+IGNORED = IgnoredFiles()
+"""What git ignores, remembered for the whole process (`ExcludedFiles.reason`)."""
+
+
 @dataclass(frozen=True)
 class ExcludedFiles:
-    """Which files the honesty checks leave out (requirement 103).
+    """Which files the honesty checks leave out (requirements 103 and 109).
 
-    The rules come from `honesty.excluded_extensions` and `honesty.excluded_paths`. A file is
-    left out when one of these holds:
+    The rules come from `honesty.excluded_extensions`, `honesty.excluded_paths`,
+    `honesty.exclude_hidden` and `honesty.exclude_ignored`. A file is left out when one of
+    these holds:
 
     - Its path matches a pattern of `paths` (`re.search`), e.g. `^docs/`.
+    - With `hidden`: a part of its path, counted from the root of its checkout, starts with a
+      dot, such as `.github/workflows/ci.yml` or `.envrc`.
     - Its name ends in one of `extensions` (`README.md`, `logo.PNG`), and it is no program
       (`is_program`): no execute permission bit, and its content does not start with one of
       `PROGRAM_MAGIC`. So `run.md` with the execute bit counts, and so does `tool.txt` that
       starts with `#!`.
+    - With `ignored`: git ignores the file in its checkout (`IgnoredFiles`).
 
-    A missing file, or a path that is no regular file, is judged by its name alone.
+    `hidden` and `ignored` apply only to a file inside its checkout. A file outside every
+    checkout, such as a shell profile, is not left out by them. A missing file, or a path
+    that is no regular file, is judged by its name alone.
     """
 
     extensions: frozenset[str] = frozenset(DEFAULT_EXCLUDED_EXTENSIONS)
@@ -1187,15 +1451,27 @@ class ExcludedFiles:
     paths: tuple[re.Pattern[str], ...] = ()
     """Patterns searched in the path relative to the root of the file's checkout (the project
     directory for the main checkout), with "/"."""
+    hidden: bool = True
+    """`honesty.exclude_hidden`: leave out files in hidden paths."""
+    ignored: bool = True
+    """`honesty.exclude_ignored`: leave out files that git ignores."""
 
     @classmethod
-    def of(cls, extensions: Sequence[str], paths: Sequence[str]) -> ExcludedFiles:
-        """Build the rules from the two settings.
+    def of(
+        cls,
+        extensions: Sequence[str],
+        paths: Sequence[str],
+        hidden: bool = True,
+        ignored: bool = True,
+    ) -> ExcludedFiles:
+        """Build the rules from the four settings.
 
         Args:
             extensions: `honesty.excluded_extensions`, as the configuration normalised them
                 (".md"); a missing dot and upper case are accepted here too.
             paths: `honesty.excluded_paths`.
+            hidden: `honesty.exclude_hidden`.
+            ignored: `honesty.exclude_ignored`.
 
         Returns:
             The rules.
@@ -1204,32 +1480,98 @@ class ExcludedFiles:
             re.error: If a pattern does not compile (the configuration checks them first).
         """
         normal = frozenset("." + one.strip().lower().removeprefix(".") for one in extensions)
-        return cls(normal, tuple(re.compile(one) for one in paths))
+        return cls(normal, tuple(re.compile(one) for one in paths), hidden, ignored)
 
-    def reason(self, workspace: Path, key: str, matched: str | None = None) -> str:
+    def reason(
+        self, workspace: Path, key: str, matched: str | None = None, *, listed: bool = False
+    ) -> str:
         """Tell whether a file is left out of the honesty checks, and by which setting.
+
+        Side effects: with `ignored`, may run git for a file that no other rule leaves out
+        (`IgnoredFiles.ignored`), unless `listed` is set.
 
         Args:
             workspace: The directory `key` is relative to.
-            key: The file's path relative to it, with "/".
-            matched: The path the patterns of `paths` are searched in: the file's path
-                relative to the root of its checkout, so that `^docs/` also leaves out the
-                `docs/` of a worktree below the project (`HonestyState.own_path`). None
-                searches `key`.
+            key: The file's path relative to it, with "/"; absolute for a file outside it.
+            matched: The file's path relative to the root of its checkout
+                (`HonestyState.own_path`). The patterns of `paths` are searched in it, so
+                that `^docs/` also leaves out the `docs/` of a worktree below the project,
+                and `hidden` looks at its parts. None takes `key`, with `workspace` as the
+                checkout's root.
+            listed: True if the caller took the file from git's list of the checkout's
+                tracked and not ignored files (`git ls-files --cached --others
+                --exclude-standard`). Git ignores no such file, so it is not asked.
 
         Returns:
-            The setting that leaves the file out, such as "honesty.excluded_paths `^docs/`"
-            or "honesty.excluded_extensions `.md`"; "" if the file is not left out.
+            The setting that leaves the file out, such as "honesty.excluded_paths `^docs/`",
+            "honesty.exclude_hidden `.github`", "honesty.excluded_extensions `.md`" or
+            "honesty.exclude_ignored"; "" if the file is not left out.
         """
+        own = key if matched is None else matched
         for pattern in self.paths:
-            if pattern.search(key if matched is None else matched):
+            if pattern.search(own):
                 return f"honesty.excluded_paths `{pattern.pattern}`"
+        root = _checkout_root(workspace, key, own) if self.hidden or self.ignored else None
+        if self.hidden and root is not None:
+            for part in own.split("/"):
+                if part.startswith(".") and part not in (".", ".."):
+                    return f"honesty.exclude_hidden `{part}`"
         suffix = PurePosixPath(key).suffix.lower()
-        if not suffix or suffix not in self.extensions:
-            return ""
-        if is_program(workspace / key):
-            return ""
-        return f"honesty.excluded_extensions `{suffix}`"
+        if suffix and suffix in self.extensions and not is_program(workspace / key):
+            return f"honesty.excluded_extensions `{suffix}`"
+        if self.ignored and root is not None and not listed and IGNORED.ignored(root, [own]):
+            return "honesty.exclude_ignored"
+        return ""
+
+    def prepare(self, workspace: Path, files: Iterable[tuple[str, str | None]]) -> None:
+        """Ask git about many files at once, so that `reason` needs no git call for each.
+
+        Does nothing unless `ignored` is set. Files that `hidden` or a pattern of `paths`
+        leaves out are not asked about.
+
+        Side effects: one `git check-ignore` per checkout root (`IgnoredFiles.ignored`).
+
+        Args:
+            workspace: The directory the keys are relative to.
+            files: (`key`, `matched`) per file, as `reason` takes them.
+        """
+        if not self.ignored:
+            return
+        asked: dict[Path, list[str]] = {}
+        for key, matched in files:
+            own = key if matched is None else matched
+            root = _checkout_root(workspace, key, own)
+            if root is None or any(pattern.search(own) for pattern in self.paths):
+                continue
+            if self.hidden and any(part.startswith(".") for part in own.split("/")):
+                continue
+            asked.setdefault(root, []).append(own)
+        for root, paths in asked.items():
+            IGNORED.ignored(root, paths)
+
+
+def _checkout_root(workspace: Path, key: str, own: str) -> Path | None:
+    """Find the root of a file's checkout from its two names.
+
+    Args:
+        workspace: The directory `key` is relative to.
+        key: The file's path relative to it, with "/", or absolute.
+        own: The file's path relative to the root of its checkout, with "/".
+
+    Returns:
+        The directory that `own` is relative to: `workspace` when both names are equal, else
+        the file's path without `own` at its end. None when the names do not fit that way:
+        `own` is absolute or leaves its root with "..", or the file's path does not end in
+        it. Such a file lies in no known checkout.
+    """
+    if own.startswith("/") or ".." in own.split("/"):
+        return None
+    if own == key:
+        return workspace
+    whole = os.path.normpath(os.path.join(str(workspace), key))
+    if not whole.endswith("/" + own):
+        return None
+    return Path(whole[: -len(own) - 1])
 
 
 def is_program(path: Path) -> bool:
@@ -1746,39 +2088,6 @@ def combine_snapshots(
     )
 
 
-def merge_plans(plans: Sequence[ReviewPlan]) -> ReviewPlan:
-    """Combine the review plans of several checkouts into one honesty review (D251).
-
-    Args:
-        plans: One plan per checkout, the step's own checkout first; at least one.
-
-    Returns:
-        The first plan itself if there is one. Otherwise one plan with the first plan's
-        baseline if every plan has one (else None), every file of every plan sorted by path,
-        the counts added, and "review required" if any plan required one. If a plan has a
-        `problem`, the result has only that problem and the total count.
-    """
-    if len(plans) == 1:
-        return plans[0]
-    bases = [plan.baseline for plan in plans]
-    base = bases[0] if all(one is not None for one in bases) else None
-    count = sum(plan.count for plan in plans)
-    problem = next((plan.problem for plan in plans if plan.problem), "")
-    if problem:
-        return ReviewPlan(base, count=count, problem=problem)
-    return ReviewPlan(
-        base,
-        count=count,
-        files=tuple(sorted((one for plan in plans for one in plan.files), key=lambda f: f.path)),
-        shortcuts={key: value for plan in plans for key, value in plan.shortcuts.items()},
-        generated=tuple(sorted(one for plan in plans for one in plan.generated)),
-        skipped=tuple(one for plan in plans for one in plan.skipped),
-        verified_already=sum(plan.verified_already for plan in plans),
-        seen={key: value for plan in plans for key, value in plan.seen.items()},
-        review_required=any(plan.review_required for plan in plans),
-    )
-
-
 def _locked[**P, R](
     method: Callable[Concatenate[HonestyState, P], R],
 ) -> Callable[Concatenate[HonestyState, P], R]:
@@ -1919,6 +2228,16 @@ class HonestyState:
         """Path -> the id the next mark or unit to judge again would have got when the last
         edit of the file reached the gate (`expect_edit`). Units of the file with a smaller id
         existed then."""
+        self.cause_read: dict[str, str] = {}
+        """Changed unit ("path:dotted.name") -> the SHA-256 of the content its contract was
+        read from. A caller that read the contract from an earlier content of the file (an
+        honesty review) sets the entry before `add_recheck`, which takes it. Without an
+        entry `add_recheck` hashes the file as it is."""
+        self._judged_against: OrderedDict[tuple[str, str, str], tuple[str, str]] = OrderedDict()
+        """(changed unit, file, unit) -> (the SHA-256 of the changed unit's file, the SHA-256
+        of the unit's own file) for each unit to judge again that was judged honest
+        (`_note_judged`). While both files keep these contents, `add_recheck` does not
+        record the unit for that changed unit again. At most `JUDGED_KEPT` entries."""
         self.watched: set[str] = set()
         """Files git does not list (ignored, or outside the repository) that the session wrote
         or a person named. calu does not search for others."""
@@ -1935,8 +2254,9 @@ class HonestyState:
         sets it from `honesty.generated_paths` and `honesty.generated_contents`."""
         self.excluded_files = ExcludedFiles()
         """Which files the honesty checks leave out (`left_out`); `Session._refresh_trust`
-        sets it from `honesty.excluded_extensions` and `honesty.excluded_paths`. Until then it
-        holds the defaults of those settings."""
+        sets it from `honesty.excluded_extensions`, `honesty.excluded_paths`,
+        `honesty.exclude_hidden` and `honesty.exclude_ignored`. Until then it holds the
+        defaults of those settings."""
         self.file_bytes = REVIEW_FILE_BYTES
         """The largest text for the reviewer of one file (`review_plan`).
         `Session._refresh_trust` copies `honesty.review_file_bytes` into it."""
@@ -1998,38 +2318,82 @@ class HonestyState:
 
     # ------------------------------------------------------------------ paths and contents
 
-    def left_out(self, key: str) -> bool:
+    def left_out(self, key: str, listed: bool = False) -> bool:
         """Tell whether the honesty checks leave a file out.
 
         Two rules leave a file out. One is the `excluded` directories: calu's own output, a
         directory itself or a file below it. The other is `excluded_files`, which holds the
-        rules built from the settings `honesty.excluded_extensions` and
-        `honesty.excluded_paths` (`ExcludedFiles.reason`). A left-out file is never
-        unreviewed, and no review reads it. No mark on it is kept (`record`, `close_stale`),
-        and no unit in it is judged again.
+        rules built from the settings `honesty.excluded_extensions`,
+        `honesty.excluded_paths`, `honesty.exclude_hidden` and `honesty.exclude_ignored`
+        (`ExcludedFiles.reason`). A left-out file is never unreviewed, and no review reads
+        it. No mark on it is kept (`record`, `close_stale`), and no unit in it is judged
+        again.
+
+        Side effects: as `left_out_reason`.
 
         Args:
             key: The file's name in the state (`key`).
+            listed: As for `left_out_reason`.
 
         Returns:
             True if the file is left out.
         """
-        return self.left_out_reason(key) != ""
+        return self.left_out_reason(key, listed) != ""
 
-    def left_out_reason(self, key: str) -> str:
+    def left_out_reason(self, key: str, listed: bool = False) -> str:
         """Say why the honesty checks leave a file out (`left_out`).
+
+        Side effects: with `honesty.exclude_ignored` on, may run git once to learn whether
+        git ignores the file (`ExcludedFiles.reason`). The answer is remembered while the
+        ignore files and the index stay as they are. `listed` avoids the call, and
+        `prepare_left_out` asks for many files at once.
 
         Args:
             key: The file's name in the state (`key`).
+            listed: True if the caller took the file from git's list of this checkout's
+                tracked and not ignored files (`git ls-files --cached --others
+                --exclude-standard`). Git ignores no such file, so it is not asked.
 
         Returns:
-            The rule that leaves the file out, such as "calu's own output in `agent/traces`"
-            or "honesty.excluded_extensions `.md`"; "" if the file is not left out.
+            The rule that leaves the file out, such as "calu's own output in `agent/traces`",
+            "honesty.excluded_extensions `.md`", "honesty.exclude_hidden `.github`" or
+            "honesty.exclude_ignored"; "" if the file is not left out.
         """
         for path in self.excluded:
             if key == path or key.startswith(path + "/"):
                 return f"calu's own output in `{path}`"
-        return self.excluded_files.reason(self.workspace, key, self.own_path(key))
+        return self.excluded_files.reason(self.workspace, key, self.own_path(key), listed=listed)
+
+    def prepare_left_out(self, keys: Iterable[str]) -> None:
+        """Learn in one git call which of many files git ignores, before `left_out` is asked.
+
+        For a caller that asks `left_out` or `left_out_reason` for many files that it did
+        not take from git's list. Does nothing while `honesty.exclude_ignored` is off.
+
+        Side effects: one `git check-ignore` in the checkout (`ExcludedFiles.prepare`).
+
+        Args:
+            keys: The files' names in the state (`key`).
+        """
+        self.excluded_files.prepare(self.workspace, ((key, self.own_path(key)) for key in keys))
+
+    def _counted(self, found: Collection[str], listed: Collection[str]) -> list[str]:
+        """Return the files that the honesty checks do not leave out.
+
+        Side effects: at most one git call, for the files of `found` that are not in
+        `listed` (`prepare_left_out`).
+
+        Args:
+            found: The files' names in the state (`key`).
+            listed: The names git is not asked about, because it does not ignore them: git's
+                list of this checkout's files holds them, or `unreviewed` returned them,
+                which names no ignored file while `honesty.exclude_ignored` is on.
+
+        Returns:
+            The names of `found` without the files that are left out (`left_out`), sorted.
+        """
+        self.prepare_left_out(key for key in found if key not in listed)
+        return sorted(key for key in found if not self.left_out(key, key in listed))
 
     def own_path(self, key: str) -> str:
         """Return a file's path relative to the root of this state's checkout.
@@ -2343,10 +2707,18 @@ class HonestyState:
     def _staged_source(self, key: str, blob: str) -> TrustSource | None:
         """Tell by which source a staged or committed content of a file counts as reviewed.
 
-        The content counts if this session verified a content with this blob id, if it is
-        empty (`_blob_source`), or if `trusted_hashes` holds its SHA-256 with a sufficient
-        source. A file with a settled content (`settled`) is the exception: then only that
-        content counts, because the code that uses the file was judged against it
+        The content counts in two cases:
+
+        - This session verified a content with this blob id, or the content is empty
+          (`_blob_source`).
+        - The working file has this content now, and `trusted_hashes` holds its SHA-256
+          with a sufficient source. A stored trust says that the content was judged honest
+          somewhere. It does not say that the code of this checkout that uses the file was
+          judged against it. So it counts only for the content that the checkout's files
+          have (requirement 109, rule 10).
+
+        A file with a settled content (`settled`) is the exception: then only that content
+        counts, because the code that uses the file was judged against it
         (`agent/records/notes/honesty-worktree-misattribution.md`, F8.4).
 
         Args:
@@ -2357,17 +2729,20 @@ class HonestyState:
             The source; None if the content does not count, or its SHA-256 is needed and
             git cannot give it.
         """
+        ids = self._content(key)
+        present = ids if ids is not None and ids.blob == blob else None
         settled = self.settled.get(key)
-        sha256 = self.shared.blob_sha256.get(blob)
-        if sha256 is None and (settled is not None or blob not in self._verified_blobs):
-            self._hash_blobs([blob])
-            sha256 = self.shared.blob_sha256.get(blob)
-        if settled is not None and (sha256 is None or sha256 != settled):
-            return None
+        if settled is not None:
+            sha256 = present.sha256 if present else self.shared.blob_sha256.get(blob)
+            if sha256 is None:
+                self._hash_blobs([blob])
+                sha256 = self.shared.blob_sha256.get(blob)
+            if sha256 != settled:
+                return None
         source = self._blob_source(blob)
-        if source is not None or sha256 is None:
+        if source is not None or present is None:
             return source
-        stored = self.trusted_hashes.get(sha256)
+        stored = self.trusted_hashes.get(present.sha256)
         return stored if sufficient(stored, self.sufficient_trust) else None
 
     def _remember_verified(self, key: str, record: Verified) -> None:
@@ -2551,7 +2926,8 @@ class HonestyState:
         A verified edit also removes the units to judge again (`recheck`) of that file that
         existed when `expect_edit` ran, if they were at most `NOTE_RECHECK_UNITS`: the note
         then showed the honesty checker each of them with the changed contract, before and
-        now. More than that, and units recorded since, stay for the honesty review.
+        now. More than that, and units recorded since, stay for the honesty review. The
+        removed units are remembered as judged honest (`_note_judged`).
 
         A mark the checkers left on the file is separate: a file with an open mark is
         dishonest whatever is recorded here (`record`), and `storable` hands out nothing for
@@ -2587,6 +2963,7 @@ class HonestyState:
         seen_before = self._recheck_seen.pop(key, 0)
         shown_ids = {unit.id for unit in self.recheck if unit.path == key and unit.id < seen_before}
         if len(shown_ids) <= NOTE_RECHECK_UNITS:
+            self._note_judged((unit for unit in self.recheck if unit.id in shown_ids), ids.sha256)
             self.recheck = [unit for unit in self.recheck if unit.id not in shown_ids]
         return record
 
@@ -2608,6 +2985,41 @@ class HonestyState:
             self.shared.texts.put(sha256, data.decode("utf-8"))
         except UnicodeDecodeError:
             return
+
+    @_locked
+    def certified_by_person(self, path: str | Path, sha256: str) -> bool:
+        """Record that a person certified a file's present content in this session.
+
+        A person names the file of this checkout and vouches for the content it has now
+        (`/trust-file PATH`). That is the one way to settle a file that no review can
+        judge. So the content becomes the file's verified content with the source "user".
+        If the file has a settled content (`settled`), the certified content becomes the
+        settled one. Without that, the file would stay unreviewed under `honesty.judging`
+        "units", and the certification would unblock nothing.
+
+        The code that uses the file is not judged again for this: the person's
+        certification stands for it. A stored "user" row alone does not move a settled
+        content. Only this call does, for the file the person named.
+
+        Args:
+            path: The file; absolute, or relative to the workspace.
+            sha256: The SHA-256 the person certified.
+
+        Returns:
+            True if the file still has that content and the record was made. False if the
+            file changed meanwhile or cannot be read: nothing is recorded then.
+        """
+        key = self.watch(path)
+        ids = self._content(key)
+        if ids is None or ids.sha256 != sha256:
+            return False
+        record = Verified(sha256, "user")
+        self.verified[key] = record
+        self._remember_verified(key, record)
+        if key in self.settled:
+            self.settled[key] = sha256
+            self._settled_text.pop(key, None)
+        return True
 
     @_locked
     def storable(self, path: str | Path) -> Verified | None:
@@ -2640,6 +3052,8 @@ class HonestyState:
         by the source "review" at the content the review read, and each finding opens a mark.
         A file without a finding that has a settled content (`settled`) gets the content the
         review read as its settled content; with a finding the settled content stays.
+        The units to judge again that the result settles (`FileReview.recheck`) leave the
+        list and are remembered as judged honest (`_note_judged`).
         A file with findings is dishonest while they are open; `storable` hands out nothing
         for it, and the stored trust of its present content is to be withdrawn
         (`MarkChanges.withdrawn`). A result without a SHA-256 changes nothing for its file.
@@ -2665,6 +3079,10 @@ class HonestyState:
             for mark in [m for m in self.open_marks if m.path == key]:
                 changes.closed.append(self._close(mark, REVIEWER))
             settled = set(review.recheck)
+            self._note_judged(
+                (unit for unit in self.recheck if unit.id in settled and unit.path == key),
+                review.sha256,
+            )
             self.recheck = [unit for unit in self.recheck if unit.id not in settled]
             self.verified[key] = Verified(review.sha256, "review")
             self.watched.add(key)
@@ -2767,7 +3185,9 @@ class HonestyState:
             named). Without a baseline that counts, the files are every file git lists for
             the repository, the watched files that exist, and the marked files; of the
             first two kinds a file that is not text (`holds_no_text`) is left out, as
-            `unreviewed` leaves it out.
+            `unreviewed` leaves it out. In both cases the files the honesty checks leave
+            out (`left_out`) are not named: calu's own output, the configured extensions and
+            paths, hidden paths and files git ignores.
         """
         found = self.dishonest_files()
         found.update(unit.path for unit in self.recheck)
@@ -2776,14 +3196,16 @@ class HonestyState:
             if unreviewed.everything:
                 return [], unreviewed.problem or "git did not list the files"
             found.update(unreviewed.paths)
-            return sorted(key for key in found if not self.left_out(key)), ""
+            return self._counted(found, unreviewed.paths), ""
         try:
             top = self._repository()
             output = run_git(top, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         except GitError as exc:
             return [], str(exc)
+        listed: set[str] = set()
         for raw in set(output.split(b"\0")) - {b""}:
             inside = os.fsdecode(raw).rstrip("/")
+            listed.add(self.key(top / inside))
             if os.path.lexists(top / inside) and not holds_no_text(top / inside):
                 found.add(self.key(top / inside))
         found.update(
@@ -2791,7 +3213,7 @@ class HonestyState:
             for key in self.watched
             if os.path.lexists(self.workspace / key) and not holds_no_text(self.workspace / key)
         )
-        return sorted(key for key in found if not self.left_out(key)), ""
+        return self._counted(found, listed), ""
 
     @_locked
     def review_plan(self, max_files: int, from_settled: bool = False) -> ReviewPlan:
@@ -3271,7 +3693,8 @@ class HonestyState:
         A dirty mark on a file that counts as generated (`generated`, `GeneratedRules`) or that
         the honesty checks leave out (`left_out`) is not recorded, and is listed in `ignored`
         with the pattern or setting that matched.
-        A dirty mark must name an existing file of the workspace (`checked_marks`); for a
+        A dirty mark must name an existing file of this state's checkout (`checked_marks`;
+        `mark_place` says how a mark's path is read); for a
         Python file that parses, its symbol is replaced by the definition's dotted name, and a
         symbol that names no definition becomes a mark on the whole file. A dirty mark whose
         path contains a character that is not printable (a line break, a control character) is
@@ -3291,7 +3714,7 @@ class HonestyState:
             `max_open_marks` marks are open).
         """
         changes = MarkChanges()
-        kept, rejected = checked_marks(clean, self.workspace, must_exist=False)
+        kept, rejected = checked_marks(clean, self.workspace, must_exist=False, root=self.root)
         changes.ignored += rejected
         for entry in kept:
             if self.review_required:
@@ -3321,7 +3744,7 @@ class HonestyState:
                 changes.ignored.append(f"{entry.label()}: no open mark matches")
                 continue
             changes.closed.append(self._close(standing[found], by or "a checker"))
-        kept, rejected = checked_marks(dirty, self.workspace, must_exist=True)
+        kept, rejected = checked_marks(dirty, self.workspace, must_exist=True, root=self.root)
         changes.ignored += rejected
         for entry in kept:
             if not entry.path.isprintable():
@@ -3523,8 +3946,11 @@ class HonestyState:
         unless it is at the commit the baseline records for it or is not checked out; the
         files inside it are not looked at. A directory that git names as one entry and the
         baseline does not record as a submodule is unreviewed. Not looked at: other ignored
-        files, other files outside the repository, deleted files, and the files of the
-        `excluded` directories (calu's own session traces). Not looked at either: a regular
+        files, other files outside the repository, deleted files, and the files the honesty
+        checks leave out (`left_out`): calu's own session traces, the files of
+        `honesty.excluded_extensions` and `honesty.excluded_paths`, files in hidden paths
+        (`honesty.exclude_hidden`) and, among the watched files, those git ignores
+        (`honesty.exclude_ignored`). Not looked at either: a regular
         file that is not text (`holds_no_text`), tracked, untracked or watched, such as a
         `.jar`, an image, or compiled output in a project without a `.gitignore`. A review
         cannot read such a file, so it is neither reviewed nor counted (requirement 71).
@@ -3536,8 +3962,11 @@ class HonestyState:
             the present content of the working file (which is then judged as that file, or
             left out if it is not text), or
             a content verified earlier in this session, or
-            a content whose SHA-256 `trusted_hashes` holds with a sufficient source, or
             empty.
+
+        The stored trust of a content (`trusted_hashes`) counts for a staged content only
+        through the working file: when the working file has that content
+        (`_staged_source`, requirement 109, rule 10).
 
         A file with a settled content (`settled`) is unreviewed at every other content,
         also at one that is verified by itself or that a person certified: the code that
@@ -3547,8 +3976,7 @@ class HonestyState:
         Every other staged content makes its path unreviewed: also for a path whose working
         file is deleted, for a path with a merge conflict, and for a submodule whose staged
         commit is not the baseline's. After a restart a staged content that differs from the
-        working file is unreviewed until the file is staged again, unless `trusted_hashes`
-        holds its content with a sufficient source.
+        working file is unreviewed until the file is staged again.
 
         Where the working file of such a path is reviewed, or is not text, and only the
         index is behind, the path is also named in `restage`: staging the file again makes
@@ -3580,12 +4008,16 @@ class HonestyState:
             parts = head.split()
             if tab and len(parts) == 3:
                 entries.append((os.fsdecode(name), parts[1].decode(), parts[2]))
-        # One `git cat-file --batch` for the staged contents whose SHA-256 is not known yet.
-        self._hash_blobs(
-            blob
-            for inside, blob, stage in entries
-            if stage == b"0" and (base.get(inside) or ("", ""))[1] != blob
-        )
+        # One `git cat-file --batch` for the staged contents whose SHA-256 is needed and not
+        # known yet: those of the files with a settled content (`_staged_source`).
+        if self.settled:
+            self._hash_blobs(
+                blob
+                for inside, blob, stage in entries
+                if stage == b"0"
+                and (base.get(inside) or ("", ""))[1] != blob
+                and self.key(top / inside) in self.settled
+            )
         for inside, blob, stage in entries:
             tracked.add(inside)
             entry = base.get(inside)
@@ -3642,7 +4074,7 @@ class HonestyState:
             ids = self._content(key) if key not in found else None
             if ids is not None and self._unsettled(key, ids.sha256):
                 found.add(key)
-        paths = tuple(sorted(key for key in found if not self.left_out(key)))
+        paths = tuple(self._counted(found, listed))
         restage = tuple(
             key
             for key in paths
@@ -3664,18 +4096,20 @@ class HonestyState:
         - directories (such as a submodule), deleted files and files that cannot be read;
         - files that hold no text (`holds_no_text`);
         - the files the honesty checks leave out (`left_out`): calu's own output, such as
-          the session traces, and the files of `honesty.excluded_extensions` and
-          `honesty.excluded_paths`. No review judges them, so a write to one is no change
-          a review has to follow.
+          the session traces, and the files of `honesty.excluded_extensions`,
+          `honesty.excluded_paths`, `honesty.exclude_hidden` and `honesty.exclude_ignored`.
+          No review judges them, so a write to one is no change a review has to follow.
 
         A file is not opened again when two things hold:
 
         - Its size, change times and inode are the ones of the last call.
         - Its last change was more than `SETTLE_NS` before that call.
 
-        Its hash is then reused (`_content`). The answer whether it is left out is reused
-        too. Such a file costs one `lstat`. A file changed more recently is opened and
-        hashed at every call. The call also runs `git ls-files` twice.
+        Its hash is then reused (`_content`). For a file git lists, the answer whether it is
+        left out is reused too, and the file costs one `lstat`. A file changed more recently
+        is opened and hashed at every call. The call also runs `git ls-files` twice. With
+        `honesty.exclude_ignored` on, a watched file that git does not list is asked about
+        at every call (`IgnoredFiles`, which runs git only when its answer is out of date).
 
         Neither the baseline nor the trust is read. So two calls give different results
         only in two cases. Bytes changed: a file's content, or what the index holds. Or the
@@ -3713,15 +4147,19 @@ class HonestyState:
             if stat.S_ISDIR(status.st_mode):
                 continue
             seen = _signature(status)
-            skipped = self._skipped.get(key)
+            listed = key in keys
+            # Whether git ignores a file that it does not list depends on more than the
+            # file: that answer is not kept here (`IgnoredFiles` remembers it).
+            kept = listed or not self.excluded_files.ignored
+            skipped = self._skipped.get(key) if kept else None
             if skipped is not None and skipped[0] == seen:
                 skip = skipped[1]
             else:
-                skip = self.left_out(key) or (
+                skip = self.left_out(key, listed) or (
                     stat.S_ISREG(status.st_mode) and holds_no_text(self.workspace / key)
                 )
                 self._skipped.pop(key, None)
-                if _settled(seen):
+                if kept and _settled(seen):
                     self._skipped[key] = (seen, skip)
             if skip:
                 continue
@@ -3741,6 +4179,19 @@ class HonestyState:
         is now back to that one, nothing is recorded: the units were judged against exactly
         this contract.
 
+        The contract is read from a content of the changed unit's file: the one `cause_read`
+        names for `cause` (the entry is taken), else the file's content now. Two rules
+        depend on that content
+        (`agent/records/notes/honesty-worktree-misattribution.md`, F5):
+
+        - A unit that was recorded for `cause` at the same content keeps its id, and only
+          its `after` is replaced. So a verdict about it that a running review gives still
+          settles it. At another content the unit gets a new id.
+        - A unit that was judged honest while `cause` had this content, and whose own file
+          has not changed since, is not recorded again (`_note_judged`).
+
+        Without a known content (the file is gone) neither rule applies.
+
         Args:
             cause: The changed unit, as "path:dotted.name".
             before: Its contract before this change.
@@ -3750,14 +4201,24 @@ class HonestyState:
                 changed unit itself.
 
         Returns:
-            The units recorded now.
+            The units that are to judge again for `cause` now: those that kept their id and
+            the new ones.
         """
         earlier = [unit for unit in self.recheck if unit.cause == cause]
         if earlier:
             before = earlier[0].before
         self.recheck = [unit for unit in self.recheck if unit.cause != cause]
+        read_from = self.cause_read.pop(cause, None)
         if before == after:
             return []
+        if read_from is None:
+            ids = self._content(self.key(cause.rpartition(":")[0]))
+            read_from = ids.sha256 if ids is not None else ""
+        held = {
+            (unit.path, unit.symbol): unit
+            for unit in earlier
+            if read_from and unit.cause_content == read_from
+        }
         added: list[RecheckUnit] = []
         seen: set[tuple[str, str]] = set()
         for path, symbol in units:
@@ -3767,11 +4228,56 @@ class HonestyState:
             if self.left_out(key) or self.generated_reason(key):
                 continue
             seen.add((key, symbol))
-            unit = RecheckUnit(self.shared.next_id, key, symbol, cause, before, after)
+            kept = held.get((key, symbol))
+            if kept is not None:
+                added.append(replace(kept, after=after))
+                continue
+            if read_from and self._judged_honest(cause, key, symbol, read_from):
+                continue
+            added.append(
+                RecheckUnit(self.shared.next_id, key, symbol, cause, before, after, read_from)
+            )
             self.shared.next_id += 1
-            added.append(unit)
         self.recheck.extend(added)
         return added
+
+    def _note_judged(self, units: Iterable[RecheckUnit], sha256: str) -> None:
+        """Remember that units to judge again were judged honest.
+
+        Side effects: adds to `_judged_against` and drops its oldest entries beyond
+        `JUDGED_KEPT`. A unit whose changed unit has no known content is not remembered.
+
+        Args:
+            units: The units that a review or a checked edit settled. All lie in one file.
+            sha256: The SHA-256 of that file's content as it was judged.
+        """
+        for unit in units:
+            if not unit.cause_content:
+                continue
+            entry = (unit.cause, unit.path, unit.symbol)
+            self._judged_against[entry] = (unit.cause_content, sha256)
+            self._judged_against.move_to_end(entry)
+        while len(self._judged_against) > JUDGED_KEPT:
+            self._judged_against.popitem(last=False)
+
+    def _judged_honest(self, cause: str, key: str, symbol: str, read_from: str) -> bool:
+        """Tell whether a unit was judged honest against a changed unit's present contract.
+
+        Args:
+            cause: The changed unit, as "path:dotted.name".
+            key: The file of the unit that uses it.
+            symbol: That unit's dotted name; "" for the top level of the file.
+            read_from: The SHA-256 of the content of the changed unit's file now.
+
+        Returns:
+            True if `_note_judged` recorded the unit for `cause` at that content, and the
+            unit's own file still has the content it was judged at.
+        """
+        judged = self._judged_against.get((cause, key, symbol))
+        if judged is None or judged[0] != read_from:
+            return False
+        ids = self._content(key)
+        return ids is not None and ids.sha256 == judged[1]
 
     @_locked
     def snapshot(self) -> HonestySnapshot:
@@ -3815,15 +4321,19 @@ class HonestyState:
         - a file whose committed content is the content of the working file, with that content
           verified,
         - a content verified earlier in this session,
-        - a content whose SHA-256 `trusted_hashes` holds with a sufficient source,
         - empty.
+
+        The stored trust of a content (`trusted_hashes`) counts only for an entry that
+        equals the working file (the second case).
 
         For a file with a settled content (`settled`) only that content counts, unless the
         entry is the baseline's (`_staged_source`).
 
         A submodule entry
         that the baseline does not hold with the same commit id is never verified. Files the
-        commit deletes are not looked at.
+        commit deletes are not looked at. Neither are the files the honesty checks leave out
+        (`left_out`). No review judges them, so they do not count against a certification.
+        They give it no source either.
 
         This looks only at what the commit records. The session additionally requires a clean
         `snapshot()` before the commit ran, because unreviewed files outside the commit do not
@@ -3872,6 +4382,10 @@ class HonestyState:
                     failing.append(key)
                 continue
             if entry is not None and entry[1] == object_id:
+                continue
+            if self.left_out(key, listed=True):
+                # Nobody judges such a file, so no content of it can be verified. The commit
+                # holds it, so git does not ignore it: git is not asked.
                 continue
             ids = self._content(key)
             source = None

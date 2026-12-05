@@ -23,7 +23,10 @@ information, can replace the language server without a change anywhere else.
    and then `implementations` of each match.
 2. **Resolving a place**: `definitions` at the place. If one of them is the unit, the place
    refers to it. If all of them are somewhere else, it does not. If there is none, the
-   navigator does not know.
+   navigator does not know. Two cases are not taken as "somewhere else". A language with
+   declarations apart from definitions (C, C++): the unit is each line the navigator
+   names for it. And a definition that is an import statement of the asking file: a server
+   that cannot follow an import answers with the import itself.
 
 A navigator that is not ready answers with too little and without an error (measured with
 basedpyright, `agent/records/notes/spike-results.md`). So `NavigatorIndex` marks every answer
@@ -236,6 +239,10 @@ class CodeNavigator(Protocol):
         ...
 
 
+KEPT_UNITS = 256
+"""For how many units a `NavigatorIndex` keeps the answer of `_lines_of`; at this number it
+forgets all of them."""
+
 NOT_READY = (
     "The code navigator did not report that it has read the project, so references may be missing."
 )
@@ -254,6 +261,13 @@ class NavigatorIndex:
     navigator: CodeNavigator
     """The program that answers the questions."""
     _one_at_a_time: anyio.Lock = field(default_factory=anyio.Lock, init=False, repr=False)
+    _lines: dict[Unit, tuple[tuple[int, int] | None, frozenset[tuple[str, int]]]] = field(
+        default_factory=dict[Unit, tuple[tuple[int, int] | None, frozenset[tuple[str, int]]]],
+        init=False,
+        repr=False,
+    )
+    """Per unit: the state of its file (modification time, size) and the answer of
+    `_lines_of` for it."""
 
     def __enter__(self) -> NavigatorIndex:
         """Enter the context; the navigator starts with the first question.
@@ -275,12 +289,24 @@ class NavigatorIndex:
         """Stop the navigator. Never raises."""
         self.navigator.close()
 
+    def retire(self) -> None:
+        """Stop the navigator for good, if it can say so; else stop it. Never raises.
+
+        A navigator with a `retire` method (`LspNavigator`) refuses to start again
+        afterwards. So a task that still holds this index starts no process that nobody
+        would stop.
+        """
+        getattr(self.navigator, "retire", self.navigator.close)()
+
     def changed(self, paths: list[str]) -> None:
         """Pass on that files were written, created or deleted. Never raises.
+
+        Side effects: forgets what `_lines_of` kept.
 
         Args:
             paths: The files, relative to the project directory.
         """
+        self._lines.clear()
         self.navigator.changed(paths)
 
     async def outline_of(self, path: str, text: str | None = None) -> list[OutlineUnit] | None:
@@ -435,11 +461,16 @@ class NavigatorIndex:
             unit: The unit; its `line` must be known.
 
         Returns:
-            `UNIT` if one of the definitions is the unit; `OTHER` if there are definitions
-            and none is the unit (one outside the project included); `UNKNOWN` if there is
-            none, the navigator does not cover the file, is not ready, or fails. A call
-            through a base class is defined at the base method and so is `OTHER` here;
-            `find` is what reports such calls.
+            `UNIT` if one of the definitions or declarations of the name is the unit, or a
+            line the navigator names as the unit's own definition or declaration
+            (`_lines_of`). `OTHER` if there are definitions and none is the unit (one
+            outside the project included). `UNKNOWN` if there is none, the navigator does
+            not cover the file, fails, or was not ready before the question or after the
+            answer. Also `UNKNOWN` if a definition is an import statement of the place's
+            own file (`in_import`): a server that cannot follow an import answers with the
+            import itself, which says nothing about what was imported. A call through a
+            base class is defined at the base method and so is `OTHER` here; `find` is what
+            reports such calls.
         """
         if not self.navigator.covers(place.path):
             return Resolution.UNKNOWN
@@ -447,16 +478,73 @@ class NavigatorIndex:
             self.navigator.start()
             if not self.navigator.ready:
                 return Resolution.UNKNOWN
-            found = self.navigator.definitions(Position(place.path, place.line, place.column))
+            own = self._lines_of(unit)
+            at = Position(place.path, place.line, place.column)
+            found = self.navigator.definitions(at)
+            declared = getattr(self.navigator, "declarations", None)
+            if declared is not None:
+                found = [*found, *declared(at)]
+            if not self.navigator.ready:
+                return Resolution.UNKNOWN
         except NavigatorError:
             return Resolution.UNKNOWN
         if not found:
             return Resolution.UNKNOWN
-        if any(
-            not spot.outside and (spot.path, spot.line) == (unit.path, unit.line) for spot in found
-        ):
+        if any(not spot.outside and (spot.path, spot.line) in own for spot in found):
             return Resolution.UNIT
+        if any(
+            not spot.outside
+            and spot.path == place.path
+            and in_import(self.root, spot.path, spot.line)
+            for spot in found
+        ):
+            return Resolution.UNKNOWN
         return Resolution.OTHER
+
+    def _lines_of(self, unit: Unit) -> frozenset[tuple[str, int]]:
+        """List the lines that are the unit: its own, and what the navigator adds to it.
+
+        In C and C++ a function is declared in a header and defined in a source file. A use
+        resolves to one of the two, and the unit may be named by the other. So the
+        navigator is asked at the unit's own name for its definitions and declarations.
+
+        The answer is kept while the unit's file has the same modification time and size.
+
+        Side effects: asks the navigator, which sends it the present text of the unit's
+        file.
+
+        Args:
+            unit: The unit; its `line` must be known.
+
+        Returns:
+            (file, line) of the unit and of every definition and declaration inside the
+            project that the navigator names at the unit's name. The unit's line alone if
+            its name is not on that line.
+
+        Raises:
+            NavigatorError: If the navigator fails.
+        """
+        try:
+            stat = (self.root / unit.path).stat()
+            state = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            state = None
+        kept = self._lines.get(unit)
+        if kept is not None and state is not None and kept[0] == state:
+            return kept[1]
+        lines = {(unit.path, unit.line)}
+        column = name_column(self.root, unit.path, unit.line, unit.name)
+        if column is not None:
+            at = Position(unit.path, unit.line, column)
+            spots = self.navigator.definitions(at)
+            declared = getattr(self.navigator, "declarations", None)
+            if declared is not None:
+                spots = [*spots, *declared(at)]
+            lines |= {(spot.path, spot.line) for spot in spots if not spot.outside}
+        if len(self._lines) >= KEPT_UNITS:
+            self._lines.clear()
+        self._lines[unit] = (state, frozenset(lines))
+        return self._lines[unit][1]
 
     def _bases(self, unit: Unit, own: Position) -> list[Position]:
         """Find the base-class and Protocol methods that the unit implements.
@@ -518,6 +606,52 @@ class NavigatorIndex:
         except OSError, IndexError:
             text = ""
         return Place(path, line, column, text)
+
+
+IMPORT_START = re.compile(
+    r"\s*(?:import\b|from\b|use\b|using\b|#\s*include\b|export\s*[{*]|export\s+type\s*\{)"
+)
+"""How a statement begins that imports names, in the languages calu knows servers for."""
+
+IMPORT_LINES = 40
+"""How many lines above a line the beginning of its import statement is looked for."""
+
+
+def in_import(root: Path, path: str, line: int) -> bool:
+    """Say whether a line of a file is part of an import statement, read as text.
+
+    No language is parsed. Three kinds of line count:
+
+    - a line that holds `require(`;
+    - a line that begins like an import (`IMPORT_START`);
+    - a name in an import that spans lines. One of the `IMPORT_LINES` lines above begins
+      like an import, and no line from there to the line before holds ";", "}" or ")".
+
+    A wrong "yes" only keeps a place undecided.
+
+    Args:
+        root: The project directory.
+        path: The file, relative to `root`.
+        line: The 1-based line.
+
+    Returns:
+        True if it is; False also if the file or the line cannot be read.
+    """
+    try:
+        lines = (root / path).read_text("utf-8", errors="replace").splitlines()[:line]
+    except OSError:
+        return False
+    if len(lines) < line or line < 1:
+        return False
+    if "require(" in lines[-1] or IMPORT_START.match(lines[-1]):
+        return True
+    for above in range(line - 2, max(line - 2 - IMPORT_LINES, -1), -1):
+        text = lines[above]
+        if any(mark in text for mark in ";})"):
+            return False
+        if IMPORT_START.match(text):
+            return True
+    return False
 
 
 def name_column(root: Path, path: str, line: int, name: str) -> int | None:

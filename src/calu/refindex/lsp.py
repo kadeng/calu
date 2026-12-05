@@ -24,8 +24,10 @@ Two things were measured with basedpyright 1.40.2 on calu's own code and shaped 
 (`agent/records/notes/spike-results.md`, "The reference index"):
 
 - A server that has not finished reading the project answers with an empty list and no
-  error. So the navigator is only `ready` after the server's log message that it has read
-  the project (`ready_log`).
+  error. So the navigator is only `ready` after the server showed that it has read the
+  project: basedpyright with a log message (`ready_log`), other servers by the rule
+  `calu.refindex.servers` names for them (`ready_rule`). The client keeps what the rules
+  read: log messages, work-done progress (`$/progress`) and status notifications.
 - For about two seconds after it was told about a new file, the server still answers without
   it. So after `changed` the next question waits `SETTLE_S`.
 
@@ -43,6 +45,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -57,6 +60,7 @@ from calu.refindex.navigator import (
     name_column,
     nested_names,
 )
+from calu.refindex.servers import ServerKind
 
 BASEDPYRIGHT = ("basedpyright-langserver", "--stdio")
 """The command of the Python language server the index was measured with."""
@@ -66,6 +70,19 @@ BASEDPYRIGHT_READY = r"Found \d+ source files?"
 
 START_TIMEOUT_S = 60.0
 """Longest wait for the server's answer to `initialize` and for its ready message."""
+
+FIRST_PROGRESS_S = 10.0
+"""Rule "progress": how long a started server may take to report its first work. A server
+that reports none in that time is not waited for any longer; it stays not ready until it
+reports work that ends."""
+
+QUIET_S = 3.0
+"""Rule "progress": how long after the end of its last reported work a server must report no
+new work before it counts as ready. Servers report their work in stages (load, then index),
+with a moment between them in which no progress is open."""
+
+POLL_S = 0.2
+"""How often a wait for the server's readiness looks at the clock."""
 
 REQUEST_TIMEOUT_S = 30.0
 """Longest wait for the answer to one request."""
@@ -77,6 +94,17 @@ SETTLE_S = 2.0
 """How long the server is left alone after files were announced as changed: it rebuilds its
 file list in the background and reports no end of that (measured: a new file was seen 2 s
 after the notification, not at once)."""
+
+LANGUAGE_IDS: Mapping[str, str] = {
+    ".tsx": "typescriptreact",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascriptreact",
+    ".c": "c",
+}
+"""The protocol's language id of the file endings whose id is not their server's main one
+(`ServerKind.language`)."""
 
 METHOD_KINDS = frozenset({6, 12})
 """`SymbolKind` Method and Function of the protocol."""
@@ -114,6 +142,17 @@ class LspClient:
     _changed: threading.Condition = field(default_factory=threading.Condition, init=False)
     _logs: list[str] = field(default_factory=list, init=False, repr=False)
     _ended: bool = field(default=False, init=False, repr=False)
+    _open: set[str] = field(default_factory=set, init=False, repr=False)
+    """The tokens of the work-done progresses that began and did not end."""
+    _progress_ended: int = field(default=0, init=False, repr=False)
+    _progress_at: float = field(default=0.0, init=False, repr=False)
+    """When a progress was last created, begun or ended (`time.monotonic`)."""
+    _progress_seen: bool = field(default=False, init=False, repr=False)
+    _last: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+    """Per notification method other than logs and progress: the parameters of the last one."""
+    _seen: set[str] = field(default_factory=set, init=False, repr=False)
+    """Every such notification that came, as its method and, if its parameters have a
+    `type`, also as "<method>:<type>"."""
 
     def start(self) -> None:
         """Start the server process and the thread that reads its messages.
@@ -145,7 +184,7 @@ class LspClient:
     def close(self) -> None:
         """End the server process: `shutdown`, `exit`, then kill it if it is still there.
 
-        Side effects: ends the child process. Never raises.
+        Side effects: ends the child process and closes the pipe to it. Never raises.
         """
         process = self._process
         if process is None:
@@ -153,11 +192,17 @@ class LspClient:
         self._process = None
         try:
             self.request("shutdown", None, timeout=3.0, process=process)
-            self._send({"jsonrpc": "2.0", "method": "exit", "params": None}, process)
+            self._send({"jsonrpc": "2.0", "method": "exit"}, process)
             process.wait(timeout=3.0)
         except LspError, OSError, subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        try:
+            # Closing the pipe here avoids a broken-pipe warning when the object is freed.
+            if process.stdin is not None:
+                process.stdin.close()
+        except OSError:
+            pass
 
     def request(
         self,
@@ -187,7 +232,12 @@ class LspClient:
         with self._changed:
             self._next_id += 1
             number = self._next_id
-        self._send({"jsonrpc": "2.0", "id": number, "method": method, "params": params}, process)
+        message: dict[str, Any] = {"jsonrpc": "2.0", "id": number, "method": method}
+        if params is not None:
+            # A request without parameters has no `params` member: TypeScript 7's server
+            # refuses `shutdown` with `"params": null` (measured 2026-12-05).
+            message["params"] = params
+        self._send(message, process)
         end = time.monotonic() + timeout
         with self._changed:
             while number not in self._answers:
@@ -236,6 +286,140 @@ class LspClient:
                 self._changed.wait(left)
         return True
 
+    def logged(self, pattern: str) -> bool:
+        """Say whether the server has logged a message that matches `pattern`.
+
+        Args:
+            pattern: A regular expression, searched in each `window/logMessage`.
+
+        Returns:
+            True if such a message came.
+        """
+        wanted = re.compile(pattern)
+        with self._changed:
+            return any(wanted.search(text) for text in self._logs)
+
+    def wait_until(self, holds: Callable[[], bool], timeout: float) -> bool:
+        """Wait until a condition about the server's messages holds.
+
+        The condition is asked again after every message of the server, and at least every
+        `POLL_S`, so it may depend on the time.
+
+        Args:
+            holds: The condition; it may call the client's own methods.
+            timeout: Longest wait in seconds.
+
+        Returns:
+            True as soon as the condition holds; False if the time ran out or the server
+            ended first.
+        """
+        end = time.monotonic() + timeout
+        with self._changed:
+            while not holds():
+                left = end - time.monotonic()
+                if self._ended or left <= 0:
+                    return False
+                self._changed.wait(min(left, POLL_S))
+        return True
+
+    def progress_open(self) -> int:
+        """Count the work-done progresses the server began and did not end.
+
+        Returns:
+            Their number.
+        """
+        with self._changed:
+            return len(self._open)
+
+    def progress_seen(self) -> bool:
+        """Say whether the server ever created or began a work-done progress.
+
+        Returns:
+            True if it did.
+        """
+        with self._changed:
+            return self._progress_seen
+
+    def progress_done(self, quiet: float) -> bool:
+        """Say whether the server's reported work is over.
+
+        Args:
+            quiet: How long ago the last progress must have been created, begun or ended,
+                in seconds.
+
+        Returns:
+            True if at least one work-done progress ended, none is open, and the last
+            progress message is at least `quiet` old.
+        """
+        with self._changed:
+            return (
+                self._progress_ended > 0
+                and not self._open
+                and time.monotonic() - self._progress_at >= quiet
+            )
+
+    def last(self, method: str) -> Any:
+        """Return the parameters of the last notification of one method.
+
+        Args:
+            method: The notification's method; not a log message and not a progress.
+
+        Returns:
+            Its parameters; None if none came.
+        """
+        with self._changed:
+            return self._last.get(method)
+
+    def seen(self, what: str) -> bool:
+        """Say whether a notification came.
+
+        Args:
+            what: A method, or "<method>:<type>" for a notification whose parameters have
+                that `type`.
+
+        Returns:
+            True if one came.
+        """
+        with self._changed:
+            return what in self._seen
+
+    def _note(self, method: str, params: Any) -> None:
+        """Keep what a notification or a request of the server says about its state.
+
+        Args:
+            method: The message's method.
+            params: Its parameters.
+        """
+        values: dict[str, Any] = params if isinstance(params, dict) else {}
+        with self._changed:
+            if method == "window/logMessage":
+                self._logs.append(str(values.get("message", "")))
+            elif method == "window/workDoneProgress/create":
+                self._progress_seen = True
+                self._progress_at = time.monotonic()
+            elif method == "$/progress":
+                value = values.get("value")
+                kind = value.get("kind") if isinstance(value, dict) else None
+                token = json.dumps(values.get("token"))
+                if kind == "begin":
+                    self._open.add(token)
+                    self._progress_seen = True
+                    self._progress_at = time.monotonic()
+                elif kind == "end":
+                    # Only a progress that began counts as ended work; other `$/progress`
+                    # messages are partial results of requests.
+                    if token in self._open:
+                        self._open.discard(token)
+                        self._progress_ended += 1
+                    self._progress_at = time.monotonic()
+            else:
+                self._last[method] = params
+                self._seen.add(method)
+                kind = values.get("type")
+                if isinstance(kind, str):
+                    self._seen.add(f"{method}:{kind}")
+            self._changed.notify_all()
+
     def _send(self, message: dict[str, Any], process: subprocess.Popen[bytes]) -> None:
         """Write one framed message to the server.
 
@@ -257,7 +441,8 @@ class LspClient:
     def _read(self) -> None:
         """Read the server's messages until its output ends (the reader thread).
 
-        Side effects: stores answers and log messages, answers the server's own requests,
+        Side effects: stores answers, log messages and what the other notifications say
+        about the server's state (`_note`), answers the server's own requests,
         and sets `_ended` at the end of the output or at a message that cannot be read. At
         the end of the output it also waits up to `REAP_WAIT_S` for the process to end, so
         that a server that ended by itself does not stay a zombie until `close`.
@@ -274,13 +459,12 @@ class LspClient:
                     break
                 message = json.loads(process.stdout.read(length))
                 if "method" in message and "id" in message:
+                    self._note(str(message["method"]), message.get("params"))
                     items = (message.get("params") or {}).get("items") or []
                     result = [None] * len(items) if items else None
                     self._send({"jsonrpc": "2.0", "id": message["id"], "result": result}, process)
-                elif message.get("method") == "window/logMessage":
-                    with self._changed:
-                        self._logs.append(str(message["params"].get("message", "")))
-                        self._changed.notify_all()
+                elif "method" in message:
+                    self._note(str(message["method"]), message.get("params"))
                 elif "id" in message:
                     with self._changed:
                         self._answers[message["id"]] = message
@@ -310,7 +494,7 @@ class LspNavigator:
     """The server's command line; it must speak the protocol on stdin and stdout."""
     ready_log: str = BASEDPYRIGHT_READY
     """A regular expression for the log message with which the server says that it has read
-    the project. "" for a server without such a message: it is then never `ready`."""
+    the project, for the rule "log"; "" for a server without such a message."""
     language: str = "python"
     """The protocol's language id of the files the server reads."""
     suffixes: tuple[str, ...] = (".py", ".pyi")
@@ -318,21 +502,57 @@ class LspNavigator:
     launcher: Launcher = plain
     """Decides how the server process is started (`calu.refindex.launch`): a session passes
     `confined`."""
+    ready_rule: str = ""
+    """How the server shows that it has read the project: one of
+    `calu.refindex.servers.READY_RULES`, which explains each. "" means "log" if `ready_log`
+    is set, else that the server is never `ready`."""
+    init_options: Mapping[str, Any] = field(default_factory=dict[str, Any])
+    """The `initializationOptions` of the `initialize` request; none are sent if empty."""
     launched: Launch | None = field(default=None, init=False)
     """How the server was started at the last `start`; None before the first."""
     _client: LspClient | None = field(default=None, init=False, repr=False)
     _asked_last: str | None = field(default=None, init=False, repr=False)
-    _ready: bool = field(default=False, init=False, repr=False)
+    _gave_up: bool = field(default=False, init=False, repr=False)
+    """True after a wait for readiness ran out: `start` does not wait again until the server
+    was seen ready."""
+    _retired: bool = field(default=False, init=False, repr=False)
+    _declares: bool = field(default=False, init=False, repr=False)
+    """Whether the running server said that it answers `textDocument/declaration`."""
     _quiet_until: float = field(default=0.0, init=False, repr=False)
 
     @property
     def ready(self) -> bool:
-        """Say whether the server runs and has reported that it has read the project.
+        """Say whether the server runs and shows, by its rule, that it has read the project.
+
+        The answer is about now. A server that was ready is not ready while it reports new
+        work (the rules that look at progress or at a status), so a caller that dismisses a
+        place on an answer asks this before the question and after the answer.
 
         Returns:
-            True when both hold.
+            True when both hold (`calu.refindex.servers`, the table of the rules).
         """
-        return self._client is not None and self._ready
+        client = self._client
+        if client is None:
+            return False
+        rule = self.ready_rule or ("log" if self.ready_log else "")
+        if rule == "log":
+            return bool(self.ready_log) and client.logged(self.ready_log)
+        if rule == "tsserver":
+            return client.seen("$/typescriptVersion") and client.progress_open() == 0
+        if rule == "tsgo":
+            return client.progress_open() == 0
+        if rule == "rust-analyzer":
+            status = client.last("experimental/serverStatus")
+            return (
+                isinstance(status, dict)
+                and status.get("quiescent") is True
+                and status.get("health") == "ok"
+            )
+        if rule == "jdtls":
+            return client.seen("language/status:ServiceReady") and client.progress_open() == 0
+        if rule == "progress":
+            return client.progress_done(QUIET_S)
+        return False
 
     def covers(self, path: str) -> bool:
         """Say whether the server understands a file, by the ending of its name.
@@ -348,14 +568,20 @@ class LspNavigator:
     def start(self) -> None:
         """Start and initialize the server if it does not run, then wait for it to be ready.
 
-        Side effects: starts the process, sends `initialize` and `initialized`, waits up to
-        `START_TIMEOUT_S` for the ready message. A server that does not send it keeps
-        running and is not `ready`. Also waits until `SETTLE_S` after the last `changed`.
+        Side effects: starts the process, sends `initialize` and `initialized`, and waits up
+        to `START_TIMEOUT_S` for the server to be `ready`. A server that is not ready then
+        keeps running. Later calls do not wait for it again. Once it was seen ready, a call
+        waits again while the server reports new work. With the rule "progress" the wait
+        ends after `FIRST_PROGRESS_S` if the server reported no work at all. A server
+        without a rule is not waited for. Also waits until `SETTLE_S` after the last
+        `changed`.
 
         Raises:
-            LspError: If the server is not installed, cannot be started or does not answer
-                `initialize`.
+            LspError: If the server is not installed, cannot be started, does not answer
+                `initialize`, or was retired (`retire`).
         """
+        if self._retired:
+            raise LspError(f"The language server {self.command[0]} was stopped for good.")
         if self._client is None:
             if shutil.which(self.command[0]) is None:
                 raise LspError(f"The language server {self.command[0]} is not installed.")
@@ -363,20 +589,41 @@ class LspNavigator:
             client = LspClient(self.command, self.root, self.launched)
             client.start()
             try:
-                client.request("initialize", self._initialize(), timeout=START_TIMEOUT_S)
+                answer = client.request("initialize", self._initialize(), timeout=START_TIMEOUT_S)
                 client.notify("initialized", {})
             except LspError:
                 client.close()
                 raise
+            able = answer.get("capabilities") if isinstance(answer, dict) else None
+            self._declares = isinstance(able, dict) and bool(able.get("declarationProvider"))
             self._client = client
-            # A server without a known ready message is never ready: its answers confirm
-            # uses, but none of them counts as complete, and no place is dismissed on them.
-            self._ready = bool(self.ready_log) and client.wait_for_log(
-                self.ready_log, START_TIMEOUT_S
-            )
+            self._gave_up = False
+        self._await_ready(self._client)
         wait = self._quiet_until - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+
+    def _await_ready(self, client: LspClient) -> None:
+        """Wait for the server to be ready, as `start` says.
+
+        Side effects: blocks up to `START_TIMEOUT_S`; sets `_gave_up` when the wait ran out
+        and clears it when the server is ready.
+
+        Args:
+            client: The running server.
+        """
+        rule = self.ready_rule or ("log" if self.ready_log else "")
+        if not rule:
+            return
+        if self.ready:
+            self._gave_up = False
+            return
+        if self._gave_up:
+            return
+        if rule == "progress" and not client.wait_until(client.progress_seen, FIRST_PROGRESS_S):
+            self._gave_up = True
+            return
+        self._gave_up = not client.wait_until(lambda: self.ready, START_TIMEOUT_S)
 
     def references(self, at: Position) -> list[Position]:
         """List the uses of the name at `at`, without its definition.
@@ -408,6 +655,26 @@ class LspNavigator:
             LspError: If the file cannot be read or the server fails.
         """
         return self._positions(self._ask("textDocument/definition", at))
+
+    def declarations(self, at: Position) -> list[Position]:
+        """List where the name at `at` is declared, for a server that tells that apart.
+
+        In C and C++ a function has a declaration in a header and a definition in a source
+        file, and both are the same unit.
+
+        Args:
+            at: The position of a name.
+
+        Returns:
+            The declarations, inside or outside the project; empty for a server that did
+            not say that it answers `textDocument/declaration`.
+
+        Raises:
+            LspError: If the file cannot be read or the server fails.
+        """
+        if not self._declares:
+            return []
+        return self._positions(self._ask("textDocument/declaration", at))
 
     def implementations(self, at: Position) -> list[Position]:
         """List the methods that implement or override the method defined at `at`.
@@ -456,7 +723,7 @@ class LspNavigator:
                 text = (self.root / path).read_text("utf-8", errors="replace")
             except OSError as exc:
                 raise LspError(f"{path} cannot be read ({exc}).") from exc
-        document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
+        document = {"uri": uri, "languageId": self._id_of(path), "version": 1, "text": text}
         client.notify("textDocument/didOpen", {"textDocument": document})
         try:
             answer = client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
@@ -523,7 +790,12 @@ class LspNavigator:
                 text = (self.root / self._asked_last).read_text("utf-8", errors="replace")
             except OSError:
                 raise LspError(f"{self._asked_last} cannot be read.") from None
-            document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
+            document = {
+                "uri": uri,
+                "languageId": self._id_of(self._asked_last),
+                "version": 1,
+                "text": text,
+            }
             client.notify("textDocument/didOpen", {"textDocument": document})
             try:
                 answer = client.request("workspace/symbol", {"query": name})
@@ -568,16 +840,30 @@ class LspNavigator:
         if self._client is not None:
             self._client.close()
         self._client = None
-        self._ready = False
+
+    def retire(self) -> None:
+        """Stop the server for good: a later `start` fails instead of starting it again.
+
+        For a session that stops the servers of a checkout it no longer works in. A task
+        may still hold the index. Its next question then gets an error, which the index
+        reports as "does not know". So no process is started that nobody would stop. Never
+        raises.
+        """
+        self._retired = True
+        self.close()
 
     def _initialize(self) -> dict[str, Any]:
         """Build the parameters of the `initialize` request.
 
         Returns:
-            The process id, the project directory and the client's capabilities: the four
-            requests the navigator uses.
+            The process id, the project directory and `init_options` if there are any. The
+            client's capabilities name the requests the navigator uses. They also ask for
+            work-done progress and for rust-analyzer's status notification, which `ready`
+            reads.
         """
+        options = {"initializationOptions": dict(self.init_options)} if self.init_options else {}
         return {
+            **options,
             # A server watches this process and ends when it is gone. Inside a sandbox with
             # its own process namespace it cannot see calu's process, so none is named.
             "processId": (
@@ -586,10 +872,31 @@ class LspNavigator:
             "rootUri": self.root.as_uri(),
             "workspaceFolders": [{"uri": self.root.as_uri(), "name": self.root.name}],
             "capabilities": {
-                "textDocument": {"references": {}, "implementation": {}, "definition": {}},
+                "textDocument": {
+                    "references": {},
+                    "implementation": {},
+                    "definition": {},
+                    "declaration": {},
+                },
                 "workspace": {"symbol": {}, "workspaceFolders": True},
+                "window": {"workDoneProgress": True},
+                "experimental": {"serverStatusNotification": True},
             },
         }
+
+    def _id_of(self, path: str) -> str:
+        """Return the protocol's language id of one file.
+
+        One server reads several languages that the protocol tells apart. TypeScript's
+        server parses a file by the id it is opened with.
+
+        Args:
+            path: The file's name or path.
+
+        Returns:
+            The id in `LANGUAGE_IDS` for the file's ending; `language` for any other ending.
+        """
+        return LANGUAGE_IDS.get(os.path.splitext(path)[1], self.language)
 
     def _client_or_fail(self) -> LspClient:
         """Return the running server.
@@ -628,7 +935,7 @@ class LspNavigator:
             text = (self.root / at.path).read_text("utf-8", errors="replace")
         except OSError as exc:
             raise LspError(f"{at.path} cannot be read ({exc}).") from exc
-        document = {"uri": uri, "languageId": self.language, "version": 1, "text": text}
+        document = {"uri": uri, "languageId": self._id_of(at.path), "version": 1, "text": text}
         client.notify("textDocument/didOpen", {"textDocument": document})
         try:
             return client.request(
@@ -676,6 +983,8 @@ def lsp_index(
     launcher: Launcher = plain,
     language: str = "python",
     suffixes: tuple[str, ...] = (".py", ".pyi"),
+    ready_rule: str = "",
+    init_options: Mapping[str, Any] | None = None,
 ) -> NavigatorIndex:
     """Build the reference index on a language server.
 
@@ -687,9 +996,48 @@ def lsp_index(
             `calu.refindex.launch.confined`.
         language: The protocol's language id of the files the server reads.
         suffixes: The endings of the file names it understands.
+        ready_rule: How the server shows that it has read the project
+            (`LspNavigator.ready_rule`).
+        init_options: The `initializationOptions` it is started with; None for none.
 
     Returns:
         The index; the server starts with its first question.
     """
-    navigator = LspNavigator(root, command, ready_log, language, suffixes, launcher=launcher)
+    navigator = LspNavigator(
+        root,
+        command,
+        ready_log,
+        language,
+        suffixes,
+        launcher=launcher,
+        ready_rule=ready_rule,
+        init_options=init_options or {},
+    )
     return NavigatorIndex(root, navigator)
+
+
+def kind_index(
+    root: Path, kind: ServerKind, command: tuple[str, ...], launcher: Launcher = plain
+) -> NavigatorIndex:
+    """Build the reference index on a known language server (`calu.refindex.servers`).
+
+    Args:
+        root: The checkout's root.
+        kind: The server, for its language, file endings, readiness rule and options.
+        command: The command line to start (`find_server`), which may name the program by
+            its path.
+        launcher: As `lsp_index`.
+
+    Returns:
+        The index; the server starts with its first question.
+    """
+    return lsp_index(
+        root,
+        command,
+        kind.ready_log,
+        launcher,
+        kind.language,
+        kind.suffixes,
+        kind.ready_rule,
+        kind.init_options,
+    )

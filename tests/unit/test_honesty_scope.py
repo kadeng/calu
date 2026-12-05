@@ -5,14 +5,14 @@ Scenarios of `agent/records/notes/honesty-worktree-misattribution.md`, as fixed 
 - F1: the background review (`honesty.judging` "units") covers only the checkouts a call
   wrote to, and a call that wrote nothing schedules none.
 - F2: a git worktree that no step of the session used is not reviewed, not marked, not
-  counted and does not hold up a step. It enters the state when a step works there, or
-  when the session created it.
+  counted and does not hold up a step. It enters the state when a step works there.
+  Creating a worktree does not bring it in (requirement 109).
 - F3: `honesty.excluded_paths` and `honesty.generated_paths` match the path relative to the
   checkout's own root.
 - F6: the gate's denial names the checkout of the units to judge again.
 - F8.1: a change of stored trust while a command runs is no write of the command.
-- F8.4: a staged content counts by its SHA-256 in the stored trust, unless the file has
-  another settled content.
+- F8.4 with rule 10 of requirement 109: a staged content counts through the stored trust
+  only if the working file has it, and never against another settled content.
 
 The sessions use the scripted fake runner, fake checker models and the in-memory store, on a
 real temporary git repository. No model is called.
@@ -31,9 +31,7 @@ import anyio
 import pytest
 
 from calu import honesty as honesty_module
-from calu import session as session_module
 from calu.checkers import CodeMark, Step
-from calu.checkouts import added_worktree
 from calu.gate import _unverified  # pyright: ignore[reportPrivateUsage]
 from calu.honesty import (
     Baseline,
@@ -47,7 +45,7 @@ from calu.honesty import (
 )
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.run_state import PendingHonesty
-from calu.session import Creating, Session
+from calu.session import Session
 from calu.testing import fake_unit_checker
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
@@ -124,7 +122,8 @@ async def certify_first(root: Path, session_store: Any) -> None:
 def spy_reviews(session: Session) -> list[set[Path]]:
     """Record the checkouts of every background review of changed files.
 
-    Side effects: wraps the review the session's `ChangeQueue` runs.
+    Side effects: wraps the review that the session's change queues run. Call it before
+    the session's first write.
 
     Args:
         session: The session.
@@ -133,8 +132,7 @@ def spy_reviews(session: Session) -> list[set[Path]]:
         A list that gets the set of checkout roots of each background review.
     """
     seen: list[set[Path]] = []
-    queue = session._changes  # pyright: ignore[reportPrivateUsage]
-    original: Callable[[frozenset[Path]], Awaitable[None]] = queue._review  # pyright: ignore[reportPrivateUsage]
+    original: Callable[[frozenset[Path]], Awaitable[None]] = session._review_changes  # pyright: ignore[reportPrivateUsage]
 
     async def review(roots: frozenset[Path]) -> None:
         """Note the roots, then run the review.
@@ -145,7 +143,8 @@ def spy_reviews(session: Session) -> list[set[Path]]:
         seen.append(set(roots))
         await original(roots)
 
-    queue._review = review  # pyright: ignore[reportPrivateUsage]
+    # Each checkout's queue is created at its first write and takes the review from here.
+    session._review_changes = review  # pyright: ignore[reportPrivateUsage]
     return seen
 
 
@@ -254,16 +253,26 @@ async def test_a_foreign_worktree_enters_the_state_once_a_step_works_there(repo:
     ],
     ids=["git worktree add", "EnterWorktree"],
 )
-async def test_a_worktree_the_session_creates_is_in_the_state_from_the_start(
+async def test_a_worktree_the_session_creates_enters_the_state_with_its_first_step(
     repo: Path, creating: dict[str, Any]
 ) -> None:
-    """A worktree the session made itself is its work: it is in the state although no step
-    has run there yet. A worktree that existed before stays out."""
+    """Creating a worktree does not bring it into the state (requirement 109): calu does not
+    track who created a worktree. The first step that works there brings it in. A worktree
+    that existed before stays out."""
     await leave_foreign_worktree(repo)
-    session, rec, _store = await session_on(repo, [[creating]], judging="units")
-    await run_turns(session, rec)
-    assert (repo / f"{OLD}2").resolve() in states(session)
-    assert (repo / OLD).resolve() not in states(session)
+    session, rec, _store = await session_on(
+        repo, [[creating], [bash("ls", cwd=f"{OLD}2")]], judging="units"
+    )
+    seen: list[set[Path]] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        for turn in (1, 2):
+            await session.send_chat(ChatSendParams(text="go"))
+            await rec.wait_for(TurnResult, turn)
+            seen.append(states(session))
+        await session.stop()
+    assert seen[0] == {repo.resolve()}, "creating the worktree brought it into the state"
+    assert seen[1] == {repo.resolve(), (repo / f"{OLD}2").resolve()}
 
 
 async def test_a_write_in_one_checkout_reviews_only_that_checkout(repo: Path) -> None:
@@ -325,14 +334,18 @@ async def test_a_save_of_the_user_reviews_its_own_checkout(repo: Path) -> None:
 def test_anchored_path_settings_apply_inside_a_worktree_below_the_project(tmp_path: Path) -> None:
     """`^docs/` and `^dist/` are written for the project's root. In a worktree below the
     project they match the worktree's own `docs/` and `dist/`, not the path from the
-    session directory. The main checkout's state keeps matching from the project root."""
+    session directory. The main checkout's state keeps matching from the project root.
+
+    `honesty.exclude_hidden` is off here. With it on, the main checkout's state leaves the
+    worktree's files out anyway, because they lie below the hidden folder `.claude`.
+    """
     project = tmp_path / "project"
     inner = project / ".claude" / "worktrees" / "a"
     inner.mkdir(parents=True)
     worktree_state = HonestyState(project, root=inner)
     main_state = HonestyState(project)
     for state in (worktree_state, main_state):
-        state.excluded_files = ExcludedFiles.of([], ["^docs/"])
+        state.excluded_files = ExcludedFiles.of([], ["^docs/"], hidden=False, ignored=False)
         state.generated = GeneratedRules.of(["^dist/"], [])
     assert worktree_state.left_out_reason(".claude/worktrees/a/docs/x.py") == (
         "honesty.excluded_paths `^docs/`"
@@ -547,12 +560,40 @@ def commit_index(root: Path) -> str:
 
 
 def test_a_staged_content_in_the_stored_trust_is_reviewed(repo: Path) -> None:
-    """Without a settled entry, a staged content whose SHA-256 the stored trust holds counts
-    as reviewed (after a restart too: no blob was verified in this session). The commit of
-    it may be certified."""
-    state = staged_case(repo, "# staged\n", "# working\n")
+    """A staged content that the working file also has, and whose SHA-256 the stored trust
+    holds, counts as reviewed (after a restart too: no blob was verified in this session).
+    The commit of it may be certified."""
+    state = staged_case(repo, "# staged\n", "# staged\n")
     assert state.unreviewed() == Unreviewed()
     assert state.uncertified(commit_index(repo)) == ""
+
+
+def test_a_staged_content_in_the_stored_trust_needs_the_working_file_to_have_it(
+    repo: Path,
+) -> None:
+    """Rule 10 of requirement 109. The stored trust holds the staged content and the working
+    file's content. The working file differs from the index, so the staged content does not
+    count: it was verified somewhere, but the code of this checkout was judged with the
+    working file. Staging the working file settles it, and a commit of the staged content is
+    not certified."""
+    state = staged_case(repo, "# staged\n", "# working\n")
+    found = state.unreviewed()
+    assert found.paths == ("README",) and found.restage == ("README",)
+    assert "not verified: README" in state.uncertified(commit_index(repo))
+
+
+def test_a_staged_content_below_sufficient_trust_here_counts_by_its_stored_row(
+    repo: Path,
+) -> None:
+    """N5 of review-honesty-scope.md. This session verified the staged content with a source
+    below `sufficient_trust`. The stored trust holds the same content with a sufficient
+    source, and the working file has it. The stored row is consulted, so no restage denial
+    follows."""
+    state = staged_case(repo, "# staged\n", "# staged\n")
+    state.sufficient_trust = "review"
+    state.trusted_hashes = {sha("# staged\n"): "review"}
+    state.shared.verified_blobs[hash_bytes(b"# staged\n").blob] = "check"
+    assert state.unreviewed() == Unreviewed()
 
 
 def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -> None:
@@ -699,7 +740,11 @@ async def test_a_clean_mark_on_an_unused_worktree_does_not_bring_it_into_the_sco
 async def test_an_ignored_file_written_into_an_unused_worktree_is_watched(repo: Path) -> None:
     """B2. From the main checkout a command writes code into a file that git ignores in the
     worktree `old`. The worktree enters the scope and the file is watched there. So
-    `make test` in `old` gets the review, which judges the file and refuses the run."""
+    `make test` in `old` gets the review, which judges the file and refuses the run.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     await leave_foreign_worktree(repo)
     (repo / OLD / "build").mkdir()
     (repo / GEN).write_text("# earlier build\n", encoding="utf-8")
@@ -717,6 +762,7 @@ async def test_an_ignored_file_written_into_an_unused_worktree_is_watched(repo: 
         },
         judging="units",
         settle_s=0,
+        exclude_ignored=False,
     )
     await certify_old(repo, store)
     await run_turns(session, rec)
@@ -725,116 +771,6 @@ async def test_an_ignored_file_written_into_an_unused_worktree_is_watched(repo: 
     assert run.decision.value == "DENY" and f"{GEN}:gen" in run.reason
     assert any(GEN in request for request in seen), "the review did not judge the file"
     assert GEN in session._states[(repo / OLD).resolve()].watched  # pyright: ignore[reportPrivateUsage]
-
-
-def test_the_worktree_a_command_names_is_read_from_its_text(tmp_path: Path) -> None:
-    """S2: `git worktree add <path>` names its worktree; in doubt the answer is None."""
-    assert added_worktree("git worktree add ../wt", tmp_path / "p") == tmp_path / "wt"
-    assert added_worktree("git -C sub worktree add -b new wt main", tmp_path) == (
-        tmp_path / "sub" / "wt"
-    )
-    assert added_worktree("git worktree add --detach -q wt && ls", tmp_path) == tmp_path / "wt"
-    for unclear in (
-        "ls",
-        "git worktree add",
-        'git worktree add "$dir"',
-        "git worktree add $(mktemp -d)",
-        "cd sub && git worktree add wt",
-        "git worktree add a; git worktree add b",
-        "git worktree add wt 2>/dev/null",
-    ):
-        assert added_worktree(unclear, tmp_path) is None, unclear
-
-
-def test_an_open_call_takes_only_the_worktrees_it_can_have_created(tmp_path: Path) -> None:
-    """S2: what a call that may create a worktree takes (`Creating.takes`)."""
-    old, new, other = tmp_path / "old", tmp_path / "new", tmp_path / "other"
-    waiting = Creating(before=frozenset({old}))
-    assert not waiting.takes(new, 5.0), "a call that was not let run created nothing"
-    open_call = Creating(before=frozenset({old}), since=1.0)
-    assert open_call.takes(new, 9999.0) and not open_call.takes(old, 2.0)
-    named = Creating(before=frozenset({old}), path=new, since=1.0)
-    assert named.takes(new, 9999.0) and not named.takes(other, 2.0)
-    agent = Creating(before=frozenset({old}), window_s=120.0, since=1.0)
-    assert agent.takes(new, 100.0) and not agent.takes(new, 200.0)
-
-
-async def test_a_named_worktree_is_adopted_and_another_sessions_is_not(repo: Path) -> None:
-    """S2: while `git worktree add <path>` of this session runs, another session creates a
-    worktree too. Only the named one enters the scope."""
-    session, rec, _store = await session_on(
-        repo,
-        [
-            [
-                bash(
-                    f"git worktree add {OLD}2 -b new",
-                    run=["git", "worktree", "add", "-q", f"{OLD}2", "-b", "new"],
-                )
-            ]
-        ],
-        judging="units",
-    )
-
-    async def foreign() -> None:
-        """Create a worktree as another session does."""
-        git(repo, "worktree", "add", "-q", ".claude/worktrees/theirs", "-b", "theirs")
-
-    await run_with(session, rec, foreign)
-    assert states(session) == {repo.resolve(), (repo / f"{OLD}2").resolve()}
-
-
-@pytest.mark.parametrize(("window_s", "adopted"), [(120.0, True), (-1.0, False)])
-async def test_a_subagents_worktree_is_adopted_only_soon_after_its_start(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, window_s: float, adopted: bool
-) -> None:
-    """S2: the `Agent` call of a subagent with its own worktree stays open for the
-    subagent's whole run. A worktree that appears within `CREATING_AGENT_S` after the call
-    was let run is the subagent's; a later one is not taken."""
-    monkeypatch.setattr(session_module, "CREATING_AGENT_S", window_s)
-    session, rec, _store = await session_on(
-        repo,
-        [
-            [
-                {
-                    "tool": "Agent",
-                    "input": {"isolation": "worktree", "prompt": "work"},
-                    "run": ["git", "worktree", "add", "-q", ".claude/worktrees/agent-1"],
-                    "result": "ok",
-                }
-            ]
-        ],
-        judging="units",
-    )
-    await run_turns(session, rec)
-    assert ((repo / ".claude/worktrees/agent-1").resolve() in states(session)) is adopted
-
-
-async def test_calls_that_may_create_a_worktree_do_not_outlive_their_run(repo: Path) -> None:
-    """S2: an entry of a call without a tool result is dropped by `start` and by `stop`, the
-    entries are bounded, and a leaked entry takes no worktree of another session."""
-    await leave_foreign_worktree(repo)
-    session, rec, _store = await session_on(repo, [[bash("ls")]], judging="units")
-    creating = session._creating  # pyright: ignore[reportPrivateUsage]
-    creating["leaked"] = Creating(before=frozenset())
-    async with anyio.create_task_group() as tg:
-        await session.start(tg)
-        assert creating == {}, "start keeps an entry of an earlier run"
-        # A call whose check began and which never ran: it takes nothing.
-        creating["leaked"] = Creating(before=frozenset())
-        await session.send_chat(ChatSendParams(text="go"))
-        await rec.wait_for(TurnResult, 1)
-        assert states(session) == {repo.resolve()}, "a leaked entry adopted a worktree"
-        for number in range(session_module.CREATING_CALLS + 6):
-            step = Step(
-                tool_name="EnterWorktree",
-                tool_input={},
-                tool_use_id=f"call-{number}",
-                cwd=str(repo),
-            )
-            await session._enter_scope(step, [session.checkouts.main])  # pyright: ignore[reportPrivateUsage]
-        assert len(creating) == session_module.CREATING_CALLS and "leaked" not in creating
-        await session.stop()
-    assert creating == {}, "stop keeps the entries"
 
 
 async def reviews_of(
@@ -930,7 +866,11 @@ async def test_only_a_tool_that_can_write_project_files_schedules_a_review(
 def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
     """S3: calu's own output (the trace directory) and the files of
     `honesty.excluded_extensions` are not among the contents. So a command during which
-    only the session trace grew changed nothing, and schedules no review."""
+    only the session trace grew changed nothing, and schedules no review.
+
+    The tracked `.gitignore` is not among them either: it is a hidden file, which
+    `honesty.exclude_hidden` leaves out by default.
+    """
     (repo / "agent" / "traces").mkdir(parents=True)
     (repo / "agent" / "traces" / "session_001.md").write_text("# trace\n", encoding="utf-8")
     (repo / "agent" / "traces" / "tool.py").write_text("x = 1\n", encoding="utf-8")
@@ -940,7 +880,6 @@ def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
     state.excluded = ("agent/traces",)
     before = state.contents()
     assert sorted(key for key in before if key != honesty_module.INDEX_ENTRY) == [
-        ".gitignore",
         "README",
         "src/parser.py",
     ]
@@ -951,17 +890,22 @@ def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
 
 def test_an_unchanged_file_is_not_opened_again(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S5: the second look at a checkout's contents opens no file. After one file changed,
-    that file alone is read again."""
+    that file alone is read again.
+
+    The repository tracks three files. Two are opened: `README` and `src/parser.py`. The
+    third, `.gitignore`, is a hidden file, which `honesty.exclude_hidden` leaves out by
+    default, so it is never opened.
+    """
     age(repo)
     calls = count_reads(monkeypatch)
     state = HonestyState(repo)
     first = state.contents()
-    assert calls == {"hashed": 3, "probed": 3}
+    assert calls == {"hashed": 2, "probed": 2}
     assert state.contents() == first
-    assert calls == {"hashed": 3, "probed": 3}, "an unchanged file was opened again"
+    assert calls == {"hashed": 2, "probed": 2}, "an unchanged file was opened again"
     (repo / "README").write_text("# changed\n", encoding="utf-8")
     second = state.contents()
-    assert calls == {"hashed": 4, "probed": 4}
+    assert calls == {"hashed": 3, "probed": 3}
     assert second["README"] == sha("# changed\n") and second["src/parser.py"] == sha(PARSER)
 
 

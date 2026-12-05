@@ -95,6 +95,24 @@ def trusted_state(root: Path) -> HonestyState:
     return state
 
 
+def state_with_hidden_files(root: Path) -> HonestyState:
+    """Build a state without a baseline that also judges files in hidden paths.
+
+    The test repository tracks `.gitignore`. With `honesty.exclude_hidden` on, which is the
+    default, the state leaves that file out. The tests of a repository without a baseline
+    count it among the three files to review, so they switch the setting off.
+
+    Args:
+        root: The repository.
+
+    Returns:
+        The state.
+    """
+    state = HonestyState(root)
+    state.excluded_files = ExcludedFiles.of(list(state.excluded_files.extensions), [], hidden=False)
+    return state
+
+
 def file(path: str, text: str = "x = 1\n") -> ReviewFile:
     """Build one file of a plan.
 
@@ -391,7 +409,7 @@ def test_without_a_baseline_the_plan_holds_every_file_git_lists_whole(repo: Path
     """No baseline: the plan holds every tracked and untracked file, whole. Ignored files are
     not part of it. The files the honesty checks leave out are not part of it either, such
     as `notes.txt` by its extension."""
-    state = HonestyState(repo)
+    state = state_with_hidden_files(repo)
     (repo / "build").mkdir()
     (repo / "build" / "out.py").write_text("x = 1\n", encoding="utf-8")
     (repo / "notes.txt").write_text("todo\n", encoding="utf-8")
@@ -404,7 +422,7 @@ def test_without_a_baseline_the_plan_holds_every_file_git_lists_whole(repo: Path
 def test_without_a_baseline_a_verified_file_is_not_part_of_the_next_plan(repo: Path) -> None:
     """No baseline, second review: the plan holds only the files that are not verified or
     carry a mark, and it counts the others instead of naming them as not judged."""
-    state = HonestyState(repo)
+    state = state_with_hidden_files(repo)
     first = state.review_plan(300)
     assert first.count == 3 and first.verified_already == 0
     state.apply_review(
@@ -445,7 +463,7 @@ def test_without_a_baseline_a_file_that_is_not_text_is_not_part_of_the_plan(repo
     (repo / "wrapper.blob").write_bytes(JAR)
     git(repo, "add", "wrapper.blob")
     (repo / "loose.blob").write_bytes(JAR)
-    state = HonestyState(repo)
+    state = state_with_hidden_files(repo)
     plan = state.review_plan(300)
     assert plan.count == 3 and not plan.skipped  # .gitignore, README, src/parser.py
     assert not {"wrapper.blob", "loose.blob"} & {one.path for one in plan.files}
@@ -567,7 +585,7 @@ def test_a_commit_is_certified_without_a_baseline_only_when_all_of_it_is_verifie
     repo: Path,
 ) -> None:
     """`certification(rooted=False)`: every entry of the commit must be a verified content."""
-    state = HonestyState(repo)
+    state = state_with_hidden_files(repo)
     head = resolve_commit(repo, "HEAD").commit_id
     assert state.certification(head).problem == "there is no baseline"
     assert "3 file(s) of the commit are not verified" in (
@@ -1145,14 +1163,20 @@ async def test_a_review_without_a_baseline_certifies_head_when_all_of_it_is_veri
 ) -> None:
     """Sections 4 and 5: a person asks for a review of a repository without a trusted commit;
     every file is judged whole, and HEAD is certified with the source "review" because every
-    file it records has been verified."""
+    file it records has been verified.
+
+    HEAD records three files. The review judges two of them. The third, `.gitignore`, is a
+    hidden file: `honesty.exclude_hidden` leaves it out by default. A file left out of the
+    honesty checks does not count against the certification.
+    """
     seen: list[str] = []
     session, rec, store = await session_on(
         repo, [[]], trusted=False, models={"honesty-review": fake_reviewer(seen=seen)}
     )
     done = await session.request_review("tester")
     assert done.ran and not done.problem
-    assert "There is no baseline" in seen[0] and seen[0].count("The whole file:") == 3
+    assert "There is no baseline" in seen[0] and seen[0].count("The whole file:") == 2
+    assert ".gitignore" not in seen[0]
     head = git(repo, "rev-parse", "HEAD")
     row = store.trusted_commits[head]
     assert (row.method, row.certified_by) == ("review", "calu honesty review")

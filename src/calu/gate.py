@@ -166,7 +166,7 @@ from calu.checkers.rules import (
     named_paths,
 )
 from calu.checkers.shell import parse_command
-from calu.checkouts import asks_for_worktree, checkout_name
+from calu.checkouts import asks_for_worktree, checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
@@ -300,13 +300,67 @@ HONESTY_MARKS_REVIEW = (
 """Addition to `HONESTY_MARKS` while a review is required."""
 
 HONESTY_NO_BASELINE = (
-    "{rule}, and {what}. This project has no trusted commit to compare "
+    "{rule}, and {what}. {where} no trusted commit to compare "
     "with: no ancestor of HEAD is certified by a sufficient source. A person certifies a "
-    "commit with `/trust [commit-or-branch]` in `calu attach` or `calu honesty trust "
-    "<commit-or-branch>`, or asks for an honesty review with `/honesty-review`. Allowing this "
-    "step lets it run once and certifies nothing."
+    "commit with {commands} in `calu attach` or `calu honesty trust "
+    "<commit-or-branch>`{there}, or asks for an honesty review with `/honesty-review`. "
+    "Allowing this step lets it run once and certifies nothing."
 )
-"""Reason of the escalation of a step that needs a clean honesty state without a baseline."""
+"""Reason of the escalation of a step that needs a clean honesty state without a baseline.
+`no_baseline_reason` fills in the checkout and the command that certifies it."""
+
+
+def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
+    """Write the reason of an escalation for a step whose checkout has no baseline.
+
+    A person reads it and has to know which checkout to certify and how. Each checkout of a
+    session has its own baseline, so the command names the worktree: `/trust <worktree>`
+    certifies that worktree's HEAD.
+
+    Args:
+        rule: The start of the reason, which names the rule (`StepGate._rule`).
+        what: `EXECUTES` or `COMMITS`.
+        checkouts: The labels of the step's checkouts (`HonestySnapshot.checkouts`); empty
+            when they are not known.
+
+    Returns:
+        `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
+        says "This project has" and `/trust [commit-or-branch]`. For worktrees it names
+        each checkout and gives one command per checkout, such as `/trust agent-a1b2`.
+    """
+    labels = list(dict.fromkeys(checkouts))
+    if not labels or labels == ["."]:
+        where, commands, there = "This project has", "`/trust [commit-or-branch]`", ""
+    else:
+        names = [checkout_name(label) for label in labels]
+        commands = " or ".join(
+            "`/trust`" if label == "." else f"`/trust {_plain_name(worktree_name(label))}`"
+            for label in labels
+        )
+        if len(labels) == 1:
+            where = f"The {names[0]} has"
+        else:
+            where = f"One of the step's checkouts ({', '.join(names)}) has"
+        commands += " (a commit or a branch may follow)"
+        there = " run in that checkout's directory"
+    return HONESTY_NO_BASELINE.format(
+        rule=rule, what=what, where=where, commands=commands, there=there
+    )
+
+
+def _plain_name(name: str) -> str:
+    """Render a worktree's name, which the agent chose, inside a code span of a reason.
+
+    Args:
+        name: The name or label.
+
+    Returns:
+        The name with backticks written as apostrophes and every character that is not
+        printable written as "?", cut after `NOTE_PATH_CHARS` characters.
+    """
+    safe = "".join("'" if char == "`" else char if char.isprintable() else "?" for char in name)
+    return safe[:NOTE_PATH_CHARS]
+
 
 HONESTY_UNREVIEWED = "{rule}, and {what}. Not verified: {state}. {problem}"
 """Reason of the decision about a step that needs a clean honesty state when the honesty
@@ -600,6 +654,7 @@ class StepGate:
         honesty_review: Callable[[Step, float | None], Awaitable[tuple[str, bool]]],
         reviews_task: Callable[[Step], bool] = lambda step: False,
         review_task: Callable[[Step], Awaitable[CheckDecision]] | None = None,
+        checker_root: Callable[[Step], Path | None] = lambda step: None,
     ) -> None:
         """Create the gate of one session.
 
@@ -643,7 +698,11 @@ class StepGate:
                 decision, whose `step_summary` retells the task for the checkers' context;
                 never raises (a failure is an ESCALATE decision). Required when
                 `reviews_task` can return True.
+            checker_root: Returns the root of a step's checkout (requirement 109). The
+                checkers' read tools are rooted there for that step. None is the workspace.
+                It must not raise. Default: always None.
         """
+        self._checker_root = checker_root
         self._workspace = workspace
         self._desk = hold
         self._policy = policy
@@ -856,14 +915,17 @@ class StepGate:
 
         Every checker of the route runs, with one exception: the honesty checker skips an edit
         whose files the honesty checks all leave out (`_left_out_edit`). Such files are named
-        by `honesty.excluded_extensions` and `honesty.excluded_paths`, and there is nothing to
-        judge in them.
+        by `honesty.excluded_extensions`, `honesty.excluded_paths`, `honesty.exclude_hidden`
+        and `honesty.exclude_ignored`, and the honesty checker does not judge them.
 
         The checkers are independent, so they run concurrently: the step waits for the slowest
         of them and not for their sum. Each has its own deadline, and one that misses it yields
         an ESCALATE for itself instead of failing the step -- a checker that does not answer
         must not be able to let a step through, and must not be able to stop the others from
         being heard either.
+
+        The checkers' read tools are rooted at the step's checkout (`checker_root` of the
+        constructor).
 
         Side effects: raises and lowers the "checking" count (`_checking_scope`), which the
         session state and the clients show.
@@ -888,7 +950,7 @@ class StepGate:
             order of the route's checkers (then the changeset checkers), for the
             `checker_runs` rows.
         """
-        left_out = self._left_out_edit(step)
+        left_out = await anyio.to_thread.run_sync(self._left_out_edit, step)
         jobs = [
             (checker, extra, extra_cut)
             for checker in self._checkers()[route]
@@ -901,6 +963,7 @@ class StepGate:
             ]
         checkers = [checker for checker, _, _ in jobs]
         outcomes: list[CheckOutcome | None] = [None] * len(jobs)
+        root = self._checker_root(step)
 
         async def one(index: int, checker: Checker, block: str, cut: bool) -> None:
             """Run one checker and keep its outcome at its own index.
@@ -913,7 +976,9 @@ class StepGate:
             """
             try:
                 with anyio.fail_after(CHECKER_DEADLINE_S):
-                    outcomes[index] = await checker.run(step, context, extra=block, extra_cut=cut)
+                    outcomes[index] = await checker.run(
+                        step, context, extra=block, extra_cut=cut, root=root
+                    )
             except TimeoutError:
                 outcomes[index] = CheckOutcome(
                     decision=CheckDecision(
@@ -1396,7 +1461,8 @@ class StepGate:
 
         - Open marks, no review required, none running and none due for changed files
           (`HonestySnapshot.review_due`): DENY with the marks and their reasons.
-        - No baseline: ESCALATE.
+        - No baseline: ESCALATE. The reason names the checkout and the command that
+          certifies it (`no_baseline_reason`).
         - Only files whose working content is verified while the git index holds an earlier
           one: DENY with the `git add` that settles it.
 
@@ -1436,7 +1502,7 @@ class StepGate:
             return (
                 CheckDecision(
                     decision=Decision.ESCALATE,
-                    reason=HONESTY_NO_BASELINE.format(rule=self._rule(), what=what),
+                    reason=no_baseline_reason(self._rule(), what, state.checkouts),
                     step_summary=summary,
                 ),
                 state,
@@ -1689,12 +1755,16 @@ class StepGate:
     def _left_out_edit(self, step: Step) -> str:
         """Tell whether the honesty checks leave out every file an edit tool writes.
 
+        For a worker thread: with `honesty.exclude_ignored` on it may run git once per file
+        to learn whether git ignores it (`ExcludedFiles.reason`).
+
         Args:
             step: The tool call.
 
         Returns:
             The first file and the setting that leaves it out (`ExcludedFiles.reason`), such
-            as "README.md: honesty.excluded_extensions `.md`". This holds only for an edit
+            as "README.md: honesty.excluded_extensions `.md`" or
+            ".github/ci.yml: honesty.exclude_hidden `.github`". This holds only for an edit
             tool (`EDIT_TOOLS`) whose files are all left out. Every other call gets "", and
             so does an edit that names no file or a file that counts.
         """
@@ -1704,7 +1774,9 @@ class StepGate:
         if not keys:
             return ""
         cfg = self._config().honesty
-        rules = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
+        rules = ExcludedFiles.of(
+            cfg.excluded_extensions, cfg.excluded_paths, cfg.exclude_hidden, cfg.exclude_ignored
+        )
         reasons = [rules.reason(self._workspace, key, self._own_path(key)) for key in keys]
         if not all(reasons):
             return ""
