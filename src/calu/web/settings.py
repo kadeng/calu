@@ -748,7 +748,8 @@ def _checker_panes(src: Sources, used: set[str]) -> list[Pane]:
         title="Code honesty",
         description=(
             "Records code whose names or documentation no longer match what it does, and can"
-            " refuse to run it until they agree again."
+            " refuse to run it until they agree again. CODE_HONESTY_EXPLAINER.md in calu's"
+            " repository explains it with examples."
         ),
     )
     enforcement = Group("Enforcement", _config_fields(src, ["honesty.mode"], used))

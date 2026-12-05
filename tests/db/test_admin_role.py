@@ -43,6 +43,12 @@ async def prepared(db_url: str) -> Target:
 
 
 async def test_the_user_login_changes_settings_with_the_user_password(db_url: str, tmp_path: Path):
+    """The user login, opened with the user password, does what the clients and an operator do.
+
+    It writes to the test database: it stores `honesty.mode`, a checker's instructions and a
+    `command-deny` rule, and reads them back. It lists the sessions, and it files a session
+    request and withdraws it.
+    """
     login = await prepared(db_url)
     conn = await open_stored(login, start_local=False)
     try:

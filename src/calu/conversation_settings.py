@@ -22,8 +22,6 @@ import logging
 from collections.abc import Mapping
 from typing import Any, Literal, cast, get_args
 
-from pydantic import TypeAdapter, ValidationError
-
 from calu.config import Config, Effort, HonestyMode, ReportVerbosity
 
 log = logging.getLogger(__name__)
@@ -34,13 +32,14 @@ EFFORT_KEY = "claude.effort"
 DEFAULT_EFFORT = "default"
 """The value of `EFFORT_KEY` that asks for Claude Code's default effort (`claude.effort` None)."""
 
-KEYS: dict[str, TypeAdapter[Any]] = {
-    "honesty.mode": TypeAdapter(HonestyMode),
-    "honesty.judging": TypeAdapter(Literal["edits", "units"]),
-    "claude.report_verbosity": TypeAdapter(ReportVerbosity),
-    EFFORT_KEY: TypeAdapter(Literal[Effort, "default"]),
+KEYS: dict[str, tuple[str, ...]] = {
+    "honesty.mode": get_args(HonestyMode),
+    "honesty.judging": ("edits", "units"),
+    "claude.report_verbosity": get_args(ReportVerbosity),
+    EFFORT_KEY: (*get_args(Effort), DEFAULT_EFFORT),
 }
-"""The settings a conversation may hold, each with the validator of its values."""
+"""The settings a conversation may hold, each with its allowed values (from `calu.config`'s
+types; `tests/unit/test_conversation_settings.py` checks `honesty.judging` against the field)."""
 
 Key = Literal["honesty.mode", "honesty.judging", "claude.report_verbosity", "claude.effort"]
 """The names in `KEYS`, as a type for the protocol."""
@@ -57,16 +56,15 @@ def validate(key: str, value: object) -> str:
         The value as it is stored (each of the four is a string).
 
     Raises:
-        ValueError: If `key` is not in `KEYS` or `value` is not one of its values; the message
-            names the allowed values.
+        ValueError: If `key` is not in `KEYS` (the message names the settings) or `value` is
+            not one of its values (the message names that setting's values).
     """
-    adapter = KEYS.get(key)
-    if adapter is None:
+    allowed = KEYS.get(key)
+    if allowed is None:
         raise ValueError(f"{key!r} is no setting of a conversation (these are: {', '.join(KEYS)})")
-    try:
-        return adapter.validate_python(value, strict=True)
-    except ValidationError:
-        raise ValueError(f"{value!r} is no value of {key}") from None
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{value!r} is no value of {key} (these are: {', '.join(allowed)})")
+    return value
 
 
 def parse(raw: object) -> dict[str, str]:

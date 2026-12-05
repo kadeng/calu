@@ -21,6 +21,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 |---|---|
 | `README.md` | Description for end users, getting started |
 | `DOCUMENTATION.md` | The user documentation: commands, credentials, sandbox, remote access, web interface, ACP, checkers |
+| `CODE_HONESTY_EXPLAINER.md` | Code honesty for end users: what it is, how later edits break it, how calu finds and fixes that, with diagrams; the `honesty.mode` and `honesty.judging` settings link to it |
 | `agent/records/REQUIREMENTS.md` | The owner's requirements and priorities, only as stated by the owner. Do not add derived requirements; those belong in `agent/records/PLAN.md`. |
 | `agent/records/PLAN.md` | Design, decisions, threat model, database sketch, CLI, open questions, phases. A decision that is built, fixed or superseded is a stub or a short row there; its full text, word for word, is in `agent/records/notes/plan-archive.md` under the same number |
 | `agent/records/HANDOFF.md` | Short-term memory for the next session: what was in flight, what to remember for the next steps, the immediate next steps. Rewritten at the end of a session, never appended to, never a changelog; everything else goes into the other records |
