@@ -123,7 +123,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 import socket
 import threading
 import time
@@ -181,6 +180,7 @@ from calu.checkers.appeal import (
     AppealCase,
     AppealJudge,
     AppealLedger,
+    AppealOutcome,
     appeal_note,
 )
 from calu.checkers.changeset import CommitKind, classify_commit
@@ -193,9 +193,8 @@ from calu.checkers.unit_check import UnitOutcome, UnitReviewer
 from calu.checkouts import (
     Checkout,
     Checkouts,
-    added_worktree,
     checkout_name,
-    creates_worktree,
+    run_paths,
     worktree_name,
 )
 from calu.claude.runner import (
@@ -290,7 +289,7 @@ from calu.honesty import (
     combine_snapshots,
     expected_edit,
     find_baseline,
-    merge_plans,
+    mark_place,
     read_regular,
     resolve_commit,
     run_git,
@@ -365,10 +364,10 @@ from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
 from calu.refindex.launch import confined, sandbox_problem
-from calu.refindex.lsp import LspNavigator, lsp_index
+from calu.refindex.lsp import LspNavigator, kind_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
-from calu.refindex.servers import ServerKind, kind_for, locate
+from calu.refindex.servers import ServerKind, find_server, kinds_for
 from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
@@ -377,7 +376,6 @@ from calu.steps import edit_place, result_summary
 from calu.steps import files_before as files_before
 from calu.steps import workspace_relative_input as workspace_relative_input
 from calu.store import CheckerRun, ProjectSettings, SessionIdentity, SessionStore, StepDecision
-from calu.store.trust import TrustSource
 from calu.temp_rules import applies_to, prompt_part
 from calu.tokens import token_hash
 from calu.traces import (
@@ -638,8 +636,10 @@ caller started before this request."""
 
 @dataclass
 class ReviewRun:
-    """The honesty review in flight (`Session._run_review`)."""
+    """An honesty review of one checkout in flight (`Session._review_checkout`)."""
 
+    checkout: Checkout
+    """The checkout whose files the review judges (requirement 109)."""
     fresh: bool = False
     """True if a person asked for this review. Such a review runs although the last one looked
     at the same files, and only such a review certifies HEAD without a baseline."""
@@ -647,9 +647,9 @@ class ReviewRun:
     """True if an agent asked for this review with `REVIEW_MARKER`. It runs although the last
     one looked at the same files, because code those files rely on may have changed, and has
     nothing else of `fresh`."""
-    checkouts: tuple[Checkout, ...] | None = None
-    """The checkouts whose files the review judges (a step's, D251); None for every known
-    checkout."""
+    followed: bool = False
+    """Set by a round that recorded new units to judge again, so that a further round judges
+    them (`Session._review_job`)."""
     dropped: bool = False
     """Set when the review's result was applied except for files that changed while it ran."""
     stopped: bool = False
@@ -660,6 +660,35 @@ class ReviewRun:
     """The review's answer, once `done` is set."""
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
     """Around the review's work; cancelled when the run of the session ends."""
+
+
+@dataclass
+class CheckoutReviews:
+    """What a session keeps about the honesty reviews of one checkout (requirement 109).
+
+    Each checkout has its own record. So a review of one checkout, its failure and its
+    retry pause do not hold back a step in another checkout, and the reviews of two
+    checkouts can run at the same time.
+    """
+
+    run: ReviewRun | None = None
+    """The review of this checkout in flight, if any. A second caller waits for it: at most
+    one review runs per checkout."""
+    running: bool = False
+    """True while the reviewer of this checkout's review works."""
+    files: tuple[str, ...] = ()
+    """The files the running review reads; empty while none runs."""
+    last: tuple[Reviewed, HonestyReviewResult] | None = None
+    """What the last review of this checkout whose result was applied looked at, and its
+    answer. calu starts no review by itself while a new one would read only that
+    (`Reviewed.covers`). A failed review is not kept here."""
+    failed: tuple[float, str] | None = None
+    """When the last review of this checkout failed (`anyio.current_time`) and its problem;
+    None once a review's result was applied. calu starts no review of this checkout by
+    itself within `REVIEW_RETRY_S` of that time."""
+    asked: bool = False
+    """Whether a review of this checkout that an agent asked for with `REVIEW_MARKER` has
+    not ended yet."""
 
 
 CERTIFIER = "calu session"
@@ -797,6 +826,11 @@ DEPENDENTS_FALLBACK = (
     "({why}); every hit of the word search counts"
 )
 """The log line when the language server or the model did not finish (`_judge_dependents`)."""
+
+LANGUAGE_SERVERS = 6
+"""How many language servers a session keeps running at most, over all checkouts and
+languages (`Session._navigator_for`). Worktrees come and go, and each server holds a
+project in memory."""
 
 NAVIGATOR_UNCONFINED = (
     "honesty: the language server for {language}, used for the search of code that uses a "
@@ -1088,50 +1122,6 @@ review of changed files is due (`Session._enter_scope` has the rule for every to
 not named here, in `EDIT_TOOLS` or in `SHELL_TOOLS` (an MCP tool, a tool calu does not know)
 may write anything, so it counts as writing in its own checkouts."""
 
-CREATING_CALLS = 64
-"""For how many open calls that may create a worktree the session keeps an entry
-(`Session._creating`); the oldest goes first."""
-
-CREATING_AGENT_S = 120.0
-"""For how long after a subagent with its own worktree was let run a new worktree counts as
-that subagent's (`Creating.takes`). Claude Code creates the worktree when the subagent
-starts, and the `Agent` call stays open for the subagent's whole run."""
-
-
-@dataclass
-class Creating:
-    """An open tool call that may create a git worktree (`Session._creating`)."""
-
-    before: frozenset[Path]
-    """The roots of the registry when the call's check began."""
-    path: Path | None = None
-    """The worktree the call names (`added_worktree`), resolved; None if it names none."""
-    window_s: float | None = None
-    """How long after `since` a new worktree counts as the call's; None for as long as the
-    call is open."""
-    since: float | None = None
-    """`time.monotonic()` when the call was let run; None until then."""
-
-    def takes(self, root: Path, now: float) -> bool:
-        """Say whether a worktree that appeared counts as created by this call.
-
-        Args:
-            root: The worktree's root, resolved.
-            now: `time.monotonic()`.
-
-        Returns:
-            False for a worktree that existed when the call's check began, and until the
-            call was let run. Then: for a call that names its worktree, True for that
-            worktree only. For a call with a time window, True within the window. For any
-            other call, True.
-        """
-        if root in self.before or self.since is None:
-            return False
-        if self.path is not None:
-            return root == self.path
-        return self.window_s is None or now - self.since <= self.window_s
-
-
 COMMAND_CONTRACT_CHANGES = 25
 """How many contract changes that no edit made (`Session._follow_command_changes`) are followed
 to the code that uses them before one honesty review. A command that rewrites many files (a
@@ -1321,13 +1311,6 @@ class Session:
         self._states_guard = threading.Lock()
         """Held while `_state_of` looks a state up and adds it, so that two threads never
         create two states for one checkout."""
-        self._creating: dict[str, Creating] = {}
-        """Tool call id of an open call that may create a git worktree (`creates_worktree`)
-        -> what tells its worktree from others (`Creating`). A worktree that the entry takes
-        enters the honesty scope (`_adopt_created`). The entry goes with the call's tool
-        result (`_apply_honesty`) and when its check fails or is cancelled
-        (`pre_tool_use`). `start` and `stop` drop every entry, and at most `CREATING_CALLS`
-        are kept."""
         self._trace_dir: str | None = None
         """The trace directory relative to a checkout's root while tracing is on, else None;
         no checkout's honesty state judges it (`_exclude_from_states`)."""
@@ -1353,20 +1336,15 @@ class Session:
         self._honesty_heads: dict[Path, str | None] = {}
         """Checkout root -> the HEAD its baseline was last looked up for; a different HEAD, or
         a checkout not looked up yet, looks the baselines up again."""
-        self._review_running = False
-        """True while an honesty review runs; at most one runs at a time."""
-        self._review_files: tuple[str, ...] = ()
-        """The files the running honesty review reads; empty while none runs."""
-        self._review_run: ReviewRun | None = None
-        """The honesty review in flight, if any; a second caller waits for it."""
-        self._last_review: tuple[Reviewed, HonestyReviewResult] | None = None
-        """What the last honesty review whose result was applied looked at, and its answer.
-        calu starts no review by itself while a new review would read only that
-        (`Reviewed.covers`). A failed review is not kept here."""
-        self._review_failed: tuple[float, str] | None = None
-        """When the last honesty review failed (`anyio.current_time`) and its problem; None
-        once a review's result was applied. calu starts no review by itself within
-        `REVIEW_RETRY_S` of that time."""
+        self._reviews: dict[Path, CheckoutReviews] = {}
+        """Checkout root -> what the session keeps about that checkout's honesty reviews
+        (`_reviews_of`): the review in flight, the last one, a failure and its retry pause.
+        Each checkout has its own, so the reviews of two checkouts run independently
+        (requirement 109)."""
+        self._agent_checkouts: dict[str | None, tuple[Path, ...]] = {}
+        """Agent id (None for the main agent) -> the roots of the checkouts its last
+        checked tool call belonged to (`_checked`). A review an agent asks for with
+        `REVIEW_MARKER` judges these checkouts (`_marker_seen`). `start` empties it."""
         self._honesty_sent = HonestyInfo()
         """What the last `honesty.update` said, so an unchanged state is not sent again."""
         self.snapshot_root = snapshot_root or default_root()
@@ -1441,11 +1419,13 @@ class Session:
         self._human_checks = anyio.Lock()
         """Held while a written change is checked (`_check_written`: a save of the user, a
         file a command changed), so that they are checked one after the other."""
-        self._navigators: dict[str, NavigatorIndex] = {}
-        """The language servers of this session by language id (`calu.refindex.servers`),
-        each started with its first question and kept until the session stops."""
-        self._navigators_warned: set[str] = set()
-        """The languages whose server `_warn_unconfined` has spoken about."""
+        self._navigators: dict[tuple[Path, str], NavigatorIndex] = {}
+        """The language servers of this session by checkout root and language id
+        (`calu.refindex.servers`), in the order of their last use. Each is started with its
+        first question. It is kept until the session stops, its checkout is gone, or
+        `LANGUAGE_SERVERS` others were used after it (`_navigator_for`)."""
+        self._navigators_warned: set[tuple[Path, str]] = set()
+        """The servers, by the same key, that `_warn_unconfined` has spoken about."""
         self._sandbox_problem: str | None = None
         """Why no sandbox can be started for a language server ("" if one can); None until
         `_server_for` asked (`calu.refindex.launch.sandbox_problem`)."""
@@ -1478,12 +1458,11 @@ class Session:
         self._dirty_failed_at: float | None = None
         """`anyio.current_time()` of the last look at which git could not be asked; None
         after a look that worked (`_dirty_look`)."""
-        self._changes = ChangeQueue[Path](self._review_changes, self.config.honesty.settle_s)
-        """When the changed files are reviewed in the background, and in which checkouts
-        (`honesty.judging` "units"; `_note_change`). Its scope is a set of checkout roots."""
-        self._review_followed = False
-        """Whether the round of the honesty review that just ended (`_review_once`) recorded
-        units to judge again, for `_review_job` to decide about a further round."""
+        self._changes: dict[Path, ChangeQueue[Path]] = {}
+        """Checkout root -> when the changed files of that checkout are reviewed in the
+        background (`honesty.judging` "units"; `_note_change`, `_changes_of`). Each
+        checkout has its own queue, so a review that is due or runs in one checkout holds
+        back no other (requirement 109)."""
         self._unit_ledger = UnitLedger()
         """What the per-unit review knows about the units of the files that differ from
         their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
@@ -1500,8 +1479,6 @@ class Session:
         self._marker_note = ""
         """What the main agent is told with its next checked tool call about the review an
         agent asked for with `REVIEW_MARKER` (`_marker_review`); "" for nothing."""
-        self._marker_running = False
-        """Whether a review asked for with `REVIEW_MARKER` has not ended yet."""
         self._results_since_marker = 1
         """Tool results since the last review an agent asked for; 0 means nothing was done
         since, and a repeated marker then starts no review."""
@@ -1574,6 +1551,7 @@ class Session:
             honesty_review=self._gate_review,
             reviews_task=self._reviews_task,
             review_task=self._review_task,
+            checker_root=self._step_root,
         )
         """Decides about each tool call (`calu.gate`); it reads the policy, the rules, the
         configuration and the checkers of this session as they are at the moment of a step."""
@@ -1682,8 +1660,9 @@ class Session:
         Returns:
             The prompt `compose_instructions` builds: for the honesty checker with the
             configured honesty rules; for the other checkers of the command, edit and
-            changeset routes with the part about unverified code while `honesty.mode` is on,
-            followed by the temporary rules that apply (`_rules_part`).
+            changeset routes with the part about other checkouts in every mode and the part
+            about unverified code while `honesty.mode` is on, followed by the temporary rules
+            that apply (`_rules_part`).
         """
         prompt = compose_instructions(
             route,
@@ -1833,18 +1812,103 @@ class Session:
 
     # ------------------------------------------------------------------ code honesty
 
-    def _trust_needed(self, checkout: Checkout) -> TrustSource:
-        """Name the weakest source of trust that counts in a checkout (D251).
+    def _reviews_of(self, root: Path) -> CheckoutReviews:
+        """Return what the session keeps about the honesty reviews of one checkout.
+
+        Side effects: creates the record at the first call for a checkout.
 
         Args:
-            checkout: A checkout of the project.
+            root: The checkout's root.
 
         Returns:
-            "user" for a worktree outside the project directory: its files count as verified
-            only when a person certified or trusted them (the owner's decision of
-            2026-11-20). `honesty.sufficient_trust` for every other checkout.
+            The record, which the caller changes in place.
         """
-        return "user" if checkout.outside else self.config.honesty.sufficient_trust
+        return self._reviews.setdefault(root, CheckoutReviews())
+
+    def _changes_of(self, root: Path) -> ChangeQueue[Path]:
+        """Return the queue of background reviews of one checkout's changed files.
+
+        Side effects: creates the queue at the first call for a checkout. Its review is
+        `_review_changes`.
+
+        Args:
+            root: The checkout's root.
+
+        Returns:
+            The queue.
+        """
+        queue = self._changes.get(root)
+        if queue is None:
+            queue = ChangeQueue[Path](self._review_changes, self.config.honesty.settle_s)
+            self._changes[root] = queue
+        return queue
+
+    def _review_pending(self, roots: Iterable[Path]) -> bool:
+        """Say whether a review may still change the marks of some checkouts.
+
+        Args:
+            roots: The roots of the checkouts, a step's for example.
+
+        Returns:
+            True if, for one of them, an honesty review runs, a review that an agent asked
+            for has not ended, or (with `honesty.judging` "units") a background review of
+            changed files is due or running. A review of any other checkout does not count.
+        """
+        units = self._judges_units()
+        for root in roots:
+            reviews = self._reviews.get(root)
+            if reviews is not None and (reviews.running or reviews.asked):
+                return True
+            queue = self._changes.get(root)
+            if units and queue is not None and queue.busy:
+                return True
+        return False
+
+    @property
+    def _review_running(self) -> bool:
+        """Whether an honesty review of any checkout runs now, for the clients' display.
+
+        Returns:
+            True while the reviewer of at least one checkout's review works.
+        """
+        return any(reviews.running for reviews in self._reviews.values())
+
+    @property
+    def _review_files(self) -> tuple[str, ...]:
+        """The files that the running honesty reviews read, over all checkouts.
+
+        Returns:
+            Their names, relative to the session directory or absolute; empty while no
+            review runs.
+        """
+        return tuple(path for reviews in self._reviews.values() for path in reviews.files)
+
+    def _step_root(self, step: Step) -> Path | None:
+        """Name the directory at which the checkers' read tools are rooted for a step.
+
+        Reads the file system through the registry (`Checkouts.of`). Never raises.
+
+        Args:
+            step: The tool call, or a change that was written already and is shown as a
+                call (`_check_written`).
+
+        Returns:
+            For an edit tool, the root of the checkout of the edited file. For every other
+            call, the root of the checkout of its working directory. None, which stands for
+            the session directory, for the main checkout, for a file or directory outside
+            every checkout, and after a failure.
+        """
+        try:
+            raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
+            base = Path(step.cwd or self.workspace)
+            if step.tool_name in EDIT_TOOLS and isinstance(raw, str) and raw:
+                checkout = self.checkouts.of(base / raw)
+            else:
+                checkout = self.checkouts.of(base)
+        except Exception:
+            log.exception("finding the checkout of a step failed")
+            return None
+        return None if checkout is None or checkout.main else checkout.root
 
     def _state_of(self, checkout: Checkout) -> HonestyState:
         """Return the honesty state of a checkout, creating it on first use (D251).
@@ -1870,13 +1934,39 @@ class Session:
                 state = HonestyState(
                     self.workspace,
                     self.config.honesty.max_open_marks,
-                    self._trust_needed(checkout),
+                    self.config.honesty.sufficient_trust,
                     root=checkout.root,
                     shared=self.honesty.shared,
                 )
                 state.excluded = self._excluded_of(checkout)
                 self._states[checkout.root] = state
             return state
+
+    def _trusted_place(self, path: str) -> Path:
+        """Find the file a person names for a certification (`/trust-file PATH`).
+
+        For a worker thread: asks the file system. A person may copy the path from a
+        message of calu, which names a file relative to the session directory or by its
+        absolute path. A person who works in a worktree may write the path relative to it.
+
+        Args:
+            path: The path as the person wrote it.
+
+        Returns:
+            The absolute path. A relative path is read from the session directory if a
+            file is there. Otherwise, if exactly one worktree of the registry holds a file
+            at that path below its root, it is that file. In every other case it is the
+            path below the session directory, as before.
+        """
+        first = self.workspace / path
+        if Path(path).is_absolute() or first.is_file():
+            return first
+        held = [
+            checkout.root / path
+            for checkout in self.checkouts.others
+            if (checkout.root / path).is_file()
+        ]
+        return held[0] if len(held) == 1 else first
 
     def _state_for_path(self, path: str | Path) -> HonestyState:
         """Return the honesty state that judges a file (D251).
@@ -1913,9 +2003,9 @@ class Session:
         The scope holds the main checkout, and every worktree the session touched
         (`agent/records/notes/honesty-worktree-misattribution.md`, F2):
 
-        - A step worked there: it is the step's working directory, a `cd` target, or the
-          checkout of an edited file (`_enter_scope`).
-        - The session created it (`_adopt_created`).
+        - A step worked there: it is the step's working directory, a `cd` target, the
+          checkout of a path the command runs (`calu.checkouts.run_paths`), or the checkout
+          of an edited file (`_enter_scope`).
         - The session wrote into it: the shell parser says a command writes a path there
           (`_enter_scope`, `_ignored_at_gate`), or a measured write set names a file there
           (`_watch_all`, `_written_roots`).
@@ -1923,6 +2013,8 @@ class Session:
         - A person named a file there: a mark by hand, `/trust-file`, a save in an editor.
 
         `/trust <worktree> <rev>` certifies a commit and brings no worktree into the scope.
+        Creating a worktree does not either (`EnterWorktree`, a subagent with its own
+        worktree, `git worktree add`): it enters at the first step that works there.
         Other worktrees of the repository are not reviewed, not marked and not counted. A
         worktree stays in the scope until git no longer lists it or the session object ends.
 
@@ -1938,50 +2030,10 @@ class Session:
         checkout that has none (`_state_of`).
 
         Args:
-            checkouts: The checkouts a step belongs to, or that the session created.
+            checkouts: The checkouts a step belongs to or wrote into.
         """
         for checkout in checkouts:
             self._state_of(checkout)
-
-    def _adopt_created(self, calls: Iterable[Creating]) -> None:
-        """Put the worktrees that open calls of the session created into the honesty scope.
-
-        The registry cannot tell who created a worktree. So each call takes what it can be
-        known to have created (`Creating.takes`):
-
-            `git worktree add <path>` with a path    that worktree, while the call is open
-            calu can read (`added_worktree`)
-            a subagent with its own worktree         every worktree that appears within
-            (`Agent`, `Task`)                        `CREATING_AGENT_S` after the call
-                                                     was let run
-            `EnterWorktree`, any other               every worktree that appears while the
-            `git worktree add`                       call runs
-
-        In the last two rows a worktree that another session creates in that time is taken
-        as well.
-
-        Args:
-            calls: The entries of `_creating` to look at.
-        """
-        now = time.monotonic()
-        for call in list(calls):
-            self._use_checkouts(
-                checkout for checkout in self.checkouts.others if call.takes(checkout.root, now)
-            )
-
-    def _creation_runs(self, tool_use_id: str | None) -> None:
-        """Note that a call that may create a worktree was let run (`Creating.since`).
-
-        Called where an approved call is marked as running. A call that was held and let
-        run again keeps its first time. Does nothing for a call without an entry in
-        `_creating`.
-
-        Args:
-            tool_use_id: Claude's id of the call.
-        """
-        entry = self._creating.get(tool_use_id or "")
-        if entry is not None and entry.since is None:
-            entry.since = time.monotonic()
 
     def _scope_states(self, checkouts: Sequence[Checkout] | None) -> list[HonestyState]:
         """Return the honesty states of some checkouts, or of the whole honesty scope.
@@ -2036,13 +2088,20 @@ class Session:
 
         Called when the trace settings change and after the registry changed.
         Side effects: drops the state of a worktree that the registry no longer lists (git
-        removed it, so its files and marks are gone with it).
+        removed it, so its files and marks are gone with it). Its record of reviews and its
+        queue of background reviews go too, unless a review of it still runs or is due.
         """
         known = {checkout.root: checkout for checkout in self.checkouts.all()}
         with self._states_guard:
             for root in [root for root in self._states if root not in known]:
                 del self._states[root]
                 self._honesty_heads.pop(root, None)
+                reviews = self._reviews.get(root)
+                if reviews is not None and reviews.run is None and not reviews.asked:
+                    del self._reviews[root]
+                queue = self._changes.get(root)
+                if queue is not None and not queue.busy:
+                    del self._changes[root]
             states = list(self._states.items())
         for root, state in states:
             state.excluded = self._excluded_of(known[root])
@@ -2107,7 +2166,11 @@ class Session:
         async with self._graph_lock:
             self._graph_memo.begin()
             await anyio.to_thread.run_sync(self._graph_files.begin)
-            search = SearchIndex(self.workspace, memo=self._graph_memo)
+            # One index, of the main checkout, for the whole graph: a unit of a worktree
+            # gets no users from its own checkout here. The view blocks nothing.
+            search = SearchIndex(
+                self.workspace, memo=self._graph_memo, nested=self.checkouts.nested()
+            )
             index = CombinedIndex(search, navigator)
             try:
                 graph = await add_neighbours(graph, self.workspace, index, memo=self._graph_files)
@@ -2269,15 +2332,24 @@ class Session:
         checkout or, with `checkout`, in that worktree (the registry is read again first), and
         that commit is recorded as trusted with the source "user". With `path`, the SHA-256
         of the file's present content is recorded with the source "user", and the file is
-        watched from now on. Works in every `honesty.mode`.
+        watched from now on. In the file's honesty state that content becomes the verified
+        one and, where the file has a settled content, the settled one
+        (`HonestyState.certified_by_person`). Works in every `honesty.mode`.
+
+        Both forms work for every checkout of the session, inside the session directory or
+        outside it (requirement 109): `/trust <worktree>` certifies that worktree's HEAD,
+        and `/trust-file PATH` takes a file of a worktree by each of its names
+        (`_trusted_place`).
 
         Side effects: writes to the database through `SessionStore.certify_commit` or
         `SessionStore.trust_file`, looks up the baseline again, logs who certified what and
-        sends `honesty.update`.
+        sends `honesty.update`. With `path` it also changes the file's honesty state as
+        said above, and reads the worktrees again.
 
         Args:
             rev: A commit id or its prefix, a branch, a tag or "HEAD".
-            path: A file, absolute or relative to the workspace; None certifies a commit.
+            path: A file: absolute, relative to the workspace, or relative to the one
+                worktree that holds it (`_trusted_place`); None certifies a commit.
             note: An optional note, stored with the record.
             client: The client's name, stored as who certified.
             checkout: Where `rev` is resolved: a worktree's name or label, or "." (or None)
@@ -2293,12 +2365,18 @@ class Session:
         by = client or "unknown"
         try:
             if path:
-                state = await anyio.to_thread.run_sync(self._state_for_path, path)
-                key = await anyio.to_thread.run_sync(state.watch, path)
+                await self._refresh_checkouts()
+                place = await anyio.to_thread.run_sync(self._trusted_place, path)
+                state = await anyio.to_thread.run_sync(self._state_for_path, place)
+                key = await anyio.to_thread.run_sync(state.watch, place)
                 sha256 = await anyio.to_thread.run_sync(state.content_sha256, key)
                 if sha256 is None:
                     raise SessionError(f"{path} is not a file calu can read")
                 recorded = await self.store.trust_file(sha256, key, "user", by, note)
+                # The person vouches for this file of this checkout: its settled content
+                # moves with it (`HonestyState.certified_by_person`).
+                async with self._honesty_lock:
+                    await anyio.to_thread.run_sync(state.certified_by_person, key, sha256)
                 result = HonestyTrustResult(content_sha256=sha256, path=key, recorded=recorded)
                 what = f"the content of {key} ({sha256[:12]})"
             else:
@@ -2572,10 +2650,11 @@ class Session:
                         notes=[by.note_off if by is not None else ""],
                     )
                     context = self.context.check_context()
+                    root = await anyio.to_thread.run_sync(self._step_root, plain)
                     answers: list[tuple[Checker, CheckOutcome]] = []
                     for checker in checkers:
                         with anyio.fail_after(CHECKER_DEADLINE_S):
-                            answers.append((checker, await checker.run(plain, context)))
+                            answers.append((checker, await checker.run(plain, context, root=root)))
                     if by is not None:
                         await self._remark_on_command_edit(path, answers, plain, by)
                     return
@@ -2592,10 +2671,12 @@ class Session:
                     ],
                 )
                 context = self.context.check_context()
+                # The checkers read the files of the changed file's checkout.
+                tools_root = None if state.root == self.workspace else state.root
                 every: list[tuple[Checker, CheckOutcome]] = []
                 for checker in checkers:
                     with anyio.fail_after(CHECKER_DEADLINE_S):
-                        every.append((checker, await checker.run(step, context)))
+                        every.append((checker, await checker.run(step, context, root=tools_root)))
                 # Only the honesty checker judges honesty (D224): the marks and the
                 # verification follow its answers alone.
                 runs = [(checker, run) for checker, run in every if checker.judges_honesty]
@@ -2652,6 +2733,7 @@ class Session:
                     expected_sha256=expected,
                     checked=passed,
                     contracts=contracts,
+                    marks_root=tools_root,
                 )
                 found = "; ".join(
                     run.decision.comment.strip() or run.decision.reason.strip()
@@ -2818,16 +2900,17 @@ class Session:
         """Have the changed files of some checkouts reviewed in the background.
 
         Called after a write: the result of an edit tool or a command, a save of the user.
-        The review covers the checkouts noted since the last review began
-        (`ChangeQueue`), not the whole honesty scope. Does nothing unless `_judges_units`
+        Each checkout has its own queue (`_changes_of`), so only the written checkouts are
+        reviewed, and each by itself. Does nothing unless `_judges_units`
         (`honesty.judging` "units"), nothing outside a run, and nothing for no checkout.
 
         With `honesty.queue_capacity` or more changed files not judged yet, this waits for
-        the running background review first, at most `QUEUE_WAIT_S`. That is the only wait
-        a write gets from honesty.
+        the running background reviews of these checkouts first, at most `QUEUE_WAIT_S`
+        in all. That is the only wait a write gets from honesty.
 
-        Side effects: starts `ChangeQueue.work` as a background task of the run if none
-        runs; the review then starts `honesty.settle_s` after the last such call.
+        Side effects: for each checkout, starts `ChangeQueue.work` as a background task of
+        the run if none runs for it. The review of a checkout then starts
+        `honesty.settle_s` after the last such call for it.
 
         Args:
             roots: The roots of the checkouts the write changed.
@@ -2835,12 +2918,16 @@ class Session:
         if not roots or not self._judges_units() or self._run_state.tg is None:
             return
         cfg = self.config.honesty
-        self._changes.settle_s = cfg.settle_s
-        if self._honesty_sent.unreviewed_count >= cfg.queue_capacity and self._changes.busy:
+        queues = [self._changes_of(root) for root in dict.fromkeys(roots)]
+        if self._honesty_sent.unreviewed_count >= cfg.queue_capacity:
             with anyio.move_on_after(QUEUE_WAIT_S):
-                await self._changes.empty()
-        if self._changes.note(roots):
-            self._spawn(self._changes.work)
+                for queue in queues:
+                    if queue.busy:
+                        await queue.empty()
+        for root, queue in zip(dict.fromkeys(roots), queues, strict=True):
+            queue.settle_s = cfg.settle_s
+            if queue.note([root]):
+                self._spawn(queue.work)
 
     async def changes_judged(self) -> None:
         """Wait until no background review of changed files is due or running.
@@ -2851,16 +2938,20 @@ class Session:
         Returns at once with `honesty.judging` "edits", where no such review exists. Also
         returns when the run has ended: a review that was due then is not started.
         """
-        while self._changes.busy and not self._run_state.run_done.is_set():
-            await self._changes.empty()
+        while not self._run_state.run_done.is_set():
+            busy = [queue for queue in list(self._changes.values()) if queue.busy]
+            if not busy:
+                return
+            await busy[0].empty()
             await anyio.sleep(0.01)
 
     async def _review_changes(self, roots: frozenset[Path]) -> None:
         """Review the changed files now and tell Claude about new marks (`ChangeQueue`).
 
         The review is calu's own (`_run_review`, not asked for by a person). It judges the
-        unreviewed and the marked files of the checkouts that were written to
-        (`_note_change`), not those of every checkout. A mark that is open afterwards and
+        unreviewed and the marked files of the checkout that was written to
+        (`_note_change`), not those of every checkout. Each checkout has its own queue
+        (`_changes_of`), so `roots` holds one root. A mark that is open afterwards and
         that Claude was not told about becomes part of one note for the main agent's next
         checked tool call. The marks' reasons in it are given as `told_reason` gives them.
 
@@ -2973,25 +3064,23 @@ class Session:
         For a worker thread: asks git and reads the files.
 
         Args:
-            checkouts: The checkouts of a step. A worktree outside the project directory is
-                left out.
+            checkouts: The checkouts of a step.
 
         Returns:
-            Path relative to the session directory -> SHA-256 of the file's bytes, for each
-            unreviewed regular file inside the session directory. Empty if every file counts
-            as unreviewed (no baseline) or git cannot be asked. A file that is unreviewed
-            only because the index is behind (`Unreviewed.restage`) is left out.
+            File name (`HonestyState.key`: relative to the session directory, or absolute
+            for a file outside it) -> SHA-256 of the file's bytes, for each unreviewed
+            regular file. A checkout where every file counts as unreviewed (no baseline,
+            or git cannot be asked) adds nothing. A file that is unreviewed only because
+            the index is behind (`Unreviewed.restage`) is left out.
         """
         found: dict[str, str] = {}
         for checkout in dict.fromkeys(checkouts):
-            if checkout.outside:
-                continue
             state = self._state_of(checkout)
             unreviewed = state.unreviewed()
             if unreviewed.everything:
                 continue
             for key in unreviewed.paths:
-                if key in unreviewed.restage or Path(key).is_absolute():
+                if key in unreviewed.restage:
                     continue
                 target = state.workspace / key
                 data = read_regular(target) if target.is_file() else None
@@ -3003,17 +3092,14 @@ class Session:
         """Hash the files of some checkouts (`HonestyState.contents`; for a worker thread).
 
         Args:
-            checkouts: The checkouts of a step. A worktree outside the project directory is
-                left out.
+            checkouts: The checkouts of a step.
 
         Returns:
-            Checkout root -> path relative to the session directory -> SHA-256 of the
-            file's bytes. A checkout whose files git cannot list maps to an empty dict.
+            Checkout root -> file name (`HonestyState.key`) -> SHA-256 of the file's
+            bytes. A checkout whose files git cannot list maps to an empty dict.
         """
         found: dict[Path, dict[str, str]] = {}
         for checkout in dict.fromkeys(checkouts):
-            if checkout.outside:
-                continue
             try:
                 found[checkout.root] = self._state_of(checkout).contents()
             except GitError:
@@ -3079,8 +3165,9 @@ class Session:
         For a worker thread: asks git and reads the files (`calu.dirty_files.look`).
 
         Args:
-            checkouts: The checkouts of a step. A worktree outside the project directory is
-                left out.
+            checkouts: The checkouts of a step. A worktree outside the session directory is
+                left out: `calu.dirty_files.look` names files relative to that directory.
+                This look is used only while `honesty.mode` is "off".
 
         Returns:
             The look; None if too many files differ.
@@ -3586,10 +3673,11 @@ class Session:
     async def _gate_review(self, step: Step, wait_s: float | None) -> tuple[str, bool]:
         """Run the honesty review for a step that needs a clean state (the gate's callback).
 
-        Side effects: in the mode "enforce", for a shell command, it first watches every
-        file the command names that git ignores (`_watch_ignored`). The review then judges
-        those files, and they stay watched afterwards. A failure of that watch is logged and
-        the review runs anyway. Then as `_run_review`, for the checkouts of the step.
+        Side effects: in the mode "enforce" with `honesty.exclude_ignored` off
+        (`_watches_ignored`), for a shell command, it first watches every file the command
+        names that git ignores (`_watch_ignored`). The review then judges those files, and
+        they stay watched afterwards. A failure of that watch is logged and the review runs
+        anyway. Then as `_run_review`, for the checkouts of the step.
 
         Args:
             step: The tool call.
@@ -3600,7 +3688,7 @@ class Session:
             (the problem as `honesty_review` returns it; True if only a person can settle
             it, `HonestyReviewResult.needs_person`). Never raises.
         """
-        if self.config.honesty.mode == "enforce" and step.tool_name in SHELL_TOOLS:
+        if self._watches_ignored(step):
             try:
                 await anyio.to_thread.run_sync(self._watch_ignored, step)
             except Exception:
@@ -3633,10 +3721,14 @@ class Session:
                              A review nobody asked for does not run without a baseline and
                              certifies nothing
 
-        At most one review runs at a time: a caller that finds one running waits for it.
+        Each checkout is reviewed by itself (requirement 109): against its own baseline, by
+        a reviewer whose read tools are rooted at it, with its own record of the last
+        review and of a failure (`CheckoutReviews`). At most one review runs per checkout:
+        a caller that finds one running there waits for it. The reviews of several
+        checkouts run at the same time, and this call waits for all of them
+        (`_review_checkout` each).
 
-        A review nobody asked for whose plan holds no file at all, and no file of a worktree
-        outside the project, ends at once, without a
+        A review nobody asked for whose plan holds no file at all ends at once, without a
         model call and without a `log` line, as one that ran. That is the usual case after
         a write of the edit tools, which the honesty checker verified before the write.
 
@@ -3648,12 +3740,9 @@ class Session:
         review verifies no file, so only a person's request starts one (its findings and the
         clearing of "review required" still apply).
 
-        With worktrees (D251) the review judges the files of the given checkouts, each against
-        its own baseline, in one reviewer run. A worktree outside the project directory is
-        left out: only a person's certification verifies its files, and the result says so
-        while files there are not verified.
+        A worktree outside the session directory is reviewed like every other checkout.
 
-        One request runs up to `REVIEW_PASSES` reviews, within `wait_s`:
+        One request runs up to `REVIEW_PASSES` reviews per checkout, within `wait_s`:
 
             the review dropped results because files
             changed while it ran                        -> a further review reads those files
@@ -3682,20 +3771,61 @@ class Session:
                 starts, not to one it finds running.
 
         Returns:
-            `ran` says whether the reviewer's result was applied; `problem` is "" if every
-            file was judged. Never raises: an error is the problem of a review that did not
-            run, and so is a review that is still running after `wait_s`.
+            For one checkout, its review's answer: `ran` says whether the reviewer's result
+            was applied; `problem` is "" if every file was judged. For several checkouts,
+            the answers combined (`_combined_result`). Never raises: an error is the
+            problem of a review that did not run, and so is a review that is still running
+            after `wait_s`.
         """
         if self.config.honesty.mode == "off":
             return HonestyReviewResult(ran=False, problem="honesty.mode is off.")
         deadline = None if wait_s is None else anyio.current_time() + wait_s
+        chosen = list(dict.fromkeys(self._used_checkouts() if checkouts is None else checkouts))
+        if not chosen:
+            return HonestyReviewResult(ran=False, problem="No honesty review ran.")
+        if len(chosen) == 1:
+            return await self._review_checkout(chosen[0], asked, deadline, again)
+        results: dict[Checkout, HonestyReviewResult] = {}
+
+        async def one(checkout: Checkout) -> None:
+            """Review one checkout and keep its answer.
+
+            Args:
+                checkout: The checkout.
+            """
+            results[checkout] = await self._review_checkout(checkout, asked, deadline, again)
+
+        async with anyio.create_task_group() as tg:
+            for checkout in chosen:
+                tg.start_soon(one, checkout)
+        return _combined_result([(checkout, results[checkout]) for checkout in chosen])
+
+    async def _review_checkout(
+        self, checkout: Checkout, asked: bool, deadline: float | None, again: bool
+    ) -> HonestyReviewResult:
+        """Run the honesty review of one checkout, or wait for the one that runs there.
+
+        `_run_review` has the rules. A review of another checkout is not waited for.
+
+        Side effects: as `_run_review`, for this checkout.
+
+        Args:
+            checkout: The checkout whose files are judged.
+            asked: True when a person asked for the review.
+            deadline: The time (`anyio.current_time`) until which to wait for the review's
+                end; None waits until it ends.
+            again: True when an agent asked with `REVIEW_MARKER`.
+
+        Returns:
+            As `_run_review` for one checkout. Never raises.
+        """
+        reviews = self._reviews_of(checkout.root)
         result = HonestyReviewResult(ran=False, problem="No honesty review ran.")
         for _ in range(REVIEW_PASSES):
-            run = self._review_run
+            run = reviews.run
             joined = run is not None
             if run is None:
-                scope = None if checkouts is None else tuple(checkouts)
-                run = self._review_run = ReviewRun(fresh=asked, checkouts=scope, again=again)
+                run = reviews.run = ReviewRun(checkout=checkout, fresh=asked, again=again)
                 running = not self._run_state.run_done.is_set()
                 tasks = self._run_state.tg if running else None
                 if tasks is None:
@@ -3720,16 +3850,16 @@ class Session:
         return result
 
     async def _review_job(self, run: ReviewRun) -> None:
-        """Run the one honesty review in flight and hand its answer to everyone who waits.
+        """Run a checkout's honesty review in flight and hand its answer to everyone who waits.
 
         The review has up to `REVIEW_ROUNDS` rounds (`_review_once` each). A further round
         runs when the round before named units whose contract changed and code that uses
-        them was recorded as to judge again (`_review_followed`, only with
+        them was newly recorded as to judge again (`ReviewRun.followed`, only with
         `honesty.judging` "units"); the answer handed on is the last round's. What is
         still to judge again after the last round stays so, and the state is not clean.
 
         Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
-        `run.done`, and frees the session for the next review. Never raises, except for
+        `run.done`, and frees the checkout for its next review. Never raises, except for
         cancellation from outside.
 
         Args:
@@ -3737,12 +3867,12 @@ class Session:
         """
         try:
             with run.scope:
-                self._review_followed = False
+                run.followed = False
                 run.result = await self._review_once(run)
                 for _round in range(REVIEW_ROUNDS - 1):
                     # A round that named units whose contract changed, with code that uses
                     # them: that code is judged in a further round, the new contract shown.
-                    followed, self._review_followed = self._review_followed, False
+                    followed, run.followed = run.followed, False
                     if not followed:
                         break
                     # The files are the same as in the round before; what changed is the
@@ -3760,14 +3890,17 @@ class Session:
                 ran=False, problem=f"The honesty review failed ({type(exc).__name__}: {exc})."
             )
         finally:
-            self._review_run = None
+            reviews = self._reviews_of(run.checkout.root)
+            if reviews.run is run:
+                reviews.run = None
             run.done.set()
 
     async def _review_once(self, run: ReviewRun) -> HonestyReviewResult:
-        """Do the work of the one honesty review in flight (`_review_job`).
+        """Do one round of a checkout's honesty review in flight (`_review_job`).
 
-        Side effects: as `_run_review`; sets `run.dropped` when results were dropped because
-        files changed while the review ran.
+        Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
+        results were dropped because files changed while the review ran, and
+        `run.followed` when the round recorded new units to judge again.
 
         Args:
             run: The record of this review. `run.fresh` (a person asked) runs the review also
@@ -3787,6 +3920,9 @@ class Session:
         """
         cfg = self.config.honesty
         fresh = run.fresh
+        checkout = run.checkout
+        reviews = self._reviews_of(checkout.root)
+        where = "" if checkout.main else f" ({checkout_name(checkout.label)})"
         if cfg.sufficient_trust == "user" and not fresh:
             return HonestyReviewResult(
                 ran=False,
@@ -3796,7 +3932,7 @@ class Session:
                 ),
                 needs_person=True,
             )
-        failed = self._review_failed
+        failed = reviews.failed
         if not fresh and failed is not None:
             if anyio.current_time() - failed[0] < REVIEW_RETRY_S:
                 return HonestyReviewResult(
@@ -3807,11 +3943,11 @@ class Session:
                         "`/honesty-review` runs one now."
                     ),
                 )
-        await self._follow_command_changes(run.checkouts)
+        await self._follow_command_changes([checkout])
         async with self._honesty_lock:
             await self._refresh_trust()
-            plan, outside = await anyio.to_thread.run_sync(
-                self._review_plan, self._take_written(), cfg.review_max_files, run.checkouts
+            plan = await anyio.to_thread.run_sync(
+                self._review_plan, self._take_written(), cfg.review_max_files, checkout
             )
         base = plan.baseline
         if base is None and not fresh:
@@ -3830,11 +3966,11 @@ class Session:
                 problem=f"The honesty review did not run: {plan.problem}.",
                 needs_person=True,
             )
-        if not fresh and not (plan.files or plan.shortcuts or plan.skipped or outside):
+        if not fresh and not (plan.files or plan.shortcuts or plan.skipped):
             # Nothing to judge: nothing to report either.
             return HonestyReviewResult(ran=True)
-        if not fresh and not run.again and self._last_review is not None:
-            reviewed, last = self._last_review
+        if not fresh and not run.again and reviews.last is not None:
+            reviewed, last = reviews.last
             if reviewed.covers(plan):
                 if not last.problem:
                     return last
@@ -3864,37 +4000,36 @@ class Session:
                         if plan.verified_already
                         else ""
                     )
+                    + where
                 ),
             )
         )
-        self._review_running = True
-        self._review_files = tuple(file.path for file in plan.files)
+        reviews.running = True
+        reviews.files = tuple(file.path for file in plan.files)
         try:
             await self.announce_honesty()
             async with self._checking_scope():
                 unit_plans = await self._unit_plans(plan.files) if self._judges_units() else {}
-                outcome = await self._reviewer(unit_plans).review(
+                outcome = await self._reviewer(unit_plans, checkout).review(
                     plan.files, base.short if base else "", self._review_progress
                 )
         finally:
-            self._review_running = False
-            self._review_files = ()
+            reviews.running = False
+            reviews.files = ()
         if outcome.problem:
-            self._review_failed = (anyio.current_time(), outcome.problem)
-            await self._emit_safely(Log(level="warning", message=f"honesty: {outcome.problem}"))
-            await self.announce_honesty()
-            return HonestyReviewResult(
-                ran=False,
-                problem=f"{outcome.problem} {outside}".strip(),
-                needs_person=bool(outside),
+            reviews.failed = (anyio.current_time(), outcome.problem)
+            await self._emit_safely(
+                Log(level="warning", message=f"honesty: {outcome.problem}{where}")
             )
-        self._review_failed = None
+            await self.announce_honesty()
+            return HonestyReviewResult(ran=False, problem=outcome.problem)
+        reviews.failed = None
         # The code that uses a unit whose contract changed is recorded before the verdicts
         # are, so the state is never clean in between. A file whose users could not be
         # looked up keeps its result back: it stays unreviewed and the next review asks.
         by_file, waiting = await self._follow_unit_contracts(outcome)
         by_unit, more, of_units = await self._follow_units(unit_plans, plan.files, outcome)
-        self._review_followed = by_file or by_unit
+        run.followed = by_file or by_unit
         judged = {
             path: of_units.get(path, review)
             for path, review in outcome.results.items()
@@ -3915,14 +4050,14 @@ class Session:
                     self.store.trust_file(sha256, path, "review", REVIEW_CERTIFIER),
                 )
             if base is None and fresh:
-                await self._certify_reviewed()
+                await self._certify_reviewed(checkout)
         await self._report_marks(changes)
         left = [
             *(f"{path} ({why})" for path, why in plan.skipped),
             *(f"{path} ({why})" for path, why in outcome.unjudged.items()),
             *changes.ignored,
         ]
-        parts: list[str] = [outside] if outside else []
+        parts: list[str] = []
         if left:
             parts.append(
                 f"The honesty review could not judge {len(left)} file(s): {_some(left)}. "
@@ -3935,10 +4070,8 @@ class Session:
                 f"{len(changes.dropped)} file(s) changed while the honesty review ran: "
                 f"{names}. The next review reads them; a step that needs it starts one."
             )
-        result = HonestyReviewResult(
-            ran=True, problem=" ".join(parts), needs_person=bool(outside or left)
-        )
-        self._last_review = (
+        result = HonestyReviewResult(ran=True, problem=" ".join(parts), needs_person=bool(left))
+        reviews.last = (
             Reviewed(
                 baseline=base.commit_id if base else "",
                 review_required=changes.review_required,
@@ -3958,12 +4091,41 @@ class Session:
                     f"{len(changes.opened)} finding(s), {len(left)} file(s) not judged, "
                     f"{len(changes.dropped)} changed meanwhile "
                     f"({outcome.input_tokens} input tokens, {outcome.cache_read_tokens} of "
-                    f"them from the cache, and {outcome.output_tokens} output tokens)"
+                    f"them from the cache, and {outcome.output_tokens} output tokens)" + where
                 ),
             )
         )
         await self.announce_honesty()
         return result
+
+    def _recheck_ids(self) -> set[int]:
+        """List the ids of the units to judge again of every checkout in the scope.
+
+        Returns:
+            The ids. A unit that is recorded anew has an id that was not there before; a
+            unit that `HonestyState.add_recheck` kept has its old one.
+        """
+        return {unit.id for state in list(self._states.values()) for unit in state.recheck}
+
+    async def _contract_read_from(self, cause: str, path: str, sha256: str | None) -> None:
+        """Tell a file's honesty state which content a changed contract was read from.
+
+        A review reads a file once, at its start. The contract of a unit that the review
+        names comes from that content, also when the file changed since. The state needs
+        to know that (`HonestyState.cause_read`), so that a unit judged against an earlier
+        content is not taken as judged against the present one.
+
+        Side effects: sets the entry of `cause` in the state of the file's checkout. Does
+        nothing without a hash.
+
+        Args:
+            cause: The changed unit, as "path:dotted.name" (`ContractChange.cause`).
+            path: Its file, relative to the session directory or absolute.
+            sha256: The SHA-256 of the content the review read; None if not known.
+        """
+        if sha256:
+            state = await anyio.to_thread.run_sync(self._state_for_path, self.workspace / path)
+            state.cause_read[cause] = sha256
 
     async def _follow_unit_contracts(self, outcome: ReviewOutcome) -> tuple[bool, set[str]]:
         """Record the users of the units whose contract a review found changed.
@@ -3986,9 +4148,11 @@ class Session:
             outcome: The outcome of a review round that ran, before its results are applied.
 
         Returns:
-            (True if units to judge again were added, so that another round of the review
-            has something to judge; the files with a changed unit whose users could not be
-            looked up, whose results the caller must not apply).
+            (True if units to judge again were newly recorded, so that another round of the
+            review has something to judge; the files with a changed unit whose users could
+            not be looked up, whose results the caller must not apply). A unit that was
+            recorded before and kept its id (`HonestyState.add_recheck`) is not new: this
+            round judged it already, or the next review does.
         """
         if not isinstance(outcome, UnitOutcome) or not self.config.honesty.dependents:
             return False, set()
@@ -4003,15 +4167,19 @@ class Session:
                 "(asked again when it has none)"
             )
         await self._emit_safely(Log(level="info", message=message))
-        before = sum(len(state.recheck) for state in self._states.values())
+        before = self._recheck_ids()
         failed: set[str] = set()
         for contract in outcome.contracts:
             # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
             name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
             change = ContractChange(contract.path, name, 0, contract.before or name, contract.now)
+            read = outcome.results.get(contract.path)
+            await self._contract_read_from(
+                change.cause, contract.path, read.sha256 if read is not None else None
+            )
             if not await self._judge_dependents([change], judged=contract.judged_with):
                 failed.add(contract.path)
-        return sum(len(state.recheck) for state in self._states.values()) > before, failed
+        return bool(self._recheck_ids() - before), failed
 
     async def _unit_plans(self, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
         """Plan the review of each file that has an outline, unit by unit.
@@ -4044,10 +4212,10 @@ class Session:
                 if index is None:
                     continue
                 text = file.text if file.whole else file.content
-                now = await index.outline_of(file.path, text)
-                before = (
-                    [] if file.earlier is None else await index.outline_of(file.path, file.earlier)
-                )
+                # The server runs in the file's checkout and names files relative to it.
+                local = self._checkout_path(file.path)[1]
+                now = await index.outline_of(local, text)
+                before = [] if file.earlier is None else await index.outline_of(local, file.earlier)
                 if now is None or before is None:
                     continue
                 units = own_texts(text, now)
@@ -4090,7 +4258,8 @@ class Session:
             outcome: The round's outcome, before its results are applied.
 
         Returns:
-            (True if units to judge again were added;
+            (True if units to judge again were newly recorded (`_follow_unit_contracts`
+            says what counts as new);
 
             the files without a finding that are not settled, because the users of one of
             their units could not be looked up: the caller must not apply their results;
@@ -4100,7 +4269,7 @@ class Session:
         """
         if not isinstance(outcome, UnitOutcome) or not unit_plans:
             return False, set(), {}
-        before = sum(len(state.recheck) for state in self._states.values())
+        before = self._recheck_ids()
         ledger = self._unit_ledger
         waiting: set[str] = set()
         results: dict[str, FileReview] = {}
@@ -4120,7 +4289,7 @@ class Session:
             }
             for change in ledger.to_follow(plan, answers):
                 if not self.config.honesty.dependents or await self._follow_unit(
-                    plan, change, seen_with
+                    plan, change, seen_with, review.sha256
                 ):
                     ledger.mark_followed(plan, change.name)
             if not review.findings and not ledger.is_settled(plan):
@@ -4131,11 +4300,14 @@ class Session:
                 review,
                 recheck=tuple(u.id for u in by_path[path].recheck if u.symbol in honest),
             )
-        after = sum(len(state.recheck) for state in self._states.values())
-        return after > before, waiting, results
+        return bool(self._recheck_ids() - before), waiting, results
 
     async def _follow_unit(
-        self, plan: UnitPlan, change: UnitChange, seen_with: Collection[tuple[str, str]]
+        self,
+        plan: UnitPlan,
+        change: UnitChange,
+        seen_with: Collection[tuple[str, str]],
+        read_from: str | None = None,
     ) -> bool:
         """Record the units that have to be judged again because of one changed unit.
 
@@ -4152,6 +4324,8 @@ class Session:
             change: The change.
             seen_with: (file, unit) of the units that are not recorded: the same batch
                 judged them honest.
+            read_from: The SHA-256 of the content of the plan's file that the review read
+                (`_contract_read_from`); None if not known.
 
         Returns:
             True if the lookup worked and the users are recorded.
@@ -4163,18 +4337,24 @@ class Session:
         # A second unit of one name in a file is `name#2`; code refers to it by the name.
         name = change.name.partition("#")[0]
         cause = ContractChange(plan.path, name, 0, change.before or name, change.now)
+        await self._contract_read_from(cause.cause, plan.path, read_from)
         return await self._judge_dependents(
             [cause], judged_units=seen_with, extra=extra, search=change.promise_changed
         )
 
     def _reviewer(
-        self, unit_plans: Mapping[str, UnitPlan] | None = None
+        self, unit_plans: Mapping[str, UnitPlan] | None = None, checkout: Checkout | None = None
     ) -> HonestyReviewer | UnitReviewer:
         """Build the reviewer agent of one honesty review from the configuration as it is now.
+
+        The reviewer's read tools are rooted at the checkout under review, so they reach
+        no other checkout (requirement 109). The review's file names stay relative to the
+        session directory, and the tools accept them (`CodeTools.own_name`).
 
         Args:
             unit_plans: For `honesty.judging` "units": path -> the plan of each file with
                 an outline (`_unit_plans`); a file without one is one task.
+            checkout: The checkout under review; None for the main checkout.
 
         Returns:
             The reviewer with the model `honesty.reviewer_model` (blank: the default model,
@@ -4189,12 +4369,15 @@ class Session:
             or cfg.reviewer_model.strip()
             or default_model(self.config.claude.use_bedrock)
         )
+        root = self.workspace if checkout is None or checkout.main else checkout.root
+        named_from = None if root == self.workspace else self.workspace
         if cfg.judging == "units":
             return UnitReviewer(
                 instructions=unit_check_instructions(cfg.rules),
                 plans=dict(unit_plans or {}),
                 model=resolve_model(model),
-                workspace=self.workspace,
+                workspace=root,
+                named_from=named_from,
                 rules=self.rules,
                 usage_limits=UsageLimits(
                     request_limit=cfg.reviewer_request_limit,
@@ -4209,7 +4392,8 @@ class Session:
         return HonestyReviewer(
             instructions=review_instructions(cfg.rules),
             model=resolve_model(model),
-            workspace=self.workspace,
+            workspace=root,
+            named_from=named_from,
             rules=self.rules,
             usage_limits=UsageLimits(
                 request_limit=cfg.reviewer_request_limit,
@@ -4238,48 +4422,28 @@ class Session:
         self,
         written: Collection[str],
         max_files: int,
-        checkouts: Sequence[Checkout] | None = None,
-    ) -> tuple[ReviewPlan, str]:
-        """Compute the plan of an honesty review (reads git and files; for a worker thread).
+        checkout: Checkout,
+    ) -> ReviewPlan:
+        """Compute the plan of one checkout's honesty review (for a worker thread).
 
-        With `honesty.judging` "units" each file is compared with its settled content
-        (`HonestyState.review_plan` with `from_settled`).
+        Reads git and files. With `honesty.judging` "units" each file is compared with its
+        settled content (`HonestyState.review_plan` with `from_settled`).
 
         Args:
             written: Files that commands wrote since the last look (`_take_written`); they
                 are watched from now on. A file in a worktree outside the honesty scope
                 brings that worktree into the scope (`_watch_all` with `wrote`).
-            max_files: `honesty.review_max_files`, for all checkouts together.
-            checkouts: The checkouts to judge; None for the session's honesty scope
-                (`_used_checkouts`).
+            max_files: `honesty.review_max_files`, for this checkout.
+            checkout: The checkout to judge, inside the session directory or outside it.
 
         Returns:
-            (`HonestyState.review_plan` of each checkout inside the project directory,
-            combined (`merge_plans`), after the marks whose code is gone were closed; "" or
-            one sentence naming the worktrees outside the project directory in scope whose
-            state is not clean, which only a person's certification settles).
+            `HonestyState.review_plan` of the checkout's state, after the marks whose code
+            is gone were closed.
         """
         self._watch_all(written, wrote=True)
-        chosen = self._used_checkouts() if checkouts is None else checkouts
-        outside: list[str] = []
-        plans: list[ReviewPlan] = []
-        for checkout in dict.fromkeys(chosen):
-            state = self._state_of(checkout)
-            state.close_stale()
-            if checkout.outside:
-                if not state.snapshot().clean:
-                    outside.append(checkout.label)
-                continue
-            plans.append(state.review_plan(max_files, self._judges_units()))
-        plan = merge_plans(plans) if plans else ReviewPlan(self.honesty.baseline)
-        note = ""
-        if outside:
-            note = (
-                "The files of a worktree outside the project directory count as verified only "
-                f"when a person certifies them ({', '.join(outside)}): `/trust` or `/trust-file` "
-                "in a client of the session, or `calu honesty trust` in a terminal."
-            )
-        return plan, note
+        state = self._state_of(checkout)
+        state.close_stale()
+        return state.review_plan(max_files, self._judges_units())
 
     def _apply_review(
         self, results: Mapping[str, FileReview]
@@ -4316,8 +4480,8 @@ class Session:
         changes.review_required = any(state.review_required for state in self._states.values())
         return changes, store, seen
 
-    async def _certify_reviewed(self) -> None:
-        """Certify HEAD after an honesty review that a person asked for without a baseline.
+    async def _certify_reviewed(self, checkout: Checkout) -> None:
+        """Certify a checkout's HEAD after a review a person asked for without a baseline.
 
         HEAD is recorded as trusted if every file it records has a verified content
         (`HonestyState.certification` with `rooted=False`): calu compares the commit's
@@ -4328,13 +4492,18 @@ class Session:
         Side effects: writes through `SessionStore.certify_commit`, marks the stored trust as
         stale so that the baseline is looked up again, and logs the outcome. A failure is
         logged; HEAD is then not certified.
+
+        Args:
+            checkout: The checkout that was reviewed. Its own HEAD is certified, from its
+                own state.
         """
         try:
-            head = await self._head()
+            head = await self._head(checkout.root)
             if head is None:
                 return
+            state = self._state_of(checkout)
             verdict = await anyio.to_thread.run_sync(
-                functools.partial(self.honesty.certification, head, rooted=False)
+                functools.partial(state.certification, head, rooted=False)
             )
             if verdict.problem or verdict.source is None:
                 await self._emit_safely(
@@ -4348,7 +4517,7 @@ class Session:
                 )
                 return
             source = "review" if verdict.source == "user" else verdict.source
-            commit = await anyio.to_thread.run_sync(resolve_commit, self.workspace, head)
+            commit = await anyio.to_thread.run_sync(resolve_commit, checkout.root, head)
             await self.store.certify_commit(
                 commit.commit_id, commit.tree_id, source, REVIEW_CERTIFIER
             )
@@ -4521,6 +4690,21 @@ class Session:
             return combine_snapshots(parts, labels)
         return combine_snapshots(parts)
 
+    def _watches_ignored(self, step: Step) -> bool:
+        """Tell whether the session looks for the git-ignored files a tool call names.
+
+        Args:
+            step: The tool call.
+
+        Returns:
+            True for a shell command (`SHELL_TOOLS`) while `honesty.mode` is "enforce" and
+            `honesty.exclude_ignored` is off. With `honesty.exclude_ignored` on, the honesty
+            checks leave every ignored file out (`ExcludedFiles`), so no such file is
+            watched for a command that writes or runs it.
+        """
+        cfg = self.config.honesty
+        return cfg.mode == "enforce" and not cfg.exclude_ignored and step.tool_name in SHELL_TOOLS
+
     def _watch_ignored(self, step: Step) -> None:
         """Watch the files a shell command names that git ignores (`calu.ignored_files`).
 
@@ -4636,7 +4820,8 @@ class Session:
             step: The tool call; the state is the one of its checkouts (`step_checkouts`,
                 D251), so a mark in another worktree does not stop it.
 
-        Side effects: in the mode "enforce", a file that a shell command names, that git
+        Side effects: in the mode "enforce" with `honesty.exclude_ignored` off
+        (`_watches_ignored`), a file that a shell command names, that git
         ignores and that the command writes is watched from now on (`_ignored_at_gate`), so
         that it counts as unreviewed until it is judged. A named ignored file that the
         command does not write is not watched here.
@@ -4644,9 +4829,12 @@ class Session:
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
             None if the state could not be computed, because that mode stops nothing. The
-            state has `review_due` set while an honesty review runs, whoever started it
-            (requirement 74), and with `honesty.judging` "units" also while a background
-            review of changed files is due. In the mode "enforce", for a shell command, its
+            state has `review_due` set while an honesty review of one of the step's
+            checkouts runs, whoever started it (requirement 74), and with
+            `honesty.judging` "units" also while a background review of changed files is
+            due for one of them (`_review_pending`). A review of another checkout does not
+            set it (requirement 109). In the mode "enforce" with
+            `honesty.exclude_ignored` off, for a shell command, its
             `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
             returns, for this decision only: the state is then not clean, and a command that
             executes project code gets the review (`_gate_review`), which watches them. A
@@ -4661,7 +4849,7 @@ class Session:
             return None
         try:
             pending: list[str] = []
-            if mode == "enforce" and step.tool_name in SHELL_TOOLS:
+            if self._watches_ignored(step):
                 pending = await anyio.to_thread.run_sync(self._ignored_at_gate, step)
             scope = await anyio.to_thread.run_sync(self.step_checkouts, step)
             if scope == self._used_checkouts():
@@ -4674,11 +4862,10 @@ class Session:
                 # clients got the state above without them.
                 paths = tuple(sorted({*snapshot.unreviewed.paths, *pending}))
                 snapshot = replace(snapshot, unreviewed=replace(snapshot.unreviewed, paths=paths))
-            if self._judges_units() and self._changes.busy:
-                # Files changed since the marks were recorded and are not judged yet.
-                snapshot = replace(snapshot, review_due=True)
-            if self._review_running or self._marker_running:
-                # The running review may close the marks: the step waits for it.
+            if self._review_pending(checkout.root for checkout in scope):
+                # In one of the step's checkouts, files changed since the marks were
+                # recorded and are not judged yet, or a running review may close the
+                # marks: the step waits for that review.
                 snapshot = replace(snapshot, review_due=True)
             return snapshot
         except Exception:
@@ -4725,18 +4912,21 @@ class Session:
         missing in `_honesty_heads`, and the next call looks everything up again.
         """
         cfg = self.config.honesty
-        known = {checkout.root: checkout for checkout in self.checkouts.all()}
         with self._states_guard:
             states = dict(self._states)
-        for root, state in states.items():
+        for state in states.values():
             state.max_open_marks = cfg.max_open_marks
             state.context_lines = cfg.review_context_lines
             state.file_bytes = cfg.review_file_bytes
             state.generated = GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
-            state.excluded_files = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
-            wanted = self._trust_needed(known[root]) if root in known else cfg.sufficient_trust
-            if state.sufficient_trust != wanted:
-                state.sufficient_trust = wanted
+            state.excluded_files = ExcludedFiles.of(
+                cfg.excluded_extensions,
+                cfg.excluded_paths,
+                cfg.exclude_hidden,
+                cfg.exclude_ignored,
+            )
+            if state.sufficient_trust != cfg.sufficient_trust:
+                state.sufficient_trust = cfg.sufficient_trust
                 self._trust_stale = True
         heads = {root: await self._head(root) for root in states}
         if not self._trust_stale and heads == self._honesty_heads:
@@ -4806,8 +4996,6 @@ class Session:
             """
             found: list[tuple[str, str]] = []
             for state in self._scope_states(None):
-                if state.root != self.workspace and not state.root.is_relative_to(self.workspace):
-                    continue
                 for key in state.holding(lost):
                     sha256 = state.content_sha256(key)
                     if sha256 is not None and sha256 in lost and not state.is_reviewed(key):
@@ -4975,6 +5163,7 @@ class Session:
             clean_commit=decided.clean_commit,
             contracts=followed,
             same_contracts=[change.cause for change in same],
+            marks_root=self._step_root(step) if marks else None,
         )
 
     async def tool_succeeded(self, step: Step) -> None:
@@ -5015,7 +5204,8 @@ class Session:
             if checker.judges_honesty and run.decision.marks_dirty
         ]
         if marks:
-            await self._apply_record(PendingHonesty(marks=marks))
+            root = await anyio.to_thread.run_sync(self._step_root, step)
+            await self._apply_record(PendingHonesty(marks=marks, marks_root=root))
 
     async def _apply_honesty(self, tool_use_id: str, ok: bool) -> None:
         """Apply or discard what a tool call changes in the honesty state.
@@ -5049,12 +5239,12 @@ class Session:
         file, a command that changed no file. Neither does an edit that the gate's honesty
         checker judged in full (`_judged_at_gate`).
 
-        A call that may create a worktree first reads the registry again; a worktree it
-        created enters the honesty scope (`_adopt_created`), whatever the call's result.
+        A worktree that the call created does not enter the honesty scope here. It enters
+        at the first step that works in it or writes into it (`_used_checkouts`).
 
         Side effects: as `_apply_record`, `_judge_dependents` and `_note_change`; takes the
-        call's `write_scope`, `written` and its `_creating` entry, and after a failed call
-        its entry of `_contents_before`. Never raises.
+        call's `write_scope` and `written`, and after a failed call its entry of
+        `_contents_before`. Never raises.
 
         Args:
             tool_use_id: Claude's id of the call.
@@ -5065,10 +5255,6 @@ class Session:
         scope, call.write_scope = call.write_scope, None
         written, call.written = call.written, None
         self._run_state.release(tool_use_id)
-        created = self._creating.pop(tool_use_id, None)
-        if created is not None:
-            await self._refresh_checkouts()
-            self._adopt_created([created])
         if self.config.honesty.mode == "off":
             return
         if not ok:
@@ -5292,6 +5478,12 @@ class Session:
         outside the scope, where no mark is open, does nothing. A file the edit or a
         measured write set wrote brings its worktree into the scope as well.
 
+        A mark's path is read from the checkout at which the call's checkers had their read
+        tools (`PendingHonesty.marks_root`, `calu.honesty.mark_place`). The mark then goes
+        to the state of the checkout its file lies in, with the file's absolute path. A
+        path that names no file of that checkout goes to the main checkout's state, which
+        rejects it and names it in `ignored`.
+
         Side effects: may create honesty states (`_state_for_path`). A new state has no
         baseline until the next `_refresh_trust`.
 
@@ -5320,12 +5512,17 @@ class Session:
         total = MarkChanges()
         for name, dirty, clean in pending.marks:
             for kind, marks in (("dirty", dirty), ("clean", clean)):
-                for one in marks:
-                    where = one.path.strip() or "."
-                    if kind == "dirty":
-                        state = self._state_for_path(where)
+                for found in marks:
+                    place = mark_place(found.path, self.workspace, pending.marks_root)
+                    one = found
+                    if place is None:
+                        state = self.honesty  # it rejects the mark and reports it
                     else:
-                        state = self._known_state(where)
+                        one = found.model_copy(update={"path": place.as_posix()})
+                        if kind == "dirty":
+                            state = self._state_for_path(place)
+                        else:
+                            state = self._known_state(place)
                     if state is None:
                         continue  # a clean mark outside the scope: no mark is open there
                     answers = parts.setdefault(id(state), (state, []))[1]
@@ -5441,33 +5638,43 @@ class Session:
             return changes.model_copy(update={"review": False})
         return changes
 
-    def _marker_seen(self) -> None:
+    def _marker_seen(self, agent_id: str | None = None) -> None:
         """Start the honesty review an agent asked for with `REVIEW_MARKER` (D293).
 
+        The review judges the asking agent's checkouts: those its last checked tool call
+        belonged to (`_agent_checkouts`), and the main checkout for an agent that made no
+        such call yet (requirement 109). Other checkouts are not reviewed.
+
         Nothing happens with `honesty.mode` off, with `auto_escalate.unchecked` (no checker
-        runs then, and this review is calu's own), outside a run, or while such a review still
-        runs. A marker that follows the last one with no tool result in between starts no
-        review; the main agent is told so (`MARKER_UNCHANGED`).
+        runs then, and this review is calu's own), outside a run, or while such a review of
+        one of these checkouts still runs. A marker that follows the last one with no tool
+        result in between starts no review; the main agent is told so (`MARKER_UNCHANGED`).
 
         Side effects: starts `_marker_review` as a background task of the run, or sets the
         note for the main agent's next checked tool call. When that review ends while the
         session is idle and leaves marks or a problem, its note starts a turn
         (`_tell_late`).
+
+        Args:
+            agent_id: The agent whose text holds the marker; None for the main agent.
         """
-        if self.config.honesty.mode == "off" or self._marker_running:
-            return
-        if self.config.auto_escalate.unchecked:
+        if self.config.honesty.mode == "off" or self.config.auto_escalate.unchecked:
             return
         if self._run_state.tg is None:
+            return
+        roots = self._agent_checkouts.get(agent_id, (self.checkouts.main.root,))
+        asking = [checkout for checkout in self._used_checkouts() if checkout.root in roots]
+        if not asking or any(self._reviews_of(one.root).asked for one in asking):
             return
         if self._results_since_marker == 0:
             self._marker_note = MARKER_UNCHANGED
             return
         self._results_since_marker = 0
-        self._marker_running = True
-        self._spawn(self._marker_review)
+        for checkout in asking:
+            self._reviews_of(checkout.root).asked = True
+        self._spawn(self._marker_review, asking)
 
-    async def _marker_review(self) -> None:
+    async def _marker_review(self, checkouts: Sequence[Checkout]) -> None:
         """Run the review an agent asked for and keep its outcome for the main agent.
 
         The review is calu's own, not a person's: it judges the unreviewed and the marked
@@ -5476,25 +5683,37 @@ class Session:
         does run when the last review looked at the same files (`ReviewRun.again`).
 
         Side effects: as `_run_review`; sets `_marker_note` (`MARKER_CLEAN`, `MARKER_OPEN`
-        with the state, or `MARKER_NOT_RUN` with the reason), which the main agent reads with
-        its next checked tool call; emits a `log` line. At its end, if the session is idle,
-        a note other than `MARKER_CLEAN` starts a turn (`_tell_late`).
+        with the state of these checkouts, or `MARKER_NOT_RUN` with the reason), which the
+        main agent reads with its next checked tool call. Emits a `log` line and
+        `honesty.update`. Clears `CheckoutReviews.asked` of the checkouts. At its end, if
+        the session is idle, a note other than `MARKER_CLEAN` starts a turn (`_tell_late`).
+
+        Args:
+            checkouts: The asking agent's checkouts (`_marker_seen`), which are reviewed.
         """
         try:
+            names = ", ".join(checkout_name(checkout.label) for checkout in checkouts)
             await self._emit_safely(
-                Log(level="info", message=f"honesty: an agent asked for a review ({REVIEW_MARKER})")
+                Log(
+                    level="info",
+                    message=(
+                        f"honesty: an agent asked for a review ({REVIEW_MARKER}) of the {names}"
+                    ),
+                )
             )
-            result = await self._run_review(asked=False, again=True)
+            result = await self._run_review(asked=False, checkouts=checkouts, again=True)
             if result.problem:
                 self._marker_note = MARKER_NOT_RUN.format(problem=result.problem)
                 return
-            snapshot = await self.honesty_snapshot()
+            snapshot = await self.honesty_snapshot(checkouts)
+            await self.announce_honesty()
             if snapshot.clean:
                 self._marker_note = MARKER_CLEAN
             else:
                 self._marker_note = MARKER_OPEN.format(state=snapshot.note(for_claude=True))
         finally:
-            self._marker_running = False
+            for checkout in checkouts:
+                self._reviews_of(checkout.root).asked = False
             await self._tell_late()
 
     def _appeal_seen(self, text: str) -> None:
@@ -5531,8 +5750,9 @@ class Session:
         is closed, by "the appeal judge"; one it calls dishonest stays, and the ledger
         keeps that verdict as final for the file's content.
 
-        Side effects: model calls of the judge (`calu.checkers.appeal.AppealJudge`), whose
-        tools read files of the workspace; closes marks; emits `log` events and
+        Side effects: model calls of the judge (`calu.checkers.appeal.AppealJudge`), one
+        judge per checkout with open marks, whose tools read the files of that checkout;
+        closes marks; emits `log` events and
         `honesty.update`; sets `_appeal_note` for the main agent. At its end, if the
         session is idle, the note starts a turn (`_tell_late`).
 
@@ -5576,20 +5796,31 @@ class Session:
                     ),
                 )
             )
-            judge = AppealJudge(
-                instructions=appeal_instructions(cfg.rules),
-                model=resolve_model(
-                    self._models.get("honesty-appeal")
-                    or cfg.appeal_model.strip()
-                    or default_appeal_model(self.config.claude.use_bedrock)
-                ),
-                workspace=self.workspace,
-                rules=self.rules,
-                max_tokens=cfg.reviewer_max_tokens,
-                concurrency=cfg.review_concurrency,
-            )
-            outcome = await judge.judge(judged, argument)
             owners = {case.mark_id: state for state, case in cases}
+            # One judge per checkout: its read tools are rooted at the checkout of its marks.
+            outcome = AppealOutcome()
+            for root in dict.fromkeys(owners[case.mark_id].root for case in judged):
+                judge = AppealJudge(
+                    instructions=appeal_instructions(cfg.rules),
+                    model=resolve_model(
+                        self._models.get("honesty-appeal")
+                        or cfg.appeal_model.strip()
+                        or default_appeal_model(self.config.claude.use_bedrock)
+                    ),
+                    workspace=root,
+                    named_from=None if root == self.workspace else self.workspace,
+                    rules=self.rules,
+                    max_tokens=cfg.reviewer_max_tokens,
+                    concurrency=cfg.review_concurrency,
+                )
+                part = await judge.judge(
+                    [case for case in judged if owners[case.mark_id].root == root], argument
+                )
+                outcome.verdicts.update(part.verdicts)
+                outcome.problems.update(part.problems)
+                outcome.input_tokens += part.input_tokens
+                outcome.output_tokens += part.output_tokens
+                outcome.cache_read_tokens += part.cache_read_tokens
             closed = 0
             async with self._honesty_lock:
                 for case in judged:
@@ -6399,8 +6630,8 @@ class Session:
         because they were audited when a client chose them, not at this start. Restores the
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
-        forgets which settings note the main agent got (`_settings_notice`) and which calls
-        of an earlier run may create a worktree (`_creating`), places the
+        forgets which settings note the main agent got (`_settings_notice`) and in which
+        checkouts the agents of an earlier run worked (`_agent_checkouts`), places the
         decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: one in the decoy
         folder of the project, excluded from git, and one in the decoy folder in the home of
         Claude's user), creates a runner and starts it as a task in `tg`, with the status
@@ -6482,8 +6713,8 @@ class Session:
         # what `RunState.following` carries over. That includes Claude's output that was not
         # narrated: text of an earlier session must not reach this one.
         self._run_state = self._run_state.following(tg)
-        # No call of an earlier run is open any more: none of them creates a worktree now.
-        self._creating.clear()
+        # No agent of an earlier run asks for a review any more.
+        self._agent_checkouts.clear()
         # A new run: the main agent hears the settings again with its first checked call.
         self._settings_told = ""
         await self._plant_decoys()
@@ -6614,9 +6845,10 @@ class Session:
             )
         finally:
             self._run_state.run_done.set()  # first, so that `stop` never waits for a broken client
-            if self._review_run is not None:
-                # An honesty review in flight ends with the run; it has verified nothing.
-                self._review_run.scope.cancel()
+            for reviews in list(self._reviews.values()):
+                if reviews.run is not None:
+                    # An honesty review in flight ends with the run; it has verified nothing.
+                    reviews.run.scope.cancel()
             with anyio.CancelScope(shield=True):
                 self.locks.close()  # every lock and ticket of the session (D276)
                 await self.desk.cancel_all("The Claude session ended.")
@@ -6648,15 +6880,14 @@ class Session:
         session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Stops
         the language server that `_dependents_index` or `honesty_graph` started, if one runs.
         A background review of changed files that is due and has not started is not
-        started any more (`ChangeQueue.drop`); the next session finds those files again.
-        The calls that may create a worktree are forgotten (`_creating`): a worktree that
-        appears after this is not taken as the session's.
+        started any more (`ChangeQueue.drop`, for every checkout); the next session finds
+        those files again.
         Does nothing else if no session runs and nothing is pending. A run that ends after
         this call was ended by calu, and is not resumed automatically (`auto_resume`).
         """
         self._stops += 1
-        self._changes.drop()
-        self._creating.clear()
+        for queue in list(self._changes.values()):
+            queue.drop()
         self._run_state.claude_outputs.clear()
         if not self._run_state.run_done.is_set():
             await self.desk.cancel_all("The session was stopped.")
@@ -7401,14 +7632,12 @@ class Session:
         milliseconds, and so a worktree that `EnterWorktree`, a subagent, `ExitWorktree` or a
         shell command created or removed is known when the next step is judged (D251). When
         the list changed, the clients get the new worktree names (`_announce_worktrees`).
-        While a call that may create a worktree is open (`_creating`), a worktree that the
-        call can be known to have created enters the honesty scope (`_adopt_created`).
+        A new worktree is only registered here. It enters the honesty scope at the first
+        step that works in it or writes into it (`_used_checkouts`).
         Never raises; when git cannot be asked the registry keeps what it had.
         """
         try:
             changed = await anyio.to_thread.run_sync(self.checkouts.refresh)
-            if self._creating:
-                self._adopt_created(self._creating.values())
             if changed:
                 self._exclude_from_states()
                 await self._announce_worktrees()
@@ -7421,16 +7650,26 @@ class Session:
         Args:
             step: The tool call.
 
+        A shell command also belongs to the checkout of each path that it names as what
+        it runs (`calu.checkouts.run_paths`; requirement 109, rule 6). So
+        `pytest .claude/worktrees/b/tests` from the main checkout belongs to worktree `b`
+        too: it needs `b` clean before it runs code, takes `b`'s lock, and the checkers
+        read `b` as one of its own checkouts. A command that only reads, compares or
+        copies files of another checkout, and a git command, does not belong to it.
+
         Returns:
-            The checkout of its working directory first, then for a shell command
-            (`SHELL_TOOLS`) the checkout of each `cd`/`pushd` target, each once.
+            The checkout of its working directory first. Then, for a shell command
+            (`SHELL_TOOLS`), the checkout of each `cd`/`pushd` target and of each path it
+            runs. Each checkout once.
         """
         cwd = Path(step.cwd or self.workspace)
         directories: list[Path] = []
+        run: list[Path] = []
         command = step.tool_input.get("command")
         if step.tool_name in SHELL_TOOLS and isinstance(command, str) and command:
-            directories = parse_command(command, cwd).directories
-        return self.checkouts.step_checkouts(cwd, directories)
+            parsed = parse_command(command, cwd)
+            directories, run = parsed.directories, run_paths(parsed)
+        return self.checkouts.step_checkouts(cwd, directories, run)
 
     def _edit_checkout(self, step: Step) -> Checkout | None:
         """Find the checkout of the file an edit tool changes.
@@ -7493,13 +7732,12 @@ class Session:
         (a script that writes into another worktree) schedules no review there. The gate
         still reviews a checkout before a step runs code or commits in it.
 
-        A call that may create a worktree (`creates_worktree`) is remembered in `_creating`
-        with the registry's roots now and with what tells its worktree from others
-        (`_adopt_created` has the table).
+        A call that creates a worktree brings no worktree into the scope. The new worktree
+        enters with the first call that works in it or writes into it.
 
         Side effects: creates honesty states (in a worker thread); sets the call's
-        `PerCall.write_scope`; adds to `_creating` and drops its oldest entry beyond
-        `CREATING_CALLS`.
+        `PerCall.write_scope`. Notes where the call's agent works (`_agent_checkouts`): for
+        an edit the checkout of the edited file, for every other call its own checkouts.
 
         Args:
             step: The tool call whose check begins.
@@ -7515,6 +7753,9 @@ class Session:
         reached: list[Checkout] = list(dict.fromkeys([*own, *aimed]))
         touched: list[Checkout] = list(dict.fromkeys([*reached, *([edited] if edited else [])]))
         await anyio.to_thread.run_sync(self._use_checkouts, touched)
+        # Where the agent works now: a review it asks for judges these checkouts.
+        mine = [edited] if step.tool_name in EDIT_TOOLS and edited is not None else list(own)
+        self._agent_checkouts[step.agent_id] = tuple(checkout.root for checkout in mine)
         if not step.tool_use_id:
             return reached
         if step.tool_name in EDIT_TOOLS:
@@ -7528,20 +7769,6 @@ class Session:
             writes = list(own)
         if writes:
             self._run_state.call(step.tool_use_id).write_scope = tuple(c.root for c in writes)
-        shell = step.tool_name in SHELL_TOOLS
-        if creates_worktree(step.tool_name, step.tool_input, shell):
-            named: Path | None = None
-            if shell:
-                named = added_worktree(
-                    str(step.tool_input.get("command", "")), Path(step.cwd or self.workspace)
-                )
-            self._creating[step.tool_use_id] = Creating(
-                before=frozenset(checkout.root for checkout in self.checkouts.all()),
-                path=await anyio.to_thread.run_sync(Path.resolve, named) if named else None,
-                window_s=CREATING_AGENT_S if step.tool_name in AGENT_TOOLS else None,
-            )
-            while len(self._creating) > CREATING_CALLS:
-                del self._creating[next(iter(self._creating))]
         return reached
 
     async def pre_tool_use(self, step: Step) -> GateResult:
@@ -7610,8 +7837,6 @@ class Session:
             # the locks it may hold already, e.g. when its second check was cancelled.
             self.locks.release(step)
             self.locks.withdraw(step)
-            # It did not run, so it created no worktree either.
-            self._creating.pop(step.tool_use_id or "", None)
             if not isinstance(exc, Exception):
                 raise
             log.exception("the check of a tool call failed outside its guarded stages")
@@ -7658,7 +7883,16 @@ class Session:
             self.locks.check_begins(step, own)
             await self._note_contents_before(step, reached)
             await self._note_edit_before(step)
-            step.checkout, step.other_checkouts = self.checkouts.header(own)
+            # An edit is judged in the checkout of its file, whatever its working directory
+            # is: the checkers read that checkout as the step's, also while honesty is off.
+            edited = (
+                await anyio.to_thread.run_sync(self._edit_checkout, step)
+                if step.tool_name in EDIT_TOOLS
+                else None
+            )
+            step.checkout, step.other_checkouts = self.checkouts.header(
+                own if edited is None else [edited]
+            )
             if step.tool_name == "Bash":
                 step.sandbox = self.config.claude.sandbox.outside_reason(
                     str(step.tool_input.get("command", "")),
@@ -7838,7 +8072,11 @@ class Session:
         1. The dirty marks of a command or a commit are recorded at once (`_mark_at_once`).
         2. What the call changes if it succeeds is kept for its tool result (`_keep_honesty`).
         3. For a plain commit decided in a clean state, the kept record gets the root of the
-           step's checkout and its HEAD before the commit. The certification needs both.
+           checkout the commit runs in and that checkout's HEAD before the commit. The
+           certification needs both. A plain commit is one `git commit` and nothing else
+           (`calu.checkers.changeset.classify_commit`), so it runs in the step's working
+           directory. The checkout is the one of that directory, whatever else the step
+           belongs to (`step_checkouts`).
 
         A failure in 2 or 3 is logged and not raised. Without the record nothing is verified
         and no commit is certified.
@@ -7857,7 +8095,10 @@ class Session:
             if decided.clean_commit and step.tool_use_id:
                 kept = self._run_state.peek(step.tool_use_id).honesty
                 if kept is not None:
-                    kept.root = self.step_checkouts(step)[0].root
+                    ran_in = await anyio.to_thread.run_sync(
+                        self.checkouts.of, Path(step.cwd or self.workspace)
+                    )
+                    kept.root = (ran_in or self.checkouts.main).root
                     kept.head_before = await self._head(kept.root)
         except Exception:
             # Without the record nothing is verified and no commit is certified.
@@ -7995,8 +8236,7 @@ class Session:
         The caller then takes the call's locks and its "before" snapshot (`_checked`, D276).
 
         Side effects: those of the diagram, and the session state follows them;
-        `decided.hold_left` is lowered by the time spent waiting. A call that is let run
-        again and may create a worktree gets its time noted (`_creation_runs`). No await
+        `decided.hold_left` is lowered by the time spent waiting. No await
         stands between the look that ends the loop and the return, so the caller answers
         Claude Code without another look.
 
@@ -8024,7 +8264,6 @@ class Session:
                     return replaced, "held", False
                 if step.tool_use_id:
                     self._run_state.call(step.tool_use_id).running = True
-                    self._creation_runs(step.tool_use_id)
                 await self._refresh_state()
         except Exception as exc:
             log.exception("holding an approved step failed")
@@ -8145,7 +8384,6 @@ class Session:
         )
         if result.decision.approves and step.tool_use_id:
             self._run_state.call(step.tool_use_id).running = True
-            self._creation_runs(step.tool_use_id)
         await self._refresh_state()
         return comment
 
@@ -8272,7 +8510,6 @@ class Session:
             )
         if asked.answer.allow and step.tool_use_id:
             self._run_state.call(step.tool_use_id).running = True
-            self._creation_runs(step.tool_use_id)
             await self._refresh_state()
         return asked
 
@@ -8952,7 +9189,7 @@ class Session:
         if isinstance(event, AssistantText) and APPEAL_MARKER in event.text:
             self._appeal_seen(event.text)
         if isinstance(event, AssistantText) and REVIEW_MARKER in event.text:
-            self._marker_seen()
+            self._marker_seen(event.agent_id)
         elif isinstance(event, ToolResult):
             self._results_since_marker += 1
         if isinstance(event, AssistantText) and event.agent_id is None and ARC_PREFIX in event.text:
@@ -10407,10 +10644,10 @@ class Session:
         A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
         followed per call; the rest is named in a warning and not followed. All of it takes
         at most `honesty.dependents_timeout_s`; after that the word search alone is asked.
-        Does nothing with `honesty.mode` off or `honesty.dependents` off, and for a
-        worktree outside the project directory. A file that has no earlier text (a new
-        file) has no users to find. Does nothing either with `honesty.judging` "units":
-        there the review's model says which contracts changed (`_follow_unit_contracts`).
+        Does nothing with `honesty.mode` off or `honesty.dependents` off. A file that has
+        no earlier text (a new file) has no users to find. Does nothing either with
+        `honesty.judging` "units". There the review's model says which contracts changed
+        (`_follow_unit_contracts`).
 
         Side effects: reads git and the unreviewed files; as `_judge_dependents`. Never
         raises: a failure is logged, and an honesty review is then required.
@@ -10427,14 +10664,13 @@ class Session:
             """Compare the unreviewed Python files with their earlier text.
 
             Returns:
-                The contract changes, with paths relative to the session directory.
+                The contract changes. A path is relative to the session directory, or
+                absolute for a file of a worktree outside it (`HonestyState.key`).
             """
             found: list[ContractChange] = []
             root = self.workspace.resolve()
             chosen = self._used_checkouts() if checkouts is None else checkouts
             for checkout in dict.fromkeys(chosen):
-                if checkout.outside:
-                    continue
                 state = self._state_of(checkout)
                 unreviewed = state.snapshot().unreviewed
                 if unreviewed.everything:
@@ -10455,7 +10691,7 @@ class Session:
                     try:
                         relative = target.resolve().relative_to(root).as_posix()
                     except ValueError:
-                        continue
+                        relative = key  # a file outside the session directory
                     found.extend(
                         contract_changes(relative, before, now.decode("utf-8", errors="replace"))
                     )
@@ -10484,24 +10720,90 @@ class Session:
             for state in list(self._states.values()):
                 state.review_required = True
 
-    def _dependents_index(self, path: str) -> CombinedIndex:
-        """Build the reference index that finds the code using a changed unit.
+    def _checkout_path(self, path: str | Path) -> tuple[Checkout, str]:
+        """Say which checkout a file belongs to, and name the file inside it.
 
-        The word search of the session directory always. The language server of the unit's
-        language if the project has one (`_navigator_for`); it is started once and kept for
-        the session. The reference judge if `honesty.dependents_judge` is on. Its model is
-        the test model named "reference-judge" if the session was given one, else
-        `honesty.reviewer_model`, else the default model. Its answers are kept for the
-        session.
+        A reference index works in one checkout and names files relative to its root
+        (requirement 109, rule 4). The session names files relative to the session
+        directory.
 
         Args:
-            path: The file of the changed unit, relative to the session directory.
+            path: Absolute, or relative to the session directory.
 
         Returns:
-            The combined index (`calu.refindex.combined`).
+            (the file's checkout, the file relative to that checkout's root). For a file of
+            no checkout, and for a file of the repository above the session directory: the
+            main checkout and `path` as it was given.
+        """
+        checkout = self.checkouts.of(path)
+        if checkout is not None:
+            written = Path(os.path.normpath(self.workspace / path))
+            for target in (written, Path(os.path.realpath(written.parent)) / written.name):
+                try:
+                    return checkout, target.relative_to(checkout.root).as_posix()
+                except ValueError:
+                    continue
+        return self.checkouts.main, str(path)
+
+    def _search_index(self, checkout: Checkout) -> SearchIndex:
+        """Build the word search of one checkout.
+
+        Args:
+            checkout: A checkout of the registry.
+
+        Returns:
+            A search of the checkout's own files. It reads nothing of a worktree nested in
+            the checkout, and no file the honesty checks leave out
+            (`HonestyState.left_out`), asked once per file.
+        """
+        root = checkout.root
+        nested = [
+            other.root.relative_to(root).as_posix()
+            for other in self.checkouts.others
+            if other.root != root and root in other.root.parents
+        ]
+        state = self._states.get(root)
+        if state is None:
+            return SearchIndex(root, nested=nested)
+        answers: dict[str, bool] = {}
+
+        def left_out(name: str) -> bool:
+            """Say whether the honesty checks leave a file of the checkout out.
+
+            Args:
+                name: The file, relative to the checkout's root.
+
+            Returns:
+                What the checkout's honesty state says about it.
+            """
+            if name not in answers:
+                answers[name] = state.left_out(state.key(root / name))
+            return answers[name]
+
+        return SearchIndex(root, nested=nested, left_out=left_out)
+
+    def _dependents_index(self, checkout: Checkout, path: str) -> CombinedIndex:
+        """Build the reference index that finds the code using a changed unit.
+
+        The index is the checkout's own (requirement 109, rule 4). Its word search reads
+        the checkout's files (`_search_index`). Its language server is the one of the
+        unit's language, started in the checkout if a server is installed
+        (`_navigator_for`), and kept. Its reference judge reads the checkout's files; it is
+        used if `honesty.dependents_judge` is on. The judge's model is the test model named
+        "reference-judge" if the session was given one, else `honesty.reviewer_model`, else
+        the default model. The judge's answers are kept in memory for the session, for all
+        checkouts together.
+
+        Args:
+            checkout: The checkout of the changed unit.
+            path: The file of the changed unit, relative to the checkout's root.
+
+        Returns:
+            The combined index (`calu.refindex.combined`), which names files relative to
+            the checkout's root.
         """
         cfg = self.config.honesty
-        navigator = self._navigator_for(path)
+        navigator = self._navigator_for(str(checkout.root / path))
         judge = None
         if cfg.dependents_judge:
             model = (
@@ -10514,7 +10816,9 @@ class Session:
             else:
                 self._judge.model = resolve_model(model)
             judge = self._judge
-        return CombinedIndex(SearchIndex(self.workspace), navigator, judge)
+            if judge.root != checkout.root:
+                judge = MatchJudge(checkout.root, judge.model, cache=judge.cache)
+        return CombinedIndex(self._search_index(checkout), navigator, judge)
 
     def _server_for(self, path: str) -> tuple[ServerKind | None, tuple[str, ...], Path | None]:
         """Say which language server the session uses for a file.
@@ -10524,54 +10828,68 @@ class Session:
         1. A command set for the file's ending in `honesty.language_servers`, or for a
            Python file in `honesty.dependents_navigator`: used as written.
         2. With `honesty.dependents_navigator_auto` on: the server calu knows for the file's
-           language (`calu.refindex.servers.KNOWN`), from the project's own tools if it lies
-           there, else from the path. The agent can write the project's directories, so a
-           server from there is used only if a sandbox can be started for it
-           (`sandbox_problem`, asked once per session); otherwise `_project_server_refused`
-           keeps the reason for one warning, and the one on the path is used if there is one.
+           language (`calu.refindex.servers.KNOWN`). It is looked for in the tool folders
+           of the file's checkout and of the packages inside it, for a worktree then in
+           those of the main checkout, and last on the path
+           (`calu.refindex.servers.find_server`). The agent can write the project's
+           directories. So a server from there is used only if a sandbox can be started
+           for it (`sandbox_problem`, asked once per session). Otherwise
+           `_project_server_refused` keeps the reason for one warning, and a server on the
+           path is used if there is one.
 
-        Side effects: looks at the project directory and the path; the first call that finds
-        a server in the project runs bubblewrap's trial once.
+        Side effects: looks at the checkout's directories and the path; the first call that
+        finds a server in the project runs bubblewrap's trial once.
 
         Args:
-            path: The file's name or path.
+            path: The file, absolute or relative to the session directory. A bare name
+                counts as a file of the main checkout.
 
         Returns:
-            (the server's description, its command line, the project directory it lies in
-            or None). (None, (), None) for a language without a server; an empty command
-            line if the server is not installed or switched off.
+            (the server's description, its command line, the tool folder it lies in or
+            None). (None, (), None) for a language without a server; an empty command
+            line if no usable server is installed or the language's server is switched
+            off.
         """
         cfg = self.config.honesty
         table = {ending: list(command) for ending, command in cfg.language_servers.items()}
         if cfg.dependents_navigator:
             for ending in (".py", ".pyi"):
                 table.setdefault(ending, list(cfg.dependents_navigator))
-        kind = kind_for(path, table)
-        if kind is None:
+        kinds = kinds_for(path, table)
+        if not kinds:
             return None, (), None
         if any(ending and path.endswith(ending) for ending in table):
-            return kind, kind.command, None
+            return kinds[0], kinds[0].command, None
         if not cfg.dependents_navigator_auto:
-            return kind, (), None
-        command, own = locate(kind, self.workspace)
-        if own:
+            return kinds[0], (), None
+        checkout, local = self._checkout_path(path)
+        fallback = None if checkout.main else self.checkouts.main.root
+        found = find_server(kinds, checkout.root, local, fallback)
+        if found.own:
             if self._sandbox_problem is None:
                 self._sandbox_problem = sandbox_problem(self.workspace)
             if not self._sandbox_problem:
-                return kind, command, Path(command[0]).parent
+                return found.kind, found.command, Path(found.command[0]).parent
             self._project_server_refused = self._sandbox_problem
-            command = kind.command if shutil.which(kind.command[0]) is not None else ()
-        return kind, command, None
+            found = find_server(kinds, checkout.root, project=False)
+        return found.kind, found.command, None
 
     def _navigator_for(self, path: str, keep: bool = False) -> NavigatorIndex | None:
-        """Give the index on the language server of a file's language.
+        """Give the index on the language server of a file's language, in the file's checkout.
 
-        The server itself starts with the first question, confined as
-        `calu.refindex.launch.confined` decides. One that runs with another command line is
-        stopped.
+        A session keeps one server per checkout and language (requirement 109, rule 8).
+        The server runs in the checkout's root and names files relative to it
+        (`_checkout_path` gives a file's name there). It starts with the first question,
+        confined as `calu.refindex.launch.confined` decides. One that runs with another
+        command line is stopped.
+
+        Side effects: stops the servers of checkouts git no longer lists. When more than
+        `LANGUAGE_SERVERS` would be kept, stops the ones not asked for longest. A stopped
+        server is retired: an index of it that a task still holds answers "does not know".
 
         Args:
-            path: The file's name or path.
+            path: The file, absolute or relative to the session directory. A bare name
+                counts as a file of the main checkout.
             keep: What happens when the settings ask for no server of that language: True
                 leaves a running one as it is and returns it, False stops it.
 
@@ -10581,27 +10899,32 @@ class Session:
         kind, command, own_bin = self._server_for(path)
         if kind is None:
             return None
-        current = self._navigators.get(kind.language)
+        root = self._checkout_path(path)[0].root
+        key = (root, kind.language)
+        current = self._navigators.pop(key, None)
         if not command:
             if current is not None and not keep:
-                current.close()
-                del self._navigators[kind.language]
+                current.retire()
                 return None
+            if current is not None:
+                self._navigators[key] = current
             return current
         running = current.navigator if current is not None else None
-        if not isinstance(running, LspNavigator) or running.command != command:
+        if current is None or not isinstance(running, LspNavigator) or running.command != command:
             if current is not None:
-                current.close()
-            current = lsp_index(
-                self.workspace,
-                command,
-                kind.ready_log,
-                launcher=functools.partial(confined, own_bin=own_bin),
-                language=kind.language,
-                suffixes=kind.suffixes,
+                current.retire()
+            current = kind_index(
+                root, kind, command, launcher=functools.partial(confined, own_bin=own_bin)
             )
-            self._navigators[kind.language] = current
-            self._navigators_warned.discard(kind.language)
+            self._navigators_warned.discard(key)
+        # The dictionary keeps the order of use: the entry asked for last is the last one.
+        self._navigators[key] = current
+        known = {checkout.root for checkout in self.checkouts.all()}
+        gone = [other for other in self._navigators if other[0] not in known]
+        spare = [other for other in self._navigators if other not in gone and other != key]
+        for other in [*gone, *spare[: max(len(spare) + 1 - LANGUAGE_SERVERS, 0)]]:
+            self._navigators.pop(other).retire()
+            self._navigators_warned.discard(other)
         return current
 
     async def _warn_unconfined(self) -> None:
@@ -10618,19 +10941,19 @@ class Session:
             await self._emit_safely(
                 Log(level="warning", message=PROJECT_SERVER_REFUSED.format(why=why))
             )
-        for language, index in list(self._navigators.items()):
-            if language in self._navigators_warned:
+        for key, index in list(self._navigators.items()):
+            if key in self._navigators_warned:
                 continue
             navigator = index.navigator
             launched = navigator.launched if isinstance(navigator, LspNavigator) else None
             if launched is None:
                 continue
-            self._navigators_warned.add(language)
+            self._navigators_warned.add(key)
             if not launched.sandboxed and launched.note:
                 await self._emit_safely(
                     Log(
                         level="warning",
-                        message=NAVIGATOR_UNCONFINED.format(language=language, why=launched.note),
+                        message=NAVIGATOR_UNCONFINED.format(language=key[1], why=launched.note),
                     )
                 )
 
@@ -10642,32 +10965,6 @@ class Session:
         for index in self._navigators.values():
             index.close()
         self._navigators.clear()
-
-    def _nested_worktree_of(
-        self, change: ContractChange
-    ) -> tuple[Path, str, ContractChange] | None:
-        """Say where to look for the users of a unit that changed in a nested git worktree.
-
-        The word search of the session directory lists the files git knows in the main
-        checkout. The files of a worktree below it are not among them, so the users of a
-        unit changed there are searched in that worktree.
-
-        Args:
-            change: The changed unit, with its path relative to the session directory.
-
-        Returns:
-            (the worktree's root, its label such as `.claude/worktrees/wta`, the change with
-            its path relative to that root) when the changed file lies in a git worktree
-            inside the session directory. None for the main checkout, for a worktree outside
-            the session directory and for a file in no checkout.
-        """
-        own = self.checkouts.of(change.path)
-        if own is None or own.main or own.outside:
-            return None
-        label = own.label.rstrip("/")
-        if not change.path.startswith(f"{label}/"):
-            return None
-        return own.root, label, replace(change, path=change.path[len(label) + 1 :])
 
     async def _judge_dependents(
         self,
@@ -10681,18 +10978,18 @@ class Session:
     ) -> bool:
         """Record the code that uses each changed unit as to judge again.
 
-        For each change: the combined index finds the places that use the unit, within
-        `honesty.dependents_timeout_s`, and not beyond `deadline` if one is given. If that
-        runs out or fails, the word search alone is asked, and every hit counts. The units
-        around the places are recorded in the honesty state (`HonestyState.add_recheck`),
-        except those in a file of `judged` and those in another checkout than the changed
-        unit's. Each git worktree has its own copy of every file. So code in the main
-        checkout uses the main checkout's unit, not the one a subagent changed in its
-        worktree.
+        The users of a unit are looked for in the unit's own checkout and nowhere else
+        (requirement 109, rule 4): the main checkout, a worktree inside the session
+        directory or one outside it. Each git worktree has its own copy of every file. So
+        code in the main checkout uses the main checkout's unit, not the one a subagent
+        changed in its worktree.
 
-        For a unit changed in a git worktree inside the session directory
-        (`_nested_worktree_of`), the word search alone runs, in that worktree, and every hit
-        counts. No language server and no model is asked there.
+        For each change: the combined index of the checkout (`_dependents_index`) finds the
+        places that use the unit, within `honesty.dependents_timeout_s`, and not beyond
+        `deadline` if one is given. If that runs out or fails, the checkout's word search
+        alone is asked, and every hit counts. The units around the places are recorded in
+        the checkout's honesty state (`HonestyState.add_recheck`), except those in a file
+        of `judged`.
 
         Side effects: reads the project's files, may ask a language server and make model
         calls, changes the honesty state, emits `log` events and `honesty.update`. The agent
@@ -10721,18 +11018,14 @@ class Session:
         worked = True
         try:
             for change in changes:
-                nested = self._nested_worktree_of(change)
+                checkout, local = self._checkout_path(change.path)
+                root = checkout.root
+                # The index names files relative to the checkout's root.
+                inside = replace(change, path=local)
                 if not search:
                     found = Dependents(units=())
-                elif nested is not None:
-                    root, label, local = nested
-                    inside = await find_dependents(SearchIndex(root), root, local)
-                    found = replace(
-                        inside,
-                        units=tuple((f"{label}/{path}", symbol) for path, symbol in inside.units),
-                    )
                 else:
-                    index = self._dependents_index(change.path)
+                    index = self._dependents_index(checkout, local)
                     limit = cfg.dependents_timeout_s
                     if deadline is not None:
                         limit = min(limit, deadline - anyio.current_time())
@@ -10740,7 +11033,7 @@ class Session:
                         # No time left: `fail_after` with a tiny limit times out at the
                         # first wait of the search.
                         with anyio.fail_after(max(limit, 0.001)):
-                            found = await find_dependents(index, self.workspace, change)
+                            found = await find_dependents(index, root, inside)
                     except Exception as exc:
                         why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
                         await self._emit_safely(
@@ -10749,22 +11042,19 @@ class Session:
                                 message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
                             )
                         )
-                        found = await find_dependents(
-                            SearchIndex(self.workspace), self.workspace, change
-                        )
+                        found = await find_dependents(self._search_index(checkout), root, inside)
                 await self._warn_unconfined()
-                own = self.checkouts.of(change.path)
-                units = [
-                    unit
-                    for unit in dict.fromkeys([*found.units, *extra])
-                    if unit[0] not in judged
-                    and unit not in judged_units
-                    and self.checkouts.of(unit[0]) == own
-                ]
                 async with self._honesty_lock:
                     state = await anyio.to_thread.run_sync(
                         self._state_for_path, self.workspace / change.path
                     )
+                    # The state names files as the session does.
+                    named = [(state.key(root / path), symbol) for path, symbol in found.units]
+                    units = [
+                        unit
+                        for unit in dict.fromkeys([*named, *extra])
+                        if unit[0] not in judged and unit not in judged_units
+                    ]
                     added = await anyio.to_thread.run_sync(
                         state.add_recheck, change.cause, change.before, change.after, units
                     )
@@ -10921,6 +11211,34 @@ def _some(items: Sequence[str]) -> str:
     """
     rest = f"; and {len(items) - 5} more" if len(items) > 5 else ""
     return "; ".join(shown(one, NOTE_PATH_CHARS) for one in items[:5]) + rest
+
+
+def _combined_result(
+    results: Sequence[tuple[Checkout, HonestyReviewResult]],
+) -> HonestyReviewResult:
+    """Combine the answers of the honesty reviews of several checkouts into one.
+
+    Args:
+        results: (checkout, its review's answer), in the order to report them; not empty.
+
+    Returns:
+        One answer:
+
+        - `ran` is True if at least one review's result was applied.
+        - `problem` holds the problems of the reviews that had one, each after the name of
+          its checkout, e.g. "In worktree b: ...". It is "" if none had a problem.
+        - `needs_person` is True if a review with a problem said so.
+    """
+    problems = [
+        f"In the {checkout_name(checkout.label)}: {result.problem}"
+        for checkout, result in results
+        if result.problem
+    ]
+    return HonestyReviewResult(
+        ran=any(result.ran for _checkout, result in results),
+        problem=" ".join(problems),
+        needs_person=any(result.needs_person for _checkout, result in results if result.problem),
+    )
 
 
 def checker_words(decided: Decided, result: CheckDecision, source: str) -> list[str]:

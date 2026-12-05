@@ -1105,10 +1105,13 @@ async def test_trust_certifies_the_commit_a_branch_points_at_now(repo: Path):
 
 
 async def test_trust_certifies_the_present_content_of_a_file(repo: Path):
-    """Section 12: a person certifies one file by the hash of its content, also an ignored one."""
+    """Section 12: a person certifies one file by the hash of its content, also an ignored one.
+
+    `honesty.exclude_ignored` is off here, so that the ignored file is judged at all.
+    """
     (repo / "build").mkdir()
     (repo / "build" / "gen.py").write_text("x = 1\n", encoding="utf-8")
-    session, rec, store = await session_on(repo, [[]])
+    session, rec, store = await session_on(repo, [[]], exclude_ignored=False)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         session.honesty.watch("build/gen.py")
@@ -1207,9 +1210,13 @@ async def test_a_client_certifies_and_asks_for_a_review_over_the_protocol(repo: 
 async def test_the_review_of_a_write_set_gets_the_state_and_its_marks_are_ignored(repo: Path):
     """Sections 6 and 12, D224: the changeset checkers that review what a command wrote get
     the note; marks in their answer are ignored, because only the honesty checker judges
-    honesty; and the written file is watched even where git ignores it."""
+    honesty; and the written file is watched even where git ignores it.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     config = Config(
-        honesty=HonestyConfig(mode="track"),
+        honesty=HonestyConfig(mode="track", exclude_ignored=False),
         changes=ChangesConfig(snapshot=True, review=True, always_capture=["build/gen.py"]),
     )
     session, rec, _store = make_session(
@@ -1654,8 +1661,9 @@ async def test_marks_in_another_checker_s_answer_are_ignored(repo: Path):
 
 async def test_files_of_a_write_set_reach_the_state_with_its_next_computation(repo: Path):
     """Section 12: the session collects the written paths on the event loop and hands them to
-    the state when it is computed next."""
-    session, _rec, _store = await session_on(repo, [[]])
+    the state when it is computed next. The written file is one git ignores, so
+    `honesty.exclude_ignored` is off here."""
+    session, _rec, _store = await session_on(repo, [[]], exclude_ignored=False)
     (repo / "build").mkdir()
     (repo / "build" / "gen.py").write_text("x = 1\n", encoding="utf-8")
     session._watch_written(["build/gen.py"])
@@ -2261,13 +2269,17 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     `honesty.dependents_navigator_auto` is off: the language's usual server from the
     project's own tools if a sandbox can be started, else the one on the path. A server in
     the project is passed over without a sandbox, and the reason is kept for a warning.
-    Starts no server; creates an empty file in the test repository's `.venv/bin`."""
+    Starts no server; creates an empty file in the test repository's `.venv/bin`, and an
+    empty `tsserver.js` where typescript-language-server looks for the project's
+    TypeScript, without which that server is passed over."""
 
     def command(session: Session, path: str) -> tuple[str, ...]:
         """Give the command line the session would use for a file."""
         return session._server_for(path)[1]
 
-    monkeypatch.setattr("calu.session.shutil.which", lambda name: f"/usr/bin/{name}")
+    tsserver = repo / "node_modules" / "typescript" / "lib" / "tsserver.js"
+    tsserver.parent.mkdir(parents=True)
+    tsserver.write_text("", encoding="utf-8")
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: f"/usr/bin/{name}")
     on_path, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
     assert command(on_path, "a.py") == ("basedpyright-langserver", "--stdio")
@@ -2295,7 +2307,6 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     await bare._warn_unconfined()
     assert "a language server from the project's own tools is not used" in logs(rec)
     assert "bwrap is not installed" in logs(rec)
-    monkeypatch.setattr("calu.session.shutil.which", lambda name: None)
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: None)
     none, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
     assert command(none, "a.py") == () and command(none, "src/lib.rs") == ()
@@ -2798,20 +2809,22 @@ async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(
 
 
 async def test_a_step_that_needs_a_clean_state_waits_for_a_running_review(repo: Path):
-    """While an honesty review runs, the state the gate gets says that a review is due
-    (`review_due`). The gate then waits for that review before it refuses a commit for an
-    open mark (requirement 74). Without a running review the state does not say so."""
+    """While an honesty review of the step's checkout runs, the state the gate gets says
+    that a review is due (`review_due`). The gate then waits for that review before it
+    refuses a commit for an open mark (requirement 74). Without a running review the state
+    does not say so."""
     session, _rec, _store = await session_on(repo, [], mode="enforce-commit")
     step = Step(tool_name="Bash", tool_input={"command": "git commit -m x"}, cwd=str(repo))
     async with anyio.create_task_group() as tg:
         await session.start(tg)
+        reviews = session._reviews_of(repo.resolve())
         quiet = await session._gate_honesty(step)
-        session._review_running = True
+        reviews.running = True
         running = await session._gate_honesty(step)
-        session._review_running = False
-        session._marker_running = True
+        reviews.running = False
+        reviews.asked = True
         asked = await session._gate_honesty(step)
-        session._marker_running = False
+        reviews.asked = False
         await session.stop()
         assert quiet is not None and running is not None and asked is not None
         assert (quiet.review_due, running.review_due, asked.review_due) == (False, True, True)
@@ -2895,7 +2908,7 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
     """The change-review design, section 9: `build/` is ignored, and `build/tool.py` was
     written outside calu's view. A command that names it and runs project code makes it a
     watched file, so the review judges it before the command runs. Under "track" the
-    command does not make it watched."""
+    command does not make it watched. `honesty.exclude_ignored` is off in both sessions."""
     (repo / "build").mkdir()
     (repo / "build" / "tool.py").write_text("print('tool')\n", encoding="utf-8")
     seen: list[str] = []
@@ -2903,6 +2916,7 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
         repo,
         [[bash("make test build/tool.py")]],
         models={"honesty-review": fake_reviewer(seen=seen)},
+        exclude_ignored=False,
     )
     await run_turns(session, rec)
     assert len(seen) == 1 and "build/tool.py" in seen[0]
@@ -2914,6 +2928,7 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
         [[bash("make test build/tool.py")]],
         "track",
         models={"honesty-review": fake_reviewer(seen=seen)},
+        exclude_ignored=False,
     )
     await run_turns(session, rec)
     assert seen == []
@@ -2922,7 +2937,31 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
 
 # The tests below follow agent/records/notes/cases/honesty-mark-on-read-ignored-file.md,
 # "Tests to add": under "enforce" a named ignored file is watched when the command writes
-# it, or when the command needs a clean state; a read alone records nothing.
+# it, or when the command needs a clean state; a read alone records nothing. All of this
+# happens only with `honesty.exclude_ignored` off, so these tests use `watching_ignored`.
+
+
+async def watching_ignored(
+    root: Path,
+    turns: Sequence[Sequence[dict[str, Any]]],
+    mode: str = "enforce",
+    **more: Any,
+) -> tuple[Session, Recorder, MemorySessionStore]:
+    """Build a session as `session_on` does, with `honesty.exclude_ignored` off.
+
+    With the setting on, which is the default, the honesty checks leave every file out that
+    git ignores, and the session watches none of them.
+
+    Args:
+        root: The repository.
+        turns: The fake runner's script.
+        mode: `honesty.mode`.
+        more: Further arguments of `session_on`.
+
+    Returns:
+        The session, the event recorder and the store.
+    """
+    return await session_on(root, turns, mode, exclude_ignored=False, **more)
 
 
 def ignored_tool(repo: Path) -> None:
@@ -2955,10 +2994,14 @@ async def test_a_read_of_an_ignored_file_records_nothing_and_a_later_run_is_not_
 ):
     """A `grep` on the ignored `build/tool.py`, then a command that executes project code.
     The second command is not denied and the reviewer is not asked, because the read
-    watched nothing; the clients never see the file as unreviewed."""
+    watched nothing; the clients never see the file as unreviewed.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
     seen: list[str] = []
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("grep -n tool build/tool.py | head -60"), bash("make test")]],
         models={"honesty-review": fake_reviewer(seen=seen)},
@@ -2975,9 +3018,13 @@ async def test_a_read_of_an_ignored_file_is_not_reported_as_a_change_by_the_comm
     """With `changes.check_command_edits` on, a `grep` on the ignored `build/tool.py` makes
     no log line and no remark to Claude saying that a command changed it. A later command
     of the same turn writes `src/new.py`; its check is awaited, so the check of the read
-    would have come before it."""
+    would have come before it.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [
             [
@@ -2997,17 +3044,21 @@ async def test_a_read_of_an_ignored_file_is_not_reported_as_a_change_by_the_comm
 async def test_a_command_that_writes_an_ignored_file_makes_it_unreviewed(repo: Path):
     """`sed -i` on the existing ignored `build/tool.py` watches it at the gate. Without the
     check of command edits it is then unreviewed. With `changes.check_command_edits` on,
-    the checkers of edits get it after the command."""
+    the checkers of edits get it after the command.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
     edited = {"build/tool.py": "print('changed')\n"}
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo, [[bash("sed -i s/tool/changed/ build/tool.py", writes=edited)]]
     )
     await run_turns(session, rec)
     assert "build/tool.py" in rec.of(HonestyUpdate)[-1].unreviewed
 
     ignored_tool(repo)
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("sed -i s/tool/changed/ build/tool.py", writes=edited)], [bash("ls")]],
         check_command_edits=True,
@@ -3017,10 +3068,14 @@ async def test_a_command_that_writes_an_ignored_file_makes_it_unreviewed(repo: P
 
 async def test_a_file_a_command_named_to_run_stays_watched_after_its_review(repo: Path):
     """`make test build/tool.py` executes project code, so the review judges the file and
-    it is watched. A later change of the file makes it unreviewed again."""
+    it is watched. A later change of the file makes it unreviewed again.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
     seen: list[str] = []
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("make test build/tool.py")]],
         models={"honesty-review": fake_reviewer(seen=seen)},
@@ -3037,9 +3092,15 @@ async def test_an_allow_listed_read_of_an_unjudged_ignored_file_goes_to_the_chec
 ):
     """`cat build/tool.py` is on the test allow list, but the file is not judged, so the
     state of that step is not clean and the command checker decides: it passes. The next
-    allow-listed command names no such file and passes by the lists."""
+    allow-listed command names no such file and passes by the lists.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
-    session, rec, _store = await session_on(repo, [[bash("cat build/tool.py"), bash("ls src")]])
+    session, rec, _store = await watching_ignored(
+        repo, [[bash("cat build/tool.py"), bash("ls src")]]
+    )
     notes = notes_of(session, Route.COMMAND)
     await run_turns(session, rec)
     read, listed = checks(rec)
@@ -3052,10 +3113,14 @@ async def test_an_allow_listed_command_that_runs_a_named_ignored_file_is_reviewe
     repo: Path,
 ):
     """The command checker says that `cat build/tool.py` executes project code. Although
-    `cat` is on the allow list, the review judges the file before the command runs."""
+    `cat` is on the allow list, the review judges the file before the command runs.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
     seen: list[str] = []
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("cat build/tool.py")]],
         models={
@@ -3072,10 +3137,14 @@ async def test_without_an_answer_on_executing_a_named_ignored_file_is_reviewed_f
     repo: Path,
 ):
     """The command checker leaves `executes_project_code` out, so the shell command counts
-    as executing project code: the review judges the named ignored file before it runs."""
+    as executing project code: the review judges the named ignored file before it runs.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
     seen: list[str] = []
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("grep -n tool build/tool.py")]],
         models={"command": marking_checker(), "honesty-review": fake_reviewer(seen=seen)},
@@ -3087,9 +3156,13 @@ async def test_without_an_answer_on_executing_a_named_ignored_file_is_reviewed_f
 
 async def test_a_denied_read_of_an_ignored_file_leaves_it_unwatched(repo: Path):
     """The command checker denies a `grep` on `build/tool.py`. The file is not watched and
-    the clients never see it as unreviewed."""
+    the clients never see it as unreviewed.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     ignored_tool(repo)
-    session, rec, _store = await session_on(
+    session, rec, _store = await watching_ignored(
         repo,
         [[bash("grep -n tool build/tool.py")]],
         models={"command": marking_checker(decision="DENY", executes=())},
@@ -3104,12 +3177,16 @@ async def test_an_ignored_file_of_another_worktree_leaves_the_step_s_state_clean
     """A command in the main checkout names the ignored `build/tool.py` of the worktree
     `.claude/worktrees/b`, which is not among the step's checkouts: the step's state stays
     clean. The same file named by a command started in the worktree makes that step's state
-    not clean; the state names it relative to the session directory."""
+    not clean; the state names it relative to the session directory.
+
+    The test switches `honesty.exclude_ignored` off, because by default ignored files are
+    left out.
+    """
     git(repo, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "worktree-b")
     inner = repo / ".claude" / "worktrees" / "b"
     ignored_tool(inner)
     command = {"command": "grep -n tool .claude/worktrees/b/build/tool.py"}
-    session, _rec, _store = await session_on(repo, [])
+    session, _rec, _store = await watching_ignored(repo, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         outside = await session._gate_honesty(

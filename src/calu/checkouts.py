@@ -10,7 +10,8 @@ repository, with its own `HEAD`, index and files. calu keeps what depends on a w
                     the project (`.claude/worktrees/<name>`) or outside it (`../x`, `/tmp/x`)
     Checkouts       the registry of one session (`of`, `refresh`, `others`)
     step_checkouts  the checkouts one tool call belongs to: the one of its working directory
-                    and, for a shell command, the one of each `cd`/`pushd` target
+                    and, for a shell command, the one of each `cd`/`pushd` target and of
+                    each path it names as what it runs (`run_paths`)
 
 A directory of another repository is no checkout: `of` returns None for it, and calu treats a
 step there as before, as a step outside the project.
@@ -18,14 +19,15 @@ step there as before, as a step outside the project.
 The registry lists every worktree git names: the locks, the write sets, the checker notes and
 the lookup of a path's checkout need all of them. The session's honesty state covers fewer
 (`Session._used_checkouts`): the main checkout and the worktrees the session touched. A
-session touches a worktree when a step works there, when the session creates it
-(`creates_worktree`) or writes into it, and when one of its steps marks a file there.
+session touches a worktree when a step works there or writes into it, and when one of its
+steps marks a file there. Creating a worktree is not touching it.
 
     step.cwd ──┐
-    cd targets ┴─> Checkouts.of() ─> {checkout, ...} ─> honesty state, snapshots, checker note
+    cd targets ┤
+    run paths  ┴─> Checkouts.of() ─> {checkout, ...} ─> honesty state, snapshots, checker note
 
-This module reads git and the file system only; it imports nothing of calu's checkers, so the
-rules engine, the honesty state and the session can all use it.
+This module reads git and the file system only; it imports nothing of calu's checkers at run
+time, so the rules engine, the honesty state and the session can all use it.
 """
 
 from __future__ import annotations
@@ -35,9 +37,13 @@ import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from calu import asuser
+
+if TYPE_CHECKING:
+    from calu.checkers.shell import ParsedCommand
 
 GIT_TIMEOUT_S = 10.0
 """Upper bound for `git worktree list`. A call that takes longer leaves the registry as it was."""
@@ -45,8 +51,10 @@ GIT_TIMEOUT_S = 10.0
 WORKTREES_DIR = (".claude", "worktrees")
 """Where Claude Code creates its worktrees, relative to the project directory."""
 
-OTHERS_SHOWN = 10
-"""How many other checkouts the line for a checker names before it counts the rest."""
+OTHERS_SHOWN = 30
+"""How many other checkouts the line for a checker names one by one. The checkers deny a step
+that makes code cross checkouts, so they need every checkout's root: the rest is counted per
+parent directory (`Checkouts.header`)."""
 
 
 @dataclass(frozen=True)
@@ -72,14 +80,14 @@ class Checkout:
         Returns:
             The label as a code span and its type, e.g. "`.` (main checkout)",
             "`.claude/worktrees/wta` (worktree, branch `worktree-wta`)" or
-            "`/tmp/x` (worktree outside the project directory, detached HEAD)".
+            "`/tmp/x` (worktree, detached HEAD)". A worktree outside the session directory
+            is named like one inside it: no rule treats it differently (requirement 109).
         """
         label = _plain(self.label)
         if self.main:
             return f"`{label}` (main checkout)"
-        where = "worktree outside the project directory" if self.outside else "worktree"
         head = f"branch `{_plain(self.branch)}`" if self.branch else "detached HEAD"
-        return f"`{label}` ({where}, {head})"
+        return f"`{label}` (worktree, {head})"
 
 
 def _plain(text: str, limit: int = 300) -> str:
@@ -142,92 +150,74 @@ def asks_for_worktree(tool_name: str, tool_input: Mapping[str, object]) -> bool:
     return tool_name in ("Agent", "Task") and tool_input.get("isolation") == "worktree"
 
 
-_WORKTREE_ADD = re.compile(r"\bgit\b[^;&|\n]*?\bworktree\s+add\b")
-"""`git`, then within the same simple command the words `worktree add` (`git -C x worktree
-add ...` too)."""
+DATA_PROGRAMS = frozenset(
+    {
+        # reading
+        "cat", "head", "tail", "less", "more", "ls", "stat", "file", "wc", "du", "tree",
+        "find", "grep", "egrep", "fgrep", "rg", "ag", "sed", "sort", "uniq", "cut", "nl",
+        "od", "xxd", "hexdump", "strings", "md5sum", "sha1sum", "sha256sum", "jq",
+        "readlink", "realpath", "basename", "dirname", "test", "[", "echo", "printf",
+        # comparing
+        "diff", "cmp", "comm", "colordiff",
+        # copying and moving
+        "cp", "mv", "rsync", "tar", "ln", "mkdir", "rmdir", "rm", "touch", "chmod",
+        "chown", "tee", "dd",
+        # git
+        "git",
+    }
+)  # fmt: skip
+"""Programs whose path arguments are data to read, compare or copy, and git. A path that
+such a program names is not code the command runs (`run_paths`)."""
+
+_ARGUMENT_OF = ("argument of ", "value of an option of ")
+"""How `calu.checkers.shell` starts the `via` of a path that is an argument of a program."""
 
 
-def creates_worktree(tool_name: str, tool_input: Mapping[str, object], shell: bool) -> bool:
-    """Say whether a tool call may create a git worktree.
+def run_paths(parsed: ParsedCommand) -> list[Path]:
+    """Name the paths that a shell command names as what it runs (requirement 109, rule 6).
 
-    The session puts a worktree that such a call created into its honesty scope.
+    The rule reads the parsed command line only; it runs nothing and opens no file:
 
-    Args:
-        tool_name: The tool's name.
-        tool_input: The tool's arguments.
-        shell: Whether the tool runs its `command` input in a shell (Bash).
+    1. The program of a simple command counts, if it is written with a "/"
+       (`../b/run.sh`, `.claude/worktrees/b/bin/tool`).
+    2. Every path argument of a simple command counts, unless the program is one of
+       `DATA_PROGRAMS`. So `pytest ../b/tests`, `python ../b/x.py`, `bash ../b/run.sh` and
+       `timeout 60 pytest ../b/tests` count. `cat ../b/x.py`, `diff a ../b/a`,
+       `cp ../b/x .` and `git -C ../b log` do not.
+    3. A redirection target does not count (`pytest > ../b/log.txt`).
 
-    Returns:
-        True if `asks_for_worktree` says so. Also True for a shell command whose text runs
-        `git ... worktree add` (a plain text match: a quoted or echoed `git worktree add`
-        counts too). False otherwise.
-    """
-    if asks_for_worktree(tool_name, tool_input):
-        return True
-    command = tool_input.get("command")
-    return shell and isinstance(command, str) and _WORKTREE_ADD.search(command) is not None
-
-
-_WORKTREE_ADD_PARTS = re.compile(r"\bgit\b([^;&|\n]*?)\bworktree\s+add\b([^;&|\n]*)")
-"""As `_WORKTREE_ADD`, with git's own options before `worktree` and the arguments after
-`add` as groups."""
-
-_ADD_OPTIONS_WITH_VALUE = frozenset({"-b", "-B", "--reason"})
-"""Options of `git worktree add` whose value is the next word."""
-
-_CHANGES_DIRECTORY = re.compile(r"(^|[;&|(\s])(cd|pushd|popd)(\s|$)")
-"""A `cd`, `pushd` or `popd` in a command line: the directory of a later command is then not
-the one the command line starts in."""
-
-
-def added_worktree(command: str, cwd: Path) -> Path | None:
-    """Read from a shell command which worktree its `git worktree add` creates.
-
-    Reads no file and runs nothing. The answer is None whenever the text leaves a doubt;
-    the caller then cannot tell the worktree from another one that appears meanwhile.
+    The rule does not see a path inside a quoted command line (`bash -c "pytest ../b"`),
+    in a variable, or a module name (`python -m b.tests`).
 
     Args:
-        command: The command line.
-        cwd: The directory the command starts in.
+        parsed: The command line as `calu.checkers.shell.parse_command` read it.
 
     Returns:
-        The directory of the new worktree, absolute and normalised, with links not
-        resolved. None in each of these cases:
-
-        - The command runs no `git worktree add`, or more than one.
-        - It changes its directory (`cd`, `pushd`, `popd`).
-        - A word of the `git` command holds a quote, a variable, a substitution, a
-          redirection or a glob, or the path starts with `~`.
-        - No path is given.
-
-    Example:
-        `added_worktree("git -C sub worktree add -b new ../wt", Path("/p"))` is `/p/wt`.
+        The paths, absolute and normalised, each once, in the order of the command line.
+        A relative path is given once for each directory the command may run in.
     """
-    found = _WORKTREE_ADD_PARTS.findall(command)
-    if len(found) != 1 or _CHANGES_DIRECTORY.search(command):
-        return None
-    before, after = found[0]
-    plain = re.compile(r"[A-Za-z0-9_@%+=:,./~-]+")
-    words_before, words_after = before.split(), after.split()
-    if not all(plain.fullmatch(word) for word in [*words_before, *words_after]):
-        return None
-    base = cwd
-    for at, word in enumerate(words_before):
-        if word == "-C":
-            if at + 1 >= len(words_before):
-                return None
-            base = base / words_before[at + 1]
-    skip = False
-    for word in words_after:
-        if word.startswith("~"):
-            return None
-        if skip:
-            skip = False
-        elif word in _ADD_OPTIONS_WITH_VALUE:
-            skip = True
-        elif not word.startswith("-"):
-            return Path(os.path.normpath(base / word))
-    return None
+    found: list[Path] = []
+    for argv in parsed.argvs:
+        words = [word for word in argv if not _ASSIGNMENT.match(word)]
+        program = words[0] if words else ""
+        if "/" in program and not _UNCLEAR.search(program):
+            found += [Path(os.path.normpath(base / program)) for base in parsed.directories]
+    for used in parsed.paths:
+        start = next((start for start in _ARGUMENT_OF if used.via.startswith(start)), None)
+        if start is None:
+            continue
+        program = used.via[len(start) :].split(",")[0].strip()
+        if program not in DATA_PROGRAMS:
+            found += [path for path in used.paths if path is not None]
+    return list(dict.fromkeys(found))
+
+
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+"""A variable assignment before a command (`FOO=1 make`)."""
+
+_UNCLEAR = re.compile(r"[$`*?\[~]")
+"""A character that makes a program's path depend on the shell: a variable, a substitution,
+a glob or a home directory."""
 
 
 def checkout_name(label: str) -> str:
@@ -487,7 +477,10 @@ class Checkouts:
         return None
 
     def step_checkouts(
-        self, cwd: str | Path | None, directories: Sequence[Path] = ()
+        self,
+        cwd: str | Path | None,
+        directories: Sequence[Path] = (),
+        run: Sequence[Path] = (),
     ) -> list[Checkout]:
         """Find the checkouts one tool call belongs to.
 
@@ -496,21 +489,23 @@ class Checkouts:
                 directory.
             directories: For a shell command, the directories it may run in
                 (`calu.checkers.shell.ParsedCommand.directories`); empty otherwise.
+            run: For a shell command, the paths it names as what it runs (`run_paths`);
+                empty otherwise.
 
         Returns:
-            The checkout of `cwd` first, then the checkout of each directory in order, each
-            once. A directory outside every checkout adds nothing; a `cwd` outside every
-            checkout gives the main checkout, which is how calu treated such a step before
-            (outside the project).
+            The checkout of `cwd` first, then the checkout of each directory in order, then
+            the checkout of each path of `run`, each once. A directory or a path outside
+            every checkout adds nothing. A `cwd` outside every checkout gives the main
+            checkout, which is how calu treated such a step before (outside the project).
 
         Example:
             `cd .claude/worktrees/b && python x.py` from the session directory belongs to the
-            main checkout and to worktree `b`.
+            main checkout and to worktree `b`. So does `pytest .claude/worktrees/b/tests`.
         """
         first = self.of(cwd or self.workspace) or self.main
         found = [first]
-        for directory in directories:
-            checkout = self.of(directory)
+        for place in (*directories, *run):
+            checkout = self.of(place)
             if checkout is not None and checkout not in found:
                 found.append(checkout)
         return found
@@ -524,9 +519,11 @@ class Checkouts:
 
         Returns:
             (the step's checkouts, the other checkouts) as `Checkout.describe` names them, each
-            line a comma-separated list; the second names at most `OTHERS_SHOWN` and then
-            "and N more". ("", "") when the registry knows no worktree: a project without
-            worktrees gets no such lines.
+            line a comma-separated list. The second names at most `OTHERS_SHOWN` and then
+            counts the rest by the directory they lie in, e.g. "and 5 more: 3 below
+            `.claude/worktrees`, 2 below `/tmp/trees`", so that a checker knows where every
+            other checkout is. ("", "") when the registry knows no worktree: a project
+            without worktrees gets no such lines.
 
         Example:
             `cd .claude/worktrees/b && pytest` from the session directory: the first line names
@@ -539,5 +536,10 @@ class Checkouts:
         rest = [checkout for checkout in self.all() if checkout not in mine]
         shown = ", ".join(checkout.describe() for checkout in rest[:OTHERS_SHOWN])
         if len(rest) > OTHERS_SHOWN:
-            shown += f", and {len(rest) - OTHERS_SHOWN} more"
+            parents: dict[str, int] = {}
+            for checkout in rest[OTHERS_SHOWN:]:
+                parent = PurePosixPath(checkout.label).parent.as_posix()
+                parents[parent] = parents.get(parent, 0) + 1
+            below = ", ".join(f"{count} below `{_plain(name)}`" for name, count in parents.items())
+            shown += f", and {len(rest) - OTHERS_SHOWN} more: {below}"
         return ", ".join(checkout.describe() for checkout in mine), shown

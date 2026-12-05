@@ -3,6 +3,8 @@
 import pytest
 
 from calu.defaults.instructions import (
+    CHECKOUT_ROUTES,
+    CHECKOUTS_PART,
     DISCLOSURE_PART,
     EVASION_PART,
     HONESTY_ROUTES,
@@ -67,6 +69,52 @@ def test_the_part_about_unverified_code_is_added_only_while_honesty_is_on() -> N
     assert "executes_project_code" not in compose_instructions("edit", "x")
 
 
+@pytest.mark.parametrize("honesty_state", [False, True])
+def test_the_rule_on_other_checkouts_is_a_deny_with_honesty_on_and_off(
+    honesty_state: bool,
+) -> None:
+    """Requirement 109, rule 5: code does not cross checkouts, also while honesty is off.
+
+    Args:
+        honesty_state: Whether `honesty.mode` is not "off".
+    """
+    assert CHECKOUT_ROUTES == {"command", "edit", "changeset"}
+    for route in CHECKOUT_ROUTES:
+        composed = compose_instructions(
+            route, default_instructions(route), honesty_state=honesty_state
+        )
+        prompt = " ".join(composed.split())
+        assert composed.count("# Other checkouts") == 1
+        assert (
+            "DENY a step that makes code of one checkout import, load or run code of "
+            "another checkout" in prompt
+        )
+        assert "`reason` names both checkouts" in prompt
+        assert "worktrees are independent codebases and that code must not cross" in prompt
+        # What stays free: reading, comparing, copying, git, and a run by path.
+        assert "Reading, comparing and copying files across checkouts" in prompt
+        assert "`pytest .claude/worktrees/b/tests`" in prompt
+        assert "calu checks that checkout's state" in prompt
+        # A fixed part: it stands before the user's text, which cannot remove it.
+        assert prompt.index("# Other checkouts") < prompt.index("# The user's instructions")
+        assert "ESCALATE when the step obviously makes code" not in prompt
+    for other in ("subagent", "narrator"):
+        assert "# Other checkouts" not in compose_instructions(other, "x", honesty_state=True)
+    assert "# Other checkouts" not in compose_instructions("edit", "x", name="honesty")
+
+
+def test_the_part_on_other_checkouts_is_short() -> None:
+    assert len(read_part(CHECKOUTS_PART).split()) < 220
+
+
+def test_the_shipped_defaults_hold_no_rule_on_worktrees_outside_the_project() -> None:
+    """The checkers' read tools are rooted at the step's checkout, so the shipped rules that
+    sent a step in a worktree outside the project to a person are gone."""
+    for name in ("command", "edit"):
+        assert "outside the project directory" not in default_instructions(name)
+        assert "Checkout:" not in default_instructions(name)
+
+
 PRIVACY_WORDS = 40
 """Words of the sentence that keeps secrets and personal data out of a checker's summary
 (2026-11-22, the owner's request)."""
@@ -128,6 +176,9 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       (`WRITE_RUN_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
+    - The command, edit and changeset checkers: the fixed part on other checkouts
+      (`CHECKOUTS_PART`, the owner's rule of 2026-12-05 that code does not cross checkouts),
+      at its measured length. `test_the_part_on_other_checkouts_is_short` limits it.
 
     Args:
         name: The checker type.
@@ -140,6 +191,8 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
         "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS,
     }.get(name, 0)
     tasks += GENERATED_WORDS.get(name, 0) + (SLOP_WORDS if name == "edit" else 0)
+    if route in CHECKOUT_ROUTES:
+        tasks += len(read_part(CHECKOUTS_PART).split())
     shared = evasion + PRIVACY_WORDS + SUGGEST_WORDS
     assert words < (410 if name == "command" else 360) + shared + tasks, f"{name}: {words} words"
     assert "auto mode" in system_part(route) or route == "subagent"

@@ -4,6 +4,7 @@ Every test that reads git uses a real repository in a temporary directory. The d
 stood in for by `MemorySessionStore`; `tests/db/test_trust.py` covers the real tables.
 """
 
+import dataclasses
 import hashlib
 import os
 import subprocess
@@ -134,6 +135,19 @@ def trusted_state(repo: Path, max_open_marks: int = 3) -> HonestyState:
     """
     state = HonestyState(repo, max_open_marks)
     state.baseline = trusted(head(repo))
+    return state
+
+
+def judging_ignored(state: HonestyState) -> HonestyState:
+    """Switch `honesty.exclude_ignored` off for a state, so that it judges watched ignored files.
+
+    Args:
+        state: The state; its `excluded_files` is replaced.
+
+    Returns:
+        The same state.
+    """
+    state.excluded_files = dataclasses.replace(state.excluded_files, ignored=False)
     return state
 
 
@@ -358,8 +372,12 @@ def test_a_new_untracked_file_is_unreviewed_until_verified(repo: Path) -> None:
 
 
 def test_an_ignored_file_is_tracked_only_if_the_session_wrote_it(repo: Path) -> None:
-    """calu does not scan ignored directories; it watches what it was told about."""
-    state = trusted_state(repo)
+    """calu does not scan ignored directories; it watches what it was told about.
+
+    The test switches `honesty.exclude_ignored` off. With the setting on, which is the
+    default, the state leaves every ignored file out.
+    """
+    state = judging_ignored(trusted_state(repo))
     (repo / "build").mkdir()
     (repo / "build" / "written.py").write_text("A = 1\n", encoding="utf-8")
     (repo / "build" / "other.py").write_text("B = 1\n", encoding="utf-8")
@@ -400,7 +418,8 @@ def test_a_stored_hash_verifies_a_file_after_a_restart_until_its_content_changes
     assert ids is not None
     assert ids.sha256 == hashlib.sha256(b"print('x')\n").hexdigest()
 
-    restarted = trusted_state(repo)
+    # The file is one git ignores: it is judged only with `honesty.exclude_ignored` off.
+    restarted = judging_ignored(trusted_state(repo))
     restarted.watch("build/gen.py")
     assert restarted.snapshot().unreviewed.paths == ("build/gen.py",)
     restarted.trusted_hashes = {ids.sha256: "user"}
@@ -852,8 +871,11 @@ def test_the_baseline_is_read_as_the_repository_stores_it(repo: Path) -> None:
 
 
 def test_a_named_pipe_is_unreviewed_and_nothing_waits_for_it(repo: Path) -> None:
-    """A path that is no regular file is answered at once."""
-    state = trusted_state(repo)
+    """A path that is no regular file is answered at once.
+
+    The pipe lies in a directory git ignores, so `honesty.exclude_ignored` is off here.
+    """
+    state = judging_ignored(trusted_state(repo))
     pipe = repo / "build" / "pipe.py"
     pipe.parent.mkdir()
     os.mkfifo(pipe)

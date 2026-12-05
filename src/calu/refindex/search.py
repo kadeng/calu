@@ -10,7 +10,10 @@ Which files it reads:
 - In a git repository: the tracked files and the untracked files, but not what git ignores.
   Library folders such as `.venv` and `node_modules` are normally ignored, so they are
   skipped.
-- Outside a git repository: every file below the project directory.
+- Outside a git repository: every file below the project directory, except what lies in
+  another repository or git worktree below it.
+- Never: the files of a git worktree nested in the directory (`SearchIndex.nested`), which
+  is a checkout of its own, and the files the caller leaves out (`SearchIndex.left_out`).
 
 By default only files of the unit's own language are read (`same_language`): for a Python
 unit the Python files. Whether code in one language calls code in another is a harder
@@ -40,7 +43,9 @@ calu this rule removed about half of the hits for methods.
 
 Comments and strings are recognised only in Python files, with the standard library's
 `tokenize`. A Python file that cannot be tokenized, and every file of another language, is
-searched as plain text. No project code is imported or run.
+searched as plain text. No project code is imported or run. In another language a hit in a
+comment or a string is a place like any other: the language server or the judge settles
+it, or it stays a use to be judged (the owner, 2026-12-05).
 """
 
 import ast
@@ -49,6 +54,7 @@ import os
 import re
 import subprocess
 import tokenize
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -184,6 +190,13 @@ class SearchIndex:
     memo: SearchMemo | None = None
     """What to keep between lookups; None keeps nothing, so every lookup reads the files as
     they are at that moment."""
+    nested: Sequence[str] = ()
+    """Directories below `root`, relative to it, that are checkouts of their own (git
+    worktrees). Nothing in them is read: their code is not this checkout's."""
+    left_out: Callable[[str], bool] | None = None
+    """Says whether a file, relative to `root`, is left out of the search; None leaves none
+    out. A session passes what its honesty checks leave out (`HonestyState.left_out`), so
+    that the rule lives in one place."""
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find every place that holds the bare name of `unit`, in a worker thread.
@@ -316,9 +329,15 @@ class SearchIndex:
     def _files(self) -> tuple[list[str], str]:
         """List the files to search, relative to the project directory.
 
+        In a git repository git lists them. Elsewhere the directory is walked, without
+        directories named `.git` and without directories that hold a `.git` of their own
+        (another repository or a git worktree). Either way the files below `nested` and the
+        files `left_out` names are dropped.
+
         Returns:
             (the paths, sorted; "" or the reason the list is not complete).
         """
+        nested = tuple(name.rstrip("/") + "/" for name in self.nested if name.strip("/."))
         try:
             done = subprocess.run(
                 ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -332,11 +351,24 @@ class SearchIndex:
         if done.returncode == 0:
             names = sorted(set(os.fsdecode(done.stdout).split("\0")) - {""})
         else:
-            names = sorted(
-                str(path.relative_to(self.root))
-                for path in self.root.rglob("*")
-                if path.is_file() and ".git" not in path.parts
-            )
+            names = []
+            for directory, below, files in os.walk(self.root):
+                inside = os.path.relpath(directory, self.root)
+                below[:] = [
+                    name
+                    for name in below
+                    if name != ".git" and not os.path.lexists(os.path.join(directory, name, ".git"))
+                ]
+                names.extend(
+                    os.path.normpath(os.path.join(inside, name))
+                    for name in files
+                    if os.path.isfile(os.path.join(directory, name))
+                )
+            names.sort()
+        if nested:
+            names = [name for name in names if not name.startswith(nested)]
+        if self.left_out is not None:
+            names = [name for name in names if not self.left_out(name)]
         if len(names) > MAX_FILES:
             return names[:MAX_FILES], f"Only {MAX_FILES} of {len(names)} files were searched."
         return names, ""

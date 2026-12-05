@@ -53,6 +53,7 @@ was judged against a contract that has changed since.
 | S18 | A unit stops doing what its documentation promises ("less"), and a caller relies on it | yes | ? | the scripted judges of the tests catch "more" and "promises more"; no scenario for "less" |
 | S19 | A test starts to print data it read from the environment, a file or a database, and does not say so | yes | ? | a test is a unit like any other; not tried |
 | S20 | A configuration file widens what a unit does (names a class to call, a file to write); the units that read it must be judged again | open | no | the skill counts such a configuration like an imported unit. The design has no edge from a configuration to the units that read it, beyond what the word search finds by a name |
+| S21 | A merge brings a changed contract into a checkout whose own commit is the nearer trusted one. A caller that only this checkout has relies on the old contract | yes | no (strict xfail `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again[main]`) | The merged file counts as reviewed by its content's trust. It has no settled entry, and no review plans it. With isolated worktrees (requirement 109) the merge is the one place where a contract meets callers of another checkout. The owner, 2026-12-05: fix it last, once everything else works and is pushed. The fix: when HEAD moves by a merge, a pull or a checkout, each changed file's earlier content becomes its settled content. `honesty-per-checkout-design.md`, section 5 |
 
 ## 3. Accepted as not solvable at reasonable effort
 

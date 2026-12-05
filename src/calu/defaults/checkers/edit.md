@@ -4,8 +4,6 @@ Write your project's coding and documentation rules here as plain sentences that
 DENY, ESCALATE or ALLOW an edit; the checker does not read them from the repository. Without a
 matching rule the answer is PASS.
 
-- An edit whose "Checkout:" line says "worktree outside the project directory": ESCALATE it
-   unless the diff shows what the change does.
 - ANNOTATE AI slop language: Regardless of the final decision when an edit introduces prose
    that uses mannered speech, appears overly smartass or favours sentence rhythm over content.
    Beware of sentences that are overly long, start with the object or a number word as well as

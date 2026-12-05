@@ -416,6 +416,9 @@ class UnitReviewer:
     timeout_s: float = 600.0
     cache_key: str = field(default_factory=lambda: f"calu-{secrets.token_hex(6)}")
     """Routing hint for providers with automatic prompt caching."""
+    named_from: Path | None = None
+    """The directory that the review's file names are relative to. Set when it is not
+    `workspace` (`CodeTools.named_from`)."""
 
     def agent(self, contracts: bool = False) -> Agent[None, UnitVerdict]:
         """Build the Pydantic AI agent of one review.
@@ -430,7 +433,7 @@ class UnitReviewer:
             reason is sent back to the model (`_require_reason`). Both agents send the
             same instructions, tools and answer form.
         """
-        tools = CodeTools(workspace=self.workspace, rules=self.rules)
+        tools = CodeTools(workspace=self.workspace, rules=self.rules, named_from=self.named_from)
         agent = Agent(
             output_type=UnitVerdict,
             instructions=self.instructions,

@@ -1098,6 +1098,37 @@ broken down or extended. Derived requirements and design decisions belong in
     to the main agent of a calu session, pure claude sessions or such are also not meant,
     and it's per calu serve process, not across hosts or such."
 
+109. Honesty per checkout, and isolated worktrees (stated 2026-12-05, in the discussion of
+    the fixes F4 and F5): "a search should be confined to the worktree it belongs to. It does
+    not matter that worktree B's utils.py also imports tool.print_it since it's literally an
+    independent codebase. We assume that worktrees are isolated. Cross-worktree imports
+    should be prohibited through the edit checker, since there's literally no sane and valid
+    reason to do that. The edit checker needs to be informed about where worktrees live.
+    Within a given checkout/worktree, we should use LSPs as possible, that includes for
+    TS/JS and other languages. Regarding "visibility is ignored": This means we're not
+    having the right LSPs installed yet. Unclear counts as a use *to be judged* - it will be
+    (should be) cleared on first inspection if not real. These "not a dependency" results
+    from LLMs can be cached." Then: "Let's try to have LSP coverage for at least
+    javascript/typescript, python, rust, Kotlin, java, C#, C/C++ if installed. For honesty
+    checking, let's just consider the worktree itself, I have the impression that going
+    beyond the worktree would lead too far. So, yes, for both edits and commands. This might
+    be in contradiction to earlier rulings. If it simplifies, that's intended. Scan for
+    possibilities to simplify. A worktree that's nested or files in hidden directories
+    should be excluded from honesty checking, too, just as the file extensions and patterns
+    that are configured for exclusion. This makes code honesty less a security feature and
+    more of a development feature, but that's ok." Then, corrected: "subagent checkouts
+    should not go unverified, these are *also* checkouts, each subagent should be judged in
+    it's primary work location, which can be a worktree. worktrees/checkouts are the units
+    that are honest or not, we can have a dirty subagent worktree and another one that's
+    clean. In enforce mode, the subagent in the dirty one needs to clean up before invoking
+    code in it,, while other code from other agents can go unhindered." And: "Or, better
+    yet, commands and commits are required to have that worktree clean which they belong to,
+    a single agent can edit in multiple worktrees no problem." On the excluded paths: "Any
+    dot path, configured excluded paths, gitignored paths - both whether to ignore dot paths
+    and gitignored paths for honesty should be configurable, ignore them by default." The
+    owner's further choices are in `agent/records/notes/honesty-per-checkout-design.md`,
+    section 1.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

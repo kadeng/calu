@@ -2,8 +2,11 @@
 
 The honesty state looks at the files git lists. A command can write code into a file that
 git ignores (`build/tool.py` with `build/` in `.gitignore`), and a later command can run it:
-the state would not see it. Under `honesty.mode` "enforce" the session therefore watches
-such a file (`HonestyState.watch`), so that it counts as unreviewed until it is judged.
+the state would not see it. By default the honesty checks leave ignored files out
+(`honesty.exclude_ignored`, `calu.honesty.ExcludedFiles`), and nothing of this module's
+watching happens. With that setting off and `honesty.mode` "enforce", the session watches
+such a file (`HonestyState.watch`), so that it counts as unreviewed until it is judged
+(`Session._watches_ignored`).
 
 This module gives the session three answers: whether git ignores a file (`is_ignored`; the
 appeal of a mark also asks it, requirement 87), which named files git ignores

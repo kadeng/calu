@@ -380,9 +380,10 @@ export function setupSummary(rows: readonly SetupRow[]): SetupSummary {
  * link jumps to the setting's row in the full list. The card shows a link only for a key the
  * bridge lists, so an older calu that lacks a setting gets no link for it.
  *
- * The last two decide which files the honesty checks leave out, by file name extension and
- * by path (requirement 103). They are rows of the full list like every setting, but nobody
- * finds them there without knowing their names.
+ * The last four decide which files the honesty checks leave out: by file name extension, by
+ * path, in hidden paths and by git's ignore rules (requirements 103 and 109). They are rows
+ * of the full list like every setting, but nobody finds them there without knowing their
+ * names.
  *
  * A Python test reads this list from this file and compares it with the settings of calu's
  * configuration: `test_every_setting_the_honesty_card_links_to_exists` in
@@ -393,6 +394,8 @@ export const HONESTY_LINKS = [
   'honesty.max_open_marks',
   'honesty.excluded_extensions',
   'honesty.excluded_paths',
+  'honesty.exclude_hidden',
+  'honesty.exclude_ignored',
 ] as const;
 
 /**

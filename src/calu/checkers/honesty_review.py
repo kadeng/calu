@@ -362,7 +362,9 @@ class HonestyReviewer:
 
     `model` is resolved at run time, so constructing a reviewer needs no API key. The agent's
     only tools are calu's read-only code tools, which confine every read to `workspace` and
-    apply the read deny lists of `rules` (`calu.checkers.tools.CodeTools`).
+    apply the read deny lists of `rules` (`calu.checkers.tools.CodeTools`). A session gives
+    the root of the checkout under review as `workspace` and its own directory as
+    `named_from`.
     """
 
     instructions: str
@@ -374,6 +376,9 @@ class HonestyReviewer:
     )
     """The budget of one batch (`honesty.reviewer_request_limit`,
     `honesty.reviewer_output_tokens_limit`)."""
+    named_from: Path | None = None
+    """The directory that the review's file names are relative to. Set when it is not
+    `workspace` (`CodeTools.named_from`)."""
     max_tokens: int = MAX_ANSWER_TOKENS
     """Cap on the output tokens of one answer."""
     batch_files: int = 8
@@ -393,7 +398,7 @@ class HonestyReviewer:
             An agent with the instructions, the output type `ReviewAnswer` and the read-only
             code tools.
         """
-        tools = CodeTools(workspace=self.workspace, rules=self.rules)
+        tools = CodeTools(workspace=self.workspace, rules=self.rules, named_from=self.named_from)
         return Agent(
             output_type=ReviewAnswer,
             instructions=self.instructions,

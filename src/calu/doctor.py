@@ -46,6 +46,9 @@ from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
 from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
+from calu.refindex import launch as server_launch
+from calu.refindex.lsp import LspClient, LspError
+from calu.refindex.servers import CHECKED_LANGUAGES, KNOWN, find_server, project_languages
 
 VERSION_TIMEOUT_S = 10.0
 """How long `claude --version` may take before it is reported as not answering."""
@@ -1016,6 +1019,115 @@ def posture_findings(workspace: Path) -> list[Finding]:
     return findings
 
 
+SERVER_START_S = 20.0
+"""How long a language server may take to answer `initialize` in `server_start_problem`."""
+
+
+def server_start_problem(command: Sequence[str], root: Path, own_bin: Path | None) -> str:
+    """Start a language server once and say why it does not work, if it does not.
+
+    Side effects: starts the program as a session would (`calu.refindex.launch.confined`:
+    as the session's user, without calu's keys, inside bubblewrap if that can start a
+    sandbox), sends `initialize`, waits up to `SERVER_START_S` for the answer, and stops the
+    program.
+
+    Args:
+        command: The server's command line.
+        root: The project directory.
+        own_bin: The tool folder of the project the program lies in; None for a program on
+            the path.
+
+    Returns:
+        "" if the server answered `initialize`; otherwise what went wrong, with the
+        server's own message if it gave one.
+    """
+    line = tuple(command)
+    client = LspClient(line, root, server_launch.confined(line, root, own_bin=own_bin))
+    try:
+        client.start()
+        client.request(
+            "initialize",
+            {"processId": None, "rootUri": root.as_uri(), "capabilities": {}},
+            timeout=SERVER_START_S,
+        )
+    except LspError as exc:
+        return str(exc)
+    finally:
+        client.close()
+    return ""
+
+
+def language_server_findings(
+    workspace: Path, start: Callable[[Sequence[str], Path, Path | None], str] | None = None
+) -> list[Finding]:
+    """Report the language server of each language the project has files of.
+
+    The languages are those of `calu.refindex.servers.CHECKED_LANGUAGES`. The honesty
+    review with `honesty.judging` "units" asks their servers for the units of a file and
+    for the code that uses a changed unit. The report is made whatever the settings say.
+
+    Side effects: runs `git ls-files` in the directory. Looks for the servers in the
+    project's tool folders and on the path. Starts each server it found once (`start`). A
+    server from the project's own tools is started only if a sandbox can be started for
+    it, as in a session (`calu.refindex.launch.sandbox_problem`).
+
+    Args:
+        workspace: The project directory.
+        start: Starts a server and returns "" or why it does not work; None for
+            `server_start_problem`.
+
+    Returns:
+        One finding per language with files, the language with the most files first. A
+        finding is not ok in three cases. No usable server is installed. The server
+        cannot start. Or the server lies in the project and no sandbox can be started.
+        The list is empty if the directory is no git repository or has no file of these
+        languages.
+    """
+    start = start or server_start_problem
+    findings: list[Finding] = []
+    no_sandbox: str | None = None
+    counts = project_languages(workspace)
+    for language, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        name = f"language server ({CHECKED_LANGUAGES[language]})"
+        advice = f"Install {preflight.SERVER_ADVICE[language]}."
+        kinds = tuple(kind for kind in KNOWN if kind.language == language)
+        found = find_server(kinds, workspace)
+        passed = "".join(f"; passed over {reason}" for reason in found.skipped)
+        if not found.command:
+            detail = f"{count} file(s), no usable server found{passed}"
+            findings.append(Finding(name, False, detail, advice))
+            continue
+        shown = " ".join(found.command)
+        own_bin = Path(found.command[0]).parent if found.own else None
+        if found.own:
+            if no_sandbox is None:
+                no_sandbox = server_launch.sandbox_problem(workspace)
+            if no_sandbox:
+                findings.append(
+                    Finding(
+                        name,
+                        False,
+                        f"{count} file(s), `{shown}` is installed in the project, but a "
+                        f"session does not start it without a sandbox ({no_sandbox})",
+                        "Install bubblewrap, or the server outside the project, on the path.",
+                    )
+                )
+                continue
+        problem = start(found.command, workspace, own_bin)
+        if problem:
+            findings.append(
+                Finding(
+                    name,
+                    False,
+                    f"{count} file(s), `{shown}` is installed but cannot start: {problem}{passed}",
+                    advice,
+                )
+            )
+        else:
+            findings.append(Finding(name, True, f"{count} file(s), `{shown}` starts{passed}"))
+    return findings
+
+
 def workspace_findings(workspace: Path) -> list[Finding]:
     """Check one project directory.
 
@@ -1026,7 +1138,8 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         Findings for the directory itself, for whether it is a git repository (which the
         changeset checker and the commit links need), for the sandbox the CLI would build
         here (`posture_findings`), for sandbox entries of the settings files that would keep a
-        session from starting (`settings_file_findings`), and, when a settings file of the
+        session from starting (`settings_file_findings`), for the language servers of the
+        project's languages (`language_server_findings`), and, when a settings file of the
         project sets the permission mode, the permission-mode finding with that file taken into
         account.
     """
@@ -1055,6 +1168,7 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         ),
         *posture_findings(workspace),
         *settings_file_findings(workspace),
+        *(language_server_findings(workspace) if workspace.is_dir() else []),
         *mode,
     ]
 

@@ -942,6 +942,19 @@ class HonestyConfig(ConfigModel):
     A pattern is matched against the path relative to the root of the file's checkout, so
     `^docs/` also covers `docs/` in a git worktree. Unlike `excluded_extensions`, this leaves
     out programs too. Empty by default."""
+    exclude_hidden: bool = True
+    """Leave files in hidden paths out of the honesty checks. On by default.
+
+    A path is hidden when one of its parts starts with a dot, such as `.github/` or
+    `.claude/`. The parts are counted from the root of the file's checkout, so a git worktree
+    below `.claude/worktrees/` is still checked. Programs are left out too. Turn this off
+    to have workflows, git hooks and other code in hidden folders checked."""
+    exclude_ignored: bool = True
+    """Leave files that git ignores out of the honesty checks. On by default.
+
+    Typical ignored files are build output, caches and local settings. Programs are left out
+    too. Off: calu checks an ignored file that Claude edits, and with `mode` set to `enforce`
+    also one that a command writes or runs."""
     review_file_bytes: int = Field(default=600_000, ge=1_000)
     """The most text, in bytes, the reviewer reads for one file.
 

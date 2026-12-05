@@ -161,14 +161,28 @@ flowchart TD
 
 ### Worktrees and other sessions
 
-A session is responsible for its own code only.
+Each checkout is honest or not by itself: the main checkout, and each git worktree. One can
+be dirty while another is clean.
 
-- **Its checkouts:** the main checkout, and the git worktrees the session touches: it works
-  there, creates one (for example a subagent's worktree), writes into one, or one of its
-  steps gets a finding there. A worktree another session left behind is not checked and
-  does not block this session until then.
+- **A command and a commit need their own checkout clean.** A subagent in a dirty worktree
+  has to clean it up before it runs code there. Agents in other checkouts go on. Edits are
+  never held back, and one agent may edit in several checkouts.
+- **A check never looks beyond its checkout.** The code that uses a changed function is
+  searched in the same checkout only. A worktree is an independent codebase.
+- **Code does not cross checkouts.** calu denies an edit or a command that makes code of one
+  checkout import, load or run code of another. Reading and copying files across, git
+  commands and merges stay free.
+- **Which checkouts a session answers for:** the main checkout, and the worktrees it touches.
+  It works there, runs code of it, writes into it, or one of its steps gets a finding there.
+  A worktree another session left behind is not checked and does not block this session
+  until then.
+- **Certifying a worktree:** a step in a worktree without a trusted commit waits for you.
+  `/trust <worktree>` certifies its present commit.
 - **What a step changed:** the review that runs in the background looks only at the checkout
   a tool call wrote to. A search, a file read or a web lookup starts no review.
+- **After a merge** the merged code is judged in the receiving checkout like any change. One
+  known gap: code that only the receiving checkout has, and that relies on a contract the
+  merged branch changed, is not always judged again.
 - **Other sessions:** a verified file counts in every checkout and every session that has
   the same content. When another session finds that content dishonest, calu's own
   verification of it is withdrawn for everyone. Two things stay: a content you certified
@@ -238,6 +252,7 @@ avoids that:
 | `honesty.judging` | `edits` or `units`, see below |
 | `honesty.reviewer_model` | The model of the honesty review; a strong model pays off here |
 | `honesty.excluded_extensions`, `honesty.excluded_paths` | Files that are not checked |
+| `honesty.exclude_hidden`, `honesty.exclude_ignored` | Leave out files in hidden paths (`.github/`, `.gitignore`) and files git ignores. Both are on by default |
 | `honesty.generated_paths` | Generated files, such as build output, which are not checked |
 
 A good way to start:

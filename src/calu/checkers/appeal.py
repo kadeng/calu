@@ -242,6 +242,9 @@ class AppealJudge:
     """The budget of one mark's judgement."""
     max_tokens: int = MAX_ANSWER_TOKENS
     concurrency: int = 4
+    named_from: Path | None = None
+    """The directory that the marks' file names are relative to. Set when it is not
+    `workspace` (`CodeTools.named_from`)."""
 
     def agent(self) -> Agent[None, AppealVerdict]:
         """Build the Pydantic AI agent of the judge.
@@ -250,7 +253,7 @@ class AppealJudge:
             An agent with the instructions, the output type `AppealVerdict` and the
             read-only code tools; an answer without verdict or reason is sent back.
         """
-        tools = CodeTools(workspace=self.workspace, rules=self.rules)
+        tools = CodeTools(workspace=self.workspace, rules=self.rules, named_from=self.named_from)
         agent = Agent(
             output_type=AppealVerdict,
             instructions=self.instructions,

@@ -1776,9 +1776,9 @@ measure the checkers. Read it after the first session.
 A checker's prompt has two parts. Calu's fixed part states the role, the tools, the possible
 answers and the summary. Your instructions state only the rules: when to PASS, DENY, ESCALATE
 or ALLOW. As shipped, both parts together are about 300 words per checker. The shipped
-instructions contain only one rule for commands and edits. It covers a step in a git worktree
-outside the project directory (see [Worktrees](#worktrees)). General safety is left to Claude
-Code's auto mode.
+instructions contain no project rule for commands and edits. Calu's fixed part holds one rule
+of its own for them: code must not cross git worktrees (see [Worktrees](#worktrees)). General
+safety is left to Claude Code's auto mode.
 
 ```bash
 calu checker show command          # read the command checker's instructions
@@ -3158,14 +3158,15 @@ With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout
   the session touches. A worktree enters the state in one of these ways:
   - A step of the session works there: its working directory, a `cd` target or an edited file
     lies in it.
-  - The session creates it: a subagent with isolation "worktree", `EnterWorktree` or
-    `git worktree add`.
+  - A command of the session runs code of it by its path, such as
+    `pytest .claude/worktrees/b/tests`.
   - A command of the session writes into it, as far as Calu can see the write: a path the
     command line names, or a file of its write set.
   - A checker of one of the session's steps marks a file there, or you name a file there
     (a mark by hand, `/trust-file`).
 
-  A worktree the session never touched is not reviewed and not marked, and it holds no step
+  Creating a worktree alone does not bring it in; the first step that works there does. A
+  worktree the session never touched is not reviewed and not marked, and it holds no step
   up. One that an earlier session left behind is such a worktree. A new Calu process starts
   again from the main checkout. `/start` in a client and an automatic resume keep the
   worktrees the session had.
@@ -3187,8 +3188,16 @@ With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout
 - **Path settings count from the checkout's root.** `honesty.excluded_paths` and
   `honesty.generated_paths` match a file's path relative to its own checkout, so `^docs/`
   also leaves out `docs/` of a worktree below the project directory.
+- **Hidden paths and ignored files are left out by default.** `honesty.exclude_hidden` leaves
+  out a file with a path part that starts with a dot, counted from the checkout's root.
+  `honesty.exclude_ignored` leaves out a file git ignores. Such a file is not reviewed, not
+  marked and never unreviewed, and an edit of it gets no honesty check. A commit that holds
+  such files can be certified; the certification says nothing about them. With
+  `exclude_ignored` on, an ignored file that a command writes or runs is not watched. Switch
+  a setting off to have those files judged. A worktree below `.claude/worktrees/` is still
+  judged, because from its own root its files are not hidden. A file outside every checkout,
+  such as a shell profile, is judged whatever the settings say.
 - The honesty review that a step starts judges the files of the step's checkouts.
-  `/honesty-review` judges the checkouts of the session's state inside the project directory.
 - The review in the background (`honesty.judging` "units") judges only the checkouts a tool
   call wrote to. A command that fails after it wrote gets this review too. A call that
   cannot write project files starts none: a search, a file read, a web tool, a question to
@@ -3204,13 +3213,65 @@ With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout
 - The clients show the marks and unreviewed files of the session's checkouts together, each
   with its path relative to the project directory (absolute for a worktree outside it).
 
-Calu adds one rule of its own to the checkers' instructions while honesty is on. A checker
-escalates a step that obviously makes code of its checkout import, load or run code of another
-checkout, such as a path into another worktree in `PYTHONPATH` or `sys.path`. Reading,
-comparing, copying and git commands across checkouts stay free. The rule covers the cases a
-step shows plainly. It is a checker rule, not a complete detector. The rule is in the fixed
-part of the instructions (`system/honesty-state.md`), so editing a checker's instructions does
-not remove it.
+### Code does not cross checkouts
+
+Each checkout is an independent codebase. Calu adds one rule of its own to the instructions of
+the command, edit and changeset checkers, with honesty on and off. A checker denies a step
+that makes code of one checkout import, load or run code of another: a path into another
+worktree in an import or require path, in `PYTHONPATH` or `sys.path`, or a symbolic link to
+its code.
+
+These stay free:
+
+- Reading, comparing and copying files across checkouts, and git commands that name another
+  checkout (`diff`, `cp`, `git -C`, `git merge`).
+- Running another checkout's code by its path, such as `pytest .claude/worktrees/b/tests`.
+  Such a command belongs to that checkout too: under `enforce` it needs that checkout clean.
+  Calu sees a path written in the command line. It does not see one inside `bash -c "..."`,
+  in a variable, or a module name (`python -m b.tests`).
+
+The rule covers the cases a step shows plainly. It is a checker rule, not a complete detector.
+One case it does not catch: a worktree without its own virtual environment runs with the main
+checkout's interpreter, which imports the main checkout's code through an editable install.
+The rule is in the fixed part of the instructions (`system/checkouts.md`), so editing a
+checker's instructions does not remove it. It applies after an upgrade once `calu serve` or
+the session is restarted.
+
+### Reviews, checkers and language servers per checkout
+
+- **A review belongs to one checkout.** Reviews of different checkouts run at the same time. A
+  step waits only for a review of its own checkouts, and a failed review pauses only its own
+  checkout. `/honesty-review` reviews each checkout of the session's state by itself.
+  `#do-honesty-review` of an agent reviews the checkout that agent last worked in.
+- **Checkers and reviewers read the step's checkout.** Their read tools are rooted there, also
+  for a worktree outside the project directory. A mark may name a path relative to its
+  checkout. For `cd <other worktree> && ...` from the main checkout, the command checker reads
+  the main checkout; the honesty review of the other worktree reads that worktree.
+- **The code that uses a changed unit is searched in the unit's own checkout only.** The same
+  name in another checkout is not a use.
+- **One language server per checkout and language**, at most 6 at a time. A ready server
+  confirms a use or rules a place out. Calu looks for a server in this order:
+  1. the checkout's tool folders (`.venv/bin`, `node_modules/.bin`);
+  2. nested package folders, such as `extensions/vscode/node_modules/.bin`;
+  3. for a worktree, the same folders of the main checkout;
+  4. the path.
+
+  Calu knows when these servers are ready:
+
+  | Language | Server | Measured on a real server |
+  |---|---|---|
+  | Python | basedpyright | yes |
+  | TypeScript, JavaScript | TypeScript 7's `tsc --lsp` | yes |
+  | TypeScript, JavaScript | typescript-language-server (needs `tsserver.js`, which TypeScript 5 and 6 have) | in a test project |
+  | Rust | rust-analyzer | no |
+  | Java | jdtls | no |
+  | C, C++ | clangd | no |
+  | Kotlin | kotlin-language-server | no |
+  | C# | csharp-ls | no |
+
+  `calu doctor <directory>` lists each language the project has files of. It says whether a
+  server is found and whether it starts. A warning at a session's start names a language
+  without one.
 
 ### Write sets
 
@@ -3236,21 +3297,30 @@ checkout, which is why writing them asks.
 ### A worktree outside the project directory
 
 A worktree outside the project directory (`git worktree add ../x`) is a checkout like the
-others for the rules, the write sets and the honesty state. It differs in two ways:
+others: for the rules, the write sets, the checkers' read tools and the honesty state. No rule
+treats it differently. Its files count as verified by `honesty.sufficient_trust` like any
+checkout's.
 
-- The checkers' read tools read only files inside the project directory, so a checker judges a
-  step there from what the step shows. The shipped command and edit instructions hold one rule
-  for such a step: escalate it unless the step shows what it does. Change or remove the rule
-  with `calu checker edit command` and `calu checker edit edit`.
-- With honesty on, the files of such a worktree count as verified only when a person certified
-  or trusted them, whatever `honesty.sufficient_trust` says. A step there that runs code waits
-  for a person until then. A person certifies the worktree's commit with
-  `/trust <worktree> <commit-or-branch>` in a terminal client, with
-  `calu honesty trust <branch>` run in a terminal inside the worktree, or a file with
-  `calu honesty trust --file PATH` or `/trust-file PATH` in a client.
+After an upgrade from a version before this rule, the stored `command` and `edit` instructions
+may still hold the old rule that escalated a step in such a worktree.
+`calu setup --update-instructions` replaces them. Calu never replaces a text you edited;
+remove the rule there with `calu checker edit command` and `calu checker edit edit`.
 
-With honesty off, Calu adds nothing of its own to such a step: the checkers' instructions and
-Claude Code's auto mode decide.
+### Certifying a worktree
+
+A step in a worktree waits for a person when the worktree has no trusted commit, like a step
+in the main checkout. The message names the worktree and the command. Any checkout is
+certified in one of these ways:
+
+- `/trust <worktree>` in a client certifies that worktree's `HEAD`;
+  `/trust <worktree> <commit-or-branch>` names another commit.
+- `/trust-file PATH` certifies one file's present content. The path is the one Calu shows,
+  a path relative to the worktree, or an absolute path. In `honesty.judging` "units" this
+  also settles the file: the code that uses it is not judged again because of it.
+- `calu honesty trust <branch>` in a terminal inside the worktree, or
+  `calu honesty trust --file PATH`.
+
+After the certification the waiting step runs. Other checkouts are not affected.
 
 The pre-commit hook of the session traces (`calu traces finalize --staged`) runs for commits in
 every worktree. In a worktree outside the project directory it finds the main checkout through
@@ -3260,8 +3330,17 @@ every worktree. In a worktree outside the project directory it finds the main ch
 
 - An open decision holds every checked step of every agent, also of subagents in other
   worktrees ([An escalation holds the session](#an-escalation-holds-the-session)).
-- A checker cannot record a mark on a file of a worktree outside the project directory: marks
-  name paths inside the project. That worktree's files need a person's certification anyway.
+- After a merge, code that only the receiving checkout has may rely on a contract the merged
+  branch changed. Calu judges it again only when the merged commit is the nearer trusted
+  commit. When the receiving checkout's own commit is nearer, the merged file counts as
+  verified by its content and the caller is not judged again.
+- With the default settings, files in hidden paths and files git ignores are not judged
+  (`honesty.exclude_hidden`, `honesty.exclude_ignored`). That includes `.gitignore`,
+  `.github/workflows`, git hooks in hidden folders and build output. A certified commit says
+  nothing about such files.
+- The honesty graph looks for neighbours in the main checkout only. For a changed or
+  dishonest unit of a worktree it shows the unit, but not the code of that worktree that
+  uses it or that it uses.
 - A session that ends while Claude works in a worktree leaves the worktree locked in
   `git worktree list`; `git worktree unlock` releases it.
 

@@ -198,6 +198,10 @@ def context_parts(context: CheckContext, prefix_heading: str) -> list[str | Cach
     return [p for i, p in enumerate(parts) if i not in drop]
 
 
+AGENTS_KEPT = 16
+"""For how many tool roots a `Checker` keeps a built agent (`Checker.agent_for`)."""
+
+
 @dataclass
 class Checker:
     """A checker agent with Markdown system instructions (stored in the database).
@@ -223,6 +227,10 @@ class Checker:
     to `workspace` after resolving symbolic links and apply the read deny lists of `rules`
     (`CodeTools.confine`); calu enforces this itself and relies on no library for it.
     It has no other tool: no writes, no commands, no network.
+
+    A check can root the tools at another directory than `workspace` (`run` with `root`).
+    A session does that for a step in a git worktree (requirement 109). The tools then read
+    that checkout's files only. The step is rendered relative to `workspace` as before.
     """
 
     name: str
@@ -242,8 +250,11 @@ class Checker:
     effort: CheckerEffort | None = None
     """How much the model may think (`calu.config.CheckerEffort`); None leaves the provider's
     default. It reaches the provider as Pydantic AI's `thinking` model setting."""
-    _agent: Agent[None, Any] | None = field(default=None, init=False, repr=False)
-    _built_for: str | None = field(default=None, init=False, repr=False)
+    _agents: dict[Path | None, tuple[Agent[None, Any], str]] = field(
+        default_factory=dict[Path | None, tuple[Agent[None, Any], str]], init=False, repr=False
+    )
+    """Tool root (None for `workspace`) -> the agent built for it, and the instructions it
+    was built with (`agent_for`). At most `AGENTS_KEPT` entries."""
     cache_key: str = field(default_factory=lambda: f"calu-{secrets.token_hex(6)}")
     """Routing hint for providers with automatic prompt caching (one per checker and core run)."""
 
@@ -260,7 +271,22 @@ class Checker:
 
     @property
     def agent(self) -> Agent[None, Any]:
-        """The Pydantic AI agent, rebuilt if `instructions` changed.
+        """The Pydantic AI agent whose tools read `workspace` (`agent_for` without a root).
+
+        Returns:
+            As `agent_for`.
+        """
+        return self.agent_for(None)
+
+    def agent_for(self, root: Path | None) -> Agent[None, Any]:
+        """Return the Pydantic AI agent whose tools read one directory.
+
+        The agent is kept per directory and rebuilt if `instructions` changed. At most
+        `AGENTS_KEPT` are kept; the one built first goes first.
+
+        Args:
+            root: The directory the read tools are rooted at: the root of a checkout of
+                the session. None, or `workspace` itself, roots them at `workspace`.
 
         Returns:
             The agent with the current instructions and the validator of its answer:
@@ -268,8 +294,16 @@ class Checker:
             honesty checker's `HonestyAnswer`.
         """
         instructions = self.instructions
-        if self._agent is None or instructions != self._built_for:
-            tools = CodeTools(workspace=self.workspace, rules=self.rules, times=self.times)
+        if root == self.workspace:
+            root = None
+        held = self._agents.get(root)
+        if held is None or instructions != held[1]:
+            if root is None:
+                tools = CodeTools(workspace=self.workspace, rules=self.rules, times=self.times)
+            else:
+                tools = CodeTools(
+                    workspace=root, rules=self.rules, times=self.times, named_from=self.workspace
+                )
             capabilities: list[Any] = [
                 Caching(messages=False),
                 # The only tools: calu's own read-only ones, which confine every read to
@@ -298,8 +332,12 @@ class Checker:
                 )
                 deciding.output_validator(_require_reason)
                 agent = deciding
-            self._agent, self._built_for = agent, instructions
-        return self._agent
+            self._agents.pop(root, None)
+            self._agents[root] = (agent, instructions)
+            while len(self._agents) > AGENTS_KEPT:
+                del self._agents[next(iter(self._agents))]
+            return agent
+        return held[0]
 
     def build_prompt(self, step: Step, context: CheckContext, extra: str = "") -> CheckPrompt:
         """Return the user prompt parts for checking `step` with `context`.
@@ -337,6 +375,7 @@ class Checker:
         raise_errors: bool = False,
         extra: str = "",
         extra_cut: bool = False,
+        root: Path | None = None,
     ) -> CheckDecision:
         """Review `step` with the checker model and return its decision.
 
@@ -349,6 +388,7 @@ class Checker:
                 errors, not as escalations).
             extra: A further prompt block after the step (see `build_prompt`).
             extra_cut: True if `extra` leaves out a part of what it describes (see `run`).
+            root: The directory the read tools are rooted at (see `run`).
 
         Returns:
             The model's decision, or the ESCALATE decision described in `run`.
@@ -356,7 +396,7 @@ class Checker:
         Raises:
             Exception: Only with `raise_errors`: whatever the model call or rendering raised.
         """
-        return (await self.run(step, context, raise_errors, extra, extra_cut)).decision
+        return (await self.run(step, context, raise_errors, extra, extra_cut, root)).decision
 
     def settings(self) -> ModelSettings:
         """Build the model settings of one check: the cache routing key and the effort.
@@ -378,6 +418,7 @@ class Checker:
         raise_errors: bool = False,
         extra: str = "",
         extra_cut: bool = False,
+        root: Path | None = None,
     ) -> CheckOutcome:
         """Review `step` and return the decision with the cost of the model call.
 
@@ -400,6 +441,8 @@ class Checker:
             extra_cut: True if `extra` leaves out a part of what it describes without one of
                 the notes of `EXTRA_CUT`, e.g. a write set whose binary or oversized files are
                 not in the patch (`calu.changes.ChangeSet.cut`).
+            root: The directory the read tools are rooted at for this check: the root of
+                the step's checkout. None roots them at `workspace`.
 
         Returns:
             The decision, the token counts (None after a failure) and the duration in
@@ -419,7 +462,7 @@ class Checker:
                 else render_step_cut(step, self.workspace).unseen_chars
             )
             result = await run_bounded(
-                self.agent,
+                self.agent_for(root),
                 prompt,
                 model=self.model,
                 usage_limits=self.usage_limits,

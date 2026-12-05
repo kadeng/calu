@@ -132,7 +132,9 @@ def test_each_language_has_its_server_and_a_setting_can_name_another(
     """The server is chosen by the file's ending. calu knows the usual server of a language;
     a configured ending replaces its command, adds a language calu does not know, or, with an
     empty command, switches the server off. `locate` finds the program in the project's own
-    tools before the path. Creates one file in `tmp_path`."""
+    tools before the path. typescript-language-server counts as installed only with a
+    TypeScript that has `tsserver.js` (it cannot start without one). Creates two files in
+    `tmp_path`."""
     assert kind_for("src/main.rs", {}).command == ("rust-analyzer",)  # type: ignore[union-attr]
     assert kind_for("a/b.tsx", {}).language == "typescript"  # type: ignore[union-attr]
     assert kind_for("lib/x.cpp", {}).command == ("clangd",)  # type: ignore[union-attr]
@@ -149,6 +151,10 @@ def test_each_language_has_its_server_and_a_setting_can_name_another(
     monkeypatch.setattr(shutil, "which", lambda name: None)
     assert locate(typescript, tmp_path) == ((), False)
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert locate(typescript, tmp_path) == ((), False)
+    tsserver = tmp_path / "node_modules" / "typescript" / "lib" / "tsserver.js"
+    tsserver.parent.mkdir(parents=True)
+    tsserver.write_text("", encoding="utf-8")
     assert locate(typescript, tmp_path) == (("typescript-language-server", "--stdio"), False)
     program = tmp_path / "node_modules" / ".bin" / "typescript-language-server"
     program.parent.mkdir(parents=True)
