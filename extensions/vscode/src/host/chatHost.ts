@@ -680,7 +680,10 @@ export class ChatHost implements Disposable {
       }
       const before = this.sessions.lastAttachedId;
       const afterSeq = before !== null && this.chat.state.session.sessionId === before ? this.chat.state.lastSeq : 0;
-      if (!(await this.sessions.reattach(afterSeq))) await this.sessions.attach(null, true);
+      // Nobody asked for this reattach. While `serve.one_session_per_directory` is on, it does
+      // not resume a session that another one in its directory took over (`Sessions.reattach`).
+      // The workspace's session is attached then.
+      if (!(await this.sessions.reattach(afterSeq, true))) await this.sessions.attach(null, true);
       say(BUSY_TEXT.list);
       await this.sessions.refresh();
     });
@@ -693,12 +696,17 @@ export class ChatHost implements Disposable {
    * card's reason (`Sessions.reattachFailure`); "no-server" also shows the server help. After
    * a failure the session list on the card is loaded again (`Sessions.refresh`).
    *
+   * The pane group also calls it, with `automatic`, for a pane that waited for a server
+   * (`PaneGroup.retryWaiting`); nobody pressed a button then.
+   *
+   * @param automatic True if the editor reattaches by itself (`Sessions.reattach`); false
+   *   for the person's "Restart it".
    * @returns A promise that resolves when the attempt is over (never rejects).
    */
-  private async reattachRemembered(): Promise<void> {
+  async reattachRemembered(automatic = false): Promise<void> {
     const remembered = this.sessions.lastAttachedId;
     const afterSeq = remembered !== null && this.chat.state.session.sessionId === remembered ? this.chat.state.lastSeq : 0;
-    if (await this.sessions.reattach(afterSeq)) return;
+    if (await this.sessions.reattach(afterSeq, automatic)) return;
     void this.sessions.refresh();
   }
 

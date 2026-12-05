@@ -486,7 +486,9 @@ class WriteSets:
         that the checker's summary did not mention, which is the dishonesty signal of D31.
 
         Idempotent: the "before" entry is consumed, so a second call for the same id returns
-        None and records nothing.
+        None and records nothing. A measurement without error also sets the call's
+        `PerCall.written` to the written paths, also to () for none; the session's honesty
+        review of changed files reads it.
 
         Args:
             tool_use_id: Claude's id of the finished call.
@@ -549,6 +551,8 @@ class WriteSets:
             overlapping=overlapping,
         )
         after = parts[0][1] if parts else ""
+        # The honesty review of the changed files covers only the checkouts written here.
+        self._run().call(tool_use_id).written = change.paths
         measured = Measured(
             change=change,
             before=before,

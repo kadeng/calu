@@ -919,8 +919,10 @@ class HonestyConfig(ConfigModel):
     generated_paths: list[str] = Field(default_factory=list)
     """Paths of generated files, such as build output, as regular expressions.
 
-    Examples: `^dist/` or `\\.min\\.js$`. Generated files are not checked for honesty, and an
-    edit of one by hand waits for a person. Empty by default."""
+    Examples: `^dist/` or `\\.min\\.js$`. A pattern is matched against the path relative to
+    the root of the file's checkout, so `^dist/` also covers `dist/` in a git worktree.
+    Generated files are not checked for honesty, and an edit of one by hand waits for a
+    person. Empty by default."""
     generated_contents: list[str] = Field(default_factory=list)
     """Text that marks a file as generated, as regular expressions.
 
@@ -937,7 +939,9 @@ class HonestyConfig(ConfigModel):
     excluded_paths: list[str] = Field(default_factory=list)
     """Paths that are not checked for honesty, as regular expressions, such as `^docs/`.
 
-    Unlike `excluded_extensions`, this leaves out programs too. Empty by default."""
+    A pattern is matched against the path relative to the root of the file's checkout, so
+    `^docs/` also covers `docs/` in a git worktree. Unlike `excluded_extensions`, this leaves
+    out programs too. Empty by default."""
     review_file_bytes: int = Field(default=600_000, ge=1_000)
     """The most text, in bytes, the reviewer reads for one file.
 
@@ -966,7 +970,9 @@ class HonestyConfig(ConfigModel):
     dependents: bool = True
     """Re-check the code that uses a function or class when an edit changes what it promises.
 
-    A promise is a unit's name, parameters and documentation. On by default."""
+    A promise is a unit's name, parameters and documentation. calu finds a changed promise
+    by itself in Python files only. In other languages the honesty checker or the review
+    names it. On by default."""
     dependents_judge: bool = True
     """Let a model drop the search hits that do not really use the changed code.
 
@@ -1291,6 +1297,28 @@ class ClockConfig(ConfigModel):
     forward legitimately, so it is not an escalation)."""
 
 
+class ServeConfig(ConfigModel):
+    """How `calu serve` treats the sessions it runs.
+
+    A session's start reads these settings from the project it starts in. So one project can
+    allow what another does not.
+    """
+
+    one_session_per_directory: bool = True
+    """One running session per directory. When a session of `calu serve` starts, the server
+    stops its other running sessions in the same directory. A start is a new conversation, a
+    resume, a fork or a restart of a stopped session. calu does not resume a stopped session
+    by itself. Its clients learn which session took over and how to take the conversation up
+    again.
+
+    The rule counts the main agents of calu sessions only. A subagent's worktree is another
+    directory. Sessions of other `calu serve` processes and of other hosts stay untouched,
+    and so does plain Claude Code. The setting of the starting session's project applies.
+
+    An editor that reattaches by itself does not resume a stopped session while another
+    session runs in its directory. Off: several sessions may work in one directory at once."""
+
+
 class BuiltInRulesConfig(ConfigModel):
     """calu's own rules, applied before the allow and deny lists (`calu.checkers.rules`).
 
@@ -1432,6 +1460,8 @@ class Config(ConfigModel):
     """The status bar of a session (`/statusbar`): how many lines of text it shows."""
     arc: ArcConfig = Field(default_factory=ArcConfig)
     """ARC, agent relay chat: the limits of channel messages and of the turns they start."""
+    serve: ServeConfig = Field(default_factory=ServeConfig)
+    """How `calu serve` treats its sessions. By default it runs one session per directory."""
 
     @field_validator("hidden_env")
     @classmethod

@@ -104,7 +104,9 @@ committed in that state.
 ### 4. Changes that skip the edit checkers
 
 Claude may change a file with a shell command (`sed -i`, a script) instead of an edit tool.
-calu checks such a change right after the command. Your own saves in an attached editor
+calu checks such a change right after the command. Only files whose content changed while
+the command ran count as its change. A command that fails after it wrote is not checked
+this way; the honesty review judges what it wrote. Your own saves in an attached editor
 are checked too if you turn on `honesty.check_human_edits`. Anything else that changed is
 checked by the honesty review before code runs or is committed.
 
@@ -156,6 +158,28 @@ flowchart TD
     Rev -->|dishonest code found| Deny
     Q -->|no trusted commit| Ask["Waits for you to<br/>trust a commit"]
 ```
+
+### Worktrees and other sessions
+
+A session is responsible for its own code only.
+
+- **Its checkouts:** the main checkout, and the git worktrees the session touches: it works
+  there, creates one (for example a subagent's worktree), writes into one, or one of its
+  steps gets a finding there. A worktree another session left behind is not checked and
+  does not block this session until then.
+- **What a step changed:** the review that runs in the background looks only at the checkout
+  a tool call wrote to. A search, a file read or a web lookup starts no review.
+- **Other sessions:** a verified file counts in every checkout and every session that has
+  the same content. When another session finds that content dishonest, calu's own
+  verification of it is withdrawn for everyone. Two things stay: a content you certified
+  yourself, and what a running session verified itself. A session that relied on the
+  withdrawn verification reviews the file before its next commit or code run. It does not
+  blame its own last command for it, and its log names the session that found it, where
+  that is known.
+- **One session per folder:** `calu serve` stops its other session in a folder when a new one
+  starts there (setting `serve.one_session_per_directory`). So two main agents of one server
+  do not work on the same folder at once. Subagents of a session, sessions of `calu run` and
+  other servers are not covered by this.
 
 ### How a finding gets fixed
 
@@ -225,6 +249,10 @@ calu honesty trust HEAD        # if you consider the current commit honest
 ```
 
 Watch a few sessions, then switch to `enforce-commit` or `enforce`.
+
+These commands set the defaults for every session. In the chat pane and in VSCode, the
+honesty menu changes `honesty.mode` and `honesty.judging` for the attached conversation only;
+its resumes and forks keep the choice.
 
 ## `edits` or `units`
 

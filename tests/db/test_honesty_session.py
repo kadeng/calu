@@ -7,16 +7,19 @@ the rights of the user login (`calu_admin`, which sessions use since D265): a pe
 a clean state.
 """
 
+import hashlib
+import json
 from pathlib import Path
 
 import anyio
+import psycopg
 import pytest
 
-from calu.checkers import CodeMark
+from calu.checkers import CodeMark, Step
 from calu.claude import FakeRunner, FakeScript
-from calu.config import Config, HonestyConfig
+from calu.config import ChangesConfig, Config, HonestyConfig
 from calu.db import Db, connect
-from calu.protocol.messages import ChatSendParams, HonestyUpdate, TurnResult
+from calu.protocol.messages import ChatSendParams, HonestyUpdate, Log, TurnResult, UserInput
 from calu.session import Session
 from calu.store import DatabaseSessionStore
 from calu.testing import fake_models, marking_checker
@@ -203,3 +206,98 @@ async def test_a_mark_cleared_by_hand_outlasts_the_session(db_url: str, tmp_path
         assert unreviewed == [("app.py",), ()]
     finally:
         await owner.close()
+
+
+async def test_a_mark_in_one_clone_blames_no_command_in_another(
+    db_url: str, tmp_path: Path
+) -> None:
+    """Section 7 (a) of `agent/records/notes/honesty-worktree-misattribution.md`. Two clones
+    of one repository hold the same change of `app.py`, verified by a stored row. Session A
+    works in one clone, session B in the other, on one database. While B's `ls` runs, A marks
+    the content, which withdraws the row for everybody and announces it. B's command is not
+    blamed for the file: no edit check, no remark. B logs who withdrew the trust, and the
+    file is unreviewed in B until a review judges it."""
+    repo_a = tmp_path / "a"
+    repo_a.mkdir()
+    git(repo_a, "init", "-q", "-b", "main")
+    (repo_a / "app.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo_a, "add", "-A")
+    git(repo_a, "commit", "-q", "-m", "first")
+    repo_b = tmp_path / "b"
+    git(tmp_path, "clone", "-q", str(repo_a), str(repo_b))
+    for repo in (repo_a, repo_b):
+        (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+    changed = hashlib.sha256(b"x = 2\n").hexdigest()
+    user_url = await user_login(db_url)
+    conn_a, conn_b = await connect(user_url), await connect(user_url)
+    listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
+    rec_a, rec_b = Recorder(), Recorder()
+    config = Config(
+        honesty=HonestyConfig(mode="track", judging="edits"),
+        changes=ChangesConfig(check_command_edits=True),
+    )
+    try:
+        store_a, store_b = DatabaseSessionStore(Db(conn_a)), DatabaseSessionStore(Db(conn_b))
+        session_a = Session(
+            repo_a,
+            default_settings(repo_a, config, honesty=True),
+            store_a,
+            lambda: FakeRunner(FakeScript(turns=[[]]), repo_a),
+            rec_a,
+            checker_models=fake_models(),
+            snapshot_root=tmp_path / "snapshots-a",
+        )
+        session_b = Session(
+            repo_b,
+            default_settings(repo_b, config, honesty=True),
+            store_b,
+            lambda: FakeRunner(
+                FakeScript(turns=[[{"tool": "Bash", "input": {"command": "ls"}}]]), repo_b
+            ),
+            rec_b,
+            checker_models=fake_models(),
+            snapshot_root=tmp_path / "snapshots-b",
+        )
+        original = session_b.pre_tool_use
+        withdrawn: list[str] = []
+
+        async def during(step: Step):  # type: ignore[no-untyped-def]
+            """Let A mark the shared content while B's command runs; deliver the notice."""
+            result = await original(step)
+            if not withdrawn:
+                await session_a.mark_by_hand("app.py", "", "says 2", client="attach:kai")
+                with anyio.fail_after(5):
+                    async for notification in listener.notifies():
+                        if json.loads(notification.payload).get("sha256") == changed:
+                            withdrawn.append(notification.payload)
+                            break
+                session_b.trust_changed(withdrawn[0])
+            return result
+
+        session_b.pre_tool_use = during  # type: ignore[method-assign]
+        async with anyio.create_task_group() as tg:
+            await session_a.start(tg)
+            await session_a.trust("main", client="attach:kai")
+            await store_a.trust_file(changed, "app.py", "check", "calu session")
+            await session_b.start(tg)
+            assert (await session_b.honesty_snapshot()).clean, "B holds A's verified change"
+            await listener.execute("LISTEN trust_changed")
+            await session_b.send_chat(ChatSendParams(text="go"))
+            await rec_b.wait_for(TurnResult)
+            with anyio.fail_after(10):
+                while session_b._pending:  # pyright: ignore[reportPrivateUsage]
+                    await session_b._quiet.wait()  # pyright: ignore[reportPrivateUsage]
+            await session_b.stop()
+            await session_a.stop()
+        snapshot = await session_b.honesty_snapshot()
+        messages = "\n".join(event.message for event in rec_b.of(Log))
+        assert "changed by a command" not in messages
+        assert not [event for event in rec_b.of(UserInput) if "Review note" in event.text]
+        assert (
+            f"the stored trust of app.py was withdrawn (by session {store_a.session_id})"
+            in messages
+        )
+        assert snapshot.unreviewed.paths == ("app.py",)
+    finally:
+        for one in (listener, conn_a, conn_b):
+            await one.close()

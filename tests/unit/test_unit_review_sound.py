@@ -700,7 +700,11 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
     """A person marks a file as a whole. The outline's top level has the same empty name.
 
     Judging the top level's own text alone could close a mark that is about the whole
-    file. So the file is judged as one unit while such a mark is open."""
+    file. So the file is judged as one unit while such a mark is open.
+
+    A read-only command such as `make test` schedules no background review (F1 of
+    `agent/records/notes/honesty-worktree-misattribution.md`). So a save in the same
+    checkout starts the background review here, which judges the marked file too."""
     seen: list[tuple[str, str]] = []
     session, rec = await unit_session(repo, PRINTER, changed_promise, seen, judge_unit)
     with_outline(session, monkeypatch)
@@ -709,6 +713,7 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
         await first_command(session, rec)
         await session.mark_by_hand(PRINTER_LIB_PATH, "", "something is off", client="test")
         del seen[:]
+        await save(session, repo, PRINTER_EXAMPLE_PATH, PRINTER_EXAMPLE + "\n# a comment\n")
         await last_command(session, rec)
         lib_tasks = [task for path, task in seen if path == PRINTER_LIB_PATH]
         assert lib_tasks

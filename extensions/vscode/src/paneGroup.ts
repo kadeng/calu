@@ -486,7 +486,8 @@ export class PaneGroup implements vscode.Disposable {
   /**
    * Let the panes that wait for a server try their remembered session again once another
    * pane attached a session, which shows that a server answers (`panesToRetry`, requirement
-   * 88). Each such pane gets the chat's `reattach` message, as "Restart it" sends it.
+   * 88). Each such pane attaches its remembered session again as "Restart it" does, but
+   * as an automatic reattach (`ChatHost.reattachRemembered`): nobody asked for it.
    *
    * @returns Nothing. Remembers which panes are attached for the next call.
    */
@@ -498,7 +499,7 @@ export class PaneGroup implements vscode.Disposable {
     }));
     const retry = panesToRetry(links, this.attachedKeys);
     this.attachedKeys = new Set(links.filter((link) => link.attached).map((link) => link.uri));
-    for (const pane of this.current) if (retry.includes(pane.key)) void pane.host.handle({ type: 'reattach' });
+    for (const pane of this.current) if (retry.includes(pane.key)) void pane.host.reattachRemembered(true);
   }
 
   /**

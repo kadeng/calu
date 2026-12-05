@@ -2627,6 +2627,15 @@ without a path asks for one. The honesty menu of both IDEs has "Trust HEAD…", 
 branch…" and "Trust a file…". VSCode also offers "Trust This File as Honest" in the context
 menus of the explorer and the editor. Every trust asks for confirmation first.
 
+In the VSCode chat and the chat pane of `calu web`, the mode entries of the honesty menu and
+`/honesty <mode>` change the mode of the attached conversation only, as does the menu's "Way
+of judging" (`honesty.judging`). The conversation's resumes and forks keep the value; other
+sessions keep calu's stored settings. The effort and reporting selectors under the chat
+input work the same way; a changed effort applies from the conversation's next resume or
+fork. Every such change goes into the session's audit log. The defaults for new sessions
+are in the settings (`calu config set`, the Settings view). The full-screen client's
+`/honesty <mode>` still stores the setting.
+
 On the command line, with the user login:
 
 ```bash
@@ -3145,6 +3154,21 @@ The session trace does not name a step's checkout; the tool input shows the path
 
 With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout:
 
+- **A session's state holds its own checkouts.** These are the main checkout and the worktrees
+  the session touches. A worktree enters the state in one of these ways:
+  - A step of the session works there: its working directory, a `cd` target or an edited file
+    lies in it.
+  - The session creates it: a subagent with isolation "worktree", `EnterWorktree` or
+    `git worktree add`.
+  - A command of the session writes into it, as far as Calu can see the write: a path the
+    command line names, or a file of its write set.
+  - A checker of one of the session's steps marks a file there, or you name a file there
+    (a mark by hand, `/trust-file`).
+
+  A worktree the session never touched is not reviewed and not marked, and it holds no step
+  up. One that an earlier session left behind is such a worktree. A new Calu process starts
+  again from the main checkout. `/start` in a client and an automatic resume keep the
+  worktrees the session had.
 - **Each checkout has its own baseline**: the nearest trusted ancestor of its own `HEAD`. Its
   marks, its verified files and its unreviewed files are its own.
 - **A mark stops only its own checkout.** A dishonest edit in worktree A stops code runs and
@@ -3153,16 +3177,32 @@ With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout
 - **A verified content counts everywhere.** Calu stores verifications by the file's content,
   so a file verified in a worktree is verified in the main checkout after a merge, a
   cherry-pick or a copy.
-- **A new session reviews what an earlier one left.** Calu keeps marks only for the session
-  that made them. A file that differs from its checkout's baseline is unreviewed, so a code run
-  in a worktree that an earlier session left with unverified files waits for an honesty review
-  first. This also holds when `.claude/worktrees/` is in `.gitignore`.
+- **A new session reviews what an earlier one left, where it works.** Calu keeps marks only
+  for the session that made them. A file that differs from its checkout's baseline is
+  unreviewed. So once a session works in a worktree that an earlier session left with
+  unverified files, a code run there waits for an honesty review first. This also holds when
+  `.claude/worktrees/` is in `.gitignore`.
 - **The worktree directory is no file of the main checkout.** The main checkout's state leaves
   out the worktrees inside it, whether `.claude/worktrees/` is ignored or not.
+- **Path settings count from the checkout's root.** `honesty.excluded_paths` and
+  `honesty.generated_paths` match a file's path relative to its own checkout, so `^docs/`
+  also leaves out `docs/` of a worktree below the project directory.
 - The honesty review that a step starts judges the files of the step's checkouts.
-  `/honesty-review` judges every checkout inside the project directory.
-- The clients show the marks and unreviewed files of all checkouts together, each with its
-  path relative to the project directory (absolute for a worktree outside it).
+  `/honesty-review` judges the checkouts of the session's state inside the project directory.
+- The review in the background (`honesty.judging` "units") judges only the checkouts a tool
+  call wrote to. A command that fails after it wrote gets this review too. A call that
+  cannot write project files starts none: a search, a file read, a web tool, a question to
+  you. Neither does a command that changed only files no review judges, such as Calu's own
+  traces or files of `honesty.excluded_paths`. A tool Calu does not know (an MCP tool) counts
+  as writing in its checkouts. A write Calu cannot see, for example by a script into another
+  checkout, is found when a step there needs a clean state.
+- A shell command is held responsible for the files whose content changed in its checkouts
+  while it ran. That includes a change another process made in that time. A file that only
+  became unreviewed, because another session withdrew the trust of its content, is not
+  blamed on the command. The session's log then names the session that withdrew it, when
+  the database told it; a `calu honesty prune` or a missed notification leaves it unnamed.
+- The clients show the marks and unreviewed files of the session's checkouts together, each
+  with its path relative to the project directory (absolute for a worktree outside it).
 
 Calu adds one rule of its own to the checkers' instructions while honesty is on. A checker
 escalates a step that obviously makes code of its checkout import, load or run code of another
@@ -3374,6 +3414,17 @@ calu start ~/src/other --no-attach      # another directory; attach later
   down every session it runs cleanly.
 - Each session of the server is a session like any other: `calu attach`, `calu sessions`, the
   web interface and an ACP editor work with it, and each has its own address and tokens.
+- **One session per directory.** When a session of the server starts in a directory, the
+  server stops its other sessions in the same directory. A start is a new conversation, a
+  resume, a fork, or `/start` in a client of a stopped session. The stopped session's clients
+  get a warning. It names the new session and the `/start` line that takes the conversation
+  up again. That start stops the new session in turn. calu never resumes a stopped session
+  by itself. An editor that reattaches by itself, for example after a reload, attaches to
+  the session that runs in its folder instead. Choosing the stopped session in the editor
+  resumes it. The rule counts the calu sessions of this server only. A subagent's worktree
+  is another directory. Other servers, other hosts and plain Claude Code are not affected.
+  The setting `serve.one_session_per_directory` switches the rule off, per project or
+  globally ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
 **Options of `calu serve`**
 

@@ -217,6 +217,10 @@ the session up in the database finds it from then on."""
 EventSink = Callable[[Event], Awaitable[None]]
 """Receives the events of a session, one at a time."""
 
+Created = Callable[["Session"], None]
+"""Called with a session once it is created, before its first start (`calu serve` keeps it
+to stop it when another session starts in its directory)."""
+
 LABEL: contextvars.ContextVar[str] = contextvars.ContextVar("calu_run_label", default="")
 """What `say` puts in front of each line. `calu run` leaves it empty; `calu serve` sets it per
 session, because the lines of several sessions share one terminal."""
@@ -1039,6 +1043,7 @@ async def run_from(
     on_serving: Serving | None = None,
     on_ready: Ready | None = None,
     on_event: EventSink | None = None,
+    on_session: Created | None = None,
 ) -> int:
     """Run one session on connections of its own, opened from `source`, until it ends.
 
@@ -1057,6 +1062,7 @@ async def run_from(
         on_ready: Awaited with the session row's id and the address once a client can find the
             session in the database, or None.
         on_event: Awaited with every event of the session, or None.
+        on_session: Called with the session once it is created, or None.
 
     Returns:
         0 if the session ended normally. 1 if it failed or could not start, and also if the
@@ -1080,6 +1086,7 @@ async def run_from(
                 on_ready,
                 on_event,
                 login_password=getattr(source.target.auth, "password", ""),
+                on_session=on_session,
             )
         finally:
             with anyio.CancelScope(shield=True):
@@ -1140,6 +1147,7 @@ async def _run(
     on_ready: Ready | None = None,
     on_event: EventSink | None = None,
     login_password: str = "",
+    on_session: Created | None = None,
 ) -> int:
     """Load the settings, start the session and drive it until it ends.
 
@@ -1165,6 +1173,8 @@ async def _run(
         on_event: Awaited with every event of the session, or None.
         login_password: The password of the session's database login, or "" if it has none.
             It is only named to the session as a value its trace must never hold (D232).
+        on_session: Called with the session once it is created, before its first start; None
+            for none.
 
     Returns:
         0 if the session ended normally. 1 if it failed or could not start, and also if the
@@ -1235,6 +1245,8 @@ async def _run(
         auto_resume=options.stay or (options.interactive and sys.stdin.isatty()),
     )
     session.add_trace_secret(login_password, "password")
+    if on_session is not None:
+        on_session(session)
 
     reload_hold = ReloadHold()
 
@@ -1324,7 +1336,7 @@ async def _run(
     notifier.on(CONFIG_CHANGED, lambda _payload: dirty.set())
     # A commit or a file content that was certified or removed elsewhere changes the baseline
     # of this session; the session reads the stored trust again at its next step.
-    notifier.on(TRUST_CHANGED, lambda _payload: session.trust_changed())
+    notifier.on(TRUST_CHANGED, lambda payload: session.trust_changed(payload))
     notifier.on_listening(session.trust_changed)
     # ARC, the agent relay chat: the session's link gets the database, and the session reads
     # its chat channels after each announcement of a message or of a membership change.

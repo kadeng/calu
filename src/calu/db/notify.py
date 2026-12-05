@@ -6,7 +6,10 @@ PostgreSQL announces three kinds of change with `pg_notify`:
 |---|---|---|
 | `config_changed` | a row of `config`, `rules` or `checker_types` changed | `{"table": "<name>"}` |
 | `escalation_resolved` | an operator resolved an escalation | `{"id", "session_id", "state"}` |
-| `trust_changed` | stored trust changed (see below) | `{"table": "<name>"}` |
+| `trust_changed` | stored trust changed (see below) | `{"table", "sha256", "commit", ...}` |
+
+The payload of `trust_changed` (migration 0013) has the keys `table`, `action` ("add" or
+"remove"), `sha256`, `commit`, `session_id` and `count`; a key that does not apply is null.
 
 Trust has a channel of its own rather than using `config_changed`, because a session records a
 trusted commit after a commit of its own: announcing that on the configuration channel would

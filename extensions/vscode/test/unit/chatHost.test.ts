@@ -239,6 +239,41 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it('marks its own reattach as automatic; "Restart it" does not', async () => {
+    // The owner, 2026-12-05: one session per directory, and no ping-pong between two
+    // windows on one folder. This scripted bridge refuses the automatic resume, as the real
+    // one does while another session runs in the directory and
+    // `serve.one_session_per_directory` is on. The chat then attaches the workspace's session.
+    const fail = (code: number, text: string) => {
+      throw Object.assign(new Error(text), { code });
+    };
+    const { bridge, view, host } = await started(
+      {
+        'ide.attach': (p) => {
+          if (p.session === null) return { ...ATTACH, session_id: 'other' };
+          if (p.automatic === true) return fail(-32011, 'session other runs in its directory now');
+          return { session_id: 'resumed', events: [], complete: true };
+        },
+      },
+      {},
+      'old',
+    );
+    const attaches = bridge.requests.filter((r) => r.method === 'ide.attach').map((r) => r.params);
+    expect(attaches).toEqual([
+      expect.objectContaining({ session: 'old', automatic: true }),
+      expect.objectContaining({ session: null }),
+    ]);
+    expect(attaches[1]).not.toHaveProperty('automatic');
+    expect(view.state.session.sessionId).toBe('other');
+    // The person's own "Restart it" resumes the remembered session: no `automatic`.
+    host.sessions.lastAttachedId = 'old';
+    await host.handle({ type: 'reattach' });
+    expect(bridge.last('ide.attach')).toMatchObject({ session: 'old' });
+    expect(bridge.last('ide.attach')).not.toHaveProperty('automatic');
+    expect(view.state.session.sessionId).toBe('resumed');
+    host.dispose();
+  });
+
   it('keeps a session it cannot attach again, asks with the "reattach-failed" card, and "Restart it" retries it (requirement 88)', async () => {
     let alive = false;
     const fail = (code: number, text: string) => {

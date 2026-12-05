@@ -2126,3 +2126,32 @@ Automated: `tests/unit/test_sdk_runner.py` (`joined_run`; a joined replay is the
 all images; a join with text nobody sent is not), `tests/unit/test_session.py` (AN8 on the fake
 runner with `FakeScript.join_waiting`: the queue ends empty; a replay that is never recognised
 leaves the queue after the next turn with a warning).
+
+### AO. Settings per conversation, honesty scoped to the session, one session per directory (2026-12-05, branch `feature/session-settings-and-honesty-scope`)
+
+Requirements 107 and 108; the diagnosis and the fixes in
+`agent/records/notes/honesty-worktree-misattribution.md`. The owner's order: scripted scenarios
+first, then live runs with a real Claude Code (Haiku), then the Cua desktop. Nothing of the
+honesty fixes goes to `main` before an Opus review at maximal reasoning and these runs.
+
+Live, against a real `calu serve` and Claude Code with Haiku, `honesty.mode` "enforce":
+
+| Case | Result |
+|---|---|
+| AO1. A clean worktree of another branch, 30 commits behind `main`, below `.claude/worktrees/`; the session greps, lists worktrees and runs `git -C <worktree> log`. No mark, no unreviewed file and no review in that worktree; no step is held | not run |
+| AO2. The same session edits a file in that worktree. The worktree enters the state; its own changes are reviewed, its old commits are not blamed on the session | not run |
+| AO3. A read-only command after an edit in the main checkout starts no second review | not run |
+| AO4. Two clones of one repository on one database, one session each. A mark in clone A withdraws trust of a content clone B shares; B's next command is not blamed and B's Claude gets no note, only a `log` line | not run |
+| AO5. Two sessions in one directory: starting the second stops the first with a `log` line that names the new session; the first is not resumed by itself | not run |
+| AO6. The same with `serve.one_session_per_directory` off: both run | not run |
+| AO7. A session working in a subagent worktree of its own is not stopped by a session started in the main checkout | not run |
+| AO8. An idle session whose background review finds a mark: what reaches it (F7 is not built; record what happens) | not run |
+
+In the Cua desktop, VSCode with the chat pane, against the same server:
+
+| Case | Result |
+|---|---|
+| AO9. The honesty menu: mode and "Way of judging" change the attached session only; a second session and `calu config` keep the defaults; the "stored" chip stays away while the conversation holds its own mode | not run |
+| AO10. Effort and reporting level: reporting applies at once, effort after a resume ("applies when resumed" in the title); a fork inherits all four values; a new conversation has none | not run |
+| AO11. Two VSCode windows on one folder: starting a session in the second stops the first; the first window's automatic reattach does not resume its session and stop the second (no ping-pong); "Restart it" does | not run |
+| AO12. Without an attached session the selectors and the mode entries are disabled | not run |

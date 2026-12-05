@@ -33,6 +33,11 @@ Each user message starts the next scripted turn; when the script is exhausted, t
                                                       happen there (default: the workspace)
     {"tool": "Edit", "input": {...}, "fails": true}   ... the approved call fails: it writes
                                                       nothing and reports an error result
+    {"tool": "Bash", "writes": {...},                 ... the approved call writes those files
+     "fails": "after-writes"}                         and then fails, as `sed -i ... && pytest`
+                                                      with a failing test does: an error
+                                                      result, and no hook after the call
+                                                      (`tool_succeeded`, `review_write_set`)
     {"tool": "Bash", "input": {...}, "duration": 2}   ... the approved call takes that many
                                                       seconds; an interrupt during them ends it
                                                       with an error result and writes nothing
@@ -800,7 +805,8 @@ class FakeRunner:
 
         An allowed call reports the scripted "result"; a denied call reports the denial
         message as an error result, and an allowed call with "fails" reports its "result" as an
-        error result without writing anything. An allowed call with "duration" takes that
+        error result without writing anything. With "fails" set to "after-writes" it writes
+        its "writes" first; its "run" program is not run. An allowed call with "duration" takes that
         many seconds; if it is interrupted meanwhile it reports `INTERRUPTED_TOOL_RESULT` as
         an error result instead.
 
@@ -832,6 +838,8 @@ class FakeRunner:
         allowed, message = await self._gated(step, gate, sink)
         note = ""
         if allowed and action.get("fails"):
+            if action["fails"] == "after-writes":
+                _write_files(cwd, action.get("writes") or {})
             content, is_error = str(action.get("result", "The tool call failed.")), True
         elif allowed and action.get("duration") and await self._cut_short(action["duration"]):
             content, is_error = INTERRUPTED_TOOL_RESULT, True

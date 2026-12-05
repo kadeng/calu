@@ -423,7 +423,12 @@ export interface BridgeRequestParams {
   /** The calu user password; a wrong one is answered with error -32010. */
   'ide.unlock': { password: string };
   'ide.sessions': { all?: boolean } & WithPassword;
-  'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string };
+  /**
+   * `automatic`: true for a reattach the editor makes by itself. The bridge then does not
+   * resume a stopped session while another session runs in its directory and
+   * `serve.one_session_per_directory` is on there.
+   */
+  'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string; automatic?: boolean };
   'ide.detach': Record<string, never>;
   'ide.start': IdeStartParams;
   'ide.start.cancel': Record<string, never>;
