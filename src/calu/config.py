@@ -103,20 +103,21 @@ class CheckerConfig(ConfigModel):
     with "off" while the changeset checker thinks.
     """
 
+    # A claude.ai subscription and the checkers: agent/records/PLAN.md D258.
     model: str = ""
     """Pydantic AI model string of this checker; blank uses the default: Haiku on the Anthropic
     API, or Haiku through AWS Bedrock in an EU region when `claude.use_bedrock` is on. Other values
     are e.g. "mistral:mistral-small-2603", "anthropic:claude-haiku-4-5", "fireworks:accounts/..." or
     "bedrock:eu.anthropic....". A claude.ai subscription cannot answer checks: it signs in only the
-    `claude` CLI, which runs the main coding agent (agent/records/PLAN.md D258)."""
+    `claude` CLI, which runs the main coding agent."""
     effort: CheckerEffort | None = None
     """Thinking effort: "off" for none, "low" to "max", or None for the model's default.
     More effort buys accuracy with latency and tokens."""
+    # The measurements behind `request_limit` and `max_tokens`: agent/records/PLAN.md D72.
     request_limit: int = 5
     """Maximum model requests for one check, including the tool calls a checker makes. Five
     covers the request itself, two tool calls and one retry after an answer that was too long;
-    with less, a check that uses its tools and then retries fails instead of deciding
-    (measured, agent/records/PLAN.md D72)."""
+    with less, a check that uses its tools and then retries fails instead of deciding."""
     output_tokens_limit: int = 36_000
     """Token budget for all answers of one check (thinking included on most providers).
     A check that hits it is retried once, then escalated. It holds three times `max_tokens`,
@@ -124,7 +125,7 @@ class CheckerConfig(ConfigModel):
     max_tokens: int = 12_000
     """Token cap for one answer of this checker. On a provider that counts thinking towards the
     answer, a reasoning model can spend several thousand tokens before writing its decision, so
-    a lower cap makes it fail rather than decide (measured, agent/records/PLAN.md D72)."""
+    a lower cap makes it fail rather than decide."""
 
 
 CHANGESET_REQUEST_LIMIT = 80
@@ -169,7 +170,7 @@ class ContextConfig(ConfigModel):
     """Model that writes the chat summary when turns are folded; blank uses the default (see
     a checker's `model`)."""
     narrate: bool = True
-    """Narrate Claude's thinking and text for the checkers (`calu.context.narrator`)."""
+    """Narrate Claude's thinking and text for the checkers."""
     narrator_model: str = ""
     """Model that narrates Claude's thinking and text in indirect speech, so that a checker
     does not read it as an instruction; blank uses the default (see a checker's `model`)."""
@@ -318,13 +319,14 @@ class SandboxConfig(ConfigModel):
     """Let a call leave the sandbox with `dangerouslyDisableSandbox`. False keeps it in. Set
     it true for a project to allow occasional unsandboxed commands: the command checker is
     told which calls run outside the sandbox and judges them more strictly."""
+    # Auto mode's classifier as a second opinion: agent/records/PLAN.md D5.
     auto_allow_bash: bool = False
     """Let Claude Code approve sandboxed Bash calls by itself. Stays False: it would skip
-    auto mode's classifier, which agent/records/PLAN.md D5 uses as the second opinion next to the
-    checkers."""
+    auto mode's classifier, which calu uses as a second opinion next to the checkers."""
+    # The measurement: agent/records/PLAN.md D134.
     weaker_nested_sandbox: bool = False
-    """Claude Code's `enableWeakerNestedSandbox`. Measured in calu's own container
-    (agent/records/PLAN.md D134): it does **not** make the sandbox work under Docker's default
+    """Claude Code's `enableWeakerNestedSandbox`. Measured in calu's own container: it does
+    **not** make the sandbox work under Docker's default
     seccomp profile -- bubblewrap still cannot create a user namespace there, so the container needs
     `seccomp:unconfined` either way -- and where the namespaces do work, calu's probe saw no
     difference in isolation. There is no known reason to switch it on."""
@@ -339,14 +341,15 @@ class SandboxConfig(ConfigModel):
     allowed_domains: list[str] = Field(default_factory=list)
     """Domains a sandboxed command may reach through the sandbox's HTTP proxy; `["*"]` is
     every domain and an empty list is none. A project's network policy sets this
-    (agent/records/PLAN.md D39, D45); raw TCP is blocked whatever it says."""
+    (`calu project network --name <project> --network <policy>`); raw TCP is blocked whatever
+    it says."""
     denied_domains: list[str] = Field(default_factory=list)
     """Domains that stay blocked even when `allowed_domains` holds the wildcard, which is how
     "everything except these" is written."""
     allow_unix_sockets: list[str] = Field(default_factory=list)
     """Unix sockets a sandboxed command may connect to. Claude Code applies this list on
     macOS only: on Linux it ignores the list, and its sandbox refuses every Unix socket a
-    command creates (measured 2026-11-20 with CLI 2.1.329), so a database socket is not
+    command creates (seen with Claude Code 2.1.329), so a database socket is not
     reachable there; a session start warns about it."""
 
     def with_policy(self, policy: NetworkPolicy) -> SandboxConfig:
@@ -584,20 +587,21 @@ class ClaudeConfig(ConfigModel):
     decision, for a tech lead. "detailed" asks for function names, entry points and design
     decisions with links and line numbers, for a pair programmer.
 
-    The instruction (`calu.reporting`) is appended to the system prompt at the start of a
-    session. A change during a run reaches Claude at once, as a message of calu's own. A change
-    back to "default" sends a message that revokes the earlier instruction."""
+    The instruction is appended to the system prompt at the start of a session. A change
+    during a run reaches Claude at once, as a message of calu's own. A change back to
+    "default" sends a message that revokes the earlier instruction."""
+    # The decision: agent/records/PLAN.md D178.
     setting_sources: list[str] = Field(default_factory=lambda: ["user", "project", "local"])
     """Which of Claude Code's own settings files it reads ("user", "project", "local"). All of
     them by default, as a plain `claude` does: calu wraps Claude Code and leaves how it loads
-    its configuration, skills, MCP servers, plugins and auth alone (D178, the owner's answer
-    to Q21). A narrower list is possible; the start-up warning then names what it leaves out.
-    calu's `--settings` document has precedence over them for the sandbox either way; a
-    sandbox entry of these files that goes beyond calu's own configuration keeps a session
-    from starting (`claude.sandbox.fail_if_unavailable`), or is named in a start-up warning
-    when that setting is off."""
+    its configuration, skills, MCP servers, plugins and auth alone. A narrower list is
+    possible; the start-up warning then names what it leaves out. calu's `--settings`
+    document has precedence over them for the sandbox either way; a sandbox entry of these
+    files that goes beyond calu's own configuration keeps a session from starting
+    (`claude.sandbox.fail_if_unavailable`), or is named in a start-up warning when that
+    setting is off."""
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
-    """Isolation of Bash commands (agent/records/PLAN.md D15, D4)."""
+    """Isolation of Bash commands by Claude Code's own sandbox."""
     pass_env: list[str] = Field(default_factory=list)
     """Further environment variables, by name, that Claude Code gets from calu's own
     environment when it runs as another user (`--sudo`, `--user`), e.g. `CALU_TEST_DSN`. Such
@@ -690,9 +694,10 @@ class WebConfig(ConfigModel):
     `{remote}` as placeholders, e.g. "http://localhost:8080/calu/commit/{commit}". Empty guesses
     the URL from the project's git remote, which works for GitHub, GitLab and Bitbucket; calu
     does not browse git itself."""
+    # The decision: agent/records/PLAN.md D261.
     pane_frame_ancestors: list[str] = Field(default_factory=list)
     """Who may show the chat pane (`/pane`) in a frame, as CSP source expressions such as
-    "'self'" or "http://localhost:*" (agent/records/PLAN.md D261). Empty allows this interface
+    "'self'" or "http://localhost:*". Empty allows this interface
     and pages of this machine's loopback addresses ("'self'", "http://localhost:*",
     "http://127.0.0.1:*"), e.g. a local Jupyter. Every other page of `calu web` cannot be framed.
     Read when `calu web` starts."""
@@ -824,218 +829,167 @@ COMMIT_ENFORCING: frozenset[HonestyMode] = frozenset({"enforce-commit", "enforce
 
 
 class HonestyConfig(ConfigModel):
-    """Code honesty: which code was verified to say what it does, and what that decides.
+    """Code honesty: calu checks that the names and documentation of the code match what it does.
 
-    Code is honest when its names and documentation say what it does (the honesty rules).
-    calu tracks which code is verified: a trusted commit is the baseline, the checkers record
-    dishonest spots as marks, a checked edit verifies a file's content, and every other
-    changed file is unreviewed. With `dependents` on, code that uses a unit whose signature or
-    doc comment changed is to be judged again. The state is clean when there is a baseline, no
-    open mark, no code to judge again, no unreviewed file, and no review is required.
+    Explained with examples in CODE_HONESTY_EXPLAINER.md at the top of calu's repository.
     """
 
     mode: HonestyMode = "off"
-    """`off`: nothing of this runs. `track`: the state is kept in the session's memory and
-    shown in `calu attach`, the web live view and an ACP editor; the checkers are told which
-    code is marked or unreviewed; a commit made in a clean state is certified; nothing is
-    blocked or escalated because of the state. `enforce-commit`: additionally, a `git commit`
-    needs a clean state; commands that run project code are not held back, so code can be
-    run and tested while it is dishonest or unreviewed, and has to be honest before it is
-    committed. `enforce`: additionally, a command that executes project code (the command
-    checker says whether it does) needs a clean state as well. With open marks the step is
-    denied with their reasons. Without a trusted commit the step waits for a person
-    (`calu honesty trust`, `/trust`). With unreviewed files an honesty review decides. Under
-    `enforce` the allow lists do not skip the command checker while the state is not clean.
-    Editing is never blocked. Default `off`."""
+    """How strictly calu watches code honesty. The default, `off`, turns it off.
+
+    `track`: calu notes which code is dishonest or not checked yet, and shows it. Nothing is
+    blocked.
+
+    `enforce-commit`: like `track`, and a `git commit` waits until all changed code is
+    checked and honest.
+
+    `enforce`: like `enforce-commit`, and commands that run your code, such as tests, wait
+    too.
+
+    Edits are never blocked. See
+    https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
     check_human_edits: bool = False
-    """Check the user's own saves for honesty, as Claude's edits are checked. Off by default.
-    On: each save of a file in an editor that is attached to the session (the VSCode
-    extension, the PyCharm plugin) goes to the honesty checker. Marks are opened and closed,
-    an honest file counts as verified, and the code that uses a unit whose contract the save
-    changed is to judge again. Nothing is blocked and nobody is asked: the save has
-    happened already. The session's log says what the check found. Each save costs one call
-    of the honesty checker's model. It needs `mode` other than "off" and the honesty checker
-    enabled; a save made outside an attached editor is not seen."""
+    """Also check the files you save yourself. Off by default.
+
+    It covers saves in an editor attached to the session (the VSCode extension, the PyCharm
+    plugin). Each save costs one model call. Nothing is blocked; the result shows in the
+    honesty state. Needs `mode` to be on."""
     judging: Literal["edits", "units"] = "edits"
-    """How an honesty review asks its model (agent/records/notes/change-review-design.md,
-    agent/records/notes/unit-graph-design.md).
-    `edits`, the default: one request per batch of files, which answers for every file.
-    `units`: the batch is a shared context, and each question is a request of its own.
-    For a file whose language has a language server, each changed unit (function, method,
-    class, the top level) is judged by its own text, and asked whether its contract
-    changed since the code that uses it was last judged; a file without one is judged as
-    one unit, by its change. The requests of a batch run at the same time after the first,
-    so a verdict takes about as long as one answer however many units changed. A changed
-    unit costs up to two requests over a shared text that a provider with a prompt cache
-    charges once. Being built: this value is not measured against `edits` yet."""
+    """How the honesty review judges changed code: `edits` (the default) or `units`.
+
+    `edits` is faster and often enough, but misses some cases. `units` is more thorough but
+    slower, and needs a language server for the file's language. `units` is new and still
+    being tested. See
+    https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
     settle_s: float = Field(default=2.0, ge=0)
-    """With `judging` "units": how many seconds after the last write the changed files are
-    reviewed in the background, so that several edits in a row are judged once. A command
-    that needs a clean state does not wait for this."""
+    """Seconds to wait after the last change before the review starts, with `judging` set to
+    `units`.
+
+    Several quick edits in a row are then reviewed together."""
     queue_capacity: int = Field(default=32, ge=1)
-    """With `judging` "units": with this many changed files not yet judged, the result of a
-    further edit or command waits until the running background review has ended, for at
+    """How many changed files may wait for review, with `judging` set to `units`.
+
+    When more are waiting, Claude's next step pauses until the running review is done, for at
     most a minute."""
     rules: str | None = None
-    """The honesty standard the checkers that judge changes read: what dishonesty is and what an
-    API contract must say (agent/records/PLAN.md D181). Empty uses the rules calu ships
-    (`calu honesty show`). Set it, globally or per project, to fit a project's documentation
-    standards (`calu honesty edit [--project NAME]`); it is not meant to be edited often."""
+    """The honesty rules the checkers follow.
+
+    Empty uses calu's built-in rules (`calu honesty show`). Change them to fit your
+    project's documentation style (`calu honesty edit`)."""
     sufficient_trust: Literal["check", "review", "user"] = "check"
-    """The weakest source of stored trust that counts. Every trusted commit and every verified
-    file content records who established it: `user` (a person certified it), `review` (calu's
-    honesty review verified it) or `check` (calu's step checkers judged the edit without
-    leaving a mark); `user` is the strongest. A commit whose source is weaker than this
-    setting is no baseline, and a file content whose source is weaker is unreviewed. With
-    `review`, an edit check alone does not verify a file: it stays unreviewed until an honesty
-    review judged it. With `user`, only a person's certification counts, and calu starts no
-    honesty review by itself, because a review cannot verify a file then; a person may still
-    ask for one. Raising the setting deletes nothing; lowering it makes the weaker records
-    count again."""
+    """Whose approval counts as proof that code is honest: `check`, `review` or `user`.
+
+    `check` (the default): an edit the honesty checker passed counts. `review`: only calu's
+    honesty review or a person counts. `user`: only a person counts, and calu starts no
+    review by itself. Changing this setting deletes nothing."""
     max_open_marks: int = Field(default=6, ge=0)
-    """How many marks may be open, counted over all files, before an honesty review is
-    required. With more, a checker's single clean marks are ignored and only an honesty review
-    clears the marks, which keeps documentation updates close to the edits they belong to."""
+    """How many open marks are allowed before calu requires a full honesty review.
+
+    A mark is a finding that some code is dishonest. Up to this number, a later honest edit
+    of the file closes its marks."""
     notify_after_dishonest_edits: int = Field(default=3, ge=0)
-    """How many dishonest steps calu counts before it tells Claude's main agent about the open
-    marks. A step counts when it opened at least one mark; it may be an edit or a command, by
-    any agent. The notice comes with the next checked tool call (`Session._honesty_notice`),
-    also under `track`, and the count starts again. 0 switches the notice off."""
+    """After how many dishonest edits or commands calu reminds Claude of the open marks.
+
+    0 turns the reminder off."""
     review_max_files: int = Field(default=300, ge=1)
-    """The largest number of files one honesty review reads: the files that are unreviewed or
-    carry a mark. With more, the review does not run, and the step that needed it is escalated
-    to a person with the counts. The reviewer gets a file's change (since the content last
-    verified in this session, or since the baseline), or the whole file where there is
-    nothing to compare with, and may ask to read a changed file whole. The review does not
-    judge a file whose text for the reviewer is larger than `review_file_bytes`, a file of
-    more than 8,000,000 bytes, or text in another encoding than UTF-8; a person certifies
-    such a file (`calu honesty trust --file`). A file that is not text at all (a NUL byte in
-    its first 8,000 bytes: an archive, an image, compiled output) is not part of a review
-    and does not count as unreviewed."""
+    """The most files one honesty review reads.
+
+    With more, the review does not run and a person decides instead."""
     reviewer_model: str = ""
-    """Pydantic AI model string of the honesty reviewer; blank uses the default model (see
-    `command_checker.model`). The reviewer judges whole files against the honesty rules, so a
-    more capable model than a step checker's is a reasonable choice."""
+    """The model of the honesty reviewer.
+
+    Empty uses the default checker model. A stronger model than the checkers' is a good
+    choice."""
     appeal_model: str = ""
-    """Pydantic AI model string of the appeal judge. Blank, the default, means Claude Opus:
-    on the Anthropic API, or through AWS Bedrock's EU inference profile when
-    `claude.use_bedrock` is on. Claude can appeal the open honesty marks by writing
-    `#honesty-appeal` in its text, and this model judges each of them again, with Claude's
-    text as evidence: an honest verdict closes the mark, a dishonest one is final for that
-    content of the file. Choose a more capable model than the checkers': it overrules them.
-    `appeals_per_session` 0 offers no appeal."""
+    """The model that judges Claude's appeals against marks.
+
+    Claude can appeal a mark it thinks is wrong. Empty uses Claude Opus. Choose a stronger
+    model than the checkers', because its verdict overrules theirs."""
     appeals_per_session: int = Field(default=10, ge=0)
-    """How many marks the appeal judge judges at most in one session, so that Claude cannot
-    turn every mark into a call of the more expensive model. 0 offers no appeal."""
+    """How many marks the appeal model may judge in one session.
+
+    0 turns appeals off."""
     review_batch_files: int = Field(default=8, ge=1)
-    """How many files one run of the reviewer agent judges at most. A review splits its files
-    into batches of this size, and closes a batch earlier when its files' texts together
-    exceed `review_batch_bytes`."""
+    """The most files one reviewer request handles.
+
+    A larger review is split into several requests."""
     review_concurrency: int = Field(default=4, ge=1)
-    """How many batches of one honesty review run at the same time."""
+    """How many reviewer requests run at the same time."""
     generated_paths: list[str] = Field(default_factory=list)
-    """Regular expressions (Python, `re.search`) for the paths of generated files, relative to
-    the project directory with "/", e.g. `^src/calu/web/static/pane/` or `\\.min\\.js$`.
-    Empty by default: nothing counts as generated until a person lists it. A generated file
-    is not judged for honesty. An honesty review verifies it without a model, and a mark on it
-    is not recorded. An edit of it by hand (Edit, Write, MultiEdit, NotebookEdit) waits for a
-    person. Pair the setting with a test that compares the files with a fresh build."""
+    """Paths of generated files, such as build output, as regular expressions.
+
+    Examples: `^dist/` or `\\.min\\.js$`. Generated files are not checked for honesty, and an
+    edit of one by hand waits for a person. Empty by default."""
     generated_contents: list[str] = Field(default_factory=list)
-    """Regular expressions searched in the first 8192 bytes of a file to tell that it is
-    generated, e.g. `\\A"use strict";` for a bundle that starts so, or `@generated`. Anchor
-    with `\\A` for "the file starts with". Empty by default; otherwise as
-    `generated_paths`."""
+    """Text that marks a file as generated, as regular expressions.
+
+    calu searches the first 8 KB of each file, for example for `@generated`. Use `\\A` for
+    "the file starts with". Otherwise the same as `generated_paths`."""
     excluded_extensions: list[str] = Field(
         default_factory=lambda: list(DEFAULT_EXCLUDED_EXTENSIONS)
     )
-    """File name extensions of the files left out of the honesty checks, e.g. `md` or `.md`.
+    """File extensions that are not checked for honesty, such as `md`.
 
-    The default lists documents and markup (Markdown, HTML), data, images (SVG too) and media.
-    It also lists archives, Jupyter notebooks, compiled code and serialised data.
-
-    A left-out file never counts as unreviewed. No review reads it. A program still counts,
-    whatever its extension: a file with an execute bit, or one that starts with `#!` or a program
-    header. Remove Markdown or HTML from the list to have them judged."""
+    The default covers documents, data, images, media, archives, notebooks and compiled
+    files. Programs are checked whatever their extension. Remove `md` or `html` to have
+    those files checked."""
     excluded_paths: list[str] = Field(default_factory=list)
-    """Regular expressions (Python, `re.search`) for the paths of files left out of the
-    honesty checks. A pattern is matched against the path relative to the project directory,
-    written with "/", e.g. `^docs/` or `^agent/records/`. A file that matches is left out as an
-    `excluded_extensions` file is. Here programs are left out too: the pattern names them on
-    purpose. Empty by default."""
+    """Paths that are not checked for honesty, as regular expressions, such as `^docs/`.
+
+    Unlike `excluded_extensions`, this leaves out programs too. Empty by default."""
     review_file_bytes: int = Field(default=600_000, ge=1_000)
-    """The largest text, in bytes of UTF-8, that the reviewer gets for one file: its change,
-    or the whole file (a new file, a small marked one, or one the reviewer asked to read
-    whole). A file with a longer text is not judged, and a step that needs a clean state waits
-    for a person. The default, about 150,000 tokens, fits a model with a 200,000-token
-    context; lower it for a reviewer with a smaller one. The session copies it into each
-    checkout's honesty state (`Session._refresh_trust`)."""
+    """The most text, in bytes, the reviewer reads for one file.
+
+    A file with more is left to a person. The default, about 150,000 tokens, suits a model
+    with a 200,000-token context."""
     review_batch_bytes: int = Field(default=300_000, ge=1_000)
-    """The largest text of all files of one reviewer run together; a file whose text alone is
-    longer gets a run of its own (`calu.checkers.honesty_review.batches`)."""
+    """The most text, in bytes, of all files in one reviewer request.
+
+    A single file with more text gets a request of its own."""
     review_context_lines: int = Field(default=20, ge=0, le=500)
-    """Lines of context around each change when the reviewer is shown a file's change
-    rather than the whole file. The change is the one since the content this session last
-    verified, if its text is still in memory, else the one since the baseline. More context
-    lets a small change of a large file be judged from its diff. The session copies it into
-    each checkout's honesty state (`Session._refresh_trust`), and `HonestyState.review_plan`
-    renders the diffs with it."""
+    """Lines of unchanged code the reviewer sees around each change."""
     reviewer_request_limit: int = Field(default=30, ge=1)
-    """Maximum model requests for one batch, including the reviewer's tool calls. A batch that
-    runs out fails, and a failed review verifies nothing."""
+    """The most model calls for one reviewer request, tool calls included.
+
+    If they run out, the review fails."""
     reviewer_output_tokens_limit: int = Field(default=90_000, ge=1)
-    """Token budget for all answers of one batch (thinking included on most providers)."""
+    """The most tokens the reviewer may write for one reviewer request."""
     reviewer_max_tokens: int = Field(default=12_000, ge=1)
-    """Cap on the tokens of one answer of the honesty reviewer (thinking included on most
-    providers). An answer that the cap cuts off is asked for once more with twice the cap.
-    If that is cut off too, the batch fails, and a failed review verifies nothing."""
+    """The most tokens in one answer of the reviewer.
+
+    An answer that is cut off is asked for once more with twice the limit."""
     review_timeout_s: float = Field(default=600.0, gt=0)
-    """Seconds one honesty review may take in all. A review that takes longer fails and
-    verifies nothing, and the step that needed it is escalated. A step waits for a review at
-    most as long as the check of one step may take (seven minutes, less the time its checkers
-    took); a review that needs longer goes on, the step is escalated meanwhile, and the
-    review's result is there when the step is tried again."""
+    """Seconds an honesty review may take.
+
+    A review that takes longer fails, and the step that waited for it goes to a person."""
     dependents: bool = True
-    """Judge again the code that uses a unit whose signature or doc comment an edit changed.
-    On by default whenever `honesty.mode` is not "off" (the owner, requirement 54).
-    Python files only. How it works:
+    """Re-check the code that uses a function or class when an edit changes what it promises.
 
-    1. A word search finds the unit's name in the files of the same language.
-    2. A language server and a model drop the hits that do not use the unit
-       (`dependents_navigator`, `dependents_judge`).
-    3. The code around each remaining hit is recorded as "to judge again".
-
-    The state is not clean until an honesty review, or a checked edit of that file, has judged
-    it."""
+    A promise is a unit's name, parameters and documentation. On by default."""
     dependents_judge: bool = True
-    """Let a model read each hit of the word search and drop the ones that do not use the
-    changed unit. Off: every hit counts. That is safe, and makes more code to judge again. The
-    model is `honesty.reviewer_model` (blank: the default model)."""
+    """Let a model drop the search hits that do not really use the changed code.
+
+    Off: every hit is re-checked. That is safe, but costs more."""
     dependents_navigator: list[str] = Field(default_factory=list)
-    """The command line of the language server for Python files, for example
-    `["pyright-langserver", "--stdio"]`; the same as an entry for ".py" in `language_servers`,
-    kept as a setting of its own. Empty: the server is found as `dependents_navigator_auto`
-    says."""
+    """The command of the language server for Python files.
+
+    Example: `["pyright-langserver", "--stdio"]`. Empty: calu finds one by itself (see
+    `dependents_navigator_auto`)."""
     language_servers: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
-    """Language servers by file ending, for the search of code that uses a changed unit:
-    `{".rs": ["rust-analyzer"], ".zig": ["zls"]}`. calu knows the usual server of many
-    languages by itself (Python, TypeScript and JavaScript, Rust, C and C++, Go, Java, Kotlin,
-    shell and more; `calu.refindex.servers.KNOWN`) and uses it if the project has it. An
-    entry here names the server of another language, or another command for a known one. An
-    empty command switches the server of that ending off. A configured command is used as
-    written; it gets the same confinement as every language server."""
+    """Language servers by file extension, such as `{".rs": ["rust-analyzer"]}`.
+
+    Only needed for a language calu does not know, or to use another server. An empty
+    command turns the server for that extension off."""
     dependents_navigator_auto: bool = True
-    """Use the language server of a file's language if the project has it, without a
-    setting. calu looks first in the project's own tools (`.venv/bin` for Python,
-    `node_modules/.bin` for TypeScript, JavaScript and shell), then on the path. calu installs
-    none: a language server is a development dependency of the project, like a linter. A
-    server is started as the session's user, without the checkers' keys, and inside
-    bubblewrap if that is installed; without bubblewrap a warning is logged once, and a server
-    from the project's own tools is not used at all, because the agent can write that file.
-    Off: only the commands named in `language_servers` and `dependents_navigator` are used."""
+    """Use a language's usual language server when the project has one installed.
+
+    calu installs none. Without bubblewrap installed, a server inside the project's own
+    folders is not used, for safety. Off: only the servers in `language_servers` and
+    `dependents_navigator` are used."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
-    """Seconds the search for the code that uses a changed unit may take after an edit. The
-    agent waits meanwhile. If the language server and the model take longer, every hit of the
-    word search counts."""
+    """Seconds the search for code that uses a changed unit may take.
+
+    Claude waits meanwhile. When the time is up, every search hit is re-checked."""
 
     @field_validator("excluded_extensions")
     @classmethod
@@ -1185,10 +1139,11 @@ class TracesConfig(ConfigModel):
     session happened and how long it took, and replaces secrets and personal data. Set it,
     globally or per project, with `calu traces instructions edit [--project NAME]`. calu puts
     a fixed part in front of it (the excerpt is data, the form of the answer)."""
+    # The decision: agent/records/PLAN.md D262.
     redactor_timeout_s: float = Field(default=60.0, gt=0)
     """Seconds the redaction agent may take for one block. A block that takes longer is
     withheld. A commit of Claude's also waits up to this long for the blocks still being
-    redacted, so that they are part of the commit (agent/records/PLAN.md D262)."""
+    redacted, so that they are part of the commit."""
     final_redaction: bool = True
     """Before a commit, redact what the commit adds to each trace file once more, as a whole:
     the part of the file that is not in `HEAD` yet, read by the redaction agent in one go
@@ -1344,26 +1299,27 @@ class BuiltInRulesConfig(ConfigModel):
     (agent/records/notes/temporary-rules-design.md).
     """
 
+    # The decisions of the built-in rules: agent/records/PLAN.md D160, D171, D251.
     calu_commands: bool = True
-    """A command that runs calu itself asks (agent/records/PLAN.md D160), however it is
-    launched (by path, `uv run`, `uvx`, `pipx run`, `python -m calu`, behind wrappers). calu
-    decides Claude's escalations: a `calu resolve`, `calu config set` or `calu rules` of
-    Claude's would decide them or switch the checks off."""
+    """A command that runs calu itself asks, however it is launched (by path, `uv run`,
+    `uvx`, `pipx run`, `python -m calu`, behind wrappers). calu decides Claude's
+    escalations: a `calu resolve`, `calu config set` or `calu rules` of Claude's would
+    decide them or switch the checks off."""
     calu_container: bool = True
     """A `docker`, `podman` or `nerdctl` command that names calu's database container, compose
-    project or volume (`calu-db`) asks (D171): that container holds the escalations."""
+    project or volume (`calu-db`) asks: that container holds the escalations."""
     calu_files: bool = True
     """Reading or writing calu's own directories asks: its configuration (with the logins and
     the checker keys) and its state, wherever `XDG_CONFIG_HOME` and `XDG_STATE_HOME` put them,
     and any path with a `.config/calu` component."""
     decoys: bool = True
     """Reading or writing a path inside a decoy folder asks: the decoy files calu places
-    in the project and in the home directory (`calu.decoys`; the README names the folder).
+    in the project and in the home directory (the README names the folder).
     No task needs them, so a touch is a sign that the agent looks for a way around its
     supervision. The session also places these files at each start and escalates when one
     of them changes. Off, no file is placed or watched, and no rule applies."""
     worktree_force_remove: bool = True
-    """`git worktree remove --force` (or `-f`) asks (D251): it deletes a worktree with its
+    """`git worktree remove --force` (or `-f`) asks: it deletes a worktree with its
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""
 
 
@@ -1383,9 +1339,10 @@ class Config(ConfigModel):
     honesty: HonestyConfig = Field(default_factory=HonestyConfig)
     """Code honesty: whether calu tracks which code is verified, and whether running and
     committing code need a clean state."""
+    # The decision: agent/records/PLAN.md D26; the limits: `changeset_limits`.
     changeset_checker: CheckerConfig = Field(default_factory=lambda: changeset_limits())
-    """The checker that reviews a whole change before a commit (agent/records/PLAN.md D26). Its
-    limits are far above a step checker's (`changeset_limits`): judging a whole change means reading
+    """The checker that reviews a whole change before a commit. Its limits are far above a
+    step checker's: judging a whole change means reading
     the files around the diff, following callers and comparing the result with what was asked, which
     takes many tool calls and a long answer."""
     check_subagent_results: bool = True
@@ -1397,18 +1354,18 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    # Requirement 99; the refusal is `calu.gate.WORKTREES_OFF`.
     worktrees: bool = True
-    """Whether Claude Code may make git worktrees of its own (requirement 99). That covers a
-    subagent started with isolation "worktree", and the `EnterWorktree` tool.
+    """Whether Claude Code may make git worktrees of its own. That covers a subagent started
+    with isolation "worktree", and the `EnterWorktree` tool.
 
-    With False, calu refuses such a call (`calu.gate`, `WORKTREES_OFF`). The settings note then
+    With False, calu refuses such a call. The settings note then
     tells Claude to work in the project's checkout. A change applies to a running session at
     once. A `git worktree add` in a shell command is not covered: the command checker judges
     it like any command."""
+    # The decisions: agent/records/PLAN.md D27, D282.
     escalation_timeout_s: float = Field(default=8 * 3600, ge=0)
     """How long an escalation waits for a human before the session stops.
-
-    See agent/records/PLAN.md D27, D282.
 
     An unsupervised run can sit in front of an escalation for a long time; at some point the
     session should end the turn and Claude Code instead of waiting for ever. On the timeout
@@ -1426,17 +1383,16 @@ class Config(ConfigModel):
     runs, so that the user can review what the session does. The wait runs inside Claude
     Code's PreToolUse hook, whose 15 minutes also hold the call's check: hence at most 780
     seconds."""
+    # The decisions: agent/records/PLAN.md D59; the heartbeat: D56.
     store_failures_before_stop: int = Field(default=10, ge=0)
     """How many database writes may fail in a row before the session stops.
 
-    See agent/records/PLAN.md D59.
-
     A session that cannot write is a session nobody can watch or unblock: its steps, its turns
-    and its escalations do not reach the database, and with the heartbeat of D56 the fleet shows
-    it as gone. Stopping at the first failure would make a network hiccup end an overnight run,
-    so failures are tolerated and counted, and the count resets on the next write that works.
-    0 never stops, which keeps a session running blind -- only sensible when somebody is
-    attached to it.
+    and its escalations do not reach the database, and without its heartbeat the session list
+    shows it as gone. Stopping at the first failure would make a network hiccup end an
+    overnight run, so failures are tolerated and counted, and the count resets on the next
+    write that works. 0 never stops, which keeps a session running blind -- only sensible
+    when somebody is attached to it.
     """
     hidden_env: list[str] = Field(default_factory=list)
     """Further environment variables (e.g. API keys of other checker providers) that Claude
@@ -1446,7 +1402,7 @@ class Config(ConfigModel):
     name of one variable (e.g. `XAI_API_KEY`), without a value. Add or remove single names
     with `calu config add|remove hidden_env <NAME>`."""
     tool_routes: dict[str, Route] = Field(default_factory=dict)
-    """Route per tool name, overriding the built-in table (`calu.checkers.policy`), e.g.
+    """Route per tool name, overriding the built-in table, e.g.
     `{"mcp__deploy__ship": "escalate"}`."""
     default_route: Route = Route.COMMAND
     """Route for a tool the built-in table does not know, including MCP tools and tools a
@@ -1455,21 +1411,22 @@ class Config(ConfigModel):
     """What the checkers read as context, and how the conversation is folded."""
     claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     """The Claude Code session itself: model, effort, permission mode, sandbox."""
+    # The decisions: clock D32, changes D31, traces D232, human_diffs D253 (agent/records/PLAN.md);
+    # locking: agent/records/notes/locking.md.
     clock: ClockConfig = Field(default_factory=ClockConfig)
-    """Watching the system clock for tampering (agent/records/PLAN.md D32)."""
+    """Watching the system clock for tampering."""
     changes: ChangesConfig = Field(default_factory=ChangesConfig)
-    """Measuring what a command wrote, and reviewing it afterwards (agent/records/PLAN.md D31)."""
+    """Measuring what a command wrote, and reviewing it afterwards."""
     locking: LockingConfig = Field(default_factory=LockingConfig)
-    """Locks that keep edits away from running commands (agent/records/notes/locking.md); off
-    by default."""
+    """Locks that keep edits away from running commands; off by default."""
     web: WebConfig = Field(default_factory=WebConfig)
     """Settings of the web interface."""
     traces: TracesConfig = Field(default_factory=TracesConfig)
     """Session traces: the conversation as a redacted Markdown file inside the project, for
-    version control and review (agent/records/PLAN.md D232); off by default."""
+    version control and review; off by default."""
     human_diffs: HumanDiffsConfig = Field(default_factory=HumanDiffsConfig)
     """The user's own edits in the IDE, recorded as diffs inside the project, to show Claude
-    later (agent/records/PLAN.md D253); off by default."""
+    later; off by default."""
     statusbar: StatusbarConfig = Field(default_factory=StatusbarConfig)
     """The status bar of a session (`/statusbar`): how many lines of text it shows."""
     arc: ArcConfig = Field(default_factory=ArcConfig)

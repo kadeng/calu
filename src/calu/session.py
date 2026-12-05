@@ -355,8 +355,8 @@ from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.statusbar import Statusbar
+from calu.steps import edit_place, result_summary
 from calu.steps import files_before as files_before
-from calu.steps import result_summary
 from calu.steps import workspace_relative_input as workspace_relative_input
 from calu.store import CheckerRun, ProjectSettings, SessionIdentity, SessionStore, StepDecision
 from calu.store.trust import TrustSource
@@ -495,13 +495,19 @@ LOGIN_ERROR = "please run /login"
 """Lower-case text of Claude Code's errors about a missing sign-in."""
 
 CHECKER_COMMENT_TEMPLATE = (
-    "[Review note from the {route} checker, which reviews your steps on behalf of the user] "
-    "{comment} Weigh this for your following steps; the decision is yours."
+    "[Review note from the {route} checker{about}, which reviews your steps on behalf of the "
+    "user] {comment} Weigh this for your following steps; the decision is yours."
 )
 """How a checker comment on an allowed step is framed for Claude. A reminder or a suggestion,
 not an order (the owner's principle of 2026-11-22: the checker is usually a smaller model than
 Claude). The earlier wording "Apply this to your following steps." was honored in 3 of 3 live
-runs (sitl's `spike_checker_comment.py`); this one is not measured yet."""
+runs (sitl's `spike_checker_comment.py`); this one is not measured yet.
+
+For an edit, `about` names its file and lines (`CHECKER_COMMENT_ABOUT`). Claude may send
+several edits at once, and the note must say which one it is about (the owner, 2026-12-05).
+For other steps `about` is ""."""
+CHECKER_COMMENT_ABOUT = " on your edit of {place}"
+"""The part of `CHECKER_COMMENT_TEMPLATE` that names an edit's place (`calu.steps.edit_place`)."""
 SUBAGENT_NOTE_TEMPLATE = (
     '[Review of the result of the subagent "{label}" by the subagent checker, on behalf of the '
     "user: a reminder and suggestions; weigh them, the decision is yours] {note}"
@@ -7006,9 +7012,12 @@ class Session:
             # Context of the main agent's call, not a message: no narration, no trace.
             notes.append(settings)
         if comment:
+            place = edit_place(step, self.workspace)
             notes.append(
                 CHECKER_COMMENT_TEMPLATE.format(
-                    route=decided.route.value, comment=disguise(comment)
+                    route=decided.route.value,
+                    about=CHECKER_COMMENT_ABOUT.format(place=place) if place else "",
+                    comment=disguise(comment),
                 )
             )
         if traces_note and result.decision.approves:
