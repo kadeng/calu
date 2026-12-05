@@ -479,6 +479,74 @@ async def test_messages_outside_a_turn_or_injected_are_not_held(tmp_path: Path):
         await session.stop()
 
 
+async def test_messages_claude_code_joined_leave_the_queue_together(tmp_path: Path):
+    """Two "later" messages that wait together in Claude Code's input are taken in as one
+    message, their texts joined with a newline (measured with CLI 2.1.337). Both leave the
+    pending list, and the joined text is the user's.
+
+    They wait together when calu writes one at once because it takes Claude Code for idle
+    while Claude Code starts a turn by itself, and the end of that turn writes a held one.
+    """
+    session, rec, _ = make_session(
+        tmp_path,
+        [[{"sleep": 0.5}, {"text": "first done"}], [{"text": "both done"}]],
+        join_waiting=True,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="first"))
+        await rec.wait_for(UserInput)
+        session._run_state.busy = False  # calu takes Claude Code for idle during a turn
+        await session.send_chat(ChatSendParams(text="Message A"))
+        await session.send_chat(ChatSendParams(text="Message B"))
+        assert [(m.text, m.held) for m in _queue_now(rec)] == [
+            ("Message A", False),
+            ("Message B", True),
+        ]
+        with anyio.fail_after(10):
+            while len(rec.of(TurnResult)) < 2:
+                await anyio.sleep(0.02)
+        assert [(e.text, e.source) for e in rec.of(UserInput)] == [
+            ("first", "user"),
+            ("Message A\nMessage B", "user"),
+        ]
+        assert _queue_now(rec) == [], "nothing stays pending"
+        await session.stop()
+
+
+async def test_a_message_whose_replay_is_not_recognised_leaves_the_queue_with_a_warning(
+    tmp_path: Path,
+):
+    """A written message is taken in by the turn that runs, or by the next one. If calu does
+    not recognise its replay by the end of the next turn, it drops the message from the
+    pending list and says so in the log."""
+    session, rec, _ = make_session(tmp_path, [[{"sleep": 0.5}, {"text": "one"}], [{"text": "two"}]])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        runner = session.runner
+        assert isinstance(runner, FakeRunner)
+        original = runner.send
+
+        async def reshaping(text: str, priority: Any, images: Any = ()) -> None:
+            """Write `text` as a Claude Code would that replays "lost" in another shape."""
+            await original(f"[reshaped] {text}" if text == "lost" else text, priority, images)
+
+        runner.send = reshaping  # type: ignore[method-assign]
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(UserInput)
+        await session.send_chat(ChatSendParams(text="lost", delivery="inject"))
+        await rec.wait_for(TurnResult)
+        assert [m.text for m in _queue_now(rec)] == ["lost"], "the next turn may take it in"
+        await session.send_chat(ChatSendParams(text="again"))
+        with anyio.fail_after(10):
+            while len(rec.of(TurnResult)) < 2:
+                await anyio.sleep(0.02)
+        assert _queue_now(rec) == []
+        warnings = [e.message for e in rec.of(Log) if e.level == "warning"]
+        assert any("removed it from the pending list: lost" in w for w in warnings), warnings
+        await session.stop()
+
+
 async def test_the_input_of_a_turn_is_stored_when_the_turn_starts(tmp_path: Path):
     """A conversation stopped during its first turn had no stored input and was not listed."""
     session, rec, store = make_session(

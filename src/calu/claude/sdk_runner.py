@@ -73,6 +73,7 @@ from calu.claude.runner import (
     UsageReport,
     Verdict,
     hook_decision,
+    joined_run,
     runs_in_background,
 )
 from calu.config import ClaudeConfig, PermissionMode, claude_cli_path
@@ -1512,7 +1513,7 @@ class SdkRunner:
     def _user_source(
         self, text: str, origin: Any = None
     ) -> tuple[Literal["user", "cross_session", "system"], list[ChatImage]]:
-        """Decide whether a user-role text on the stream is the human user's.
+        r"""Decide whether a user-role text on the stream is the human user's.
 
         The checkers accept only the user's messages as authorization, so the default is "not
         the user". A text is the user's only if both hold:
@@ -1520,11 +1521,13 @@ class SdkRunner:
         - Claude Code does not attribute it to another origin (`UserMessage.origin` is None or
           of kind "human"; task notifications, channel and peer messages and every unknown
           kind are not human), and
-        - the session sent exactly this text (ignoring surrounding white space) through `send`
-          and its replay has not been seen yet. Each sent text is matched once; of several
-          pending sends of the same text, the oldest is matched first.
+        - the session sent this text through `send` and its replay has not been seen yet:
+          either exactly one sent text (ignoring surrounding white space), or several
+          consecutive sent texts that Claude Code joined into one message (`joined_run`).
+          Each sent text is matched once; of several pending sends of the same text, the
+          oldest is matched first.
 
-        Side effect: a matched text is removed from the pending texts.
+        Side effect: the matched texts are removed from the pending texts.
 
         Args:
             text: The text as Claude Code reports it.
@@ -1533,25 +1536,29 @@ class SdkRunner:
         Returns:
             (source, images). source is "user" for the user's text (or "cross_session" where it
             carries the marker of a message from another Claude session, `user_message_source`),
-            else `NOT_FROM_USER`. images are those `send` kept for the matched text (empty when
-            none were sent or they were dropped); always empty when the text is not matched.
+            else `NOT_FROM_USER`. images are those `send` kept for the matched texts, in the
+            order they were sent (empty when none were sent or they were dropped); always
+            empty when the text is not matched.
 
         Example:
             After `send("Fix it.", "later")`, `_user_source("Fix it.")` is ("user", []) and a
-            second `_user_source("Fix it.")` is ("system", []).
+            second `_user_source("Fix it.")` is ("system", []). After `send("A", "later")` and
+            `send("B", "later")`, `_user_source("A\nB")` is ("user", []).
 
         Measured with CLI 2.1.319 (`tests/unit/test_runner_live.py`): a prompt, a message
         queued for the next turn and a message injected into a running turn are each replayed
         once, with the text unchanged and no other origin, so all three are recognised.
+        Measured with CLI 2.1.337: two "later" messages that wait together are replayed as
+        one message, their texts joined with a newline.
         """
         if origin is not None and not (isinstance(origin, dict) and origin.get("kind") == "human"):
             return NOT_FROM_USER, []
-        stripped = text.strip()
-        for i, (pending, images) in enumerate(self._human_texts):
-            if pending == stripped:
-                del self._human_texts[i]
-                return user_message_source(text), images
-        return NOT_FROM_USER, []
+        run = joined_run(text, [pending for pending, _ in self._human_texts])
+        if run is None:
+            return NOT_FROM_USER, []
+        images = [image for i in run for image in self._human_texts[i][1]]
+        del self._human_texts[run.start : run.stop]
+        return user_message_source(text), images
 
     def _mode_events(self, mode: Any, sdk_agent_id: Any = None) -> list[Event]:
         """Report the permission mode of an agent when it is first seen and when it changes.
