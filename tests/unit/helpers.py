@@ -136,6 +136,7 @@ def make_session(
     config: Config | None = None,
     settings: ProjectSettings | None = None,
     checker_models: dict[str, str | Model] | None = None,
+    join_waiting: bool = False,
 ) -> tuple[Session, Recorder, MemorySessionStore]:
     """Build a session with a scripted fake runner, fake models and an in-memory store.
 
@@ -148,13 +149,15 @@ def make_session(
             state directory, so a test never writes outside its temporary directory.
         checker_models: Models by checker name; None uses `calu.testing.fake_models()`. A test
             with an extra checker on a route (D81) passes a model for it under its name.
+        join_waiting: Whether the fake runner joins user messages that wait together into
+            one, as Claude Code does (`FakeScript.join_waiting`).
 
     Returns:
         The session, the event recorder and the store.
     """
     rec = Recorder()
     store = MemorySessionStore()
-    script = FakeScript(turns=[list(t) for t in turns])
+    script = FakeScript(turns=[list(t) for t in turns], join_waiting=join_waiting)
     session = Session(
         workspace,
         settings or default_settings(workspace, config),

@@ -41,6 +41,52 @@ NOT_FROM_USER_LABEL = "Automatic message from calu or Claude Code, not from the 
 """Turn entry label of a `NOT_FROM_USER` message, as the checkers read it."""
 
 
+def joined_run(text: str, parts: Sequence[str]) -> range | None:
+    r"""Find the sent texts that a user message replayed by Claude Code consists of.
+
+    Claude Code replays each user message it takes in. Messages that wait together in its
+    input are taken in as one user message: their texts joined, one newline between two.
+    This was measured with CLI 2.1.337. Two "later" messages were written while a tool call
+    ran, and they came back as one message "A\nB". So a replayed text is either one sent
+    text or a join of several consecutive ones.
+
+    The search has two passes:
+
+    1. One part whose text equals `text`, both stripped of surrounding white space. Of
+       several, the oldest (lowest index).
+    2. Two or more consecutive parts whose texts, joined with newlines, have the same words
+       as `text`: equal after every run of white space is replaced by one space. Of several,
+       the one that starts first.
+
+    Args:
+        text: The text of a user message as Claude Code replayed it.
+        parts: The texts that were sent and not matched yet, oldest first.
+
+    Returns:
+        The indices of `parts` that make up `text`, as a range; None if no part or run of
+        parts makes it up.
+
+    Example:
+        `joined_run("A\nB", ["x", "A", "B"])` is `range(1, 3)`;
+        `joined_run("B", ["A", "B"])` is `range(1, 2)`; `joined_run("A B", ["A"])` is None.
+    """
+    target = text.strip()
+    stripped = [part.strip() for part in parts]
+    for i, part in enumerate(stripped):
+        if part == target:
+            return range(i, i + 1)
+    words = " ".join(target.split())
+    for start in range(len(stripped)):
+        joined = " ".join(stripped[start].split())
+        for end in range(start + 1, len(stripped)):
+            if not words.startswith(joined + " "):
+                break
+            joined = f"{joined} {' '.join(stripped[end].split())}".strip()
+            if joined == words:
+                return range(start, end + 1)
+    return None
+
+
 class SideQuestionFailed(Exception):
     """A side question got no answer; the message says why, for the client that asked."""
 

@@ -177,6 +177,13 @@ class RunState:
     """The user's texts for a subagent that calu asked the main agent to relay with
     `SendMessage` (`Session.send_chat`), until the relay is seen: a `SendMessage` that carries
     one of them is the user's words, not Claude's, and is not reviewed as a task."""
+    turns_ended: int = 0
+    """How many turns of this run have ended (`TurnResult` events)."""
+    written: dict[str, int] = field(default_factory=dict[str, int])
+    """The messages of `queue` that were written to Claude Code, by their id, each with the
+    value of `turns_ended` when it was written. An entry leaves with its message when Claude
+    takes it in (`Session._take_from_queue`). A message whose replay was not seen while a
+    whole turn after its own ended is dropped from the queue (`Session._drop_unseen`)."""
 
     # The fields below are not reset by a start: `following` carries them into the next run.
     queue: list[tuple[QueuedMessage, str]] = field(default_factory=list[tuple[QueuedMessage, str]])
