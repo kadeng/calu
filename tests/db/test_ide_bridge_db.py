@@ -455,6 +455,54 @@ async def test_attaching_to_a_named_dormant_session_resumes_it_through_the_serve
         ) == (conversation,)
 
 
+async def test_an_automatic_reattach_does_not_resume_a_session_another_one_took_over(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """The owner, 2026-12-05: one session per directory. An editor's own reattach must not
+    resume the session that a newer one stopped; the person's attach does, and stops that
+    newer session in turn."""
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    host = socket.gethostname()
+
+    async def ended(db: Db, session_id: str) -> None:
+        """Wait until the row of `session_id` is ended.
+
+        Args:
+            db: The owner's connection.
+            session_id: The row.
+        """
+        with anyio.fail_after(20):
+            while await db.one(
+                "SELECT 1 FROM sessions WHERE id = %s::uuid AND ended_at IS NULL", (session_id,)
+            ):
+                await anyio.sleep(0.05)
+
+    async with (
+        bridged(workspace, store, user=USER, claim_wait_s=0.3) as editor,
+        serving(session_url, hostname=host, user=USER),
+        owner_db(db_url) as db,
+    ):
+        first = (await editor.request("ide.start", {"kind": "new"}))["session_id"]
+        second = (await editor.request("ide.start", {"kind": "new"}))["session_id"]
+        await ended(db, first)
+        await editor.request("ide.detach")
+
+        with pytest.raises(Failed) as refused:
+            await editor.request("ide.attach", {"session": first, "automatic": True})
+        assert refused.value.code == -32011
+        assert f"session {second[:8]} runs in its directory" in refused.value.message
+        assert await db.one(
+            "SELECT 1 FROM sessions WHERE id = %s::uuid AND ended_at IS NULL", (second,)
+        )
+
+        resumed = await editor.request("ide.attach", {"session": first})
+        assert resumed["session_id"] not in (first, second)
+        await ended(db, second)
+
+
 async def test_a_start_the_server_refuses_says_why_and_an_unnamed_start_has_no_name(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):

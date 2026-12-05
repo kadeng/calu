@@ -15,6 +15,12 @@ repository, with its own `HEAD`, index and files. calu keeps what depends on a w
 A directory of another repository is no checkout: `of` returns None for it, and calu treats a
 step there as before, as a step outside the project.
 
+The registry lists every worktree git names: the locks, the write sets, the checker notes and
+the lookup of a path's checkout need all of them. The session's honesty state covers fewer
+(`Session._used_checkouts`): the main checkout and the worktrees the session touched. A
+session touches a worktree when a step works there, when the session creates it
+(`creates_worktree`) or writes into it, and when one of its steps marks a file there.
+
     step.cwd ──┐
     cd targets ┴─> Checkouts.of() ─> {checkout, ...} ─> honesty state, snapshots, checker note
 
@@ -25,6 +31,7 @@ rules engine, the honesty state and the session can all use it.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -133,6 +140,94 @@ def asks_for_worktree(tool_name: str, tool_input: Mapping[str, object]) -> bool:
     if tool_name == "EnterWorktree":
         return True
     return tool_name in ("Agent", "Task") and tool_input.get("isolation") == "worktree"
+
+
+_WORKTREE_ADD = re.compile(r"\bgit\b[^;&|\n]*?\bworktree\s+add\b")
+"""`git`, then within the same simple command the words `worktree add` (`git -C x worktree
+add ...` too)."""
+
+
+def creates_worktree(tool_name: str, tool_input: Mapping[str, object], shell: bool) -> bool:
+    """Say whether a tool call may create a git worktree.
+
+    The session puts a worktree that such a call created into its honesty scope.
+
+    Args:
+        tool_name: The tool's name.
+        tool_input: The tool's arguments.
+        shell: Whether the tool runs its `command` input in a shell (Bash).
+
+    Returns:
+        True if `asks_for_worktree` says so. Also True for a shell command whose text runs
+        `git ... worktree add` (a plain text match: a quoted or echoed `git worktree add`
+        counts too). False otherwise.
+    """
+    if asks_for_worktree(tool_name, tool_input):
+        return True
+    command = tool_input.get("command")
+    return shell and isinstance(command, str) and _WORKTREE_ADD.search(command) is not None
+
+
+_WORKTREE_ADD_PARTS = re.compile(r"\bgit\b([^;&|\n]*?)\bworktree\s+add\b([^;&|\n]*)")
+"""As `_WORKTREE_ADD`, with git's own options before `worktree` and the arguments after
+`add` as groups."""
+
+_ADD_OPTIONS_WITH_VALUE = frozenset({"-b", "-B", "--reason"})
+"""Options of `git worktree add` whose value is the next word."""
+
+_CHANGES_DIRECTORY = re.compile(r"(^|[;&|(\s])(cd|pushd|popd)(\s|$)")
+"""A `cd`, `pushd` or `popd` in a command line: the directory of a later command is then not
+the one the command line starts in."""
+
+
+def added_worktree(command: str, cwd: Path) -> Path | None:
+    """Read from a shell command which worktree its `git worktree add` creates.
+
+    Reads no file and runs nothing. The answer is None whenever the text leaves a doubt;
+    the caller then cannot tell the worktree from another one that appears meanwhile.
+
+    Args:
+        command: The command line.
+        cwd: The directory the command starts in.
+
+    Returns:
+        The directory of the new worktree, absolute and normalised, with links not
+        resolved. None in each of these cases:
+
+        - The command runs no `git worktree add`, or more than one.
+        - It changes its directory (`cd`, `pushd`, `popd`).
+        - A word of the `git` command holds a quote, a variable, a substitution, a
+          redirection or a glob, or the path starts with `~`.
+        - No path is given.
+
+    Example:
+        `added_worktree("git -C sub worktree add -b new ../wt", Path("/p"))` is `/p/wt`.
+    """
+    found = _WORKTREE_ADD_PARTS.findall(command)
+    if len(found) != 1 or _CHANGES_DIRECTORY.search(command):
+        return None
+    before, after = found[0]
+    plain = re.compile(r"[A-Za-z0-9_@%+=:,./~-]+")
+    words_before, words_after = before.split(), after.split()
+    if not all(plain.fullmatch(word) for word in [*words_before, *words_after]):
+        return None
+    base = cwd
+    for at, word in enumerate(words_before):
+        if word == "-C":
+            if at + 1 >= len(words_before):
+                return None
+            base = base / words_before[at + 1]
+    skip = False
+    for word in words_after:
+        if word.startswith("~"):
+            return None
+        if skip:
+            skip = False
+        elif word in _ADD_OPTIONS_WITH_VALUE:
+            skip = True
+        elif not word.startswith("-"):
+            return Path(os.path.normpath(base / word))
+    return None
 
 
 def checkout_name(label: str) -> str:

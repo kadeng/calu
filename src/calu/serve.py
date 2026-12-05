@@ -22,6 +22,10 @@ itself in `servers` (`calu.servers`), and a client with a server token reaches e
 runs through that one port, and may ask it for a new session (a request row filed through the
 token, `calu.servers.file_request`).
 
+One running session per directory (`serve.one_session_per_directory`, on by default): when a
+session of the server starts in a directory, the server stops its other running sessions in
+that directory (`Server._starting`). The setting of the starting session's project decides.
+
 The server stamps its row every `herd.HEARTBEAT_S` seconds and, before each look for
 requests, ends the rows of this user's other servers in its process table whose process is
 gone, so that a server that died without ending its row does not keep the requests of its
@@ -29,6 +33,7 @@ directory (agent/records/PLAN.md D244).
 """
 
 import getpass
+import itertools
 import logging
 import os
 import signal
@@ -42,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
+import anyio.lowlevel
 import psycopg
 
 from calu import asuser, herd, keys, projects_dir, servers, session_requests
@@ -50,7 +56,7 @@ from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
 from calu.launch import RunAs
 from calu.preflight import LoginProtection
-from calu.protocol.messages import RelayServer, RelayStartParams
+from calu.protocol.messages import Log, RelayServer, RelayStartParams, SessionState
 from calu.run import (
     ERRORS,
     LABEL,
@@ -68,7 +74,9 @@ from calu.store.config import ConfigStore
 if TYPE_CHECKING:
     from pydantic_ai.models import Model
 
+    from calu.protocol.messages import Event
     from calu.relay import Relay
+    from calu.session import Session
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +99,32 @@ minute or never (`calu_claim_session_request`); the rest is the session's start.
 
 FINISHED_KEPT = 200
 """How many outcomes of requests the server keeps in memory for `relay.start`."""
+
+STARTING_WAIT_S = 120.0
+"""How long the stop of a session that is itself still starting waits for its start to end
+(`Server._supersede`): a session that is half started cannot be stopped cleanly."""
+
+STOP_WAIT_S = 240.0
+"""How long the server waits for the stop of a session that another one replaces in its
+directory (`Server._supersede`). After that time the stop is abandoned where it is and the new
+session starts. A session whose Claude Code does not end must not keep the next one from
+starting.
+
+The time is above what an ordinary `Session.stop` allows itself after the runner ended (120 s
+for background work, 60 s for the trace). So only a stop that hangs is abandoned. An ordinary
+slow stop is waited for, and two sessions do not run in the directory."""
+
+
+@dataclass
+class Occupant:
+    """A session of this server and the directory it works in (one per directory)."""
+
+    session: Session
+    """The session; the server never starts it, only stops it."""
+    directory: str
+    """Its working directory, resolved (`os.path.realpath`)."""
+    start: int = -1
+    """The number of its latest start (`Server._starting`), or -1 before its first."""
 
 
 class RelayPortTaken(Exception):
@@ -196,6 +230,14 @@ class Server:
         self._finished: OrderedDict[int, tuple[str | None, str]] = OrderedDict()
         """Request id -> (session id or None, message) of the requests this server finished."""
         self._finished_changed = anyio.Event()
+        self.occupants: dict[int, Occupant] = {}
+        """Request id -> its session and directory, for every session that was created and
+        has not ended (`_host`)."""
+        self._starts = itertools.count()
+        """The numbers of the sessions' starts, in the order the starts began (`_starting`)."""
+        self._stops_open: set[anyio.CancelScope] = set()
+        """The scopes of the stops `_supersede` waits for now. Cancellation from outside does
+        not reach them; `_abandon_stops` cancels them when the server ends."""
 
     async def run(self) -> None:
         """Answer requests until the caller cancels; then stop every session.
@@ -279,6 +321,9 @@ class Server:
                     with anyio.move_on_after(POLL_S):
                         await wake.wait()
             finally:
+                # A stop that hangs must not hold the end of the server; each session is
+                # stopped by its own task anyway (`calu.run`).
+                self._abandon_stops()
                 if self.sessions:
                     say(f"[serve] stopping {len(self.sessions)} session(s)")
                 if self.server_id is not None:
@@ -768,6 +813,23 @@ class Server:
             say("[serve] stopping the session: nobody can learn that it runs")
             session_scope.cancel()
 
+        def created(session: Session) -> None:
+            """Note the session and its directory for the rule of one session per directory.
+
+            Args:
+                session: The request's session, before its first start.
+            """
+            self.occupants[request.id] = Occupant(session, os.path.realpath(request.directory))
+
+        async def watch(event: Event) -> None:
+            """Apply the rule of one session per directory at each start of the session.
+
+            Args:
+                event: An event of the session; only `session.state` "starting" counts.
+            """
+            if isinstance(event, SessionState) and event.state == "starting":
+                await self._starting(request.id)
+
         what = request.kind + (f" {request.claude_session_id}" if request.claude_session_id else "")
         say(f"[serve] requested by {request.label or 'a client'}: {what}")
         try:
@@ -783,6 +845,8 @@ class Server:
                     self.checker_models,
                     on_serving=serving,
                     on_ready=ready,
+                    on_event=watch,
+                    on_session=created,
                 )
         except Refused as exc:
             say(f"[serve] refused: {exc}", error=True)
@@ -799,7 +863,139 @@ class Server:
                     reason = errors[-1] if errors else "the session ended before it was ready"
                     await self._finish(db, request.id, "failed", None, reason)
                 self.sessions.pop(request.id, None)
+                self.occupants.pop(request.id, None)
                 say("[serve] ended")
+
+    async def _starting(self, key: int) -> None:
+        """Stop the other running sessions in the directory of a session that starts.
+
+            K emits "starting"                        ──► K gets the next start number n
+            K's serve.one_session_per_directory off   ──► nothing more
+            other occupant O: same directory,
+              0 <= O's latest start number < n        ──► stop O (`_supersede`)
+
+        The newest start wins. An occupant without a start number has not begun its first
+        start. It is left alone: when its start begins, it gets a higher number and stops K.
+        So two sessions that start at the same time never stop each other: only the earlier
+        start is stopped. calu does not resume a session it stopped, because `Session.stop`
+        counts as calu's own stop (D282). That holds for an occupant whose run has already
+        ended, too: `_supersede` calls `Session.stop` for it, so a resume that was pending
+        after Claude Code ended by itself does not happen. The starting session waits for
+        these stops, each at most `STOP_WAIT_S` seconds, so its Claude Code begins after the
+        others have ended, or after a stop was given up. Never raises: a failed stop is
+        logged.
+
+        Args:
+            key: The request id of the session that starts (`occupants`).
+        """
+        me = self.occupants.get(key)
+        if me is None:
+            return
+        me.start = next(self._starts)
+        if not me.session.config.serve.one_session_per_directory:
+            return
+        for other_key, other in list(self.occupants.items()):
+            if other_key == key or other.directory != me.directory:
+                continue
+            if 0 <= other.start < me.start:
+                await self._supersede(other, me)
+
+    async def _supersede(self, old: Occupant, new: Occupant) -> None:
+        """Stop `old` because `new` started in its directory, and say why.
+
+            old is "starting"       ──► wait for the end of its start, at most STARTING_WAIT_S
+            old runs                ──► `log` warning to its clients, one printed line
+            old runs or has ended   ──► `Session.stop`, at most STOP_WAIT_S
+
+        Side effects:
+
+        - The warning to `old`'s clients names the new session and says how to take the
+          conversation up again.
+        - An `old` that is stopped or failed gets no warning and no line, only the call of
+          `Session.stop`. The call counts as calu's stop. So a resume that the session had
+          pending, because its Claude Code ended by itself (D282), does not happen, and
+          `old` cannot stop `new` that way.
+        - A stop that takes longer than `STOP_WAIT_S` seconds is abandoned where it is, and
+          a warning is logged. `old` may then still run.
+
+        Cancellation reaches the wait for `old`'s start, and nothing is stopped then. It
+        does not reach the warning and the stop: a stop that has begun is finished or runs
+        into its time limit. Only the end of the server abandons it earlier
+        (`_abandon_stops`). Never raises: a failure is logged.
+
+        Args:
+            old: The session to stop.
+            new: The session that started.
+        """
+        with anyio.move_on_after(STARTING_WAIT_S):
+            # A session has no event for the end of its start; the state is polled.
+            while old.session.state == "starting":  # ruff: ignore[async-busy-wait]
+                await anyio.sleep(0.05)
+        # The task of a server that ends is cancelled: it begins no stop.
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        with anyio.CancelScope(shield=True) as scope:
+            self._stops_open.add(scope)
+            try:
+                old_id = old.session.store.session_id or "?"
+                if old.session.state not in ("stopped", "failed"):
+                    await self._say_superseded(old, new)
+                with anyio.move_on_after(STOP_WAIT_S) as limit:
+                    try:
+                        await old.session.stop()
+                    except Exception:
+                        log.warning("stopping session %s failed", old_id, exc_info=True)
+                if limit.cancelled_caught:
+                    log.warning(
+                        "session %s in %s did not stop within %.0f s; it may still run",
+                        old_id,
+                        old.directory,
+                        STOP_WAIT_S,
+                    )
+            finally:
+                self._stops_open.discard(scope)
+
+    async def _say_superseded(self, old: Occupant, new: Occupant) -> None:
+        """Tell `old`'s clients and the server's output that `new` replaces `old`.
+
+        Side effects: sends `old`'s clients a `log` warning that names the new session and
+        says how to take the conversation up again; prints one line. Never raises: a
+        failure of the warning is logged.
+
+        Args:
+            old: The session that is about to be stopped.
+            new: The session that started in its directory.
+        """
+        old_id = old.session.store.session_id or "?"
+        new_id = new.session.store.session_id or "?"
+        claude_id = old.session.session_id
+        again = (
+            f"`/start {claude_id}` in a client takes this conversation up again"
+            if claude_id
+            else "`/start` in a client starts this session again"
+        )
+        message = (
+            f"calu stopped this session. Session {new_id} started in the same directory "
+            f"({old.directory}), and calu serve runs one session per directory "
+            f"(`serve.one_session_per_directory`). {again}. That stops session {new_id}."
+        )
+        say(
+            f"[serve] stopped session {old_id} in {old.directory}: session {new_id} "
+            "started there (one session per directory)"
+        )
+        try:
+            await old.session.emit(Log(level="warning", message=message))
+        except Exception:
+            log.warning("telling session %s why it stops failed", old_id, exc_info=True)
+
+    def _abandon_stops(self) -> None:
+        """Give up the stops of replaced sessions that `_supersede` still waits for.
+
+        Called when the server ends. Side effect: cancels those waits, so the tasks that
+        wait in `_supersede` end with the server. The sessions themselves are stopped by
+        the tasks that host them.
+        """
+        for scope in list(self._stops_open):
+            scope.cancel()
 
     async def _finish(
         self, db: Db, request_id: int, outcome: str, session_id: str | None, message: str = ""

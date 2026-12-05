@@ -124,6 +124,14 @@ class PerCall:
     honesty: PendingHonesty | None = None
     """What the call changes in the honesty state once it succeeded; None if nothing, or once
     it was applied or discarded."""
+    write_scope: tuple[Path, ...] | None = None
+    """The roots of the checkouts the call may write to, set when its check began
+    (`Session._enter_scope`). None for a call that writes nothing, such as a read-only tool,
+    and once `Session._apply_honesty` took it."""
+    written: tuple[str, ...] | None = None
+    """The paths the call's measured write set names (`WriteSets.measure`), relative to the
+    workspace; () for a command that wrote nothing. None when no write set was measured, and
+    once `Session._apply_honesty` took it."""
 
     def is_empty(self) -> bool:
         """Say whether the record holds nothing any more.

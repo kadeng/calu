@@ -1,0 +1,465 @@
+"""`calu serve` runs one session per directory (`serve.one_session_per_directory`).
+
+The owner, 2026-12-05: "When a new session starts for a project dir, all others in that
+project dir (locally, handled by calu-serve) should get stopped." The server's `_host` runs
+here with real sessions on scripted fake runners; `run_from` is replaced by a fake that
+builds the session as `calu.run` does, with the server's `on_session` and `on_event`.
+"""
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import anyio
+import pytest
+from anyio.abc import TaskGroup
+
+from calu import serve, session_requests
+from calu.claude import FakeRunner, FakeScript
+from calu.config import Config, ServeConfig
+from calu.protocol.messages import Log
+from calu.run import both
+from calu.serve import Occupant, ServeOptions, Server
+from calu.session import Session
+from calu.session_requests import SessionRequest
+from calu.store import MemorySessionStore
+from calu.testing import fake_models
+from tests.unit.helpers import Recorder, default_settings
+
+pytestmark = pytest.mark.anyio
+
+
+class NamedStore(MemorySessionStore):
+    """An in-memory store whose session rows get ids of their own, "row-1", "row-2", ..."""
+
+    rows = 0
+    """How many rows the stores of this test module have created."""
+
+    async def start(self, identity: Any) -> str:
+        """Record the start as `MemorySessionStore` does, under a new id.
+
+        Args:
+            identity: What the session records about itself.
+
+        Returns:
+            The new id.
+        """
+        await super().start(identity)
+        NamedStore.rows += 1
+        self.session_id = f"row-{NamedStore.rows}"
+        return self.session_id
+
+
+class Hosting:
+    """A server whose sessions are real sessions on fake runners, without a database.
+
+    `sessions` and `events` hold, by request id, the session `run_from` built and the
+    recorder of its events; `groups` the task group each session runs in.
+    """
+
+    def __init__(self, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Build the server and replace `run_from` and `session_requests.finish`.
+
+        Args:
+            projects: The server's projects directory.
+            monkeypatch: Replaces the two functions for the test.
+        """
+        self.server = Server(
+            source=None,  # type: ignore[arg-type]
+            hidden=set(),
+            options=ServeOptions(projects=projects.resolve()),
+            hostname="h",
+            user="u",
+        )
+        self.configs: dict[int, Config] = {}
+        """Request id -> the configuration its session gets; the default if missing."""
+        self.sessions: dict[int, Session] = {}
+        self.events: dict[int, Recorder] = {}
+        self.groups: dict[int, TaskGroup] = {}
+        self._next = 0
+        self._claimed = 0
+        """The request whose session `_run_from` builds next (`host` hosts one at a time)."""
+        monkeypatch.setattr(serve, "run_from", self._run_from)
+        monkeypatch.setattr(session_requests, "finish", self._finish)
+
+    async def _finish(self, *_args: Any, **_kwargs: Any) -> bool:
+        """Stand in for `session_requests.finish`: every outcome is written.
+
+        Args:
+            *_args: Ignored.
+            **_kwargs: Ignored.
+
+        Returns:
+            True.
+        """
+        return True
+
+    async def _run_from(
+        self,
+        _source: Any,
+        _hidden: Any,
+        options: Any,
+        _runner_factory: Any,
+        _checker_models: Any,
+        *,
+        on_serving: Any,
+        on_ready: Any,
+        on_event: Any,
+        on_session: Any,
+    ) -> int:
+        """Run a real session in `options.workspace` as `calu.run` would, until cancelled.
+
+        Args:
+            _source: Ignored.
+            _hidden: Ignored.
+            options: The run's options; `workspace` and `resume_id` are used.
+            _runner_factory: Ignored; a fake runner with an empty script runs.
+            _checker_models: Ignored; fake models check.
+            on_serving: The server's callback for the session's own token.
+            on_ready: The server's callback once the session can be attached to.
+            on_event: The server's event sink, after the test's recorder.
+            on_session: The server's callback with the created session.
+
+        Returns:
+            0 once the session was stopped.
+        """
+        key = self._claimed
+        workspace = Path(options.workspace)
+        recorder = Recorder()
+        script = FakeScript(turns=[])
+        session = Session(
+            workspace,
+            default_settings(workspace, self.configs.get(key)),
+            NamedStore(),  # type: ignore[arg-type]  # its `session_id` is a str, not None
+            lambda: FakeRunner(script, workspace),
+            both(recorder, on_event),
+            checker_models=fake_models(),
+            snapshot_root=workspace.parent / f"{workspace.name}-{key}-snapshots",
+        )
+        # `calu serve` runs its sessions with `stay`, which resumes a run that ended by
+        # itself (D282); a stop calu asked for is never resumed.
+        session.auto_resume = True
+        self.sessions[key] = session
+        self.events[key] = recorder
+        on_session(session)
+        async with anyio.create_task_group() as tg:
+            self.groups[key] = tg
+            try:
+                await session.start(tg, options.resume_id)
+                await on_serving("ws://127.0.0.1:1", "token")
+                await on_ready(session.store.session_id, "ws://127.0.0.1:1")
+                await anyio.sleep_forever()
+            finally:
+                # As `calu.run` ends a session: stopped inside its task group, which is
+                # cancelled afterwards.
+                with anyio.CancelScope(shield=True):
+                    await session.stop()
+                tg.cancel_scope.cancel()
+        return 0
+
+    async def host(self, tg: TaskGroup, directory: Path, config: Config | None = None) -> int:
+        """Claim a request for `directory`, host it in `tg`, and wait until its session is idle.
+
+        Args:
+            tg: The task group the request's `_host` runs in.
+            directory: The session's directory.
+            config: The configuration of its session; None for the default.
+
+        Returns:
+            The request id.
+        """
+        self._next += 1
+        key = self._next
+        request = SessionRequest(
+            hostname="h", os_user="u", directory=str(directory), id=key, state="claimed"
+        )
+        self.server.sessions[key] = request
+        if config is not None:
+            self.configs[key] = config
+        self._claimed = key
+        tg.start_soon(self.server._host, None, request)  # type: ignore[arg-type]  # no database
+        with anyio.fail_after(10):
+            while key not in self.sessions or self.sessions[key].state != "idle":
+                await anyio.sleep(0.02)
+        return key
+
+
+def _warnings(recorder: Recorder) -> list[str]:
+    """Return the texts of the `log` warnings a session's clients got.
+
+    Args:
+        recorder: The session's recorder.
+
+    Returns:
+        The messages, in order.
+    """
+    return [event.message for event in recorder.of(Log) if event.level == "warning"]
+
+
+async def test_a_second_session_in_a_directory_stops_the_first_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        second = await hosting.host(tg, project)
+        old, new = hosting.sessions[first], hosting.sessions[second]
+        assert old.state == "stopped"
+        assert new.state == "idle"
+        (warning,) = _warnings(hosting.events[first])
+        assert f"Session {new.store.session_id} started in the same directory" in warning
+        assert f"`/start {old.session_id}` in a client takes this conversation up again" in warning
+        # A stop calu asked for is not resumed by the session itself (D282).
+        await anyio.sleep(0.5)
+        assert old.state == "stopped"
+        # The second session heard nothing of it.
+        assert _warnings(hosting.events[second]) == []
+        out = capsys.readouterr().out
+        assert out.count("[serve] stopped session") == 1
+        assert f"[serve] stopped session {old.store.session_id} in {project.resolve()}" in out
+        tg.cancel_scope.cancel()
+
+
+async def test_sessions_in_other_directories_and_in_a_worktree_below_keep_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A subagent's worktree is another directory, even inside the project."""
+    project, other = tmp_path / "project", tmp_path / "other"
+    # `calu serve` starts no session in a hidden directory, so not below `.claude/worktrees`.
+    worktree = project / "worktrees" / "agent-1"
+    for directory in (project, other, worktree):
+        directory.mkdir(parents=True)
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        keys = [await hosting.host(tg, directory) for directory in (project, other, worktree)]
+        assert [hosting.sessions[key].state for key in keys] == ["idle"] * 3
+        assert all(_warnings(hosting.events[key]) == [] for key in keys)
+        tg.cancel_scope.cancel()
+
+
+async def test_a_symlink_to_the_directory_counts_as_the_same_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "link").symlink_to(project)
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        await hosting.host(tg, tmp_path / "link")
+        assert hosting.sessions[first].state == "stopped"
+        tg.cancel_scope.cancel()
+
+
+async def test_with_the_setting_off_both_sessions_keep_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The starting session's setting decides."""
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    off = Config(serve=ServeConfig(one_session_per_directory=False))
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        second = await hosting.host(tg, project, off)
+        assert hosting.sessions[first].state == "idle"
+        assert hosting.sessions[second].state == "idle"
+        assert _warnings(hosting.events[first]) == []
+        tg.cancel_scope.cancel()
+
+
+async def test_a_person_who_starts_the_stopped_session_again_stops_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Only a person's start brings the stopped session back; the newest start wins."""
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        second = await hosting.host(tg, project)
+        old, new = hosting.sessions[first], hosting.sessions[second]
+        assert old.state == "stopped"
+        # What `/start <id>` in a client of the stopped session does (`session.start`).
+        await old.start(hosting.groups[first], old.session_id)
+        assert old.state == "idle"
+        assert new.state == "stopped"
+        (warning,) = _warnings(hosting.events[second])
+        assert f"Session {old.store.session_id} started in the same directory" in warning
+        tg.cancel_scope.cancel()
+
+
+async def test_a_session_whose_claude_code_ended_does_not_resume_over_a_new_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """A resume that is pending when the new session starts does not happen.
+
+    The first session's Claude Code ends by itself, and its automatic resume (D282) is
+    held until the second session runs. Without the stop of the ended session, the resume
+    would start the first session again, and that start would stop the second.
+    """
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        old = hosting.sessions[first]
+        resume = old._resume_after_end
+        pending, release, decided = anyio.Event(), anyio.Event(), anyio.Event()
+
+        async def held(*args: Any) -> None:
+            """Run the session's automatic resume once `release` is set.
+
+            Args:
+                *args: The arguments of `Session._resume_after_end`.
+            """
+            pending.set()
+            await release.wait()
+            await resume(*args)
+            decided.set()
+
+        monkeypatch.setattr(old, "_resume_after_end", held)
+        assert old.runner is not None
+        await old.runner.stop()  # the runner ends without `Session.stop`
+        with anyio.fail_after(10):
+            await pending.wait()
+        assert old.state == "stopped"
+        second = await hosting.host(tg, project)
+        new = hosting.sessions[second]
+        release.set()
+        with anyio.fail_after(10):
+            await decided.wait()
+        await anyio.sleep(0.2)
+        assert old.state == "stopped"
+        assert new.state == "idle"
+        # The session had ended by itself: nobody is told that calu stopped it.
+        assert _warnings(hosting.events[first]) == []
+        assert _warnings(hosting.events[second]) == []
+        assert "[serve] stopped session" not in capsys.readouterr().out
+        tg.cancel_scope.cancel()
+
+
+async def test_a_stop_that_hangs_is_given_up_and_the_new_session_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    monkeypatch.setattr(serve, "STOP_WAIT_S", 0.2)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        old = hosting.sessions[first]
+        stop, release = old.stop, anyio.Event()
+
+        async def hanging() -> None:
+            """Stop the session only once `release` is set."""
+            await release.wait()
+            await stop()
+
+        monkeypatch.setattr(old, "stop", hanging)
+        with caplog.at_level("WARNING", logger="calu.serve"):
+            second = await hosting.host(tg, project)  # fails if the start waits for the stop
+        assert hosting.sessions[second].state == "idle"
+        assert old.state == "idle", "the stop was given up, so the session still runs"
+        (record,) = [r for r in caplog.records if "did not stop within" in r.getMessage()]
+        assert f"session {old.store.session_id} in {project.resolve()}" in record.getMessage()
+        # Its clients were told before the stop began.
+        assert len(_warnings(hosting.events[first])) == 1
+        release.set()  # the test's own end stops the session
+        tg.cancel_scope.cancel()
+
+
+async def test_the_end_of_the_server_does_not_wait_for_a_stop_that_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """`_serve` calls `_abandon_stops` when it ends; here the test calls it."""
+    project = tmp_path / "project"
+    project.mkdir()
+    hosting = Hosting(tmp_path, monkeypatch)
+    async with anyio.create_task_group() as tg:
+        first = await hosting.host(tg, project)
+        old = hosting.sessions[first]
+        stop, release, begun = old.stop, anyio.Event(), anyio.Event()
+
+        async def hanging() -> None:
+            """Stop the session only once `release` is set."""
+            begun.set()
+            await release.wait()
+            await stop()
+
+        monkeypatch.setattr(old, "stop", hanging)
+        ended = anyio.Event()
+
+        async def supersede() -> None:
+            """Stop the first session for a second one, as `_starting` does."""
+            occupant = hosting.server.occupants[first]
+            await hosting.server._supersede(occupant, occupant)
+            ended.set()
+
+        with caplog.at_level("WARNING", logger="calu.serve"):
+            tg.start_soon(supersede)
+            with anyio.fail_after(10):
+                await begun.wait()
+            await anyio.sleep(0.1)
+            assert not ended.is_set(), "it waits for the stop, up to STOP_WAIT_S"
+            hosting.server._abandon_stops()
+            with anyio.fail_after(10):
+                await ended.wait()
+        assert hosting.server._stops_open == set()
+        assert not [r for r in caplog.records if "did not stop within" in r.getMessage()]
+        release.set()  # the test's own end stops the session
+        tg.cancel_scope.cancel()
+
+
+async def test_an_occupant_that_has_not_begun_its_start_is_left_alone(tmp_path: Path):
+    """Two starts at once: the later start stops the earlier one, never both each other."""
+    server = Server(
+        source=None,  # type: ignore[arg-type]
+        hidden=set(),
+        options=ServeOptions(projects=tmp_path.resolve()),
+        hostname="h",
+        user="u",
+    )
+    stopped: list[str] = []
+
+    def stub(name: str) -> Any:
+        """Build a stand-in for a session that records its stop.
+
+        Args:
+            name: Its name in `stopped`.
+
+        Returns:
+            The stand-in, running ("idle") with the default settings.
+        """
+
+        async def stop() -> None:
+            """Record the stop."""
+            stopped.append(name)
+
+        async def emit(_event: Any) -> None:
+            """Drop the event.
+
+            Args:
+                _event: Ignored.
+            """
+
+        return SimpleNamespace(
+            state="idle",
+            config=Config(),
+            store=SimpleNamespace(session_id=name),
+            session_id=None,
+            emit=emit,
+            stop=stop,
+        )
+
+    directory = str(tmp_path)
+    server.occupants[1] = Occupant(stub("a"), directory)
+    server.occupants[2] = Occupant(stub("b"), directory)
+    # `b` begins its start before `a` has begun its own: `a` is not touched.
+    await server._starting(2)
+    assert stopped == []
+    # `a` begins later and wins.
+    await server._starting(1)
+    assert stopped == ["b"]

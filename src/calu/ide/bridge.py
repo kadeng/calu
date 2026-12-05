@@ -85,6 +85,8 @@ from calu.ide.question import OpenEngine, QuestionDesk, claude_engine
 from calu.protocol.client import RequestFailed, first_set, probe
 from calu.protocol.messages import PROTOCOL_VERSION
 from calu.session_requests import SessionRequest
+from calu.store.config import ConfigStore
+from calu.store.projects import project_for_directory
 from calu.web.settings import _lookup
 
 log = logging.getLogger(__name__)
@@ -698,8 +700,19 @@ class Bridge:
             `session` named, none of these runs it (D280: dormant, e.g. after a restart
             of `calu serve`):
                 a running session continues its conversation ─► attach to that one
+                `automatic`, another session runs in its directory and that directory's
+                `serve.one_session_per_directory` is on ─► NO_SESSION (no resume)
                 else ─► resume the conversation through `calu serve`, as `ide.start`
                         {kind: "resume"} does, in the session's directory
+
+        `automatic` marks a reattach that the editor makes by itself, after a reload or a
+        restart of the bridge. `calu serve` stops a session when another one starts in its
+        directory. An automatic reattach does not resume such a session, because the resume
+        would stop the other session in turn. Two editor windows on one folder would then
+        stop each other's session at every reconnect. The check counts every running session
+        of this host and user in the directory, whoever runs it. A person's own action sends no
+        `automatic` and resumes the session: the "Restart it" button, or choosing the
+        session.
 
         Side effects:
             - Detaches first if a session is attached.
@@ -714,7 +727,8 @@ class Bridge:
 
         Args:
             params: `session` (an id or its beginning; null for the workspace's session),
-                `after_seq`, `password`, and for a session that is not found through this
+                `after_seq`, `password`, `automatic` (true for a reattach the editor makes by
+                itself; default false), and for a session that is not found through this
                 machine's sockets or database `address` and `token`.
 
         Returns:
@@ -724,16 +738,18 @@ class Bridge:
             `after_seq` said.
 
         Raises:
-            RpcError: `NO_SESSION` if no session matches (and none named is dormant) or it
-                cannot be reached; `SEVERAL_SESSIONS` if several match; `NEEDS_PASSWORD` or
-                `NO_DATABASE`; the session's own error if it refuses the token; for a resume
-                the errors of `_request_session` (`NO_SERVER`, `SERVER_REFUSED`,
-                `START_CANCELLED`).
+            RpcError: `NO_SESSION` if no session matches and none named is dormant, if an
+                `automatic` reattach may not resume the session, or if the session cannot be
+                reached. `SEVERAL_SESSIONS` if several match. `NEEDS_PASSWORD` or
+                `NO_DATABASE`. The session's own error if it refuses the token. For a resume,
+                the errors of `_request_session`: `NO_SERVER`, `SERVER_REFUSED`,
+                `START_CANCELLED`.
         """
         hint = _text(params, "session")
         after_seq = _number(params, "after_seq") or 0
         address = _text(params, "address")
         password = _password(params)
+        automatic = params.get("automatic") is True
         async with self._attaching:
             if address:
                 endpoint = Endpoint(address, _text(params, "token") or "")
@@ -744,7 +760,7 @@ class Bridge:
             except RpcError as error:
                 if error.code != NO_SESSION or not hint:
                     raise
-                woken = await self._dormant(hint, password)
+                woken = await self._dormant(hint, password, automatic)
                 if woken is None:
                     raise
                 if isinstance(woken, Endpoint):
@@ -753,7 +769,9 @@ class Bridge:
         log.info("resuming the dormant session %s (Claude %s)", hint, woken.claude_session_id)
         return await self._request_session(woken, "", password)
 
-    async def _dormant(self, hint: str, password: str | None) -> Endpoint | SessionRequest | None:
+    async def _dormant(
+        self, hint: str, password: str | None, automatic: bool = False
+    ) -> Endpoint | SessionRequest | None:
         """Find out how to continue the session `hint` names when it does not run (D280).
 
         The session is looked up among those of this host and of the OS user this bridge runs
@@ -766,11 +784,19 @@ class Bridge:
         works for a user (`asuser.active`, the chat pane of `calu web --sudo`) resumes that
         user's sessions through the user's `calu serve`, like a bridge of the user.
 
-        Side effects: reads `sessions`; for a running successor, writes a `client_tokens` row.
+        With `automatic`, the conversation is not resumed while another session works in its
+        directory and `serve.one_session_per_directory` is on there (`_directory_taken`). Any
+        running session of this host and user counts. The resume would stop that session if
+        the same `calu serve` runs it. Otherwise it would put a second session into the
+        directory.
+
+        Side effects: reads `sessions`; for a running successor, writes a `client_tokens` row;
+        with `automatic`, may read the settings of the session's directory.
 
         Args:
             hint: The session id, or its beginning, that `ide.attach` named.
             password: The password of a protected credential, if the request brought one.
+            automatic: True for a reattach the editor made by itself.
 
         Returns:
             The endpoint of the running successor (token minted); else the resume request
@@ -778,7 +804,9 @@ class Bridge:
             still runs (and was not found for another reason, which the caller reports).
 
         Raises:
-            RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`.
+            RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`. `NO_SESSION` if `automatic` is set,
+                another session runs in the session's directory and
+                `serve.one_session_per_directory` is on there; the message says so.
         """
         if os.geteuid() == 0 and asuser.active() is None:
             return None
@@ -795,24 +823,42 @@ class Bridge:
 
             Returns:
                 As `_dormant`.
+
+            Raises:
+                RpcError: `NO_SESSION` if `automatic` and the directory is taken
+                    (`_directory_taken`).
             """
             row = await herd.dormant_session(db, self.hostname, recorded, None, hint)
             if row is None or row.claude_session_id is None:
                 return None
             if row.ended_at is None and not row.stale:
                 return None
-            successors = [
+            running = [
                 other
                 for other in await herd.sessions(db, active_only=True)
-                if other.claude_session_id == row.claude_session_id
-                and other.hostname == self.hostname
-                and other.address
-                and not other.stale
+                if other.hostname == self.hostname and not other.stale
+            ]
+            successors = [
+                other
+                for other in running
+                if other.claude_session_id == row.claude_session_id and other.address
             ]
             if successors:
                 newest = max(successors, key=lambda other: other.started_at)
                 token_id, token = await herd.mint_token(db, newest.id, "calu ide")
                 return Endpoint(newest.address, token, token_id, newest.id, password)
+            if automatic:
+                mine = [other for other in running if other.os_user == recorded]
+                taken = await self._directory_taken(db, row.directory, mine)
+                if taken is not None:
+                    raise RpcError(
+                        NO_SESSION,
+                        f"the session {row.id[:8]} does not run, and session {taken[:8]} runs "
+                        f"in its directory {row.directory} now; it is not resumed "
+                        "automatically, because the directory is set to have one session "
+                        "(`serve.one_session_per_directory`). Restart it by hand to take "
+                        "its conversation up again",
+                    )
             return SessionRequest(
                 hostname=self.hostname,
                 os_user=user,
@@ -823,6 +869,47 @@ class Bridge:
             )
 
         return await self.access.read(work, password)
+
+    async def _directory_taken(
+        self, db: Db, directory: str, running: list[herd.SessionRow]
+    ) -> str | None:
+        """Say whether `directory` already has a running session and is to have only one.
+
+        The directory is taken when two things hold:
+
+        1. One of `running` works in `directory`. Both paths are recorded resolved, so they
+           are compared as they are.
+        2. `serve.one_session_per_directory` is on in the directory's settings. These are the
+           settings of the project registered for the directory, else the global ones.
+
+        The check is wider than the rule of `calu serve`. Every session of `running` counts:
+        also a `calu run` session and a session of another server, which a resume through
+        this user's server would not stop. A resume would stop the other session if the same
+        server runs it. Otherwise it would put a second session into the directory.
+
+        Settings that cannot be read count as on. So a doubt never leads to such a resume.
+        The failure is logged, not raised.
+
+        Args:
+            db: The bridge's connection.
+            directory: The directory of the session that would be resumed.
+            running: The running sessions of this host and OS user.
+
+        Returns:
+            The id of the newest session there, or None if the directory is not taken.
+        """
+        wanted = Path(directory)
+        there = [one for one in running if Path(one.directory) == wanted]
+        if not there:
+            return None
+        newest = max(there, key=lambda one: one.started_at).id
+        try:
+            project = await project_for_directory(db, wanted, self.hostname)
+            settings = await ConfigStore(db, wanted, project).load()
+        except Exception:
+            log.warning("reading the settings of %s failed; taken as one session", wanted)
+            return newest
+        return newest if settings.config.serve.one_session_per_directory else None
 
     async def _detach_request(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.detach`. Side effect: revokes a token the bridge minted.

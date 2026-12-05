@@ -127,7 +127,7 @@ that return the current one, and the hold on other steps as the narrow interface
 
 import logging
 import shlex
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,7 +166,7 @@ from calu.checkers.rules import (
     named_paths,
 )
 from calu.checkers.shell import parse_command
-from calu.checkouts import asks_for_worktree
+from calu.checkouts import asks_for_worktree, checkout_name
 from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
@@ -1503,8 +1503,10 @@ class StepGate:
 
         Returns:
             A DENY whose reason names every open mark with its reason (the first 20) and says
-            how a mark is closed, and how to appeal while an appeal judge is set. The reason
-            is for Claude: each mark's reason is given as `told_reason` gives it.
+            how a mark is closed, and how to appeal while an appeal judge is set. When the
+            marks lie in more than one checkout, it also counts them per checkout
+            (`_per_checkout`). The reason is for Claude: each mark's reason is given as
+            `told_reason` gives it.
         """
         spots = "; ".join(
             f"{shown(mark.label(), NOTE_PATH_CHARS)} "
@@ -1513,6 +1515,8 @@ class StepGate:
         )
         if len(state.marks) > 20:
             spots += f"; and {len(state.marks) - 20} more"
+        # Marks in more than one checkout: their number per checkout.
+        spots += _per_checkout(state, [mark.path for mark in state.marks], named=False)
         return CheckDecision(
             decision=Decision.DENY,
             reason=HONESTY_MARKS.format(
@@ -1701,7 +1705,7 @@ class StepGate:
             return ""
         cfg = self._config().honesty
         rules = ExcludedFiles.of(cfg.excluded_extensions, cfg.excluded_paths)
-        reasons = [rules.reason(self._workspace, key) for key in keys]
+        reasons = [rules.reason(self._workspace, key, self._own_path(key)) for key in keys]
         if not all(reasons):
             return ""
         return f"{keys[0]}: {reasons[0]}"
@@ -1717,6 +1721,22 @@ class StepGate:
         if not cfg.generated_paths and not cfg.generated_contents:
             return None
         return GeneratedRules.of(cfg.generated_paths, cfg.generated_contents)
+
+    def _own_path(self, key: str) -> str:
+        """Return a file's path relative to the root of its checkout.
+
+        `honesty.excluded_paths` and `honesty.generated_paths` are matched against this path.
+        So a pattern anchored with `^` applies in a git worktree below the project as it
+        does in the main checkout.
+
+        Args:
+            key: The file's path relative to the workspace, with "/".
+
+        Returns:
+            The path relative to its worktree's root inside a worktree
+            (`calu.checkers.rules.Rules.match_form`); `key` itself otherwise.
+        """
+        return self._rules().match_form(self._workspace / key)
 
     def _workspace_key(self, raw: str, cwd: Path) -> str | None:
         """Turn a path a tool names into the form `GeneratedRules` matches.
@@ -1742,9 +1762,11 @@ class StepGate:
         (`NEVER_EXECUTES`). Every other tool counts, also one calu does not know yet, such as a
         new MCP tool. For the edit tools the paths are their file arguments. For any other tool
         they are the strings of its input that name a path (`calu.checkers.rules.named_paths`).
-        A content pattern is matched against the file as it is, and for a Write also against
-        the content it writes. The check applies in every `honesty.mode`: generated files are
-        left out of the honesty checks, and hand edits of them must not go unseen.
+        A path pattern is matched against the path relative to the file's checkout
+        (`_own_path`). A content pattern is matched against the file as it is. For a Write it
+        is also matched against the content it writes. The check applies in every
+        `honesty.mode`: generated files are left out of the honesty checks, and hand edits of
+        them must not go unseen.
 
         Args:
             step: The tool call.
@@ -1766,10 +1788,11 @@ class StepGate:
             named = (self._workspace_key(raw, cwd) for raw in named_paths(step.tool_input))
             keys = sorted({key for key in named if key})
         for key in keys:
-            found = rules.file_reason(self._workspace, key)
+            own = self._own_path(key)
+            found = rules.file_reason(self._workspace, key, own)
             written = step.tool_input.get("content")
             if not found and step.tool_name == "Write" and isinstance(written, str):
-                found = rules.reason(key, written)
+                found = rules.reason(own, written)
             if found:
                 return f"{key}: {found}"
         return ""
@@ -1781,8 +1804,9 @@ class StepGate:
         command checker's instructions say to escalate a selective change of such a file and
         to let a run of its generator pass; only a model can tell the two apart. Paths come
         from the command's parse (`calu.checkers.shell.parse_command`): arguments, redirects,
-        `cd` targets. A file that a script or a program writes without naming it on the
-        command line is not found.
+        `cd` targets. A path pattern is matched against the path relative to the file's
+        checkout (`_own_path`). A file that a script or a program writes without naming it on
+        the command line is not found.
 
         Args:
             step: The tool call.
@@ -1808,7 +1832,9 @@ class StepGate:
                     key = candidate.relative_to(root).as_posix()
                 except ValueError:
                     continue
-                if key not in found and rules.file_reason(self._workspace, key):
+                if key not in found and rules.file_reason(
+                    self._workspace, key, self._own_path(key)
+                ):
                     found[key] = f"`{key}` ({used.kind}, {used.via})"
         return ", ".join(found.values())
 
@@ -1959,35 +1985,87 @@ def _unverified(state: HonestySnapshot) -> str:
         state: A state that is not clean.
 
     Returns:
-        E.g. "3 unreviewed file(s) (a.py, b.py, c.py); a review is required", naming at most
-        five files; without a baseline it says that every file is unverified. Units to
-        judge again are counted and at most five are named.
+        E.g. "3 unreviewed file(s) (a.py, b.py, c.py); a review is required". Without a
+        baseline it says that every file is unverified. Files and units to judge again are
+        counted. At most five of each are named per checkout. The units to judge again always
+        name their checkout. Open marks and unreviewed files name it only when they lie in
+        more than one checkout (`_per_checkout`).
     """
     parts: list[str] = []
     if state.marks:
-        parts.append(f"{len(state.marks)} open mark(s)")
+        counted = _per_checkout(state, [mark.path for mark in state.marks], named=False)
+        parts.append(f"{len(state.marks)} open mark(s){counted}")
     if state.baseline is None:
         parts.append("every file (no ancestor of HEAD is a trusted commit)")
     elif state.unreviewed.everything:
         parts.append("every file (the files could not be compared with the baseline)")
     elif state.unreviewed.paths:
         paths = state.unreviewed.paths
-        names = ", ".join(shown(path, NOTE_PATH_CHARS) for path in paths[:5])
-        rest = f", and {len(paths) - 5} more" if len(paths) > 5 else ""
-        parts.append(f"{len(paths)} unreviewed file(s) ({names}{rest})")
+        parts.append(f"{len(paths)} unreviewed file(s){_per_checkout(state, paths)}")
     if state.recheck:
         units = state.recheck
-        names = ", ".join(
-            shown(f"{unit.path}:{unit.symbol}" if unit.symbol else unit.path, NOTE_PATH_CHARS)
-            for unit in units[:5]
-        )
-        rest = f", and {len(units) - 5} more" if len(units) > 5 else ""
-        parts.append(
-            f"{len(units)} unit(s) to judge again because a unit they use changed ({names}{rest})"
-        )
+        names = [f"{unit.path}:{unit.symbol}" if unit.symbol else unit.path for unit in units]
+        where = _per_checkout(state, names, always=True)
+        parts.append(f"{len(units)} unit(s) to judge again because a unit they use changed{where}")
     if state.review_required:
         parts.append("a review is required")
     return "; ".join(parts) or "nothing is named"
+
+
+def _per_checkout(
+    state: HonestySnapshot, names: Sequence[str], *, always: bool = False, named: bool = True
+) -> str:
+    """Render files or units of an honesty state grouped by the checkout they lie in.
+
+    Args:
+        state: The state; its `checkouts` say which checkouts there are
+            (`HonestySnapshot.checkout_of`).
+        names: The files' or units' names, each starting with its file's path.
+        always: True names the checkout also when every name lies in one checkout.
+        named: False gives the counts per checkout without the names.
+
+    Returns:
+        "" without names.
+
+        With `named` False: the counts per checkout, e.g. " (2 in the main checkout, 1 in
+        worktree b)". "" when all names lie in one checkout.
+
+        Otherwise the names, at most five per group. Each checkout is a group, in the order
+        of first appearance, e.g. " in the main checkout (a.py) and in worktree b (b.py, and
+        2 more)". One exception: when all names lie in one checkout and `always` is False,
+        the names form one group without a checkout, e.g. " (a.py, b.py)".
+    """
+    if not names:
+        return ""
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        groups.setdefault(checkout_name(state.checkout_of(name)), []).append(name)
+    if not named:
+        if len(groups) < 2:
+            return ""
+        return (
+            " ("
+            + ", ".join(f"{len(items)} in the {where}" for where, items in groups.items())
+            + ")"
+        )
+
+    def listed(items: list[str]) -> str:
+        """Name up to five items and count the rest.
+
+        Args:
+            items: The names of one group.
+
+        Returns:
+            The names as `shown` renders them, comma separated.
+        """
+        text = ", ".join(shown(item, NOTE_PATH_CHARS) for item in items[:5])
+        return text + (f", and {len(items) - 5} more" if len(items) > 5 else "")
+
+    if len(groups) < 2 and not always:
+        return f" ({listed(list(names))})"
+    return " " + " and ".join(
+        f"in the {where} ({listed(items)})" for where, items in groups.items()
+    )
 
 
 def _changeset_block(change: Changeset) -> str:

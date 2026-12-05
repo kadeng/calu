@@ -183,6 +183,12 @@ Causes A and D were not reproduced end to end. They follow from the code paths c
   background. The gate still judges it before a step in that worktree runs code or commits.
   That is what D251 already decided.
 
+Built (2026-12-05): `Session._enter_scope`, `_apply_honesty`, `_written_roots`,
+`_changed_roots`, `_judged_at_gate`; `ChangeQueue` keeps a set of checkout roots. Without a
+measured write set, a command's checkouts are compared by content hash before and after it
+(`HonestyState.contents`). An edit the gate's honesty checker judged in full schedules no
+review. Tests: `tests/unit/test_honesty_scope.py`.
+
 Tests: in `tests/unit/test_honesty_session.py`, a session with a nested worktree that has an
 unreviewed committed file, then a Grep and an Edit in the main checkout. The fake reviewer must
 not be shown the worktree's file, and the snapshot of the main checkout must be clean. A second
@@ -202,6 +208,13 @@ for the queue's scope union).
 - Trade-off: the overview no longer shows dishonest code in worktrees the session never used.
   That is intended. Such a worktree is not this session's work.
 
+Built (2026-12-05), with the owner's change of D251: the keys of `Session._states` are the
+honesty scope (`_used_checkouts`, `_use_checkouts`, `_known_state`, `_adopt_created`). A call
+that may create a worktree (`calu.checkouts.creates_worktree`: `EnterWorktree`, a worktree
+subagent, a shell line with `git ... worktree add`) adopts every worktree that appears while it
+is open; a worktree another session creates at the same moment is adopted too. A mark on a
+file of a worktree outside the scope is ignored with a log line (`FOREIGN_MARK`).
+
 Tests: `tests/unit/test_worktrees.py` and `test_honesty_session.py`. A worktree that exists at
 the start is not in the `honesty.update` overview. After `cd <worktree> && pytest` it is in the
 overview, and the step waits for its review.
@@ -214,6 +227,8 @@ directory. Keys and the paths shown stay as they are.
 
 Tests: `tests/unit/test_honesty.py`, one case for `generated_paths` and one for
 `excluded_paths` on a nested worktree's state.
+
+Built (2026-12-05): `HonestyState.own_path`, `generated_reason`; `StepGate._own_path`.
 
 ### F4. Find fewer spurious users (cause C)
 
@@ -265,6 +280,9 @@ users unsettled after they were judged honest against its present contract.
   them by path, but "7 unit(s)" next to a worktree's 27 confused the reading.
 - Update `config.py:1001` and the AGENTS.md row for `dependents.py`: dependents are followed for
   every language whose contract changes are named, and are parsed by calu for Python only.
+
+Built (2026-12-05): `calu.gate._unverified` and `_per_checkout`; the `honesty.dependents`
+docstring and the AGENTS.md row.
 
 ## 5. Open points
 
@@ -691,6 +709,13 @@ Tests that prove it:
   restart test (`test_a_mark_withdraws_the_stored_trust_of_the_marked_content`) stays green,
   which is the check that G2 held.
 
+Built (2026-12-05) as recommended: F8.1 with the byte rule (`Session._note_contents_before`,
+`_check_command_edits`); F8.3 reduced (migration 0013, `Session.trust_changed`,
+`_log_withdrawn`); F8.4 (`HonestyState._staged_source`, `_hash_blobs`). Not F8.2, no scoping.
+`calu.run` passes the notification's payload on (`session.trust_changed(payload)`), so the log
+line names the withdrawing session. The review of this work and what it changed afterwards
+are in `review-honesty-scope.md` and PLAN D336.
+
 ### Open questions for the owner
 
 1. Is a content's honesty independent of where it lies? The approach assumes yes (D180, trees
@@ -709,3 +734,22 @@ Tests that prove it:
 4. Several people on one database: any session of any user can withdraw `check`/`review`
    rows for everyone. It costs reviews, never trust. Per-person roles (D249 (d)) would be the
    place to scope that, if wanted.
+
+## 9. Observed later: a subagent's edit blamed on the main agent's read-only command
+
+2026-12-05, in the session that wrote this note. Two subagents edited files of the same
+working tree (`src/calu/serve.py`, `docs/CONFIGURATION.md`) while the main agent ran a
+read-only command (a `grep`, then `git status`). calu's edit checker reported each change as
+"a shell command of yours changed" the file, and named the main agent's command. The checker
+itself noticed that the command only read.
+
+The cause is not the clone case of section 7. calu compares the files before and after a
+command, and every change in that window counts as the command's. A subagent's edit tool
+writes in the same window. F8.1 blames a command only for files whose bytes changed. That
+does not help here: the bytes did change, only by another writer.
+
+What would separate them: calu knows an edit tool's write, from the PreToolUse and
+PostToolUse of the subagent's Edit or Write. A change whose content equals what a recorded
+edit tool call wrote in that window belongs to that call. It does not belong to the command.
+Changes by other processes stay unattributed. The same happened to an Edit of the main agent
+itself: the checker called section 9 of this note "changed by a shell command". Not proposed for building yet; it belongs with F8.1 and the owner decides.

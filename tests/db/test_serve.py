@@ -445,8 +445,12 @@ async def test_the_web_interface_asks_the_server_for_a_session(
             assert new.status_code == 303, new.text
             started = new.headers["location"].split("/sessions/")[1].removesuffix("/live")
             assert started != first.session_id
-            rows = {row.id: row for row in await herd.sessions(db, active_only=True)}
+            rows = {row.id: row for row in await herd.sessions(db, active_only=False)}
             assert rows[started].directory == str(tmp_path)
+            assert rows[started].ended_at is None
+            # One session per directory: the new one stopped the first, which the server
+            # still hosts, so that a client can start it again.
+            assert rows[first.session_id or ""].ended_at is not None
             assert len(server.sessions) == 2
 
             fork = await web.post(

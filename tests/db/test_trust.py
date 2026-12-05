@@ -12,6 +12,7 @@ its trust (user > review > check). These tests check four things.
 """
 
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 from typing import Any, cast
@@ -260,7 +261,7 @@ async def test_a_change_of_trust_is_announced(db_url: str) -> None:
         await trust.certify_commit(Db(owner), COMMIT, TREE, "user", "kai")
         with anyio.fail_after(5):
             async for notification in listener.notifies():
-                assert notification.payload == '{"table" : "trusted_commits"}'
+                assert json.loads(notification.payload)["table"] == "trusted_commits"
                 break
     finally:
         await listener.close()
@@ -408,10 +409,110 @@ async def test_a_session_s_own_file_verifications_are_not_announced(db_url: str)
         with anyio.move_on_after(2):
             async for notification in listener.notifies():
                 seen.append(notification.payload)
-        assert seen == ['{"table" : "trusted_files"}']
+        assert [json.loads(one)["table"] for one in seen] == ["trusted_files"]
+        assert json.loads(seen[0])["sha256"] == "c" * 64
     finally:
         await listener.close()
         await conn.close()
+
+
+async def notices(listener: psycopg.AsyncConnection[Any], wait_s: float = 1.0) -> list[dict]:
+    """Collect the `trust_changed` payloads that arrive within a short time.
+
+    Args:
+        listener: A connection that runs `LISTEN trust_changed`.
+        wait_s: How long to wait for further notifications.
+
+    Returns:
+        The payloads, parsed, in the order they arrived.
+    """
+    seen: list[dict] = []
+    with anyio.move_on_after(wait_s):
+        async for notification in listener.notifies():
+            seen.append(json.loads(notification.payload))
+    return seen
+
+
+def notice(
+    table: str, action: str, sha256: str | None = None, commit: str | None = None, **more: Any
+) -> dict[str, Any]:
+    """Build the payload `trust_changed` is expected to carry (migration 0013).
+
+    Args:
+        table: "trusted_files" or "trusted_commits".
+        action: "add" or "remove".
+        sha256: The content hash, if one row of a file changed.
+        commit: The commit id, if one commit changed.
+        more: `session_id` and `count`; None when not given.
+
+    Returns:
+        The payload as a dictionary.
+    """
+    return {
+        "table": table,
+        "action": action,
+        "sha256": sha256,
+        "commit": commit,
+        "session_id": more.get("session_id"),
+        "count": more.get("count"),
+    }
+
+
+async def test_every_change_of_trust_names_what_changed_and_who_changed_it(db_url: str) -> None:
+    """Migration 0013: each trust function still does what it did, and its notification names
+    the table, the action ("add" or "remove"), the content hash or the commit id, the session
+    (null for an operator) and, for a removal of several rows, their count."""
+    user_url = await user_login(db_url)
+    conn = await connect(user_url)
+    operator = await connect(user_url)
+    owner = await connect(db_url)
+    listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
+    try:
+        store = DatabaseSessionStore(Db(conn))
+        session_id = await store.start(IDENTITY)
+        db = Db(operator)
+        await listener.execute("LISTEN trust_changed")
+        by_check, by_user = "a" * 64, "b" * 64
+
+        # A session: certify a commit, trust a file as a person, verify one, withdraw it.
+        assert await store.certify_commit(COMMIT, TREE, "check", "calu")
+        assert await store.trust_file(by_user, "/w/u", "user", "attach:kai")
+        assert await store.trust_file(by_check, "/w/c", "check", "calu")
+        assert await store.distrust_file(by_check, "calu")
+        assert not await store.distrust_file(by_user, "calu"), "a person's row stays"
+        assert await store.trusted_file_sources() == {by_user: "user"}
+        assert await notices(listener) == [
+            notice("trusted_commits", "add", commit=COMMIT, session_id=session_id),
+            notice("trusted_files", "add", by_user, session_id=session_id),
+            notice("trusted_files", "remove", by_check, session_id=session_id),
+        ]
+
+        # An operator: remove a commit, one file by hash, two files by path, then prune.
+        assert await trust.untrust_commit(db, COMMIT)
+        assert await trust.untrust_file(db, by_user) == 1
+        assert await trust.trust_file(db, "e" * 64, "/w/p", "user", "kai")
+        assert await trust.trust_file(db, "f" * 64, "/w/p", "user", "kai")
+        assert await trust.untrust_file(db, "/w/p") == 2
+        assert await trust.trusted_file_sources(db) == {}
+        await store.certify_commit(OTHER, OTHER_TREE, "review", "calu")
+        await store.trust_file("d" * 64, "/w/d", "check", "calu")
+        await owner.execute("UPDATE trusted_commits SET certified_at = now() - interval '9 days'")
+        await owner.execute("UPDATE trusted_files SET certified_at = now() - interval '9 days'")
+        assert await trust.prune(db, 5) == 2
+        assert await trust.trusted_commits(db) == []
+        assert await notices(listener) == [
+            notice("trusted_commits", "remove", commit=COMMIT),
+            notice("trusted_files", "remove", by_user, count=1),
+            notice("trusted_files", "add", "e" * 64),
+            notice("trusted_files", "add", "f" * 64),
+            notice("trusted_files", "remove", count=2),
+            notice("trusted_commits", "add", commit=OTHER, session_id=session_id),
+            notice("trusted_commits", "remove", count=1),
+            notice("trusted_files", "remove", count=1),
+        ]
+    finally:
+        for one in (listener, conn, operator, owner):
+            await one.close()
 
 
 # ------------------------------------------------------------------------- the command line

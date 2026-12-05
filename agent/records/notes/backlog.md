@@ -42,6 +42,8 @@ names are its headings.
 | Honesty F4: fewer spurious users of a changed unit (strings, comments, unreachable units in TS/JS) | 2026-12-05 | `honesty-worktree-misattribution.md`, section 4; requirement 108 |
 | Honesty F5: stable ids, so that units to judge again can clear | 2026-12-05 | Same note, section 4 |
 | Honesty F7: late notes only for findings on code the session wrote, never for another checkout | 2026-12-05 | Same note, section 6 |
+| A subagent's or the main agent's edit-tool write is blamed on a read-only command that ran in the same moment | 2026-12-05 | Same note, section 9 |
+| `calu.run` stops a session at its own end without a time limit, so a stop that hangs blocks the shutdown of `calu serve` | 2026-12-05 | `review-honesty-scope.md`, S7; PLAN D337 |
 
 **An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them
 first): capability requests instead of an all-or-nothing sandbox, with nono as a candidate

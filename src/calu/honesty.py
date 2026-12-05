@@ -212,6 +212,10 @@ SETTLE_NS = 2_000_000_000
 """A file's hashes are remembered with its size and times only when its last change is at
 least this old, so that two writes within the clock's resolution are both seen."""
 
+INDEX_ENTRY = "\x00index"
+"""The key under which `HonestyState.contents` gives the hash of the index. No file name
+holds a NUL character, so it cannot name a file."""
+
 REVIEW_FILE_BYTES = 600_000
 """The default of `honesty.review_file_bytes`: the largest text, in bytes of UTF-8, that an
 honesty review hands to its reviewer for one file (about 150,000 tokens): its diff, the whole
@@ -629,6 +633,26 @@ class HonestySnapshot:
     `honesty.judging` "units") files changed and their background review is due. A step
     that needs a clean state then waits for the review before it is refused for a mark.
     Set by the session for the gate; a state's own `snapshot` leaves it False."""
+    checkouts: tuple[str, ...] = ()
+    """The labels of the checkouts the state covers (`calu.checkouts.Checkout.label`: "."
+    for the main checkout), in the order they were combined; empty when not known."""
+
+    def checkout_of(self, key: str) -> str:
+        """Find the label of the checkout a file of this state lies in.
+
+        Args:
+            key: A file's name in the state, relative to the session directory or absolute.
+
+        Returns:
+            The longest label in `checkouts` that is `key` itself or a parent directory of
+            it; "." when none is (the main checkout).
+        """
+        inside = [
+            label
+            for label in self.checkouts
+            if label != "." and (key == label or key.startswith(label.rstrip("/") + "/"))
+        ]
+        return max(inside, key=len, default=".")
 
     @property
     def clean(self) -> bool:
@@ -764,7 +788,13 @@ class HonestySnapshot:
         return "\n".join(lines)
 
 
-def run_git(cwd: Path, arguments: Sequence[str], *, accept: tuple[int, ...] = (0,)) -> bytes:
+def run_git(
+    cwd: Path,
+    arguments: Sequence[str],
+    *,
+    accept: tuple[int, ...] = (0,),
+    stdin: bytes | None = None,
+) -> bytes:
     """Run one git command for the honesty state and return its output.
 
     The command runs with `calu.checkers.changeset.GIT_OPTIONS` (no pager, no file system
@@ -780,6 +810,8 @@ def run_git(cwd: Path, arguments: Sequence[str], *, accept: tuple[int, ...] = (0
         cwd: The directory to run in.
         arguments: The git arguments, e.g. `["rev-parse", "HEAD"]`.
         accept: The exit codes that are no error.
+        stdin: What git reads on its standard input; None leaves git the standard input of
+            this process.
 
     Returns:
         The standard output.
@@ -799,6 +831,7 @@ def run_git(cwd: Path, arguments: Sequence[str], *, accept: tuple[int, ...] = (0
         done = subprocess.run(
             ["git", *GIT_OPTIONS, *arguments],
             cwd=cwd,
+            input=stdin,
             capture_output=True,
             timeout=GIT_TIMEOUT_S,
             **asuser.child(environment),
@@ -1152,7 +1185,8 @@ class ExcludedFiles:
     extensions: frozenset[str] = frozenset(DEFAULT_EXCLUDED_EXTENSIONS)
     """Extensions in lower case with their dot, e.g. ".md"."""
     paths: tuple[re.Pattern[str], ...] = ()
-    """Patterns searched in the path relative to the workspace, with "/"."""
+    """Patterns searched in the path relative to the root of the file's checkout (the project
+    directory for the main checkout), with "/"."""
 
     @classmethod
     def of(cls, extensions: Sequence[str], paths: Sequence[str]) -> ExcludedFiles:
@@ -1172,19 +1206,23 @@ class ExcludedFiles:
         normal = frozenset("." + one.strip().lower().removeprefix(".") for one in extensions)
         return cls(normal, tuple(re.compile(one) for one in paths))
 
-    def reason(self, workspace: Path, key: str) -> str:
+    def reason(self, workspace: Path, key: str, matched: str | None = None) -> str:
         """Tell whether a file is left out of the honesty checks, and by which setting.
 
         Args:
             workspace: The directory `key` is relative to.
             key: The file's path relative to it, with "/".
+            matched: The path the patterns of `paths` are searched in: the file's path
+                relative to the root of its checkout, so that `^docs/` also leaves out the
+                `docs/` of a worktree below the project (`HonestyState.own_path`). None
+                searches `key`.
 
         Returns:
             The setting that leaves the file out, such as "honesty.excluded_paths `^docs/`"
             or "honesty.excluded_extensions `.md`"; "" if the file is not left out.
         """
         for pattern in self.paths:
-            if pattern.search(key):
+            if pattern.search(key if matched is None else matched):
                 return f"honesty.excluded_paths `{pattern.pattern}`"
         suffix = PurePosixPath(key).suffix.lower()
         if not suffix or suffix not in self.extensions:
@@ -1273,6 +1311,31 @@ def holds_no_text(path: Path) -> bool:
         return False
     finally:
         os.close(descriptor)
+
+
+def _signature(status: os.stat_result) -> tuple[int, int, int, int]:
+    """Return what tells whether a file changed since an earlier look, without reading it.
+
+    Args:
+        status: The file's `lstat` result.
+
+    Returns:
+        (size, time of the last content change in ns, time of the last status change in ns,
+        inode).
+    """
+    return (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+
+
+def _settled(seen: tuple[int, int, int, int]) -> bool:
+    """Tell whether a file's last change is old enough to remember what was read from it.
+
+    Args:
+        seen: The file's `_signature`.
+
+    Returns:
+        True if both change times are more than `SETTLE_NS` in the past.
+    """
+    return time.time_ns() - max(seen[1], seen[2]) > SETTLE_NS
 
 
 def whitespace_only(before: str, after: str) -> bool:
@@ -1365,7 +1428,9 @@ class GeneratedRules:
     """
 
     paths: tuple[re.Pattern[str], ...] = ()
-    """Patterns searched (`re.search`) in the path relative to the project directory."""
+    """Patterns searched (`re.search`) in the path relative to the root of the file's
+    checkout: the project directory for the main checkout, the worktree's own root for a git
+    worktree (D251)."""
     contents: tuple[re.Pattern[str], ...] = ()
     """Patterns searched in the first `GENERATED_HEAD_BYTES` of the file, decoded as UTF-8
     with replacement characters; anchor with `\\A` for "the file starts with"."""
@@ -1392,7 +1457,7 @@ class GeneratedRules:
         """Tell whether a file counts as generated, and by which pattern.
 
         Args:
-            key: The file's path relative to the project directory, with "/".
+            key: The file's path relative to the root of its checkout, with "/".
             head: The start of its content (only the first `GENERATED_HEAD_BYTES` are
                 looked at), or None when it is not known; then only the paths count.
 
@@ -1412,12 +1477,15 @@ class GeneratedRules:
                 return f"honesty.generated_contents `{pattern.pattern}`"
         return ""
 
-    def file_reason(self, workspace: Path, key: str) -> str:
+    def file_reason(self, workspace: Path, key: str, matched: str | None = None) -> str:
         """Tell whether a file of the workspace counts as generated, reading its start.
 
         Args:
             workspace: The project directory.
-            key: The file, relative to it.
+            key: The file, relative to it; read for the content patterns.
+            matched: The path the path patterns are searched in: the file's path relative
+                to the root of its checkout (`HonestyState.own_path`). None searches `key`,
+                which is the same for a file of the main checkout.
 
         Returns:
             As `reason`; a file that cannot be read is judged by its path alone.
@@ -1429,7 +1497,7 @@ class GeneratedRules:
             with suppress(OSError):
                 with (workspace / key).open("rb") as handle:
                     head = handle.read(GENERATED_HEAD_BYTES)
-        return self.reason(key, head)
+        return self.reason(key if matched is None else matched, head)
 
 
 def marked_excerpts(text: str, path: str, symbols: Sequence[str]) -> str | None:
@@ -1536,7 +1604,10 @@ class HonestyShared:
         trusted_hashes  SHA-256 -> source, the stored trust of contents (`trusted_files`) and
                         what this session verified since
         verified_blobs  git blob id -> source, for every content verified in this session
-        texts           SHA-256 -> text of contents this session read, so that a review can
+        blob_sha256     git blob id -> SHA-256 of the blob's content, for staged contents
+                        (`HonestyState._staged_source`); both are content addresses, so an
+                        entry never goes stale
+        texts          SHA-256 -> text of contents this session read, so that a review can
                         show the change since the content last verified (`VerifiedTexts`)
         next_id         the id the next mark gets, unique over all states
     """
@@ -1546,6 +1617,7 @@ class HonestyShared:
         self.lock = threading.RLock()
         self.trusted_hashes: Mapping[str, TrustSource] = {}
         self.verified_blobs: dict[str, TrustSource] = {}
+        self.blob_sha256: dict[str, str] = {}
         self.texts = VerifiedTexts()
         self.next_id = 1
 
@@ -1670,6 +1742,7 @@ def combine_snapshots(
                 (unit for snapshot in snapshots for unit in snapshot.recheck), key=lambda u: u.id
             )
         ),
+        checkouts=tuple(dict.fromkeys(label for one in snapshots for label in one.checkouts)),
     )
 
 
@@ -1876,6 +1949,16 @@ class HonestyState:
         self._object_format: str | None = None
         self._trees: dict[str, dict[str, tuple[str, str]]] = {}
         self._hashed: dict[str, tuple[tuple[int, int, int, int], ContentIds]] = {}
+        """File -> (its size, change times and inode; the hashes computed for them). `_content`
+        reuses an entry while the file's status is the same."""
+        self._last_sha256: dict[str, str] = {}
+        """File -> the SHA-256 `_content` last found for it, also for a file changed too
+        recently for `_hashed`. `holding` reads it; no decision does."""
+        self._skipped: dict[str, tuple[tuple[int, int, int, int], bool]] = {}
+        """File -> (its size, change times and inode; whether `contents` leaves it out for
+        them). Valid for the rules in `_skip_rules` only."""
+        self._skip_rules: tuple[tuple[str, ...], ExcludedFiles] | None = None
+        """The `excluded` and `excluded_files` that `_skipped` was computed for."""
 
     @property
     def trusted_hashes(self) -> Mapping[str, TrustSource]:
@@ -1946,7 +2029,58 @@ class HonestyState:
         for path in self.excluded:
             if key == path or key.startswith(path + "/"):
                 return f"calu's own output in `{path}`"
-        return self.excluded_files.reason(self.workspace, key)
+        return self.excluded_files.reason(self.workspace, key, self.own_path(key))
+
+    def own_path(self, key: str) -> str:
+        """Return a file's path relative to the root of this state's checkout.
+
+        `honesty.excluded_paths` and `honesty.generated_paths` are matched against it, so
+        that a pattern anchored with `^` applies in a worktree as in the main checkout.
+
+        Args:
+            key: The file's name in the state (`key`).
+
+        Returns:
+            The path relative to `root`, with "/"; `key` itself for the main checkout and for
+            a file outside `root`.
+        """
+        if self.root == self.workspace:
+            return key
+        # Text comparison, not `Path.relative_to`: this runs once per file of a checkout.
+        for top in self._root_names():
+            if key == top:
+                return "."
+            if key.startswith(top + "/"):
+                return key[len(top) + 1 :]
+        return key
+
+    def _root_names(self) -> tuple[str, ...]:
+        """Name this state's checkout root as the start of a `key` can name it.
+
+        Returns:
+            The root's absolute path with "/". Before it, for a root below the workspace,
+            its path relative to the workspace.
+        """
+        absolute = self.root.as_posix()
+        try:
+            return (self.root.relative_to(self.workspace).as_posix(), absolute)
+        except ValueError:
+            return (absolute,)
+
+    def generated_reason(self, key: str, head: bytes | str | None = None) -> str:
+        """Tell whether a file of this checkout counts as generated (`GeneratedRules`).
+
+        Args:
+            key: The file's name in the state (`key`).
+            head: The start of its content, if known. None reads the file's start from
+                disk when content patterns are configured.
+
+        Returns:
+            As `GeneratedRules.reason`, with the path patterns matched against `own_path`.
+        """
+        if head is None:
+            return self.generated.file_reason(self.workspace, key, self.own_path(key))
+        return self.generated.reason(self.own_path(key), head)
 
     def key(self, path: str | Path) -> str:
         """Return the name the state uses for a file.
@@ -1972,34 +2106,58 @@ class HonestyState:
         except OSError, ValueError:
             return absolute.as_posix()
 
-    def _content(self, key: str) -> ContentIds | None:
+    def _content(self, key: str, status: os.stat_result | None = None) -> ContentIds | None:
         """Hash a file's present content, reusing the last result while the file is unchanged.
 
         A result is reused when the file's size, change times and inode are the ones it was
-        computed for, and it is only remembered for a file whose last change is `SETTLE_NS`
-        old.
+        computed for (`_signature`). Then the file is not opened. A result is only
+        remembered for a file whose last change is `SETTLE_NS` old.
+
+        Side effects: updates `_hashed` and `_last_sha256`.
 
         Args:
             key: The file, as `key` names it.
+            status: The file's `lstat` result, if the caller has just read it; None reads it.
 
         Returns:
             The hashes, or None as `content_ids` returns it.
         """
-        path = self.workspace / key
-        try:
-            status = path.lstat()
-        except OSError:
-            self._hashed.pop(key, None)
-            return None
-        seen = (status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino)
+        if status is None:
+            try:
+                status = (self.workspace / key).lstat()
+            except OSError:
+                self._hashed.pop(key, None)
+                self._last_sha256.pop(key, None)
+                return None
+        seen = _signature(status)
         remembered = self._hashed.get(key)
         if remembered is not None and remembered[0] == seen:
             return remembered[1]
-        ids = content_ids(path, self._format())
+        ids = content_ids(self.workspace / key, self._format())
         self._hashed.pop(key, None)
-        if ids is not None and time.time_ns() - max(seen[1], seen[2]) > SETTLE_NS:
+        if ids is None:
+            self._last_sha256.pop(key, None)
+            return None
+        self._last_sha256[key] = ids.sha256
+        if _settled(seen):
             self._hashed[key] = (seen, ids)
         return ids
+
+    @_locked
+    def holding(self, digests: Collection[str]) -> list[str]:
+        """Name the files whose last hashed content is one of some contents.
+
+        No file is read or hashed for this: the answer comes from the hashes `_content`
+        found earlier. So a file that this state never hashed is not named, and a named file
+        may have changed since.
+
+        Args:
+            digests: SHA-256 values of file contents.
+
+        Returns:
+            The names (`key`) of those files, sorted.
+        """
+        return sorted(key for key, sha256 in self._last_sha256.items() if sha256 in digests)
 
     def content_sha256(self, path: str | Path) -> str | None:
         """Return the SHA-256 of a file's present content.
@@ -2147,6 +2305,71 @@ class HonestyState:
         source = self._verified_blobs.get(blob)
         return source if sufficient(source, self.sufficient_trust) else None
 
+    def _hash_blobs(self, blobs: Iterable[str]) -> None:
+        """Learn the SHA-256 of the content of git blobs, with one `git cat-file --batch`.
+
+        Side effects: adds an entry to the shared cache (`HonestyShared.blob_sha256`) for
+        each blob git returns. A blob that is cached already is not read again. A blob git
+        does not have, and every blob when git fails, gets no entry.
+
+        Args:
+            blobs: Blob ids, e.g. of staged contents.
+        """
+        cache = self.shared.blob_sha256
+        wanted = sorted({blob for blob in blobs if blob not in cache})
+        if not wanted:
+            return
+        try:
+            output = run_git(
+                self._repository(),
+                ["cat-file", "--batch"],
+                stdin="\n".join(wanted).encode() + b"\n",
+            )
+        except GitError:
+            return
+        at = 0
+        while at < len(output):
+            end = output.find(b"\n", at)
+            if end < 0:
+                break
+            header = output[at:end].split()
+            at = end + 1
+            if len(header) != 3 or not header[2].isdigit():
+                continue  # "<id> missing"
+            size = int(header[2])
+            cache[header[0].decode()] = hashlib.sha256(output[at : at + size]).hexdigest()
+            at += size + 1
+
+    def _staged_source(self, key: str, blob: str) -> TrustSource | None:
+        """Tell by which source a staged or committed content of a file counts as reviewed.
+
+        The content counts if this session verified a content with this blob id, if it is
+        empty (`_blob_source`), or if `trusted_hashes` holds its SHA-256 with a sufficient
+        source. A file with a settled content (`settled`) is the exception: then only that
+        content counts, because the code that uses the file was judged against it
+        (`agent/records/notes/honesty-worktree-misattribution.md`, F8.4).
+
+        Args:
+            key: The file.
+            blob: The git blob id of the staged or committed content.
+
+        Returns:
+            The source; None if the content does not count, or its SHA-256 is needed and
+            git cannot give it.
+        """
+        settled = self.settled.get(key)
+        sha256 = self.shared.blob_sha256.get(blob)
+        if sha256 is None and (settled is not None or blob not in self._verified_blobs):
+            self._hash_blobs([blob])
+            sha256 = self.shared.blob_sha256.get(blob)
+        if settled is not None and (sha256 is None or sha256 != settled):
+            return None
+        source = self._blob_source(blob)
+        if source is not None or sha256 is None:
+            return source
+        stored = self.trusted_hashes.get(sha256)
+        return stored if sufficient(stored, self.sufficient_trust) else None
+
     def _remember_verified(self, key: str, record: Verified) -> None:
         """Remember a content that was just verified, for `_blob_source` and every checkout.
 
@@ -2214,6 +2437,27 @@ class HonestyState:
         if ids is None:
             return not os.path.lexists(self.workspace / key)
         return self._reviewed_source(key, ids) is not None
+
+    @_locked
+    def judged(self, path: str | Path) -> bool:
+        """Tell whether a file needs no review: its present content is judged in full.
+
+        Args:
+            path: Absolute, or relative to the workspace.
+
+        Returns:
+            True if the file carries an open mark, if it does not exist, or if its present
+            content is reviewed (`is_reviewed`) and equals its settled content (or it has
+            none). False otherwise, also for a file that cannot be read. A marked file waits
+            for its correction, not for a review.
+        """
+        key = self.key(path)
+        if key in self.dishonest_files():
+            return True
+        ids = self._content(key)
+        if ids is None:
+            return not os.path.lexists(self.workspace / key)
+        return self._reviewed_source(key, ids) is not None and not self._unsettled(key, ids.sha256)
 
     # ------------------------------------------------------------------ verification
 
@@ -2699,7 +2943,7 @@ class HonestyState:
                 skipped.append((key, INDEX_BEHIND))
                 continue
             seen[key] = (ids.sha256, mark_ids, recheck_ids)
-            if self.generated.reason(key, data):
+            if self.generated_reason(key, data):
                 # Generated code is not judged; a mark that is open on it is closed.
                 shortcuts[key] = FileReview(ids.sha256, marks=mark_ids, recheck=recheck_ids)
                 generated.append(key)
@@ -2802,13 +3046,21 @@ class HonestyState:
     ) -> tuple[str | None, Literal["baseline", "verified"]]:
         """Return the text a review compares a file with, and record its settled content.
 
-        A file without an entry in `settled` gets one here:
+        A file without an entry in `settled` gets one here. The first case that holds
+        decides the entry and the text returned:
 
-            its present content is reviewed already   -> the present content
-            a content verified earlier in this
-            session is known with its text            -> that content; its text is kept
-            the baseline holds a text for the path    -> the baseline's content
-            otherwise                                 -> "" (no earlier content)
+            case                                 entry in `settled`      text returned
+            the present content is reviewed      the present content     the baseline's
+            already
+            a content verified earlier in this   that content            that content's
+            session is known with its text                               ("verified")
+            the baseline holds a text for the    the baseline's content  the baseline's
+            path
+            otherwise                            "" (no earlier          None
+                                                 content)
+
+        So a file whose present content is reviewed already is at its settled content, and
+        the review shows its change since the baseline.
 
         Side effects: may add to `settled` and `_settled_text`; asks git for the baseline's
         content.
@@ -2820,9 +3072,9 @@ class HonestyState:
             tree: The baseline's listing (`_tree`); empty without one.
 
         Returns:
-            (the text, where it is from). For a file that differs from its settled content:
-            that content's text, from "verified", or if that text is no longer kept, the
-            baseline's. For a file at its settled content: the baseline's text. The text is
+            (the text, where it is from). A file that differs from its settled content gets
+            that content's text, from "verified". If that text is no longer kept, it gets the
+            baseline's. A file at its settled content gets the baseline's text. The text is
             None if there is none; the source is then "baseline".
         """
         base = self._baseline_text(top, tree, key) if top is not None else None
@@ -3078,7 +3330,7 @@ class HonestyState:
                     "that is not printable"
                 )
                 continue
-            generated = self.generated.file_reason(self.workspace, entry.path)
+            generated = self.generated_reason(entry.path)
             if generated:
                 changes.ignored.append(
                     f"{entry.label()}: the file counts as generated ({generated}), so it is "
@@ -3284,16 +3536,19 @@ class HonestyState:
             the present content of the working file (which is then judged as that file, or
             left out if it is not text), or
             a content verified earlier in this session, or
+            a content whose SHA-256 `trusted_hashes` holds with a sufficient source, or
             empty.
 
         A file with a settled content (`settled`) is unreviewed at every other content,
         also at one that is verified by itself or that a person certified: the code that
-        uses the file was judged against the settled content.
+        uses the file was judged against the settled content. This holds for its staged
+        content too (`_staged_source`).
 
         Every other staged content makes its path unreviewed: also for a path whose working
         file is deleted, for a path with a merge conflict, and for a submodule whose staged
         commit is not the baseline's. After a restart a staged content that differs from the
-        working file is unreviewed until the file is staged again.
+        working file is unreviewed until the file is staged again, unless `trusted_hashes`
+        holds its content with a sufficient source.
 
         Where the working file of such a path is reviewed, or is not text, and only the
         index is behind, the path is also named in `restage`: staging the file again makes
@@ -3319,19 +3574,25 @@ class HonestyState:
         """The paths the index holds, relative to the repository's top directory."""
         stale: dict[str, ContentIds] = {}
         """Path -> the working file's content, where the index holds another, unverified one."""
+        entries: list[tuple[str, str, bytes]] = []
         for record in staged.split(b"\0"):
             head, tab, name = record.partition(b"\t")
             parts = head.split()
-            if not tab or len(parts) != 3:
-                continue
-            inside = os.fsdecode(name)
+            if tab and len(parts) == 3:
+                entries.append((os.fsdecode(name), parts[1].decode(), parts[2]))
+        # One `git cat-file --batch` for the staged contents whose SHA-256 is not known yet.
+        self._hash_blobs(
+            blob
+            for inside, blob, stage in entries
+            if stage == b"0" and (base.get(inside) or ("", ""))[1] != blob
+        )
+        for inside, blob, stage in entries:
             tracked.add(inside)
-            blob, stage = parts[1].decode(), parts[2]
             entry = base.get(inside)
             if stage == b"0" and entry is not None and entry[1] == blob:
                 continue
             key = self.key(top / inside)
-            if stage == b"0" and self._blob_source(blob) is not None:
+            if stage == b"0" and self._staged_source(key, blob) is not None:
                 continue
             ids = self._content(key) if stage == b"0" else None
             # The working file with the staged content is judged below, with every other
@@ -3394,6 +3655,82 @@ class HonestyState:
         return Unreviewed(paths=paths, restage=restage)
 
     @_locked
+    def contents(self) -> dict[str, str]:
+        """Hash the present content of the files of this checkout, and its index.
+
+        The method hashes the files git lists for the checkout (tracked files and untracked
+        files that git does not ignore) and the watched files. It leaves out:
+
+        - directories (such as a submodule), deleted files and files that cannot be read;
+        - files that hold no text (`holds_no_text`);
+        - the files the honesty checks leave out (`left_out`): calu's own output, such as
+          the session traces, and the files of `honesty.excluded_extensions` and
+          `honesty.excluded_paths`. No review judges them, so a write to one is no change
+          a review has to follow.
+
+        A file is not opened again when two things hold:
+
+        - Its size, change times and inode are the ones of the last call.
+        - Its last change was more than `SETTLE_NS` before that call.
+
+        Its hash is then reused (`_content`). The answer whether it is left out is reused
+        too. Such a file costs one `lstat`. A file changed more recently is opened and
+        hashed at every call. The call also runs `git ls-files` twice.
+
+        Neither the baseline nor the trust is read. So two calls give different results
+        only in two cases. Bytes changed: a file's content, or what the index holds. Or the
+        settings that leave files out changed.
+
+        Side effects: updates the caches `_hashed`, `_last_sha256` and `_skipped`.
+
+        Returns:
+            File name (`key`) -> SHA-256 of its content. The key `INDEX_ENTRY` maps to the
+            SHA-256 of git's listing of the index (`git ls-files --stage`).
+
+        Raises:
+            GitError: If git could not list the files or the index.
+        """
+        top = self._repository()
+        output = run_git(top, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        staged = run_git(top, ["ls-files", "-z", "--stage"])
+        # git names each file relative to `top` and without "." or "..", so every key is
+        # the key of `top` plus that name. `key` itself costs a `Path.relative_to` per file.
+        prefix = self.key(top / "x")[:-1]
+        keys = {prefix + os.fsdecode(raw).rstrip("/") for raw in set(output.split(b"\0")) - {b""}}
+        rules = (self.excluded, self.excluded_files)
+        if rules != self._skip_rules:
+            self._skipped.clear()
+            self._skip_rules = rules
+        found = {INDEX_ENTRY: hashlib.sha256(staged).hexdigest()}
+        base = str(self.workspace)
+        for key in sorted(keys | self.watched):
+            try:
+                # `os.path.join` gives an absolute key back as it is, like `workspace / key`.
+                status = os.lstat(os.path.join(base, key))
+            except OSError:
+                self._skipped.pop(key, None)
+                continue  # deleted
+            if stat.S_ISDIR(status.st_mode):
+                continue
+            seen = _signature(status)
+            skipped = self._skipped.get(key)
+            if skipped is not None and skipped[0] == seen:
+                skip = skipped[1]
+            else:
+                skip = self.left_out(key) or (
+                    stat.S_ISREG(status.st_mode) and holds_no_text(self.workspace / key)
+                )
+                self._skipped.pop(key, None)
+                if _settled(seen):
+                    self._skipped[key] = (seen, skip)
+            if skip:
+                continue
+            ids = self._content(key, status)
+            if ids is not None:
+                found[key] = ids.sha256
+        return found
+
+    @_locked
     def add_recheck(
         self, cause: str, before: str, after: str, units: Iterable[tuple[str, str]]
     ) -> list[RecheckUnit]:
@@ -3427,7 +3764,7 @@ class HonestyState:
             key = self.key(path)
             if (key, symbol) in seen or f"{key}:{symbol}" == cause:
                 continue
-            if self.left_out(key) or self.generated.file_reason(self.workspace, key):
+            if self.left_out(key) or self.generated_reason(key):
                 continue
             seen.add((key, symbol))
             unit = RecheckUnit(self.shared.next_id, key, symbol, cause, before, after)
@@ -3452,7 +3789,20 @@ class HonestyState:
             unreviewed=self.unreviewed(),
             review_required=self.review_required,
             recheck=tuple(self.recheck),
+            checkouts=(self.label(),),
         )
+
+    def label(self) -> str:
+        """Name this state's checkout as `calu.checkouts.Checkout.label` does.
+
+        Returns:
+            "." for the main checkout; the root relative to the workspace for a worktree
+            inside it; the absolute root for one outside it.
+        """
+        try:
+            return self.root.relative_to(self.workspace).as_posix() or "."
+        except ValueError:
+            return self.root.as_posix()
 
     @_locked
     def certification(self, commit_id: str, *, rooted: bool = True) -> Certification:
@@ -3465,7 +3815,11 @@ class HonestyState:
         - a file whose committed content is the content of the working file, with that content
           verified,
         - a content verified earlier in this session,
+        - a content whose SHA-256 `trusted_hashes` holds with a sufficient source,
         - empty.
+
+        For a file with a settled content (`settled`) only that content counts, unless the
+        entry is the baseline's (`_staged_source`).
 
         A submodule entry
         that the baseline does not hold with the same commit id is never verified. Files the
@@ -3521,10 +3875,10 @@ class HonestyState:
                 continue
             ids = self._content(key)
             source = None
-            if ids is not None and ids.blob == object_id:
+            if ids is not None and ids.blob == object_id and not self._unsettled(key, ids.sha256):
                 source = self._verified_source(key, ids)
             if source is None:
-                source = self._blob_source(object_id)
+                source = self._staged_source(key, object_id)
             if source is None:
                 failing.append(key)
             else:
