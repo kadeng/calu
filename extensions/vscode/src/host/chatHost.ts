@@ -1137,7 +1137,8 @@ export class ChatHost implements Disposable {
    *   - On `turn.result`, and on `usage.update` at most every `USAGE_REFRESH_MS`, asks the
    *     session for its usage (`usage.get`, via `refreshUsage`).
    *   - Shows a notification for an escalation (unless the notification mode is "off") and, in
-   *     mode "all", for a finished turn, in both cases only while the chat is not visible.
+   *     mode "all", for a finished turn. Both appear only while the person cannot see the chat.
+   *     That is the case when the chat is not visible or the window lacks the focus (`chatUnseen`).
    *     With several chats (`HostUi.paneName`) the notification names the folder. Its button
    *     ("Show" for an escalation, "Open" for a finished turn) brings this chat into view
    *     (`present`).

@@ -88,7 +88,8 @@ runs on the checkers' word. `permission_mode_error` makes the next `set_permissi
 as a refused mode would.
 
 Messages sent with priority "next" during a turn are taken in after the current action (a
-`UserInput` event); "later" messages start their own turn after the current one.
+`UserInput` event); "later" messages start their own turn after the current one. With
+`FakeScript.join_waiting`, "later" messages that wait together start one turn, as one message.
 """
 
 import itertools
@@ -158,6 +159,13 @@ class FakeScript(BaseModel):
     turns: list[list[dict[str, Any]]] = Field(default_factory=list)
     permission_mode: str = "auto"
     """The permission mode the runner starts in, as calu's default start gives it."""
+    join_waiting: bool = False
+    """Whether user messages that wait together are taken in as one, as Claude Code does.
+
+    Measured with CLI 2.1.337. When the runner takes in a user message, the user messages
+    already waiting behind it are joined to it, with a newline between two. Their images
+    follow its own. One `UserInput` and one turn report them all (`FakeRunner._join_waiting`).
+    Off: each message is taken in on its own."""
 
     @classmethod
     def load(cls, path: Path) -> FakeScript:
@@ -314,11 +322,21 @@ class FakeRunner:
                 if self.permission_mode is not None:
                     await sink(PermissionModeChanged(mode=self.permission_mode))
                 self._ready.set()
-                async for text, images in self._receive:
+                lookahead: tuple[str | None, list[ChatImage]] | None = None
+                while True:
+                    if lookahead is not None:
+                        (text, images), lookahead = lookahead, None
+                    else:
+                        try:
+                            text, images = await self._receive.receive()
+                        except anyio.EndOfStream:
+                            break
                     if text is not None:
                         own = text in self._own_notes
                         if own:
                             self._own_notes.remove(text)
+                        elif self.script.join_waiting:
+                            text, images, lookahead = self._join_waiting(text, images)
                         await sink(
                             UserInput(
                                 text=text,
@@ -338,6 +356,35 @@ class FakeRunner:
                         await self._turn(FOLLOW_UP, gate, sink)
         finally:
             self._sink = None
+
+    def _join_waiting(
+        self, text: str, images: list[ChatImage]
+    ) -> tuple[str, list[ChatImage], tuple[str | None, list[ChatImage]] | None]:
+        """Join the user messages already waiting in the input to the one taken in now.
+
+        Takes from the input, without waiting, every message that is waiting now, up to the
+        first one that is not a user message: the signal that a detached subagent ended, or a
+        note of `send_note`. That one is handed back to be taken in next.
+
+        Args:
+            text: The text of the user message taken in now.
+            images: Its images.
+
+        Returns:
+            The joined text (the texts with a newline between two), all their images in
+            order, and the message taken from the input that was not joined (None if there
+            was none).
+        """
+        texts, joined_images = [text], list(images)
+        while True:
+            try:
+                item = self._receive.receive_nowait()
+            except anyio.WouldBlock, anyio.EndOfStream:
+                return "\n".join(texts), joined_images, None
+            if item[0] is None or item[0] in self._own_notes:
+                return "\n".join(texts), joined_images, item
+            texts.append(item[0])
+            joined_images.extend(item[1])
 
     async def wait_ready(self) -> None:
         """Return once `run` has started."""

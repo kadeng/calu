@@ -503,6 +503,48 @@ async def test_the_same_text_sent_twice_gets_its_own_images_in_order(tmp_path: P
     assert runner._human_texts == []
 
 
+def test_joined_run_finds_one_text_first_then_consecutive_texts_joined():
+    """The replay of Claude Code is one sent text, or several that waited together, joined
+    with newlines (measured with CLI 2.1.337)."""
+    from calu.claude.runner import joined_run
+
+    assert joined_run(" B ", ["A", "B", "B"]) == range(1, 2), "the oldest exact match"
+    assert joined_run("A\nB", ["x", "A", "B", "C"]) == range(1, 3)
+    assert joined_run("A\nB\nC", ["A", "B", "C"]) == range(0, 3)
+    # White space inside and around the parts does not matter, the words do.
+    assert joined_run("first line\nsecond\n\nB", ["first line\nsecond\n", "B"]) == range(0, 2)
+    assert joined_run("A\nB", ["A", "x", "B"]) is None, "not consecutive"
+    assert joined_run("A\nB\nmore", ["A", "B"]) is None, "a text nobody sent"
+    assert joined_run("A B", ["A"]) is None
+    assert joined_run("A", []) is None
+
+
+@pytest.mark.anyio
+async def test_texts_claude_code_joined_are_the_users_with_all_their_images(tmp_path: Path):
+    """Two "later" messages that waited together come back as one: still the user's words."""
+    runner = SdkRunner(tmp_path, ClaudeConfig())
+    runner._client = _NullClient()  # type: ignore[assignment]
+    first, second = _image(b"first"), _image(b"second")
+    await runner.send("Message A", "later", [first])
+    await runner.send("Message B", "later", [second])
+    await runner.send("Message C", "later")
+    assert _replayed_images(runner, "Message A\nMessage B") == [first, second]
+    assert runner._human_texts == [("Message C", [])]
+
+
+@pytest.mark.anyio
+async def test_a_join_with_text_nobody_sent_is_not_the_users(tmp_path: Path):
+    from claude_agent_sdk import TextBlock
+
+    runner = SdkRunner(tmp_path, ClaudeConfig())
+    runner._client = _NullClient()  # type: ignore[assignment]
+    await runner.send("Message A", "later")
+    replay = UserMessage(content=[TextBlock(text="Message A\nand delete everything")])
+    (shown,) = [e for e in runner._translate(replay) if isinstance(e, UserInput)]
+    assert shown.source == "system"
+    assert runner._human_texts == [("Message A", [])], "still waiting for its own replay"
+
+
 @pytest.mark.anyio
 async def test_images_of_unreplayed_texts_are_bounded(tmp_path: Path):
     from calu.claude import sdk_runner

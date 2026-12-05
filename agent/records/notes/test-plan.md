@@ -2084,3 +2084,45 @@ Not run:
   wizard's of AL, moved);
 - the plugin's skill in a real calu session as another user (`--user dev`). The plugin's
   directory must be readable for that user.
+
+### AN. Queued messages that stayed "Pending" (2026-12-05, `main`)
+
+The owner's report: in the VSCode chat, some queued messages stayed on screen after Claude had
+read them. calu removes a pending entry only when Claude Code replays a user message with its
+text (`Session._take_from_queue`).
+
+Measured with Claude Code 2.1.337 and Haiku in the UI-testing desktop, by driving `SdkRunner`
+alone (throwaway scripts, removed):
+
+| Case | Replay |
+|---|---|
+| AN1. Two "later" messages written while a tool call runs | **one** user message, the two texts joined with a newline; before the fix its source was "system" and both entries stayed pending |
+| AN2. A "next" message written during a tool-free answer, then a "later" one at its turn's end | two messages, in order, each its own turn |
+| AN3. Two "next" messages during a tool call | two messages |
+| AN4. A note of calu's (`send_note`) and a user "next" message during a tool call | two messages, the note "system", the user's "user" |
+| AN5. While idle, a user "later" message and a note at once | two messages, each its own turn |
+
+The fix: `joined_run` (`calu.claude.runner`) recognises a join of consecutive sent texts, in
+the runner (`_user_source`: the joined text is the user's, with all its images) and in the
+session (all its entries leave the queue). `Session._drop_unseen` removes a written message
+whose replay was not recognised by the end of the next turn, with a `log` warning.
+
+In the VSCode extension against the real `calu serve` (Haiku):
+
+| Case | Before the fix | After the fix |
+|---|---|---|
+| AN6. Two messages queued during a long answer, "Send now" on the first | ok: the turn is interrupted, the sent one gets its turn, then the other; nothing stays pending | ok, the same |
+| AN7. Two messages queued, neither sent at once | ok: each its own turn after the answer | not run again |
+| AN8. A message sent with Enter just after a turn ended while Claude Code starts the next turn by itself (an injected message waits), then a held one | - | not reached: the poll of the session's state (`calu sessions`, about 2.3 s) was slower than the window (about 2 s); both messages went separately and left the list |
+
+The owner's sequence (one queued, a second queued and sent at once) did not reproduce the
+defect before the fix. calu holds queued messages and writes them one at a time (D283). The
+join needs two "later" messages that wait together. Two ways lead there:
+
+- AN8: calu takes Claude Code for idle while Claude Code already starts a turn;
+- two clients send in the same moment: `send_chat` reads `busy` before it awaits the write.
+
+Automated: `tests/unit/test_sdk_runner.py` (`joined_run`; a joined replay is the user's with
+all images; a join with text nobody sent is not), `tests/unit/test_session.py` (AN8 on the fake
+runner with `FakeScript.join_waiting`: the queue ends empty; a replay that is never recognised
+leaves the queue after the next turn with a warning).

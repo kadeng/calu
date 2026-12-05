@@ -5,6 +5,7 @@ These tests use the in-memory store and a scripted runner; they touch no databas
 """
 
 from pathlib import Path
+from typing import get_args
 
 import anyio
 import pytest
@@ -27,6 +28,14 @@ STORED = Config(
 def test_the_judging_default_is_units() -> None:
     """The owner, 2026-12-05: "units" is the default way of judging honesty."""
     assert HonestyConfig().judging == "units"
+
+
+def test_the_allowed_values_are_those_of_the_configuration() -> None:
+    """`KEYS` lists the values `calu.config` accepts; a bad value's message names them."""
+    judging = HonestyConfig.model_fields["judging"].annotation
+    assert set(conversation_settings.KEYS["honesty.judging"]) == set(get_args(judging))
+    with pytest.raises(ValueError, match="these are: off, track, enforce-commit, enforce"):
+        conversation_settings.validate("honesty.mode", "strict")
 
 
 def test_parse_keeps_valid_values_and_drops_the_rest() -> None:

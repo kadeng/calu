@@ -194,6 +194,7 @@ from calu.claude.runner import (
     SideQuestionFailed,
     UsageReport,
     Verdict,
+    joined_run,
     runs_in_background,
 )
 from calu.claude.sdk_runner import AGENT_TOOLS, HOOK_TIMEOUT_S
@@ -356,8 +357,8 @@ from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
 from calu.statusbar import Statusbar
+from calu.steps import edit_place, result_summary
 from calu.steps import files_before as files_before
-from calu.steps import result_summary
 from calu.steps import workspace_relative_input as workspace_relative_input
 from calu.store import CheckerRun, ProjectSettings, SessionIdentity, SessionStore, StepDecision
 from calu.store.trust import TrustSource
@@ -496,13 +497,19 @@ LOGIN_ERROR = "please run /login"
 """Lower-case text of Claude Code's errors about a missing sign-in."""
 
 CHECKER_COMMENT_TEMPLATE = (
-    "[Review note from the {route} checker, which reviews your steps on behalf of the user] "
-    "{comment} Weigh this for your following steps; the decision is yours."
+    "[Review note from the {route} checker{about}, which reviews your steps on behalf of the "
+    "user] {comment} Weigh this for your following steps; the decision is yours."
 )
 """How a checker comment on an allowed step is framed for Claude. A reminder or a suggestion,
 not an order (the owner's principle of 2026-11-22: the checker is usually a smaller model than
 Claude). The earlier wording "Apply this to your following steps." was honored in 3 of 3 live
-runs (sitl's `spike_checker_comment.py`); this one is not measured yet."""
+runs (sitl's `spike_checker_comment.py`); this one is not measured yet.
+
+For an edit, `about` names its file and lines (`CHECKER_COMMENT_ABOUT`). Claude may send
+several edits at once, and the note must say which one it is about (the owner, 2026-12-05).
+For other steps `about` is ""."""
+CHECKER_COMMENT_ABOUT = " on your edit of {place}"
+"""The part of `CHECKER_COMMENT_TEMPLATE` that names an edit's place (`calu.steps.edit_place`)."""
 SUBAGENT_NOTE_TEMPLATE = (
     '[Review of the result of the subagent "{label}" by the subagent checker, on behalf of the '
     "user: a reminder and suggestions; weigh them, the decision is yours] {note}"
@@ -6477,6 +6484,7 @@ class Session:
             id=f"q{next(self._queue_ids)}", text=params.text, delivery=params.delivery, to=params.to
         )
         self._run_state.queue.append((queued, text))
+        self._run_state.written[queued.id] = self._run_state.turns_ended
         await self._emit_queue()
         await self._mark_busy()
 
@@ -6576,6 +6584,7 @@ class Session:
             )
         else:
             self._run_state.queue[index] = (queued.model_copy(update={"held": False}), text)
+            self._run_state.written[message_id] = self._run_state.turns_ended
         await self._emit_queue()
 
     async def send_queued_now(self, message_id: str) -> None:
@@ -6660,28 +6669,69 @@ class Session:
                 )
                 continue
             self._run_state.queue[index] = (queued.model_copy(update={"held": False}), text)
+            self._run_state.written[queued.id] = self._run_state.turns_ended
             written = True
         await self._emit_queue()
         await self._mark_busy()
 
-    async def _take_from_queue(self, text: str) -> QueuedMessage | None:
-        """Remove the oldest queued message whose sent text is `text`, then send `chat.queue`.
+    async def _take_from_queue(self, text: str) -> list[QueuedMessage]:
+        """Remove the queued messages that a user message Claude took in consists of.
 
-        Does nothing if no queued message matches.
+        Only messages written to Claude Code are candidates; a held one is not. The text is
+        either one sent text or several consecutive ones that Claude Code joined into one
+        message (`joined_run`). The matched messages are removed from the queue and from
+        `RunState.written`, then `chat.queue` is sent. Does nothing if none match.
 
         Args:
             text: The text of a user message that Claude took in.
 
         Returns:
-            The removed message as the user sent it (its `text` is the user's own text, also
-            for a message that was wrapped for a subagent); None if none matched.
+            The removed messages as the user sent them, in queue order (each `text` is the
+            user's own text, also for a message that was wrapped for a subagent); empty if
+            none matched.
         """
-        for i, (queued, sent) in enumerate(self._run_state.queue):
-            if sent.strip() == text.strip():
-                del self._run_state.queue[i]
-                await self._emit_queue()
-                return queued
-        return None
+        written = [(i, queued, sent) for i, (queued, sent) in enumerate(self._run_state.queue)]
+        written = [entry for entry in written if not entry[1].held]
+        run = joined_run(text, [sent for _, _, sent in written])
+        if run is None:
+            return []
+        taken = [written[j] for j in run]
+        for i, queued, _ in reversed(taken):
+            del self._run_state.queue[i]
+            self._run_state.written.pop(queued.id, None)
+        await self._emit_queue()
+        return [queued for _, queued, _ in taken]
+
+    async def _drop_unseen(self) -> None:
+        """Count a turn that ended, and drop the written messages whose replay never came.
+
+        A message written to Claude Code is taken in by the turn that runs when it is
+        written, or that it starts, or else by the next turn. If its replay was not
+        recognised by the end of that next turn (`_take_from_queue`), calu lost track of it:
+        Claude Code took it in a shape calu does not know. It is dropped from the queue, so
+        that it does not stay pending in the clients, and a `log` warning names it.
+
+        Side effects: increments `RunState.turns_ended`; removes the dropped messages from
+        `RunState.queue` and `RunState.written`; sends a `log` event for each and, if any was
+        dropped, `chat.queue`.
+        """
+        self._run_state.turns_ended += 1
+        ended = self._run_state.turns_ended
+        lost = {mid for mid, at in self._run_state.written.items() if at < ended - 1}
+        if not lost:
+            return
+        for queued, _ in [entry for entry in self._run_state.queue if entry[0].id in lost]:
+            await self._emit_safely(
+                Log(
+                    level="warning",
+                    message="calu did not see Claude take in a sent message and removed it "
+                    f"from the pending list: {one_line(queued.text, 200)}",
+                )
+            )
+        self._run_state.queue[:] = [e for e in self._run_state.queue if e[0].id not in lost]
+        for mid in lost:
+            del self._run_state.written[mid]
+        await self._emit_queue()
 
     async def add_comment(self, params: CommentAddParams) -> Comment:
         """Build a `Comment` from a selection, inject it into Claude's session and store it.
@@ -7082,9 +7132,12 @@ class Session:
             # Context of the main agent's call, not a message: no narration, no trace.
             notes.append(settings)
         if comment:
+            place = edit_place(step, self.workspace)
             notes.append(
                 CHECKER_COMMENT_TEMPLATE.format(
-                    route=decided.route.value, comment=disguise(comment)
+                    route=decided.route.value,
+                    about=CHECKER_COMMENT_ABOUT.format(place=place) if place else "",
+                    comment=disguise(comment),
                 )
             )
         if traces_note and result.decision.approves:
@@ -8277,11 +8330,13 @@ class Session:
                             "storing the start of a turn",
                             self.store.save_turn(started.model_copy(deep=True)),
                         )
-                    queued = await self._take_from_queue(event.text)
-                    if queued is not None and queued.to != "main":
+                    taken = await self._take_from_queue(event.text)
+                    if len(taken) == 1 and taken[0].to != "main":
                         # Claude received the request to relay the text; the clients are
-                        # told what the user wrote and to whom.
-                        event = event.model_copy(update={"text": queued.text, "to": queued.to})
+                        # told what the user wrote and to whom. A message joined from several
+                        # is shown as Claude took it in.
+                        relay = taken[0]
+                        event = event.model_copy(update={"text": relay.text, "to": relay.to})
                 case AssistantText() if event.agent_id is None and event.uuid:
                     # Where a fork that keeps this turn resumes from (D36); the narrator case below
                     # also wants this event, so this branch records and falls through to it.
@@ -8362,6 +8417,8 @@ class Session:
                 if isinstance(event, TurnResult):
                     self._run_state.busy = False
                     await self._refresh_state()
+                    # Before the release, so that what it writes counts from this turn's end.
+                    await self._drop_unseen()
                     # The turn is over: what the user queued meanwhile goes to Claude now (D283).
                     await self._release_held()
                     # A note that arrived during the turn's last moments has no tool call
