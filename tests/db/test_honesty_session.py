@@ -118,7 +118,8 @@ async def test_an_honesty_review_stores_what_it_verified_with_the_session_login(
         rec = Recorder()
         session = Session(
             repo,
-            default_settings(repo, Config(honesty=HonestyConfig(mode="enforce"))),
+            # The fake reviewer answers a review of whole edits (`judging` "edits").
+            default_settings(repo, Config(honesty=HonestyConfig(mode="enforce", judging="edits"))),
             store,
             lambda: FakeRunner(FakeScript(turns=[[]]), repo),
             rec,

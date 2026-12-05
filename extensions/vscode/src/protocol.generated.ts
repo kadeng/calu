@@ -431,6 +431,45 @@ export interface ContextUsage {
   tokens: number;
 }
 /**
+ * `conversation_settings.set`: change a setting for this conversation alone.
+ *
+ * The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`,
+ * `claude.report_verbosity` and `claude.effort` ("default" for Claude Code's default). The
+ * value applies to this session and is inherited by its resumes and forks; calu's stored
+ * settings and other sessions are not changed. `value` None drops the conversation's own
+ * value, so that the stored one applies again. The effort applies from the next start of
+ * the conversation (a resume or a fork): Claude Code fixes it when a run starts. The change
+ * goes into the session's audit log and reaches every client as
+ * `conversation_settings.changed`. Result: `ConversationSettingsInfo`.
+ */
+export interface ConversationSettingSetParams {
+  key: "honesty.mode" | "honesty.judging" | "claude.report_verbosity" | "claude.effort";
+  value?: string | null;
+}
+/**
+ * A client changed a setting of this conversation (`conversation_settings.set`).
+ *
+ * Every attached client gets it, so a client that shows these settings learns of a change
+ * made elsewhere. Not stored in the history; the change is in the audit log.
+ */
+export interface ConversationSettingsChanged {
+  client?: string | null;
+  seq?: number;
+  settings: ConversationSettingsInfo;
+}
+/**
+ * The settings a conversation holds itself, and what is in force now.
+ */
+export interface ConversationSettingsInfo {
+  effort?: string | null;
+  honesty_judging?: string;
+  honesty_mode?: string;
+  own?: {
+    [k: string]: string | undefined;
+  };
+  report_verbosity?: string;
+}
+/**
  * Before/after content of a file edit, for a diff view.
  *
  * Sent when the edit is checked, which may be before the matching `tool.use` event arrives.
@@ -1110,6 +1149,7 @@ export interface SessionSnapshot {
   auto_escalate?: AutoEscalate;
   calu_session_id?: string | null;
   claude_session_id?: string | null;
+  conversation_settings?: ConversationSettingsInfo;
   effort?: string | null;
   escalations?: EscalationRequest[];
   honesty?: HonestyInfo;
@@ -1594,6 +1634,7 @@ export interface RequestParams {
   'checkers.get': EmptyParams;
   'comment.add': CommentAddParams;
   'context.get': EmptyParams;
+  'conversation_settings.set': ConversationSettingSetParams;
   'escalation.context': EscalationContextParams;
   'escalation.decide': EscalationDecideParams;
   'events.subscribe': EventsSubscribeParams;
@@ -1656,6 +1697,7 @@ export interface EventParams {
   'auto_escalate.changed': AutoEscalateChanged;
   'chat.queue': ChatQueue;
   'check.result': CheckResult;
+  'conversation_settings.changed': ConversationSettingsChanged;
   'edit.diff': EditDiff;
   'escalation.request': EscalationRequest;
   'escalation.resolved': EscalationResolved;

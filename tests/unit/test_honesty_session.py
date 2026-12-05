@@ -134,7 +134,8 @@ async def session_on(
             (enabled here, key "honesty") calls an edited file HONEST unless the step carries
             `calu.testing.DISHONEST_MARKER`, the others pass.
         snapshots: Whether `changes.snapshot` is on (write sets, D31).
-        honesty: Further `honesty.*` settings, `check_command_edits` for
+        honesty: Further `honesty.*` settings (`judging` is "edits" unless given),
+            `check_command_edits` for
             `changes.check_command_edits` (off here unless a test asks for it), and
             `check_edits` for `changes.check_edits` (default "before").
 
@@ -143,6 +144,9 @@ async def session_on(
     """
     # No language server of the machine is started by a test, unless the test asks for it.
     honesty.setdefault("dependents_navigator_auto", False)
+    # These tests were written for the review of whole edits; a test of the per-unit review
+    # asks for `judging="units"` (the default of `honesty.judging` since 2026-12-05).
+    honesty.setdefault("judging", "edits")
     # A file a command wrote stays unreviewed, unless the test asks for the check of it.
     command_edits = bool(honesty.pop("check_command_edits", False))
     edits_when = honesty.pop("check_edits", "before")

@@ -1066,6 +1066,38 @@ broken down or extended. Derived requirements and design decisions belong in
     wizard/helper." Asked whether to keep the scripted `calu container wizard`, the owner
     chose to drop it.
 
+107. Session settings stay with the session; "units" is the default (stated 2026-12-05):
+    "Honesty enforcement, when applied to a session (in the VSCode or live chat UI pane) as
+    well as model and thinking depth selection and reporting level , should apply to a
+    session and followup/forked sessions and not change the defaults for all sessions.
+    Additionally, the "units" method for honesty checking should become the new default. In
+    the honesty dropdown in the live chat pane / VSCode calu pane should have an additional
+    selector in it that allows to switch between edits and units mode, with the
+    recommendation to use "units" if an LSP is present ( don't check whether it is present
+    for the UI, the user must know )."
+
+108. The honesty state of a session is its own, and one main agent per directory (stated
+    2026-12-05, after a foreign worktree and another clone's changes blocked a session):
+    "diagnose the honesty checker which obviously held you accountable for changes that were
+    part of an unrelated worktree." Then: "Could it be that change attribution to readonly
+    shell commands is wrong?" and "Could it also be that honesty checkers are waking up
+    dormant sessions? A dormant session should not be woken up by honesty checkers." Of the
+    proposed fixes (`agent/records/notes/honesty-worktree-misattribution.md`) the owner chose
+    F1, F2, F3 and F6, and chose to change D251 (F2). Asked how to scope stored trust (F8),
+    the owner answered "per conversation", then: "Regarding F8, I'm not sure if that breaks
+    the honesty checker's approach in certain cases, therefore I left it out. Maybe spawn a
+    subagent to investigate whether F8 can be implemented without breaking the approach."
+    After the investigation (the note's section 8: trust per conversation breaks the
+    approach), the owner chose "Build as recommended": F8.1, the reduced F8.3 and F8.4, trust
+    and its withdrawal global. Then: "we should prevent multiple calu agents taking concurrent responsibility
+    for a single checkout/project dir. When a new session starts for a project dir, all
+    others in that project dir (locally, handled by calu-serve) should get stopped. ( It's
+    always possible to revive them). This should be the default behavior, but sit behind a
+    flag, so we can allow multiple settings in the same project dir / worktree. The limit of
+    one agent per worktree does not apply to subagents of that agent, of course. It applies
+    to the main agent of a calu session, pure claude sessions or such are also not meant,
+    and it's per calu serve process, not across hosts or such."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

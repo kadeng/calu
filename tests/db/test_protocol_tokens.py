@@ -49,9 +49,11 @@ async def running(
 ) -> AsyncGenerator[Running]:
     """Start a session as `calu run` does: server, session row, printed token recorded.
 
-    Side effects: starts a protocol server on a loopback port (127.0.0.1, port chosen by the
-    system) and records its address and the token's hash in the database. The session is
-    stopped when the context ends.
+    Side effects: connects to the test database at `db_url` and runs every step of `calu
+    setup` on it (`setup`, which writes the roles, the schema and the default rows); starts
+    a protocol server on a loopback port (127.0.0.1, port chosen by the system) and records
+    its address and the token's hash in the database. The session is stopped and the
+    connection closed when the context ends.
     """
     conn = await connect(db_url)
     try:

@@ -41,7 +41,11 @@ def runner_of(session: object) -> FakeRunner:
 
 
 async def test_a_switch_between_turns_is_applied_recorded_and_announced(tmp_path: Path) -> None:
-    """The mode reaches Claude Code, the audit log and every client, and later starts keep it."""
+    """The mode reaches Claude Code, the audit log, every client and `config.claude`.
+
+    `config.claude.permission_mode` is what a later start of this process begins in; the
+    start itself is not run here. Asking for the mode the session runs in records nothing.
+    """
     session, rec, store = make_session(tmp_path, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)

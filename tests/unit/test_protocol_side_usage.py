@@ -112,7 +112,8 @@ async def test_a_side_question_does_not_hold_up_the_clients_other_requests(tmp_p
             }
 
 
-async def test_usage_reports_context_limits_cost_and_turns(tmp_path: Path):
+async def test_usage_reports_context_limits_and_turns(tmp_path: Path):
+    """`usage.get` and the snapshot report the context, the usage limits and the turns."""
     limit = {"type": "five_hour", "status": "allowed_warning", "utilization": 0.82}
     turns = [[{"rate_limit": limit}, {"text": "Done."}]]
     async with served(tmp_path, turns) as run:

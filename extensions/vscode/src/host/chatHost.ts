@@ -42,9 +42,6 @@ const HISTORY_STEPS = 3000;
 /** Least milliseconds between two `usage.get` requests that events of a running turn cause. */
 const USAGE_REFRESH_MS = 2000;
 
-/** Milliseconds a session gets to report a honesty mode that was just stored for it. */
-const MODE_ANNOUNCE_MS = 4000;
-
 /** Longest reason of a mark made by hand (the limit of `honesty.mark`). */
 const MAX_MARK_REASON = 500;
 
@@ -490,25 +487,16 @@ export class ChatHost implements Disposable {
         return;
       }
       case 'setEffort':
-        // The effort of a running session is fixed; the setting applies to later sessions.
+        // For this conversation alone. Claude Code fixes the effort when a run starts, so the
+        // choice applies from the conversation's next resume or fork.
         await this.run('Changing the effort', async () => {
-          if (message.effort === 'default') await this.bridge.request('ide.settings.unset', { key: 'claude.effort', project: null });
-          else await this.bridge.request('ide.settings.set', { key: 'claude.effort', value: message.effort, project: null });
-          this.notice('info', `Effort "${message.effort}" is stored; it applies to sessions started from now on.`);
-          this.ui.settingsChanged();
+          await this.setConversationSetting('claude.effort', message.effort);
+          this.notice('info', `Effort "${message.effort}" applies to this conversation from its next resume or fork. Other sessions keep the default in Settings.`);
         });
         return;
       case 'setReportVerbosity':
-        // Stored globally; a running session takes it over and tells Claude at once.
-        if (
-          await this.run('Changing the reporting level', async () => {
-            if (message.level === 'default') await this.bridge.request('ide.settings.unset', { key: 'claude.report_verbosity', project: null });
-            else await this.bridge.request('ide.settings.set', { key: 'claude.report_verbosity', value: message.level, project: null });
-            this.ui.settingsChanged();
-          })
-        ) {
-          this.dispatch({ method: 'ui.model', params: { reportVerbosity: message.level } });
-        }
+        // For this conversation alone; the session tells Claude at once.
+        await this.run('Changing the reporting level', () => this.setConversationSetting('claude.report_verbosity', message.level));
         return;
       case 'setLevel':
         await this.run('Changing the supervision level', () => this.bridge.session('auto_escalate.set', flagsForLevel(message.level)));
@@ -561,7 +549,16 @@ export class ChatHost implements Disposable {
         await this.sessions.cancelStart();
         return;
       case 'setHonestyMode':
-        await this.run('Changing the honesty mode', () => this.setHonestyMode(message.mode));
+        await this.run('Changing the honesty mode', async () => {
+          await this.setConversationSetting('honesty.mode', message.mode);
+          this.notice('info', `Honesty mode "${message.mode}" applies to this conversation, its resumes and its forks.`);
+        });
+        return;
+      case 'setHonestyJudging':
+        await this.run('Changing the way of judging honesty', async () => {
+          await this.setConversationSetting('honesty.judging', message.judging);
+          this.notice('info', `Honesty is judged by "${message.judging}" in this conversation, its resumes and its forks.`);
+        });
         return;
       case 'setCheckHumanEdits':
         await this.run('Changing the check of your own saves', () => this.setCheckHumanEdits(message.value));
@@ -796,41 +793,25 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Store `honesty.mode` where the attached session reads it from, and say what happened: a
-   * running session reads the change by itself and reports it (`honesty.update`); if it has
-   * not done so after `MODE_ANNOUNCE_MS`, the chat says that the session still uses its mode.
+   * Change a setting for the attached conversation alone (`conversation_settings.set`):
+   * calu's stored settings and other sessions keep their values; resumes and forks of the
+   * conversation inherit it. The session answers every client with
+   * `conversation_settings.changed`, which the view follows.
    *
-   * @param mode "off", "track", "enforce-commit" or "enforce".
-   * @returns A promise that resolves when the mode was stored and the notice was shown.
-   * @throws (rejects) Error if the setting cannot be stored.
+   * @param key "honesty.mode", "honesty.judging", "claude.report_verbosity" or "claude.effort".
+   * @param value The new value ("default" is a value of the effort and the reporting level).
+   * @returns A promise that resolves when the session took the change.
+   * @throws (rejects) Error if no session is attached ("Attach a session first …") or the
+   *   session refused the change.
    */
-  private async setHonestyMode(mode: string): Promise<void> {
-    const attached = isAttached(this.chat.state);
-    const scope = attached ? (await this.storedHonesty(true)).project : null;
-    await this.bridge.request('ide.settings.set', { key: 'honesty.mode', value: mode, project: scope });
-    this.dispatch({ method: 'ui.honestyStored', params: { mode } });
-    this.ui.settingsChanged();
-    const where = scope ? `the settings of the project ${scope}` : "calu's global settings";
-    if (!attached) {
-      this.notice('info', `Honesty mode "${mode}" is stored in ${where}.`);
-      return;
+  private async setConversationSetting(
+    key: 'honesty.mode' | 'honesty.judging' | 'claude.report_verbosity' | 'claude.effort',
+    value: string,
+  ): Promise<void> {
+    if (!isAttached(this.chat.state)) {
+      throw new Error("Attach a session first; this changes the attached conversation. The defaults for new sessions are in calu's Settings.");
     }
-    const sessionId = this.sessions.attachedId;
-    const until = Date.now() + MODE_ANNOUNCE_MS;
-    while (Date.now() < until && this.sessions.attachedId === sessionId && this.chat.state.honesty?.mode !== mode) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    if (this.sessions.attachedId !== sessionId) return;
-    if (this.chat.state.honesty?.mode === mode) this.notice('info', `Honesty mode is now "${mode}" (stored in ${where}); the session uses it.`);
-    else {
-      this.notice(
-        'warning',
-        `Honesty mode "${mode}" is stored in ${where}, but this session still reports "${this.chat.state.honesty?.mode ?? 'off'}": ` +
-          'it has not read the change. A running session normally reads it within seconds. If it does not, ' +
-          'the session could not reload its settings. The chat then shows an error line. After an update of calu, ' +
-          'restart `calu serve`. Sessions started from now on use the stored mode.',
-      );
-    }
+    await this.bridge.session('conversation_settings.set', { key, value });
   }
 
   /**

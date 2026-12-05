@@ -25,6 +25,7 @@ SILENT_IN_THE_TERMINAL = {
     "AgentsUpdate",  # the subagent list
     "StepHeld",  # a held step; the `log` line before it says the same in words
     "StatusbarUpdate",  # the status bar's summary; the `log` line says when it is switched
+    "ConversationSettingsChanged",  # the `log` line after it names the change in words
 }
 """Events a line-based terminal deliberately does not print (`calu.run.format_event`)."""
 
@@ -39,6 +40,8 @@ NOT_CARRIED_BY_ACP = {
     "statusbar.update",  # ACP has no status line; the editor's own agent panel shows the work
     # ACP has no message of a third party; in the agent's stream it would read as Claude's
     "arc.message",
+    # The `log` line after it names the change; the honesty mode also comes as honesty.update
+    "conversation_settings.changed",
 }
 """Events the ACP adapter deliberately drops, because the protocol has nowhere to put them."""
 

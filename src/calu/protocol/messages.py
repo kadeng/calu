@@ -621,6 +621,40 @@ class ModelSetParams(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+class ConversationSettingSetParams(BaseModel):
+    """`conversation_settings.set`: change a setting for this conversation alone.
+
+    The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`,
+    `claude.report_verbosity` and `claude.effort` ("default" for Claude Code's default). The
+    value applies to this session and is inherited by its resumes and forks; calu's stored
+    settings and other sessions are not changed. `value` None drops the conversation's own
+    value, so that the stored one applies again. The effort applies from the next start of
+    the conversation (a resume or a fork): Claude Code fixes it when a run starts. The change
+    goes into the session's audit log and reaches every client as
+    `conversation_settings.changed`. Result: `ConversationSettingsInfo`.
+    """
+
+    key: Literal["honesty.mode", "honesty.judging", "claude.report_verbosity", "claude.effort"]
+    value: str | None = Field(default=None, max_length=40)
+
+
+class ConversationSettingsInfo(BaseModel):
+    """The settings a conversation holds itself, and what is in force now."""
+
+    own: dict[str, str] = Field(default_factory=dict)
+    """The conversation's own values, key -> value; a key that is missing follows calu's
+    stored settings."""
+    honesty_mode: str = "off"
+    """`honesty.mode` in force now."""
+    honesty_judging: str = "units"
+    """`honesty.judging` in force now."""
+    report_verbosity: str = "default"
+    """`claude.report_verbosity` in force now."""
+    effort: str | None = None
+    """The effort of the running Claude Code process; None for Claude Code's default. The
+    effort in `own` can differ: it applies from the next start."""
+
+
 class PermissionModeSetParams(BaseModel):
     """`permission_mode.set`: switch Claude Code's permission mode while the session runs.
 
@@ -1057,6 +1091,11 @@ class SessionSnapshot(BaseModel):
     runs, or a settings file chose the mode and Claude Code has not reported it yet)."""
     honesty_mode: str = "off"
     """`honesty.mode`: `off`, `track` or `enforce`. The same value as `honesty.mode`."""
+    conversation_settings: ConversationSettingsInfo = Field(
+        default_factory=ConversationSettingsInfo
+    )
+    """The settings this conversation holds itself and those in force
+    (`conversation_settings.set`, `conversation_settings.changed`)."""
     honesty_marks: list[HonestyMarkInfo] = Field(default_factory=list)
     """The open marks. The same list as `honesty.marks`."""
     honesty: HonestyInfo = Field(default_factory=HonestyInfo)
@@ -1118,6 +1157,7 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "usage.panel": EmptyParams,
     "model.set": ModelSetParams,
     "permission_mode.set": PermissionModeSetParams,
+    "conversation_settings.set": ConversationSettingSetParams,
     "shutdown": EmptyParams,
 }
 """Request method -> model of its params. `shutdown` ends the calu process, so only a client
@@ -1662,6 +1702,19 @@ class PermissionModeChanged(Event):
     reported it at a start."""
 
 
+class ConversationSettingsChanged(Event):
+    """A client changed a setting of this conversation (`conversation_settings.set`).
+
+    Every attached client gets it, so a client that shows these settings learns of a change
+    made elsewhere. Not stored in the history; the change is in the audit log.
+    """
+
+    method: ClassVar[str] = "conversation_settings.changed"
+    settings: ConversationSettingsInfo
+    client: str | None = None
+    """The client that asked for the change."""
+
+
 class UsageUpdate(Event):
     """Claude Code reported the state of a usage limit of its account (the whole known list).
 
@@ -1741,6 +1794,7 @@ EVENTS: list[type[Event]] = [
     StatusbarUpdate,
     ArcMessage,
     PermissionModeChanged,
+    ConversationSettingsChanged,
     HonestyUpdate,
     UsageUpdate,
     Log,

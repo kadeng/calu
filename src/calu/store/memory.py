@@ -6,7 +6,7 @@ which stands for the operator's `calu_resolve_escalation`.
 """
 
 import itertools
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -103,6 +103,10 @@ class MemorySessionStore:
     """What `highest_turn` answers for a conversation, filled by a test."""
     run_settings: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     """What `last_run_settings` answers for a conversation, filled by a test."""
+    stored_settings: dict[str, object] = field(default_factory=dict)
+    """What `conversation_settings` answers for a conversation, filled by a test."""
+    own_settings: dict[str, str] = field(default_factory=dict)
+    """What `set_conversation_settings` recorded last."""
     model_changes: list[str | None] = field(default_factory=list)
     """Every model `set_model` recorded, in order."""
     trusted_commits: dict[str, TrustedCommit] = field(default_factory=dict)
@@ -377,6 +381,25 @@ class MemorySessionStore:
         """
         self.model_changes.append(model)
         self.model = model
+
+    async def set_conversation_settings(self, settings: Mapping[str, str]) -> None:
+        """Record the conversation's own settings in `own_settings` (a copy).
+
+        Args:
+            settings: All of them; they replace what was recorded.
+        """
+        self.own_settings = dict(settings)
+
+    async def conversation_settings(self, claude_session_id: str) -> object:
+        """Return the settings of a conversation's newest run.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `stored_settings` of that conversation if a test filled it; else None.
+        """
+        return self.stored_settings.get(claude_session_id)
 
     async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
         """Return the model and the effort of a conversation's newest run.

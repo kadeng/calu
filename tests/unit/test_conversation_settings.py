@@ -1,0 +1,180 @@
+"""Settings a conversation holds itself (`calu.conversation_settings`, `conversation_settings.set`).
+
+These tests use the in-memory store and a scripted runner; they touch no database, no
+`claude` and no model, and write only below pytest's temporary directory.
+"""
+
+from pathlib import Path
+
+import anyio
+import pytest
+
+from calu import conversation_settings
+from calu.claude.runner import Fork
+from calu.config import ClaudeConfig, Config, HonestyConfig
+from calu.protocol.messages import ConversationSettingsChanged
+from calu.session import SessionError
+from tests.unit.helpers import default_settings, make_session
+
+pytestmark = pytest.mark.anyio
+
+STORED = Config(
+    claude=ClaudeConfig(effort="high", report_verbosity="default"),
+    honesty=HonestyConfig(mode="enforce", judging="units", dependents_navigator_auto=False),
+)
+
+
+def test_the_judging_default_is_units() -> None:
+    """The owner, 2026-12-05: "units" is the default way of judging honesty."""
+    assert HonestyConfig().judging == "units"
+
+
+def test_parse_keeps_valid_values_and_drops_the_rest() -> None:
+    """A stale row cannot stop a resume: unknown keys and invalid values are left out."""
+    raw = {
+        "honesty.mode": "track",
+        "honesty.judging": "lines",
+        "claude.effort": "default",
+        "claude.model": "opus",
+    }
+    assert conversation_settings.parse(raw) == {
+        "honesty.mode": "track",
+        "claude.effort": "default",
+    }
+    assert conversation_settings.parse(None) == {}
+    assert conversation_settings.parse(["honesty.mode"]) == {}
+
+
+def test_apply_lays_the_values_over_and_leaves_the_effort_alone() -> None:
+    """The effort is taken at a start; `apply` changes the other three."""
+    own = {
+        "honesty.mode": "off",
+        "honesty.judging": "edits",
+        "claude.report_verbosity": "detailed",
+        "claude.effort": "low",
+    }
+    laid = conversation_settings.apply(STORED, own)
+    assert (laid.honesty.mode, laid.honesty.judging) == ("off", "edits")
+    assert laid.claude.report_verbosity == "detailed"
+    assert laid.claude.effort == "high"
+    assert STORED.honesty.mode == "enforce", "the stored configuration is not changed"
+    assert conversation_settings.effort_of(own) == "low"
+    assert conversation_settings.effort_of({}) is None
+
+
+async def test_a_change_applies_to_the_session_alone_and_is_audited(tmp_path: Path) -> None:
+    """The mode, the judging and the reporting level change for this session; the stored
+    settings stay as they were. The audit log, the run's row and every client learn of it."""
+    session, rec, store = make_session(tmp_path, [], STORED)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        info = await session.set_conversation_setting("honesty.mode", "track", client="vscode")
+        await session.set_conversation_setting("honesty.judging", "edits", client="vscode")
+        await session.set_conversation_setting(
+            "claude.report_verbosity", "technical", client="vscode"
+        )
+        assert info.honesty_mode == "track"
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert session.config.honesty.mode == "track"
+    assert session.config.honesty.judging == "edits"
+    assert session.config.claude.report_verbosity == "technical"
+    assert session.settings.config.honesty.mode == "enforce"
+    assert store.own_settings == {
+        "honesty.mode": "track",
+        "honesty.judging": "edits",
+        "claude.report_verbosity": "technical",
+    }
+    assert ("conversation:honesty.mode", {"value": None}, {"value": "track"}, "vscode") in (
+        store.setting_changes
+    )
+    changed = rec.of(ConversationSettingsChanged)
+    assert changed[-1].settings.own == store.own_settings
+    assert session.snapshot().conversation_settings.honesty_judging == "edits"
+
+
+async def test_none_drops_the_own_value_and_an_equal_value_records_nothing(
+    tmp_path: Path,
+) -> None:
+    """Dropping a value brings the stored one back; repeating a value is no change."""
+    session, _rec, store = make_session(tmp_path, [], STORED)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.set_conversation_setting("honesty.mode", "track")
+        await session.set_conversation_setting("honesty.mode", "track")
+        assert len(store.setting_changes) == 1
+        await session.set_conversation_setting("honesty.mode", None)
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert session.config.honesty.mode == "enforce"
+    assert store.own_settings == {}
+    assert len(store.setting_changes) == 2
+
+
+async def test_a_bad_key_or_value_is_refused(tmp_path: Path) -> None:
+    """Only the settings of `KEYS` with their own values are accepted."""
+    session, _rec, store = make_session(tmp_path, [], STORED)
+    with pytest.raises(SessionError):
+        await session.set_conversation_setting("claude.model", "opus")
+    with pytest.raises(SessionError):
+        await session.set_conversation_setting("honesty.mode", "strict")
+    assert store.setting_changes == []
+
+
+async def test_a_reload_of_the_stored_settings_keeps_the_values_of_the_conversation(
+    tmp_path: Path,
+) -> None:
+    """A changed stored setting does not undo the conversation's own value."""
+    session, _rec, _store = make_session(tmp_path, [], STORED)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.set_conversation_setting("honesty.mode", "track")
+        reloaded = STORED.model_copy(
+            update={"honesty": STORED.honesty.model_copy(update={"mode": "enforce-commit"})}
+        )
+        session.apply_settings(default_settings(tmp_path, reloaded))
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert session.config.honesty.mode == "track"
+
+
+async def test_the_effort_applies_from_the_next_start(tmp_path: Path) -> None:
+    """The running Claude Code process keeps its effort; the resume takes the chosen one,
+    also over the effort the last run recorded."""
+    session, _rec, store = make_session(tmp_path, [], STORED)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        info = await session.set_conversation_setting("claude.effort", "low")
+        assert (info.effort, info.own["claude.effort"]) == ("high", "low")
+        await session.stop()
+        store.stored_settings["old"] = dict(store.own_settings)
+        store.run_settings["old"] = (None, "high")
+        await session.start(tg, resume_id="old")
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert session.config.claude.effort == "low"
+
+
+async def test_a_resume_and_a_fork_inherit_and_a_new_conversation_does_not(
+    tmp_path: Path,
+) -> None:
+    """The conversation's values follow it into a resume and a fork, not into a new one."""
+    session, _rec, store = make_session(tmp_path, [], STORED)
+    store.stored_settings["old"] = {"honesty.mode": "off", "claude.report_verbosity": "detailed"}
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id="old")
+        await session.stop()
+        assert session.config.honesty.mode == "off"
+        assert session.config.claude.report_verbosity == "detailed"
+        assert store.own_settings == store.stored_settings["old"], "the new row records them"
+
+        await session.start(tg, resume_id="old", fork=Fork(), session_id="new-fork")
+        await session.stop()
+        assert session.config.honesty.mode == "off"
+
+        await session.start(tg)
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert session.config.honesty.mode == "enforce"
+    assert session.config.claude.report_verbosity == "default"
+    assert session.conversation_settings_info().own == {}

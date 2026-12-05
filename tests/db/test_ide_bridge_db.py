@@ -278,6 +278,17 @@ async def test_checker_instructions_are_saved_with_the_version_they_were_read_at
 async def test_a_session_is_started_named_listed_renamed_and_attached_again(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):
+    """Runs a named session through the bridge with the user login alone (D265).
+
+    - The user login is saved to the credential store.
+    - `ide.start` files a named session; `calu serve` runs it, the bridge attaches and
+      allows its escalation.
+    - `ide.sessions` lists it; `ide.session.rename` renames it and refuses bad names.
+    - `ide.detach` revokes the token the bridge minted ("calu ide").
+    - `ide.attach` finds the session again by nothing or by an id prefix.
+    - The same login reads the settings and stores `claude.model` "sonnet" in the test
+      database.
+    """
     session_url = await prepare(db_url, tmp_path)
     # The user login alone (D265): it files the request, mints the token, names the session
     # and changes settings.

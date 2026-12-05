@@ -401,13 +401,16 @@ describe('link and files', () => {
     expect(honestyUncheckedNote({ mode: 'track' }, true)).toBe('');
     expect(honestyUncheckedNote(null, true)).toBe('');
 
-    expect(honestyStoredNote(null, null)).toBe('');
-    expect(honestyStoredNote(null, 'off')).toBe('');
-    expect(honestyStoredNote(null, 'track')).toBe('stored: track');
+    const none = { own: {}, honestyJudging: 'units' };
+    expect(honestyStoredNote(null, null, none)).toBe('');
+    expect(honestyStoredNote(null, 'off', none)).toBe('');
+    expect(honestyStoredNote(null, 'track', none)).toBe('stored: track');
+    // A conversation that holds its own mode differs from the stored one on purpose.
+    expect(honestyStoredNote(null, 'track', { own: { 'honesty.mode': 'off' }, honestyJudging: 'units' })).toBe('');
     s = applyEvents(s, [ev('ui.honestyStored', { mode: 'track' }), ev('honesty.update', { mode: 'off' })]);
-    expect(honestyStoredNote(s.honesty, s.honestyStored)).toBe('stored: track');
+    expect(honestyStoredNote(s.honesty, s.honestyStored, s.conversation)).toBe('stored: track');
     s = applyEvent(s, ev('honesty.update', { mode: 'track', clean: true }));
-    expect(honestyStoredNote(s.honesty, s.honestyStored)).toBe('');
+    expect(honestyStoredNote(s.honesty, s.honestyStored, s.conversation)).toBe('');
     expect(applyEvent(s, ev('ui.honestyStored', { mode: 7 })).honestyStored).toBeNull();
     // `honesty.check_human_edits` is kept as a boolean; anything else is "unknown".
     expect(s.checkHumanEdits).toBeNull();
@@ -469,6 +472,37 @@ describe('the honesty checker result of check.result', () => {
     expect(chip?.label).toBe('dishonest');
     expect(chip?.title).toContain('b.py is dishonest: save() also uploads');
     expect(honestyRowChip(parseHonestyResult({ honesty_escalation: 'why' }) ?? undefined)?.label).toBe('honesty: ask');
+  });
+});
+
+describe('the settings a conversation holds itself (conversation_settings.*)', () => {
+  it('come from the snapshot, follow every change and are not replayed from the history', () => {
+    const attached = applyEvent(
+      initialViewState(),
+      ev('ui.attached', {
+        session_id: 's1',
+        snapshot: {
+          state: 'idle',
+          workspace: '/w',
+          conversation_settings: { own: { 'honesty.mode': 'track', 'claude.effort': 7 }, honesty_judging: 'edits' },
+        },
+        events: [{ method: 'conversation_settings.changed', params: { settings: { own: {}, honesty_judging: 'units' } } }],
+      }),
+    );
+    // Values that are not strings are left out; the recorded change is older than the snapshot.
+    expect(attached.conversation).toEqual({ own: { 'honesty.mode': 'track' }, honestyJudging: 'edits' });
+    const changed = applyEvent(
+      attached,
+      ev('conversation_settings.changed', {
+        settings: { own: { 'claude.report_verbosity': 'detailed' }, honesty_judging: 'units', report_verbosity: 'detailed' },
+        client: 'vscode',
+      }),
+    );
+    expect(changed.conversation).toEqual({ own: { 'claude.report_verbosity': 'detailed' }, honestyJudging: 'units' });
+    expect(changed.session.reportVerbosity).toBe('detailed');
+    // Without the field (an older calu) nothing is the conversation's own, and "units" is in force.
+    const older = applyEvent(initialViewState(), ev('ui.attached', { session_id: 's2', snapshot: { state: 'idle', workspace: '/w' }, events: [] }));
+    expect(older.conversation).toEqual({ own: {}, honestyJudging: 'units' });
   });
 });
 

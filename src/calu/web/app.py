@@ -204,6 +204,7 @@ LIVE_METHODS = frozenset(
         "session.list",
         "auto_escalate.set",
         "permission_mode.set",
+        "conversation_settings.set",
         "honesty.clear",
         "honesty.trust",
         "honesty.review",

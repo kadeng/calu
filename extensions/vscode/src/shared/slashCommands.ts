@@ -196,9 +196,12 @@ export type SlashResult =
  *   unknown commands; the message or view action of an extension command. "/btw question" is
  *   the side question `sideAsk`, and "/btw" alone opens the side questions. "/join", "/leave"
  *   and "/arc" become the ARC command `arcCommand` of the attached session ("/leave #ch" is
- *   "part #ch"). "error" for an argument that is not one of the command's values, for a
- *   command that needs an argument and has none, or a command that needs a session while
- *   none is attached.
+ *   "part #ch"). "/model NAME" accepts any model name of up to 100 letters, digits and
+ *   `_.:[]-`, not only the listed aliases.
+ *
+ *   "error" in three cases: an argument that is not one of the command's values (for
+ *   "/model": not such a name); a command that needs an argument and has none; a command
+ *   that needs a session while none is attached.
  */
 export function resolveSlash(text: string, attachedId: string | null): SlashResult {
   const m = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());

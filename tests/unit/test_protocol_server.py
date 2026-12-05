@@ -1101,6 +1101,7 @@ def test_every_request_is_either_read_only_or_checked_against_the_token():
         "side.ask",
         "model.set",
         "permission_mode.set",
+        "conversation_settings.set",
         "shutdown",
     }, "a new request is checked against the token unless it is read-only; add it to one set"
 
