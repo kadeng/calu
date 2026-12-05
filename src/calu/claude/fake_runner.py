@@ -706,6 +706,7 @@ class FakeRunner:
                 description=tool_input["description"],
                 subagent_type=tool_input["subagent_type"],
                 background=tool_input["run_in_background"],
+                task=str(tool_input.get("prompt", "")),
             )
             self.agents[tool_use_id] = info
             await sink(AgentsUpdate(agents=list(self.agents.values())))

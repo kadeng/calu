@@ -435,7 +435,6 @@ class SdkRunner:
         self._ready = anyio.Event()
         self._cancel: anyio.CancelScope | None = None
         self._steps: dict[str, Step] = {}
-        self._agent_prompts: dict[str, str] = {}  # Agent tool call id -> task prompt
         self._side_pending = 0  # side questions sent and not answered yet
         self._side_stops: list[tuple[str, Callable[[], Awaitable[None]]]] = []
         """Unknown agents that stopped while a side question was open: (last message, review).
@@ -1312,7 +1311,7 @@ class SdkRunner:
             result = SubagentResult(
                 agent_id=agent_id,
                 description=info.description,
-                prompt=self._agent_prompts.get(info.agent_id, ""),
+                prompt=info.task,
                 result=last[:SUBAGENT_RESULT_CHARS],
                 background=True,
             )
@@ -1845,12 +1844,12 @@ class SdkRunner:
                             # `run_in_background` the subagent runs in the background; the
                             # call's tool result corrects the guess (`_agent_result`).
                             kind = block.input.get("subagent_type")
-                            self._agent_prompts[block.id] = str(block.input.get("prompt", ""))
                             self.agents[block.id] = AgentInfo(
                                 agent_id=block.id,
                                 description=str(block.input.get("description", "")),
                                 subagent_type=kind if isinstance(kind, str) else None,
                                 background=runs_in_background(block.input),
+                                task=str(block.input.get("prompt", "")),
                             )
                             events.append(self._agents_update())
             case UserMessage():

@@ -877,13 +877,35 @@ function renderClosedEscalation(esc: EscalationView, attrs: Record<string, strin
 // ------------------------------------------------------------------ subagent tab
 
 /**
- * Build the head card of a subagent tab: the task the subagent was given and, once its
- * launching call returned, what it returned. Long texts are cut to a preview with a toggle.
+ * Shown in the head card of a subagent whose launching call the view never received: the
+ * session's replay for an attaching client no longer reached back to it.
+ */
+export const MISSED_START_TEXT =
+  'This subagent started before the oldest event the session keeps for a client that attaches, so its start and its earlier steps are not shown here.';
+
+/**
+ * Tell whether the view received the call that launched a subagent.
  *
  * @param tab The subagent's id.
  * @param ctx The render context.
- * @returns The card, or `undefined` for the main tab and for a subagent whose launch was not
- *   seen and that has no result.
+ * @returns True if the subagent's list starts with its "launch" item (`recordLaunch`).
+ */
+export function launchSeen(tab: string, ctx: Ctx): boolean {
+  return own(ctx.view.items, tab)?.[0]?.kind === 'launch';
+}
+
+/**
+ * Build the head card of a subagent tab: the task the subagent was given and, once its
+ * launching call returned, what it returned. Long texts are cut to a preview with a toggle.
+ *
+ * The task comes from the launching call if the view received it, else from the session's
+ * list of subagents (`AgentInfo.task`). Without the launching call the card also says that
+ * the subagent's start and earlier steps are not shown (`MISSED_START_TEXT`).
+ *
+ * @param tab The subagent's id.
+ * @param ctx The render context.
+ * @returns The card, or `undefined` for the main tab and for an id that is neither in
+ *   `subagents` nor in `agents`.
  */
 export function renderSubagentHead(tab: string, ctx: Ctx): HTMLElement | undefined {
   if (tab === MAIN) return undefined;
@@ -904,7 +926,9 @@ export function renderSubagentHead(tab: string, ctx: Ctx): HTMLElement | undefin
   if (sub?.background ?? agent?.background) title.append(el('span', 'chip', 'background'));
   card.append(title);
   card.append(el('div', 'label', 'Task'));
-  card.append(...longMarkdown(sub?.task || '(The task was not recorded.)', `task:${tab}`, ctx));
+  const listedTask = typeof agent?.task === 'string' ? agent.task : '';
+  card.append(...longMarkdown(sub?.task || listedTask || '(The task was not recorded.)', `task:${tab}`, ctx));
+  if (!launchSeen(tab, ctx)) card.append(el('div', 'agent-missed', MISSED_START_TEXT));
   if (sub?.result) {
     const label = sub.result.final ? (sub.result.isError ? 'Failed with' : 'Returned') : 'Launch answer (the result reaches the main agent later)';
     card.append(el('div', `label${sub.result.isError ? ' error' : ''}`, label));
@@ -925,6 +949,7 @@ export function subagentHeadDeps(tab: string, ctx: Ctx): unknown[] {
     tab,
     own(ctx.view.subagents, tab),
     ctx.view.agents.find((a) => a.agent_id === tab),
+    launchSeen(tab, ctx),
     ctx.expanded.has(`task:${tab}`),
     ctx.expanded.has(`agent-result:${tab}`),
     ctx.held().byAgent[tab] ?? 0,
