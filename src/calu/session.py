@@ -138,7 +138,7 @@ from anyio.abc import TaskGroup
 from pydantic_ai import UsageLimits
 from pydantic_ai.models import Model
 
-from calu import __version__, asuser, dirty_files, human_diffs, machine
+from calu import __version__, asuser, conversation_settings, dirty_files, human_diffs, machine
 from calu.arc.commands import PREFIX as ARC_PREFIX
 from calu.arc.link import ArcLink, Delivery
 from calu.arc.model import ArcError
@@ -302,6 +302,8 @@ from calu.protocol.messages import (
     CheckerInfo,
     CheckerListResult,
     CommentAddParams,
+    ConversationSettingsChanged,
+    ConversationSettingsInfo,
     EditDiff,
     EscalationContextResult,
     EscalationResolved,
@@ -1186,6 +1188,10 @@ class Session:
         # A copy: `set_auto_escalate` changes the session's categories, and `settings` has
         # to keep the stored ones so that `apply_settings` can tell whether they changed.
         self.config = settings.config.model_copy()
+        self._own_settings: dict[str, str] = {}
+        """The settings the conversation holds itself (`calu.conversation_settings`): laid
+        over the stored ones by `start` and `apply_settings`, changed by
+        `set_conversation_setting`, inherited by a resume and a fork."""
         self.store = store
         self.project = project
         self.runner_factory = runner_factory
@@ -5374,11 +5380,16 @@ class Session:
         changed. A client may have chosen other categories for this session
         (`set_auto_escalate`), and a reload for another setting must not undo that choice.
 
+        The settings the conversation holds itself (`calu.conversation_settings`) are laid
+        over the loaded ones, so a reload does not undo them either: the honesty mode, the
+        way of judging and the reporting level of the conversation win over the stored ones.
+
         Args:
             settings: The newly loaded settings.
         """
+        laid = conversation_settings.apply(settings.config, self._own_settings)
         claude = self.config.claude
-        reporting = settings.config.claude.report_verbosity
+        reporting = laid.claude.report_verbosity
         if reporting != claude.report_verbosity:
             claude = claude.model_copy(update={"report_verbosity": reporting})
             self._spawn(self._tell_reporting, reporting)
@@ -5388,7 +5399,7 @@ class Session:
         if settings.config.auto_escalate != self.settings.config.auto_escalate:
             auto = settings.config.auto_escalate
         self.settings = settings
-        self.config = settings.config.model_copy(update={"claude": claude, "auto_escalate": auto})
+        self.config = laid.model_copy(update={"claude": claude, "auto_escalate": auto})
         if self.config.statusbar.lines != lines and self._run_state.tg is not None:
             # The clients size the status bar by this number: they hear of it now, not only
             # with the next status text. Outside a run nothing is sent: a client that
@@ -5599,6 +5610,7 @@ class Session:
             auto_escalate=self.config.auto_escalate,
             permission_mode=self._permission_mode,
             honesty_mode=self.config.honesty.mode,
+            conversation_settings=self.conversation_settings_info(),
             honesty_marks=list(self._honesty_sent.marks),
             honesty=self._honesty_sent.model_copy(update={"mode": self.config.honesty.mode}),
             rate_limits=list(self._rate_limits),
@@ -5833,7 +5845,13 @@ class Session:
         """Start a Claude session in `tg` and return once it accepts messages.
 
         Side effects: changes the model and the effort in `config.claude` as described under
-        Args. Creates a `sessions` row (state "starting") that records them. Restores the
+        Args. Takes the settings the conversation holds itself (`calu.conversation_settings`):
+        a resume and a fork read them from the conversation's newest run, a new conversation
+        starts without any. They are laid over the stored settings: `config.honesty` and
+        `config.claude.report_verbosity` become the stored values with the conversation's
+        own ones on top. Creates a `sessions` row (state "starting") that records the model,
+        the effort and these settings; a `log` line names the settings when there are any,
+        because they were audited when a client chose them, not at this start. Restores the
         turns and the chat summary of the resumed session from the database, emits
         `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
         forgets which settings note the main agent got (`_settings_notice`), places the
@@ -5868,10 +5886,11 @@ class Session:
                 (`SessionStore.last_run_settings`) if that run recorded one; otherwise it
                 keeps the configured model.
             effort: Reasoning effort for this and later sessions; "default" uses Claude Code's
-                default effort. None takes, for a resume or a fork, the effort of the
-                conversation's newest run if that run recorded one; otherwise it keeps the
-                configured effort. A failed read of the newest run is logged and keeps the
-                configured model and effort.
+                default effort. None takes, for a resume or a fork, the effort the
+                conversation chose for itself (`conversation_settings.effort_of`), else the
+                effort of the conversation's newest run if that run recorded one; otherwise
+                it keeps the configured effort. A failed read of the newest run or of the
+                conversation's settings is logged; the configured values stay then.
 
         Raises:
             SessionError: If a session is already running, if the runner ended before it was
@@ -5882,6 +5901,16 @@ class Session:
             # Nothing of the running session is touched: a rejected start once cleared its
             # thinking and text that were not narrated yet.
             raise SessionError(f"a session is already {self.state}")
+        # A new conversation starts with the stored settings; a resume and a fork inherit
+        # what the conversation chose for itself.
+        own: dict[str, str] = {}
+        if resume_id is not None:
+            try:
+                own = conversation_settings.parse(await self.store.conversation_settings(resume_id))
+            except Exception:
+                log.warning("reading the conversation's own settings failed", exc_info=True)
+        if effort is None:
+            effort = conversation_settings.effort_of(own)
         if resume_id is not None and (model is None or effort is None):
             # A resume and a fork run as the conversation ran last, unless the caller named
             # a model or an effort: a new process knows only the configured ones.
@@ -5894,13 +5923,15 @@ class Session:
                 model = last_model
             if effort is None and last_effort in get_args(Effort):
                 effort = cast(Effort, last_effort)
-        overrides: dict[str, str | None] = {}
+        self._own_settings = own
+        laid = conversation_settings.apply(self.settings.config, own)
+        overrides: dict[str, str | None] = {"report_verbosity": laid.claude.report_verbosity}
         if model is not None:
             overrides["model"] = model
         if effort is not None:
             overrides["effort"] = None if effort == "default" else effort
-        if overrides:
-            self.config.claude = self.config.claude.model_copy(update=overrides)
+        self.config.claude = self.config.claude.model_copy(update=overrides)
+        self.config.honesty = laid.honesty
         # A run begins: everything that describes one run starts from its default, except
         # what `RunState.following` carries over. That includes Claude's output that was not
         # narrated: text of an earlier session must not reach this one.
@@ -5911,6 +5942,12 @@ class Session:
         await self.write_sets.prepare()
         self.state = "stopped"
         await self.recorder.attempt("creating the session row", self.store.start(self._identity()))
+        if own:
+            await self.recorder.attempt(
+                "recording the conversation's own settings",
+                self.store.set_conversation_settings(own),
+            )
+            await self.emit(Log(message=f"this conversation's own settings: {_named(own)}"))
         await self._set_state("starting")
         inherited = await self._restore_context(resume_id, fork)
         chosen = session_id if resume_id is None or fork is not None else None
@@ -6204,6 +6241,89 @@ class Session:
         await self._emit_safely(
             Log(message=f"model changed to {model or 'the default'} by {client}")
         )
+
+    def conversation_settings_info(self) -> ConversationSettingsInfo:
+        """Return the settings the conversation holds itself and those in force now.
+
+        Returns:
+            The info for the snapshot and for `conversation_settings.changed`.
+        """
+        return ConversationSettingsInfo(
+            own=dict(self._own_settings),
+            honesty_mode=self.config.honesty.mode,
+            honesty_judging=self.config.honesty.judging,
+            report_verbosity=self.config.claude.report_verbosity,
+            effort=self.config.claude.effort,
+        )
+
+    async def set_conversation_setting(
+        self, key: str, value: str | None, client: str = "unknown"
+    ) -> ConversationSettingsInfo:
+        """Change a setting for this conversation alone (`conversation_settings.set`).
+
+        Order: validate -> audit entry -> row -> settings in force -> event. The audit entry
+        comes first, as for `set_auto_escalate`: a lower honesty mode weakens the session, and
+        a change nobody can see afterwards is worse than a refused request.
+
+        Side effects:
+
+        - an audit entry (`note_setting_change`, the key prefixed with "conversation:");
+        - all of the conversation's own settings in the run's row (a failed write is
+          reported like the recorder's other writes);
+        - the settings laid over the stored ones (`apply_settings`): a changed reporting
+          level is told to Claude at once, a changed honesty mode or way of judging applies
+          from the next tool call;
+        - the honesty state sent again (`announce_honesty`);
+        - `conversation_settings.changed` and a `log` line emitted.
+
+        An effort applies from the next start of the conversation, not to the running Claude
+        Code process. A value equal to the conversation's own one changes nothing and is not
+        recorded.
+
+        Args:
+            key: One of `calu.conversation_settings.KEYS`.
+            value: The new value; None drops the conversation's own value, so that the
+                stored one applies again.
+            client: Name of the client that asked, for the audit entry and the event.
+
+        Returns:
+            The settings after the change.
+
+        Raises:
+            SessionError: If `key` or `value` is not valid.
+            psycopg.Error: If the audit entry cannot be written; nothing is changed then.
+        """
+        try:
+            checked = None if value is None else conversation_settings.validate(key, value)
+        except ValueError as exc:
+            raise SessionError(str(exc)) from exc
+        before = self._own_settings.get(key)
+        if before == checked:
+            return self.conversation_settings_info()
+        await self.store.note_setting_change(
+            f"conversation:{key}", {"value": before}, {"value": checked}, client
+        )
+        own = dict(self._own_settings)
+        if checked is None:
+            own.pop(key, None)
+        else:
+            own[key] = checked
+        self._own_settings = own
+        if self.store.session_id is not None:
+            await self.recorder.attempt(
+                "recording the conversation's own settings",
+                self.store.set_conversation_settings(own),
+            )
+        self.apply_settings(self.settings)
+        await self.announce_honesty()
+        info = self.conversation_settings_info()
+        await self._emit_safely(ConversationSettingsChanged(settings=info, client=client))
+        shown = checked if checked is not None else "the stored value"
+        later = " from the next start of this conversation" if key == "claude.effort" else ""
+        await self._emit_safely(
+            Log(message=f"{key} of this conversation set to {shown}{later} by {client}")
+        )
+        return info
 
     @property
     def permission_mode(self) -> str | None:
@@ -10050,6 +10170,18 @@ def _add_changes(total: MarkChanges, part: MarkChanges) -> None:
     total.closed += part.closed
     total.ignored += part.ignored
     total.withdrawn += [one for one in part.withdrawn if one not in total.withdrawn]
+
+
+def _named(own: Mapping[str, str]) -> str:
+    """Name a conversation's own settings for a log line.
+
+    Args:
+        own: Key -> value.
+
+    Returns:
+        E.g. "honesty.mode = track, claude.effort = high".
+    """
+    return ", ".join(f"{key} = {value}" for key, value in sorted(own.items()))
 
 
 def _some(items: Sequence[str]) -> str:

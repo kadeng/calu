@@ -573,6 +573,28 @@ class SessionStore(Protocol):
         """
         ...
 
+    async def set_conversation_settings(self, settings: Mapping[str, str]) -> None:
+        """Record the settings the conversation holds itself (`calu.conversation_settings`).
+
+        Args:
+            settings: All of them, key -> value; they replace what the row held.
+        """
+        ...
+
+    async def conversation_settings(self, claude_session_id: str) -> object:
+        """Return the settings of a conversation's newest run, as stored.
+
+        Needs no `start`: a session asks before its new row exists.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The stored JSON value (`calu.conversation_settings.parse` checks it); None when
+            the conversation has no row.
+        """
+        ...
+
     async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
         """Return the model and the effort of the newest run of a conversation.
 
@@ -1663,6 +1685,43 @@ class DatabaseSessionStore:
         await self._db.execute(
             "UPDATE sessions SET model = %s WHERE id = %s", (model, self._require_session())
         )
+
+    async def set_conversation_settings(self, settings: Mapping[str, str]) -> None:
+        """Write the conversation's own settings into the run's row (see `SessionStore`).
+
+        Args:
+            settings: All of them; they replace the column's value.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        await self._db.execute(
+            "UPDATE sessions SET settings = %s::jsonb WHERE id = %s",
+            (json_text(dict(settings)), self._require_session()),
+        )
+
+    async def conversation_settings(self, claude_session_id: str) -> object:
+        """Read the settings of a conversation's newest row (see `SessionStore`).
+
+        The newest row is chosen as in `last_run_settings`.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The column's JSON value; None if the conversation has no row.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        async with self._db.exclusive() as conn:
+            cur = await conn.execute(
+                b"SELECT settings FROM sessions WHERE claude_session_id = %s"
+                b" ORDER BY started_at DESC LIMIT 1",
+                (claude_session_id,),
+            )
+            row = await cur.fetchone()
+        return row[0] if row else None
 
     async def last_run_settings(self, claude_session_id: str) -> tuple[str | None, str | None]:
         """Read the model and effort of a conversation's newest row (see `SessionStore`).

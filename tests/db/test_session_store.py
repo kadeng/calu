@@ -941,6 +941,29 @@ async def test_the_model_and_effort_of_the_newest_run_come_back(db_url: str) -> 
         await conn.close()
 
 
+async def test_the_own_settings_of_the_newest_run_come_back(db_url: str) -> None:
+    """A resume and a fork inherit the conversation's own settings (migration 0012): the
+    newest row of the conversation holds them; a row that recorded none holds {}."""
+    store, conn = await session_store(db_url)
+    try:
+        assert await store.conversation_settings("claude-own") is None
+        await store.start(IDENTITY)
+        await store.set_claude_session("claude-own")
+        assert await store.conversation_settings("claude-own") == {}
+        await store.set_conversation_settings({"honesty.mode": "track", "claude.effort": "low"})
+        assert await store.conversation_settings("claude-own") == {
+            "honesty.mode": "track",
+            "claude.effort": "low",
+        }
+        resumed = DatabaseSessionStore(Db(conn))
+        await resumed.start(IDENTITY)
+        await resumed.set_claude_session("claude-own")
+        await resumed.set_conversation_settings({"honesty.judging": "edits"})
+        assert await store.conversation_settings("claude-own") == {"honesty.judging": "edits"}
+    finally:
+        await conn.close()
+
+
 async def test_a_fork_inherits_a_turn_that_waits_on_a_decision(db_url: str) -> None:
     """A fork made while a turn of the original has not ended (it waits on a decision): the
     turn's row holds its input and prompt uuid only, and both the fork's context

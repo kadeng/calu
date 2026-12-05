@@ -545,6 +545,13 @@ export interface ViewState {
    */
   honestyStored: string | null;
   /**
+   * The settings the attached conversation holds itself (`conversation_settings.set`): `own`
+   * maps `honesty.mode`, `honesty.judging`, `claude.report_verbosity` and `claude.effort` to
+   * the conversation's value; a missing key follows calu's stored settings. `honestyJudging`
+   * is `honesty.judging` in force. From the snapshot and `conversation_settings.changed`.
+   */
+  conversation: { own: Record<string, string>; honestyJudging: string };
+  /**
    * True from the moment the user asked for an honesty review ("Review now") until the request
    * returned. The session reports `review_running` only once it has planned the review, which
    * can take a while; this gives the click its answer at once.
@@ -751,6 +758,7 @@ export function initialViewState(): ViewState {
     statusbar: STATUSBAR_OFF,
     honesty: null,
     honestyStored: null,
+    conversation: { own: {}, honestyJudging: 'units' },
     reviewAsked: false,
     checkHumanEdits: null,
     starting: null,
@@ -1066,12 +1074,17 @@ export function honestyUncheckedNote(honesty: HonestyInfo | null, unchecked: boo
  * two differ in the moment between, and for a session that does not read the change (it uses
  * another database, or its settings could not be reloaded).
  *
+ * A conversation that holds its own `honesty.mode` (`conversation_settings.set`) differs from
+ * the stored mode on purpose; nothing is said then.
+ *
  * @param honesty The session's honesty state, or `null` (counts as mode "off").
  * @param stored `ViewState.honestyStored`.
- * @returns "" if the stored mode is unknown or equal to the session's; else e.g.
- *   "stored: track".
+ * @param conversation `ViewState.conversation`.
+ * @returns "" if the stored mode is unknown or equal to the session's, or the conversation
+ *   holds its own mode; else e.g. "stored: track".
  */
-export function honestyStoredNote(honesty: HonestyInfo | null, stored: string | null): string {
+export function honestyStoredNote(honesty: HonestyInfo | null, stored: string | null, conversation: ViewState['conversation']): string {
+  if ('honesty.mode' in conversation.own) return '';
   if (!stored || stored === (honesty?.mode || 'off')) return '';
   return `stored: ${stored}`;
 }
@@ -2051,6 +2064,17 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return { ...state, statusbar: statusbarOf(p) };
     case 'permission_mode.changed':
       return typeof p.mode === 'string' && p.mode ? { ...state, permissionMode: p.mode } : state;
+    case 'conversation_settings.changed': {
+      const settings = (p.settings ?? {}) as Record<string, unknown>;
+      return {
+        ...state,
+        conversation: conversationOf(settings),
+        session: {
+          ...state.session,
+          reportVerbosity: typeof settings.report_verbosity === 'string' && settings.report_verbosity ? settings.report_verbosity : state.session.reportVerbosity,
+        },
+      };
+    }
     case 'honesty.update':
       return { ...state, honesty: parseHonesty(p) };
     case 'usage.update':
@@ -2126,7 +2150,36 @@ export function applyEvents(state: ViewState, events: readonly ViewEvent[]): Vie
 }
 
 /** Methods of recorded events that describe the live session and are taken from the snapshot. */
-const NOT_REPLAYED = new Set(['session.state', 'log', 'chat.queue', 'auto_escalate.changed', 'pause.changed', 'statusbar.update', 'permission_mode.changed', 'honesty.update', 'usage.update']);
+const NOT_REPLAYED = new Set([
+  'session.state',
+  'log',
+  'chat.queue',
+  'auto_escalate.changed',
+  'pause.changed',
+  'statusbar.update',
+  'permission_mode.changed',
+  'conversation_settings.changed',
+  'honesty.update',
+  'usage.update',
+]);
+
+/**
+ * Read the settings a conversation holds itself from the snapshot's `conversation_settings`
+ * or the `settings` of `conversation_settings.changed`.
+ *
+ * @param raw `{own, honesty_judging, ...}` as the session sends it (untrusted shape).
+ * @returns `own` with its string values only, and `honesty.judging` in force ("units" if missing).
+ */
+export function conversationOf(raw: unknown): ViewState['conversation'] {
+  const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const own: Record<string, string> = {};
+  if (p.own && typeof p.own === 'object') {
+    for (const [key, value] of Object.entries(p.own as Record<string, unknown>)) {
+      if (typeof value === 'string') own[key] = value;
+    }
+  }
+  return { own, honestyJudging: typeof p.honesty_judging === 'string' && p.honesty_judging ? p.honesty_judging : 'units' };
+}
 
 /**
  * Read the pause from `pause.changed` params or the snapshot's `pause`.
@@ -2232,6 +2285,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
     starting: null,
     honesty: parseHonesty(snapshot.honesty),
     honestyStored: resumed ? state.honestyStored : null,
+    conversation: conversationOf(snapshot.conversation_settings),
     checkHumanEdits: resumed ? state.checkHumanEdits : null,
     usage: { ...next.usage, rateLimits: parseRateLimits(snapshot.rate_limits), context: resumed ? next.usage.context : null },
     focus: firstOpen ? { tab: firstOpen.agentKey, seq: (state.focus?.seq ?? 0) + 1 } : state.focus,

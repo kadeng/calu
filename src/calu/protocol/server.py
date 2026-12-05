@@ -89,6 +89,7 @@ from calu.protocol.messages import (
     ChatSendParams,
     CommentAddParams,
     CommentAddResult,
+    ConversationSettingSetParams,
     EscalationContextParams,
     EscalationDecideParams,
     Event,
@@ -1433,6 +1434,11 @@ class Client:
                 assert isinstance(params, PermissionModeSetParams)
                 await session.set_permission_mode(params.mode, client=self.name or "unknown")
                 return {}
+            case "conversation_settings.set":
+                assert isinstance(params, ConversationSettingSetParams)
+                return await session.set_conversation_setting(
+                    params.key, params.value, client=self.name or "unknown"
+                )
             case "shutdown":
                 return {}
         raise RpcError(-32601, f"unhandled method {method!r}")

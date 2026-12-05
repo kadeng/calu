@@ -73,6 +73,7 @@ HANDLED: frozenset[str] = frozenset(
         "statusbar.update",
         "arc.message",
         "permission_mode.changed",
+        "conversation_settings.changed",
         "honesty.update",
         "usage.update",
         "log",
@@ -1591,6 +1592,10 @@ class SessionModel:
                     )
                 if event.client is not None:
                     self.own_mode_change = False
+            case m.ConversationSettingsChanged():
+                # The `log` line that follows says what changed; the status shows the mode.
+                self.honesty_mode = event.settings.honesty_mode
+                change.status = True
             case m.Log():
                 self._log(event.level, event.message)
                 if time is not None and event.level in {"warning", "error"}:

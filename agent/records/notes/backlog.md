@@ -39,6 +39,9 @@ names are its headings.
 | Checker instructions per project, with a global default | 2026-11-20 | The owner: later, after everything works |
 | Development channels between agents on one machine | 2026-11-12 | Decided against for now; record, item 11 of "What was done, item by item" |
 | A git browser bundled with the web interface (today it links into the project's own git browser); a schema per database user | 2026-11-12 | `REQUIREMENTS.md`, soft goals 6 and 7 |
+| Honesty F4: fewer spurious users of a changed unit (strings, comments, unreachable units in TS/JS) | 2026-12-05 | `honesty-worktree-misattribution.md`, section 4; requirement 108 |
+| Honesty F5: stable ids, so that units to judge again can clear | 2026-12-05 | Same note, section 4 |
+| Honesty F7: late notes only for findings on code the session wrote, never for another checkout | 2026-12-05 | Same note, section 6 |
 
 **An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them
 first): capability requests instead of an all-or-nothing sandbox, with nono as a candidate

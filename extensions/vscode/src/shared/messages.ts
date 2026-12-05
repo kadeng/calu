@@ -136,9 +136,15 @@ export type WebviewMessage =
   | { type: 'showContext' }
   /** Change the model of the running session (`model.set`); "default" = Claude Code's default. */
   | { type: 'setModel'; model: string }
-  /** Change the effort for sessions started from now on (`claude.effort` in calu's settings). */
+  /**
+   * Change the effort of the attached conversation (`conversation_settings.set`
+   * `claude.effort`); it applies from the conversation's next resume or fork.
+   */
   | { type: 'setEffort'; effort: ClaudeEffort }
-  /** Change how much Claude reports (`claude.report_verbosity`); a running session hears of it at once. */
+  /**
+   * Change how much Claude reports in the attached conversation (`conversation_settings.set`
+   * `claude.report_verbosity`); the running session hears of it at once.
+   */
   | { type: 'setReportVerbosity'; level: ReportVerbosity }
   /** Change the supervision level (`auto_escalate.set`). */
   | { type: 'setLevel'; level: LevelId }
@@ -197,8 +203,10 @@ export type WebviewMessage =
   | { type: 'forkConversation' }
   /** Take back the session request that waits for the server (`state.starting`). */
   | { type: 'cancelStart' }
-  /** Change calu's setting `honesty.mode`; a running session reads the change by itself. */
+  /** Change `honesty.mode` of the attached conversation (`conversation_settings.set`). */
   | { type: 'setHonestyMode'; mode: HonestyMode }
+  /** Change `honesty.judging` of the attached conversation (`conversation_settings.set`). */
+  | { type: 'setHonestyJudging'; judging: HonestyJudging }
   /** Change calu's setting `honesty.check_human_edits`: check the user's own saves for honesty. */
   | { type: 'setCheckHumanEdits'; value: boolean }
   /** Run an honesty review of the attached session now (`honesty.review`). */
@@ -294,6 +302,14 @@ export type ReportVerbosity = (typeof REPORT_VERBOSITIES)[number];
 export const HONESTY_MODES = ['off', 'track', 'enforce-commit', 'enforce'] as const;
 /** A code honesty mode. */
 export type HonestyMode = (typeof HONESTY_MODES)[number];
+/**
+ * Values of calu's setting `honesty.judging`: "edits" judges a batch of changed files in one
+ * request; "units" judges each changed unit by its own text, which needs a language server
+ * for the file's language to find the units (a file without one is judged whole).
+ */
+export const HONESTY_JUDGINGS = ['units', 'edits'] as const;
+/** A way of judging honesty. */
+export type HonestyJudging = (typeof HONESTY_JUDGINGS)[number];
 
 /** All context-menu actions the host accepts (see `itemMenu.ts`). */
 const ITEM_ACTIONS: readonly ItemActionId[] = [
@@ -478,6 +494,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     }
     case 'setHonestyMode':
       return HONESTY_MODES.includes(m.mode as HonestyMode) ? { type: 'setHonestyMode', mode: m.mode as HonestyMode } : undefined;
+    case 'setHonestyJudging':
+      return HONESTY_JUDGINGS.includes(m.judging as HonestyJudging) ? { type: 'setHonestyJudging', judging: m.judging as HonestyJudging } : undefined;
     case 'setCheckHumanEdits':
       return typeof m.value === 'boolean' ? { type: 'setCheckHumanEdits', value: m.value } : undefined;
     case 'honestyTrust': {

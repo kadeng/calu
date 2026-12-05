@@ -856,11 +856,12 @@ class HonestyConfig(ConfigModel):
     happened already. The session's log says what the check found. Each save costs one call
     of the honesty checker's model. It needs `mode` other than "off" and the honesty checker
     enabled; a save made outside an attached editor is not seen."""
-    judging: Literal["edits", "units"] = "edits"
+    judging: Literal["edits", "units"] = "units"
     """How an honesty review asks its model (agent/records/notes/change-review-design.md,
     agent/records/notes/unit-graph-design.md).
-    `edits`, the default: one request per batch of files, which answers for every file.
-    `units`: the batch is a shared context, and each question is a request of its own.
+    `edits`: one request per batch of files, which answers for every file.
+    `units`, the default (the owner, 2026-12-05): the batch is a shared context, and each
+    question is a request of its own.
     For a file whose language has a language server, each changed unit (function, method,
     class, the top level) is judged by its own text, and asked whether its contract
     changed since the code that uses it was last judged; a file without one is judged as

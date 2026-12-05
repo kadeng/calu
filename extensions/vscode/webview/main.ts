@@ -60,12 +60,14 @@ import { LEVELS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelLabel, levelOf, t
 import {
   CLAUDE_EFFORTS,
   CLAUDE_MODELS,
+  HONESTY_JUDGINGS,
   HONESTY_MODES,
   MAX_TEXT,
   REPORT_VERBOSITIES,
   type ChatSettings,
   type ClaudeEffort,
   type ReportVerbosity,
+  type HonestyJudging,
   type HonestyMode,
   type HostMessage,
   type OutgoingImage,
@@ -514,7 +516,7 @@ function buildQuickRow(): HTMLElement[] {
   context.append(icon('book'), el('span', '', 'Context'));
   context.disabled = !attached;
   const chip = honestyChip(view.honesty, view.reviewAsked);
-  const stored = honestyStoredNote(view.honesty, view.honestyStored);
+  const stored = honestyStoredNote(view.honesty, view.honestyStored, view.conversation);
   const storedTip = stored
     ? ` calu's settings store the mode "${view.honestyStored}", which this session does not use (yet). A session reads a changed mode by itself within seconds; if it does not, its settings could not be reloaded (after an update of calu, restart calu serve). Sessions started from now on use it.`
     : '';
@@ -639,17 +641,22 @@ function buildHonestyMenu(): HTMLElement {
     enforce: 'Enforce: project code and commits need a clean state',
   };
   for (const m of HONESTY_MODES) {
-    menu.append(actionButton(texts[m], 'honestyMode', { class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(m === mode), 'data-id': m }));
+    const item = actionButton(texts[m], 'honestyMode', { class: 'menu-item', role: 'menuitemradio', 'aria-checked': String(m === mode), 'data-id': m });
+    item.disabled = !attached;
+    menu.append(item);
   }
-  const stored = honestyStoredNote(h, view.honestyStored);
+  menu.append(buildJudgingEntries(attached, mode === 'off'));
+  const stored = honestyStoredNote(h, view.honestyStored, view.conversation);
   menu.append(buildCheckHumanEditsEntry(mode === 'off'));
   menu.append(
     el(
       'div',
       'menu-note',
-      stored
-        ? `calu's settings store "${view.honestyStored}"; this session still uses "${mode}". If that stays so for more than a few seconds, the session could not reload its settings (after an update of calu, restart calu serve). Sessions started from now on use the stored mode.`
-        : "The mode is stored in calu's settings; the running session reads the change and reports it here.",
+      !attached
+        ? "Attach a session to change its mode. The default for new sessions is in calu's Settings."
+        : stored
+          ? `calu's settings store "${view.honestyStored}"; this session still uses "${mode}". If that stays so for more than a few seconds, the session could not reload its settings (after an update of calu, restart calu serve).`
+          : 'The mode and the way of judging apply to this session, its resumes and its forks. Other sessions keep the defaults in calu\'s Settings.',
       { role: 'presentation' },
     ),
   );
@@ -705,6 +712,46 @@ function buildHonestyMenu(): HTMLElement {
     menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), review, fix, trust, trustCommit, trustFile);
   }
   return menu;
+}
+
+/**
+ * Build the selector of the honesty menu for the way of judging (`honesty.judging` of the
+ * attached conversation): "Units" and "Edits", with a note that recommends "Units" when a
+ * language server for the project's language is installed. Whether one is installed is not
+ * checked here; the user knows.
+ *
+ * @param attached True if a session is attached (the entries are disabled otherwise).
+ * @param modeOff True if the honesty mode is "off" (nothing is judged then; disabled).
+ * @returns A group with a heading, one `menuitemradio` per way and the note.
+ */
+function buildJudgingEntries(attached: boolean, modeOff: boolean): HTMLElement {
+  const current = view.conversation.honestyJudging;
+  const texts: Record<HonestyJudging, string> = {
+    units: 'Units: each changed function, method or class on its own',
+    edits: 'Edits: each batch of changed files at once',
+  };
+  const group = el('div', 'menu-group', undefined, { role: 'group', 'aria-label': 'Way of judging', 'data-testid': 'honesty-judging' });
+  group.append(el('div', 'menu-heading', 'Way of judging', { role: 'presentation' }));
+  for (const judging of HONESTY_JUDGINGS) {
+    const item = actionButton(texts[judging], 'honestyJudging', {
+      class: 'menu-item',
+      role: 'menuitemradio',
+      'aria-checked': String(judging === current),
+      'data-id': judging,
+      'data-testid': `honesty-judging-${judging}`,
+    });
+    item.disabled = !attached || modeOff;
+    group.append(item);
+  }
+  group.append(
+    el(
+      'div',
+      'menu-note',
+      'Recommended: "Units" if a language server for the project\'s language is installed (for Python, basedpyright or pyright). Without one, "Units" judges each file whole.',
+      { role: 'presentation' },
+    ),
+  );
+  return group;
 }
 
 /**
@@ -774,7 +821,7 @@ function renderHeader(): void {
     const anchor = sessionSlot.querySelector('button');
     if (anchor) refreshPopup('sessions', buildSessionMenu(), { anchor });
   }
-  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.reviewAsked, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
+  const quickSig = JSON.stringify([view.honesty, view.honestyStored, view.conversation, view.reviewAsked, view.checkHumanEdits, view.autoEscalate, view.permissionMode, isAttached(view), ui.graph]);
   if (setSection(quickSlot, quickSig, buildQuickRow)) {
     const anchor = quickSlot.querySelector('[data-testid="header-honesty"]');
     if (anchor) refreshPopup('honesty', buildHonestyMenu(), { anchor });
@@ -1540,12 +1587,18 @@ function buildFooterControls(): HTMLElement[] {
   const model = view.session.model ?? 'default';
   const models: [string, string][] = CLAUDE_MODELS.map((m) => [m, m === 'default' ? 'model: default' : m]);
   if (!(CLAUDE_MODELS as readonly string[]).includes(model)) models.push([model, model]);
-  const effort = view.session.effort ?? 'default';
+  // The effort the conversation chose for its next start, else the one it runs with.
+  const running = view.session.effort ?? 'default';
+  const effort = view.conversation.own['claude.effort'] ?? running;
   const efforts: [string, string][] = CLAUDE_EFFORTS.map((e) => [e, e === 'default' ? 'effort: default' : e]);
   if (!(CLAUDE_EFFORTS as readonly string[]).includes(effort)) efforts.push([effort, effort]);
+  const effortTitle =
+    effort === running
+      ? 'Thinking effort of this conversation. A change applies when the conversation is resumed or forked; other sessions keep the default in Settings.'
+      : `Thinking effort "${effort}" applies when this conversation is resumed or forked; it runs with "${running}" now.`;
   const reportings: [string, string][] = REPORT_VERBOSITIES.map((r) => [r, r === 'default' ? 'reporting: default' : r]);
   const reportTitle =
-    'Report verbosity: default (as for a product owner), technical (for a tech lead), detailed (for a pair programmer). A running session hears of a change at once.';
+    'Report verbosity of this conversation: default (as for a product owner), technical (for a tech lead), detailed (for a pair programmer). The running session hears of a change at once; other sessions keep the default in Settings.';
   const phase = sessionPhase(view.session.state);
   const meter = usageMeter(view.usage, attached && (phase === 'busy' || phase === 'waiting'));
   const usage = actionButton('', 'usage', {
@@ -1563,8 +1616,8 @@ function buildFooterControls(): HTMLElement[] {
   usage.disabled = !attached;
   return [
     buildSelect('model', 'header-model', 'Model of the running session', models, model, !attached),
-    buildSelect('effort', 'header-effort', 'Thinking effort (applies to sessions started from now on)', efforts, effort, false),
-    buildSelect('reporting', 'header-reporting', reportTitle, reportings, view.session.reportVerbosity, false),
+    buildSelect('effort', 'header-effort', effortTitle, efforts, effort, !attached),
+    buildSelect('reporting', 'header-reporting', reportTitle, reportings, view.session.reportVerbosity, !attached),
     usage,
   ];
 }
@@ -1737,7 +1790,11 @@ function renderComposer(): void {
   sideButton.classList.toggle('has-waiting', waiting > 0);
   renderStatusbar(attached);
 
-  setSection(footerSlot, JSON.stringify([view.session.model, view.session.effort, view.session.reportVerbosity, view.usage, attached, busy]), buildFooterControls);
+  setSection(
+    footerSlot,
+    JSON.stringify([view.session.model, view.session.effort, view.conversation.own, view.session.reportVerbosity, view.usage, attached, busy]),
+    buildFooterControls,
+  );
   if (openPopupId() === 'usage') refreshPopup('usage', buildUsagePopover());
 
   setSection(thumbsSlot, attachments.map((a) => a.data.length).join(','), () =>
@@ -2401,6 +2458,10 @@ function onClick(event: MouseEvent): void {
     case 'honestyMode':
       closePopup();
       vscode.postMessage({ type: 'setHonestyMode', mode: data.id as HonestyMode });
+      return;
+    case 'honestyJudging':
+      closePopup();
+      vscode.postMessage({ type: 'setHonestyJudging', judging: data.id as HonestyJudging });
       return;
     case 'checkHumanEdits':
       vscode.postMessage({ type: 'setCheckHumanEdits', value: actionEl.getAttribute('aria-checked') !== 'true' });

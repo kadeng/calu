@@ -1777,8 +1777,8 @@ async def test_a_reload_for_another_setting_keeps_the_categories_a_client_chose(
 ) -> None:
     """A client's choice for the session survives a reload unless the stored categories changed.
 
-    The owner chose "Checkers decide" in the chat, then changed `honesty.mode`: the reload
-    for the mode put the stored categories back.
+    The owner chose "Checkers decide" in the chat, then changed another setting, which once
+    put the stored categories back. Here the other setting is `context.narrate`.
     """
     stored = AutoEscalate(commands=True, edits=True, subagents=True)
     session, _rec, _store = make_session(tmp_path, [])
