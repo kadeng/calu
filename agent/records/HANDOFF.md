@@ -15,9 +15,10 @@ changelog. Everything else has its own place:
 | What was built and when | `git log` |
 
 State: 2026-12-06. The work of 2026-12-05 and 06 is on the branch
-`feature/session-settings-and-honesty-scope`, in the checkout `~/projects/calu3`. It is not
-on `main` yet except its first part. The section "NOW" below says what is running and what
-comes next; read it first. The owner's installation that supervises this session is older
+`feature/session-settings-and-honesty-scope`, in the checkout `~/projects/calu3`. It is on
+`main` since the push of `df5826bf` on 2026-12-06. The test run after that push has begun
+with its scripted part. The runs with a real Claude Code are next. The section "NOW" below
+says what is running and what comes next; read it first. The owner's installation that supervises this session is older
 than all of this work: it still blames a subagent's edit on the lead's read-only command,
 and it needs a reinstall, `calu setup` (migrations 0012 and 0013) and a restart of
 `calu serve` afterwards. `git status` and `git log origin/main..HEAD` say what is committed
@@ -38,59 +39,62 @@ channel `#calu`.
 | `60ff2d5a` | The session and state findings of the second review | the same review note, its "Fixed:" paragraph |
 | `80691885` | After a merge the code that uses a changed contract is judged again (scenario S21) | `notes/unit-graph-scenarios.md` S21, the design note's section 6 |
 | `bd113cfb` | One sentence of the checkers' text back to its wording on `main` | |
+| `c261ba40`, `dbb9ae04` | The 74 findings of the honesty review of the branch (22 and 52), and five bugs it pointed at | `notes/honesty-review-80691885.md`, its two "Fixed" sections |
+| `a7ab2f11` | Docstrings and comments the branch wrote, in shorter sentences (265 findings) | `notes/prose-review-80691885.md` |
+| `5cf92d42` | `claude.max_concurrent_subagents`, 30 by default (the owner, 2026-12-06) | |
+| `df5826bf` | The merge of `origin/main`; this commit is what was pushed to `main` | |
+| `466c91e5` | The test scenarios, `agent/ui-test/scenarios/` (not pushed yet) | |
 
 `notes/honesty-per-checkout-design.md` is the note to read: section 1 has the owner's ten
 rules, section 5 and 6 the owner's decisions on what the build and the reviews found, the
 limits, and what is not fixed on purpose.
 
-On `80691885`: 3841 unit tests passed, 6 xfailed; the database layer passed alone (367) on
-`2db8fa5a` and its touched files since; the extension has 559 tests. Nothing of the branch
-has run with a real Claude Code.
+On `df5826bf`: 3852 unit tests passed, 6 xfailed; the database layer passed alone (368);
+the extension has 560 tests; `ruff` and `pyright` clean. Nothing of the branch had run with
+a real Claude Code at the push.
 
-### Running when this was written (uncommitted work is in the tree)
+### The test run after the push (the owner, 2026-12-06)
 
-1. **An Opus subagent fixes the 22 confirmed findings** of
-   `notes/honesty-review-80691885.md` (a Sonnet review with Haiku readers over every
-   changed file, read in full). Mostly docstrings. Real changes among them: the limit of the
-   checkers' tools `step_times` and `changed_files` is at least 1 (a limit of 0 returned the
-   whole list), and the question whether `Bridge._request_session` blocks a cancel while it
-   waits for the server. It appends a "Fixed:" section to that note. Check before commit:
-   no placeholder `_UNCLEAR` in the `run_paths` docstring, its `Returns` text against the
-   body, a test for the clamp that fails without it.
-2. **A Sonnet subagent verifies the 224 candidates** the first pass left unverified. It
-   appends section 5 to the same note. Expect most to be rejected: of six candidates the
-   lead read himself, none was a bug.
+The owner: "then run an extensive suite of tests, including UI tests with live claude, both
+scripted and new scenarios. Fix what you find." And: "The extensive test run must be
+executed by Opus subagents, but you (or another fable agent) creates test scenarios for it
+that cover recently fixed and possibly endangered edge cases and common usage scenarios."
 
-If these two are gone after a compaction or a restart: look at `git status` and at the end
-of `notes/honesty-review-80691885.md`, run the suites, and finish what the note lists.
+The scenarios are in `agent/ui-test/scenarios/`: 74 of them (52 live on Haiku, 14 in the
+desktop, 8 scripted gaps), 25 marked P1. Its `README.md` has the safety rules, the index,
+the order of a run and the map from the live cases AO1 to AO19 of `notes/test-plan.md`.
+`00-common.md` has the setup and the shell helpers. None had been run when they were
+written, and 20 points are marked "to confirm by the executor".
 
-### Next, in this order (the owner's instructions of 2026-12-05 and 06)
+**Phase 1, running when this was written** (two Opus subagents; their work is uncommitted):
 
-1. Fix the honesty findings that the verification confirms. Honesty before prose.
-2. **Prose:** `notes/prose-review-80691885.md` has 984 findings. The owner chose: fix now
-   only the findings in units this branch added or changed, by an Opus subagent, sentence by
-   sentence, then an honesty re-check of the touched units. The findings in older text wait
-   for a separate pass after the push. **Never change the instructions to the checker
-   models for style** (see "To remember").
-3. Run every layer on the result: unit, database (alone), the extension (`npm run
-   check-types`, `npx vitest run`, `npm run build:pane` when the pane's sources changed).
-   Regenerate `docs/CONFIGURATION.md` and `src/calu/defaults/checkers/shipped.json`. Search
-   for leftover `TEMP-REVERT` and `MUTATION` markers. Commit, with the two review notes
-   staged by their paths.
-4. Merge `origin/main` (it has `7e6dfef1` and maybe more), run the layers again.
-5. **Push to `main`** (the owner: "When this is all done, commit and push to main"), and
-   announce it in `#calu`. Say there that the live runs come after the push.
-6. **Then an extensive test run** (the owner: "then run an extensive suite of tests,
-   including UI tests with live claude, both scripted and new scenarios. Fix what you
-   find."): every scripted layer, the browser layer, the extension's integration tests;
-   the live cases AO1 to AO19 of `notes/test-plan.md` with a real Claude Code on **Haiku
-   only**; the UI in the new desktop; new scenarios for the failure modes (a subagent
-   worktree removed in mid-session, a merge with a changed contract, a monorepo worktree,
-   three subagents editing one checkout at once). Three cases measure what no scripted test
-   shows: AO14 (does a subagent read a remark attached to its tool call), AO16 (does a small
-   checker model follow the reformulation rule), AO19 (review finding B3 in a real
-   TypeScript monorepo).
-7. Fix what the runs find, with tests, and push.
+1. The "UI scripted" scenarios in `calu-uitest-3` on the scripted backend (SM9, CS1, CS2,
+   OS4 first). Results: `agent/ui-test/results-ui-scripted.md`. This agent is the only
+   driver of the desktop. It runs `setup-demo.sh` and installs the extension first.
+2. The scripted gaps SG1 to SG8 as tests. Results: `agent/ui-test/results-scripted-gaps.md`.
+   It changes test files only; a product defect becomes a strict `xfail` and a report.
+
+If these two are gone after a compaction or a restart: read the two results files and
+`git status`, search for `TEMP-REVERT` in `src`, and go on with what is missing.
+
+**Phase 2, next:** the real backend in `calu-uitest-3` (`uitest/setup-real.sh --no-vscode`,
+then the Haiku check of `00-common.md`, section 2).
+
+- The key file goes to `~/.cache/calu-uitest-3/share/anthropic.env`, mode 600. Copy it from
+  `~/.env` without printing it. Then add the container to the lead's memory of key copies.
+- Opus subagents run the live scenarios. SM1 comes first, because it proves the helpers.
+- Scenarios that change a global setting run one at a time: SM10, CS1 step 5, CS8.
+- Three cases measure what no scripted test shows. AT1: does a subagent read a remark
+  attached to its tool call. CX3 and CX4: does a Haiku checker follow the reformulation
+  rule. LS4: a TypeScript monorepo worktree.
+- Also to show there: that Claude Code reads `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`.
+
+**Then:** record every result in `notes/test-plan.md`, fix what the runs find, with tests,
+push (fetch and merge first, announce in `#calu`), and remove the key from the container
+(`setup-real.sh --remove-key`).
+
+Left out of the push on purpose: the prose findings in text older than the branch
+(`notes/prose-review-80691885.md`). They wait for a separate pass.
 
 ### The UI test desktop for step 6
 
