@@ -223,7 +223,8 @@ Settings of the live scenarios in this file:
 - **Pass:** as above. **Fail:** the second command runs during the pause; the side question
   waits for the pause to end; the pause cannot be ended. **Inconclusive:** Claude runs both
   commands in one call.
-- **Clean up:** stop the session from the session menu; common.
+- **Clean up:** stop the session with `calu attach --plain` and `/shutdown` in
+  `~/work/sc-sm8` (`00-common.md`, "Stopping a session"); common.
 
 ## SM9. The scripted tour in VSCode and in the web chat pane
 
@@ -234,12 +235,16 @@ Settings of the live scenarios in this file:
 - **Setup:** host: build and package the extension (skill `ui-testing-with-cua`, "VSCode
   extension"), copy `calu.vsix` to the share of `calu-uitest-3`. Desktop:
   `setup-demo.sh`; dismiss VSCode's first-start dialogs without signing in; trust
-  `~/work/demo`. For the pane: `calu web` in a tmux session of the desktop and a browser
-  there on `http://calu.localhost:8800/pane#dir=/home/cua/work/demo` (to confirm by the
-  executor: which browser the desktop image has; test-plan V used Chromium).
-- **Steps:** in VSCode: "New session", first message `scenario: tour`. Decide the escalation
-  with Allow, the next one with Deny and a note. Then a new session with
-  `scenario: subagents`. Repeat `tour` in the pane.
+  `~/work/demo`. For the pane: `calu web --set-password` once, then `calu web` and Chromium
+  as `00-common.md`, "The web chat pane", says.
+- **Steps:**
+  1. In VSCode: "New session", first message `scenario: tour`.
+  2. Decide the turn's escalation with Allow.
+  3. Send any message, for example `next`. Observed in the run of 2026-12-06: the tour has
+     one escalation per turn, and the second turn brings the next one.
+  4. Decide that escalation with Deny and a note.
+  5. Start a new session with `scenario: subagents`.
+  6. Repeat steps 1 to 4 in the pane.
 - **Expect:** streamed text, thinking, a Read, an Edit whose row opens the diff, commands
   with the chips pass, allowed, denied and escalated; the decision card closes after each
   decision and the note shows on its line; subagent tabs with task and result; the
@@ -247,7 +252,8 @@ Settings of the live scenarios in this file:
   The same in the pane.
 - **Pass:** every item, in both front ends. **Fail:** any missing or wrong element; an error
   toast; "The calu bridge is not running" for longer than a few seconds.
-- **Clean up:** `git -C ~/work/demo checkout greeter.py`; stop the sessions.
+- **Clean up:** `git -C ~/work/demo checkout greeter.py`; stop the sessions
+  (`00-common.md`, "Stopping a session"); stop `calu web` and Chromium.
 
 ## SM10. The honesty graph view
 
@@ -260,9 +266,15 @@ Settings of the live scenarios in this file:
   (`calu honesty trust HEAD` in `~/work/demo`).
 - **Steps:** "New session" with `scenario: graph`. Click "Graph" next to the Honesty chip
   (`header-honesty-graph`). Hover a node; right-click the red node, "Mark as honest".
-- **Expect:** a red node for `greet`, yellow nodes for changed units, arrows from the
-  callers, the group "N callers" that expands on a click; after "Mark as honest" the node
-  turns green and leaves. The same in the web chat pane.
+- **Expect:** a red node for `greet`, yellow nodes for the changed units (`greet_all`,
+  `farewell`, `callers.py`), arrows from the callers, the group "9 callers" that expands on
+  a click (the test function counts as a caller). After "Mark as honest" `greet` turns grey
+  ("related") and stays in the view, because changed units use it. The same in the web
+  chat pane. The node names, the count 9 and the grey node were observed in the run of
+  2026-12-06.
+- Known from the run of 2026-12-06: D4, every scripted honesty review fails here
+  ("Exceeded maximum output retries") because the fake reviewer answers a "units" review in
+  the old shape; see agent/ui-test/results-ui-scripted.md. The graph itself still shows.
 - **Pass:** as above. **Fail:** an empty view with marks open; a node without edges that had
   them in test-plan V; an error in the view.
 - **Clean up:** `calu config unset honesty.mode`; reset `~/work/demo` with git.

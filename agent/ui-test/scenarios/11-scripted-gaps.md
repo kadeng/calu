@@ -1,4 +1,8 @@
-# 11. Scripted scenarios that are not yet a test
+# 11. Scripted scenarios, written to become tests
+
+These scenarios were turned into tests on 2026-12-06. The test names and the two defects
+they show (SG3, SG5) are in `agent/ui-test/results-scripted-gaps.md`. The text below is the
+brief as it was written before that work.
 
 These need no model. Each names a fixture that exists and the assertion to write, so that
 an agent can turn it into a pytest test or a vitest test.
