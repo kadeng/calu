@@ -592,6 +592,7 @@ def test_a_name_from_hidden_env_is_blanked_for_claude_code(tmp_path: Path) -> No
         "MISTRAL_API_KEY": "",
         "OPENROUTER_API_KEY": "",
         "CALU_INSIDE_SESSION": "1",
+        "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "30",
     }
 
 

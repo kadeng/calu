@@ -134,6 +134,10 @@ CLAUDE_APPEND = (
 Claude Code's prompt itself stays: without `system_prompt` the SDK passes `--system-prompt ""`,
 which replaced it with nothing (measured 2026-11-22 with CLI 2.1.329:
 5584 prompt tokens with Claude Code's own prompt, 2560 with the empty one)."""
+MAX_SUBAGENTS_ENV = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
+"""The variable Claude Code reads its limit of concurrent subagents from. The name is taken
+from Claude Code's own message at the limit (CLI 2.1.332: "You can run 20 subagents at once
+... increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")."""
 HOOK_TIMEOUT_S = 900
 """Timeout of the PreToolUse hook. The session bounds the checker call inside it
 (`CHECKER_DEADLINE_S`, 840 s) and escalates when that is exceeded, so the hook answers well
@@ -1702,7 +1706,8 @@ class SdkRunner:
         it was started from inside a session. With
         `claude.use_bedrock`, `CLAUDE_CODE_USE_BEDROCK` is set to "1". Otherwise Claude Code's own
         authentication settings (claude.ai login, Bedrock, Vertex, Foundry, API key) are left as
-        they are configured on this machine.
+        they are configured on this machine. `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` is set to
+        `claude.max_concurrent_subagents`, unless that is None.
 
         With `run_as`, the launch record for calu's launcher is added (`CALU_LAUNCH`); the
         launcher drops every variable that Claude Code does not need, and the record itself.
@@ -1719,6 +1724,8 @@ class SdkRunner:
         env[INSIDE_SESSION_ENV] = "1"
         if self.config.use_bedrock:
             env["CLAUDE_CODE_USE_BEDROCK"] = "1"
+        if self.config.max_concurrent_subagents is not None:
+            env[MAX_SUBAGENTS_ENV] = str(self.config.max_concurrent_subagents)
         if self.run_as is not None:
             spec = self.run_as.spec(claude_path(claude_cli_path()))
             if self.config.pass_env:

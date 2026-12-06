@@ -12,9 +12,10 @@ from claude_agent_sdk import (
     ToolUseBlock,
     UserMessage,
 )
+from pydantic import ValidationError
 
 from calu.claude.runner import GateResult, HumanAnswer, Verdict
-from calu.claude.sdk_runner import SdkRunner
+from calu.claude.sdk_runner import MAX_SUBAGENTS_ENV, SdkRunner
 from calu.config import ClaudeConfig
 from calu.plugins import HONESTY, plugin_dir
 from calu.protocol.messages import (
@@ -46,11 +47,15 @@ class AllowAll:
 def test_claude_code_authenticates_as_configured(tmp_path: Path):
     """No billing rule: the options' environment blanks the checker key and sets calu's marker.
 
-    It holds nothing else, so Claude Code's own authentication (Bedrock, Vertex, API keys) is
-    inherited unchanged. The test checks the environment dictionary and the permission mode;
-    it starts no Claude Code."""
+    Besides them it holds only the limit of concurrent subagents. So Claude Code's own
+    authentication (Bedrock, Vertex, API keys) is inherited unchanged. The test checks the
+    environment dictionary and the permission mode; it starts no Claude Code."""
     options = SdkRunner(tmp_path, ClaudeConfig(), {"MISTRAL_API_KEY"})._options(AllowAll(), None)
-    assert options.env == {"MISTRAL_API_KEY": "", "CALU_INSIDE_SESSION": "1"}
+    assert options.env == {
+        "MISTRAL_API_KEY": "",
+        "CALU_INSIDE_SESSION": "1",
+        "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "30",
+    }
     chosen = SdkRunner(tmp_path, ClaudeConfig(permission_mode="default"))._options(AllowAll(), None)
     assert chosen.permission_mode == "default"
 
@@ -177,7 +182,23 @@ def test_use_bedrock_sets_the_bedrock_switch_for_claude_code(tmp_path: Path):
         "CLAUDE_CODE_USE_BEDROCK": "1",
         "MISTRAL_API_KEY": "",
         "CALU_INSIDE_SESSION": "1",
+        "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "30",
     }
+
+
+def test_the_limit_of_concurrent_subagents_reaches_claude_code(tmp_path: Path):
+    """`claude.max_concurrent_subagents` becomes Claude Code's variable: 30 by default, the
+    configured number otherwise, and no entry with None. A number below 1 is refused."""
+
+    def env(config: ClaudeConfig) -> dict[str, str]:
+        """Return the environment overrides a runner with `config` gives Claude Code."""
+        return SdkRunner(tmp_path, config)._options(AllowAll(), None).env
+
+    assert env(ClaudeConfig())["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] == "30"
+    assert env(ClaudeConfig(max_concurrent_subagents=7))[MAX_SUBAGENTS_ENV] == "7"
+    assert MAX_SUBAGENTS_ENV not in env(ClaudeConfig(max_concurrent_subagents=None))
+    with pytest.raises(ValidationError):
+        ClaudeConfig(max_concurrent_subagents=0)
 
 
 class FixedVerdict(AllowAll):
