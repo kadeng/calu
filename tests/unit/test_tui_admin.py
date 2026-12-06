@@ -618,6 +618,30 @@ async def test_trust_in_a_worktree_completes_its_name_and_names_the_checkout() -
         assert "usage: /trust [worktree] [commit or branch]" in run.line("composer-head")
 
 
+async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space() -> None:
+    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the full-screen client.
+
+    calu's reason offers `/trust /tmp/x/out HEAD` for a worktree outside the project.
+    After a yes the client sends that worktree and `HEAD`. For a path with a space the
+    reason offers `/trust /tmp/x/my out HEAD`. The client refuses it with the usage line.
+    It asks no question and sends nothing. The usage line does not name the space as the
+    cause."""
+    async with running("simple_turn") as run:
+        run.session.honesty_requests = True
+        run.app.describe_commit = lambda workspace, rev: ""
+        await command(run, "/trust /tmp/x/out HEAD")
+        box = run.app.screen
+        assert isinstance(box, ConfirmScreen)
+        assert box.consequences[0] == "HEAD in worktree /tmp/x/out"
+        await run.press("y")
+        await run.pilot.pause()
+        assert run.session.sent("honesty.trust") == [{"rev": "HEAD", "checkout": "/tmp/x/out"}]
+        await command(run, "/trust /tmp/x/my out HEAD")
+        assert not isinstance(run.app.screen, ConfirmScreen)
+        assert "usage: /trust [worktree] [commit or branch]" in run.line("composer-head")
+        assert len(run.session.sent("honesty.trust")) == 1
+
+
 async def test_a_session_without_certification_says_so() -> None:
     async with running("simple_turn") as run:
         await command(run, "/trust")

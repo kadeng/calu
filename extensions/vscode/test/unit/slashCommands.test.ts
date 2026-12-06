@@ -186,6 +186,21 @@ describe('the honesty commands of calu attach', () => {
     expect(resolveSlash('/trust', null).kind).toBe('error');
   });
 
+  // Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md.
+  it('/trust of an outside worktree goes by its path; a path with a space is refused', () => {
+    // The command calu's reason offers for a worktree outside the project.
+    expect(resolveSlash('/trust /tmp/x/out HEAD', 's1')).toEqual({
+      kind: 'message',
+      message: { type: 'honestyTrust', checkout: '/tmp/x/out', rev: 'HEAD' },
+    });
+    // For a path with a space, the reason's command has three words. The parser refuses it.
+    // Its error text does not name the space as the cause.
+    expect(resolveSlash('/trust /tmp/x/my out HEAD', 's1')).toEqual({
+      kind: 'error',
+      text: '/trust takes at most a worktree and a commit, branch or tag.',
+    });
+  });
+
   it('/trust-file names a file or asks for one; /honesty-review starts a review', () => {
     expect(resolveSlash('/trust-file src/a b.py', 's1')).toEqual({
       kind: 'message',
