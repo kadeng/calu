@@ -9,6 +9,10 @@ matching rule the answer is PASS.
    Beware of sentences that are overly long, start with the object or a number word as well as
    of sentences that use enumerations to introduce a rhythm or rhyme or which add no value or meaning except stylistic. Suggest to reformulate them in a less mannered way if it all passes the threshold to be considered AI slop. The remark goes into `comment` with PASS or
    ALLOW, and into `reason` with DENY or ESCALATE.
+- ANNOTATE a noun phrase standing as a sentence whose only verb sits in a clause after it
+   ("Three defects the tests found: …", "The defect a gap found."). Test: "These are" or
+   "This is" in front makes it a proper sentence. Suggest subject and verb: "The tests found
+   three defects: …".
 
 # Test triggers
 
