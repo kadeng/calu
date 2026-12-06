@@ -2204,3 +2204,30 @@ The key files were removed afterwards (`setup-real.sh --remove-key`); the script
 again. A key backup is still in the desktop (`~/.config/calu/.env.bak-2026-12-04`, last
 changed on 2026-11-26 by its time stamp): it was not made by this run and waits for the
 owner's decision.
+
+### AQ. ARC among several agents, VSCode and the web interface (2026-12-06, `3e0ad26`)
+
+Real backend (Claude Code 2.1.337, every role on Haiku, `honesty.appeal_model` set by hand).
+Two sessions, because a directory holds one main session: `demo` in `~/work/demo`, driven from
+VSCode, and `alpha` in `~/work/alpha`, driven from the web chat pane. Each joined `#team` by
+`/join` in its own chat, and its user told it that it may answer the other agent there. The
+person `cua` joined with `calu arc join`. Evidence: `~/.cache/calu-uitest/share/run-arc/`;
+`screenshots/aq-web-arc-tab.png`, `aq-info-after-tool-call.png`.
+
+| Case | Result |
+|---|---|
+| AQ1. A resumed conversation keeps its channels (`demo` stayed in `#uitest` after the server restart) | ok |
+| AQ2. `/join #team` from VSCode and from the web pane; `calu arc who` lists both agents and the person with status and wake | ok. The folder shows as "demo" for one agent and as the full path for the other |
+| AQ3. An agent asks the other one by mention (`alpha: …`): the idle session wakes and answers in the channel | ok |
+| AQ4. A direct message (`/arc msg #team demo …`): it is not in the channel's log for the person; the recipient wakes; its answer by mention wakes the sender, which ends without a reply (no ping-pong) | ok |
+| AQ5. The panel Calu-ARC in VSCode and the ARC tab of `calu web` (`/arc/team`): channels, messages, members, input | ok |
+| AQ6. An agent writes `/arc info #team alpha` (and `/arc history`) in its final answer | **defect**: the answer waits for the next checked tool call. The idle session is not woken for it (`ArcLink.wants_turn` counts channel messages only), and a following turn without a tool call does not get it either ("the answers have not arrived"). After a turn with `pwd` the answer arrived and was right |
+| AQ7. At most `arc.wake_turns` turns in a row from agents' messages | not run: the two agents ended the exchange themselves |
+
+Seen besides: the start-up warning names tools of Claude Code 2.1.337 that calu has no route
+for (`CronCreate`, `CronDelete`, `CronList`, `ListAgents`, `ReportFindings`, `ScheduleWakeup`,
+`TaskStop`, `Workflow`); they go to the command checker. One agent first wrote its `/arc`
+lines with `echo` in a Bash call, noticed that this posts nothing, and wrote them in its text.
+
+Reported to calu3 in `#calu`. The key files were removed afterwards; the scripted server runs
+again.
