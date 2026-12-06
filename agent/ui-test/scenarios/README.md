@@ -5,10 +5,18 @@ extensive test run after the push. An executor needs this folder and the reposit
 needs nothing from the conversation in which the folder was written.
 
 **State of this folder:** the scenarios were written from the code, the notes and the
-existing scripts. None was run. Command names and flags were checked against
-`src/calu/cli.py` and `DOCUMENTATION.md`. The shell helpers and fixtures in `00-common.md`
-are new and untested. Points the author could not confirm are marked "to confirm by the
-executor" in the scenario and listed at the end of this file.
+existing scripts. Command names and flags were checked against `src/calu/cli.py` and
+`DOCUMENTATION.md`. The live helpers and the fixtures in `00-common.md` are still unrun.
+Points the author could not confirm are marked "to confirm by the executor" in the
+scenario and listed at the end of this file.
+
+The "UI scripted" scenarios were run on 2026-12-06, with the results in
+`agent/ui-test/results-ui-scripted.md`. The scripted gaps of file 11 are tests now, with
+results in `agent/ui-test/results-scripted-gaps.md`.
+
+The scenario texts carry that run's corrections. Where the product differed from a
+scenario and the results file lists a defect (D1 to D8), the expectation stays and a line
+"Known from the run of 2026-12-06" names the defect.
 
 ## Safety rules for every executor
 
@@ -113,7 +121,7 @@ scripts for one run. Results do not go into this folder.
 | `08-attribution.md` | whose change a checker's note is about |
 | `09-one-session-per-directory.md` | one session per directory in `calu serve` |
 | `10-regressions.md` | five bugs fixed on 2026-12-06 |
-| `11-scripted-gaps.md` | scripted scenarios that are not yet a test |
+| `11-scripted-gaps.md` | scripted scenarios, written before they were tests; tests since 2026-12-06 (`agent/ui-test/results-scripted-gaps.md`) |
 
 ## Order of a run
 
@@ -124,7 +132,7 @@ scripts for one run. Results do not go into this folder.
 4. SM1 first. It shows that the helpers of `00-common.md` work. Fix them there.
 5. The other P1 live scenarios, file by file.
 6. P2, then P3.
-7. The scripted gaps of `11` can run beside everything else. They need no desktop.
+7. The scripted gaps of `11` are tests now and run with the scripted layers of step 1.
 8. Put the scripted backend back. Tell the lead that the key can be removed.
 
 Scenarios that change a global setting run one at a time: SM10, CS1 step 5, CS8.
@@ -221,15 +229,14 @@ executors can share it by file, with one desktop driver among them.
 
 ## Points marked "to confirm by the executor"
 
+The numbers are those of the first list, which `agent/ui-test/results-ui-scripted.md`
+uses. Points 1, 2, 3, 5, 6, 11 and 12 were answered by the run of 2026-12-06; their answers
+are in `00-common.md`, `01-smoke.md`, `02-conversation-settings.md` and
+`09-one-session-per-directory.md`.
+
 Environment:
 
-1. `calu start --plain` in a tmux window keeps reading lines after its first turn. The
-   helpers rely on it.
-2. Which browser the desktop has for the web chat pane, and how `calu web` is started there.
-3. How to get a second client on one folder: a second VSCode window, or the pane.
 4. How to install basedpyright in the desktop, and which npm package gives `tsc --lsp`.
-5. No scripted scenario of `uitest/fake_server.py` plays a git worktree.
-6. A fork's first message picks the script of the scripted backend.
 
 Commands and outputs:
 
@@ -237,9 +244,6 @@ Commands and outputs:
 8. The label `calu doctor` prints per language.
 9. The shape of the file `calu evals --export` writes.
 10. The command that withdraws the trust of a file's content (`calu honesty untrust`).
-11. The entry of the VSCode session menu that stops a session.
-12. The columns of `audit_log` for a changed conversation setting, and where a run's
-    effort is stored.
 13. The name of the subagent checker in `checker_runs`.
 14. Where the recipient of a remark can be read apart from the chat.
 
