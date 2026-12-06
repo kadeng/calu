@@ -197,8 +197,10 @@ class CodeTools:
     symbolic links (module docstring).
 
     A session roots the tools at the checkout of the step or of the review (requirement 109):
-    `workspace` is then the checkout's root, and the tools reach no other checkout. The
-    paths in the tools' answers are relative to that root. calu's own texts name the same
+    `workspace` is then the checkout's root, and the tools reach no checkout outside it. A
+    worktree nested in it is not fully cut off: `find_files` and `grep_files` leave it out,
+    but a file there can be read by its path, and `changed_files` lists its changed paths.
+    The paths in the tools' answers are relative to that root. calu's own texts name the same
     files from the session directory (`named_from`), so a path may be written either way
     (`own_name`).
     """

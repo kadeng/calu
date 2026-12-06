@@ -813,7 +813,10 @@ class FakeRunner:
         Side effect: an action with "writes" writes (or deletes) those files in the call's
         working directory, and an action with "run" runs that program there, after the gate
         approved the call, which is how a scripted command stands in for one that
-        edits files (`sed -i`, a formatter, a script).
+        edits files (`sed -i`, a formatter, a script). After an allowed call that neither
+        fails nor is interrupted, it calls `gate.tool_succeeded` and `gate.review_write_set`,
+        as the PostToolUse hook does. That review may undo a change. A note the review
+        returns is sent as `UserInput` with the source `NOT_FROM_USER`.
 
         Args:
             action: The action dict with "tool", optional "input", "cwd" (the call's working

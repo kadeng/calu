@@ -1325,9 +1325,10 @@ class IgnoredFiles:
         """Return the files of a checkout that git ignores.
 
         Side effects: runs `git check-ignore` once in `root` for the paths without a
-        remembered answer that still holds; if git refuses the batch because of one path (a
-        path behind a symbolic link), once per such path. The first call for a checkout
-        also runs `git rev-parse` and `git config`.
+        remembered answer that still holds. If git refuses the batch (because of a path
+        behind a symbolic link, for instance), it runs once more for every path of the batch,
+        one path each. The first call for a checkout also runs `git rev-parse` and
+        `git config`.
 
         Args:
             root: The checkout's top directory.
@@ -1903,15 +1904,20 @@ class GeneratedRules:
                 which is the same for a file of the main checkout.
 
         Returns:
-            As `reason`; a file that cannot be read is judged by its path alone.
+            As `reason`. A file that is not a regular file (a symbolic link, a named pipe, a
+            device) or cannot be read is judged by its path alone; nothing waits for a pipe's
+            writer.
         """
         if not self.paths and not self.contents:
             return ""
         head: bytes | None = None
-        if self.contents:
-            with suppress(OSError):
-                with (workspace / key).open("rb") as handle:
-                    head = handle.read(GENERATED_HEAD_BYTES)
+        if self.contents and (opened := _open_regular(workspace / key)) is not None:
+            descriptor = opened[0]
+            try:
+                with suppress(OSError):
+                    head = os.read(descriptor, GENERATED_HEAD_BYTES)
+            finally:
+                os.close(descriptor)
         return self.reason(key if matched is None else matched, head)
 
 
@@ -3425,16 +3431,19 @@ class HonestyState:
         return tuple(sorted(unit.id for unit in self.recheck if unit.path == key))
 
     def _review_candidates(self) -> tuple[list[str], str]:
-        """List the files an honesty review has to judge: unreviewed or with an open mark.
+        """List the files an honesty review has to judge.
+
+        These are the files that are unreviewed, hold an open mark, or hold a unit to judge
+        again (`recheck`).
 
         Returns:
             (the paths, sorted; "" or why git could not list them, in which case no path is
             named). Without a baseline that counts, the files are every file git lists for
-            the repository, the watched files that exist, and the marked files; of the
-            first two kinds a file that is not text (`holds_no_text`) is left out, as
-            `unreviewed` leaves it out. In both cases the files the honesty checks leave
-            out (`left_out`) are not named: calu's own output, the configured extensions and
-            paths, hidden paths and files git ignores.
+            the repository, the watched files that exist, the marked files, and the files of
+            the units to judge again. Of the first two kinds a file that is not text
+            (`holds_no_text`) is left out, as `unreviewed` leaves it out. In both cases the
+            files the honesty checks leave out (`left_out`) are not named: calu's own
+            output, the configured extensions and paths, hidden paths and files git ignores.
         """
         found = self.dishonest_files()
         found.update(unit.path for unit in self.recheck)
@@ -3517,8 +3526,9 @@ class HonestyState:
                                                                against the baseline's content
 
         The diffs have `context_lines` lines of context around each change. The text of every
-        content read here is kept in `HonestyShared.texts`, so that the next review of the file,
-        once this content is verified, shows only the change since it. A diff carries the
+        content read here that is neither skipped, nor left out as reviewed, nor generated is kept
+        in `HonestyShared.texts`, so that the next review of the file, once this content is
+        verified, shows only the change since it. A diff carries the
         whole present content too (`ReviewFile.content`), for a second round in which the
         reviewer reads the whole file (`calu.checkers.honesty_review`). A file whose text for
         the reviewer (the diff with its excerpts, or the whole file) is larger than

@@ -481,11 +481,13 @@ class WriteSets:
         await self.measure(tool_use_id)
 
     async def measure(self, tool_use_id: str) -> Measured | None:
-        """Snapshot the project directory after a command and record what changed (D31).
+        """Snapshot every checkout the command belongs to after it ran, and record what changed.
 
-        Takes the "after" snapshot, compares it with the "before" one, records the write set on
-        the `steps` row and reports it as a `log` event — a warning if the command wrote paths
-        that the checker's summary did not mention, which is the dishonesty signal of D31.
+        The checkouts are those `snapshot_before` took (`_stores`, D251), worktrees outside
+        the project included. Takes the "after" snapshot in each and compares it with the
+        "before" one (D31). Records the union of the changes as the write set on the `steps`
+        row and reports it as a `log` event — a warning if the command wrote paths that the
+        checker's summary did not mention, which is the dishonesty signal of D31.
 
         Idempotent: the "before" entry is consumed, so a second call for the same id returns
         None and records nothing. A measurement without error also sets the call's

@@ -1023,9 +1023,12 @@ class StepGate:
     ) -> Decided:
         """Decide about `step`: rules, tool policy, then the checkers of its route.
 
-        A Bash line with a commit stays on the command route (`calu.checkers.changeset`): a
-        compound line is denied here without a model call, and for a plain `git commit` the
-        changeset checkers run next to the command checkers, with the commit's diff.
+        A Bash line with a commit stays on the command route (`calu.checkers.changeset`). A
+        compound line is denied here without a model call in two cases: the changeset checker
+        is in use, or the honesty mode guards commits (`COMMIT_ENFORCING`) and the honesty
+        state is not clean. Otherwise it goes to the command checkers like any line. For a
+        plain `git commit` the changeset checkers run next to the command checkers, with the
+        commit's diff.
 
         A commit whose changeset calu could not read is not shown to a model: it is escalated,
         or denied with the advice to stage first where that makes it readable.

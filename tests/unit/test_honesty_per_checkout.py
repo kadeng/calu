@@ -627,8 +627,9 @@ async def test_the_reviewer_of_a_checkout_reads_that_checkout_only(repo: Path) -
 def tools_case(tmp_path: Path, inside: bool) -> tuple[CodeTools, Path, Path]:
     """Build a session directory with a worktree-like checkout, and the tools rooted there.
 
-    Both hold `src/app.py` and a read-denied `.env`. The checkout also holds a link that
-    leads out of it, to the session directory's `src/app.py`.
+    Both hold `src/app.py` and a read-denied `.env`. The session directory also holds
+    `src/only_main.py`. The checkout holds a link `src/leak.py` that leads out of it, to the
+    session directory's `src/only_main.py`.
 
     Args:
         tmp_path: pytest's temporary directory.
@@ -761,6 +762,51 @@ async def test_a_checkers_mark_relative_to_its_worktree_is_recorded_there(
     assert session.honesty.open_marks == []
     there = session._states[place]  # pyright: ignore[reportPrivateUsage]
     assert [mark.label() for mark in there.open_marks] == [f"{extra}:add"]
+
+
+@pytest.mark.parametrize("where", WHERE)
+async def test_a_write_set_checkers_mark_relative_to_its_worktree_is_recorded_there(
+    repo: Path, where: str
+) -> None:
+    """`Session._review_checkers` for a command that ran in a worktree. The gate roots the
+    checkers' read tools at the worktree (`_step_root`). A honesty checker among them marks
+    `src/extra.py` relative to it, and the mark goes to the worktree's file and state.
+
+    No model runs: `gate.run_checkers` is replaced by one that returns that answer.
+    """
+    from calu.checkers import CheckContext, CheckDecision, CheckOutcome, Decision, Route
+
+    place, extra = foreign_worktree_at(repo, where)
+    session, _rec, _store = await session_on(repo, [], mode="track")
+    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    checker = SimpleNamespace(name="honesty", judges_honesty=True)
+    mark = CodeMark(path="src/extra.py", symbol="add", reason="r")
+    outcome = CheckOutcome(
+        decision=CheckDecision(
+            decision=Decision.ESCALATE, reason="r", step_summary="make", marks_dirty=[mark]
+        )
+    )
+
+    async def run_checkers(*_args: Any, **_kwargs: Any) -> Any:
+        """Answer as the honesty checker would, with one mark.
+
+        Args:
+            _args: Ignored.
+            _kwargs: Ignored.
+
+        Returns:
+            The combined decision and the checker's run.
+        """
+        return outcome.decision, [(checker, outcome)]
+
+    session.gate.run_checkers = run_checkers  # type: ignore[method-assign]
+    step = Step(tool_name="Bash", tool_input={"command": "make"}, cwd=str(place))
+    await session._review_checkers(  # pyright: ignore[reportPrivateUsage]
+        Route.CHANGESET, step, CheckContext()
+    )
+    assert session.honesty.open_marks == []
+    there = session._states[place]  # pyright: ignore[reportPrivateUsage]
+    assert [one.label() for one in there.open_marks] == [f"{extra}:add"]
 
 
 # ------------------------------------------------------------------ #do-honesty-review
@@ -2073,6 +2119,9 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     (asked,) = [text for text in seen if "# adapted" in text]
     assert "To judge again on this step's files" in asked
     assert f"{prefix}/src/user.py:use uses {prefix}/src/parser.py:fields" in asked
+    # The contract of `fields` before and now.
+    assert '"""Return the fields of a line, sorted."""' in asked
+    assert '"""Return the fields of a line, sorted, as a list."""' in asked
     assert decisions(rec) == ["PASS", "PASS", "PASS"]
 
 

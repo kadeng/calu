@@ -85,7 +85,8 @@ export function rolesState(roles: readonly ModelRole[] | null | undefined): Role
  *
  * @param presets The presets.
  * @param model A model string; "" finds the preset that stores no model.
- * @returns The first preset whose model equals `model`, or `undefined`.
+ * @returns The first preset whose model equals `model` with its surrounding whitespace
+ *   removed, or `undefined`.
  */
 export function presetForModel(presets: readonly ModelPreset[] | null | undefined, model: string): ModelPreset | undefined {
   return (presets ?? []).find((preset) => preset && presetModel(preset) === model.trim());
@@ -287,10 +288,13 @@ export interface SetupInput {
  * Build the rows of the Setup card.
  *
  * @param input Status, server help and problems of the `data` message.
- * @returns With a status: one row per finding (see `setupItems`), then "database" (not
- *   reachable: level "missing" with the problem as message) and "server" (no running session
- *   and no finding named "server": level "note" with the fix "startServer" if a server
- *   command is known). Without a status: one row "calu" of level "missing" with the fixes
+ * @returns With a status: one row per finding (see `setupItems`). Then a "database" row if
+ *   `status.database` is present and no finding is named "database": level "ok" ("Reachable
+ *   (place).") when it is reachable, else level "missing" with the problem as message. Then a
+ *   "server" row if `status.server` is present and no finding is named "server": level "ok"
+ *   with the number of running sessions, or with none running level "note" and the fix
+ *   "startServer" if a server command is known. Without a status: one row "calu" of level
+ *   "missing" with the fixes
  *   "installCalu" and "restartBridge", whose message is the host's "calu:" problem line if
  *   there is one. A missing `claude` never gets an install fix.
  */

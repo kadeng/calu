@@ -2262,7 +2262,7 @@ async def test_a_doc_comment_changed_by_a_command_makes_its_callers_code_to_judg
     """A command, not an edit, rewrites the doc comment of `fields`. The file is unreviewed,
     and the review that the next command needs compares it with its last clean text: `main`,
     which calls `fields`, is judged again in that same review, with the contract before and
-    now. A second review of the same content does not search again."""
+    now. The contract change is logged once."""
     with_caller(repo)
     seen: list[str] = []
     session, rec, _store = await session_on(

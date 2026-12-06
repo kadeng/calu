@@ -4,7 +4,8 @@
  * protocol that the bridge relays is in `protocol.generated.ts`.
  *
  *     extension --request--> calu ide            ide.* and session.call {method, params}
- *     extension <--notification-- calu ide       session.event {method, params}, ide.link, ide.log
+ *     extension <--notification-- calu ide       session.event {method, params}, ide.link, ide.log,
+ *                                                ide.question.event, ide.question.lookup
  *
  * Passwords (section 8): the extension sends the calu user password with `ide.unlock`, once per
  * bridge process; the bridge holds the user login it opened, and later requests carry no

@@ -1085,7 +1085,8 @@ def test_a_check_is_not_sufficient_where_a_review_is_required(repo: Path) -> Non
     assert state.snapshot().unreviewed.paths == ("README",)
     state.trusted_hashes = {read: "user"}
     assert state.snapshot().clean
-    # Lowering the setting makes the weaker record count again; nothing was deleted.
+    # Without the user's record, lowering the setting makes the review's record of this
+    # session count again: it was kept while a stronger source was required.
     state.trusted_hashes = {}
     state.sufficient_trust = "check"
     assert state.snapshot().clean

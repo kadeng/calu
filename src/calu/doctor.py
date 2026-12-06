@@ -16,6 +16,10 @@ find. To find out, some of them start programs or contact services:
 - `claude --version`, and `claude sandbox status` in the project directory, as the session's
   user;
 - bubblewrap once, with the smallest sandbox, to see whether it can build one here;
+- for a project directory, `git ls-files` there. Each language server found for the
+  project's languages is started once to see whether it starts
+  (`language_server_findings`). It runs as the session's user, inside bubblewrap if that can
+  start a sandbox;
 - with `--db`, the database, with the user login;
 - with `--keys`, the database with the user login, to read the checker keys kept there
   (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
@@ -633,12 +637,13 @@ async def database_findings(url: str) -> list[Finding]:
         url: The connection string of the user login.
 
     Returns:
-        Findings for the connection and for the migrations: current, missing ones, or a
-        schema of an earlier calu whose migrations were replaced (`calu db reset`). A
-        connection that fails is one finding and the migrations are not checked.
+        Findings for the connection and for the migrations: current, missing ones, a schema
+        of an earlier calu whose migrations were replaced (`calu db reset`), or a schema
+        that cannot be read. A connection that fails is one finding and the migrations are
+        not checked.
 
     Raises:
-        nothing: a failure to connect is reported as a finding.
+        nothing: a failure to connect or to read the migrations is reported as a finding.
     """
     try:
         conn = await connect(url)
@@ -653,12 +658,23 @@ async def database_findings(url: str) -> list[Finding]:
             )
         ]
     try:
-        if await earlier_migrations(conn):
+        try:
+            if await earlier_migrations(conn):
+                return [
+                    Finding("database", True, "answers", ""),
+                    Finding("schema", False, "set up by an earlier calu", f"{EARLIER_SCHEMA}."),
+                ]
+            applied = await applied_versions(conn)
+        except Exception as exc:
             return [
                 Finding("database", True, "answers", ""),
-                Finding("schema", False, "set up by an earlier calu", f"{EARLIER_SCHEMA}."),
+                Finding(
+                    "schema",
+                    False,
+                    f"cannot be read ({type(exc).__name__}: {exc})",
+                    "`calu db migrate` sets the schema up; check the rights of the `user` login.",
+                ),
             ]
-        applied = await applied_versions(conn)
         known = {migration.version for migration in migrations()}
         missing = sorted(known - applied)
         return [
@@ -857,8 +873,8 @@ def local_findings(store: CredentialStore) -> list[Finding]:
         store: The credential store.
 
     Returns:
-        The tool, the permission-mode, credential, place-file, key, directory and
-        optional-dependency findings, in that order (`machine_findings` around
+        The tool, the permission-mode, credential, self-approval, place-file, key, key-value,
+        directory and optional-dependency findings, in that order (`machine_findings` around
         `store_findings`).
     """
     machine = machine_findings()
@@ -879,7 +895,8 @@ def store_findings(store: CredentialStore) -> list[Finding]:
         store: The credential store.
 
     Returns:
-        The credential, self-approval, place-file and key findings, in that order.
+        The credential, self-approval, place-file, key and key-value findings, in that
+        order.
     """
     return [
         *credential_findings(store),

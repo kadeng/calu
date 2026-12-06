@@ -1695,11 +1695,14 @@ async def _listen(
 ) -> None:
     """Serve the protocol and print the address and, unless `options.quiet`, the token once.
 
-    Never raises. A quiet session (one of `calu serve`) prints no token; it hands the token
-    only to `on_serving`.
+    A quiet session (one of `calu serve`) prints no token; it hands the token only to
+    `on_serving`.
 
-    A session that stays until a client shuts it down (`RunOptions.stay`) would wait for ever
-    without a protocol server, so a server that cannot start ends such a session.
+    An `OSError` is printed as "the protocol server could not start" and not raised. It may
+    come from the protocol server (a port that is taken), a local socket's server,
+    `on_serving` or `on_ready`. Only the first `OSError` is printed. A session that stays
+    until a client shuts it down (`RunOptions.stay`) would wait for ever without a protocol
+    server, so such an error also ends a session that stays.
 
     The token's hash is recorded with the session (`client_tokens`), so an operator can see
     which sessions accept clients and revoke one; the token itself is only printed here.
@@ -1712,6 +1715,10 @@ async def _listen(
         on_serving: Awaited with the address and the token as well, or None.
         on_ready: Awaited with the session row's id and the address after both are recorded,
             or None.
+
+    Raises:
+        ExceptionGroup: With any exception other than `OSError` of the servers, of
+            `on_serving` or of `on_ready`.
     """
 
     def failed() -> None:
@@ -1807,7 +1814,9 @@ async def _listen(
                 await on_serving(server.address, token)
             if on_ready is not None:
                 await on_ready(store.session_id, server.address)
-    except OSError as exc:
+    except* OSError as group:
+        # The task group wraps even a single error of its tasks in an exception group.
+        exc = group.exceptions[0]
         say(f"calu: the protocol server could not start: {exc}", error=True)
         failed()
 

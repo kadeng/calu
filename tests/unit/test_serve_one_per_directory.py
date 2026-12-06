@@ -83,7 +83,7 @@ class Hosting:
         monkeypatch.setattr(session_requests, "finish", self._finish)
 
     async def _finish(self, *_args: Any, **_kwargs: Any) -> bool:
-        """Stand in for `session_requests.finish`: every outcome is written.
+        """Stand in for `session_requests.finish`: write nothing and report success.
 
         Args:
             *_args: Ignored.

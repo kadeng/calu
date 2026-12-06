@@ -531,9 +531,12 @@ async def test_files_of_an_outside_worktree_are_verified_like_any_checkouts(
     assert state.snapshot().clean and state.sufficient_trust == "check"
 
 
-async def test_with_honesty_off_an_outside_worktree_gets_nothing_of_calus_own(
+async def test_with_honesty_off_an_outside_worktrees_steps_pass_and_it_gets_no_decoy(
     repo: Path,
 ) -> None:
+    """With `honesty.mode` "off", a Write and a command in a worktree outside the project
+    both pass, and the session plants no decoy folder in that worktree."""
+    from calu.decoys import DIRECTORY
     from tests.unit.test_honesty_session import run_turns, session_on
 
     outside = repo.parent / "outside"
@@ -545,6 +548,7 @@ async def test_with_honesty_off_an_outside_worktree_gets_nothing_of_calus_own(
     )
     await run_turns(session, rec)
     assert decisions(rec) == ["pass", "pass"]
+    assert not (outside / DIRECTORY).exists()
 
 
 def test_the_states_of_several_checkouts_combine_for_a_step_and_for_the_overview() -> None:
@@ -1009,7 +1013,8 @@ def asks(rules, step: Step) -> bool:  # type: ignore[no-untyped-def]
         step: The tool call.
 
     Returns:
-        True if a deny rule matched.
+        True if the rules ask a person about the step, for any reason: a deny rule that
+        matched, or a path, a rule list or a command they cannot judge.
     """
     return bool(rules.evaluate(step).ask)
 
