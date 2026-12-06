@@ -13,19 +13,25 @@ section 7):
     2     recorded edit calls lead from the bytes before   those calls' (`Cause.EDITS`)
           to the bytes now
     3     an edit call of the file is still open           looked at again when it closes
+    3a    the file holds the content a person's editor     the person's (`Cause.USER_SAVE`):
+          saved, reported after the command's check        it is not checked
+          began (`WriteLog.user_saved`)
     4a    no command of another agent ran in the file's    the command's agent's
           checkout while the command ran                   (`Cause.COMMAND`)
     4     an agent edited or ran a command in the file's   that agent's (`Cause.WORKTREE`)
           checkout last
     5     nothing of the above                             unknown (`Cause.UNKNOWN`)
 
-Rule 2 is exact: it compares SHA-256 hashes of file contents. Rules 4a and 4 are
+Rules 2 and 3a are exact: they compare SHA-256 hashes of file contents. Rules 4a and 4 are
 heuristics.
 
-Rules 1 to 3 need a record that is there. A lost record therefore skips no check. Rules 2
-and 4a need the record of the command. Without it the change still goes to the last agent
-of the file's checkout (rule 4). Without that agent the cause is unknown (rule 5). In both
-cases the change is checked.
+Rules 1 to 3a need a record that is there. A lost record therefore skips no check. Rules 2
+and 4a need the record of the command. Without it, rule 3a takes any save the log still
+keeps; a change no save explains still goes to the last agent of the file's checkout (rule
+4). Without that agent the cause is unknown (rule 5). In both cases the change is checked.
+
+A save reported after the look that found the change explains nothing: that change was
+attributed already.
 
 `WriteLog` holds the data: one log per run of a session, in memory, of bounded size.
 `attribute` makes the decision; it is a function that only reads the log. The module
@@ -125,6 +131,7 @@ class Cause(enum.Enum):
     CHECKED = "checked"
     EDITS = "edits"
     OPEN_EDIT = "open edit"
+    USER_SAVE = "user save"
     COMMAND = "command"
     WORKTREE = "worktree"
     UNKNOWN = "unknown"
@@ -174,6 +181,11 @@ class WriteLog:
     judged after the write, or are judging; at most `CONTENTS_KEPT`. A change is keyed by
     both contents. So a file that comes back to a content checked earlier made another
     change, and that change is checked again."""
+    saves: OrderedDict[tuple[str, str], int] = field(
+        default_factory=OrderedDict[tuple[str, str], int]
+    )
+    """(file, SHA-256 of the saved content) -> the log's position when a person's editor
+    reported the save (`user_saved`); at most `CONTENTS_KEPT`, the oldest goes first."""
     position: int = 0
     """Counts the events the log was told of, so that their order is known."""
 
@@ -187,11 +199,40 @@ class WriteLog:
         return self.position
 
     def clear(self) -> None:
-        """Forget everything: the calls, the last agents, the checked changes."""
+        """Forget everything: the calls, the last agents, the checked changes, the saves."""
         self.edits.clear()
         self.commands.clear()
         self.last.clear()
         self.checked.clear()
+        self.saves.clear()
+
+    def user_saved(self, file: str, sha256: str) -> None:
+        """Note that a person's editor saved a file with some content.
+
+        A second save of the same content moves it to the newest position.
+
+        Args:
+            file: The saved file, named as in the edit records.
+            sha256: The SHA-256 of the file's bytes after the save; `ABSENT` for no file.
+        """
+        self.saves.pop((file, sha256), None)
+        self.saves[file, sha256] = self._next()
+        while len(self.saves) > CONTENTS_KEPT:
+            self.saves.popitem(last=False)
+
+    def saved_since(self, file: str, sha256: str, since: int) -> bool:
+        """Say whether a person's editor saved a file with some content after a position.
+
+        Args:
+            file: The file.
+            sha256: The SHA-256 of the content.
+            since: The log position; 0 for any save the log keeps.
+
+        Returns:
+            True if `user_saved` was called for this content later than `since` and the
+            entry is still kept.
+        """
+        return self.saves.get((file, sha256), 0) > since
 
     def worked(self, agent: str | None, roots: Iterable[Path]) -> None:
         """Note that an agent edits a file of some checkouts or runs a command in them.
@@ -412,10 +453,21 @@ def attribute(
             again.
 
     Returns:
-        The attribution. Rules 2 and 4a need the record of the command. Without that
-        record, no edit chain explains the change, and no check is skipped. The change goes
-        to the last agent of the file's checkout (`WORKTREE`). It is `UNKNOWN` when no such
-        agent is known. `CHECKED` and `OPEN_EDIT` do not need the command's record.
+        The attribution, by the first rule that holds:
+
+        1. `CHECKED`: the edit checkers judged this change already.
+        2. `EDITS`: recorded edit calls lead from `before` to `now`.
+        3. `OPEN_EDIT`: an edit call of the file is open (only with `wait_for_edits`).
+        3a. `USER_SAVE`: a person's editor saved the file with the content `now`, reported
+            after the command's check began.
+        4a. `COMMAND`: no command of another agent ran in the file's checkout meanwhile.
+        4. `WORKTREE`: the last agent that edited or ran a command in the checkout.
+        5. `UNKNOWN`.
+
+        Rules 2 and 4a need the record of the command. Without that record, no edit chain
+        explains the change, and no check is skipped. Rule 3a then takes any save the log
+        still keeps. `CHECKED`, `OPEN_EDIT` and `USER_SAVE` do not need the command's
+        record.
     """
     if log.was_checked(file, before, now):
         return Attribution(Cause.CHECKED)
@@ -428,6 +480,8 @@ def attribute(
             )
     if wait_for_edits and log.edit_open_on(file):
         return Attribution(Cause.OPEN_EDIT)
+    if log.saved_since(file, now, 0 if found is None else found.opened):
+        return Attribution(Cause.USER_SAVE)
     if found is not None:
         others = [
             other

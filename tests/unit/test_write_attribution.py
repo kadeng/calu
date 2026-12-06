@@ -580,15 +580,6 @@ async def test_with_check_edits_after_a_subagents_edit_is_checked_once_and_told_
     assert f"{path}, changed" not in logs(rec)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "defect: the look after a command ignores `files.user_edit`. `calu.write_log.attribute` "
-        "has no cause for a reported save of the person, so the save counts as the command's "
-        "own change (Cause.COMMAND). `Session._check_found` has it checked as an edit and "
-        "sends Claude a note about 'a shell command of yours'."
-    ),
-)
 @pytest.mark.parametrize("way", WAYS)
 async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_commands(
     repo: Path, way: str
@@ -597,9 +588,11 @@ async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_co
 
     The main agent runs a read-only command. The command takes 1.5 s. While it runs, the
     test writes `src/parser.py`. The session then gets `files.user_edit` for that file, as
-    from an editor save. The test asserts four things:
+    from an editor save. The test asserts five things:
 
     - The session logs the person's write.
+    - The look after the command logs that the file holds the person's save
+      (`calu.write_log`, rule 3a).
     - Claude gets no note that names "a shell command of yours" for that file.
     - The checkers of edits judge nothing after the write.
     - With honesty on, the file is unreviewed in the honesty state.
@@ -627,6 +620,10 @@ async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_co
             unreviewed = list((await session.honesty_snapshot()).unreviewed.paths)
         await session.stop()
     assert "the user wrote src/parser.py in the editor" in logs(rec)
+    assert (
+        "src/parser.py, changed while a command ran, holds what the user saved in the editor"
+        in logs(rec)
+    )
     notes = [note for note in notes_to_main(rec) if "src/parser.py" in note]
     assert not [note for note in notes if "a shell command of yours" in note], notes
     assert counting.after_write == []

@@ -303,12 +303,13 @@ HONESTY_MARKS_REVIEW = (
 HONESTY_NO_BASELINE = (
     "{rule}, and {what}. {where} no trusted commit to compare "
     "with: no ancestor of HEAD is certified by a sufficient source. A person certifies a "
-    "commit with {commands} in `calu attach` or `calu honesty trust "
+    "commit with {commands}`calu honesty trust "
     "<commit-or-branch>`{there}, or asks for an honesty review with `/honesty-review`. "
     "Allowing this step lets it run once and certifies nothing."
 )
 """Reason of the escalation of a step that needs a clean honesty state without a baseline.
-`no_baseline_reason` fills in the checkout and the command that certifies it."""
+`no_baseline_reason` fills in the checkout and the command that certifies it: `commands`
+is "<the `/trust` commands> in `calu attach` or ", or "" when no client can read one."""
 
 
 def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
@@ -318,6 +319,8 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     session has its own baseline, so the command names the worktree: `/trust <worktree> HEAD`
     certifies that worktree's HEAD. The clients read a single word after `/trust` as a
     commit or branch of the main checkout, so the worktree's command always has two words.
+    A worktree whose name holds whitespace gets no `/trust` command: every client refuses
+    it. Only `calu honesty trust` run in that checkout's directory is offered for it.
 
     Args:
         rule: The start of the reason, which names the rule (`StepGate._rule`).
@@ -329,22 +332,32 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
         `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
         says "This project has" and `/trust [commit-or-branch]`. For worktrees it names
         each checkout and gives one command per checkout, such as `/trust agent-a1b2 HEAD`,
-        and says that another commit or branch may take the place of `HEAD`.
+        and says that another commit or branch may take the place of `HEAD`. A worktree
+        whose name holds whitespace gets no command; the note on `HEAD` comes only with a
+        worktree's command. When no checkout keeps a command, the reason offers only
+        `calu honesty trust <commit-or-branch>` run in that checkout's directory.
     """
     labels = list(dict.fromkeys(checkouts))
     if not labels or labels == ["."]:
-        where, commands, there = "This project has", "`/trust [commit-or-branch]`", ""
+        where, there = "This project has", ""
+        commands = "`/trust [commit-or-branch]` in `calu attach` or "
     else:
         names = [checkout_name(label) for label in labels]
+        typable = [
+            label for label in labels if not any(char.isspace() for char in worktree_name(label))
+        ]
         commands = " or ".join(
             "`/trust`" if label == "." else f"`/trust {_plain_name(worktree_name(label))} HEAD`"
-            for label in labels
+            for label in typable
         )
         if len(labels) == 1:
             where = f"The {names[0]} has"
         else:
             where = f"One of the step's checkouts ({', '.join(names)}) has"
-        commands += " (another commit or branch may take the place of HEAD)"
+        if any(label != "." for label in typable):
+            commands += " (another commit or branch may take the place of HEAD)"
+        if commands:
+            commands += " in `calu attach` or "
         there = " run in that checkout's directory"
     return HONESTY_NO_BASELINE.format(
         rule=rule, what=what, where=where, commands=commands, there=there

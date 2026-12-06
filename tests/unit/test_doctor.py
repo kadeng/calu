@@ -3,6 +3,7 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -174,13 +175,21 @@ async def test_a_database_that_does_not_answer_is_one_finding() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("failing", ["earlier_migrations", "applied_versions"])
 async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceback(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    """The connection succeeds, the query of the migrations fails: two findings, no raise.
+    """The connection succeeds, a query of the migrations fails: two findings, no raise.
 
-    No database: `connect` and `earlier_migrations` are replaced. The test also checks that the
-    connection is closed.
+    No database: `connect` is replaced. `failing` names the query that fails.
+
+    - "earlier_migrations": the check for an earlier calu's schema fails.
+      `applied_versions` is not reached.
+    - "applied_versions": the check for an earlier schema answers False. Then the list of
+      the applied migrations fails.
+
+    The schema finding says "cannot be read" with the database's error. Its advice names
+    `calu db migrate` and the rights of the `user` login. The connection is closed.
     """
     closed: list[bool] = []
 
@@ -202,7 +211,7 @@ async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceb
         """
         return Connection()
 
-    async def earlier_migrations(_conn: object) -> bool:
+    async def refused(_conn: object) -> NoReturn:
         """Fail as a query on a schema the login may not read.
 
         Args:
@@ -213,11 +222,31 @@ async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceb
         """
         raise RuntimeError("permission denied for table schema_migrations")
 
+    async def no_earlier(_conn: object) -> bool:
+        """Answer that no earlier calu set the schema up.
+
+        Args:
+            _conn: Ignored.
+
+        Returns:
+            False.
+        """
+        return False
+
     monkeypatch.setattr(doctor, "connect", connect)
-    monkeypatch.setattr(doctor, "earlier_migrations", earlier_migrations)
+    if failing == "earlier_migrations":
+        monkeypatch.setattr(doctor, "earlier_migrations", refused)
+    else:
+        monkeypatch.setattr(doctor, "earlier_migrations", no_earlier)
+        monkeypatch.setattr(doctor, "applied_versions", refused)
     found = await doctor.database_findings("postgresql://unused")
     assert [(f.name, f.ok) for f in found] == [("database", True), ("schema", False)]
-    assert "permission denied" in found[1].detail
+    assert found[1].detail == (
+        "cannot be read (RuntimeError: permission denied for table schema_migrations)"
+    )
+    assert found[1].advice == (
+        "`calu db migrate` sets the schema up; check the rights of the `user` login."
+    )
     assert closed == [True]
 
 

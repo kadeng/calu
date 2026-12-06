@@ -193,8 +193,9 @@ describe('the honesty commands of calu attach', () => {
       kind: 'message',
       message: { type: 'honestyTrust', checkout: '/tmp/x/out', rev: 'HEAD' },
     });
-    // For a path with a space, the reason's command has three words. The parser refuses it.
-    // Its error text does not name the space as the cause.
+    // For a path with a space, calu's reason offers no /trust command. Typed by hand, the
+    // command has three words and the parser refuses it. Its error text does not name the
+    // space as the cause.
     expect(resolveSlash('/trust /tmp/x/my out HEAD', 's1')).toEqual({
       kind: 'error',
       text: '/trust takes at most a worktree and a commit, branch or tag.',
