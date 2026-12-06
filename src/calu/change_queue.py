@@ -3,15 +3,15 @@
 Design: `agent/records/notes/change-review-design.md`, section 7. The queue holds no list of
 files. Which files changed is computed by the review itself, from the working tree and the
 verified contents the honesty state keeps, every time it runs. So nothing is lost when the
-process ends: the next review finds the same files again. What this module keeps is whether a
-review is due, whether one runs, and its scope: the places that were written to since the
-last review began (for calu, the roots of the checkouts).
+process ends: the next review finds the same files again. This module keeps three things:
+whether a review is due, whether one runs, and its scope. The scope is the places that were
+written to since the last review began (for calu, the roots of the checkouts).
 
     note(scope)  a write happened in `scope`: a review of the scopes noted so far is due
                  `settle_s` seconds from now
-    work()       waits until the due time has passed, runs the review with the scopes noted
-                 before it began, and runs it again if a write happened meanwhile; returns
-                 when nothing is due
+    work()       waits until the due time has passed, then runs the review with the scopes
+                 noted before it began; runs it again if a write happened meanwhile;
+                 returns when nothing is due
     drop()       nothing is due any more; a `work` that waits for the due time returns
     empty()      waits until `work` has returned
 
@@ -61,8 +61,8 @@ class ChangeQueue[S: Hashable]:
     def note(self, scope: Iterable[S]) -> bool:
         """Record that files may have changed in some places.
 
-        Side effects: adds `scope` to the scope of the next review. A review is due
-        `settle_s` from now; a due time set earlier moves. An empty `scope` changes nothing.
+        Side effects: adds `scope` to the scope of the next review, and moves the due time
+        of the review to `settle_s` from now. An empty `scope` changes nothing.
 
         Args:
             scope: Where the writes happened.
@@ -93,8 +93,8 @@ class ChangeQueue[S: Hashable]:
     async def work(self) -> None:
         """Run the reviews that are due, then return.
 
-        Returns at once if another `work` runs. Otherwise it waits for the due time, runs
-        the review with the scope noted until then, and repeats while a `note` came in the
+        Returns at once if another `work` runs. Otherwise it waits for the due time and runs
+        the review with the scope noted until then. It repeats while a `note` came in the
         meantime. A later review gets only the scope noted after the earlier one began. It
         returns without a review when `drop` is called while it waits.
 

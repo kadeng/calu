@@ -26,9 +26,9 @@ Guarantees:
   as overlapping and neither reviewed nor undone, because it cannot be attributed to one of
   them. Commands in different checkouts (parallel subagents in their own worktrees) do not
   overlap.
-- Each checkout has its own snapshots (D251): a command is snapshotted in every checkout it
-  belongs to (its working directory, its `cd` targets and the paths it runs;
-  `Session.step_checkouts`), and its write set is the union, with paths relative to the
+- Each checkout has its own snapshots (D251). A command is snapshotted in every checkout it
+  belongs to: those of its working directory, its `cd` targets and the paths it runs
+  (`Session.step_checkouts`). Its write set is the union, with paths relative to the
   session directory. The main checkout's snapshots leave out the worktrees nested in it. A
   write into another checkout by a program that only handles data (`tee ../b/x`) is not in
   the write set: that checkout is not snapshotted for the command.
@@ -486,13 +486,14 @@ class WriteSets:
         The checkouts are those `snapshot_before` took (`_stores`, D251), worktrees outside
         the project included. Takes the "after" snapshot in each and compares it with the
         "before" one (D31). Records the union of the changes as the write set on the `steps`
-        row and reports it as a `log` event — a warning if the command wrote paths that the
-        checker's summary did not mention, which is the dishonesty signal of D31.
+        row and reports it as a `log` event. The event is a warning if the command wrote
+        paths that the checker's summary did not mention; that is the dishonesty signal of
+        D31.
 
         Idempotent: the "before" entry is consumed, so a second call for the same id returns
         None and records nothing. A measurement without error also sets the call's
-        `PerCall.written` to the written paths, also to () for none; the session's honesty
-        review of changed files reads it.
+        `PerCall.written` to the written paths, or to () if there are none. The session's
+        honesty review of changed files reads it.
 
         Args:
             tool_use_id: Claude's id of the finished call.

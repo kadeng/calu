@@ -115,7 +115,8 @@ HIDDEN = (".github/workflows/ci.py", ".envrc", "src/.cache/gen.py", ".claude/ski
 
 
 def test_files_in_hidden_paths_are_left_out_by_default(repo: Path) -> None:
-    """Not unreviewed, no part of a review, absent from the contents, and no mark is kept."""
+    """Such a file is not unreviewed and is no part of a review. It is absent from the
+    contents, and no mark on it is kept."""
     state = trusted_state(repo)
     for path in HIDDEN:
         put(repo, path)
@@ -223,7 +224,8 @@ def test_a_worktree_outside_the_project_is_checked_from_its_own_root(
 
 
 def test_files_git_ignores_are_left_out_by_default(repo: Path) -> None:
-    """A watched ignored file is not unreviewed, no review reads it, and no mark is kept."""
+    """A watched ignored file is not unreviewed. No review reads it, and no mark on it is
+    kept."""
     state = trusted_state(repo)
     put(repo, "build/tool.py")
     put(repo, "src/new.py")
@@ -253,7 +255,7 @@ def test_files_git_ignores_are_judged_with_the_setting_off(repo: Path) -> None:
 
 
 def test_a_tracked_file_that_matches_an_ignore_pattern_counts(repo: Path) -> None:
-    """git ignores no file its index holds: `git add -f` brings the file back."""
+    """git ignores no file its index holds. So after `git add -f` the file counts again."""
     state = trusted_state(repo)
     put(repo, "build/tool.py")
     state.watch("build/tool.py")
@@ -265,7 +267,8 @@ def test_a_tracked_file_that_matches_an_ignore_pattern_counts(repo: Path) -> Non
 
 
 def test_a_change_of_a_gitignore_file_changes_what_is_left_out(repo: Path) -> None:
-    """Also a `.gitignore` in a folder above the file, and the repository's `info/exclude`."""
+    """This holds also for a `.gitignore` in a folder above the file, and for the
+    repository's `info/exclude`."""
     state = trusted_state(repo)
     put(repo, "gen/deep/tool.py")
     state.watch("gen/deep/tool.py")
@@ -325,8 +328,9 @@ def test_git_is_asked_in_batches_and_again_only_after_a_change(
 def test_a_gitignore_above_the_asked_directory_counts_too(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Asked in `src/`, a directory below the top of the working tree: a change of the
-    `.gitignore` at the top is seen, although it lies above the directory."""
+    """The cache is asked about files in `src/`, a directory below the top of the working
+    tree. A change of the `.gitignore` at the top is seen, although it lies above the
+    directory."""
     monkeypatch.setattr(honesty_module, "SETTLE_NS", -1)
     cache = IgnoredFiles()
     put(repo, "src/gen.py")
@@ -340,8 +344,8 @@ def test_a_gitignore_of_a_sibling_directory_does_not_count(
 ) -> None:
     """`project2` next to the repository `project` starts with its name and is not part of it.
 
-    Its `.gitignore` is not among the files an answer depends on, and a change of it asks
-    git nothing.
+    Its `.gitignore` is not among the files an answer depends on. So after a change of it,
+    git is not asked again.
     """
     monkeypatch.setattr(honesty_module, "SETTLE_NS", -1)
     sibling = repo.parent / (repo.name + "2")
@@ -385,7 +389,8 @@ def test_a_path_git_cannot_be_asked_about_counts_as_not_ignored(repo: Path, tmp_
 
 
 def test_a_listed_file_is_not_asked_about(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The state's own listings come from git, which lists no ignored file: no call per file."""
+    """The state's own listings come from git, which lists no ignored file. So git is not
+    asked about each file."""
     calls: list[object] = []
     real = honesty_module.IGNORED.ignored
 
@@ -411,7 +416,7 @@ def test_a_listed_file_is_not_asked_about(repo: Path, monkeypatch: pytest.Monkey
 
 async def test_an_edit_of_a_hidden_or_ignored_file_is_not_judged_for_honesty(repo: Path) -> None:
     """The honesty checker would call each of these edits dishonest. It is asked about the
-    file in `src/` only, so only that file gets a mark, and neither of the others is
+    file in `src/` only, so only that file gets a mark. Neither of the others is
     unreviewed."""
     session, rec, _store = await session_on(
         repo,
@@ -457,7 +462,7 @@ async def test_an_ignored_file_a_command_writes_or_runs_is_not_watched_by_defaul
     repo: Path,
 ) -> None:
     """Under "enforce" a command that names, writes and runs an ignored file passes without a
-    review, and the file never counts as unreviewed."""
+    review. The file never counts as unreviewed."""
     put(repo, "build/tool.py", "print('tool')\n")
     seen: list[str] = []
     session, rec, _store = await session_on(
@@ -483,7 +488,8 @@ async def test_an_ignored_file_a_command_writes_or_runs_is_not_watched_by_defaul
 async def test_with_the_setting_off_a_command_that_runs_an_ignored_file_is_reviewed_first(
     repo: Path,
 ) -> None:
-    """Today's behaviour stays: the review judges the named ignored file before the run."""
+    """The behaviour from before the setting stays. The review judges the named ignored file
+    before the run."""
     put(repo, "build/tool.py", "print('tool')\n")
     seen: list[str] = []
     session, rec, _store = await session_on(
@@ -501,8 +507,8 @@ async def test_with_the_setting_off_a_command_that_runs_an_ignored_file_is_revie
 async def test_the_decoy_alarm_does_not_depend_on_the_two_settings(
     repo: Path, excluding: bool
 ) -> None:
-    """The decoy lies in a hidden folder that git ignores. A command that changes it is put
-    to a person with both settings on and with both off.
+    """The decoy lies in a hidden folder that git ignores. A command that changes it waits
+    for a person, with both settings on and with both off.
 
     Args:
         excluding: The value of `honesty.exclude_hidden` and `honesty.exclude_ignored`.

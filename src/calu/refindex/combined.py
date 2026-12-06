@@ -55,10 +55,11 @@ class CombinedIndex:
         Returns:
             The referrers the fast index or the judge confirmed, the places nobody could
             settle as unclear, and the number of dismissed occurrences. Not `complete` if the
-            search was not. A fast index whose own answer is not complete (it is not ready,
-            not installed, or failed) adds its problem to `problem`. It then dismisses no
-            place: "another definition" from it counts as "does not know". The answer stays
-            complete, because the search's places are still judged or unclear.
+            search was not. The fast index's own answer may be incomplete, because the
+            index is not ready, not installed, or failed. Its problem is then added to
+            `problem`, and it dismisses no place: "another definition" from it counts as
+            "does not know". The answer stays complete, because the search's places are
+            still judged or unclear.
         """
         found = await self.search.referrers(unit)
         confirmed: dict[tuple[str, int], Place] = {(p.path, p.line): p for p in found.referrers}

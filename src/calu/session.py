@@ -676,8 +676,8 @@ class CheckoutReviews:
     """What a session keeps about the honesty reviews of one checkout (requirement 109).
 
     Each checkout has its own record. So a review of one checkout, its failure and its
-    retry pause do not hold back a step in another checkout, and the reviews of two
-    checkouts can run at the same time.
+    retry pause do not hold back a step in another checkout. The reviews of two checkouts
+    can run at the same time.
     """
 
     run: ReviewRun | None = None
@@ -887,8 +887,8 @@ CHANGE_REVIEW_FOUND = (
     "closes the mark."
 )
 """The note to Claude after a background review of changed files opened marks
-(`Session._review_changes`). It goes to the agent that edited or ran a command last in the
-worktree of the marked files, and to the main agent where that agent is not known."""
+(`Session._review_changes`). It goes to the agent that last edited or ran a command in the
+worktree of the marked files. When that agent is not known, it goes to the main agent."""
 
 CHANGE_REVIEW_WHY = (
     " You get this note because you were the last agent that edited or ran a command in "
@@ -1151,9 +1151,9 @@ TRUST_WITHDRAWN = (
     "honesty: the stored trust of {path} was withdrawn ({by}); it is unreviewed now and "
     "waits for the honesty review"
 )
-"""The log line for a file of this session whose content lost its stored trust while
-another session, a person or an operator withdrew it (`Session._refresh_trust`). Claude is
-not told: the file was not written."""
+"""The log line for a file of this session whose stored trust another session, a person or
+an operator withdrew (`Session._refresh_trust`). Claude is not told: the file was not
+written."""
 
 HEAD_MOVED = (
     "honesty: HEAD of the {checkout} moved from {before} to {head}; {count} file(s) it "
@@ -1175,9 +1175,9 @@ WRITES_NO_PROJECT_FILE = READ_ONLY_TOOLS | frozenset(
 )
 """Tools of Claude Code that write no file of a checkout: after such a call no background
 review of changed files is due (`Session._enter_scope` has the rule for every tool).
-`ExitWorktree` may remove a worktree and writes nothing in one that stays. A tool that is
-not named here, in `EDIT_TOOLS` or in `SHELL_TOOLS` (an MCP tool, a tool calu does not know)
-may write anything, so it counts as writing in its own checkouts."""
+`ExitWorktree` may remove a worktree and writes nothing in one that stays. A tool named
+neither here nor in `EDIT_TOOLS` or `SHELL_TOOLS` may write anything. Examples are an MCP
+tool and a tool calu does not know. Such a tool counts as writing in its own checkouts."""
 
 COMMAND_CONTRACT_CHANGES = 25
 """How many contract changes that no edit made (`Session._follow_command_changes`) are followed
@@ -1732,11 +1732,11 @@ class Session:
             name: The checker type, whose stored instructions are the user's part.
 
         Returns:
-            The prompt `compose_instructions` builds: for the honesty checker with the
-            configured honesty rules; for the other checkers of the command, edit and
-            changeset routes with the part about other checkouts in every mode and the part
-            about unverified code while `honesty.mode` is on, followed by the temporary rules
-            that apply (`_rules_part`).
+            The prompt `compose_instructions` builds. For the honesty checker it holds the
+            configured honesty rules. For the other checkers of the command, edit and
+            changeset routes it holds the part about other checkouts in every mode, and the
+            part about unverified code while `honesty.mode` is on. The temporary rules that
+            apply follow it (`_rules_part`).
         """
         prompt = compose_instructions(
             route,
@@ -1925,9 +1925,10 @@ class Session:
             roots: The roots of the checkouts, a step's for example.
 
         Returns:
-            True if, for one of them, an honesty review runs, a review that an agent asked
-            for has not ended, or (with `honesty.judging` "units") a background review of
-            changed files is due or running. A review of any other checkout does not count.
+            True if an honesty review runs for one of them, or a review that an agent asked
+            for has not ended. With `honesty.judging` "units", a background review of changed
+            files that is due or running counts too. A review of any other checkout does not
+            count.
         """
         units = self._judges_units()
         for root in roots:
@@ -2083,9 +2084,9 @@ class Session:
         The scope holds the main checkout, and every worktree the session touched
         (`agent/records/notes/honesty-worktree-misattribution.md`, F2):
 
-        - A step worked there: it is the step's working directory, a `cd` target, the
-          checkout of a path the command runs (`calu.checkouts.run_paths`), or the checkout
-          of an edited file (`_enter_scope`).
+        - A step worked there. The worktree holds the step's working directory, a `cd`
+          target, a path the command runs (`calu.checkouts.run_paths`), or an edited file
+          (`_enter_scope`).
         - The session wrote into it: the shell parser says a command writes a path there
           (`_enter_scope`, `_ignored_at_gate`), or a measured write set names a file there
           (`_watch_all`, `_written_roots`).
@@ -2093,8 +2094,9 @@ class Session:
         - A person named a file there: a mark by hand, `/trust-file`, a save in an editor.
 
         `/trust <worktree> <rev>` certifies a commit and brings no worktree into the scope.
-        Creating a worktree does not either (`EnterWorktree`, a subagent with its own
-        worktree, `git worktree add`): it enters at the first step that works there.
+        Creating a worktree brings none into the scope either. This holds for
+        `EnterWorktree`, a subagent with its own worktree and `git worktree add`. The worktree
+        enters at the first step that works there.
         Other worktrees of the repository are not reviewed, not marked and not counted. A
         worktree stays in the scope until git no longer lists it or the session object ends.
 
@@ -2426,13 +2428,13 @@ class Session:
 
         Both forms work for every checkout of the session, inside the session directory or
         outside it (requirement 109): `/trust <worktree> HEAD` certifies that worktree's
-        HEAD, and `/trust-file PATH` takes a file of a worktree by each of its names
+        HEAD, and `/trust-file PATH` accepts a file of a worktree under each of its names
         (`_trusted_place`). With `path`, the file's worktree enters the honesty scope if it
-        was outside it (`_state_for_path`, `_used_checkouts`), so from then on that worktree
-        is reviewed, marked and counted.
+        was outside it (`_state_for_path`, `_used_checkouts`). From then on that worktree is
+        reviewed, marked and counted.
 
-        A certified commit that is the HEAD of a checkout of the honesty scope stands for the
-        moves of HEAD that led there: the settled contents those moves gave files are
+        A certified commit that is the HEAD of a checkout of the honesty scope also covers
+        the moves of HEAD that led there. The settled contents those moves gave files are
         dropped (`_release_moves`).
 
         Side effects: writes to the database through `SessionStore.certify_commit` or
@@ -2677,11 +2679,12 @@ class Session:
     ) -> None:
         """Check a change that is already written to a file, as an edit of Claude's is checked.
 
-        Three callers: a save of the user in an editor (`human_diff`), a file found changed
-        after a shell command of Claude (`_check_found`; `by` names the cause the
-        attribution found), and an edit of the edit tools while `changes.check_edits` is
-        "after" (`_check_tool_edit`, `by` = `calu.written_by.BY_EDIT_TOOL`). Below,
-        "Claude's change" means either of the last two.
+        It has three callers. `human_diff` passes a save of the user in an editor.
+        `_check_found` passes a file found changed after a shell command of Claude, with the
+        cause the attribution found as `by`. `_check_tool_edit` passes an edit of the edit
+        tools while `changes.check_edits` is "after", with `by` =
+        `calu.written_by.BY_EDIT_TOOL`. Below, "Claude's change" means either of the last
+        two.
 
         The change is shown to checkers of the edit route as a Write of the new text, with
         the text before it (`Step.prior_text`) and a note that says who wrote it and that it
@@ -2689,18 +2692,17 @@ class Session:
 
         - A save of the user goes to the honesty checkers only. Nobody is asked.
         - Claude's change goes to every checker of the edit route; with `honesty.judging`
-          "units" not to the honesty checker, because the queue judges the file. What a
-          checker
-          other than the honesty checker says (a comment, or the reason of a DENY or an
-          ESCALATE) and what the honesty checker found are kept as remarks for the agent
-          `to` (`_add_remark`). For an ESCALATE of such a checker a person is
+          "units" not to the honesty checker, because the queue judges the file. The
+          remarks for the agent `to` (`_add_remark`) keep what the honesty checker found.
+          They also keep what the other checkers say: a comment, or the reason of a DENY or
+          an ESCALATE. For an ESCALATE of such a checker a person is
           asked first, and this call waits for the decision (`_remark_on_command_edit`).
           With `only_honesty`, only the honesty checker is asked: the other checkers
           judged the change before.
 
-        The change `content` names is noted as checked in the run's write log before the
-        checkers are asked (`WriteLog.note_checked`), so that a second command that finds
-        the same change does not check it again. The note is keyed by the file, its content
+        Before the checkers are asked, the change that `content` names is noted as checked
+        in the run's write log (`WriteLog.note_checked`). So a second command that finds the
+        same change does not check it again. The note is keyed by the file, its content
         before and its content now. So a file that returns from another content to a content
         checked earlier is checked again. The note is taken back when the check fails or no
         checker was asked.
@@ -2928,9 +2930,10 @@ class Session:
         that stays a remark (`by.note` tells the checkers so).
 
         Side effects: adds to `_remarks`. Emits one `log` event that says what the check
-        of the file found. For an ESCALATE: those of `EscalationDesk.ask`, which also holds
-        other checked steps while it is open. Once a person decided, a record of the
-        decision is added to the checkers' context (`_record_command_edit_decision`).
+        of the file found. An ESCALATE has the side effects of `EscalationDesk.ask`, which
+        also holds other checked steps while the escalation is open. Once a person decided,
+        a record of the decision is added to the checkers' context
+        (`_record_command_edit_decision`).
 
         Args:
             path: The file, relative to the workspace.
@@ -3043,8 +3046,8 @@ class Session:
 
         Called after a write: the result of an edit tool or a command, a save of the user.
         Each checkout has its own queue (`_changes_of`), so only the written checkouts are
-        reviewed, and each by itself. Does nothing unless `_judges_units`
-        (`honesty.judging` "units"), nothing outside a run, and nothing for no checkout.
+        reviewed, and each by itself. It does nothing unless `_judges_units` holds
+        (`honesty.judging` "units"). It also does nothing outside a run or for no checkout.
 
         With `honesty.queue_capacity` or more changed files not judged yet, this waits for
         the running background reviews of these checkouts first, at most `QUEUE_WAIT_S`
@@ -3095,9 +3098,9 @@ class Session:
         (`_note_change`), not those of every checkout. Each checkout has its own queue
         (`_changes_of`), so `roots` holds one root. A mark that is open afterwards and
         that Claude was not told about becomes part of a note. The note goes to the agent
-        that edited or ran a command last in the worktree of the marked file
-        (`WriteLog.last_agent`). It goes to the main agent where no such agent is known,
-        and when that agent is a subagent that has ended (`_add_remark`). The marks'
+        that last edited or ran a command in the worktree of the marked file
+        (`WriteLog.last_agent`). It goes to the main agent when no such agent is known or
+        when that agent is a subagent that has ended (`_add_remark`). The marks'
         reasons in it are given as `told_reason` gives them.
 
         Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. After it added
@@ -3293,7 +3296,7 @@ class Session:
         The log is kept in every honesty mode. For an edit it gets the hash of the file's
         bytes now and the hash of the content the tool input produces from them
         (`calu.honesty.expected_edit`). A file that cannot be read gets no prediction, so
-        the call explains no change later.
+        no later change is explained by this call.
 
         A subagent that makes a call has not ended: it is taken out of `_ended_agents`.
 
@@ -3385,7 +3388,7 @@ class Session:
                 await self._edit_ended.wait()
 
     def _attribute(self, step: Step, file: str, before: str, now: str, wait: bool) -> Attribution:
-        """Decide whose change a change found after a command is (`calu.write_log`).
+        """Attribute a change found after a command to its cause (`calu.write_log`).
 
         For a worker thread: asks the registry for the file's checkout.
 
@@ -3493,8 +3496,8 @@ class Session:
             OPEN_EDIT
 
         With `EDITS` the checkers of edits judged each edit call when it was made. The
-        honesty checker still judges the file as a whole where it did so before
-        (`honesty.mode` on, `honesty.judging` "edits", `changes.check_edits` "before"), so
+        honesty checker still judges the file as a whole where it did so before: with
+        `honesty.mode` on, `honesty.judging` "edits" and `changes.check_edits` "before". So
         the honesty state does not depend on the attribution. With `changes.check_edits`
         "after" each edit call has its own check (`_check_tool_edit`).
 
@@ -3790,9 +3793,9 @@ class Session:
         `before` (`calu.dirty_files.written_between`). Each change is attributed
         (`_attribute`) and checked as the attribution says (`_check_found_changes`, with
         the rules `_check_command_edits` lists). The checkers get the text the file had
-        before the command. The checkouts looked at are those of the look before the
-        command: the command's own, and those of the paths the shell parser says it writes
-        (`echo x > ../b/f` from the main checkout). A worktree outside the session directory
+        before the command. The look before the command chose the checkouts looked at. They
+        are the command's own and those of the paths the shell parser says it writes, such
+        as `echo x > ../b/f` from the main checkout. A worktree outside the session directory
         is not looked at (`_dirty_now`).
 
         Not checked:
@@ -4348,9 +4351,9 @@ class Session:
     async def _gate_review(self, step: Step, wait_s: float | None) -> tuple[str, bool]:
         """Run the honesty review for a step that needs a clean state (the gate's callback).
 
-        Side effects: in the mode "enforce" with `honesty.exclude_ignored` off
-        (`_watches_ignored`), for a shell command, it first watches every file the command
-        names that git ignores (`_watch_ignored`). The review then judges those files, and
+        Side effects: for a shell command in the mode "enforce" with
+        `honesty.exclude_ignored` off (`_watches_ignored`), it first watches every file the
+        command names that git ignores (`_watch_ignored`). The review then judges those files, and
         they stay watched afterwards. A failure of that watch is logged and the review runs
         anyway. Then as `_run_review`, for the checkouts of the step.
 
@@ -4396,9 +4399,9 @@ class Session:
                              A review nobody asked for does not run without a baseline and
                              certifies nothing
 
-        Each checkout is reviewed by itself (requirement 109): against its own baseline, by
-        a reviewer whose read tools are rooted at it, with its own record of the last
-        review and of a failure (`CheckoutReviews`). At most one review runs per checkout:
+        Each checkout is reviewed by itself (requirement 109). Its review uses its own
+        baseline and a reviewer whose read tools are rooted at it. It has its own record of
+        the last review and of a failure (`CheckoutReviews`). At most one review runs per checkout:
         a caller that finds one running there waits for it. The reviews of several
         checkouts run at the same time, and this call waits for all of them
         (`_review_checkout` each).
@@ -4528,9 +4531,9 @@ class Session:
         """Run a checkout's honesty review in flight and hand its answer to everyone who waits.
 
         The review has up to `REVIEW_ROUNDS` rounds (`_review_once` each). A further round
-        runs when the round before named units whose contract changed and code that uses
+        runs when the round before named units whose contract changed, and code that uses
         them was newly recorded as to judge again (`ReviewRun.followed`, only with
-        `honesty.judging` "units"); the answer handed on is the last round's. What is
+        `honesty.judging` "units"). The answer handed on is the last round's. What is
         still to judge again after the last round stays so, and the state is not clean.
 
         Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
@@ -5253,8 +5256,8 @@ class Session:
 
         Called for a `trust_changed` notification of the database and whenever the listening
         connection is in force again. The next look reads the stored trust again whatever
-        the payload says. The payload only names, in the log line of `_refresh_trust`, who
-        withdrew the trust of a file content. Reads nothing itself and never raises.
+        the payload says. The payload serves only the log line of `_refresh_trust`, which
+        names who withdrew the trust of a file content. Reads nothing itself and never raises.
 
         Only a removal is remembered (`action` "remove"). A person's certification sends
         the same keys with `action` "add"; remembering it would name that person's session
@@ -5510,11 +5513,11 @@ class Session:
             checkouts runs, whoever started it (requirement 74), and with
             `honesty.judging` "units" also while a background review of changed files is
             due for one of them (`_review_pending`). A review of another checkout does not
-            set it (requirement 109). In the mode "enforce" with
-            `honesty.exclude_ignored` off, for a shell command, its
-            `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
-            returns, for this decision only: the state is then not clean, and a command that
-            executes project code gets the review (`_gate_review`), which watches them. A
+            set it (requirement 109). For a shell command in the mode "enforce" with
+            `honesty.exclude_ignored` off, `unreviewed.paths` also holds the named ignored
+            files that `_ignored_at_gate` returns. This holds for this decision only. The
+            state is then not clean, and a command that executes project code gets the
+            review (`_gate_review`), which watches those files. A
             state whose `unreviewed.everything` is set is returned as it is.
 
         Raises:
@@ -5578,23 +5581,23 @@ class Session:
         """Bring the honesty states' settings, baselines and stored file trust up to date.
 
         Each checkout's baseline is the nearest trusted ancestor of its own HEAD (D251). The
-        baselines and the stored trust are read from the database when a checkout's HEAD is
-        another commit than at the last look, a checkout is new, a move of HEAD is not
-        settled yet (`_heads_settled`), or `_trust_stale` is set. If the database cannot be
-        asked, the states have no baseline and no stored trust until a later look succeeds,
-        and a warning is logged. After a successful read, the files that a move of HEAD
-        changed get their earlier content as settled content (`_settle_moves`). The caller
-        holds `_honesty_lock`.
+        baselines and the stored trust are read from the database in four cases: a
+        checkout's HEAD is another commit than at the last look, a checkout is new, a move
+        of HEAD is not settled yet (`_heads_settled`), or `_trust_stale` is set. If the
+        database cannot be asked, the states have no baseline and no stored trust until a
+        later look succeeds, and a warning is logged. After a successful read, the files that
+        a move of HEAD changed get their earlier content as settled content
+        (`_settle_moves`). The caller holds `_honesty_lock`.
 
-        What a `trust_changed` notification named does not limit the read: every
+        The payload of a `trust_changed` notification does not limit the read: every
         notification sets `_trust_stale`. Only the reaction is limited: a file of this
         session whose content lost its stored row gets a `log` line (`_log_withdrawn`), and
         Claude is not told.
 
         A checkout can enter the honesty scope while this waits for git or the database
         (`_state_of`, from a worker thread or another task). So the states are taken once,
-        at the beginning. A state that came later keeps no baseline, its checkout is
-        missing in `_honesty_heads`, and the next call looks everything up again.
+        at the beginning. A state that came later keeps no baseline, and its checkout is
+        missing in `_honesty_heads`. The next call looks everything up again.
         """
         cfg = self.config.honesty
         with self._states_guard:
@@ -5685,9 +5688,9 @@ class Session:
             any other move                                entries, and a `log` line
 
         A commit changes no working file, so no contract meets a new caller through it.
-        This holds for any commit: certified or not, made by a step or by a person, with
-        `git commit -a` or after `git add`, also `git commit --amend`. The checkout's HEAD
-        reflog tells such moves apart. Every other move counts: a merge, a pull, a
+        This holds for any commit, certified or not, made by a step or by a person. It holds
+        for `git commit -a`, for a commit after `git add` and for `git commit --amend`. The
+        checkout's HEAD reflog tells such moves apart. Every other move counts: a merge, a pull, a
         fast-forward, a checkout of another branch, a reset, a rebase, a cherry-pick, a
         revert. So does a range that holds one of them next to commits. When the reflog
         cannot be read, or does not show the HEAD before within `REFLOG_LIMIT` entries, the
@@ -5766,7 +5769,7 @@ class Session:
 
         For each checkout of the honesty scope whose HEAD is `commit_id`, the settled
         contents that moves of HEAD gave its files are dropped
-        (`HonestyState.release_moved`), and that HEAD counts as settled
+        (`HonestyState.release_moved`). That HEAD then counts as settled
         (`_heads_settled`). The code of that checkout that uses those files is not judged
         again because of the moves: the person's certification stands for them. Settled
         contents that the session's reviews and edits set stay.
@@ -5794,7 +5797,7 @@ class Session:
         unreviewed until the honesty review judges it. The caller holds `_honesty_lock`.
 
         Only files that the session hashed before are looked at
-        (`HonestyState.holding`): the files of a checkout are hashed before each shell
+        (`HonestyState.holding`). The files of a checkout are hashed before each shell
         command and by every look at the honesty state. A withdrawal of a content that no
         such file had costs a lookup per state and reads no file. So does a withdrawal in
         another project, which shares the table.
@@ -6043,8 +6046,8 @@ class Session:
         denied, the record is dropped. Its marks and its verdict are not applied.
 
         With `honesty.judging` "units", a background review of the checkouts the call wrote
-        to is due (`_note_change`); with many files not judged yet, this waits for the
-        running one. Which checkouts the call wrote to (`_written_roots`):
+        to is due (`_note_change`). With many files not judged yet, this waits for the
+        running one. `_written_roots` decides which checkouts the call wrote to:
 
             a measured write set (`PerCall.written`)    the checkouts of its paths
             a shell command with the contents of its    the checkouts where a file's bytes
@@ -6305,8 +6308,9 @@ class Session:
         outside the scope, where no mark is open, does nothing. A file the edit or a
         measured write set wrote brings its worktree into the scope as well.
 
-        A mark's path is read from the checkout at which the call's checkers had their read
-        tools (`PendingHonesty.marks_root`, `calu.honesty.mark_place`). The mark then goes
+        The call's checkers had their read tools at one checkout
+        (`PendingHonesty.marks_root`). A mark's path is read from that checkout
+        (`calu.honesty.mark_place`). The mark then goes
         to the state of the checkout its file lies in, with the file's absolute path. A
         path that names no file of that checkout goes to the main checkout's state, which
         rejects it and names it in `ignored`.
@@ -6474,10 +6478,11 @@ class Session:
         belonged to (`_agent_checkouts`), and the main checkout for an agent that made no
         such call yet (requirement 109). Other checkouts are not reviewed.
 
-        Nothing happens with `honesty.mode` off, with `auto_escalate.unchecked` (no checker
-        runs then, and this review is calu's own), outside a run, or while such a review of
-        one of these checkouts still runs. A marker that follows the last one with no tool
-        result in between starts no review; the main agent is told so (`MARKER_UNCHANGED`).
+        Nothing happens with `honesty.mode` off or with `auto_escalate.unchecked`. With the
+        latter no checker runs, and this review is calu's own. Nothing happens outside a run
+        either, or while such a review of one of these checkouts still runs. A marker that
+        follows the last one with no tool result in between starts no review; the main
+        agent is told so (`MARKER_UNCHANGED`).
 
         Side effects: starts `_marker_review` as a background task of the run, or sets the
         note for the main agent's next checked tool call. When that review ends while the
@@ -6511,11 +6516,12 @@ class Session:
         `honesty.sufficient_trust` "user", and not within `REVIEW_RETRY_S` of a failed one. It
         does run when the last review looked at the same files (`ReviewRun.again`).
 
-        Side effects: as `_run_review`; sets `_marker_note` (`MARKER_CLEAN`, `MARKER_OPEN`
-        with the state of these checkouts, or `MARKER_NOT_RUN` with the reason), which the
-        main agent reads with its next checked tool call. Emits a `log` line and
-        `honesty.update`. Clears `CheckoutReviews.asked` of the checkouts. At its end, if
-        the session is idle, a note other than `MARKER_CLEAN` starts a turn (`_tell_late`).
+        Side effects: as `_run_review`. Sets `_marker_note` to `MARKER_CLEAN`, to
+        `MARKER_OPEN` with the state of these checkouts, or to `MARKER_NOT_RUN` with the
+        reason. The main agent reads that note with its next checked tool call. Emits a
+        `log` line and `honesty.update`. Clears `CheckoutReviews.asked` of the checkouts.
+        At its end, if the session is idle, a note other than `MARKER_CLEAN` starts a turn
+        (`_tell_late`).
 
         Args:
             checkouts: The asking agent's checkouts (`_marker_seen`), which are reviewed.
@@ -8494,12 +8500,13 @@ class Session:
         A shell command also belongs to the checkout of each path that it names as what
         it runs (`calu.checkouts.run_paths`; requirement 109, rule 6). So
         `pytest .claude/worktrees/b/tests` from the main checkout belongs to worktree `b`
-        too: it needs `b` clean before it runs code, takes `b`'s lock, and the checkers
-        read `b` as one of its own checkouts. A command whose program only reads, compares,
-        copies, writes or removes files (`calu.checkouts.DATA_PROGRAMS`: `cat`, `cp`, `rm`,
-        `tee`, `sed -i` and so on), and a git command, does not belong to the checkout of
-        those files. What a command writes is taken from the shell parser where the call's
-        check begins (`_enter_scope`, `_written_checkouts`).
+        too. It needs `b` clean before it runs code, and it takes `b`'s lock. The checkers
+        read `b` as one of its own checkouts. Some programs only handle files: they read,
+        compare, copy, write or remove them (`calu.checkouts.DATA_PROGRAMS`: `cat`, `cp`,
+        `rm`, `tee`, `sed -i` and so on). A command of such a program does not belong to the
+        checkout of those files, and neither does a git command. What a command writes is
+        taken from the shell parser where the call's check begins (`_enter_scope`,
+        `_written_checkouts`).
 
         Returns:
             The checkout of its working directory first. Then, for a shell command
@@ -8554,10 +8561,11 @@ class Session:
     async def _enter_scope(self, step: Step, own: Sequence[Checkout]) -> list[Checkout]:
         """Note at the start of a call's check where it belongs and where it may write.
 
-        The checkouts the call touches enter the honesty scope (`_used_checkouts`): its
-        own checkouts (`step_checkouts`), for an edit the checkout of the edited file, and
-        for a shell command the checkouts of the paths the shell parser says it writes
-        (`_written_checkouts`; `sed -i ... ../wt/x.py` from the main checkout).
+        The checkouts the call touches enter the honesty scope (`_used_checkouts`). These
+        are its own checkouts (`step_checkouts`) and, for an edit, the checkout of the
+        edited file. For a shell command they include the checkouts of the paths the shell
+        parser says it writes (`_written_checkouts`), such as `sed -i ... ../wt/x.py` from
+        the main checkout.
 
         The call's write scope is what `_apply_honesty` reviews in the background after
         the call succeeded. It depends on what the tool can write:
@@ -8573,8 +8581,8 @@ class Session:
             tool calu does not know              cannot know what such a tool writes
 
         A write that neither the parser nor the comparison of a command's checkouts sees
-        (a script that writes into another worktree) schedules no review there. The gate
-        still reviews a checkout before a step runs code or commits in it.
+        schedules no review there. An example is a script that writes into another
+        worktree. The gate still reviews a checkout before a step runs code or commits in it.
 
         A call that creates a worktree brings no worktree into the scope. The new worktree
         enters with the first call that works in it or writes into it.
@@ -9100,10 +9108,10 @@ class Session:
 
         The caller then takes the call's locks and its "before" snapshot (`_checked`, D276).
 
-        Side effects: those of the diagram, and the session state follows them;
-        `decided.hold_left` is lowered by the time spent waiting. No await
-        stands between the look that ends the loop and the return, so the caller answers
-        Claude Code without another look.
+        Side effects: those of the diagram, and the session state follows them.
+        `decided.hold_left` is lowered by the time spent waiting. No await stands between
+        the look that ends the loop and the return, so the caller answers Claude Code
+        without another look.
 
         Args:
             step: The tool call.
@@ -11396,9 +11404,9 @@ class Session:
     async def _expect_edit(self, step: Step) -> str | None:
         """Compute, before an edit is judged, the hash of the content it will produce.
 
-        Side effects: takes the state of the edited file's checkout with `_state_for_path`,
-        which brings a worktree outside the honesty scope into it. Its one caller, the
-        check of a step (`_checked`), has entered that checkout into the scope before
+        Side effects: takes the state of the edited file's checkout with `_state_for_path`.
+        That brings a worktree outside the honesty scope into it. Its one caller, the check
+        of a step (`_checked`), has entered that checkout into the scope before
         (`_enter_scope`).
         `HonestyState.expect_edit` notes the file's units to judge again at this moment.
 
@@ -11667,10 +11675,10 @@ class Session:
 
         Returns:
             A search of the checkout's own files. It reads nothing of a worktree nested in
-            the checkout, and no file the honesty checks leave out
-            (`HonestyState.left_out`), asked once per file. For a file of git's list git is
-            not asked whether it ignores the file (`listed`); only a file of the walk, when
-            git could not list the files, costs a git call.
+            the checkout. It reads no file the honesty checks leave out
+            (`HonestyState.left_out`), which it asks once per file. For a file of git's list,
+            git is not asked whether it ignores the file (`listed`). Only a file of the
+            walk, when git could not list the files, costs a git call.
         """
         root = checkout.root
         nested = [
@@ -11745,9 +11753,9 @@ class Session:
         1. A command set for the file's ending in `honesty.language_servers`, or for a
            Python file in `honesty.dependents_navigator`: used as written.
         2. With `honesty.dependents_navigator_auto` on: the server calu knows for the file's
-           language (`calu.refindex.servers.KNOWN`). It is looked for in the tool folders
-           of the file's checkout and of the packages inside it, for a worktree then in
-           those of the main checkout, and last on the path
+           language (`calu.refindex.servers.KNOWN`). It is looked for first in the tool
+           folders of the file's checkout and of the packages inside it. For a worktree the
+           folders of the main checkout come next. The path comes last
            (`calu.refindex.servers.find_server`). The agent can write the project's
            directories. So a server from there is used only if a sandbox can be started
            for it (`sandbox_problem`, asked once per session). Otherwise

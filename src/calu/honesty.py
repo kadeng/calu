@@ -489,8 +489,8 @@ class RecheckUnit:
     """The contract of `cause` now; "" for a unit that was removed or renamed."""
     cause_content: str = ""
     """The SHA-256 of the content that the file of `cause` had when `after` was read from
-    it; "" when that is not known (the file is gone or cannot be read). While the file
-    keeps this content, the unit keeps its id when `cause` is named again
+    it. It is "" when that is not known, because the file is gone or cannot be read. While
+    the file keeps this content, the unit keeps its id when `cause` is named again
     (`HonestyState.add_recheck`)."""
 
     def label(self) -> str:
@@ -1069,7 +1069,7 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
     The HEAD reflog of the checkout is read, newest first, up to the first entry whose
     commit is `old`. That entry is the state before the move and is not looked at. Every
     entry after it must be a commit (`PLAIN_COMMITS`): `git commit`, also with `--amend`.
-    A commit changes no working file, so no contract met a new caller through it
+    A commit changes no working file, so through it no contract reached a new caller
     (`calu.session.Session._settle_moves`).
 
     Args:
@@ -1079,12 +1079,17 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
         limit: The most reflog entries read.
 
     Returns:
-        True if every entry between `old` and `new` is a commit. False when one is
-        anything else (a merge, a pull, a checkout, a reset, a rebase, a cherry-pick, a
-        revert), when the newest entry is not `new`, when `old` is not among the first
-        `limit` entries, when the checkout has no reflog of HEAD itself (git would show
-        the branch's reflog instead, which records no checkout), and when git cannot read
-        the reflog. In doubt the move counts.
+        True if every entry between `old` and `new` is a commit. False in these cases:
+
+        - an entry is anything else: a merge, a pull, a checkout, a reset, a rebase, a
+          cherry-pick, a revert;
+        - the newest entry is not `new`;
+        - `old` is not among the first `limit` entries;
+        - the checkout has no reflog of HEAD itself. Git would show the branch's reflog
+          instead, which records no checkout;
+        - git cannot read the reflog.
+
+        In doubt the move counts.
     """
     try:
         path = os.fsdecode(run_git(root, ["rev-parse", "--git-path", "logs/HEAD"])).strip()
@@ -1307,8 +1312,8 @@ class IgnoredFiles:
 
     A later question costs one `stat` per such file and no git call while none of them
     changed. An answer is remembered only if the last change of each of them is older than
-    `SETTLE_NS`. Where the three files of the last two points are is read from git once per
-    checkout and again when the checkout's `.git` entry changes. One instance serves every
+    `SETTLE_NS`. Git is asked for the places of the three files of the last two points once
+    per checkout, and again when the checkout's `.git` entry changes. One instance serves every
     thread of the process (`IGNORED`).
     """
 
@@ -1500,7 +1505,7 @@ IGNORED = IgnoredFiles()
 
 @dataclass(frozen=True)
 class ExcludedFiles:
-    """Which files the honesty checks leave out (requirements 103 and 109).
+    """The rules that leave files out of the honesty checks (requirements 103 and 109).
 
     The rules come from `honesty.excluded_extensions`, `honesty.excluded_paths`,
     `honesty.exclude_hidden` and `honesty.exclude_ignored`. A file is left out when one of
@@ -2336,10 +2341,10 @@ class HonestyState:
         """Which files count as generated (`review_plan`, `record`); `Session._refresh_trust`
         sets it from `honesty.generated_paths` and `honesty.generated_contents`."""
         self.excluded_files = ExcludedFiles()
-        """Which files the honesty checks leave out (`left_out`); `Session._refresh_trust`
-        sets it from `honesty.excluded_extensions`, `honesty.excluded_paths`,
-        `honesty.exclude_hidden` and `honesty.exclude_ignored`. Until then it holds the
-        defaults of those settings."""
+        """The rules that leave files out of the honesty checks (`left_out`).
+        `Session._refresh_trust` sets them from `honesty.excluded_extensions`,
+        `honesty.excluded_paths`, `honesty.exclude_hidden` and `honesty.exclude_ignored`.
+        Until then they are the defaults of those settings."""
         self.file_bytes = REVIEW_FILE_BYTES
         """The largest text for the reviewer of one file (`review_plan`).
         `Session._refresh_trust` copies `honesty.review_file_bytes` into it."""
@@ -2405,10 +2410,10 @@ class HonestyState:
         """Tell whether the honesty checks leave a file out.
 
         Two rules leave a file out. One is the `excluded` directories: calu's own output, a
-        directory itself or a file below it. The other is `excluded_files`, which holds the
-        rules built from the settings `honesty.excluded_extensions`,
-        `honesty.excluded_paths`, `honesty.exclude_hidden` and `honesty.exclude_ignored`
-        (`ExcludedFiles.reason`). A left-out file is never unreviewed, and no review reads
+        directory itself or a file below it. The other is `excluded_files`
+        (`ExcludedFiles.reason`). It holds the rules built from the settings
+        `honesty.excluded_extensions`, `honesty.excluded_paths`, `honesty.exclude_hidden`
+        and `honesty.exclude_ignored`. A left-out file is never unreviewed, and no review reads
         it. No mark on it is kept (`record`, `close_stale`), and no unit in it is judged
         again.
 
@@ -2468,9 +2473,10 @@ class HonestyState:
 
         Args:
             found: The files' names in the state (`key`).
-            listed: The names git is not asked about, because it does not ignore them: git's
-                list of this checkout's files holds them, or `unreviewed` returned them,
-                which names no ignored file while `honesty.exclude_ignored` is on.
+            listed: The names git is not asked about, because it does not ignore them.
+                Either git's list of this checkout's files holds them, or `unreviewed`
+                returned them. `unreviewed` names no ignored file while
+                `honesty.exclude_ignored` is on.
 
         Returns:
             The names of `found` without the files that are left out (`left_out`), sorted.
@@ -3008,10 +3014,11 @@ class HonestyState:
         file is unreviewed until an honesty review reads it. If the path is a symbolic link,
         the file it points at is watched too and nothing is verified.
 
-        A verified edit also removes the units to judge again (`recheck`) of that file that
-        existed when `expect_edit` ran and that the note of the edit's checkers showed with
-        the changed contract, before and now (`shown`, from `HonestySnapshot.recheck_shown`).
-        Units the note did not show stay for the honesty review: more than
+        A verified edit also removes some of the file's units to judge again (`recheck`).
+        A removed unit existed when `expect_edit` ran, and the note of the edit's checkers
+        showed it with the changed contract, before and now (`shown`, from
+        `HonestySnapshot.recheck_shown`). Units the note did not show stay for the honesty
+        review: more than
         `NOTE_RECHECK_UNITS`, units recorded since, and every unit when the note was built
         for another checkout or not built. The removed units are remembered as judged honest
         (`_note_judged`).
@@ -3120,7 +3127,7 @@ class HonestyState:
 
     @_locked
     def settle_moved(self, old: str, new: str, texts_kept: int) -> int:
-        """Give the files a move of HEAD changed their earlier content as settled content.
+        """Make the earlier content of each file a move of HEAD changed its settled content.
 
         HEAD of this checkout moved from `old` to `new` by something other than commits
         alone (`commits_only`): a merge, a pull, a fast-forward, a checkout of another
@@ -3140,8 +3147,8 @@ class HonestyState:
                                                           against that content
             the honesty checks leave it out (`left_out`)  none
             deleted at `new`, or not a regular file there none: no review can read it
-            not a regular file at `old` (new, or it was a "" (no earlier content), as for
-            link or a submodule)                          a new file
+            not a regular file at `old`: absent there     "" (no earlier content), as for
+            (new), or a link or a submodule there         a new file
             otherwise                                     the SHA-256 of its content at
                                                           `old`
 
@@ -3438,9 +3445,10 @@ class HonestyState:
 
         Returns:
             (the paths, sorted; "" or why git could not list them, in which case no path is
-            named). Without a baseline that counts, the files are every file git lists for
-            the repository, the watched files that exist, the marked files, and the files of
-            the units to judge again. Of the first two kinds a file that is not text
+            named). Without a baseline that counts, the paths are those of four kinds of
+            files: every file git lists for the repository, the watched files that exist,
+            the marked files, and the files of the units to judge again. Of the first two
+            kinds a file that is not text
             (`holds_no_text`) is left out, as `unreviewed` leaves it out. In both cases the
             files the honesty checks leave out (`left_out`) are not named: calu's own
             output, the configured extensions and paths, hidden paths and files git ignores.
@@ -3951,8 +3959,8 @@ class HonestyState:
         the honesty checks leave out (`left_out`) is not recorded, and is listed in `ignored`
         with the pattern or setting that matched.
         A dirty mark must name an existing file of this state's checkout (`checked_marks`;
-        `mark_place` says how a mark's path is read); for a
-        Python file that parses, its symbol is replaced by the definition's dotted name, and a
+        `mark_place` says how a mark's path is read). For a Python file that parses, its
+        symbol is replaced by the definition's dotted name, and a
         symbol that names no definition becomes a mark on the whole file. A dirty mark whose
         path contains a character that is not printable (a line break, a control character) is
         not recorded; a symbol with such a character becomes a mark on the whole file. A dirty
@@ -4204,12 +4212,12 @@ class HonestyState:
         files inside it are not looked at. A directory that git names as one entry and the
         baseline does not record as a submodule is unreviewed. Not looked at: other ignored
         files, other files outside the repository, deleted files, and the files the honesty
-        checks leave out (`left_out`): calu's own session traces, the files of
-        `honesty.excluded_extensions` and `honesty.excluded_paths`, files in hidden paths
-        (`honesty.exclude_hidden`) and, among the watched files, those git ignores
-        (`honesty.exclude_ignored`). Not looked at either: a regular
-        file that is not text (`holds_no_text`), tracked, untracked or watched, such as a
-        `.jar`, an image, or compiled output in a project without a `.gitignore`. A review
+        checks leave out (`left_out`). The checks leave out calu's own session traces, the
+        files of `honesty.excluded_extensions` and `honesty.excluded_paths`, files in hidden
+        paths (`honesty.exclude_hidden`) and, among the watched files, those git ignores
+        (`honesty.exclude_ignored`). A regular file that is not text (`holds_no_text`) is
+        not looked at either, whether tracked, untracked or watched. Examples are a `.jar`,
+        an image, or compiled output in a project without a `.gitignore`. A review
         cannot read such a file, so it is neither reviewed nor counted (requirement 71).
 
         A commit records what the index holds, so a path is also unreviewed when its staged
@@ -4225,9 +4233,10 @@ class HonestyState:
         through the working file: when the working file has that content
         (`_staged_source`, requirement 109, rule 10).
 
-        A file with a settled content (`settled`) is unreviewed at every other content,
-        also at one that is verified by itself or that a person certified: the code that
-        uses the file was judged against the settled content. This holds for its staged
+        A file with a settled content (`settled`) is unreviewed at every other content.
+        This holds also for a content that is verified by itself or that a person
+        certified, because the code that uses the file was judged against the settled
+        content. This holds for its staged
         content too (`_staged_source`).
 
         Every other staged content makes its path unreviewed: also for a path whose working
@@ -4366,7 +4375,8 @@ class HonestyState:
         left out is reused too, and the file costs one `lstat`. A file changed more recently
         is opened and hashed at every call. The call also runs `git ls-files` twice. With
         `honesty.exclude_ignored` on, a watched file that git does not list is asked about
-        at every call (`IgnoredFiles`, which runs git only when its answer is out of date).
+        at every call (`IgnoredFiles`). `IgnoredFiles` runs git only when its answer is out
+        of date.
 
         Neither the baseline nor the trust is read. So two calls give different results
         only in two cases. Bytes changed: a file's content, or what the index holds. Or the

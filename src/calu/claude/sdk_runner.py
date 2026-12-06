@@ -1803,9 +1803,9 @@ class SdkRunner:
           output if there is any.
 
         Any other user-role text of the main agent becomes `UserInput` with source "user"
-        only if the session sent it for a human. Every other one (calu's own notes, task
-        notifications, hook feedback) gets `NOT_FROM_USER`, which the session records
-        narrated and never as the user's words.
+        only if the session sent it for a human. Every other one gets `NOT_FROM_USER`, such as
+        calu's own notes, task notifications and hook feedback. The session records such a
+        text as narrated and never as the user's words.
 
         Args:
             msg: A message from `ClaudeSDKClient.receive_messages`; unknown types are ignored.

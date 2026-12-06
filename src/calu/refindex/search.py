@@ -44,7 +44,7 @@ calu this rule removed about half of the hits for methods.
 Comments and strings are recognised only in Python files, with the standard library's
 `tokenize`. A Python file that cannot be tokenized, and every file of another language, is
 searched as plain text. No project code is imported or run. In another language a hit in a
-comment or a string is a place like any other: the language server or the judge settles
+comment or a string is a place like any other. The language server or the judge settles
 it, or it stays a use to be judged (the owner, 2026-12-05).
 """
 
@@ -200,8 +200,8 @@ class SearchIndex:
     out. A session passes what its honesty checks leave out (`HonestyState.left_out`), so
     that the rule lives in one place. The second argument is True when the file comes from
     git's list of tracked and untracked files that git does not ignore (`git ls-files
-    --cached --others --exclude-standard`), so the caller need not ask git whether it
-    ignores the file; False for a file of the walk."""
+    --cached --others --exclude-standard`). The caller then need not ask git whether it
+    ignores the file. The argument is False for a file of the walk."""
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find every place that holds the bare name of `unit`, in a worker thread.

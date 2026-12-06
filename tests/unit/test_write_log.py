@@ -1,6 +1,6 @@
 """The write log and the attribution of a change found after a command (`calu.write_log`).
 
-No session: the tests fill a `WriteLog` as a session would and ask `attribute`. The rules
+The tests need no session. They fill a `WriteLog` as a session would and ask `attribute`. The rules
 are those of `agent/records/notes/checker-notes-attribution.md`, section 7.
 """
 
@@ -44,7 +44,7 @@ def edit(
         agent: The calling agent.
         file: The edited file.
         whole: Whether the call is a Write.
-        wrote: The hash found on disk at the call's end; None for the predicted one.
+        wrote: The hash found on disk at the call's end; None stands for the predicted one.
         close: Whether the call ends.
     """
     log.edit_begins(call, agent, file, before, after, whole)
@@ -68,8 +68,8 @@ def found(log: WriteLog, before: str, now: str, *, root: Path | None = ROOT) -> 
 
 
 def test_rule_1_a_change_that_was_checked_is_skipped():
-    """A change noted as checked is nobody's change, whatever else the log holds. The
-    same content reached from another content is another change and is attributed. A
+    """A change noted as checked is attributed to nobody, whatever else the log holds. The
+    same content reached from other bytes is another change, and it is attributed. A
     check that failed takes the note back, and the change is attributed again."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
@@ -82,7 +82,7 @@ def test_rule_1_a_change_that_was_checked_is_skipped():
 
 
 def test_rule_2_one_recorded_edit_explains_the_bytes():
-    """A subagent's Edit leads from the bytes before the command to the bytes now: the
+    """A subagent's Edit leads from the bytes before the command to the bytes now. The
     change is that call's, and the attribution names the subagent."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
@@ -102,8 +102,8 @@ def test_rule_2_a_chain_of_edits_of_several_agents_explains_the_bytes():
 
 
 def test_rule_2_a_write_explains_the_bytes_from_any_content():
-    """A Write replaces the whole content, so it starts a chain at any content: also for
-    a file that did not exist, and when the log holds another content before it."""
+    """A Write replaces the whole content, so it starts a chain at any content. This holds
+    for a file that did not exist, and when the log holds another content before it."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "w", "something else", "x", whole=True)
@@ -123,9 +123,9 @@ def test_rule_2_an_edit_does_not_cover_bytes_written_before_it():
 
 
 def test_rule_2_an_edit_whose_file_holds_other_bytes_explains_nothing():
-    """The file did not hold the predicted content when the edit ended (something else
-    wrote as well), the content could not be read, or the result could not be predicted:
-    none of these calls explains a change."""
+    """An edit call explains no change in three cases. The file did not hold the predicted
+    content when the edit ended, because something else wrote as well. The content could
+    not be read. The result could not be predicted."""
     for wrote, predicted in (("other", "n"), (None, None)):
         log = WriteLog()
         log.command_begins("cmd", None, [ROOT])
@@ -227,8 +227,8 @@ def test_rule_4_a_command_that_ended_before_this_one_began_does_not_overlap():
 
 
 def test_rule_5_nothing_known_gives_unknown():
-    """Commands of two agents overlap and nobody is recorded for the file's checkout, or
-    the file lies outside every checkout: the cause is unknown."""
+    """The cause is unknown in two cases. Commands of two agents overlap and nobody is
+    recorded for the file's checkout. Or the file lies outside every checkout."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     log.command_begins("theirs", "sub", [ROOT])
@@ -238,8 +238,8 @@ def test_rule_5_nothing_known_gives_unknown():
 
 
 def test_without_the_commands_record_the_last_agent_of_the_worktree_gets_it():
-    """The record of the command is lost. Nothing counts as explained: an edit chain that
-    would explain the bytes is not used, so the change is still checked. It goes to the
+    """The record of the command is lost. No edit chain is used, even one that would explain
+    the bytes, so the change is still checked. It goes to the
     last agent of the checkout."""
     log = WriteLog()
     edit(log, "e", "b", "n")
@@ -257,7 +257,8 @@ def test_without_the_commands_record_and_without_a_last_agent_the_cause_is_unkno
 
 def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
     """The log keeps `CALLS_KEPT` edit calls and commands and `CONTENTS_KEPT` checked
-    changes. The oldest go first, and what was dropped no longer explains or skips."""
+    changes. The oldest entries are dropped first. A dropped entry no longer explains a
+    change or skips a check."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "b", "n")

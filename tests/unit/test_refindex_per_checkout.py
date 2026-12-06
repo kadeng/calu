@@ -146,7 +146,7 @@ async def test_the_users_of_a_changed_unit_come_from_its_own_checkout_only(
     """Three checkouts hold the same files: the main checkout, a worktree inside the
     project and one outside it. A unit that changed in one of them gets its users from that
     checkout alone. The same name in another checkout is no user (rule 4). Before, a
-    worktree outside the project got no users at all: the search ran in the main checkout
+    worktree outside the project got no users at all. The search ran in the main checkout,
     and a filter dropped every hit."""
     (repo / "use.py").write_text(USER, encoding="utf-8")
     git(repo, "add", "-A")
@@ -189,7 +189,7 @@ async def test_the_word_search_of_a_checkout_asks_git_about_no_listed_file(
 ) -> None:
     """B4 of `review-honesty-per-checkout.md`. The session's word search takes its files from
     git's list of files git does not ignore. So with `honesty.exclude_ignored` on it asks
-    git about none of them: no `git check-ignore` per file. A hidden file of the list is
+    git about none of them and runs no `git check-ignore` per file. A hidden file of the list is
     still left out, and an ignored file is not in the list at all."""
     from calu import honesty as honesty_module
 
@@ -230,8 +230,8 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Navigators are kept by checkout root and language. A worktree's server runs in the
-    worktree. The server of a checkout git no longer lists is stopped, and so is the one
-    used longest ago when more than `LANGUAGE_SERVERS` would run. No server process is
+    worktree. The server of a checkout git no longer lists is stopped. When more than
+    `LANGUAGE_SERVERS` would run, the one used longest ago is stopped too. No server process is
     started: an index starts its server with its first question."""
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("calu.session.LANGUAGE_SERVERS", 2)
@@ -443,7 +443,7 @@ def end(token: str) -> dict[str, Any]:
 def test_a_server_without_a_rule_dismisses_nothing(tmp_path: Path) -> None:
     """A server calu knows nothing about is never ready. It confirms a use: a reference it
     lists is a user. That answer is not complete. A place that it resolves elsewhere stays
-    undecided (rule 9: such a place is a use to judge)."""
+    undecided. By rule 9 such a place is a use to judge."""
     script = {**ELSEWHERE, "references": {"a.ts:1": [["b.ts", 2, 0]]}}
     with scripted(tmp_path, "", script) as index:
         listed = index.find(UNIT)
@@ -613,8 +613,8 @@ def test_an_import_line_as_the_definition_decides_nothing(tmp_path: Path) -> Non
 
 def test_a_declaration_and_a_definition_are_the_same_unit(tmp_path: Path) -> None:
     """C and C++: a use resolves to the definition in the source file, and the unit may be
-    named by its declaration in the header. The navigator is asked at the unit's own name
-    for the lines that are the unit. A use that resolves to one of them means the unit."""
+    named by its declaration in the header. The index asks the navigator, at the unit's own
+    name, for the lines that are the unit. A use that resolves to one of them means the unit."""
     script = {
         "capabilities": {"declarationProvider": True},
         # At the unit's own name (`a.ts` line 1) the server names the other line of it.
@@ -714,7 +714,8 @@ async def test_a_definition_in_another_checkout_rules_no_place_out(tmp_path: Pat
 def test_a_definition_in_a_library_rules_a_place_out(tmp_path: Path) -> None:
     """A definition outside every checkout is another definition: the standard library, an
     installed package. The server dismisses such a place without a judge. An index that
-    knows no other checkout takes a definition in one for a library's, too."""
+    knows no other checkout cannot tell a definition in the main checkout from a library's,
+    so it takes that definition for another definition too."""
     with among_checkouts(tmp_path) as index:
         assert resolved(index, IN_LIBRARY) is Resolution.OTHER
     with among_checkouts(tmp_path / "alone", known=False) as alone:
@@ -795,9 +796,9 @@ export function run(repo: Repo): void {
 async def test_a_failed_list_of_references_rules_no_place_out(tmp_path: Path) -> None:
     """Review finding S8. `repo.save('a')` calls `FileRepo.save` through the interface
     `Repo`, so the server resolves it to the interface's method: another definition. Only
-    the list of references, which follows base methods, shows the use. When that list
-    fails (here `workspace/symbol` answers with an error), the index's own answer is not
-    complete, and the combined index rules out no place. The call stays a use to be judged."""
+    the list of references, which follows base methods, shows the use. Here that list fails:
+    `workspace/symbol` answers with an error. The index's own answer is then not complete,
+    and the combined index rules out no place. The call stays a use to be judged."""
     files = {"repo.ts": REPO_TS, "user.ts": REPO_USER_TS}
     script: dict[str, Any] = {
         "definitions": {"user.ts:3": [["repo.ts", 2, 2]]},
@@ -839,8 +840,8 @@ def languages_repo(root: Path) -> None:
 def test_doctor_names_each_language_without_a_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`calu doctor <directory>` reports the server of each language the project has
-    files of, among the languages of rule 8, whatever the settings say. It says so when no
+    """`calu doctor <directory>` reports the server of each language of rule 8 that the
+    project has files of, whatever the settings say. It says so when no
     server is installed, when an installed one cannot work, and when one cannot start.
     Go has no entry: it is not one of those languages."""
     monkeypatch.setattr(shutil, "which", lambda name: None)
@@ -997,9 +998,9 @@ def real_typescript(root: Path, other_roots: tuple[Path, ...] = ()) -> Navigator
         other_roots: The roots of the repository's checkouts, as the index gets them.
 
     Returns:
-        The index on the first server `find_server` accepts there (TypeScript 7's
+        The index on the first server `find_server` accepts there: TypeScript 7's
         `tsc --lsp`, or typescript-language-server next to a TypeScript with
-        `tsserver.js`); None if none is installed or the one found does not answer
+        `tsserver.js`. None if none is installed or the one found does not answer
         `initialize`.
     """
     found = find_server(kinds_for("a.ts", {}), EXTENSION)
@@ -1046,13 +1047,13 @@ async def test_a_real_typescript_server_sorts_out_what_only_shares_a_name(
     search reports every occurrence of a name. The server is asked at once.
 
     - `hidden` is not exported. The function of that name in `other.ts` and its call there
-      are dismissed: the server resolves them to another definition.
+      are dismissed, because the server resolves them to another definition.
     - `secret` is a private method of `Host`. The method of that name of `Box` and its call
       are dismissed in the same way.
     - `decide` is called in `run`, which the server confirms.
     - A name in a comment or in a string is a place no server resolves. The search applies
-      no text rule to TypeScript, so such a place stays unclear: a use to be judged, by the
-      reference judge or the review of its unit (rule 9). No model runs here.
+      no text rule to TypeScript, so such a place stays unclear. It is a use to be judged
+      by the reference judge or the review of its unit (rule 9). No model runs here.
     """
     root, server = typescript
     index = CombinedIndex(SearchIndex(root), server)
@@ -1092,8 +1093,8 @@ async def test_a_real_typescript_server_sorts_out_what_only_shares_a_name(
 
 
 def test_a_real_typescript_server_answers_about_calus_extension_at_once() -> None:
-    """The server of `extensions/vscode` is started on the extension itself and asked
-    right after its start, as a session asks. `isRunning` of `src/shared/question.ts` is
+    """The test starts the server of `extensions/vscode` on the extension itself and asks
+    it right after its start, as a session does. `isRunning` of `src/shared/question.ts` is
     used by other files of the extension, and the server confirms such a use."""
     index = real_typescript(EXTENSION)
     if index is None:
@@ -1151,8 +1152,8 @@ async def test_a_worktrees_typescript_server_keeps_a_use_it_resolves_in_the_main
     tmp_path: Path,
 ) -> None:
     """Review finding B3 with a real TypeScript server. The main checkout is a workspace
-    monorepo: `node_modules/@org/lib` links to `packages/lib`. A directory below it holds
-    the same files, as a worktree does, and has no `node_modules`. The server of that
+    monorepo: `node_modules/@org/lib` links to `packages/lib`. A directory below it stands
+    for a worktree: it holds the same files and has no `node_modules`. The server of that
     directory resolves `@org/lib` to the main checkout's file. The use of the worktree's
     own `one` stays a use to be judged. No git repository is created."""
     package = '{"name": "@org/lib", "version": "1.0.0", "main": "src/index.ts"}\n'
@@ -1190,7 +1191,7 @@ async def test_a_worktrees_basedpyright_keeps_a_use_it_resolves_in_the_main_chec
 ) -> None:
     """Review finding B3 with basedpyright. The main checkout has a virtual environment
     whose `.pth` file names the main checkout's `lib`, as an editable install does. A
-    directory below it holds the same files, as a worktree does, and has no environment.
+    directory below it stands for a worktree: it holds the same files and has no environment.
     Its server runs with the main checkout's interpreter first on the path and resolves
     `mypkg.core` to the main checkout's file. The use of the worktree's own `one` stays a
     use to be judged. Creates a virtual environment without pip; no git repository."""

@@ -2,8 +2,8 @@
 
 The owner, 2026-12-05: "When a new session starts for a project dir, all others in that
 project dir (locally, handled by calu-serve) should get stopped." The server's `_host` runs
-here with real sessions on scripted fake runners; `run_from` is replaced by a fake that
-builds the session as `calu.run` does, with the server's `on_session` and `on_event`.
+here with real sessions on scripted fake runners. A fake replaces `run_from`; it builds the
+session as `calu.run` does, with the server's `on_session` and `on_event`.
 """
 
 from pathlib import Path
@@ -53,8 +53,9 @@ class NamedStore(MemorySessionStore):
 class Hosting:
     """A server whose sessions are real sessions on fake runners, without a database.
 
-    `sessions` and `events` hold, by request id, the session `run_from` built and the
-    recorder of its events; `groups` the task group each session runs in.
+    `sessions` maps a request id to the session `run_from` built, and `events` maps it to
+    the recorder of that session's events. `groups` maps it to the task group the session
+    runs in.
     """
 
     def __init__(self, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,7 +138,7 @@ class Hosting:
             snapshot_root=workspace.parent / f"{workspace.name}-{key}-snapshots",
         )
         # `calu serve` runs its sessions with `stay`, which resumes a run that ended by
-        # itself (D282); a stop calu asked for is never resumed.
+        # itself (D282). A stop calu asked for is never resumed.
         session.auto_resume = True
         self.sessions[key] = session
         self.events[key] = recorder
@@ -150,8 +151,8 @@ class Hosting:
                 await on_ready(session.store.session_id, "ws://127.0.0.1:1")
                 await anyio.sleep_forever()
             finally:
-                # As `calu.run` ends a session: stopped inside its task group, which is
-                # cancelled afterwards.
+                # End the session as `calu.run` does: stop it inside its task group, then
+                # cancel the group.
                 with anyio.CancelScope(shield=True):
                     await session.stop()
                 tg.cancel_scope.cancel()
@@ -282,7 +283,7 @@ async def test_a_person_who_starts_the_stopped_session_again_stops_the_other(
         second = await hosting.host(tg, project)
         old, new = hosting.sessions[first], hosting.sessions[second]
         assert old.state == "stopped"
-        # What `/start <id>` in a client of the stopped session does (`session.start`).
+        # `/start <id>` in a client of the stopped session does this (`session.start`).
         await old.start(hosting.groups[first], old.session_id)
         assert old.state == "idle"
         assert new.state == "stopped"
@@ -414,7 +415,8 @@ async def test_the_end_of_the_server_does_not_wait_for_a_stop_that_hangs(
 
 
 async def test_an_occupant_that_has_not_begun_its_start_is_left_alone(tmp_path: Path):
-    """Two starts at once: the later start stops the earlier one, never both each other."""
+    """Two sessions start at once. The later start stops the earlier one; the two never stop
+    each other."""
     server = Server(
         source=None,  # type: ignore[arg-type]
         hidden=set(),

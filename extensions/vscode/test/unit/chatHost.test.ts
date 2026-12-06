@@ -240,9 +240,9 @@ describe('ChatHost', () => {
   });
 
   it('marks its own reattach as automatic; "Restart it" does not', async () => {
-    // The owner, 2026-12-05: one session per directory, and no ping-pong between two
-    // windows on one folder. This scripted bridge refuses the automatic resume, as the real
-    // one does while another session runs in the directory and
+    // The owner, 2026-12-05: one session per directory, and two windows on one folder must
+    // not stop each other's session in turn. This scripted bridge refuses the automatic
+    // resume, as the real one does while another session runs in the directory and
     // `serve.one_session_per_directory` is on. The chat then attaches the workspace's session.
     const fail = (code: number, text: string) => {
       throw Object.assign(new Error(text), { code });

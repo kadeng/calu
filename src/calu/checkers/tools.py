@@ -196,7 +196,7 @@ class CodeTools:
     access goes through `confine` and `read_lines`, which keep it inside `workspace` after resolving
     symbolic links (module docstring).
 
-    A session roots the tools at the checkout of the step or of the review (requirement 109):
+    A session roots the tools at the checkout of the step or of the review (requirement 109).
     `workspace` is then the checkout's root, and the tools reach no checkout outside it. A
     worktree nested in it is not fully cut off: `find_files` and `grep_files` leave it out,
     but a file there can be read by its path, and `changed_files` lists its changed paths.
@@ -657,8 +657,8 @@ class CodeTools:
         """Yield the project-relative paths of the files a checker may read.
 
         Blocking (directory listings): iterate it in a worker thread. Directories of
-        `SKIP_DIRS` are left out, and so is a directory that holds a `.git` of its own: a git
-        worktree nested in the checkout (requirement 109, rule 4), a submodule or another
+        `SKIP_DIRS` are left out. So is a directory that holds a `.git` of its own, such as a
+        git worktree nested in the checkout (requirement 109, rule 4), a submodule or another
         repository. A file there can still be read by its name (`read_lines`). A symbolic
         link to a directory is never walked into. A link
         to a file is yielded only if `_confine_own` accepts it, like every other entry. So nothing
@@ -758,7 +758,7 @@ class CodeTools:
             index), the bytes for the child's standard input (`GREP_CHILD`), and notes for the
             checker about what was left out (files over `MAX_FILE_BYTES`, the `MAX_GREP_BYTES`
             or `WALK_BUDGET_S` limit reached). A file that `_confine_own` or `_read` refuses
-            is left out silently: it is binary, denied or gone.
+            is left out without a note. Such a file is binary, denied or gone.
         """
         deadline = time.monotonic() + WALK_BUDGET_S
         head = {"pattern": pattern, "limit": limit, "max_line": MAX_GREP_LINE_CHARS}

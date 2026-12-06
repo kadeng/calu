@@ -13,8 +13,8 @@ by its first argument:
      "capabilities": {"declarationProvider": true},      the answer to `initialize`
      "errors": ["workspace/symbol"],     requests answered with a JSON-RPC error
      "after": [{"method": "$/progress", "params": {...}},  sent after `initialized`, in order,
-               {"sleep": 0.5},                             from a second thread, so requests
-               {"request": "window/workDoneProgress/create", "params": {...}}]}   are answered
+               {"sleep": 0.5},                             from a second thread; requests are
+               {"request": "window/workDoneProgress/create", "params": {...}}]}   answered
                                                                                   meanwhile
 
 It reads no file of the project and writes only its answers and the messages of "after".

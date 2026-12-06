@@ -292,16 +292,16 @@ export class Sessions {
    * chat shows "Resuming the session". Before that, and while it runs, the chat shows
    * "Attaching to the session again…" (`ui.busy` "attach").
    *
-   * An `automatic` reattach is one the editor makes by itself, not a person's action. The
-   * bridge then does not resume a stopped session while another session runs in its
-   * directory and `serve.one_session_per_directory` is on there. The resume would stop that
+   * An `automatic` reattach is one the editor makes by itself, not a person's action. For
+   * such a reattach the bridge does not resume a stopped session while another session runs
+   * in its directory, if `serve.one_session_per_directory` is on there. The resume would stop that
    * other session, and two windows on one folder would stop each other's session.
    *
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
    * @param automatic True if the editor reattaches by itself; false for a person's action.
-   * @returns True if that session, or the session that resumed it, is attached; false if
-   *   there was none, it is gone and could not be resumed (e.g. no server runs), or an
-   *   automatic reattach may not resume it.
+   * @returns True if that session, or the session that resumed it, is attached. False in
+   *   three cases: there was none; it is gone and could not be resumed (e.g. no server
+   *   runs); an automatic reattach may not resume it.
    */
   async reattach(afterSeq: number, automatic = false): Promise<boolean> {
     const session = this.lastAttachedId;

@@ -879,7 +879,7 @@ class Server:
         So two sessions that start at the same time never stop each other: only the earlier
         start is stopped. calu does not resume a session it stopped, because `Session.stop`
         counts as calu's own stop (D282). That holds for an occupant whose run has already
-        ended, too: `_supersede` calls `Session.stop` for it, so a resume that was pending
+        ended, too. `_supersede` calls `Session.stop` for it, so a resume that was pending
         after Claude Code ended by itself does not happen. The starting session waits for
         these stops, each at most `STOP_WAIT_S` seconds, so its Claude Code begins after the
         others have ended, or after a stop was given up. Never raises: a failed stop is
@@ -912,9 +912,9 @@ class Server:
         - The warning to `old`'s clients names the new session and says how to take the
           conversation up again.
         - An `old` that is stopped or failed gets no warning and no line, only the call of
-          `Session.stop`. The call counts as calu's stop. So a resume that the session had
-          pending, because its Claude Code ended by itself (D282), does not happen, and
-          `old` cannot stop `new` that way.
+          `Session.stop`. The call counts as calu's stop. The session may have had a resume
+          pending, because its Claude Code ended by itself (D282). That resume does not
+          happen, so `old` cannot stop `new` that way.
         - A stop that takes longer than `STOP_WAIT_S` seconds is abandoned where it is, and
           a warning is logged. `old` may then still run.
 

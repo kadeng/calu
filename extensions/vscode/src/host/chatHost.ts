@@ -605,10 +605,10 @@ export class ChatHost implements Disposable {
   // ---------------------------------------------------------------- attaching
 
   /**
-   * Take over the result of `ide.attach` / `ide.start`: rebuild the chat view (or continue it,
-   * with `resumed`), ask for the usage, bring the chat into view, and, unless `resumed`, load
-   * what the replayed events do not hold: the recorded earlier turns of the conversation and
-   * the stored honesty settings.
+   * Take over the result of `ide.attach` / `ide.start`. Rebuild the chat view (or continue it,
+   * with `resumed`), ask for the usage, and bring the chat into view. Unless `resumed`, also
+   * load what the replayed events do not hold: the recorded earlier turns of the conversation
+   * and the stored honesty settings.
    *
    * @param result The result.
    * @param resumed True if `result.events` are only those after the ones the chat view has.

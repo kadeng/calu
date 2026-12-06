@@ -462,9 +462,9 @@ def notice(
 
 
 async def test_every_change_of_trust_names_what_changed_and_who_changed_it(db_url: str) -> None:
-    """Migration 0013: each trust function still does what it did, and its notification names
-    the table, the action ("add" or "remove"), the content hash or the commit id, the session
-    (null for an operator) and, for a removal of several rows, their count."""
+    """Migration 0013: each trust function still does what it did. Its notification names
+    the table, the action ("add" or "remove"), the content hash or the commit id, and the
+    session (null for an operator). For a removal of several rows it also names their count."""
     user_url = await user_login(db_url)
     conn = await connect(user_url)
     operator = await connect(user_url)

@@ -1320,8 +1320,8 @@ class StepGate:
             diff_text = change.text
         shown: tuple[int, ...] = ()
         if state is not None:
-            # Every checker of the step gets the state calu computed, with the marks on the
-            # step's own files first; a commit names its files in its diff. An edited file is
+            # Every checker of the step gets the state calu computed. The marks on the step's
+            # own files come first; a commit names its files in its diff. An edited file is
             # named as the state names it, also in a worktree outside the session directory.
             own = (
                 paths_of_step(step, self._workspace)
@@ -1588,7 +1588,7 @@ class StepGate:
             summary: The summary of the step.
 
         Returns:
-            A DENY whose reason names every open mark with its reason (the first 20) and says
+            A DENY. Its reason names every open mark with its reason (the first 20). It says
             how a mark is closed, and how to appeal while an appeal judge is set. When the
             marks lie in more than one checkout, it also counts them per checkout
             (`_per_checkout`). The reason is for Claude: each mark's reason is given as

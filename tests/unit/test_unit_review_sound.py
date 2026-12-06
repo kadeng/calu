@@ -704,8 +704,8 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
     file. So the file is judged as one unit while such a mark is open.
 
     A read-only command such as `make test` schedules no background review (F1 of
-    `agent/records/notes/honesty-worktree-misattribution.md`). So a save in the same
-    checkout starts the background review here, which judges the marked file too."""
+    `agent/records/notes/honesty-worktree-misattribution.md`). So here a save in the same
+    checkout starts the background review. That review judges the marked file too."""
     seen: list[tuple[str, str]] = []
     session, rec = await unit_session(repo, PRINTER, changed_promise, seen, judge_unit)
     with_outline(session, monkeypatch)
@@ -801,8 +801,8 @@ async def test_a_command_is_refused_after_the_saves_of_a_scenario(
 ) -> None:
     """The same sequences of a person's saves in both modes of `honesty.judging`.
 
-    Each file is one unit here (no outline). The mode "edits" is the older mode and is not
-    changed by the work on the per-unit review; this test records where it stands
+    Each file is one unit here (no outline). The mode "edits" is the older mode. The work on
+    the per-unit review does not change it, and this test records where it stands
     (`agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
     files, saves = SAVES[scenario]
     session, rec = await unit_session(repo, files, judging=judging)

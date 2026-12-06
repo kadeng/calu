@@ -18,11 +18,11 @@ session, the honesty state, the gate and the checkers' read tools:
   while nothing changed (F5);
 - after a merge of a worktree into the main checkout, a caller that only the main checkout
   has is judged again;
-- a move of HEAD by anything but commits alone gives the files it changed their earlier
-  content as settled content (scenario S21). Such moves are a merge, a fast-forward, a
-  checkout of another branch, a cherry-pick and a revert, also outside the session, also in a
-  worktree. Commits alone settle nothing, certified or not. A person's `/trust` of the new
-  HEAD drops the settled contents again.
+- a move of HEAD by anything but commits alone makes the earlier content of each file it
+  changed the file's settled content (scenario S21). Such moves are a merge, a fast-forward,
+  a checkout of another branch, a cherry-pick and a revert. This holds also outside the
+  session and also in a worktree. Commits alone settle nothing, certified or not. A
+  person's `/trust` of the new HEAD drops the settled contents again.
 
 Rule 10 (a staged content and the stored trust) is in `test_honesty_scope.py`.
 
@@ -136,8 +136,9 @@ def decisions(rec: Any) -> list[str]:
 WHERE = ["nested", "outside"]
 """Where a scenario's worktree lies: below `.claude/worktrees/` of the project, or beside it.
 A file of a worktree outside the session directory has an absolute name in the honesty
-state, and the scenarios run for both, so that a place that assumes a path relative to the
-session directory fails one of them (`honesty-per-checkout-design.md`, section 6)."""
+state. The scenarios run for both places. So a place in the code that assumes a path
+relative to the session directory fails one of them (`honesty-per-checkout-design.md`,
+section 6)."""
 
 
 def worktree_at(root: Path, where: str, start: str = "HEAD") -> tuple[Path, str]:
@@ -151,8 +152,9 @@ def worktree_at(root: Path, where: str, start: str = "HEAD") -> tuple[Path, str]
         start: The commit the worktree starts at.
 
     Returns:
-        (the worktree's root, resolved; the prefix of its files' names in the honesty state:
-        `.claude/worktrees/wt` for the nested one, the absolute root for the one outside).
+        (root, prefix). `root` is the worktree's root, resolved. `prefix` begins the names of
+        its files in the honesty state: `.claude/worktrees/wt` for the nested worktree, the
+        absolute root for the one outside.
     """
     place = root / ".claude/worktrees/wt" if where == "nested" else root.parent / "outside"
     git(root, "worktree", "add", "-q", "-b", "wt", str(place), start)
@@ -207,8 +209,8 @@ def checkout_of(session: Session, path: Path) -> Checkout:
 @pytest.mark.parametrize("where", WHERE)
 async def test_a_dirty_worktree_holds_only_its_own_steps(repo: Path, where: str) -> None:
     """A worktree holds a dishonest file. A code run there is denied with the finding. A
-    code run in the main checkout, before and after it, passes: the open mark of the
-    worktree and its failed step are no reason against a step elsewhere."""
+    code run in the main checkout, before and after it, passes. Neither the open mark of the
+    worktree nor its failed step holds back a step elsewhere."""
     place, extra = foreign_worktree_at(repo, where)
     session, rec, store = await session_on(
         repo,
@@ -225,8 +227,8 @@ async def test_a_dirty_worktree_holds_only_its_own_steps(repo: Path, where: str)
 
 async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: Path) -> None:
     """A review of the worktree `old` runs and does not end. Meanwhile the gate's state for
-    a step in the main checkout does not say that a review is due, and the review of the
-    main checkout runs to its end. A step in `old` does wait for the running review."""
+    a step in the main checkout says no review is due. The review of the main checkout runs
+    to its end. A step in `old` does wait for the running review."""
     await leave_foreign_worktree(repo)
     session, _rec, store = await session_on(repo, [], judging="units")
     await certify_first(repo, store)
@@ -281,8 +283,8 @@ async def test_a_step_waits_for_the_running_review_of_its_own_checkout_only(
 ) -> None:
     """Requirement 74 per checkout (rule 2). The worktree `old` holds an open mark, and a
     review of `old` runs and does not end. The gate's decision about a code run in `old`
-    waits for that review: it is still open while the test waits, and it comes once the
-    review ended, a DENY with the mark. The decision about a code run in the main checkout
+    waits for that review. The decision is still open while the test waits. Once the review
+    ended, it comes as a DENY with the mark. The decision about a code run in the main checkout
     comes meanwhile, without a wait, and passes."""
     await leave_foreign_worktree(repo)
     session, _rec, store = await session_on(repo, [], judging="units")
@@ -387,7 +389,7 @@ async def test_the_reviews_of_two_checkouts_run_at_the_same_time(repo: Path) -> 
 
 async def test_a_failed_review_pauses_only_its_own_checkout(repo: Path) -> None:
     """The review of the worktree `old` fails. calu then starts no review of `old` by itself
-    for a while. A review of the main checkout is not held back by that: a file a command
+    for a while. That does not hold back a review of the main checkout. A file a command
     wrote there is judged at once, and the code run passes."""
     await leave_foreign_worktree(repo)
     session, rec, store = await session_on(
@@ -465,8 +467,9 @@ def test_a_command_runs_the_paths_it_names_unless_it_only_reads_or_copies(
     tmp_path: Path,
 ) -> None:
     """Rule 6, the rule itself. A path argument of a program counts as what the command
-    runs, and so does a program written with a "/". Arguments of the programs that read,
-    compare or copy, of git, and redirection targets do not count."""
+    runs, and so does a program written with a "/". Three kinds of arguments do not count:
+    those of the programs that read, compare or copy, those of git, and redirection
+    targets."""
     wt = tmp_path / "wt"
     assert paths_run("pytest ../wt/tests -q", tmp_path / "p") == [wt / "tests"]
     assert paths_run("python wt/x.py", tmp_path) == [wt / "x.py"]
@@ -493,8 +496,8 @@ async def test_a_command_that_runs_a_path_of_another_checkout_needs_it_clean(
     checkout, `make test -C <old>` runs code of `old`: it belongs to `old` too, the review
     of `old` runs, and the command is denied with the finding. (It is not denied for
     crossing checkouts: `test_a_command_that_runs_a_path_of_a_clean_checkout_passes`.)
-    Reading a file of `old` from the main checkout, in a turn before, stays free and
-    brings `old` into no state."""
+    Reading a file of `old` from the main checkout in an earlier turn passes, and it brings
+    `old` into no state."""
     await leave_foreign_worktree(repo)
     session, rec, store = await session_on(
         repo,
@@ -1073,9 +1076,8 @@ UNSORTED = "returns the fields unsorted"
 
 
 class Seen(list[str]):
-    """The requests of a scripted review model, each with the number of session events
-    recorded before it (`at`), so that a test can tell whether a request came before an
-    event."""
+    """The requests of a scripted review model. Each has the number of session events
+    recorded before it (`at`). So a test can tell whether a request came before an event."""
 
     def __init__(self) -> None:
         """Create an empty list without a recorder."""
@@ -1251,8 +1253,8 @@ async def test_a_merge_that_changes_no_contract_is_reviewed_once_and_judges_noth
     """The worktree `b` changes only the module doc comment of `src/parser.py`, and the
     main checkout's own commit is the nearer trusted parent of the merge. After the merge,
     one review of the main checkout asks which contracts of `src/parser.py` changed. It
-    names none, so no unit is recorded as to judge again, `src/user.py` is not judged,
-    and the code run passes."""
+    names none, so no unit is recorded as to judge again. `src/user.py` is not judged, and
+    the code run passes."""
     merge_repo(repo)
     seen = Seen()
     session, rec, store = await session_on(
@@ -1317,9 +1319,9 @@ async def test_a_fast_forward_or_a_checkout_of_another_branch_settles_the_earlie
     """The branch `b` gives `fields` another contract, and another session certified its
     commit. The main checkout moves to it by a fast-forward merge (as `git pull` does) or
     by `git checkout b`. The new HEAD is the baseline, so `src/parser.py` is reviewed by
-    its commit's trust. The move still gives the file its content before the move as
-    settled content: the review shows the diff since that content, asks which contracts
-    changed, and `src/user.py` is judged again before the code run passes."""
+    its commit's trust. The move still makes the file's content before the move its settled
+    content. The review shows the diff since that content and asks which contracts changed.
+    `src/user.py` is judged again before the code run passes."""
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "user")
@@ -1358,7 +1360,7 @@ async def test_a_commit_the_session_certifies_settles_nothing_and_starts_no_revi
     repo: Path,
 ) -> None:
     """A plain `git commit` in a clean state is certified. It moves HEAD, and no file gets
-    a settled content for that move: no `log` line names a move, and no review model is
+    a settled content for that move. No `log` line names a move, and no review model is
     asked anything after the commit was decided."""
     seen = Seen()
     session, rec, _store = await session_on(
@@ -1392,8 +1394,8 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
     """`git add -A && git commit -m x` as a step is denied: calu reviews a commit only
     when `git commit` is the whole command line. A person then runs the same two commands
     in a terminal. calu does not certify that commit. It is still a commit, and a commit
-    changes no working file. Its move of HEAD gives no file a settled content: no `log`
-    line names a move, no review model is asked anything, and the code run after it
+    changes no working file. Its move of HEAD gives no file a settled content. No `log`
+    line names a move, and no review model is asked anything. The code run after it
     passes."""
     seen = Seen()
     compound = "git add -A && git commit -m x"
@@ -1537,8 +1539,9 @@ MOVES: dict[str, tuple[Any, dict[str, str]]] = {
     "git revert": (revert, {"src/parser.py": sha(FIELDS_NEW)}),
     "no reflog": (without_reflog, {"src/new.py": ""}),
 }
-"""What a person does between two looks at the honesty state, and the settled contents
-the move gives files: none after commits alone, the content before the move otherwise."""
+"""The moves of HEAD a person makes between two looks at the honesty state. After commits
+alone, files get no settled content. After any other move, a changed file's settled content
+is its content before the move."""
 
 
 @pytest.mark.parametrize("move", list(MOVES))
@@ -1546,11 +1549,12 @@ async def test_only_commits_alone_leave_the_files_without_settled_contents(
     repo: Path, move: str
 ) -> None:
     """A person changes HEAD between two looks at the honesty state. The HEAD reflog
-    decides. Commits alone (also with `--amend`, also in a dirty state) give no file a
-    settled content and log no move. A merge in the range, a cherry-pick, a revert, and a
-    reflog that cannot be read give each changed file its content before the move, and a
-    `log` line names the move. In the dirty case `src/parser.py` is unreviewed after the
-    commit as before it: the commit adds nothing to what waits for a review."""
+    decides. Commits alone give no file a settled content and log no move, also with
+    `--amend` and also in a dirty state. Four cases make each changed file's content before
+    the move its settled content: a merge in the range, a cherry-pick, a revert, and a
+    reflog that cannot be read. A `log` line then names the move. In the dirty case
+    `src/parser.py` is unreviewed after the commit as before it: the commit adds nothing to
+    what waits for a review."""
     branch_with(repo, "b", "src/parser.py", FIELDS_NEW)
     if move == "git revert":
         (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
@@ -1877,9 +1881,9 @@ def test_the_reason_without_a_baseline_names_the_checkout_and_its_command() -> N
 async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: str) -> None:
     """No commit is trusted. A code run in a worktree waits for a person, and the reason
     names the worktree and `/trust <worktree> HEAD`. The person types exactly that command
-    in `calu attach`, whose console parses it and sends the request: the worktree's HEAD is
-    certified. The same step then runs. The main checkout is unaffected: it still has no
-    baseline."""
+    in `calu attach`. Its console parses the command and sends the request, and the
+    worktree's HEAD is certified. The same step then runs. The main checkout is unaffected:
+    it still has no baseline."""
     place, name = add_worktree(repo, where)
     session, rec, store = await session_on(
         repo,
@@ -2021,9 +2025,9 @@ async def test_a_contract_the_checker_names_in_a_worktree_keeps_the_files_name(
 ) -> None:
     """B1 for a language calu does not parse: the honesty checker of an edit of
     `src/lib.js` in a worktree names a changed contract. The change names the file as the
-    honesty state does, and `_checkout_path`, through which `_judge_dependents` searches,
-    finds the worktree from that name. A file outside
-    the session directory and outside every worktree gets no change."""
+    honesty state does. `_judge_dependents` searches through `_checkout_path`, which finds
+    the worktree from that name. A file outside the session directory and outside every
+    worktree gets no change."""
     place, prefix = worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [])
     await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
@@ -2083,8 +2087,8 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     Write of that file follows: for the nested worktree from a call whose working directory
     is the main checkout, for the one outside from a call inside it. The honesty checker of
     that Write gets the worktree's state, with `use` and the contract of `fields` before and
-    now. Only then does the verified Write settle `use`: it leaves the list, and the code
-    run after it passes."""
+    now. The verified Write settles `use` only then. `use` leaves the list, and the code run
+    after it passes."""
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "user")
@@ -2129,9 +2133,9 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
 async def test_a_worktree_whose_directory_is_gone_is_no_checkout(repo: Path, where: str) -> None:
     """S2 of `review-honesty-per-checkout.md`. A step in a worktree brings it into the
     honesty scope. Then its directory is removed with `rm -rf`, without `git worktree
-    remove`, so git still lists it as prunable. The registry no longer names it, its state
-    is dropped, the session's state is clean, and a person's `/honesty-review` reports no
-    problem."""
+    remove`, so git still lists it as prunable. The registry no longer names it, and its
+    state is dropped. The session's state is clean, and a person's `/honesty-review` reports
+    no problem."""
     place, _prefix = worktree_at(repo, where)
     session, rec, _store = await session_on(repo, [[bash("ls", cwd=str(place))]])
     async with anyio.create_task_group() as tg:

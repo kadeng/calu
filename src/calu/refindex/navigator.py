@@ -307,8 +307,8 @@ class NavigatorIndex:
         """Stop the navigator for good, if it can say so; else stop it. Never raises.
 
         A navigator with a `retire` method (`LspNavigator`) refuses to start again
-        afterwards. So a task that still holds this index starts no process that nobody
-        would stop.
+        afterwards. So a task that still holds this index cannot start a process that
+        nobody would stop.
         """
         getattr(self.navigator, "retire", self.navigator.close)()
 
@@ -486,9 +486,9 @@ class NavigatorIndex:
             directory, or outside every checkout. The standard library and installed
             packages lie outside.
 
-            A call through a base class is defined at the base method. So it is `OTHER`
-            here, and `find` reports such calls. A caller must not take `OTHER` while
-            `find` is not complete. `CombinedIndex` does not.
+            A call through a base class is defined at the base method. So this returns
+            `OTHER` for it, and `find` reports such calls. A caller must not take `OTHER`
+            while `find` is not complete. `CombinedIndex` does not take it then.
 
             `UNKNOWN` in every other case:
 
@@ -711,10 +711,11 @@ class NavigatorIndex:
 
 
 DECLARATION_ENDINGS = (".d.ts", ".d.mts", ".d.cts", ".pyi")
-"""How the name of a declaration file ends: a file that declares the names of a module whose
-code is in another file (TypeScript's declarations of a JavaScript file, a Python stub). A C
-or C++ header is not listed: `NavigatorIndex._lines_of` asks the navigator for the unit's
-declarations, and a use that resolves to one of them means the unit."""
+"""The endings of the names of declaration files. A declaration file declares the names of
+a module whose code is in another file, such as TypeScript's declarations of a JavaScript
+file or a Python stub. A C or C++ header is not listed: `NavigatorIndex._lines_of` asks the
+navigator for the unit's declarations, and a use that resolves to one of them means the
+unit."""
 
 
 def declared_module(path: str) -> str:
@@ -755,10 +756,11 @@ def same_module(declaration: str, source: str) -> bool:
 IMPORT_START = re.compile(
     r"\s*(?:import\b|from\b|use\b|using\b|#\s*include\b|export\s*[{*]|export\s+type\s*\{)"
 )
-"""How a statement begins that imports names, in the languages calu knows servers for."""
+"""The start of a statement that imports names, in the languages calu knows servers for."""
 
 IMPORT_LINES = 40
-"""How many lines above a line the beginning of its import statement is looked for."""
+"""The number of lines above a line in which the beginning of its import statement is
+looked for."""
 
 
 def in_import(root: Path, path: str, line: int) -> bool:
