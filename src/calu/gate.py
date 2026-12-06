@@ -126,6 +126,7 @@ that return the current one, and the hold on other steps as the narrow interface
 """
 
 import logging
+import os
 import shlex
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -314,8 +315,9 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     """Write the reason of an escalation for a step whose checkout has no baseline.
 
     A person reads it and has to know which checkout to certify and how. Each checkout of a
-    session has its own baseline, so the command names the worktree: `/trust <worktree>`
-    certifies that worktree's HEAD.
+    session has its own baseline, so the command names the worktree: `/trust <worktree> HEAD`
+    certifies that worktree's HEAD. The clients read a single word after `/trust` as a
+    commit or branch of the main checkout, so the worktree's command always has two words.
 
     Args:
         rule: The start of the reason, which names the rule (`StepGate._rule`).
@@ -326,7 +328,8 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     Returns:
         `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
         says "This project has" and `/trust [commit-or-branch]`. For worktrees it names
-        each checkout and gives one command per checkout, such as `/trust agent-a1b2`.
+        each checkout and gives one command per checkout, such as `/trust agent-a1b2 HEAD`,
+        and says that another commit or branch may take the place of `HEAD`.
     """
     labels = list(dict.fromkeys(checkouts))
     if not labels or labels == ["."]:
@@ -334,14 +337,14 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     else:
         names = [checkout_name(label) for label in labels]
         commands = " or ".join(
-            "`/trust`" if label == "." else f"`/trust {_plain_name(worktree_name(label))}`"
+            "`/trust`" if label == "." else f"`/trust {_plain_name(worktree_name(label))} HEAD`"
             for label in labels
         )
         if len(labels) == 1:
             where = f"The {names[0]} has"
         else:
             where = f"One of the step's checkouts ({', '.join(names)}) has"
-        commands += " (a commit or a branch may follow)"
+        commands += " (another commit or branch may take the place of HEAD)"
         there = " run in that checkout's directory"
     return HONESTY_NO_BASELINE.format(
         rule=rule, what=what, where=where, commands=commands, there=there
@@ -466,6 +469,9 @@ class Decided:
     would otherwise have run, so the approval is Claude Code's own and nobody judged the step.
     Clients then show "UNJUDGED" instead of "PASS". True for every other outcome, also for an
     edit that `changes.check_edits` "after" checks after its write."""
+    recheck_shown: tuple[int, ...] = ()
+    """The ids of the units to judge again that the honesty note of the checkers showed with
+    their contract (`HonestySnapshot.recheck_shown`); empty when no note was built."""
     hold_left: float = field(default_factory=lambda: float(HOLD_BUDGET_S))
     """Seconds of the step's `HOLD_BUDGET_S` that its waits behind open escalations have not
     used: the wait before the check and the wait after it (`StepGate._settle`). The wait after
@@ -1306,10 +1312,17 @@ class StepGate:
                 return Decided(route=route, decision=unread, source="changeset", rules=rules)
             diff, diff_cut = _changeset_block(change), change.cut
             diff_text = change.text
+        shown: tuple[int, ...] = ()
         if state is not None:
             # Every checker of the step gets the state calu computed, with the marks on the
-            # step's own files first; a commit names its files in its diff.
-            own = paths_of_step(step, self._workspace) | diff_paths(diff_text)
+            # step's own files first; a commit names its files in its diff. An edited file is
+            # named as the state names it, also in a worktree outside the session directory.
+            own = (
+                paths_of_step(step, self._workspace)
+                | self._edited_keys(step)
+                | diff_paths(diff_text)
+            )
+            shown = state.recheck_shown(own)
             step = step.model_copy(update={"notes": [*step.notes, state.note(own)]})
         if pending is not None:
             if pending.text is None:
@@ -1388,6 +1401,7 @@ class StepGate:
                 rules=rules,
                 runs=runs,
                 clean_commit=plain_commit and state is not None and state.clean,
+                recheck_shown=shown,
             ),
             held,
             step,
@@ -1809,6 +1823,37 @@ class StepGate:
             (`calu.checkers.rules.Rules.match_form`); `key` itself otherwise.
         """
         return self._rules().match_form(self._workspace / key)
+
+    def _edited_keys(self, step: Step) -> set[str]:
+        """Name the file an edit tool changes as the honesty state names it.
+
+        Args:
+            step: The tool call.
+
+        Returns:
+            For an edit tool (`EDIT_TOOLS`): its `file_path` or `notebook_path`, resolved
+            against the call's working directory, relative to the session directory with
+            "/", or absolute for a file outside it (`HonestyState.key`). Empty for any other
+            tool and for a path that cannot be resolved.
+        """
+        if step.tool_name not in EDIT_TOOLS:
+            return set()
+        cwd = Path(step.cwd or self._workspace)
+        found: set[str] = set()
+        for key in ("file_path", "notebook_path"):
+            raw = step.tool_input.get(key)
+            if not isinstance(raw, str) or not raw:
+                continue
+            try:
+                written = Path(os.path.normpath(cwd / raw))
+                path = written.parent.resolve() / written.name
+            except OSError, RuntimeError:
+                continue
+            try:
+                found.add(path.relative_to(self._workspace.resolve()).as_posix())
+            except ValueError:
+                found.add(path.as_posix())
+        return found
 
     def _workspace_key(self, raw: str, cwd: Path) -> str | None:
         """Turn a path a tool names into the form `GeneratedRules` matches.

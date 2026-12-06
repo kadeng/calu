@@ -7,8 +7,10 @@ With locking off (`LockingConfig.enabled` false) it makes the same calls on `NoL
 which takes no lock and never waits.
 
     tool                                    locks
-    Bash, Monitor (SHELL_TOOLS)             a command in the checkouts of its working directory
-                                            and its `cd` targets (`Session.step_checkouts`);
+    Bash, Monitor (SHELL_TOOLS)             a command in the checkouts of its working
+                                            directory, its `cd` targets and the paths it
+                                            runs (`Session.step_checkouts`, rule 6 of
+                                            requirement 109);
                                             the global lock exclusive when the command checker
                                             says it writes code or configuration outside them
                                             (`mark_writes_outside`), else shared

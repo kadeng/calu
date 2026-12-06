@@ -1071,6 +1071,9 @@ class FoundChange:
     """Its text now."""
     file: str
     """Its name in the run's write log (`Session._file_id`)."""
+    before: str
+    """The SHA-256 of its bytes when the command's check began; `ABSENT` if it did not
+    exist then."""
     content: str
     """The SHA-256 of its bytes now."""
     found: Attribution
@@ -1485,11 +1488,11 @@ class Session:
         None for the main agent (`_note_edit_before`). The tool
         result takes the entry (`_check_tool_edit`). At most `COMMAND_EDIT_CALLS` entries
         are kept; the oldest goes first."""
-        self._dirty_before: dict[str, dirty_files.Look] = {}
+        self._dirty_before: dict[str, tuple[dirty_files.Look, list[Checkout]]] = {}
         """Tool call id of a shell command -> the files of its checkouts that differed from
-        their last commit when its check began. Filled instead of `_contents_before`
-        while `honesty.mode` is "off" (`_note_dirty_before`). At most `COMMAND_EDIT_CALLS`
-        entries are kept; the oldest goes first."""
+        their last commit when its check began, and those checkouts. Filled instead of
+        `_contents_before` while `honesty.mode` is "off" (`_note_dirty_before`). At most
+        `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
         self._dirty_texts = dirty_files.Texts()
         """The texts of the files in `_dirty_before`, by content hash."""
         self._dirty_too_many_told = False
@@ -2393,9 +2396,11 @@ class Session:
         (`HonestyState.certified_by_person`). Works in every `honesty.mode`.
 
         Both forms work for every checkout of the session, inside the session directory or
-        outside it (requirement 109): `/trust <worktree>` certifies that worktree's HEAD,
-        and `/trust-file PATH` takes a file of a worktree by each of its names
-        (`_trusted_place`).
+        outside it (requirement 109): `/trust <worktree> HEAD` certifies that worktree's
+        HEAD, and `/trust-file PATH` takes a file of a worktree by each of its names
+        (`_trusted_place`). With `path`, the file's worktree enters the honesty scope if it
+        was outside it (`_state_for_path`, `_used_checkouts`), so from then on that worktree
+        is reviewed, marked and counted.
 
         Side effects: writes to the database through `SessionStore.certify_commit` or
         `SessionStore.trust_file`, looks up the baseline again, logs who certified what and
@@ -2633,7 +2638,7 @@ class Session:
         *,
         to: str | None = None,
         only_honesty: bool = False,
-        content: tuple[str, str] | None = None,
+        content: tuple[str, str, str] | None = None,
     ) -> None:
         """Check a change that is already written to a file, as an edit of Claude's is checked.
 
@@ -2658,9 +2663,12 @@ class Session:
           With `only_honesty`, only the honesty checker is asked: the other checkers
           judged the change before.
 
-        `content` is noted as checked in the run's write log before the checkers are asked
-        (`WriteLog.note_checked`), so that no second command finds the same content
-        unchecked. The note is taken back when the check fails or no checker was asked.
+        The change `content` names is noted as checked in the run's write log before the
+        checkers are asked (`WriteLog.note_checked`), so that a second command that finds
+        the same change does not check it again. The note is keyed by the file, its content
+        before and its content now. So a file that returns from another content to a content
+        checked earlier is checked again. The note is taken back when the check fails or no
+        checker was asked.
 
         Then, for the honesty checkers' answers, as after a tool call of Claude
         (`_record_checked`), in this order:
@@ -2696,8 +2704,9 @@ class Session:
             to: The agent that gets the remarks about Claude's change; None for the main
                 agent.
             only_honesty: True asks only the honesty checker about Claude's change.
-            content: (the file's name in the write log, the SHA-256 of its bytes now) for
-                Claude's change; None notes nothing.
+            content: (the file's name in the write log, the SHA-256 of its bytes before the
+                change or `ABSENT`, the SHA-256 of its bytes now) for Claude's change; None
+                notes nothing.
         """
         honest = self.config.honesty.mode != "off"
         by_claude = by is not None
@@ -2708,7 +2717,7 @@ class Session:
             try:
                 if content is not None:
                     if writes.was_checked(*content):
-                        # Another command's check judged this content while this one waited.
+                        # Another command's check judged this change while this one waited.
                         return
                     writes.note_checked(*content)
                 checkers = [
@@ -2815,6 +2824,7 @@ class Session:
                     edit_path=str(target),
                     expected_sha256=expected,
                     checked=passed,
+                    recheck_shown=snapshot.recheck_shown((state.key(target),)),
                     contracts=contracts,
                     marks_root=tools_root,
                 )
@@ -3390,7 +3400,7 @@ class Session:
         """
         file = self._file_id(path)
         found = self._attribute(step, file, before, now, wait)
-        return FoundChange(path, earlier, text, file, now, found)
+        return FoundChange(path, earlier, text, file, before, now, found)
 
     async def _check_found_changes(
         self,
@@ -3458,10 +3468,10 @@ class Session:
             change: The change with its attribution.
         """
         path, earlier, text, found = change.path, change.earlier, change.text, change.found
-        judged = (change.file, change.content)
+        judged = (change.file, change.before, change.content)
         match found.cause:
             case Cause.CHECKED:
-                log.info("%s: this content was checked already", path)
+                log.info("%s: this change was checked already", path)
             case Cause.EDITS:
                 log.info("%s: changed by the edit calls %s", path, ", ".join(found.calls))
                 if (
@@ -3716,22 +3726,26 @@ class Session:
     async def _note_dirty_before(self, tool_use_id: str, checkouts: Sequence[Checkout]) -> None:
         """Remember the changed files of a shell command's checkouts, with honesty off.
 
-        Side effects: as `_dirty_look`; adds the look to `_dirty_before` and drops the oldest
-        entry beyond `COMMAND_EDIT_CALLS`. Without a look nothing is remembered, and the
-        command's changes are not checked.
+        Side effects: as `_dirty_look`; adds the look and the checkouts to `_dirty_before`
+        and drops the oldest entry beyond `COMMAND_EDIT_CALLS`. Without a look nothing is
+        remembered, and the command's changes are not checked.
 
         Args:
             tool_use_id: The id of the command's tool call.
-            checkouts: Its checkouts (`step_checkouts`).
+            checkouts: The checkouts it may write to (`_enter_scope`): its own, and those of
+                the paths the shell parser says it writes. The look after the command
+                covers the same ones.
         """
         seen = await self._dirty_look(checkouts)
         if seen is None:
             return
-        self._dirty_before[tool_use_id] = seen
+        self._dirty_before[tool_use_id] = (seen, list(checkouts))
         while len(self._dirty_before) > COMMAND_EDIT_CALLS:
             del self._dirty_before[next(iter(self._dirty_before))]
 
-    async def _check_dirty_edits(self, step: Step, before: dirty_files.Look) -> None:
+    async def _check_dirty_edits(
+        self, step: Step, before: dirty_files.Look, checkouts: Sequence[Checkout]
+    ) -> None:
         """Check the files a finished shell command changed, found without the honesty state.
 
         This is the path for `honesty.mode` "off" (requirement 71). A file counts as changed
@@ -3739,8 +3753,10 @@ class Session:
         `before` (`calu.dirty_files.written_between`). Each change is attributed
         (`_attribute`) and checked as the attribution says (`_check_found_changes`, with
         the rules `_check_command_edits` lists). The checkers get the text the file had
-        before the command. Only the checkouts the command belongs to are looked at
-        (`step_checkouts`).
+        before the command. The checkouts looked at are those of the look before the
+        command: the command's own, and those of the paths the shell parser says it writes
+        (`echo x > ../b/f` from the main checkout). A worktree outside the session directory
+        is not looked at (`_dirty_now`).
 
         Not checked:
 
@@ -3758,8 +3774,8 @@ class Session:
         Args:
             step: The command, after its tool result.
             before: The look taken when the command's check began.
+            checkouts: The checkouts of that look (`_note_dirty_before`).
         """
-        checkouts = await anyio.to_thread.run_sync(self.step_checkouts, step)
 
         async def look(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
             """Find the files that changed while the command ran, and attribute each.
@@ -4054,8 +4070,8 @@ class Session:
         The file goes to the checkers of the edit route like a file a shell command changed
         (`_check_written` with `calu.written_by.BY_EDIT_TOOL`). Their words reach the agent
         that made the edit as remarks. An ESCALATE waits for a person. Nothing is undone.
-        A content that a check after a write judged already is not judged again
-        (`WriteLog.was_checked`).
+        A change that a check after a write judged already, from the same content before to
+        the same content now, is not judged again (`WriteLog.was_checked`).
 
         With honesty on, the file is watched (it may be one git ignores), and the text
         before is its last verified text, as for a command. With honesty off, it is the
@@ -4078,13 +4094,15 @@ class Session:
         try:
             honest = self.config.honesty.mode != "off"
 
-            def read() -> tuple[str, str, str | None, tuple[str, str] | None]:
+            def read() -> tuple[str, str, str | None, tuple[str, str, str] | None]:
                 """Read what the check needs.
 
                 Returns:
                     (the file's name for the check, the text before, the text now or None
-                    when it is not to be checked, the file's name in the write log with
-                    the SHA-256 of its bytes or None when it is not to be checked).
+                    when it is not to be checked, the change for the write log or None when
+                    it is not to be checked: the file's name there, the SHA-256 of the text
+                    before the edit in UTF-8 or `ABSENT` for no text, the SHA-256 of its
+                    bytes now).
                 """
                 try:
                     name = target.relative_to(self.workspace.resolve()).as_posix()
@@ -4098,7 +4116,12 @@ class Session:
                 data = read_regular(target) if target.is_file() else None
                 if data is None or b"\x00" in data or len(data) > COMMAND_EDIT_BYTES:
                     return name, earlier, None, None
-                judged = (self._file_id(target), hashlib.sha256(data).hexdigest())
+                was = (
+                    hashlib.sha256(before.encode("utf-8", "surrogatepass")).hexdigest()
+                    if before
+                    else ABSENT
+                )
+                judged = (self._file_id(target), was, hashlib.sha256(data).hexdigest())
                 return name, earlier, data.decode("utf-8", errors="replace"), judged
 
             async with self._honesty_lock:
@@ -4128,7 +4151,7 @@ class Session:
         attributed first (`_attribute`, `calu.write_log`), and `_check_found` checks it as
         the attribution says:
 
-        - A content that was checked already is skipped.
+        - A change that was checked already (the same content before and now) is skipped.
         - A change that recorded edit calls explain is theirs. The checkers other than the
           honesty checker are not asked again, and no other agent gets a remark. The
           honesty checker judges the whole file where `_check_found` says so.
@@ -4160,7 +4183,7 @@ class Session:
         """
         seen = self._dirty_before.pop(step.tool_use_id or "", None)
         if seen is not None:
-            await self._check_dirty_edits(step, seen)
+            await self._check_dirty_edits(step, *seen)
             return
         looked = self._contents_before.pop(step.tool_use_id or "", None)
         if looked is None or not self.config.changes.check_command_edits:
@@ -5430,7 +5453,9 @@ class Session:
 
         Args:
             step: The tool call; the state is the one of its checkouts (`step_checkouts`,
-                D251), so a mark in another worktree does not stop it.
+                D251), so a mark in another worktree does not stop it. For an edit tool it
+                is the state of the edited file's checkout (`_edit_checkout`), whatever the
+                working directory is.
 
         Side effects: in the mode "enforce" with `honesty.exclude_ignored` off
         (`_watches_ignored`), a file that a shell command names, that git
@@ -5464,6 +5489,11 @@ class Session:
             if self._watches_ignored(step):
                 pending = await anyio.to_thread.run_sync(self._ignored_at_gate, step)
             scope = await anyio.to_thread.run_sync(self.step_checkouts, step)
+            edited = await anyio.to_thread.run_sync(self._edit_checkout, step)
+            if edited is not None:
+                # An edit is judged in the checkout of its file (requirement 109, rule 3):
+                # its checkers' note shows that checkout's state.
+                scope = [edited]
             if scope == self._used_checkouts():
                 snapshot = await self.honesty_snapshot()  # the whole session: the clients get it
             else:
@@ -5772,6 +5802,7 @@ class Session:
             edit_path=edit_path,
             expected_sha256=expected,
             checked=checked,
+            recheck_shown=decided.recheck_shown,
             clean_commit=decided.clean_commit,
             contracts=followed,
             same_contracts=[change.cause for change in same],
@@ -6152,7 +6183,9 @@ class Session:
         store: list[tuple[str, str]] = []
         if pending.edit_path is not None and edit_state is not None:
             edit_state.record_edit(
-                pending.edit_path, pending.expected_sha256 if pending.checked else None
+                pending.edit_path,
+                pending.expected_sha256 if pending.checked else None,
+                pending.recheck_shown,
             )
             held = edit_state.storable(pending.edit_path)
             if held is not None:
@@ -8279,8 +8312,11 @@ class Session:
         it runs (`calu.checkouts.run_paths`; requirement 109, rule 6). So
         `pytest .claude/worktrees/b/tests` from the main checkout belongs to worktree `b`
         too: it needs `b` clean before it runs code, takes `b`'s lock, and the checkers
-        read `b` as one of its own checkouts. A command that only reads, compares or
-        copies files of another checkout, and a git command, does not belong to it.
+        read `b` as one of its own checkouts. A command whose program only reads, compares,
+        copies, writes or removes files (`calu.checkouts.DATA_PROGRAMS`: `cat`, `cp`, `rm`,
+        `tee`, `sed -i` and so on), and a git command, does not belong to the checkout of
+        those files. What a command writes is taken from the shell parser where the call's
+        check begins (`_enter_scope`, `_written_checkouts`).
 
         Returns:
             The checkout of its working directory first. Then, for a shell command
@@ -11169,6 +11205,12 @@ class Session:
     async def _expect_edit(self, step: Step) -> str | None:
         """Compute, before an edit is judged, the hash of the content it will produce.
 
+        Side effects: takes the state of the edited file's checkout with `_state_for_path`,
+        which brings a worktree outside the honesty scope into it. Its one caller, the
+        check of a step (`_checked`), has entered that checkout into the scope before
+        (`_enter_scope`).
+        `HonestyState.expect_edit` notes the file's units to judge again at this moment.
+
         Args:
             step: The tool call.
 
@@ -11198,7 +11240,8 @@ class Session:
 
         Returns:
             The changes (`calu.dependents.contract_changes`) for an Edit, Write or MultiEdit of
-            a Python file inside the session directory, while `honesty.mode` is not "off" and
+            a Python file inside the session directory or in a worktree outside it (the path
+            as `_contract_key` names it), while `honesty.mode` is not "off" and
             `honesty.dependents` is on. [] for every other call, and if the file cannot be
             read, the edit cannot be predicted, or the computation fails. The same in both
             settings of `honesty.judging`: an edit of the edit tools is judged before it is
@@ -11217,9 +11260,8 @@ class Session:
             Returns:
                 The changes; [] as described above.
             """
-            try:
-                relative = path.relative_to(self.workspace.resolve()).as_posix()
-            except ValueError:
+            relative = self._contract_key(path)
+            if relative is None:
                 return []
             before = read_regular(path) if path.exists() else b""
             if before is None:
@@ -11254,17 +11296,21 @@ class Session:
             runs: The checkers that judged the edit, each with its answer.
 
         Returns:
-            One change per named unit, with the file's path relative to the session
-            directory, the unit's name with dots between its parts, line 0, and the contract
-            before and now as the checker wrote them. [] with `honesty.dependents` off, for a
-            file calu parses itself, and for a file outside the session directory.
+            One change per named unit, with the file's path as `_contract_key` names it
+            (relative to the session directory, absolute in a worktree outside it), the
+            unit's name with dots between its parts, line 0, and the contract before and now
+            as the checker wrote them. [] with `honesty.dependents` off, for a file calu
+            parses itself, and for a file outside the session directory and outside every
+            worktree.
         """
         cfg = self.config.honesty
         if cfg.mode == "off" or not cfg.dependents or parses(edit_path):
             return []
         try:
-            relative = Path(edit_path).resolve().relative_to(self.workspace.resolve()).as_posix()
-        except OSError, ValueError:
+            relative = self._contract_key(Path(edit_path).resolve())
+        except OSError:
+            return []
+        if relative is None:
             return []
         found: list[ContractChange] = []
         seen: set[str] = set()
@@ -11374,6 +11420,27 @@ class Session:
             for state in list(self._states.values()):
                 state.review_required = True
 
+    def _contract_key(self, path: Path) -> str | None:
+        """Name an edited file for its contract changes, as the honesty state names it.
+
+        For a worker thread: asks the registry for the file's checkout.
+
+        Args:
+            path: The file, absolute and resolved.
+
+        Returns:
+            The path relative to the session directory. For a file of a worktree outside
+            that directory, its absolute path (`HonestyState.key`); `_judge_dependents`
+            finds the worktree from it. None for a file outside the session directory and
+            outside every such worktree.
+        """
+        try:
+            return path.relative_to(self.workspace.resolve()).as_posix()
+        except ValueError:
+            pass
+        checkout = self.checkouts.of(path)
+        return path.as_posix() if checkout is not None and checkout.outside else None
+
     def _checkout_path(self, path: str | Path) -> tuple[Checkout, str]:
         """Say which checkout a file belongs to, and name the file inside it.
 
@@ -11408,7 +11475,9 @@ class Session:
         Returns:
             A search of the checkout's own files. It reads nothing of a worktree nested in
             the checkout, and no file the honesty checks leave out
-            (`HonestyState.left_out`), asked once per file.
+            (`HonestyState.left_out`), asked once per file. For a file of git's list git is
+            not asked whether it ignores the file (`listed`); only a file of the walk, when
+            git could not list the files, costs a git call.
         """
         root = checkout.root
         nested = [
@@ -11421,17 +11490,18 @@ class Session:
             return SearchIndex(root, nested=nested)
         answers: dict[str, bool] = {}
 
-        def left_out(name: str) -> bool:
+        def left_out(name: str, listed: bool) -> bool:
             """Say whether the honesty checks leave a file of the checkout out.
 
             Args:
                 name: The file, relative to the checkout's root.
+                listed: True if the file comes from git's list of files git does not ignore.
 
             Returns:
                 What the checkout's honesty state says about it.
             """
             if name not in answers:
-                answers[name] = state.left_out(state.key(root / name))
+                answers[name] = state.left_out(state.key(root / name), listed)
             return answers[name]
 
         return SearchIndex(root, nested=nested, left_out=left_out)

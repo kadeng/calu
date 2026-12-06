@@ -8,7 +8,8 @@ whose change a found change is (`agent/records/notes/checker-notes-attribution.m
 section 7):
 
     rule  condition                                        the change is
-    1     the edit checkers judged this content already    nobody's: it is skipped
+    1     the edit checkers judged this change already     nobody's: it is skipped
+          (the same file, bytes before and bytes now)
     2     recorded edit calls lead from the bytes before   those calls' (`Cause.EDITS`)
           to the bytes now
     3     an edit call of the file is still open           looked at again when it closes
@@ -46,7 +47,7 @@ CALLS_KEPT = 256
 """How many edit calls and how many commands a `WriteLog` keeps; the oldest goes first."""
 
 CONTENTS_KEPT = 1024
-"""How many checked contents a `WriteLog` keeps; the oldest goes first."""
+"""How many checked changes a `WriteLog` keeps; the oldest goes first."""
 
 
 @dataclass
@@ -165,11 +166,13 @@ class WriteLog:
     last: OrderedDict[Path, Worker] = field(default_factory=OrderedDict[Path, Worker])
     """Checkout root -> the agent that edited a file of it or ran a command in it last; at
     most `CALLS_KEPT` roots."""
-    checked: OrderedDict[tuple[str, str], None] = field(
-        default_factory=OrderedDict[tuple[str, str], None]
+    checked: OrderedDict[tuple[str, str, str], None] = field(
+        default_factory=OrderedDict[tuple[str, str, str], None]
     )
-    """(file, SHA-256 of a content) for the contents the checkers of the edit route judged
-    after the write, or are judging; at most `CONTENTS_KEPT`."""
+    """(file, SHA-256 before, SHA-256 after) for the changes the checkers of the edit route
+    judged after the write, or are judging; at most `CONTENTS_KEPT`. A change is keyed by
+    both contents: a file that comes back to a content checked earlier made another change,
+    which is checked again."""
     position: int = 0
     """Counts the events the log was told of, so that their order is known."""
 
@@ -183,7 +186,7 @@ class WriteLog:
         return self.position
 
     def clear(self) -> None:
-        """Forget everything: the calls, the last agents, the checked contents."""
+        """Forget everything: the calls, the last agents, the checked changes."""
         self.edits.clear()
         self.commands.clear()
         self.last.clear()
@@ -305,38 +308,42 @@ class WriteLog:
         if record is not None and record.closed is None:
             record.closed = self._next()
 
-    def note_checked(self, file: str, sha: str) -> None:
-        """Note that the checkers of the edit route judge a content of a file.
+    def note_checked(self, file: str, before: str, after: str) -> None:
+        """Note that the checkers of the edit route judge a change of a file.
 
         Args:
             file: The file.
-            sha: The SHA-256 of the content.
+            before: The SHA-256 of the content before the change; `ABSENT` for no file.
+            after: The SHA-256 of the content after it.
         """
-        self.checked[file, sha] = None
-        self.checked.move_to_end((file, sha))
+        self.checked[file, before, after] = None
+        self.checked.move_to_end((file, before, after))
         while len(self.checked) > CONTENTS_KEPT:
             self.checked.popitem(last=False)
 
-    def forget_checked(self, file: str, sha: str) -> None:
+    def forget_checked(self, file: str, before: str, after: str) -> None:
         """Take back `note_checked`, for a check that failed.
 
         Args:
             file: The file.
-            sha: The SHA-256 of the content.
+            before: The SHA-256 of the content before the change.
+            after: The SHA-256 of the content after it.
         """
-        self.checked.pop((file, sha), None)
+        self.checked.pop((file, before, after), None)
 
-    def was_checked(self, file: str, sha: str) -> bool:
-        """Say whether the checkers of the edit route judged a content of a file.
+    def was_checked(self, file: str, before: str, after: str) -> bool:
+        """Say whether the checkers of the edit route judged a change of a file.
 
         Args:
             file: The file.
-            sha: The SHA-256 of the content.
+            before: The SHA-256 of the content before the change.
+            after: The SHA-256 of the content after it.
 
         Returns:
-            True if `note_checked` was called for it and the entry is still kept.
+            True if `note_checked` was called for this change and the entry is still kept.
+            The same content reached from another content before is another change.
         """
-        return (file, sha) in self.checked
+        return (file, before, after) in self.checked
 
 
 def edit_chain(log: WriteLog, file: str, before: str, now: str, since: int) -> list[EditRecord]:
@@ -409,7 +416,7 @@ def attribute(
         agent of the file's checkout (`WORKTREE`). It is `UNKNOWN` when no such agent is
         known. `CHECKED` and `OPEN_EDIT` do not need the command's record.
     """
-    if log.was_checked(file, now):
+    if log.was_checked(file, before, now):
         return Attribution(Cause.CHECKED)
     found = log.commands.get(command)
     if found is not None:

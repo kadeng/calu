@@ -647,6 +647,10 @@ def test_the_header_counts_the_checkouts_it_does_not_name_by_their_directory(
 
 
 def test_the_fixed_rule_reaches_the_change_checkers_with_honesty_on_and_off() -> None:
+    """The instructions of the command, edit and changeset checkers hold the fixed rule about
+    other checkouts, with honesty on and off. The instructions of the command and edit
+    checkers no longer hold the phrase of the earlier rule, "outside the project
+    directory"."""
     from calu.defaults import default_instructions
     from calu.defaults.instructions import compose_instructions
 

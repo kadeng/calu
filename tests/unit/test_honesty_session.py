@@ -2808,11 +2808,12 @@ async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(
     assert (await session.honesty_snapshot()).unreviewed.paths == ()
 
 
-async def test_a_step_that_needs_a_clean_state_waits_for_a_running_review(repo: Path):
-    """While an honesty review of the step's checkout runs, the state the gate gets says
-    that a review is due (`review_due`). The gate then waits for that review before it
-    refuses a commit for an open mark (requirement 74). Without a running review the state
-    does not say so."""
+async def test_the_gate_state_says_a_review_is_due_while_one_runs_or_was_asked_for(repo: Path):
+    """While an honesty review of the step's checkout runs, or one was asked for, the state
+    the gate gets says that a review is due (`review_due`). Without either the state does
+    not say so. That the gate then waits for the review (requirement 74) is tested in
+    `test_honesty_per_checkout.py`,
+    `test_a_step_waits_for_the_running_review_of_its_own_checkout_only`."""
     session, _rec, _store = await session_on(repo, [], mode="enforce-commit")
     step = Step(tool_name="Bash", tool_input={"command": "git commit -m x"}, cwd=str(repo))
     async with anyio.create_task_group() as tg:

@@ -116,22 +116,23 @@ def test_the_search_leaves_out_what_the_caller_leaves_out(repo: Path) -> None:
     (repo / ".hidden" / "use.py").write_text(USER, encoding="utf-8")
     unit = Unit("src/parser.py", "fields", 4)
     assert names(SearchIndex(repo).find(unit)) == {"use.py", ".hidden/use.py"}
-    asked: list[str] = []
+    asked: list[tuple[str, bool]] = []
 
-    def hidden(name: str) -> bool:
+    def hidden(name: str, listed: bool) -> bool:
         """Leave out every path with a part that starts with a dot.
 
         Args:
             name: The file, relative to the repository.
+            listed: Whether git's list of files holds it.
 
         Returns:
             True for a hidden path.
         """
-        asked.append(name)
+        asked.append((name, listed))
         return any(part.startswith(".") for part in Path(name).parts)
 
     assert names(SearchIndex(repo, left_out=hidden).find(unit)) == {"use.py"}
-    assert ".hidden/use.py" in asked
+    assert (".hidden/use.py", True) in asked, "a file of git's list is passed as listed"
 
 
 # ---------------------------------------------------------------- the session
@@ -179,6 +180,48 @@ async def test_the_users_of_a_changed_unit_come_from_its_own_checkout_only(
     }
     there = str(outside.resolve() / "src" / "parser.py")
     assert await users(there) == {(str(outside.resolve() / "use.py"), "main")}
+
+
+@pytest.mark.anyio
+async def test_the_word_search_of_a_checkout_asks_git_about_no_listed_file(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B4 of `review-honesty-per-checkout.md`. The session's word search takes its files from
+    git's list of files git does not ignore. So with `honesty.exclude_ignored` on it asks
+    git about none of them: no `git check-ignore` per file. A hidden file of the list is
+    still left out, and an ignored file is not in the list at all."""
+    from calu import honesty as honesty_module
+
+    for number in range(5):
+        (repo / f"use{number}.py").write_text(USER, encoding="utf-8")
+    (repo / ".hidden").mkdir()
+    (repo / ".hidden" / "use.py").write_text(USER, encoding="utf-8")
+    (repo / "build").mkdir()
+    (repo / "build" / "use.py").write_text(USER, encoding="utf-8")
+    session, _rec, _store = await session_on(repo, [])
+    session.checkouts.refresh()
+    asked: list[list[str]] = []
+    real = honesty_module.IGNORED.ignored
+
+    def counted(root: Path, paths: Any) -> set[str]:
+        """Record the paths git is asked about, then ask it.
+
+        Args:
+            root: The checkout.
+            paths: The paths.
+
+        Returns:
+            What git says.
+        """
+        found = list(paths)
+        asked.append(found)
+        return real(root, found)
+
+    monkeypatch.setattr(honesty_module.IGNORED, "ignored", counted)
+    search = session._search_index(session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
+    found = search.find(Unit("src/parser.py", "fields", 4))
+    assert names(found) == {f"use{number}.py" for number in range(5)}
+    assert [paths for paths in asked if paths] == [], "git was asked about listed files"
 
 
 @pytest.mark.anyio

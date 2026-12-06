@@ -720,6 +720,19 @@ class HonestySnapshot:
             and not self.review_required
         )
 
+    def recheck_shown(self, own_paths: Collection[str]) -> tuple[int, ...]:
+        """Name the units to judge again that `note` shows with their contract.
+
+        Args:
+            own_paths: The paths of the step being judged, as for `note`.
+
+        Returns:
+            The ids of the units on those paths if they are at most `NOTE_RECHECK_UNITS`;
+            then `note` gives each a line with the contract before and now. Empty otherwise.
+        """
+        mine = [unit.id for unit in self.recheck if unit.path in own_paths]
+        return tuple(mine) if len(mine) <= NOTE_RECHECK_UNITS else ()
+
     def note(
         self, own_paths: Collection[str] = (), limit: int = NOTE_LIMIT, for_claude: bool = False
     ) -> str:
@@ -791,8 +804,9 @@ class HonestySnapshot:
             lines.append(f"Open marks on other files: {'; '.join(map(spot, seen))}{rest}.")
         if not self.marks:
             lines.append("Open marks: none.")
-        mine = [unit for unit in self.recheck if unit.path in own_paths]
-        if 0 < len(mine) <= NOTE_RECHECK_UNITS:
+        with_contract = set(self.recheck_shown(own_paths))
+        mine = [unit for unit in self.recheck if unit.id in with_contract]
+        if mine:
             lines.append(
                 "To judge again on this step's files (each was honest against the old "
                 "contract of the unit it uses):"
@@ -2913,7 +2927,9 @@ class HonestyState:
         return hashlib.sha256(after).hexdigest()
 
     @_locked
-    def record_edit(self, path: str | Path, expected_sha256: str | None) -> Verified | None:
+    def record_edit(
+        self, path: str | Path, expected_sha256: str | None, shown: Collection[int] = ()
+    ) -> Verified | None:
         """Record that the edit checkers judged an edit of a file, after the edit succeeded.
 
         The file is watched from now on. If its present content has the hash `expect_edit`
@@ -2924,10 +2940,12 @@ class HonestyState:
         the file it points at is watched too and nothing is verified.
 
         A verified edit also removes the units to judge again (`recheck`) of that file that
-        existed when `expect_edit` ran, if they were at most `NOTE_RECHECK_UNITS`: the note
-        then showed the honesty checker each of them with the changed contract, before and
-        now. More than that, and units recorded since, stay for the honesty review. The
-        removed units are remembered as judged honest (`_note_judged`).
+        existed when `expect_edit` ran and that the note of the edit's checkers showed with
+        the changed contract, before and now (`shown`, from `HonestySnapshot.recheck_shown`).
+        Units the note did not show stay for the honesty review: more than
+        `NOTE_RECHECK_UNITS`, units recorded since, and every unit when the note was built
+        for another checkout or not built. The removed units are remembered as judged honest
+        (`_note_judged`).
 
         A mark the checkers left on the file is separate: a file with an open mark is
         dishonest whatever is recorded here (`record`), and `storable` hands out nothing for
@@ -2937,6 +2955,8 @@ class HonestyState:
         Args:
             path: The edited file; absolute, or relative to the workspace.
             expected_sha256: What `expect_edit` returned for this edit before it ran.
+            shown: The ids of the units to judge again that the note of the edit's checkers
+                showed with their contract; empty settles none.
 
         Returns:
             The record if the file has the expected content; None otherwise.
@@ -2961,7 +2981,11 @@ class HonestyState:
         # The honesty checker judged the file with these units and the changed contracts in
         # its note (`HonestySnapshot.note`).
         seen_before = self._recheck_seen.pop(key, 0)
-        shown_ids = {unit.id for unit in self.recheck if unit.path == key and unit.id < seen_before}
+        shown_ids = {
+            unit.id
+            for unit in self.recheck
+            if unit.path == key and unit.id < seen_before and unit.id in shown
+        }
         if len(shown_ids) <= NOTE_RECHECK_UNITS:
             self._note_judged((unit for unit in self.recheck if unit.id in shown_ids), ids.sha256)
             self.recheck = [unit for unit in self.recheck if unit.id not in shown_ids]

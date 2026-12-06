@@ -503,3 +503,40 @@ These need an agent that works against calu on purpose. They are listed for comp
   `workspace/symbol` answers; a repository larger than calu.
 - `calu honesty trust` inside a worktree (the design calls it untested; the CLI resolves the
   revision in the working directory, which looks right).
+
+## Fixed
+
+Fixed: 2026-12-06, on top of `34d728d9`, not committed when this was written.
+
+- **The "already checked" record** (the owner's point): `WriteLog.checked` is keyed by
+  (file, hash before, hash after), so a file that returns to a content checked earlier is
+  checked again. Test: `test_a_command_that_brings_back_a_checked_content_is_checked_again`
+  (honesty off, and "edits" with `sufficient_trust` "review"). With the default trust, a
+  content that was verified once counts as reviewed when a command brings it back (D251).
+  The command's look then does not list the file, so its contract change is not followed.
+  That is the trust model, not this record. An edit tool's revert is followed at the gate
+  either way.
+- **B1:** `_contract_changes` and `_named_contracts` name a file of an outside worktree by
+  its absolute key (`Session._contract_key`). Tests in both judging modes, nested and
+  outside.
+- **B2:** the gate's honesty note for an edit tool comes from the edited file's checkout,
+  names the file in the state's key form (`StepGate._edited_keys`), and reports the ids it
+  showed (`HonestySnapshot.recheck_shown`, `Decided.recheck_shown`); `record_edit` settles
+  only those. Tests: session (nested with the working directory in the main checkout,
+  outside with it inside) and state.
+- **B4:** `SearchIndex.left_out` gets whether the file came from git's list; the session
+  passes `listed`. Test counts the git calls.
+- **S1:** the reason says `/trust <worktree> HEAD`; DOCUMENTATION.md and the explainer
+  likewise. The test types the command into `calu attach`'s console.
+- **S2:** `parse_worktrees` skips `prunable` records and `refresh` skips a missing
+  directory; the state goes with the registry entry.
+- **The gap in `_check_dirty_edits`:** the look after a command covers the checkouts of the
+  look before it. `_check_command_edits` (honesty on) had no gap. Test in both modes.
+- **Dishonest tests** of `honesty-review-2db8fa5a.md`, 4.2: fixed or renamed; the wait for a
+  running review has a real test now.
+- **Docstrings** of section 4.1 and `calu.db.notify`: fixed.
+- **Nested and outside:** the scenarios of `test_honesty_per_checkout.py` that use a
+  worktree run for both. No further bug showed beyond B1 and B2.
+- **S6:** the read tools' walk skips a directory with its own `.git` (also a submodule).
+- **S3:** not fixed: one condition cannot tell a late lookup from a legitimate change whose
+  `before` comes from another text; it needs the content hash on `ContractChange`.
