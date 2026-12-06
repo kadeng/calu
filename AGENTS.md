@@ -26,6 +26,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `agent/records/PLAN.md` | Design, decisions, threat model, database sketch, CLI, open questions, phases. A decision that is built, fixed or superseded is a stub or a short row there; its full text, word for word, is in `agent/records/notes/plan-archive.md` under the same number |
 | `agent/records/HANDOFF.md` | Short-term memory for the next session: what was in flight, what to remember for the next steps, the immediate next steps. Rewritten at the end of a session, never appended to, never a changelog; everything else goes into the other records |
 | `agent/records/notes/` | Specs, research notes, the test plan (`test-plan.md`), reports, evaluations and their screenshots |
+| `agent/ui-test/scenarios/` | Test scenarios for runs that agents carry out: live sessions with a real Claude Code, the UI in the test desktop, and scripted cases that are not yet a test. `README.md` there has the safety rules, the index and the order of a run; `00-common.md` the setup, helpers and fixtures. Results go into `agent/records/notes/test-plan.md` |
 | `agent/records/notes/working-here.md` | The rules the owner set for the work, what is off limits, how things are run, facts about the development machine |
 | `agent/records/notes/backlog.md` | Work and ideas that are not scheduled |
 | `agent/records/notes/open-questions.md` | The detail of the questions that wait for the owner (`PLAN.md` §11) |
