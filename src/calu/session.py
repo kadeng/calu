@@ -287,6 +287,7 @@ from calu.honesty import (
     ReviewFile,
     ReviewPlan,
     combine_snapshots,
+    commits_only,
     expected_edit,
     find_baseline,
     mark_place,
@@ -1154,6 +1155,21 @@ TRUST_WITHDRAWN = (
 another session, a person or an operator withdrew it (`Session._refresh_trust`). Claude is
 not told: the file was not written."""
 
+HEAD_MOVED = (
+    "honesty: HEAD of the {checkout} moved from {before} to {head}; {count} file(s) it "
+    "changed are reviewed against their earlier content, and the code here that uses a "
+    "changed contract is judged again"
+)
+"""The log line for a move of a checkout's HEAD that gave files settled contents
+(`Session._settle_moves`)."""
+
+HEAD_MOVED_MANY = (
+    "; that is more than one honesty review reads ({limit}, honesty.review_max_files), so "
+    "a step that needs this checkout clean waits for a person, who certifies the new HEAD "
+    "with `{command}`"
+)
+"""Added to `HEAD_MOVED` when more files changed than one review reads."""
+
 WRITES_NO_PROJECT_FILE = READ_ONLY_TOOLS | frozenset(
     {"WebSearch", "WebFetch", "AskUserQuestion", "ExitWorktree", HANDBACK_TOOL}
 )
@@ -1377,6 +1393,9 @@ class Session:
         self._honesty_heads: dict[Path, str | None] = {}
         """Checkout root -> the HEAD its baseline was last looked up for; a different HEAD, or
         a checkout not looked up yet, looks the baselines up again."""
+        self._heads_settled: dict[Path, str] = {}
+        """Checkout root -> the HEAD whose moves the settled contents account for
+        (`_settle_moves`). A HEAD that differs at the next look moved."""
         self._reviews: dict[Path, CheckoutReviews] = {}
         """Checkout root -> what the session keeps about that checkout's honesty reviews
         (`_reviews_of`): the review in flight, the last one, a failure and its retry pause.
@@ -2147,14 +2166,16 @@ class Session:
 
         Called when the trace settings change and after the registry changed.
         Side effects: drops the state of a worktree that the registry no longer lists (git
-        removed it, so its files and marks are gone with it). Its record of reviews and its
-        queue of background reviews go too, unless a review of it still runs or is due.
+        removed it, so its files and marks are gone with it), and the HEADs remembered for
+        it. Its record of reviews and its queue of background reviews go too, unless a
+        review of it still runs or is due.
         """
         known = {checkout.root: checkout for checkout in self.checkouts.all()}
         with self._states_guard:
             for root in [root for root in self._states if root not in known]:
                 del self._states[root]
                 self._honesty_heads.pop(root, None)
+                self._heads_settled.pop(root, None)
                 reviews = self._reviews.get(root)
                 if reviews is not None and reviews.run is None and not reviews.asked:
                     del self._reviews[root]
@@ -2402,10 +2423,15 @@ class Session:
         was outside it (`_state_for_path`, `_used_checkouts`), so from then on that worktree
         is reviewed, marked and counted.
 
+        A certified commit that is the HEAD of a checkout of the honesty scope stands for the
+        moves of HEAD that led there: the settled contents those moves gave files are
+        dropped (`_release_moves`).
+
         Side effects: writes to the database through `SessionStore.certify_commit` or
         `SessionStore.trust_file`, looks up the baseline again, logs who certified what and
         sends `honesty.update`. With `path` it also changes the file's honesty state as
-        said above, and reads the worktrees again.
+        said above, and reads the worktrees again. Without `path` it may drop settled
+        contents as said above.
 
         Args:
             rev: A commit id or its prefix, a branch, a tag or "HEAD".
@@ -2458,6 +2484,7 @@ class Session:
                 recorded = await self.store.certify_commit(
                     commit.commit_id, commit.tree_id, "user", by, note
                 )
+                await self._release_moves(commit.commit_id)
                 result = HonestyTrustResult(
                     commit_id=commit.commit_id, recorded=recorded, checkout=where.label
                 )
@@ -5539,9 +5566,12 @@ class Session:
 
         Each checkout's baseline is the nearest trusted ancestor of its own HEAD (D251). The
         baselines and the stored trust are read from the database when a checkout's HEAD is
-        another commit than at the last look, a checkout is new, or `_trust_stale` is set. If
-        the database cannot be asked, the states have no baseline and no stored trust until a
-        later look succeeds, and a warning is logged. The caller holds `_honesty_lock`.
+        another commit than at the last look, a checkout is new, a move of HEAD is not
+        settled yet (`_heads_settled`), or `_trust_stale` is set. If the database cannot be
+        asked, the states have no baseline and no stored trust until a later look succeeds,
+        and a warning is logged. After a successful read, the files that a move of HEAD
+        changed get their earlier content as settled content (`_settle_moves`). The caller
+        holds `_honesty_lock`.
 
         What a `trust_changed` notification named does not limit the read: every
         notification sets `_trust_stale`. Only the reaction is limited: a file of this
@@ -5571,7 +5601,11 @@ class Session:
                 state.sufficient_trust = cfg.sufficient_trust
                 self._trust_stale = True
         heads = {root: await self._head(root) for root in states}
-        if not self._trust_stale and heads == self._honesty_heads:
+        moved = any(
+            head is not None and self._heads_settled.get(root) != head
+            for root, head in heads.items()
+        )
+        if not self._trust_stale and heads == self._honesty_heads and not moved:
             return
         self._trust_stale = False  # a change announced while this reads sets it again
         try:
@@ -5604,8 +5638,139 @@ class Session:
         lost = set(self.honesty.trusted_hashes) - set(hashes)
         self.honesty.trusted_hashes = hashes
         self._honesty_heads = heads
+        await self._settle_moves(states, heads)
         if lost:
             await self._log_withdrawn(lost)
+
+    async def _settle_moves(
+        self, states: Mapping[Path, HonestyState], heads: Mapping[Path, str | None]
+    ) -> None:
+        """Give the files a move of HEAD changed their earlier content as settled content.
+
+        This closes scenario S21 of `agent/records/notes/unit-graph-scenarios.md`.
+
+        A checkout is the unit of honesty, and its check never looks beyond it (requirement
+        109). A merge, a pull or a checkout of another branch is the one moment
+        at which a changed contract meets code that only this checkout has. That code was
+        judged against the contents at the HEAD before the move. So each file that differs
+        between the two HEADs gets its content at the earlier HEAD as settled content
+        (`HonestyState.settle_moved`). With `honesty.judging` "units" such a file then
+        counts as unreviewed. The next review shows it with the diff since that content and
+        asks which contracts changed, and the code of this checkout that uses a changed
+        unit is judged again (`_follow_unit_contracts`).
+
+        Per checkout, against the HEAD of the last look (`_heads_settled`):
+
+            first look at the checkout, or HEAD unknown   the HEAD is remembered, no entry
+            the same HEAD                                 nothing
+            `honesty.judging` "edits"                     the HEAD is remembered, no entry
+            the new HEAD is the baseline and a person     the HEAD is remembered, no entry:
+            certified it (source "user")                  the certification stands for the
+                                                          move
+            only plain commits since the HEAD before      the HEAD is remembered, no entry
+            (`commits_only`)
+            any other move                                entries, and a `log` line
+
+        A commit changes no working file, so no contract meets a new caller through it.
+        This holds for any commit: certified or not, made by a step or by a person, with
+        `git commit -a` or after `git add`, also `git commit --amend`. The checkout's HEAD
+        reflog tells such moves apart. Every other move counts: a merge, a pull, a
+        fast-forward, a checkout of another branch, a reset, a rebase, a cherry-pick, a
+        revert. So does a range that holds one of them next to commits. When the reflog
+        cannot be read, or does not show the HEAD before within `REFLOG_LIMIT` entries, the
+        move counts too. A move counts whether a step of the session or a person in a
+        terminal made it. With "edits" there are no settled contents. The code that only
+        the receiving checkout has is then not judged again after a merge (the recorded gap
+        E3 of `unit-graph-scenarios.md`).
+
+        Cost: one `git diff-tree` and the earlier blobs of the changed files. When more
+        files changed than one review reads (`honesty.review_max_files`), the entries are
+        made all the same, and the `log` line is a warning. The next review then reports
+        that it cannot read so many files, and a step that needs the checkout clean waits
+        for a person. The person certifies the new HEAD with `/trust` (main checkout) or
+        `/trust <worktree> HEAD`, which drops the entries again (`trust`).
+
+        The caller holds `_honesty_lock` and has just set the states' baselines.
+
+        Side effects: changes `_heads_settled` and the states' settled contents; emits a
+        `log` event per checkout whose move made entries. A git failure is logged, the move
+        counts as handled, and nothing is raised.
+
+        Args:
+            states: The states of the honesty scope, by checkout root.
+            heads: The HEAD of each, as just read; None where git could not tell.
+        """
+        units = self._judges_units()
+        cfg = self.config.honesty
+        labels = {checkout.root: checkout.label for checkout in self.checkouts.all()}
+        for root, state in states.items():
+            head = heads.get(root)
+            if head is None:
+                continue
+            before = self._heads_settled.get(root)
+            if before == head:
+                continue
+            self._heads_settled[root] = head
+            base = state.baseline
+            if before is None or not units:
+                continue
+            if base is not None and base.commit_id == head and base.source == "user":
+                continue
+            if await anyio.to_thread.run_sync(commits_only, root, before, head):
+                continue
+            label = labels.get(root, root.as_posix())
+            try:
+                made = await anyio.to_thread.run_sync(
+                    state.settle_moved, before, head, cfg.review_max_files
+                )
+            except GitError as exc:
+                log.warning("settling the files of a HEAD move failed: %s", exc)
+                await self._emit_safely(
+                    Log(
+                        level="warning",
+                        message=(
+                            f"honesty: HEAD of the {checkout_name(label)} moved from "
+                            f"{before[:12]} to {head[:12]}, and git could not list what "
+                            f"changed ({exc}); the code that uses those files is not judged "
+                            "again"
+                        ),
+                    )
+                )
+                continue
+            if not made:
+                continue
+            command = "/trust" if label == "." else f"/trust {worktree_name(label)} HEAD"
+            many = made > cfg.review_max_files
+            message = HEAD_MOVED.format(
+                checkout=checkout_name(label), before=before[:12], head=head[:12], count=made
+            )
+            if many:
+                message += HEAD_MOVED_MANY.format(limit=cfg.review_max_files, command=command)
+            await self._emit_safely(Log(level="warning" if many else "info", message=message))
+
+    async def _release_moves(self, commit_id: str) -> None:
+        """Drop the settled contents of HEAD moves where a person certified the new HEAD.
+
+        For each checkout of the honesty scope whose HEAD is `commit_id`, the settled
+        contents that moves of HEAD gave its files are dropped
+        (`HonestyState.release_moved`), and that HEAD counts as settled
+        (`_heads_settled`). The code of that checkout that uses those files is not judged
+        again because of the moves: the person's certification stands for them. Settled
+        contents that the session's reviews and edits set stay.
+
+        Side effects: those above; reads each checkout's HEAD. Takes `_honesty_lock`.
+
+        Args:
+            commit_id: The full id of the commit a person just certified.
+        """
+        async with self._honesty_lock:
+            with self._states_guard:
+                states = dict(self._states)
+            for root, state in states.items():
+                if await self._head(root) != commit_id:
+                    continue
+                self._heads_settled[root] = commit_id
+                await anyio.to_thread.run_sync(state.release_moved)
 
     async def _log_withdrawn(self, lost: Collection[str]) -> None:
         """Log the session's files whose content lost its stored trust at the last refresh.
