@@ -189,6 +189,16 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
   `DOC` rules enforce this for `src/`.
 - Plain technical language in code and documents: subject before object, no mannered phrasing;
   prefer diagrams or math notation over long prose about multi-step interactions.
+- Avoid AI slop language in everything you write: code comments, docstrings, documents, the
+  records, commit messages and ARC lines. Slop puts the rhythm of a sentence above its content.
+  Typical forms are overlong sentences, a sentence that starts with its object or a number
+  word, lists that only make a rhythm, and words that add tone but no meaning.
+- Do not let a noun phrase stand as a sentence with its only verb in a clause after it
+  ("Three defects the tests found: …"). If "These are" or "This is" in front would make it a
+  proper sentence, write "The tests found three defects: …" instead. Each item of a list
+  says what happened, not only what it is called.
+- The edit checker annotates these forms in files. No checker reads commit messages and ARC
+  lines, so check those yourself before you send them.
 - A remark from calu's checkers or a reviewer, style included, is a reason to look again: check
   whether it is right, then decide with your own judgement. Do not dismiss one as "style only".
   Prose style decides whether the project is taken seriously.

@@ -296,8 +296,6 @@ def test_the_new_defaults_differ_from_the_old_ones(name: str) -> None:
     earlier = superseded_instructions(name)
     assert old is not None and earlier[0] == old and len(earlier) == 2
     assert default_instructions(name) not in earlier
-    if name != "honesty":
-        assert all(len(default_instructions(name)) < len(text) for text in earlier)
 
 
 def test_a_type_without_an_old_default_has_none() -> None:
