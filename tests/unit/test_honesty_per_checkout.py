@@ -47,7 +47,7 @@ from calu.attach import Console
 from calu.checkers import CodeMark, Step
 from calu.checkers.shell import parse_command
 from calu.checkers.tools import CodeTools, ReadRefused
-from calu.checkouts import Checkout, run_paths
+from calu.checkouts import Checkout, checkout_name, run_paths
 from calu.dependents import ContractChange
 from calu.gate import COMMITS, no_baseline_reason
 from calu.honesty import (
@@ -1929,6 +1929,97 @@ def test_the_reason_without_a_baseline_names_the_checkout_and_its_command() -> N
     assert "(main checkout, worktree b)" in both and "`/trust` or `/trust b HEAD`" in both
 
 
+def test_the_reason_offers_no_trust_command_for_a_worktree_whose_path_holds_a_space() -> None:
+    """Scenario SG7: every client refuses `/trust` with a path that holds whitespace.
+
+    The texts are pinned character for character. Those without whitespace in a path are
+    the texts of the code before this fix (the main checkout, one worktree, the main
+    checkout with a worktree, two worktrees). A worktree whose path holds a space gets no
+    `/trust` command. The other route stays in every case: `calu honesty trust
+    <commit-or-branch>` run in that checkout's directory. Cases: one spaced path, two
+    spaced paths, a spaced path with the main checkout, a spaced path with a worktree
+    without a space."""
+    head = "The rule, and this command is a commit. "
+    middle = (
+        " no trusted commit to compare with: no ancestor of HEAD is certified by a sufficient "
+        "source. A person certifies a commit with "
+    )
+    tail = ", or asks for an honesty review with `/honesty-review`. Allowing this step lets it "
+    tail += "run once and certifies nothing."
+    route = "`calu honesty trust <commit-or-branch>` run in that checkout's directory"
+    note = " (another commit or branch may take the place of HEAD) in `calu attach` or "
+
+    def reason(*labels: str) -> str:
+        """Build the reason for some checkouts.
+
+        Args:
+            *labels: The checkouts' labels.
+
+        Returns:
+            The reason.
+        """
+        return no_baseline_reason("The rule", COMMITS, list(labels))
+
+    assert reason(".") == (
+        head + "This project has" + middle + "`/trust [commit-or-branch]` in `calu attach` or "
+        "`calu honesty trust <commit-or-branch>`" + tail
+    )
+    assert reason(".claude/worktrees/agent-a1b2") == (
+        head
+        + "The worktree agent-a1b2 has"
+        + middle
+        + "`/trust agent-a1b2 HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason(".", ".claude/worktrees/b") == (
+        head
+        + "One of the step's checkouts (main checkout, worktree b) has"
+        + middle
+        + "`/trust` or `/trust b HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason(".claude/worktrees/a", "/tmp/x/out") == (
+        head
+        + "One of the step's checkouts (worktree a, worktree /tmp/x/out) has"
+        + middle
+        + "`/trust a HEAD` or `/trust /tmp/x/out HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason("/tmp/x/my out") == (
+        head + "The worktree /tmp/x/my out has" + middle + route + tail
+    )
+    assert reason("/tmp/a b", "/tmp/c d") == (
+        head
+        + "One of the step's checkouts (worktree /tmp/a b, worktree /tmp/c d) has"
+        + middle
+        + route
+        + tail
+    )
+    assert reason(".", "/tmp/x/my out") == (
+        head
+        + "One of the step's checkouts (main checkout, worktree /tmp/x/my out) has"
+        + middle
+        + "`/trust` in `calu attach` or "
+        + route
+        + tail
+    )
+    assert reason(".claude/worktrees/a", "/tmp/x/my out") == (
+        head
+        + "One of the step's checkouts (worktree a, worktree /tmp/x/my out) has"
+        + middle
+        + "`/trust a HEAD`"
+        + note
+        + route
+        + tail
+    )
+
+
 async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by_its_path(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1937,11 +2028,11 @@ async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by
     An outside worktree lies at `/tmp/x/out`. The reason offers `/trust /tmp/x/out HEAD`.
     Typed into the console, it sends `honesty.trust` with that worktree and `HEAD`.
 
-    A path with a space is refused. The reason for `/tmp/x/my out` offers
-    `/trust /tmp/x/my out HEAD`. The console reads three words. It prints its usage line.
-    It sends nothing. The usage line does not name the space as the cause. The full-screen
-    client and the extension also refuse it; their tests are in `test_tui_admin.py` and
-    `slashCommands.test.ts`."""
+    A path with a space is refused. The reason for `/tmp/x/my out` offers no `/trust`
+    command. A person who types `/trust /tmp/x/my out HEAD` anyway gets the usage line:
+    the console reads three words and sends nothing. The usage line does not name the
+    space as the cause. The full-screen client and the extension also refuse it; their
+    tests are in `test_tui_admin.py` and `slashCommands.test.ts`."""
     sent: list[tuple[str, dict[str, Any]]] = []
 
     class Recording:
@@ -1960,13 +2051,13 @@ async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by
             sent.append((method, dict(params or {})))
             return {"recorded": True, "commit_id": "4f2a9c1d07", "checkout": "/tmp/x/out"}
 
-    typed: list[str] = []
-    for place in ("/tmp/x/out", "/tmp/x/my out"):
-        reason = no_baseline_reason("The rule", COMMITS, [place])
-        (command,) = re.findall(r"`(/trust [^`]+)`", reason)
-        typed.append(command)
+    reason = no_baseline_reason("The rule", COMMITS, ["/tmp/x/out"])
+    (offered,) = re.findall(r"`(/trust [^`]+)`", reason)
+    assert offered == "/trust /tmp/x/out HEAD"
+    spaced = no_baseline_reason("The rule", COMMITS, ["/tmp/x/my out"])
+    assert re.findall(r"`(/trust[^`]*)`", spaced) == []
+    for command in (offered, "/trust /tmp/x/my out HEAD"):
         await Console(Recording()).line(command)  # type: ignore[arg-type]
-    assert typed == ["/trust /tmp/x/out HEAD", "/trust /tmp/x/my out HEAD"]
     assert sent == [("honesty.trust", {"rev": "HEAD", "checkout": "/tmp/x/out"})]
     out = capsys.readouterr().out
     assert "[error] usage: /trust [worktree] [commit-or-branch]" in out
@@ -2224,25 +2315,7 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     assert decisions(rec) == ["PASS", "PASS", "PASS"]
 
 
-@pytest.mark.parametrize(
-    "refreshed",
-    [
-        "after the review",
-        pytest.param(
-            "while the review is held",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "defect: `Session._review_checkout` runs a further pass with the stale "
-                    "checkout after the registry dropped it. `_review_once` then calls "
-                    "`_follow_command_changes` and `_review_plan`, whose `_state_of` creates "
-                    "a new state for the removed worktree. The registry does not change "
-                    "again, so `_exclude_from_states` never drops that state."
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("refreshed", ["after the review", "while the review is held"])
 async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_review_flag(
     repo: Path, refreshed: str
 ) -> None:
@@ -2256,7 +2329,11 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
 
     The test asserts:
 
-    - The review ends with a result, and no exception leaves the session.
+    - The review ends with one result, and no exception leaves the session.
+    - When the registry was read while the review was held, the answer equals
+      `HonestyReviewResult(ran=False, problem="The honesty review ended: git no longer
+      lists the worktree old.")`. The worktree's record of reviews holds no last review, so
+      no result was applied.
     - The session's state is "idle" or "stopped" afterwards, not "failed".
     - The registry no longer names `old`, and no honesty state is kept for it.
     - No review of `old` counts as running or pending.
@@ -2342,6 +2419,8 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
             "a review of old pending": session._review_pending([old.root]),  # pyright: ignore[reportPrivateUsage]
             "a review running": session._review_running,  # pyright: ignore[reportPrivateUsage]
         }
+        record = session._reviews.get(old.root)  # pyright: ignore[reportPrivateUsage]
+        last_applied = None if record is None else record.last
         await session.stop()
         assert state in ("idle", "stopped")
         assert found == {
@@ -2351,6 +2430,14 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
             "a review running": False,
         }
         assert len(results) == 1
+        if refreshed == "while the review is held":
+            assert results[0] == HonestyReviewResult(
+                ran=False,
+                problem=(
+                    f"The honesty review ended: git no longer lists the {checkout_name(old.label)}."
+                ),
+            )
+            assert last_applied is None
         assert decided.decision.decision.value == "PASS"
 
 

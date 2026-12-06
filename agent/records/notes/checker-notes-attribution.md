@@ -444,3 +444,11 @@ checker still judges, as a whole, a file that edit calls explain. So the honesty
 not depend on the attribution. Tests: `tests/unit/test_write_log.py`,
 `tests/unit/test_write_attribution.py`. Not measured: whether a real Claude Code subagent
 reads `additionalContext` of its PreToolUse.
+
+Added 2026-12-06 (scenario SG5): rule 3a, between rules 3 and 4a. `Session.user_edit`
+(`files.user_edit`) enters the hash of each saved file in the write log
+(`WriteLog.user_saved`). A change whose content equals a save reported after the command's
+check began is the person's (`Cause.USER_SAVE`). It is checked by nobody, no agent gets a
+remark, and one `log` line names it. With honesty on the file stays unreviewed. A save
+reported only after the look has attributed the change explains nothing: that change was
+checked by the rule that decided then.

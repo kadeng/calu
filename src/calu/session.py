@@ -1365,9 +1365,10 @@ class Session:
         reviewed, not marked and not counted. All states share the trust of contents and
         the mark ids (`HonestyShared`). Worker threads and the event loop both add states
         (`_state_of`), so a loop over it takes a copy first."""
-        self._states_guard = threading.Lock()
+        self._states_guard = threading.RLock()
         """Held while `_state_of` looks a state up and adds it, so that two threads never
-        create two states for one checkout."""
+        create two states for one checkout. Reentrant: `_listed_state` holds it around its
+        check of the registry and `_state_of`."""
         self._trace_dir: str | None = None
         """The trace directory relative to a checkout's root while tracing is on, else None;
         no checkout's honesty state judges it (`_exclude_from_states`)."""
@@ -2018,6 +2019,35 @@ class Session:
                 self._states[checkout.root] = state
             return state
 
+    def _listed(self, checkout: Checkout) -> bool:
+        """Say whether the registry still lists a checkout.
+
+        Args:
+            checkout: A checkout, possibly from an earlier read of the registry.
+
+        Returns:
+            True if a checkout of the registry has the same root. Always True for the main
+            checkout.
+        """
+        return any(known.root == checkout.root for known in self.checkouts.all())
+
+    def _listed_state(self, checkout: Checkout) -> HonestyState | None:
+        """Return a checkout's honesty state, creating it, only while the registry lists it.
+
+        For the honesty review, which may hold a checkout that git removed meanwhile. The
+        check and the creation hold `_states_guard`. `_exclude_from_states` holds it too
+        and runs after the registry changed, so no state of a removed checkout outlives it.
+        For a worker thread or the event loop.
+
+        Args:
+            checkout: The checkout the review judges.
+
+        Returns:
+            Its state, as `_state_of`; None if the registry no longer lists it.
+        """
+        with self._states_guard:
+            return self._state_of(checkout) if self._listed(checkout) else None
+
     def _trusted_place(self, path: str) -> Path:
         """Find the file a person names for a certification (`/trust-file PATH`).
 
@@ -2519,9 +2549,13 @@ class Session:
 
         The write is the user's own, not a step of Claude: no checker judges it. Side
         effects: the paths are left out of the write set of a command that runs now
-        (`WriteSets.user_edited`); the files are watched for the code honesty state, where
+        (`WriteSets.user_edited`); the hash of each file's content now is entered in the
+        run's write log (`WriteLog.user_saved`, read in a worker thread), so that the look
+        after a running command does not take that content for the command's change
+        (`calu.write_log`, rule 3a); the files are watched for the code honesty state, where
         their new content is unreviewed like any change made outside calu; one `log` event
-        names them. The honesty state is computed again at the next checked step.
+        names them. The honesty state is computed again at the next checked step. A file
+        that cannot be read gets no entry in the write log.
 
         Args:
             paths: The files, relative to the workspace, with "/" separators. May be empty.
@@ -2538,6 +2572,16 @@ class Session:
                 raise SessionError(f"{path!r} is not a path relative to the workspace")
         if paths:
             self.write_sets.user_edited(paths)
+            writes = self._run_state.writes
+            for path in paths:
+                try:
+                    file = await anyio.to_thread.run_sync(self._file_id, path)
+                    sha256, _data = await anyio.to_thread.run_sync(self._content_of, Path(file))
+                except Exception:
+                    log.exception("reading a file the user saved for the write log failed")
+                    continue
+                if sha256 is not None:
+                    writes.user_saved(file, sha256)
             self._watch_written(paths)
             shown = ", ".join(inline(path, 200) for path in paths[:5])
             more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
@@ -3489,6 +3533,8 @@ class Session:
                           where it judges
                           Claude's written
                           changes
+            USER_SAVE     none                nobody; one `log` event says that the
+                                              content is the user's save in the editor
             COMMAND       all                 the command's agent ("a shell command of
                                               yours")
             WORKTREE      all                 the last agent of the file's worktree
@@ -3501,7 +3547,10 @@ class Session:
         the honesty state does not depend on the attribution. With `changes.check_edits`
         "after" each edit call has its own check (`_check_tool_edit`).
 
-        Side effects: as `_check_written`. Never raises.
+        With `USER_SAVE` the honesty state still counts the file as unreviewed, like any
+        change made outside calu (`user_edit`).
+
+        Side effects: as `_check_written`; for `USER_SAVE` one `log` event. Never raises.
 
         Args:
             step: The command after which the change was found.
@@ -3528,6 +3577,16 @@ class Session:
                         only_honesty=True,
                         content=judged,
                     )
+            case Cause.USER_SAVE:
+                await self._emit_safely(
+                    Log(
+                        level="info",
+                        message=(
+                            f"{inline(path, 200)}, changed while a command ran, holds what the "
+                            "user saved in the editor; it is not checked as the command's change"
+                        ),
+                    )
+                )
             case Cause.COMMAND:
                 by = by_command(step) if found.alone else BY_COMMAND
                 await self._check_written(path, earlier, text, by, to=found.agent, content=judged)
@@ -4244,8 +4303,8 @@ class Session:
             Returns:
                 (the changes, each with the text when the file was last verified; the
                 paths of the changes to check that are beyond `COMMAND_EDIT_FILES`). A
-                change that needs no check of all checkers (`CHECKED`, `EDITS`) does not
-                count towards that limit.
+                change that needs no check of all checkers (`CHECKED`, `EDITS`,
+                `USER_SAVE`) does not count towards that limit.
             """
             files: list[FoundChange] = []
             left: list[str] = []
@@ -4271,7 +4330,7 @@ class Session:
                     hashlib.sha256(data).hexdigest(),
                     wait=only is None,
                 )
-                if change.found.cause not in (Cause.CHECKED, Cause.EDITS):
+                if change.found.cause not in (Cause.CHECKED, Cause.EDITS, Cause.USER_SAVE):
                     if costly >= COMMAND_EDIT_FILES:
                         left.append(key)
                         continue
@@ -4483,7 +4542,9 @@ class Session:
     ) -> HonestyReviewResult:
         """Run the honesty review of one checkout, or wait for the one that runs there.
 
-        `_run_review` has the rules. A review of another checkout is not waited for.
+        `_run_review` has the rules. A review of another checkout is not waited for. Before
+        each pass it checks that the registry still lists the checkout. If git removed it,
+        no further pass runs, and the review ends with the answer of `_gone_review`.
 
         Side effects: as `_run_review`, for this checkout.
 
@@ -4500,6 +4561,8 @@ class Session:
         reviews = self._reviews_of(checkout.root)
         result = HonestyReviewResult(ran=False, problem="No honesty review ran.")
         for _ in range(REVIEW_PASSES):
+            if not self._listed(checkout):
+                return _gone_review(checkout)
             run = reviews.run
             joined = run is not None
             if run is None:
@@ -4576,6 +4639,10 @@ class Session:
     async def _review_once(self, run: ReviewRun) -> HonestyReviewResult:
         """Do one round of a checkout's honesty review in flight (`_review_job`).
 
+        A round of a checkout that the registry no longer lists ends with the answer of
+        `_gone_review`. It is checked at the start, after the plan, and before the
+        reviewer's result is applied. Such a round creates no state and applies nothing.
+
         Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
         results were dropped because files changed while the review ran, and
         `run.followed` when the round recorded new units to judge again.
@@ -4621,12 +4688,16 @@ class Session:
                         "`/honesty-review` runs one now."
                     ),
                 )
+        if not self._listed(checkout):
+            return _gone_review(checkout)
         await self._follow_command_changes([checkout])
         async with self._honesty_lock:
             await self._refresh_trust()
             plan = await anyio.to_thread.run_sync(
                 self._review_plan, self._take_written(), cfg.review_max_files, checkout
             )
+        if not self._listed(checkout):
+            return _gone_review(checkout)
         base = plan.baseline
         if base is None and not fresh:
             return HonestyReviewResult(
@@ -4714,6 +4785,10 @@ class Session:
             if path not in waiting | more
         }
         async with self._honesty_lock:
+            if not self._listed(checkout):
+                # git removed the checkout while the reviewer ran: its results judge files
+                # that are gone, and `_apply_review` would give them to another state.
+                return _gone_review(checkout)
             changes, store, seen = await anyio.to_thread.run_sync(
                 self._apply_review, {**plan.shortcuts, **judged}
             )
@@ -5116,10 +5191,13 @@ class Session:
 
         Returns:
             `HonestyState.review_plan` of the checkout's state, after the marks whose code
-            is gone were closed.
+            is gone were closed. An empty plan without a baseline if the registry no longer
+            lists the checkout; then no state is created for it (`_listed_state`).
         """
         self._watch_all(written, wrote=True)
-        state = self._state_of(checkout)
+        state = self._listed_state(checkout)
+        if state is None:
+            return ReviewPlan(baseline=None)
         state.close_stale()
         return state.review_plan(max_files, self._judges_units())
 
@@ -11550,6 +11628,8 @@ class Session:
         `honesty.judging` "units". There the review's model says which contracts changed
         (`_follow_unit_contracts`).
 
+        A checkout that the registry no longer lists is skipped; it gets no state.
+
         Side effects: reads git and the unreviewed files; as `_judge_dependents`. Never
         raises: a failure is logged, and an honesty review is then required.
 
@@ -11566,13 +11646,16 @@ class Session:
 
             Returns:
                 The contract changes. A path is relative to the session directory, or
-                absolute for a file of a worktree outside it (`HonestyState.key`).
+                absolute for a file of a worktree outside it (`HonestyState.key`). A
+                checkout that the registry no longer lists is skipped and gets no state.
             """
             found: list[ContractChange] = []
             root = self.workspace.resolve()
             chosen = self._used_checkouts() if checkouts is None else checkouts
             for checkout in dict.fromkeys(chosen):
-                state = self._state_of(checkout)
+                state = self._listed_state(checkout)
+                if state is None:
+                    continue
                 unreviewed = state.snapshot().unreviewed
                 if unreviewed.everything:
                     continue
@@ -12142,6 +12225,22 @@ def _some(items: Sequence[str]) -> str:
     """
     rest = f"; and {len(items) - 5} more" if len(items) > 5 else ""
     return "; ".join(shown(one, NOTE_PATH_CHARS) for one in items[:5]) + rest
+
+
+def _gone_review(checkout: Checkout) -> HonestyReviewResult:
+    """Answer for the honesty review of a checkout that git no longer lists.
+
+    Args:
+        checkout: The removed checkout.
+
+    Returns:
+        A review that did not run (`ran` False), with a problem that names the checkout and
+        nothing for a person to do (`needs_person` False).
+    """
+    name = checkout_name(checkout.label)
+    return HonestyReviewResult(
+        ran=False, problem=f"The honesty review ended: git no longer lists the {name}."
+    )
 
 
 def _combined_result(

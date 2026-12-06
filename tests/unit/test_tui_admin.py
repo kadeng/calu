@@ -623,9 +623,10 @@ async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space(
 
     calu's reason offers `/trust /tmp/x/out HEAD` for a worktree outside the project.
     After a yes the client sends that worktree and `HEAD`. For a path with a space the
-    reason offers `/trust /tmp/x/my out HEAD`. The client refuses it with the usage line.
-    It asks no question and sends nothing. The usage line does not name the space as the
-    cause."""
+    reason offers no `/trust` command (pinned in `test_honesty_per_checkout.py`, not
+    here). A person who types `/trust /tmp/x/my out HEAD` anyway gets the usage line.
+    The client asks no question and sends nothing. The usage line does not name the space
+    as the cause."""
     async with running("simple_turn") as run:
         run.session.honesty_requests = True
         run.app.describe_commit = lambda workspace, rev: ""

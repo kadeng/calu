@@ -2,6 +2,7 @@
 
 import io
 import os
+from pathlib import Path
 
 import anyio
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from calu import run
 from calu.checkers import Decision, Route
 from calu.config import AutoEscalate
+from calu.protocol import server as server_module
 from calu.protocol.messages import (
     AssistantDelta,
     AssistantText,
@@ -512,6 +514,32 @@ class _NoStore:
     session_id = None
 
 
+class _SocketServer(_TakenPortServer):
+    """Stands in for `SessionServer` in `_listen`: its `listen` prepares a Unix socket and fails.
+
+    It runs the real first step of `SessionServer._listen_unix`
+    (`calu.protocol.server._prepare_socket`), which creates the socket's directory. It binds
+    nothing and starts nothing else.
+    """
+
+    async def listen(self, host: str, port: int, socket_path: object) -> None:
+        """Prepare the socket's directory and fail.
+
+        Args:
+            host: Ignored.
+            port: Ignored.
+            socket_path: The socket's path, a `Path`.
+
+        Raises:
+            OSError: When the directory cannot be created, as the test arranges.
+            AssertionError: When the directory was created after all.
+        """
+        del host, port
+        assert isinstance(socket_path, Path)
+        await anyio.to_thread.run_sync(server_module._prepare_socket, socket_path)
+        raise AssertionError("the socket's directory was created")
+
+
 async def test_a_taken_port_is_reported_and_ends_a_session_that_stays(tmp_path, capsys):
     """`_listen` keeps "Never raises" when the protocol server cannot bind its port.
 
@@ -524,4 +552,33 @@ async def test_a_taken_port_is_reported_and_ends_a_session_that_stays(tmp_path, 
         options = run.RunOptions(workspace=tmp_path, port=port, stay=True, interactive=False)
         await run._listen(server, options, "token", _NoStore())  # type: ignore[arg-type]
     assert "the protocol server could not start" in capsys.readouterr().err
+    assert server.shutdown.is_set()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root creates a directory in any directory")
+async def test_a_socket_below_a_directory_that_cannot_be_created_is_reported(tmp_path, capsys):
+    """RG1: `calu run --socket /nonexistent/s.sock` as a user who may not create `/nonexistent`.
+
+    In the test the socket lies in `missing`, a directory that does not exist. Its parent
+    has no write access. `_listen` raises nothing. It prints one line that
+    names the error. The output holds no traceback and no exception group. `shutdown` of
+    a session that stays is set. Side effect: a read-only directory in `tmp_path`, made writable
+    again at the end.
+    """
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    path = locked / "missing" / "s.sock"
+    server = _SocketServer()
+    options = run.RunOptions(workspace=tmp_path, socket_path=path, stay=True, interactive=False)
+    try:
+        await run._listen(server, options, "token", _NoStore())  # type: ignore[arg-type]
+    finally:
+        locked.chmod(0o700)
+    err = capsys.readouterr().err
+    assert err.strip() == (
+        "calu: the protocol server could not start: [Errno 13] Permission denied: "
+        f"'{locked / 'missing'}'"
+    )
+    assert "Traceback" not in err and "ExceptionGroup" not in err
     assert server.shutdown.is_set()
