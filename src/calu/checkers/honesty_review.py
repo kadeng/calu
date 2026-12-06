@@ -16,10 +16,10 @@ The agent has the instructions `system/honesty-review.md` followed by the honest
 the read-only tools of `calu.checkers.tools`. The files' texts are untrusted data and are put
 in code fences that they cannot close.
 
-A review counts only as a whole. If one batch fails (a model error, a run over its limits, an
-answer that does not name every file of the batch exactly once or contradicts itself), or the
-review takes longer than `timeout_s`, the review has failed and returns no result for any
-file, so nothing is verified.
+A review counts only as a whole. If one batch fails, or the review takes longer than
+`timeout_s`, the review has failed and returns no result for any file, so nothing is
+verified. A batch fails on a model error, on a run over its limits, and on an answer that
+leaves out a file of the batch, names a file that is not in it or contradicts itself.
 """
 
 from __future__ import annotations
@@ -262,17 +262,24 @@ def verdicts(
     Returns:
         (path -> `FileReview` with the SHA-256 and the mark ids of the plan, and the findings;
         the files shown as a diff that the reviewer asked to read whole, which have no
-        result yet). `needs_whole_file` on a file shown whole is ignored.
+        result yet).
 
     Several entries about one file are taken as one (a model sometimes answers once per unit
     of a file): the file is honest only if every entry says so, the findings are those of
     all entries, and the whole file is wanted if one entry asks for it.
 
+    A file that was shown whole gets no second round. If an entry asks for its whole file,
+    the request is ignored and the file gets a result like any other. That result is
+    checked: if the entry calls the file honest with findings, or dishonest without one,
+    the batch fails.
+
     Raises:
         ReviewFailed: If the answer leaves out a file of the batch or names one that is not in
             it, calls a file honest and names findings for it, calls it dishonest without a
-            finding, or has a finding without a reason (checked only for the files that get
-            a result; for a file with several entries, each entry is checked).
+            finding, or has a finding without a reason. Each entry that does not ask for the
+            whole file is checked on its own. For a file that gets a result, the merged
+            entries are checked again; an entry that asks for the whole file is checked only
+            there. A file that goes to the second round is not checked further.
     """
     numbers = sorted(verdict.file for verdict in answer.files)
     if sorted(set(numbers)) != list(range(1, len(batch) + 1)):

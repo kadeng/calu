@@ -1032,7 +1032,7 @@ class HonestyInfo(BaseModel):
     """
 
     mode: str = "off"
-    """`off`, `track` or `enforce` (`honesty.mode`)."""
+    """`off`, `track`, `enforce-commit` or `enforce` (`honesty.mode`)."""
     marks: list[HonestyMarkInfo] = Field(default_factory=list)
     """The open marks, oldest first."""
     baseline: str | None = None
@@ -1094,7 +1094,8 @@ class SessionSnapshot(BaseModel):
     its first report the mode calu started it in; None while that is not known (no session
     runs, or a settings file chose the mode and Claude Code has not reported it yet)."""
     honesty_mode: str = "off"
-    """`honesty.mode`: `off`, `track` or `enforce`. The same value as `honesty.mode`."""
+    """`honesty.mode`: `off`, `track`, `enforce-commit` or `enforce`. The same value as
+    `honesty.mode`."""
     conversation_settings: ConversationSettingsInfo = Field(
         default_factory=ConversationSettingsInfo
     )

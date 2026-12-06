@@ -1396,7 +1396,9 @@ def _reason(answer: Any) -> str:
         answer: The HTTP response.
 
     Returns:
-        The message the provider gave, shortened, or the status text.
+        At most 200 characters. For a JSON body: `error.message`, else the first text field
+        of `detail`, `message` and `error`, else the whole body as text. For a body that is
+        not JSON: the body's text, or the status text if the body is empty.
     """
     try:
         body = answer.json()

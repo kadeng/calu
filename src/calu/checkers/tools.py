@@ -250,7 +250,8 @@ class CodeTools:
         """Build the toolset to give a checker agent.
 
         Returns:
-            A `FunctionToolset` with `read_file`, `find_files` and `grep_files`. The dependency
+            A `FunctionToolset` with `read_file`, `find_files` and `grep_files`. If `times` is
+            set, it also has `step_times` and `changed_files`. The dependency
             type stays `Any`: the checkers have no dependencies, and a narrower type does not
             match the contravariant parameter of `pydantic_ai.capabilities.Toolset`.
         """
@@ -383,7 +384,8 @@ class CodeTools:
         long ago something happened.
 
         Args:
-            limit: How many of the most recent steps to report.
+            limit: How many of the most recent steps to report, at most 100. A limit below 1
+                reports one step.
 
         Returns:
             One line per step: its number, tool, local and UTC time, how long it took and what
@@ -392,7 +394,7 @@ class CodeTools:
         steps = list(self.times() if self.times else ())
         if not steps:
             return "no steps have run in this session yet"
-        shown = steps[-min(limit, MAX_STEPS) :]
+        shown = steps[-max(1, min(limit, MAX_STEPS)) :]
         lines = [f"{len(steps)} steps so far; the last {len(shown)}, oldest first:"]
         for step in shown:
             took = (
@@ -425,7 +427,8 @@ class CodeTools:
         Args:
             since_step: Report changes from the start of that step on; 0 means the whole session.
             path_glob: Only paths matching this glob, e.g. "src/**/*.py".
-            limit: Maximum number of paths to report, oldest change first.
+            limit: Maximum number of paths to report, oldest change first, at most 200. A
+                limit below 1 reports one path.
 
         Returns:
             One line per path: its change time, the step that window belongs to, and the path.
@@ -436,7 +439,11 @@ class CodeTools:
             return "no steps have run in this session yet, so there is nothing to attribute"
         found = await anyio.to_thread.run_sync(
             lambda: _scan_changed(
-                self.workspace, since.timestamp(), path_glob, self.rules, min(limit, MAX_CHANGED)
+                self.workspace,
+                since.timestamp(),
+                path_glob,
+                self.rules,
+                max(1, min(limit, MAX_CHANGED)),
             )
         )
         if not found:

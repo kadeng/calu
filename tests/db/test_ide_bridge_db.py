@@ -577,6 +577,39 @@ async def test_a_waiting_start_is_taken_back_by_the_editor(
         assert await db.all("SELECT state FROM session_requests") == [("withdrawn",)]
 
 
+async def test_a_detach_waits_for_a_waiting_start_and_its_cancel_still_answers(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """`ide.start` holds `_attaching` while it waits for a server, so `ide.detach` waits
+    too; `ide.start.cancel` does not take that lock, ends the wait and lets the detach
+    answer."""
+    user_url = await prepare(db_url, tmp_path)
+    store.save("user", user_url, None)
+    async with bridged(tmp_path, store, user=USER, claim_wait_s=30) as editor:
+        detached = anyio.Event()
+
+        async def start() -> None:
+            with pytest.raises(Failed):
+                await editor.request("ide.start", {"kind": "new"})
+
+        async def detach() -> None:
+            assert await editor.request("ide.detach") == {}
+            detached.set()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(start)
+            async with owner_db(db_url) as db:
+                with anyio.fail_after(10):
+                    while not await db.all("SELECT 1 FROM session_requests"):
+                        await anyio.sleep(0.05)
+            tg.start_soon(detach)
+            await anyio.sleep(0.5)
+            assert not detached.is_set()
+            with anyio.fail_after(5):
+                assert await editor.request("ide.start.cancel") == {"cancelled": 1}
+                await detached.wait()
+
+
 async def test_a_cancel_after_the_server_started_the_session_does_not_abort_the_start(
     db_url: str, tmp_path: Path, store: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ):

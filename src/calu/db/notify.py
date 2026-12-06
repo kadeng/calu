@@ -1,12 +1,19 @@
 """Notification channels of the calu schema (agent/records/PLAN.md §7).
 
-PostgreSQL announces three kinds of change with `pg_notify`:
+PostgreSQL announces six kinds of change with `pg_notify`:
 
 | Channel | Sent when | Payload |
 |---|---|---|
 | `config_changed` | a row of `config`, `rules` or `checker_types` changed | `{"table": "<name>"}` |
 | `escalation_resolved` | an operator resolved an escalation | `{"id", "session_id", "state"}` |
 | `trust_changed` | stored trust changed (see below) | `{"table", "sha256", "commit", ...}` |
+| `session_requested` | a row was added to `session_requests` | `{"id", "hostname", "os_user"}` |
+| `arc_message` | a row was added to `arc_messages` | `{"channel_id", "id"}` |
+| `arc_changed` | `arc_channels` or `arc_members` changed (see below) | `{"table"}` |
+
+`arc_changed` is sent once per statement that changes `arc_channels`. It is also sent once
+per statement that adds or removes rows of `arc_members`, or changes their `nick`, `wake`,
+`left_at` or `extra` (migration 0011).
 
 The payload of `trust_changed` (migration 0013) has the keys `table`, `action` ("add" or
 "remove"), `sha256`, `commit`, `session_id` and `count`; a key that does not apply is null.

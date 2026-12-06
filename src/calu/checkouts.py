@@ -166,9 +166,15 @@ DATA_PROGRAMS = frozenset(
         "git",
     }
 )  # fmt: skip
-"""Programs whose path arguments are data, and git. Such a program reads or changes the
-files it names, and some remove them. It does not run them. So a path that such a program
-names is not code the command runs (`run_paths`)."""
+"""Programs whose path arguments calu takes for data, and git. Such a program reads,
+compares, copies, changes or removes the files it names. calu does not count a path named
+to such a program as code the command runs (`run_paths`).
+
+Some of them can run what they name: `find -exec`, `rsync -e`, `tar --use-compress-program`,
+`sort --compress-program` and git's hooks. calu's parser does not follow that. The command
+checker's rule in `system/checkouts.md` covers it: it denies a command that runs another
+checkout's code in a form calu did not count for that checkout (the owner's decision,
+`agent/records/notes/honesty-per-checkout-design.md`, section 6, S4)."""
 
 _ARGUMENT_OF = ("argument of ", "value of an option of ")
 """How `calu.checkers.shell` starts the `via` of a path that is an argument of a program."""
@@ -180,22 +186,30 @@ def run_paths(parsed: ParsedCommand) -> list[Path]:
     The rule reads the parsed command line only; it runs nothing and opens no file:
 
     1. The program of a simple command counts, if it is written with a "/"
-       (`../b/run.sh`, `.claude/worktrees/b/bin/tool`).
+       (`../b/run.sh`, `.claude/worktrees/b/bin/tool`). A program written with a variable,
+       a substitution, a glob or a tilde does not count (`$PROG/x.sh`, `./t*.sh`,
+       `~/b/x.sh`).
     2. Every path argument of a simple command counts, unless the program is one of
        `DATA_PROGRAMS`. So `pytest ../b/tests`, `python ../b/x.py`, `bash ../b/run.sh` and
        `timeout 60 pytest ../b/tests` count. `cat ../b/x.py`, `diff a ../b/a`,
-       `cp ../b/x .` and `git -C ../b log` do not.
+       `cp ../b/x .` and `git -C ../b log` do not. Neither does a path that one of
+       `DATA_PROGRAMS` runs, as in `find ../b -exec ../b/x.sh {} +`.
     3. A redirection target does not count (`pytest > ../b/log.txt`).
 
     The rule does not see a path inside a quoted command line (`bash -c "pytest ../b"`),
-    in a variable, or a module name (`python -m b.tests`).
+    in a variable, or a module name (`python -m b.tests`). The command checker's rule in
+    `system/checkouts.md` covers the forms this rule misses (see `DATA_PROGRAMS`).
 
     Args:
         parsed: The command line as `calu.checkers.shell.parse_command` read it.
 
     Returns:
-        The paths, absolute and normalised, each once, in the order of the command line.
-        A relative path is given once for each directory the command may run in.
+        The paths, absolute and normalised, each once. First come the programs of all simple
+        commands, in the order of the command line. Then come the path arguments of all of
+        them, in the order the parser gives them. A relative program is given once for each
+        directory the command may run in (`parsed.directories`). A path argument is given
+        once for each directory the parser resolved it in (`ShellPath.paths`); one it could
+        not resolve is left out.
     """
     found: list[Path] = []
     for argv in parsed.argvs:
@@ -303,7 +317,10 @@ class Checkouts:
     The session calls `refresh` at its start, after `EnterWorktree`, `ExitWorktree` and `Agent`
     results, and after a shell command that contains `git worktree`; `of` refreshes by itself
     when it gets a path below `.claude/worktrees/<name>/` that no known worktree covers.
-    Reading is safe from several threads: `refresh` replaces the list in one assignment.
+    Several threads may read it. `refresh` replaces the list of worktrees in one assignment
+    and the repository's top directory (`_top`) in another. A reader between the two sees the
+    new top directory with the old list. So a lookup of `of` that runs during a refresh can
+    use the values of two different refreshes.
     """
 
     def __init__(self, workspace: Path) -> None:

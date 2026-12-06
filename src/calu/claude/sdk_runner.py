@@ -19,8 +19,7 @@ The SDK runs Claude Code headless (stream-json over stdin/stdout). This runner
 - calls the event sink for every event and never stops the stream because the sink raised;
   every turn Claude Code ends is reported with a `turn.result` (`_forward`, `_emit`).
 
-Verified behaviour of these mechanisms: `.claude/skills/claude-code-integration/references/
-spike-results.md`.
+Verified behaviour of these mechanisms: `agent/records/notes/spike-results.md`.
 """
 
 import json
@@ -183,8 +182,10 @@ the replay. An image can be several megabytes, so beyond this number the images 
 pending text are dropped (the text itself stays pending); its `UserInput` then has no images.
 Claude Code has received the images already in any case (`send`)."""
 REVIEW_HOOK_TIMEOUT_S = 24 * 3600
-"""Timeout of the two hooks that review a subagent's result: they may wait for a human, because
-an escalated result is decided inside the hook."""
+"""Timeout of three hooks: the PostToolUse hook for `Agent` and `Task` and the SubagentStop
+hook, which review a subagent's result, and the PostToolUse hook for Bash, which reviews what
+the command wrote. Each may wait for a human, because an escalated result is decided inside
+the hook."""
 
 
 def fork_turn(fork: Fork | None) -> str:

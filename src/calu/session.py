@@ -2162,7 +2162,7 @@ class Session:
         return tuple(excluded)
 
     def _exclude_from_states(self) -> None:
-        """Bring every honesty state's `excluded` and the write sets' up to date.
+        """Bring every honesty state's `excluded` up to date.
 
         Called when the trace settings change and after the registry changed.
         Side effects: drops the state of a worktree that the registry no longer lists (git
@@ -11507,8 +11507,9 @@ class Session:
         an edit. The same review then judges them.
 
         A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
-        followed per call; the rest is named in a warning and not followed. All of it takes
-        at most `honesty.dependents_timeout_s`; after that the word search alone is asked.
+        followed per call; the rest is named in a warning and not followed. The comparison
+        has no time limit. The search for users that follows it takes at most
+        `honesty.dependents_timeout_s`; after that the word search alone is asked.
         Does nothing with `honesty.mode` off or `honesty.dependents` off. A file that has
         no earlier text (a new file) has no users to find. Does nothing either with
         `honesty.judging` "units". There the review's model says which contracts changed
@@ -12078,7 +12079,9 @@ def _add_changes(total: MarkChanges, part: MarkChanges) -> None:
     total.opened += part.opened
     total.closed += part.closed
     total.ignored += part.ignored
-    total.withdrawn += [one for one in part.withdrawn if one not in total.withdrawn]
+    for one in part.withdrawn:
+        if one not in total.withdrawn:
+            total.withdrawn.append(one)
 
 
 def _named(own: Mapping[str, str]) -> str:
@@ -12100,7 +12103,7 @@ def _some(items: Sequence[str]) -> str:
         items: The names, each cut to `NOTE_PATH_CHARS` characters.
 
     Returns:
-        E.g. "a.py; b.py; and 3 more" for five names and three further ones.
+        E.g. "a.py; b.py; c.py; d.py; e.py; and 3 more" for eight names.
     """
     rest = f"; and {len(items) - 5} more" if len(items) > 5 else ""
     return "; ".join(shown(one, NOTE_PATH_CHARS) for one in items[:5]) + rest

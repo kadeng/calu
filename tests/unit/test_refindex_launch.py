@@ -1,7 +1,9 @@
 """How calu starts a language server (`calu.refindex.launch`)."""
 
 import shutil
+import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -83,15 +85,42 @@ def test_without_bubblewrap_the_server_starts_bare_and_says_why(
 def test_a_program_in_the_sandbox_cannot_write_or_reach_the_network(tmp_path: Path) -> None:
     """Runs a shell inside the real sandbox, if bubblewrap can start one on this machine: it
     reads a file of the project directory (also when that lies below `/tmp`), cannot create
-    one there, and finds nothing else in `/tmp`. Creates one file in `tmp_path` beforehand."""
+    one there, and sees in `/tmp` only the way to the project directory. It cannot connect
+    to a socket that the test listens on at 127.0.0.1, which the same probe reaches outside
+    the sandbox. Creates one file in `tmp_path` beforehand. Opens a loopback listener for the
+    test's duration. Runs this test's Python interpreter inside and outside the sandbox."""
     (tmp_path / "seen.py").write_text("x = 1\n", encoding="utf-8")
-    start = confined(("sh", "-c", "touch here 2>/dev/null; cat seen.py; ls"), tmp_path)
-    if not start.sandboxed:
-        pytest.skip(f"no sandbox here: {start.note}")
-    done = subprocess.run(
-        start.command, cwd=tmp_path, capture_output=True, text=True, check=False, **start.options
-    )
-    assert done.stdout.split() == ["x", "=", "1", "seen.py"]
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        probe = (
+            "import socket\n"
+            "try:\n"
+            f"    socket.create_connection(('127.0.0.1', {port}), timeout=2).close()\n"
+            "    print('net:open')\n"
+            "except OSError:\n"
+            "    print('net:closed')\n"
+        )
+        outside = subprocess.run(
+            [sys.executable, "-I", "-c", probe], capture_output=True, text=True, check=False
+        )
+        assert outside.stdout.strip() == "net:open"
+        script = (
+            'touch here 2>/dev/null; cat seen.py; ls; echo "-- /tmp"; ls -A /tmp; "$1" -I -c "$2"'
+        )
+        start = confined(("sh", "-c", script, "sh", sys.executable, probe), tmp_path)
+        if not start.sandboxed:
+            pytest.skip(f"no sandbox here: {start.note}")
+        done = subprocess.run(
+            start.command,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            **start.options,
+        )
+    in_tmp = Path("/tmp") in tmp_path.parents
+    way = [tmp_path.relative_to("/tmp").parts[0]] if in_tmp else []
+    assert done.stdout.split() == ["x", "=", "1", "seen.py", "--", "/tmp", *way, "net:closed"]
     assert [path.name for path in tmp_path.iterdir()] == ["seen.py"]
 
 

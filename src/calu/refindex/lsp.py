@@ -569,11 +569,13 @@ class LspNavigator:
         """Start and initialize the server if it does not run, then wait for it to be ready.
 
         Side effects: starts the process, sends `initialize` and `initialized`, and waits up
-        to `START_TIMEOUT_S` for the server to be `ready`. A server that is not ready then
-        keeps running. Later calls do not wait for it again. Once it was seen ready, a call
-        waits again while the server reports new work. With the rule "progress" the wait
-        ends after `FIRST_PROGRESS_S` if the server reported no work at all. A server
-        without a rule is not waited for. Also waits until `SETTLE_S` after the last
+        to `START_TIMEOUT_S` for the answer to `initialize`. Then it waits for the server to
+        be `ready`. With the rule "progress" it first waits up to `FIRST_PROGRESS_S` for the
+        server to report work, and gives up if none came; once work was reported, it waits
+        up to `START_TIMEOUT_S` more. With any other rule it waits up to `START_TIMEOUT_S`.
+        A server that is not ready then keeps running. Later calls do not wait for it again.
+        Once it was seen ready, a call waits again while the server reports new work. A
+        server without a rule is not waited for. Also waits until `SETTLE_S` after the last
         `changed`.
 
         Raises:
@@ -606,8 +608,9 @@ class LspNavigator:
     def _await_ready(self, client: LspClient) -> None:
         """Wait for the server to be ready, as `start` says.
 
-        Side effects: blocks up to `START_TIMEOUT_S`; sets `_gave_up` when the wait ran out
-        and clears it when the server is ready.
+        Side effects: blocks up to `START_TIMEOUT_S`, and with the rule "progress" up to
+        `FIRST_PROGRESS_S` before that; sets `_gave_up` when a wait ran out and clears it
+        when the server is ready.
 
         Args:
             client: The running server.

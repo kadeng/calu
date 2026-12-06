@@ -765,7 +765,7 @@ class Bridge:
                     raise
                 if isinstance(woken, Endpoint):
                     return await self._attach_to(woken, 0)
-        # Outside `_attaching`: `_request_session` takes it itself once the server answered.
+        # Outside `_attaching`: `_request_session` takes it itself, for the wait and the attach.
         log.info("resuming the dormant session %s (Claude %s)", hint, woken.claude_session_id)
         return await self._request_session(woken, "", password)
 
@@ -985,7 +985,9 @@ class Bridge:
         Side effects: writes a `session_requests` row and waits for its outcome (withdrawn if
         no server claims it, if the editor goes away meanwhile, or on `ide.start.cancel`);
         sets the session's name if one is given; mints a client token; detaches from the
-        session attached before. Takes `_attaching` once the server answered.
+        session attached before. Holds `_attaching` from the filing of the request to the
+        end of the attach, so `ide.attach` and `ide.detach` wait during the whole wait for the
+        server. `ide.start.cancel` does not take that lock and ends the wait.
 
         Args:
             wanted: The request.

@@ -207,7 +207,8 @@ class RunState:
     takes it in (`Session._take_from_queue`). A message whose replay was not seen while a
     whole turn after its own ended is dropped from the queue (`Session._drop_unseen`)."""
 
-    # The fields below are not reset by a start: `following` carries them into the next run.
+    # `following` carries `queue`, `held`, `send_now` and `clock_alarm` into the next run.
+    # `store_failures` and `stopping` below them start from their defaults in each run.
     queue: list[tuple[QueuedMessage, str]] = field(default_factory=list[tuple[QueuedMessage, str]])
     """The chat messages Claude has not read yet, each with the text that was sent for it."""
     held: dict[str, list[ChatImage]] = field(default_factory=dict[str, list[ChatImage]])
@@ -245,9 +246,8 @@ class RunState:
         - `queue`, `held` and `send_now`: the end of a run empties them, not its start.
         - `clock_alarm`: it stays until a human has decided the escalation that shows it.
 
-        `store_failures` and `stopping` start from their defaults like the rest: a run that
-        was stopped after repeated failed database writes must not leave the next run
-        without that stop.
+        `store_failures` and `stopping` start from their defaults like the rest. So the next
+        run counts failed database writes from zero and can stop again.
 
         `run_done` of the result is not set: a run is beginning.
 
