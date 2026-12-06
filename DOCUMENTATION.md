@@ -3337,10 +3337,14 @@ every worktree. In a worktree outside the project directory it finds the main ch
 
 - An open decision holds every checked step of every agent, also of subagents in other
   worktrees ([An escalation holds the session](#an-escalation-holds-the-session)).
-- After a merge, code that only the receiving checkout has may rely on a contract the merged
-  branch changed. Calu judges it again only when the merged commit is the nearer trusted
-  commit. When the receiving checkout's own commit is nearer, the merged file counts as
-  verified by its content and the caller is not judged again.
+- A merge, a pull or a checkout of another branch can bring a changed contract to code that
+  only the receiving checkout has. With `honesty.judging` "units" (the default), calu reviews
+  the files the move changed in the receiving checkout. Code there that uses a changed
+  contract is judged again. A commit is no such move: it changes no working file. With
+  "edits" such code is not judged again.
+  When a move changed more files than one review reads (`honesty.review_max_files`), a
+  step that needs the checkout clean waits for you. `/trust` or `/trust <worktree> HEAD`
+  certifies the new commit and ends the wait.
 - With the default settings, files in hidden paths and files git ignores are not judged
   (`honesty.exclude_hidden`, `honesty.exclude_ignored`). That includes `.gitignore`,
   `.github/workflows`, git hooks in hidden folders and build output. A certified commit says

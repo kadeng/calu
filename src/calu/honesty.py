@@ -226,6 +226,13 @@ GITLINK_MODE = "160000"
 """The mode of a submodule entry in a git tree. calu does not look into submodules; it compares
 the commit a submodule is at with the commit the baseline records for it."""
 
+REGULAR_MODES = (b"100644", b"100755")
+"""The modes of a regular file in a git tree, as `git diff-tree` writes them."""
+
+MOVED_BATCH = 200
+"""How many blobs one `git cat-file --batch` reads for `HonestyState.settle_moved`, so that
+a move that changed many files is not held in memory at once."""
+
 LINK_MODE = "120000"
 """The mode of a symbolic link in a git tree. Its content is the link's target, not the text of
 a file, so an honesty review compares no file with it."""
@@ -1046,6 +1053,58 @@ async def find_baseline(
         sorted({commit.tree_id for commit in commits}),
     )
     return nearest_trusted(commits, trusted_commits, trusted_trees, minimum)
+
+
+REFLOG_LIMIT = 50
+"""How many entries of a checkout's HEAD reflog `commits_only` reads at most."""
+
+PLAIN_COMMITS = ("commit: ", "commit (amend): ", "commit (initial): ")
+"""How the reflog message of a commit begins that changed no working file. A merge commit
+("commit (merge): ") is not one of them."""
+
+
+def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> bool:
+    """Say whether a checkout's HEAD moved from one commit to another by commits alone.
+
+    The HEAD reflog of the checkout is read, newest first, up to the first entry whose
+    commit is `old`. That entry is the state before the move and is not looked at. Every
+    entry after it must be a commit (`PLAIN_COMMITS`): `git commit`, also with `--amend`.
+    A commit changes no working file, so no contract met a new caller through it
+    (`calu.session.Session._settle_moves`).
+
+    Args:
+        root: The checkout's root; git reads the reflog of its own HEAD.
+        old: The full id of HEAD at the last look.
+        new: The full id of HEAD now.
+        limit: The most reflog entries read.
+
+    Returns:
+        True if every entry between `old` and `new` is a commit. False when one is
+        anything else (a merge, a pull, a checkout, a reset, a rebase, a cherry-pick, a
+        revert), when the newest entry is not `new`, when `old` is not among the first
+        `limit` entries, when the checkout has no reflog of HEAD itself (git would show
+        the branch's reflog instead, which records no checkout), and when git cannot read
+        the reflog. In doubt the move counts.
+    """
+    try:
+        path = os.fsdecode(run_git(root, ["rev-parse", "--git-path", "logs/HEAD"])).strip()
+        if not (root / path).is_file():
+            return False
+        output = run_git(
+            root, ["reflog", "show", "--format=%H%x00%gs", "-n", str(limit + 1), "HEAD"]
+        )
+    except GitError:
+        return False
+    lines = os.fsdecode(output).splitlines()
+    for at, line in enumerate(lines):
+        commit, _sep, message = line.partition("\0")
+        if at == 0 and commit != new:
+            return False
+        if commit == old:
+            return at > 0
+        if not message.startswith(PLAIN_COMMITS):
+            return False
+    return False
 
 
 def _open_regular(path: Path) -> tuple[int, os.stat_result] | None:
@@ -2238,6 +2297,10 @@ class HonestyState:
         self._settled_text: dict[str, str] = {}
         """Path -> the text of the settled content, kept while the file differs from it and
         the text is not the baseline's."""
+        self._moved: dict[str, str] = {}
+        """Path -> the settled content that a move of HEAD gave the file (`settle_moved`).
+        A person's certification of the new HEAD removes the entries that still hold it
+        (`release_moved`); entries that a review or an edit set are not in here."""
         self._recheck_seen: dict[str, int] = {}
         """Path -> the id the next mark or unit to judge again would have got when the last
         edit of the file reached the gate (`expect_edit`). Units of the file with a smaller id
@@ -3048,6 +3111,162 @@ class HonestyState:
             self.settled[key] = sha256
             self._settled_text.pop(key, None)
         return True
+
+    @_locked
+    def settle_moved(self, old: str, new: str, texts_kept: int) -> int:
+        """Give the files a move of HEAD changed their earlier content as settled content.
+
+        HEAD of this checkout moved from `old` to `new` by something other than commits
+        alone (`commits_only`): a merge, a pull, a fast-forward, a checkout of another
+        branch, a reset, a rebase, a cherry-pick or a revert. The code of this checkout that uses a
+        changed file was judged against the file's content at `old`. So that content
+        becomes the file's settled content (`settled`), and the file counts as unreviewed
+        while it differs from it (`unreviewed`). The next review plans it with the diff
+        since that content and asks which contracts changed. The users of a changed unit
+        in this checkout are then judged again (`agent/records/notes/unit-graph-design.md`,
+        section 2). Only `honesty.judging` "units" uses settled contents. The session does
+        not call this for "edits".
+
+        Per file of `git diff-tree old new`, without renames:
+
+            case                                          entry in `settled`
+            the file has an entry already                 kept: its users were judged
+                                                          against that content
+            the honesty checks leave it out (`left_out`)  none
+            deleted at `new`, or not a regular file there none: no review can read it
+            not a regular file at `old` (new, or it was a "" (no earlier content), as for
+            link or a submodule)                          a new file
+            otherwise                                     the SHA-256 of its content at
+                                                          `old`
+
+        A deleted file gets no entry, so code here that still uses it is not judged again
+        for the deletion.
+
+        The text of each earlier content is put into `HonestyShared.texts`, and also kept
+        in `_settled_text` while at most `texts_kept` files get an entry. Each entry is
+        remembered in `_moved` for `release_moved`.
+
+        Side effects: changes `settled`, `_settled_text`, `_moved` and the shared texts;
+        runs `git diff-tree` and `git cat-file --batch` in the checkout (the blobs in
+        batches of `MOVED_BATCH`).
+
+        Args:
+            old: The full id of HEAD before the move.
+            new: The full id of HEAD after it.
+            texts_kept: `honesty.review_max_files`: with more entries than this, a review
+                cannot read the files anyway (`review_plan` reports the problem and a
+                person decides), so their texts are not kept in `_settled_text`.
+
+        Returns:
+            The number of entries made.
+
+        Raises:
+            GitError: If git cannot compare the two commits or read a blob. Entries made
+                before the error stay.
+        """
+        top = self._repository()
+        listing = run_git(top, ["diff-tree", "-r", "-z", "--no-renames", old, new])
+        fields = listing.split(b"\0")
+        absent: list[str] = []
+        earlier: dict[str, str] = {}  # key -> the blob id of the file's content at `old`
+        at = 0
+        while at + 1 < len(fields):
+            header, inside = fields[at], os.fsdecode(fields[at + 1])
+            at += 2
+            parts = header.lstrip(b":").split()
+            if len(parts) != 5:
+                continue
+            old_mode, new_mode, old_blob = parts[0], parts[1], parts[2].decode()
+            if new_mode not in REGULAR_MODES:
+                continue  # deleted, a link or a submodule: nothing a review reads
+            key = self.key(top / inside)
+            if key in self.settled:
+                continue
+            if old_mode in REGULAR_MODES:
+                earlier[key] = old_blob
+            else:
+                absent.append(key)
+        self.prepare_left_out([*absent, *earlier])
+        made = 0
+        for key in absent:
+            if not self.left_out(key):
+                self.settled[key] = self._moved[key] = ""
+                made += 1
+        wanted = [(key, blob) for key, blob in earlier.items() if not self.left_out(key)]
+        keep = made + len(wanted) <= texts_kept
+        for start in range(0, len(wanted), MOVED_BATCH):
+            batch = wanted[start : start + MOVED_BATCH]
+            contents = self._blob_contents([blob for _key, blob in batch])
+            for key, blob in batch:
+                data = contents.get(blob)
+                if data is None:
+                    raise GitError(f"git could not read the content of {key} at {old[:12]}")
+                sha256 = hashlib.sha256(data).hexdigest()
+                self.settled[key] = self._moved[key] = sha256
+                made += 1
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                self.shared.texts.put(sha256, text)
+                if keep:
+                    self._settled_text[key] = text
+        return made
+
+    def _blob_contents(self, blobs: Sequence[str]) -> dict[str, bytes]:
+        """Read some blobs of the repository with one `git cat-file --batch`.
+
+        Args:
+            blobs: Full blob ids.
+
+        Returns:
+            Blob id -> its bytes, for each blob git has.
+
+        Raises:
+            GitError: If git could not be run.
+        """
+        if not blobs:
+            return {}
+        output = run_git(
+            self._repository(), ["cat-file", "--batch"], stdin="\n".join(blobs).encode() + b"\n"
+        )
+        found: dict[str, bytes] = {}
+        at = 0
+        while at < len(output):
+            end = output.find(b"\n", at)
+            if end < 0:
+                break
+            header = output[at:end].split()
+            at = end + 1
+            if len(header) != 3 or not header[2].isdigit():
+                continue  # "<id> missing"
+            size = int(header[2])
+            found[header[0].decode()] = output[at : at + size]
+            at += size + 1
+        return found
+
+    @_locked
+    def release_moved(self) -> int:
+        """Drop the settled contents that moves of HEAD gave files (`settle_moved`).
+
+        A person certified the checkout's present HEAD. The certification stands for the
+        moves that led there: the code that uses a file changed by them needs no judgement
+        against the earlier content. An entry that a review, an edit or a person's
+        `/trust-file` moved since is not the move's any more and stays.
+
+        Side effects: changes `settled`, `_settled_text` and `_moved`.
+
+        Returns:
+            The number of entries dropped.
+        """
+        dropped = 0
+        for key, sha256 in self._moved.items():
+            if self.settled.get(key) == sha256:
+                del self.settled[key]
+                self._settled_text.pop(key, None)
+                dropped += 1
+        self._moved.clear()
+        return dropped
 
     @_locked
     def storable(self, path: str | Path) -> Verified | None:

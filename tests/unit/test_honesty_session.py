@@ -36,7 +36,7 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import Session, SessionError
+from calu.session import MARKER_UNCHANGED, Session, SessionError
 from calu.store import MemorySessionStore
 from calu.testing import (
     fake_models,
@@ -1731,7 +1731,32 @@ async def test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_r
         repo, [turn], mode="track", models={"honesty-review": reviewer}
     )
     mark(session)
-    await run_turns(session, rec)
+    # Each pause of the script waits for what it stands for, not for a time: the first
+    # until the review of the first marker ended, the second until calu took the second
+    # marker in.
+    waits = [
+        lambda: bool(seen) and not session._reviews_of(repo.resolve()).asked,  # pyright: ignore[reportPrivateUsage]
+        lambda: session._marker_note == MARKER_UNCHANGED,  # pyright: ignore[reportPrivateUsage]
+    ]
+
+    async def pause(seconds: float) -> None:
+        """Stand in for a scripted pause: wait until its condition holds, at most 20 s.
+
+        Args:
+            seconds: The scripted length, not used.
+        """
+        ready = waits.pop(0)
+        with anyio.fail_after(20):
+            while not ready():
+                await anyio.sleep(0.01)
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        session.runner._pause = pause  # type: ignore[union-attr]  # pyright: ignore[reportAttributeAccessIssue]
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1, timeout=60)
+        await session.stop()
+    assert waits == [], "a pause of the script did not run"
     assert len(seen) == 1
     assert "no tool call has finished since the last one" in notes(rec)
     assert session.honesty.open_marks[0].opened_by == "the honesty review"

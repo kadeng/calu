@@ -195,6 +195,27 @@ Decided by the owner:
   gap should be addressed, do it when you think it makes most sense, I revoke my order to do
   it last."
 
+**The merge gap as built** (`HonestyState.settle_moved`, `Session._settle_moves`,
+`calu.honesty.commits_only`). When the HEAD of a checkout moves, each file that differs
+between the old and the new HEAD gets its content at the old HEAD as settled content. With
+"units" the next review then asks the contract question for those files, and the code of that
+checkout that uses a changed contract is judged again. A move made of commits and amends
+alone creates nothing, certified or not: a commit changes no working file. The checkout's
+reflog decides that; when it cannot be read, the move counts. A person's `/trust` of the new
+HEAD drops the entries of the move.
+
+Its limits:
+
+- "edits" has no settled contents. The gap stays there (E3 of `units-review-soundness.md`).
+- A file that a move deletes gets no entry. Code that still uses it is not judged again
+  because of the deletion.
+- A move that changed more files than one review reads waits for a person.
+
+Tests changed for it: `test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again`
+lost its strict xfail for "units".
+`test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_review` waits for its
+conditions, no longer for fixed times; its assertions are unchanged.
+
 Limits, documented and not fixed:
 
 - **S5:** a commit that holds left-out files is certified, and commit trust is global. Those

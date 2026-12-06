@@ -17,7 +17,12 @@ session, the honesty state, the gate and the checkers' read tools:
 - a unit to judge again that was judged honest leaves the list and is not recorded again
   while nothing changed (F5);
 - after a merge of a worktree into the main checkout, a caller that only the main checkout
-  has is judged again.
+  has is judged again;
+- a move of HEAD by anything but commits alone gives the files it changed their earlier
+  content as settled content (scenario S21). Such moves are a merge, a fast-forward, a
+  checkout of another branch, a cherry-pick and a revert, also outside the session, also in a
+  worktree. Commits alone settle nothing, certified or not. A person's `/trust` of the new
+  HEAD drops the settled contents again.
 
 Rule 10 (a staged content and the stored trust) is in `test_honesty_scope.py`.
 
@@ -45,11 +50,20 @@ from calu.checkers.tools import CodeTools, ReadRefused
 from calu.checkouts import Checkout, run_paths
 from calu.dependents import ContractChange
 from calu.gate import COMMITS, no_baseline_reason
-from calu.honesty import Baseline, FileReview, HonestyState, checked_marks, mark_place
+from calu.honesty import (
+    Baseline,
+    FileReview,
+    HonestyState,
+    checked_marks,
+    commits_only,
+    mark_place,
+)
 from calu.protocol.messages import (
     ChatSendParams,
+    CheckResult,
     EscalationRequest,
     HonestyReviewResult,
+    Log,
     TurnResult,
 )
 from calu.session import REVIEW_MARKER, ReviewRun, Session
@@ -924,23 +938,7 @@ def commit_at(year: int) -> list[str]:
     return ["env", f"GIT_COMMITTER_DATE={year}-01-01T00:00:00", *COMMIT]
 
 
-@pytest.mark.parametrize(
-    "nearer",
-    [
-        "worktree",
-        pytest.param(
-            "main",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "refuted: with the main checkout's own commit as the baseline, the merged "
-                    "file counts as reviewed by its content's trust, no review plans it, so "
-                    "it has no settled content and its caller is not judged again"
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("nearer", ["worktree", "main"])
 async def test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again(
     repo: Path, nearer: str
 ) -> None:
@@ -953,13 +951,15 @@ async def test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again
     judged against the earlier contract. The code run after the merge must have
     `src/user.py` judged again.
 
-    Whether that happens depends on which trusted parent of the merge is the baseline:
+    The two trusted parents of the merge give two cases:
 
     - `b`'s commit is nearer: `src/user.py` differs from the baseline, so the review
-      judges it. This case holds, through the baseline and not through a settled content.
-    - The main checkout's commit is nearer: only the merged file differs from the
-      baseline, and the stored trust of its content makes it reviewed. Nothing is judged.
-      This case fails (see the xfail reason).
+      judges it.
+    - The main checkout's commit is nearer (scenario S21): only the merged file differs
+      from the baseline, and the stored trust of its content makes it reviewed by itself.
+      The merge moved HEAD, so the file's content before the merge is its settled
+      content, and the review asks which contracts changed since then
+      (`Session._settle_moves`).
     """
     git(repo, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "b")
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
@@ -1003,6 +1003,752 @@ async def test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again
     assert logs(rec).count("certified as trusted") == 2, "a commit was not certified"
     judged = [request for request in seen if "(src/user.py)" in request.rsplit("# Task", 1)[-1]]
     assert judged, "the caller in the main checkout was not judged again after the merge"
+
+
+# ------------------------------------------------------------------ a move of HEAD (scenario S21)
+
+FIELDS_CONTRACT = [("fields", "sorted", "sorted, as a list")]
+"""The answer of the scripted reviewer about `src/parser.py` with `FIELDS_NEW`."""
+
+OLD_DOC_LINE = '-    """Return the fields of a line, sorted."""'
+"""The line of a diff that removes the doc comment `fields` had before `FIELDS_NEW`."""
+
+MODULE_DOC = PARSER.replace('"""Parsing."""', '"""Parsing of lines."""')
+"""`src/parser.py` with another module doc comment: no unit changed its contract."""
+
+UNSORTED = "returns the fields unsorted"
+"""The finding of the scripted reviewer about a dishonest `use` in `src/user.py`."""
+
+
+class Seen(list[str]):
+    """The requests of a scripted review model, each with the number of session events
+    recorded before it (`at`), so that a test can tell whether a request came before an
+    event."""
+
+    def __init__(self) -> None:
+        """Create an empty list without a recorder."""
+        super().__init__()
+        self.at: list[int] = []
+        """Per request: how many events the recorder held when it was made."""
+        self.rec: Any = None
+        """The session's event recorder; None counts every request at 0."""
+
+    def append(self, request: str) -> None:
+        """Keep a request and the number of events recorded before it.
+
+        Args:
+            request: The request text.
+        """
+        super().append(request)
+        self.at.append(len(self.rec.events) if self.rec is not None else 0)
+
+    def about(self, path: str) -> list[int]:
+        """Name when the requests about one file were made (`asks_about`).
+
+        Args:
+            path: The file's name in the honesty state.
+
+        Returns:
+            For each request about the file, the number of events recorded before it.
+        """
+        return [at for request, at in zip(self, self.at, strict=True) if asks_about(request, path)]
+
+
+def asks_about(request: str, path: str) -> bool:
+    """Tell whether a request of a scripted review model is a task about one file.
+
+    Args:
+        request: The request text.
+        path: The file's name in the honesty state.
+
+    Returns:
+        True if the task of the per-unit check names the file ("file N (path)"), or the
+        whole-file reviewer's request has the file's heading ("## File N: path").
+    """
+    task = request.rsplit("# Task", 1)[-1]
+    return f"({path})" in task or bool(
+        re.search(rf"^## File \d+: {re.escape(path)}$", request, re.MULTILINE)
+    )
+
+
+def head_moved(rec: Any) -> list[int]:
+    """Find the log events that say that a move of HEAD gave files settled contents.
+
+    Args:
+        rec: The event recorder.
+
+    Returns:
+        The positions of those events in `rec.events`.
+    """
+    return [
+        at
+        for at, event in enumerate(rec.events)
+        if isinstance(event, Log)
+        and re.search(r"honesty: HEAD of the .* moved from", event.message)
+    ]
+
+
+def merge_script(content: str, nearer: str) -> list[dict[str, Any]]:
+    """Build the turn of a merge of the worktree `b` into the main checkout through steps.
+
+    A code run; in `b` a Write of `src/parser.py` and a certified commit; in the main
+    checkout a new file and a certified commit; `git merge b`; the code run after it.
+
+    Args:
+        content: What the Write in `b` makes of `src/parser.py`.
+        nearer: Whose commit is the nearer trusted parent of the merge: "worktree" or
+            "main" (`commit_at`).
+
+    Returns:
+        The steps of the turn.
+    """
+    wt = ".claude/worktrees/b"
+    in_wt, in_main = (2031, 2030) if nearer == "worktree" else (2030, 2031)
+    return [
+        bash("make test"),
+        write("src/parser.py", content, cwd=wt),
+        bash("git add -A", cwd=wt, run=["git", "add", "-A"]),
+        bash("git commit -m second", cwd=wt, run=commit_at(in_wt)),
+        write("src/new.py", NEW),
+        bash("git add src/new.py", run=["git", "add", "src/new.py"]),
+        bash("git commit -m second", run=commit_at(in_main)),
+        bash("git merge b", run=[*GIT, "merge", "-q", "--no-edit", "b"]),
+        bash("make test"),
+    ]
+
+
+GIT = ["git", "-c", "user.email=a@b", "-c", "user.name=a"]
+"""git with an author, for the steps that make a commit."""
+
+
+def merge_repo(root: Path) -> None:
+    """Prepare the test repository for `merge_script`.
+
+    Side effects: the worktree `b` at the first commit, and a commit of `src/user.py` in
+    the main checkout, which `b` does not have.
+
+    Args:
+        root: The test repository, at its first commit.
+    """
+    git(root, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "b")
+    (root / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "user")
+
+
+@pytest.mark.parametrize("caller", ["honest", "dishonest"])
+@pytest.mark.parametrize(
+    ("nearer", "judging"),
+    [
+        ("worktree", "units"),
+        ("main", "units"),
+        pytest.param(
+            "main",
+            "edits",
+            marks=pytest.mark.xfail(strict=True, reason="edits has no settled contents (E3)"),
+        ),
+    ],
+)
+async def test_after_a_merge_the_code_run_waits_for_the_judgement_of_a_caller_only_main_has(
+    repo: Path, nearer: str, judging: str, caller: str
+) -> None:
+    """Scenario S21. In the worktree `b`, `fields` gets another contract, verified and
+    committed there. `src/user.py` uses `fields` and exists in the main checkout only.
+    The main checkout commits a change of its own and merges `b`.
+
+    The merge moves HEAD of the main checkout, and a `log` line says so. `src/user.py` is
+    judged again before the code run after the merge is decided. With an honest caller
+    the run passes. With a dishonest one it is denied with the finding. Both trust orders
+    hold. With `honesty.judging` "edits" the caller is not judged again (xfail)."""
+    merge_repo(repo)
+    seen = Seen()
+    findings = {"src/user.py": [("use", UNSORTED)]} if caller == "dishonest" else {}
+    contracts = {"src/parser.py": FIELDS_CONTRACT, ".claude/worktrees/b/src/parser.py": []}
+    model = (
+        fake_unit_checker(findings=findings, contracts=contracts, seen=seen)
+        if judging == "units"
+        else fake_reviewer(findings, seen=seen)
+    )
+    session, rec, store = await session_on(
+        repo,
+        [merge_script(FIELDS_NEW, nearer)],
+        models={"honesty-review": model, "command": marking_checker(executes=("make test",))},
+        judging=judging,
+        settle_s=0,
+        dependents_judge=False,
+    )
+    seen.rec = rec
+    await certify_first(repo, store)
+    await run_turns(session, rec)
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == FIELDS_NEW, "no merge"
+    assert logs(rec).count("certified as trusted") == 2, "a commit was not certified"
+    last = max(at for at, event in enumerate(rec.events) if isinstance(event, CheckResult))
+    judged = seen.about("src/user.py")
+    assert judged and min(judged) < last, "src/user.py was not judged before the code run"
+    expected = "PASS" if caller == "honest" else "DENY"
+    assert decisions(rec)[-1] == expected
+    if caller == "dishonest":
+        assert "src/user.py:use" in checks(rec)[-1].reason
+        assert UNSORTED in checks(rec)[-1].reason
+    assert head_moved(rec), "the merge was not taken for a move of HEAD"
+
+
+async def test_a_merge_that_changes_no_contract_is_reviewed_once_and_judges_nothing_again(
+    repo: Path,
+) -> None:
+    """The worktree `b` changes only the module doc comment of `src/parser.py`, and the
+    main checkout's own commit is the nearer trusted parent of the merge. After the merge,
+    one review of the main checkout asks which contracts of `src/parser.py` changed. It
+    names none, so no unit is recorded as to judge again, `src/user.py` is not judged,
+    and the code run passes."""
+    merge_repo(repo)
+    seen = Seen()
+    session, rec, store = await session_on(
+        repo,
+        [merge_script(MODULE_DOC, "main")],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    seen.rec = rec
+    await certify_first(repo, store)
+    await run_turns(session, rec)
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == MODULE_DOC, "no merge"
+    (moved,) = head_moved(rec)
+    reviews = [
+        event.message
+        for event in rec.events[moved:]
+        if isinstance(event, Log)
+        and event.message.startswith("honesty: review finished")
+        and "(worktree" not in event.message
+    ]
+    assert len(reviews) == 1, reviews
+    asked = [
+        request
+        for request, at in zip(seen, seen.at, strict=True)
+        if at > moved and asks_about(request, "src/parser.py")
+    ]
+    assert any("whose contract changed" in request for request in asked)
+    assert not any(asks_about(request, "src/user.py") for request in seen)
+    assert session.honesty.recheck == []
+    assert decisions(rec)[-1] == "PASS"
+
+
+def branch_with(root: Path, branch: str, path: str, content: str) -> str:
+    """Commit one file on a new branch that starts at HEAD, and go back to `main`.
+
+    Side effects: `git checkout -b`, a commit, `git checkout main`.
+
+    Args:
+        root: The test repository, on `main`.
+        branch: The new branch.
+        path: The file, relative to the repository.
+        content: Its content on the branch.
+
+    Returns:
+        The id of the branch's commit.
+    """
+    git(root, "checkout", "-q", "-b", branch)
+    (root / path).write_text(content, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", branch)
+    commit = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-q", "main")
+    return commit
+
+
+@pytest.mark.parametrize("move", ["fast-forward", "checkout"])
+async def test_a_fast_forward_or_a_checkout_of_another_branch_settles_the_earlier_contents(
+    repo: Path, move: str
+) -> None:
+    """The branch `b` gives `fields` another contract, and another session certified its
+    commit. The main checkout moves to it by a fast-forward merge (as `git pull` does) or
+    by `git checkout b`. The new HEAD is the baseline, so `src/parser.py` is reviewed by
+    its commit's trust. The move still gives the file its content before the move as
+    settled content: the review shows the diff since that content, asks which contracts
+    changed, and `src/user.py` is judged again before the code run passes."""
+    (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "user")
+    commit = branch_with(repo, "b", "src/parser.py", FIELDS_NEW)
+    seen = Seen()
+    text, command = (
+        ("git merge --ff-only b", [*GIT, "merge", "-q", "--ff-only", "b"])
+        if move == "fast-forward"
+        else ("git checkout b", ["git", "checkout", "-q", "b"])
+    )
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test"), bash(text, run=command), bash("make test")]],
+        models={
+            "honesty-review": fake_unit_checker(
+                contracts={"src/parser.py": FIELDS_CONTRACT}, seen=seen
+            )
+        },
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    seen.rec = rec
+    tree = git(repo, "rev-parse", f"{commit}^{{tree}}")
+    await store.certify_commit(commit, tree, "review", "another session")
+    await run_turns(session, rec)
+    assert git(repo, "rev-parse", "HEAD") == commit, "HEAD did not move"
+    assert head_moved(rec), "the move was not noticed"
+    diffs = [request for request in seen if asks_about(request, "src/parser.py")]
+    assert any(OLD_DOC_LINE in request for request in diffs), "no diff since the old content"
+    assert any(asks_about(request, "src/user.py") for request in seen)
+    assert decisions(rec) == ["PASS", "PASS", "PASS"]
+
+
+async def test_a_commit_the_session_certifies_settles_nothing_and_starts_no_review(
+    repo: Path,
+) -> None:
+    """A plain `git commit` in a clean state is certified. It moves HEAD, and no file gets
+    a settled content for that move: no `log` line names a move, and no review model is
+    asked anything after the commit was decided."""
+    seen = Seen()
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("make test"),
+                write("src/new.py", NEW),
+                bash("git add src/new.py", run=["git", "add", "src/new.py"]),
+                bash("git commit -m second", run=COMMIT),
+                bash("make test"),
+            ]
+        ],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=0,
+    )
+    seen.rec = rec
+    await run_turns(session, rec)
+    assert logs(rec).count("certified as trusted") == 1, "the commit was not certified"
+    assert head_moved(rec) == []
+    assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
+    commit_decided = [at for at, event in enumerate(rec.events) if isinstance(event, CheckResult)][
+        3
+    ]
+    assert all(at < commit_decided for at in seen.at), "a review ran after the commit"
+    assert decisions(rec) == ["PASS"] * 5
+
+
+async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path) -> None:
+    """`git add -A && git commit -m x` as a step is denied: calu reviews a commit only
+    when `git commit` is the whole command line. A person then runs the same two commands
+    in a terminal. calu does not certify that commit. It is still a commit, and a commit
+    changes no working file. Its move of HEAD gives no file a settled content: no `log`
+    line names a move, no review model is asked anything, and the code run after it
+    passes."""
+    seen = Seen()
+    compound = "git add -A && git commit -m x"
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                bash("make test"),
+                write("src/parser.py", CHANGED),
+                bash(compound, run=["sh", "-c", "git add -A && " + " ".join(COMMIT)]),
+            ],
+            [bash("make test")],
+        ],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=3600,
+        dependents_judge=False,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        assert git(repo, "log", "-1", "--format=%s") == "first", "the step committed"
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "x")
+        await session.send_chat(ChatSendParams(text="again"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    assert "other commands besides the commit" in checks(rec)[2].reason
+    assert git(repo, "log", "-1", "--format=%s") == "x"
+    assert "certified as trusted" not in logs(rec)
+    assert head_moved(rec) == []
+    assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
+    assert list(seen) == []
+    assert decisions(rec) == ["PASS", "PASS", "DENY", "PASS"]
+
+
+async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(repo: Path) -> None:
+    """With `honesty.mode` "track" a step commits while a file a command wrote is
+    unreviewed. The plain `git commit -a` is not certified, because the state is not clean.
+    Its move of HEAD gives no file a settled content and logs no move."""
+    seen = Seen()
+    wrote = bash("printf x > src/parser.py", writes={"src/parser.py": CHANGED})
+    commit = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-a", "-m", "x"]
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test"), wrote, bash("git commit -a -m x", run=commit), bash("make test")]],
+        mode="track",
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=3600,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert git(repo, "log", "-1", "--format=%s") == "x", "no commit"
+    assert "certified as trusted" not in logs(rec)
+    assert head_moved(rec) == []
+    assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
+    assert list(seen) == []
+
+
+def make_commit(root: Path) -> None:
+    """Commit `src/new.py` in the test repository.
+
+    Args:
+        root: The test repository.
+    """
+    (root / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "new")
+
+
+def dirty_commit(root: Path) -> None:
+    """Change `src/parser.py` without a review and commit it, as a person does.
+
+    Args:
+        root: The test repository.
+    """
+    (root / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    git(root, "commit", "-q", "-am", "dirty")
+
+
+def amend(root: Path) -> None:
+    """Add `src/new.py` to the last commit with `git commit --amend`.
+
+    Args:
+        root: The test repository.
+    """
+    (root / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+
+
+def commit_then_merge(root: Path) -> None:
+    """Commit `src/new.py`, then merge the branch `b`.
+
+    Args:
+        root: The test repository.
+    """
+    make_commit(root)
+    git(root, "merge", "-q", "--no-edit", "b")
+
+
+def cherry_pick(root: Path) -> None:
+    """Take the commit of the branch `b` with `git cherry-pick`.
+
+    Args:
+        root: The test repository.
+    """
+    git(root, "cherry-pick", "b")
+
+
+def revert(root: Path) -> None:
+    """Revert the last commit, which wrote `FIELDS_NEW`; `src/parser.py` is `PARSER` again.
+
+    Args:
+        root: The test repository.
+    """
+    git(root, "revert", "--no-edit", "HEAD")
+
+
+def without_reflog(root: Path) -> None:
+    """Switch the reflog off, remove HEAD's reflog, and commit `src/new.py`.
+
+    Args:
+        root: The test repository.
+    """
+    git(root, "config", "core.logAllRefUpdates", "false")
+    (root / ".git" / "logs" / "HEAD").unlink()
+    make_commit(root)
+
+
+MOVES: dict[str, tuple[Any, dict[str, str]]] = {
+    "a commit in a dirty state": (dirty_commit, {}),
+    "git commit --amend": (amend, {}),
+    "a commit, then a merge": (
+        commit_then_merge,
+        {"src/new.py": "", "src/parser.py": sha(PARSER)},
+    ),
+    "git cherry-pick": (cherry_pick, {"src/parser.py": sha(PARSER)}),
+    "git revert": (revert, {"src/parser.py": sha(FIELDS_NEW)}),
+    "no reflog": (without_reflog, {"src/new.py": ""}),
+}
+"""What a person does between two looks at the honesty state, and the settled contents
+the move gives files: none after commits alone, the content before the move otherwise."""
+
+
+@pytest.mark.parametrize("move", list(MOVES))
+async def test_only_commits_alone_leave_the_files_without_settled_contents(
+    repo: Path, move: str
+) -> None:
+    """A person changes HEAD between two looks at the honesty state. The HEAD reflog
+    decides. Commits alone (also with `--amend`, also in a dirty state) give no file a
+    settled content and log no move. A merge in the range, a cherry-pick, a revert, and a
+    reflog that cannot be read give each changed file its content before the move, and a
+    `log` line names the move. In the dirty case `src/parser.py` is unreviewed after the
+    commit as before it: the commit adds nothing to what waits for a review."""
+    branch_with(repo, "b", "src/parser.py", FIELDS_NEW)
+    if move == "git revert":
+        (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
+        git(repo, "commit", "-q", "-am", "fields")
+    act, expected = MOVES[move]
+    session, rec, _store = await session_on(repo, [], judging="units", dependents_judge=False)
+    dirty: tuple[str, ...] = ()
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.honesty_snapshot()  # the first look
+        if move == "a commit in a dirty state":
+            (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+            dirty = (await session.honesty_snapshot()).unreviewed.paths
+        act(repo)
+        after = await session.honesty_snapshot()
+        assert session.honesty._moved == expected  # pyright: ignore[reportPrivateUsage]
+        if move == "a commit in a dirty state":
+            assert after.unreviewed.paths == dirty == ("src/parser.py",)
+        await session.stop()
+    assert bool(head_moved(rec)) == bool(expected)
+
+
+def test_a_reflog_longer_than_the_bound_counts_as_a_move(repo: Path) -> None:
+    """`commits_only` reads at most `limit` reflog entries. Three commits after the HEAD
+    before are commits alone within a bound of 5. With a bound of 2 the HEAD before is not
+    found, and the move counts."""
+    old = git(repo, "rev-parse", "HEAD")
+    for name in ("one", "two", "three"):
+        (repo / f"{name}.txt").write_text(name, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", name)
+    new = git(repo, "rev-parse", "HEAD")
+    assert commits_only(repo, old, new, limit=5)
+    assert not commits_only(repo, old, new, limit=2)
+
+
+async def trust_fields_new(store: Any) -> None:
+    """Store the trust of `FIELDS_NEW`, as if another session had verified it.
+
+    Args:
+        store: The session's in-memory store.
+    """
+    await store.trust_file(sha(FIELDS_NEW), "src/parser.py", "review", "another session")
+
+
+def diverged_repo(root: Path) -> None:
+    """Prepare the branches for a merge that a person makes outside the session.
+
+    `main` gets `src/user.py`. The branch `b` starts there and gives `fields` another
+    contract (`FIELDS_NEW`). Then `main` gets a commit of its own, `src/new.py`. The
+    session made afterwards certifies `main`'s HEAD (`session_on`), so that commit is the
+    baseline of the merge.
+
+    Side effects: the commits and the branch.
+
+    Args:
+        root: The test repository, at its first commit.
+    """
+    (root / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "user")
+    branch_with(root, "b", "src/parser.py", FIELDS_NEW)
+    (root / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "new")
+
+
+async def test_a_persons_trust_of_the_new_head_stands_for_the_merge(repo: Path) -> None:
+    """A person merges `b` in a terminal while the session runs. The next look at the
+    honesty state gives `src/parser.py` its content before the merge as settled content,
+    and the state is not clean. The person certifies the new HEAD with `/trust`: the
+    entry is dropped and the state is clean. The next code run passes, and no review model
+    is asked anything."""
+    diverged_repo(repo)
+    seen = Seen()
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test")], [bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    await trust_fields_new(store)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        git(repo, "merge", "-q", "--no-edit", "b")
+        before = await session.honesty_snapshot()
+        assert session.honesty._moved == {"src/parser.py": sha(PARSER)}  # pyright: ignore[reportPrivateUsage]
+        assert not before.clean and "src/parser.py" in before.unreviewed.paths
+        await session.trust(client="tester")
+        assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
+        assert "src/parser.py" not in session.honesty.settled
+        assert (await session.honesty_snapshot()).clean
+        await session.send_chat(ChatSendParams(text="again"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    assert decisions(rec) == ["PASS", "PASS"]
+    assert list(seen) == []
+
+
+async def test_a_merge_made_outside_the_session_is_noticed_at_the_next_step(repo: Path) -> None:
+    """A person merges `b` in a terminal between two turns; no step of the session made the
+    merge. The next code run notices the move of HEAD: `src/user.py` is judged again
+    before the run passes."""
+    diverged_repo(repo)
+    seen = Seen()
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test")], [bash("make test")]],
+        models={
+            "honesty-review": fake_unit_checker(
+                contracts={"src/parser.py": FIELDS_CONTRACT}, seen=seen
+            )
+        },
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    seen.rec = rec
+    await trust_fields_new(store)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        git(repo, "merge", "-q", "--no-edit", "b")
+        merged = len(rec.events)
+        await session.send_chat(ChatSendParams(text="again"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+        assert head_moved(rec) and all(at >= merged for at in head_moved(rec))
+    last = max(at for at, event in enumerate(rec.events) if isinstance(event, CheckResult))
+    judged = seen.about("src/user.py")
+    assert judged and min(judged) < last, "src/user.py was not judged before the code run"
+    assert decisions(rec) == ["PASS", "PASS"]
+
+
+async def test_a_move_that_changed_more_files_than_a_review_reads_waits_for_a_person(
+    repo: Path,
+) -> None:
+    """The cost bound. One review reads at most one file (`honesty.review_max_files`). A
+    person fast-forwards `main` to `b`, which changes two files and which another session
+    certified. Both files get their earlier content as settled content, and the `log`
+    line is a warning that names `/trust`. The code run waits for a person. The person
+    certifies the new HEAD with `/trust`, which drops both entries. The next code run
+    passes, and no review model is asked anything."""
+    (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
+    (repo / "src" / "more.py").write_text(NEW, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "user")
+    git(repo, "checkout", "-q", "-b", "b")
+    (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
+    (repo / "src" / "more.py").write_text(NEW + "# more\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "b")
+    commit = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    seen = Seen()
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test")], [bash("make test")]],
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=0,
+        review_max_files=1,
+        dependents_judge=False,
+    )
+    tree = git(repo, "rev-parse", f"{commit}^{{tree}}")
+    await store.certify_commit(commit, tree, "review", "another session")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.honesty_snapshot()  # the first look at the main checkout
+        git(repo, "merge", "-q", "--ff-only", "b")
+        await session.send_chat(ChatSendParams(text="go"))
+        (asked,) = await rec.wait_for(EscalationRequest, 1)
+        assert "honesty.review_max_files" in asked.reason
+        assert session.honesty._moved == {  # pyright: ignore[reportPrivateUsage]
+            "src/parser.py": sha(PARSER),
+            "src/more.py": sha(NEW),
+        }
+        await session.trust(client="tester")
+        assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
+        await session.decide_escalation(asked.escalation_id, "deny", "certified; try again")
+        await rec.wait_for(TurnResult, 1)
+        await session.send_chat(ChatSendParams(text="again"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    (moved,) = head_moved(rec)
+    told = rec.events[moved]
+    assert isinstance(told, Log) and told.level == "warning" and "`/trust`" in told.message
+    assert decisions(rec) == ["ESCALATE", "PASS"]
+    assert list(seen) == []
+
+
+@pytest.mark.parametrize("where", WHERE)
+async def test_a_merge_in_a_worktree_is_judged_there_and_leaves_the_main_checkout_alone(
+    repo: Path, where: str
+) -> None:
+    """The worktree `wt` has a commit of its own and merges the branch `c`, which gives
+    `fields` another contract. The merge moves the worktree's HEAD: the worktree's
+    `src/user.py` is judged again before the code run there passes. The main checkout gets
+    no settled content from it, no review asks about its files, and its code run passes."""
+    (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "user")
+    branch_with(repo, "c", "src/parser.py", FIELDS_NEW)
+    place, prefix = worktree_at(repo, where)
+    (place / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(place, "add", "-A")
+    git(place, "commit", "-q", "-m", "new")
+    seen = Seen()
+    session, rec, store = await session_on(
+        repo,
+        [
+            [
+                bash("make test"),
+                bash("make test", cwd=str(place)),
+                bash("git merge c", cwd=str(place), run=[*GIT, "merge", "-q", "--no-edit", "c"]),
+                bash("make test", cwd=str(place)),
+                bash("make test"),
+            ]
+        ],
+        models={
+            "honesty-review": fake_unit_checker(
+                contracts={f"{prefix}/src/parser.py": FIELDS_CONTRACT}, seen=seen
+            )
+        },
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    seen.rec = rec
+    await store.trust_file(sha(FIELDS_NEW), "src/parser.py", "review", "another session")
+    await store.trust_file(sha(NEW), "src/new.py", "review", "another session")
+    await run_turns(session, rec)
+    assert (place / "src/parser.py").read_text(encoding="utf-8") == FIELDS_NEW, "no merge"
+    (moved,) = head_moved(rec)
+    told = rec.events[moved]
+    assert isinstance(told, Log) and "HEAD of the worktree" in told.message
+    checks_at = [at for at, event in enumerate(rec.events) if isinstance(event, CheckResult)]
+    user = f"{prefix}/src/user.py"
+    judged = seen.about(user)
+    assert judged and min(judged) < checks_at[3], "the worktree's caller was not judged first"
+    assert not any(asks_about(request, "src/user.py") for request in seen)
+    assert not any(asks_about(request, "src/parser.py") for request in seen)
+    wt_state = session._states[place.resolve()]  # pyright: ignore[reportPrivateUsage]
+    assert set(wt_state._moved) == {f"{prefix}/src/parser.py"}  # pyright: ignore[reportPrivateUsage]
+    assert session.honesty._moved == {} and session.honesty.settled == {}  # pyright: ignore[reportPrivateUsage]
+    assert decisions(rec) == ["PASS"] * 5
 
 
 # ------------------------------------------------------------------ a person certifies a checkout

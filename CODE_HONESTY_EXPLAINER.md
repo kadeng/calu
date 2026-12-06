@@ -180,9 +180,12 @@ be dirty while another is clean.
   `/trust <worktree> HEAD` certifies its present commit.
 - **What a step changed:** the review that runs in the background looks only at the checkout
   a tool call wrote to. A search, a file read or a web lookup starts no review.
-- **After a merge** the merged code is judged in the receiving checkout like any change. One
-  known gap: code that only the receiving checkout has, and that relies on a contract the
-  merged branch changed, is not always judged again.
+- **After a merge** the merged code is judged in the receiving checkout like any change. The
+  same holds after a pull or a checkout of another branch. With `honesty.judging` "units"
+  (the default), calu reviews the files the move changed against their earlier content.
+  Code of the receiving checkout that uses a changed contract is judged again, also code
+  the merged branch never had. A plain commit starts no such review: it changes no
+  working file. With "edits" this does not happen.
 - **Other sessions:** a verified file counts in every checkout and every session that has
   the same content. When another session finds that content dishonest, calu's own
   verification of it is withdrawn for everyone. Two things stay: a content you certified
