@@ -556,15 +556,13 @@ async def test_with_honesty_off_the_session_keeps_a_state_for_an_outside_worktre
 ) -> None:
     """Scenario SG8 of agent/ui-test/scenarios/11-scripted-gaps.md.
 
-    This test records what the session does today.
-
     `honesty.mode` is "off". A Write and a command run in a worktree outside the project.
     Both pass. After the run the session holds two honesty states: one for the main
     checkout, one for that worktree.
 
-    Open question for the owner: should a session with honesty off keep a state for a
-    worktree it used? The fix record of `agent/records/notes/honesty-review-80691885.md`,
-    item 50, leaves it open."""
+    This is intended (the owner, 2026-12-06). The states are the session's honesty scope.
+    Honesty can be switched on for the conversation in mid-run. The worktrees the session
+    touched before are then in scope at once."""
     from tests.unit.test_honesty_session import run_turns, session_on
 
     outside = repo.parent / "outside"

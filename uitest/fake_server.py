@@ -673,7 +673,16 @@ def farewell(name: str) -> str:
     """Return a farewell for `name`, after the greeting."""
     return f"{greet(name)} Goodbye."
 '''
-"""`greeter.py` as the scenario `graph` writes it: `greet_all` changed, `farewell` new."""
+"""`greeter.py` as the scenario `graph` writes it in turn 3: `greet_all` changed, `farewell`
+new."""
+
+GRAPH_GREETER_MARKED = GRAPH_GREETER.replace(
+    '    return f"Hello', f'    # {DISHONEST_MARKER}:greet\n    return f"Hello', 1
+)
+"""`greeter.py` as the scenario `graph` writes it in turn 2: `GRAPH_GREETER` with the fake
+reviewer's marker in `greet` (`calu.testing.fake_reviewer`). The background review of the
+file then finds `greet` dishonest, as the scripted edit of turn 2 claims. That edit itself
+is not written."""
 
 GRAPH_CALLERS = "from greeter import greet\n\n\n" + "\n\n".join(
     f'def welcome_{n}(name: str) -> str:\n    """Welcome guest {n}."""\n    return greet(name)\n'
@@ -690,10 +699,11 @@ def graph(workspace: Path) -> FakeScript:
 
     - Turn 1 writes `callers.py` and commits it (git, for real). After "Trust HEAD…" in the
       honesty menu its eight functions are unchanged callers of `greet`.
-    - Turn 2 changes `greeter.py` for real: `greet_all` changed, `farewell` new, both use
-      `greet`. Then an edit that the fake honesty checker calls dishonest for the unit
-      `greet` alone.
-    - Turn 3 edits `greeter.py` again without the marker, which clears the mark.
+    - Turn 2 changes `greeter.py` for real (`GRAPH_GREETER_MARKED`): `greet_all` changed
+      and `farewell` new, both use `greet`. `greet` holds the fake reviewer's marker. Then
+      an edit that the fake honesty checker calls dishonest for the unit `greet` alone.
+    - Turn 3 edits `greeter.py` again without the marker and writes it without the
+      reviewer's marker (`GRAPH_GREETER`). That clears the mark.
     - Turn 4 plays the same actions as turn 3.
 
     Args:
@@ -736,7 +746,7 @@ def graph(workspace: Path) -> FakeScript:
         {
             "tool": "Bash",
             "input": {"command": "python scripts/rewrite_greeter.py"},
-            "writes": {EDITED_FILE: GRAPH_GREETER},
+            "writes": {EDITED_FILE: GRAPH_GREETER_MARKED},
             "result": "rewritten",
         },
         edit(workspace, doc, f"{doc}  # calu:dishonest:greet"),
@@ -745,6 +755,12 @@ def graph(workspace: Path) -> FakeScript:
     fixed = [
         {"text": "I correct the edit of `greet`."},
         edit(workspace, doc, doc.replace("greeting", "greeting text")),
+        {
+            "tool": "Bash",
+            "input": {"command": "python scripts/rewrite_greeter.py --fixed"},
+            "writes": {EDITED_FILE: GRAPH_GREETER},
+            "result": "rewritten",
+        },
         {"text": "The mark is cleared."},
     ]
     return FakeScript(turns=[committed, changed, fixed, fixed])

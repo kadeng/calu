@@ -2035,9 +2035,10 @@ class Session:
         """Return a checkout's honesty state, creating it, only while the registry lists it.
 
         For the honesty review, which may hold a checkout that git removed meanwhile. The
-        check and the creation hold `_states_guard`. `_exclude_from_states` holds it too
-        and runs after the registry changed, so no state of a removed checkout outlives it.
-        For a worker thread or the event loop.
+        check and the creation hold `_states_guard`. `_exclude_from_states` holds it too.
+        `_refresh_checkouts`, before every step, runs it whenever a state is kept for a
+        checkout the registry no longer lists. So a state of a removed checkout is dropped
+        at the next step at the latest. For a worker thread or the event loop.
 
         Args:
             checkout: The checkout the review judges.
@@ -2549,13 +2550,11 @@ class Session:
 
         The write is the user's own, not a step of Claude: no checker judges it. Side
         effects: the paths are left out of the write set of a command that runs now
-        (`WriteSets.user_edited`); the hash of each file's content now is entered in the
-        run's write log (`WriteLog.user_saved`, read in a worker thread), so that the look
-        after a running command does not take that content for the command's change
-        (`calu.write_log`, rule 3a); the files are watched for the code honesty state, where
+        (`WriteSets.user_edited`); the files are watched for the code honesty state, where
         their new content is unreviewed like any change made outside calu; one `log` event
-        names them. The honesty state is computed again at the next checked step. A file
-        that cannot be read gets no entry in the write log.
+        names them. The honesty state is computed again at the next checked step. The save
+        is not entered in the write log, so the look after a command that runs meanwhile can
+        still name that command as the cause of the file's change.
 
         Args:
             paths: The files, relative to the workspace, with "/" separators. May be empty.
@@ -2572,16 +2571,6 @@ class Session:
                 raise SessionError(f"{path!r} is not a path relative to the workspace")
         if paths:
             self.write_sets.user_edited(paths)
-            writes = self._run_state.writes
-            for path in paths:
-                try:
-                    file = await anyio.to_thread.run_sync(self._file_id, path)
-                    sha256, _data = await anyio.to_thread.run_sync(self._content_of, Path(file))
-                except Exception:
-                    log.exception("reading a file the user saved for the write log failed")
-                    continue
-                if sha256 is not None:
-                    writes.user_saved(file, sha256)
             self._watch_written(paths)
             shown = ", ".join(inline(path, 200) for path in paths[:5])
             more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
@@ -2612,10 +2601,16 @@ class Session:
         Neither happens for a file inside calu's own output (the human diffs, the traces),
         for equal texts or for text with a NUL character.
 
-        Side effects: appends a block to the file of that path, user and day; creates the
-        directory with its `.gitignore`; runs the cleanup of old `*.tmp.diff` files when the
-        last one is more than a day ago; starts the honesty check, or the review of the
-        changed files, as a task of the session.
+        In every case, also with both settings off, the file is read. If it now holds
+        `after` (line ends normalised), the save is entered in the run's write log
+        (`WriteLog.user_saved`, `_saved_content`). The look after a running command then
+        does not take that content for the command's change (`calu.write_log`, rule 3a).
+
+        Side effects: reads the file in a worker thread and may enter it in the write log;
+        appends a block to the file of that path, user and day; creates the directory with
+        its `.gitignore`; runs the cleanup of old `*.tmp.diff` files when the last one is
+        more than a day ago; starts the honesty check, or the review of the changed files,
+        as a task of the session.
 
         Args:
             path: The file, relative to the workspace, with "/" separators.
@@ -2633,6 +2628,13 @@ class Session:
         cfg = self.config.human_diffs
         if not path or path.startswith("/") or ".." in path.split("/") or "\x00" in path:
             raise SessionError(f"{path!r} is not a path relative to the workspace")
+        try:
+            saved_now = await anyio.to_thread.run_sync(self._saved_content, path, after)
+        except Exception:
+            log.exception("reading a file the user saved for the write log failed")
+            saved_now = None
+        if saved_now is not None:
+            self._run_state.writes.user_saved(*saved_now)
         honesty = self.config.honesty
         checked = honesty.mode != "off" and honesty.check_human_edits
         if not cfg.enabled and not checked:
@@ -3333,6 +3335,33 @@ class Session:
         if data is None:
             return None, None
         return hashlib.sha256(data).hexdigest(), data
+
+    def _saved_content(self, path: str, after: str) -> tuple[str, str] | None:
+        """Check that a file holds the text an editor reported as saved (for a worker thread).
+
+        The comparison normalises line ends on both sides (`_unix_line_ends`), as the
+        VSCode extension does before it reports a save. A UTF-8 byte order mark is ignored.
+
+        Args:
+            path: The file, relative to the session directory.
+            after: The saved text the editor reported.
+
+        Returns:
+            (the file's id for the write log (`_file_id`), the SHA-256 of its bytes now) if
+            the file's UTF-8 text equals `after`. None if the file is missing, cannot be
+            read as a regular file, is not UTF-8 or holds another text.
+        """
+        file = self._file_id(path)
+        sha256, data = self._content_of(Path(file))
+        if sha256 is None or data is None:
+            return None
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return None
+        if _unix_line_ends(text) != _unix_line_ends(after):
+            return None
+        return file, sha256
 
     async def _note_call_begins(self, step: Step, reached: Sequence[Checkout]) -> None:
         """Enter a shell command or an edit tool call in the run's write log.
@@ -4256,6 +4285,8 @@ class Session:
           honesty checker are not asked again, and no other agent gets a remark. The
           honesty checker judges the whole file where `_check_found` says so.
         - A file with an open edit call is looked at again when that call has ended.
+        - A change to the content a person's editor reported as saved (`USER_SAVE`) goes
+          to no checker; one `log` event names it.
         - Every other change goes to the checkers of the edit route once. The remark goes
           to the command's agent, to the last agent of the file's worktree, or to the main
           agent with the words "the cause is not known".
@@ -4640,8 +4671,12 @@ class Session:
         """Do one round of a checkout's honesty review in flight (`_review_job`).
 
         A round of a checkout that the registry no longer lists ends with the answer of
-        `_gone_review`. It is checked at the start, after the plan, and before the
-        reviewer's result is applied. Such a round creates no state and applies nothing.
+        `_gone_review`. It is checked at the start, after the plan, as soon as the reviewer
+        returns, and before the reviewer's result is applied. A round that ends at one of
+        these checks applies nothing. Up to the reviewer's return it reaches the
+        checkout's state only through `_listed_state`, which creates none for a removed
+        checkout. After a removal found when the reviewer returns, it searches no
+        checkout for the users of the judged units.
 
         Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
         results were dropped because files changed while the review ran, and
@@ -4765,6 +4800,8 @@ class Session:
         finally:
             reviews.running = False
             reviews.files = ()
+        if not self._listed(checkout):
+            return _gone_review(checkout)
         if outcome.problem:
             reviews.failed = (anyio.current_time(), outcome.problem)
             await self._emit_safely(
@@ -8558,13 +8595,18 @@ class Session:
         shell command created or removed is known when the next step is judged (D251). When
         the list changed, the clients get the new worktree names (`_announce_worktrees`).
         A new worktree is only registered here. It enters the honesty scope at the first
-        step that works in it or writes into it (`_used_checkouts`).
+        step that works in it or writes into it (`_used_checkouts`). The honesty states are
+        brought up to date (`_exclude_from_states`) when the list changed or when a state
+        is kept for a root the registry no longer lists: `Checkouts.of` may have read the
+        list again by itself, and then this refresh reports no change.
         Never raises; when git cannot be asked the registry keeps what it had.
         """
         try:
             changed = await anyio.to_thread.run_sync(self.checkouts.refresh)
-            if changed:
+            known = {checkout.root for checkout in self.checkouts.all()}
+            if changed or any(root not in known for root in list(self._states)):
                 self._exclude_from_states()
+            if changed:
                 await self._announce_worktrees()
         except Exception:
             log.exception("reading the worktrees failed")
@@ -12225,6 +12267,20 @@ def _some(items: Sequence[str]) -> str:
     """
     rest = f"; and {len(items) - 5} more" if len(items) > 5 else ""
     return "; ".join(shown(one, NOTE_PATH_CHARS) for one in items[:5]) + rest
+
+
+def _unix_line_ends(text: str) -> str:
+    """Replace Windows and old Mac line ends by Unix ones.
+
+    The VSCode extension does the same before it reports a save (`normaliseLineEnds`).
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The text with no carriage return left.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _gone_review(checkout: Checkout) -> HonestyReviewResult:

@@ -624,7 +624,8 @@ export interface ViewState {
  * - `bridge.status` `{status: BridgeStatus, message?, version?}`: the bridge process changed
  *   state;
  * - `ui.link` `{state: "attached" | "reconnecting" | "lost", message, cause?}`: the bridge's
- *   `ide.link` (`cause` only with "lost");
+ *   `ide.link` (`cause` only with "lost"). For a session that ended (cause "unreachable") the
+ *   honesty settings, model, effort, reporting level and project become a fresh window's;
  * - `ui.attached` `{session_id, initialize, snapshot, events, complete, resumed?}`: the result
  *   of `ide.attach` / `ide.start`; replaces the transcript, or with `resumed` continues it
  *   (see `applyAttach`);
@@ -636,7 +637,8 @@ export interface ViewState {
  * - `ui.starting` `{title, slow}` or `{}`: a session request waits for the server / is over;
  * - `ui.busy` `{id, text}` or `{id}`: a slow action of the host (`BUSY_IDS`) runs with that
  *   text / is over; an unknown id is ignored;
- * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open;
+ * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open, and
+ *   the settings are a fresh window's as for an ended session;
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
  * - `ui.serverHelp` `{command, tool, detach, note}` or `{}`: set or clear `serverHelp`;
  * - `ui.hints` `{hints: SetupHint[]}`: replace `hints`;
@@ -739,6 +741,36 @@ function noSession(): ViewState['session'] {
   };
 }
 
+/** The parts of the state that hold the honesty settings of the attached session. */
+type HonestySettings = Pick<ViewState, 'honesty' | 'honestyStored' | 'conversation' | 'reviewAsked' | 'checkHumanEdits'>;
+
+/**
+ * Return the honesty settings of a view without a session: nothing known, nothing asked.
+ * The honesty menu then disables its entries and "Check my own saves".
+ *
+ * @returns `honesty`, `honestyStored` and `checkHumanEdits` null, no setting of a conversation,
+ *   `reviewAsked` false.
+ */
+function noHonestySettings(): HonestySettings {
+  return { honesty: null, honestyStored: null, conversation: { own: {}, honestyJudging: 'units' }, reviewAsked: false, checkHumanEdits: null };
+}
+
+/**
+ * Drop what the view shows of a session that ended or was left: its honesty settings and its
+ * model, effort, reporting level and project become those of a fresh window
+ * (`initialViewState`). The rest of the state is not touched.
+ *
+ * @param state The state (not modified).
+ * @param keep The session fields that stay: `sessionId`, `claudeSessionId` and `workspace`
+ *   are taken from `state.session` where named; every other field is `noSession()`'s.
+ * @returns The new state.
+ */
+function withoutSessionSettings(state: ViewState, keep: readonly ('sessionId' | 'claudeSessionId' | 'workspace')[]): ViewState {
+  const session: ViewState['session'] = noSession();
+  for (const key of keep) session[key] = state.session[key];
+  return { ...state, ...noHonestySettings(), session };
+}
+
 /**
  * Create the empty state shown before the bridge has started.
  *
@@ -756,11 +788,7 @@ export function initialViewState(): ViewState {
     permissionMode: null,
     pause: { paused: false, until: null },
     statusbar: STATUSBAR_OFF,
-    honesty: null,
-    honestyStored: null,
-    conversation: { own: {}, honestyJudging: 'units' },
-    reviewAsked: false,
-    checkHumanEdits: null,
+    ...noHonestySettings(),
     starting: null,
     busy: [],
     usage: { rateLimits: [], costUsd: null, numTurns: 0, context: null },
@@ -915,8 +943,21 @@ export function deniedNote(note: string): string {
  * @returns The answer without calu's frame; the whole note if it has another form.
  */
 export function answerFromNote(note: string): string {
-  const match = /^The user answered your question: ([\s\S]*?)\nThe AskUserQuestion call itself was not run;/.exec(note);
+  const match = ANSWER_NOTE.exec(note);
   return match ? match[1] : note;
+}
+
+/** calu's frame around the user's answer in the note of a question (`answerFromNote`). */
+const ANSWER_NOTE = /^The user answered your question: ([\s\S]*?)\nThe AskUserQuestion call itself was not run;/;
+
+/**
+ * Tell whether the note of an `escalation.resolved` event of a question carries an answer.
+ *
+ * @param note The event's note.
+ * @returns True if the note has calu's frame around an answer (`answerFromNote`).
+ */
+function isAnswerNote(note: string): boolean {
+  return ANSWER_NOTE.test(note);
 }
 
 /**
@@ -1674,11 +1715,14 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       if (status !== 'lost') return next;
       // The session can no longer be reached: nothing is streaming, and nothing can be decided
       // until it is attached again (the cards stay open, see `unpendEscalations`).
-      return {
+      const lost: ViewState = {
         ...finishStreaming(unpendEscalations(next)),
         sessions: { ...next.sessions, attachedId: null },
         queue: [],
       };
+      // A session that ended shows no settings any more; its conversation stays known for
+      // `/start`. Another loss keeps them: the same session may be attached again.
+      return cause === 'unreachable' ? withoutSessionSettings(lost, ['sessionId', 'claudeSessionId', 'workspace']) : lost;
     }
     case 'ui.attached':
       return applyAttach(state, p);
@@ -1704,11 +1748,10 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return { ...state, busy };
     }
     case 'ui.detached': {
-      const next = finishStreaming(cancelOpenEscalations(state));
+      const next = withoutSessionSettings(finishStreaming(cancelOpenEscalations(state)), ['workspace']);
       return {
         ...next,
         link: { status: 'detached' },
-        session: { ...noSession(), workspace: next.session.workspace },
         sessions: { ...next.sessions, attachedId: null },
         queue: [],
       };
@@ -1990,10 +2033,12 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       // calu reports a question closed by an answer as "deny" (the AskUserQuestion call itself
       // does not run) with the text Claude receives as the note. The card shows such a question
       // as answered. This holds also after a replay, and when another client answered: then no
-      // `ui.decisionPending` of this view recorded the answer.
+      // `ui.decisionPending` of this view recorded the answer. A question that was declined is
+      // a "deny" without an answer of this view and without the answer's frame in the note.
       const question = old.questions.length > 0;
-      const answered = decided !== 'cancelled' && (question || old.answer !== undefined);
       const raw = str(e.note) ? e.note : null;
+      const declined = question && decided === 'deny' && old.answer === undefined && !(raw !== null && isAnswerNote(raw));
+      const answered = decided !== 'cancelled' && (question || old.answer !== undefined) && !declined;
       const answer = old.answer ?? (answered && raw !== null ? answerFromNote(raw) : undefined);
       const own = raw !== null && !answered ? deniedNote(raw) : raw;
       const note = own ? own : null;

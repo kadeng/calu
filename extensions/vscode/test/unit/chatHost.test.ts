@@ -572,6 +572,43 @@ describe('ChatHost', () => {
     core.dispose();
   });
 
+  it('/start resumes the conversation of the stopped session, or the one named, in this folder', async () => {
+    const attach = { ...ATTACH, snapshot: { state: 'stopped', workspace: '/w', claude_session_id: 'C1' } };
+    const { bridge, host, script } = await started({ 'ide.attach': () => attach, 'ide.start': () => ({ ...ATTACH, session_id: 's2' }) });
+    await host.handle({ type: 'startConversation' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C1' });
+    expect(host.sessions.attachedId).toBe('s2');
+    expect(script.asked).toEqual([]);
+    // s2 runs: the person is asked first (and confirms here).
+    await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
+    expect(script.asked).toEqual(['calu: take up the conversation C9?']);
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C9' });
+    host.dispose();
+  });
+
+  it('/start asks first while the attached session runs, and needs a conversation', async () => {
+    const running = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const { bridge, host, script } = await started({ 'ide.attach': () => running, 'ide.start': () => ({ ...ATTACH, session_id: 's2' }) }, { confirm: false });
+    await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
+    expect(script.asked).toEqual(['calu: take up the conversation C9?']);
+    expect(bridge.last('ide.start')).toBeUndefined();
+    await host.handle({ type: 'detach' });
+    await host.handle({ type: 'startConversation' });
+    expect(script.asked[1]).toBe('calu: this chat has no conversation to take up. /start <conversation id> names one.');
+    expect(bridge.last('ide.start')).toBeUndefined();
+    host.dispose();
+  });
+
+  it('does not store "Check my own saves" without an attached session', async () => {
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', project: 'demo' } };
+    const { bridge, view, host } = await started({ 'ide.attach': () => attach });
+    view.dispatch({ method: 'ui.link', params: { state: 'lost', cause: 'unreachable', message: 'the session ended' } });
+    await host.handle({ type: 'setCheckHumanEdits', value: true });
+    expect(bridge.last('ide.settings.set')).toBeUndefined();
+    expect(view.state.checkHumanEdits).toBeNull();
+    host.dispose();
+  });
+
   it('leaves the platform its own messages', async () => {
     const handled: string[] = [];
     const { host } = await started();

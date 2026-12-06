@@ -7,6 +7,7 @@
  *                     running session      ──► ide.attach {session}
  *                     stored conversation  ──► ide.start {kind: "resume" | "fork", claude_session_id}
  *                     New session…         ──► newSession()
+ *     resumeConversation()                   ──► ide.start {kind: "resume", claude_session_id}
  *     forkBefore()  user message of the chat ──► ide.start {kind: "resume", fork_before_turn}
  *     forkConversation()                     ──► ide.start {kind: "fork"}
  *     newSession()  nothing is asked ──► ide.start {kind: "new"}
@@ -211,7 +212,18 @@ export class Sessions {
     if (chosen.choice.kind === 'new') await this.newSession();
     else if (chosen.choice.kind === 'attach') await this.attach(chosen.choice.sessionId);
     else if (chosen.fork) await this.fork(chosen.choice.claudeSessionId);
-    else await this.start({ kind: 'resume', claude_session_id: chosen.choice.claudeSessionId }, 'Resuming the conversation');
+    else await this.resumeConversation(chosen.choice.claudeSessionId);
+  }
+
+  /**
+   * Take a stored conversation up again in a new session in the workspace. A session of this
+   * server that runs in the workspace stops then (`serve.one_session_per_directory`).
+   *
+   * @param claudeSessionId Claude Code's id of the conversation.
+   * @returns True if the session started and is attached; failures are shown to the user.
+   */
+  resumeConversation(claudeSessionId: string): Promise<boolean> {
+    return this.start({ kind: 'resume', claude_session_id: claudeSessionId }, 'Resuming the conversation');
   }
 
   /**

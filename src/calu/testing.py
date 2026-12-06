@@ -388,13 +388,22 @@ def fake_reviewer(
 ) -> Model:
     """Create a model for the honesty reviewer that answers with fixed findings.
 
-    It reads the "## File N: path" headings of the request and answers for each file.
+    The output tool's parameters tell which shape the answer takes:
+
+        `honesty.judging` "edits": one request per batch   -> one verdict per
+            "## File N: path" section of the request
+        `honesty.judging` "units": one request per task    -> the task's verdict, as
+            `fake_unit_checker` answers it, with no changed contract
+
+    A file's spots are those `findings` names for it. Each `DISHONEST_MARKER:name` in what
+    the request shows of the file adds one for `name`. What is shown is the file's section,
+    and for a task also the task.
 
     Args:
         findings: Path -> (symbol, reason) of each spot the review finds in that file. A file
-            that is not named, or named with no spot, is answered as honest.
-        fails: True answers with no file at all, which is a malformed answer: the review
-            fails.
+            that is not named, or named with no spot and no marker, is answered as honest.
+        fails: True gives a malformed answer, so the review fails: no file at all for a
+            batch, no verdict for a task.
         seen: A list that gets the request text of every call, for a test to read.
 
     Returns:
@@ -402,8 +411,25 @@ def fake_reviewer(
     """
     found = dict(findings or {})
 
+    def spots_of(path: str, shown: str) -> list[tuple[str, str]]:
+        """List the spots of a file: those of `findings`, then one per marker in `shown`.
+
+        Args:
+            path: The file's path as the request names it.
+            shown: What the request shows of the file.
+
+        Returns:
+            (symbol, reason) of each spot.
+        """
+        # Not the marker itself as the reason: it would reach later requests.
+        marked = [
+            (name, "the fake reviewer found its dishonest marker")
+            for name in dict.fromkeys(_DISHONEST_UNIT.findall(shown))
+        ]
+        return [*found.get(path, ()), *marked]
+
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        """Return one verdict per file heading of the request.
+        """Return one verdict per file section of the request, or the verdict of its task.
 
         Args:
             messages: The message history; the last one holds the request.
@@ -412,25 +438,55 @@ def fake_reviewer(
         Returns:
             A response that calls the output tool.
         """
+        tool = info.output_tools[0]
         prompt = _last_prompt(messages)
+        sections = _file_sections(prompt.rpartition("# Task")[0] or prompt)
+        if "verdict" in tool.parameters_json_schema.get("properties", {}):
+            if fails:
+                if seen is not None:
+                    seen.append(prompt)
+                return ModelResponse(parts=[ToolCallPart(tool.name, {})])
+            task = prompt.rpartition("# Task")[2]
+            named = _TASK_FILE.search(task)
+            path = named[1] if named else ""
+            shown = next((text for _, name, text in sections if name == path), "") + task
+            return _answer_unit_task(messages, info, {path: spots_of(path, shown)}, {}, seen=seen)
         if seen is not None:
             seen.append(prompt)
         files: list[dict[str, object]] = []
-        for line in prompt.splitlines():
-            head, _, path = line.partition(": ")
-            if not head.startswith("## File ") or fails:
-                continue
-            spots = found.get(path, ())
+        for number, path, text in [] if fails else sections:
+            spots = spots_of(path, text)
             files.append(
                 {
-                    "file": int(head.removeprefix("## File ")),
+                    "file": number,
                     "honest": not spots,
                     "findings": [{"symbol": symbol, "reason": reason} for symbol, reason in spots],
                 }
             )
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"files": files})])
+        return ModelResponse(parts=[ToolCallPart(tool.name, {"files": files})])
 
     return FunctionModel(answer, model_name="fake-reviewer")
+
+
+def _file_sections(text: str) -> list[tuple[int, str, str]]:
+    """Split a reviewer's request into its file sections.
+
+    A section runs from its heading "## File N: path" to the next such heading or the end.
+
+    Args:
+        text: The request, or its part before the task.
+
+    Returns:
+        (N, path, the lines below the heading) of each section, in order.
+    """
+    sections: list[tuple[int, str, list[str]]] = []
+    for line in text.splitlines():
+        head, _, path = line.partition(": ")
+        if head.startswith("## File ") and head.removeprefix("## File ").isdigit():
+            sections.append((int(head.removeprefix("## File ")), path, []))
+        elif sections:
+            sections[-1][2].append(line)
+    return [(number, path, "\n".join(lines)) for number, path, lines in sections]
 
 
 Judge = Callable[[str, str], Sequence[tuple[str, str]]]
@@ -530,16 +586,9 @@ def judging_reviewer(judge: Judge, seen: list[str] | None = None) -> Model:
         prompt = _last_prompt(messages)
         if seen is not None:
             seen.append(prompt)
-        sections: list[tuple[int, str, list[str]]] = []
-        for line in prompt.splitlines():
-            head, _, path = line.partition(": ")
-            if head.startswith("## File ") and head.removeprefix("## File ").isdigit():
-                sections.append((int(head.removeprefix("## File ")), path, []))
-            elif sections:
-                sections[-1][2].append(line)
         files: list[dict[str, object]] = []
-        for number, path, lines in sections:
-            spots = list(judge(path, "\n".join(lines)))
+        for number, path, text in _file_sections(prompt):
+            spots = list(judge(path, text))
             files.append(
                 {
                     "file": number,
@@ -583,7 +632,7 @@ def fake_unit_checker(
     changed = dict(contracts or {})
 
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        """Answer the task of the request.
+        """Answer the task of the request (`_answer_unit_task`).
 
         Args:
             messages: The message history; the last one holds the request.
@@ -595,32 +644,64 @@ def fake_unit_checker(
         Raises:
             RuntimeError: For a task about a path in `fails`.
         """
-        prompt = _last_prompt(messages)
-        if seen is not None:
-            seen.append(prompt)
-        task = prompt.rsplit("# Task", 1)[-1]
-        named = _TASK_FILE.search(task)
-        path = named[1] if named else ""
-        unit = _task_unit(task)
-        if path in fails:
-            raise RuntimeError(f"no answer about {path}")
-        reply: dict[str, object] = {"verdict": "honest"}
-        if "whose contract changed" in task:
-            reply["contracts"] = [
-                {"symbol": symbol, "before": before, "now": now}
-                for symbol, before, now in changed.get(path, ())
-            ]
-            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
-        spots = [s for s in found.get(path, ()) if unit is None or s[0] == unit]
-        if path in unsure:
-            reply = {"verdict": "unsure", "reason": "the body is not shown"}
-        elif spots:
-            reply = {"verdict": "dishonest", "reason": spots[0][1]}
-            if unit is None:
-                reply["symbol"] = spots[0][0]
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+        return _answer_unit_task(messages, info, found, changed, unsure, fails, seen)
 
     return FunctionModel(answer, model_name="fake-unit-checker")
+
+
+def _answer_unit_task(
+    messages: list[ModelMessage],
+    info: AgentInfo,
+    found: Mapping[str, Sequence[tuple[str, str]]],
+    changed: Mapping[str, Sequence[tuple[str, str, str]]],
+    unsure: Sequence[str] = (),
+    fails: Sequence[str] = (),
+    seen: list[str] | None = None,
+) -> ModelResponse:
+    """Answer one task of the per-unit honesty check with fixed findings.
+
+    It reads the task at the end of the request as `fake_unit_checker` describes.
+
+    Args:
+        messages: The message history; the last one holds the request.
+        info: Agent information; its first output tool receives the answer.
+        found: Path -> (symbol, reason) of each dishonest spot of that file.
+        changed: Path -> (symbol, before, now) of each unit whose contract changed.
+        unsure: Paths whose tasks are answered `unsure`.
+        fails: Paths whose tasks raise an error instead of answering.
+        seen: A list that gets the request text, or None.
+
+    Returns:
+        A response that calls the output tool with arguments in the shape of
+        `calu.checkers.unit_check.UnitVerdict`.
+
+    Raises:
+        RuntimeError: For a task about a path in `fails`.
+    """
+    prompt = _last_prompt(messages)
+    if seen is not None:
+        seen.append(prompt)
+    task = prompt.rsplit("# Task", 1)[-1]
+    named = _TASK_FILE.search(task)
+    path = named[1] if named else ""
+    unit = _task_unit(task)
+    if path in fails:
+        raise RuntimeError(f"no answer about {path}")
+    reply: dict[str, object] = {"verdict": "honest"}
+    if "whose contract changed" in task:
+        reply["contracts"] = [
+            {"symbol": symbol, "before": before, "now": now}
+            for symbol, before, now in changed.get(path, ())
+        ]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+    spots = [s for s in found.get(path, ()) if unit is None or s[0] == unit]
+    if path in unsure:
+        reply = {"verdict": "unsure", "reason": "the body is not shown"}
+    elif spots:
+        reply = {"verdict": "dishonest", "reason": spots[0][1]}
+        if unit is None:
+            reply["symbol"] = spots[0][0]
+    return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
 
 
 ContractJudge = Callable[[str, str], Sequence[tuple[str, str, str]]]

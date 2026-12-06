@@ -370,6 +370,50 @@ describe('link and files', () => {
     expect(applyEvent(attached, ev('bridge.status', { status: 'exited', message: 'gone' })).link.status).toBe('detached');
   });
 
+  it('shows the settings of a fresh window once the attached session ended or was left', () => {
+    const fresh = initialViewState();
+    const attached = applyEvents(fresh, [
+      ev('bridge.status', { status: 'running' }),
+      ev('ui.attached', {
+        session_id: 's1',
+        snapshot: {
+          state: 'idle',
+          workspace: '/w',
+          project: 'demo',
+          claude_session_id: 'C1',
+          model: 'sonnet',
+          effort: 'high',
+          report_verbosity: 'technical',
+          honesty: { mode: 'enforce', marks: 1 },
+          conversation_settings: { own: { 'honesty.mode': 'enforce', 'claude.effort': 'high' }, honesty_judging: 'edits' },
+        },
+        events: [],
+      }),
+      ev('ui.honestyStored', { mode: 'track' }),
+      ev('ui.checkHumanEdits', { value: false }),
+      ev('ui.reviewAsked', { asked: true }),
+    ]);
+    expect(attached.honesty).not.toBeNull();
+    const settings = (s: typeof fresh) => ({
+      honesty: s.honesty,
+      honestyStored: s.honestyStored,
+      conversation: s.conversation,
+      checkHumanEdits: s.checkHumanEdits,
+      reviewAsked: s.reviewAsked,
+      model: s.session.model,
+      effort: s.session.effort,
+      reportVerbosity: s.session.reportVerbosity,
+      project: s.session.project,
+    });
+    const ended = applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'unreachable', message: 'the session ended' }));
+    expect(settings(ended)).toEqual(settings(fresh));
+    // The conversation stays known: `/start` takes it up again.
+    expect(ended.session).toMatchObject({ sessionId: 's1', claudeSessionId: 'C1', workspace: '/w' });
+    expect(settings(applyEvent(attached, ev('ui.detached')))).toEqual(settings(fresh));
+    // A link that is given up for another reason keeps them: the same session may come back.
+    expect(settings(applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'closed', message: 'gone' })))).toEqual(settings(attached));
+  });
+
   it('shows a message for a subagent in its tab, and in Main only that it was sent', () => {
     const s = applyEvents(initialViewState(), [
       ev('agents.update', { agents: [{ agent_id: 'a1', description: 'sleeper', background: true, status: 'running' }] }),

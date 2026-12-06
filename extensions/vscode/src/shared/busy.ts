@@ -92,6 +92,7 @@ const SESSION_CHANGING: ReadonlySet<WebviewMessage['type']> = new Set<WebviewMes
   'rewindBefore',
   'forkBefore',
   'forkConversation',
+  'startConversation',
 ]);
 
 /**
@@ -100,7 +101,7 @@ const SESSION_CHANGING: ReadonlySet<WebviewMessage['type']> = new Set<WebviewMes
  *
  * @param type The message's `type`.
  * @returns True for attach, new session, switch, Retry, "Restart it" (`reattach`), Unlock,
- *   rewind and the forks.
+ *   rewind, the forks and `/start` (`startConversation`).
  */
 export function changesSession(type: WebviewMessage['type']): boolean {
   return SESSION_CHANGING.has(type);
