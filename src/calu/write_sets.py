@@ -27,9 +27,11 @@ Guarantees:
   them. Commands in different checkouts (parallel subagents in their own worktrees) do not
   overlap.
 - Each checkout has its own snapshots (D251): a command is snapshotted in every checkout it
-  belongs to (its working directory and its `cd` targets), and its write set is the union,
-  with paths relative to the session directory. The main checkout's snapshots leave out the
-  worktrees nested in it.
+  belongs to (its working directory, its `cd` targets and the paths it runs;
+  `Session.step_checkouts`), and its write set is the union, with paths relative to the
+  session directory. The main checkout's snapshots leave out the worktrees nested in it. A
+  write into another checkout by a program that only handles data (`tee ../b/x`) is not in
+  the write set: that checkout is not snapshotted for the command.
 - A failing snapshot never stops a run: it is reported, and the session goes on without write
   sets.
 - A file the user wrote through an editor while a command ran (`user_edited`, reported by

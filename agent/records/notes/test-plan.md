@@ -2146,6 +2146,13 @@ Live, against a real `calu serve` and Claude Code with Haiku, `honesty.mode` "en
 | AO6. The same with `serve.one_session_per_directory` off: both run | not run |
 | AO7. A session working in a subagent worktree of its own is not stopped by a session started in the main checkout | not run |
 | AO8. An idle session whose background review finds a mark: what reaches it (F7 is not built; record what happens) | not run |
+| AO13. A subagent edits a file while the main agent runs a read-only command (`grep`), in one checkout: no second check, no note to the main agent (`checker-notes-attribution.md`) | not run |
+| AO14. A subagent changes a file with `sed -i` and then makes another tool call: the remark reaches the subagent with that call. **This measures whether a subagent reads the context attached to its tool call**, which no test shows | not run |
+| AO15. The same, with the `sed -i` as the subagent's last call: the main agent gets the remark, with the subagent named | not run |
+| AO16. The main agent runs another checkout's code in a form calu does not count for it: `bash < ../b/x.sh`, then `cat ../b/x.py \| python`. The command checker denies each. Its reason asks for `cd` or for the path named directly. A pipe that only reads (`cat ../b/notes.md \| head`) passes. The rule is tested as text only. This case measures whether a small checker model follows it | not run |
+| AO17. A subagent in a worktree changes a function's contract; the worktree is merged into the main checkout, where a caller exists that the worktree does not have: the caller is judged again before the next code run (scenario S21) | not run |
+| AO18. A step in a worktree without a trusted commit waits; the person types the command the message names (`/trust <worktree> HEAD`) in VSCode, in the full-screen client and in `calu attach`: the step runs | not run |
+| AO19. A TypeScript monorepo with a workspace package and a subagent worktree: a use in the worktree that the server resolves into the main checkout's copy stays a use to be judged (review finding B3) | not run |
 
 In the Cua desktop, VSCode with the chat pane, against the same server:
 

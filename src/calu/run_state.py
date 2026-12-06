@@ -60,6 +60,10 @@ class PendingHonesty:
     checked: bool = False
     """True if the honesty checker judged the edit and every checker of the edit route approved
     it (agent/records/PLAN.md D224): only then does the edit verify its file."""
+    recheck_shown: tuple[int, ...] = ()
+    """The ids of the units to judge again that the honesty note of the edit's checkers showed
+    with their contract (`HonestySnapshot.recheck_shown`). A verified edit settles only these
+    (`HonestyState.record_edit`)."""
     clean_commit: bool = False
     """True for a plain `git commit` that the gate decided while the honesty state was clean."""
     head_before: str | None = None

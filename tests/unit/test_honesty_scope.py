@@ -574,12 +574,14 @@ def test_a_staged_content_in_the_stored_trust_needs_the_working_file_to_have_it(
     """Rule 10 of requirement 109. The stored trust holds the staged content and the working
     file's content. The working file differs from the index, so the staged content does not
     count: it was verified somewhere, but the code of this checkout was judged with the
-    working file. Staging the working file settles it, and a commit of the staged content is
-    not certified."""
+    working file. A commit of the staged content is not certified. Staging the working file
+    settles it."""
     state = staged_case(repo, "# staged\n", "# working\n")
     found = state.unreviewed()
     assert found.paths == ("README",) and found.restage == ("README",)
     assert "not verified: README" in state.uncertified(commit_index(repo))
+    git(repo, "add", "README")
+    assert state.unreviewed() == Unreviewed()
 
 
 def test_a_staged_content_below_sufficient_trust_here_counts_by_its_stored_row(
@@ -833,13 +835,22 @@ async def test_a_write_into_another_checkout_is_reviewed_there(repo: Path) -> No
 
 async def test_a_measured_write_set_brings_its_checkouts_into_the_scope(repo: Path) -> None:
     """S3: a measured write set names a file of a worktree outside the scope. The worktree
-    enters the scope and its review is due."""
+    enters the scope. Its root is among the written roots, and once the session notes the
+    change of those roots (`_note_change`, as `_apply_honesty` does), its background review
+    is due."""
     await leave_foreign_worktree(repo)
-    session, _rec, _store = await session_on(repo, [], judging="units")
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
-    roots = await session._written_roots("call", None, (EXTRA, "README"))  # pyright: ignore[reportPrivateUsage]
-    assert roots == [(repo / OLD).resolve(), repo.resolve()]
-    assert (repo / OLD).resolve() in states(session)
+    session, _rec, _store = await session_on(repo, [], judging="units", settle_s=3600)
+    old = (repo / OLD).resolve()
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        roots = await session._written_roots("call", None, (EXTRA, "README"))  # pyright: ignore[reportPrivateUsage]
+        assert roots == [old, repo.resolve()]
+        assert old in states(session)
+        assert not session._review_pending([old])  # pyright: ignore[reportPrivateUsage]
+        await session._note_change(roots)  # pyright: ignore[reportPrivateUsage]
+        assert session._review_pending([old])  # pyright: ignore[reportPrivateUsage]
+        await session.stop()
 
 
 @pytest.mark.parametrize(
@@ -863,10 +874,12 @@ async def test_only_a_tool_that_can_write_project_files_schedules_a_review(
     assert reviews == ([{repo.resolve()}] if reviewed else [])
 
 
-def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
+async def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
     """S3: calu's own output (the trace directory) and the files of
-    `honesty.excluded_extensions` are not among the contents. So a command during which
-    only the session trace grew changed nothing, and schedules no review.
+    `honesty.excluded_extensions` are not among the contents. So when only such a file
+    changes during a command, the command changed nothing and schedules no review. A
+    session shows it: a command that writes only `notes.md` schedules none, one that writes
+    `README` schedules the review of the main checkout.
 
     The tracked `.gitignore` is not among them either: it is a hidden file, which
     `honesty.exclude_hidden` leaves out by default.
@@ -886,6 +899,13 @@ def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
     (repo / "agent" / "traces" / "session_001.md").write_text("# trace\nmore\n", encoding="utf-8")
     (repo / "agent" / "traces" / "tool.py").write_text("x = 2\n", encoding="utf-8")
     assert state.contents() == before
+    notes = bash("echo more >> notes.md", writes={"notes.md": "# notes\nmore\n"})
+    reviews, _session = await reviews_of(repo, [notes], prepare=False)
+    assert reviews == []
+    touched, _session = await reviews_of(
+        repo, [bash("echo >> README", writes={"README": "x\n"})], prepare=False
+    )
+    assert touched == [{repo.resolve()}], "the session schedules a review for a counted file"
 
 
 def test_an_unchanged_file_is_not_opened_again(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

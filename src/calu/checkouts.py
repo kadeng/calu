@@ -245,21 +245,26 @@ def parse_worktrees(output: bytes) -> list[tuple[Path, str]]:
 
     Returns:
         (path, branch without `refs/heads/`, "" if detached) per worktree, in git's order (the
-        repository's main worktree first). A record without a `worktree` field is skipped.
+        repository's main worktree first). A record without a `worktree` field is skipped,
+        and so is a record git marks `prunable`: its directory is gone, and only
+        `git worktree prune` has not removed the record yet.
     """
     found: list[tuple[Path, str]] = []
     path: Path | None = None
     branch = ""
+    prunable = False
     for field in [*output.split(b"\0"), b""]:
         text = os.fsdecode(field)
         if not text:
-            if path is not None:
+            if path is not None and not prunable:
                 found.append((path, branch))
-            path, branch = None, ""
+            path, branch, prunable = None, "", False
         elif text.startswith("worktree "):
             path = Path(text.removeprefix("worktree "))
         elif text.startswith("branch "):
             branch = text.removeprefix("branch ").removeprefix("refs/heads/")
+        elif text == "prunable" or text.startswith("prunable "):
+            prunable = True
     return found
 
 
@@ -360,7 +365,8 @@ class Checkouts:
 
         The checkout whose root is the session directory or the nearest parent of it is the
         main checkout's repository root; every other worktree git names is one of `others`.
-        A worktree whose directory is gone (`prunable`) is kept while git lists it.
+        A worktree whose directory is gone is no checkout: git marks it `prunable`
+        (`parse_worktrees`), and a listed directory that does not exist is left out too.
 
         Side effects: replaces `others` and the top directory of the main checkout's repository
         (`_top`), which `of` uses for paths outside the session directory. When git cannot be
@@ -382,7 +388,11 @@ class Checkouts:
             return False
         if done.returncode != 0:
             return False
-        listed = [(_resolved(path), branch) for path, branch in parse_worktrees(done.stdout)]
+        listed = [
+            (_resolved(path), branch)
+            for path, branch in parse_worktrees(done.stdout)
+            if path.is_dir()
+        ]
         own = [root for root, _branch in listed if _within(self.workspace, root)]
         top = max(own, key=lambda root: len(root.parts), default=None)
         others = tuple(

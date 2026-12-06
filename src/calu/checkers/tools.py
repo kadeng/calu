@@ -648,7 +648,10 @@ class CodeTools:
         """Yield the project-relative paths of the files a checker may read.
 
         Blocking (directory listings): iterate it in a worker thread. Directories of
-        `SKIP_DIRS` are left out. A symbolic link to a directory is never walked into. A link
+        `SKIP_DIRS` are left out, and so is a directory that holds a `.git` of its own: a git
+        worktree nested in the checkout (requirement 109, rule 4), a submodule or another
+        repository. A file there can still be read by its name (`read_lines`). A symbolic
+        link to a directory is never walked into. A link
         to a file is yielded only if `_confine_own` accepts it, like every other entry. So nothing
         outside the project and nothing the read deny lists cover is yielded. At most
         `MAX_SCAN` files are visited, so one call cannot walk a huge tree.
@@ -681,7 +684,10 @@ class CodeTools:
                     parts = tuple(relative.split("/"))
                     if entry.is_dir(follow_symlinks=False):
                         on_the_way = parts == base[: len(parts)] or parts[: len(base)] == base
-                        if entry.name not in SKIP_DIRS and on_the_way:
+                        # A directory with its own `.git` is a checkout of its own (a nested
+                        # worktree) or another repository: its code is not this checkout's.
+                        own_git = os.path.lexists(os.path.join(entry.path, ".git"))
+                        if entry.name not in SKIP_DIRS and on_the_way and not own_git:
                             pending.append(relative)
                         continue
                     if parts[: len(base)] != base or len(parts) <= len(base):

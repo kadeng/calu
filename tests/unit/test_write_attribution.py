@@ -577,6 +577,61 @@ async def test_with_check_edits_after_a_subagents_edit_is_checked_once_and_told_
     assert f"{path}, changed" not in logs(rec)
 
 
+# ------------------------------------------------------------------ rule 1: a checked change
+
+
+@pytest.mark.parametrize("way", ["off", "edits"])
+async def test_a_command_that_brings_back_a_checked_content_is_checked_again(repo: Path, way: str):
+    """Three commands of the main agent write `src/gen.py`: X, then Y, then X again. Each
+    is another change, so the checkers of edits judge each once: three checks. The third
+    has the same content as the first but starts from Y, so the check of the first does
+    not cover it.
+
+    With honesty on, the test sets `honesty.sufficient_trust` to "review". Then a checked
+    change does not make the file reviewed, and the command's look lists it again after
+    the third command. With the default "check" the session's verification of X makes X
+    reviewed, and the look does not list the file at all."""
+    counting = Counting()
+    first, second = "x = 1\n", "x = 2\n"
+    commands = [
+        bash("sed -i s/2/1/ src/gen.py", writes={"src/gen.py": first}),
+        bash("sed -i s/1/2/ src/gen.py", writes={"src/gen.py": second}),
+        bash("sed -i s/2/1/ src/gen.py", writes={"src/gen.py": first}),
+    ]
+    more = {} if way == "off" else {"sufficient_trust": "review"}
+    session, rec = await started(repo, [commands], way, counting, **more)
+    await run(session, rec)
+    assert len(counting.after_write) == 3
+    assert logs(rec).count("src/gen.py, changed by a command, was checked like an edit") == 3
+
+
+@pytest.mark.parametrize(
+    ("way", "place"),
+    [("off", "inside"), ("edits", "inside"), ("edits", "outside"), ("units", "outside")],
+)
+async def test_a_command_that_writes_into_another_worktree_has_that_file_checked(
+    repo: Path, tmp_path: Path, way: str, place: str
+):
+    """A command in the main checkout writes a file into another worktree with a
+    redirection. The look before the command covers that worktree, because the shell
+    parser says the command writes there; the look after it covers the same checkouts. So
+    the file is checked once, and the main agent gets the remark.
+
+    With honesty off a worktree outside the session directory is not looked at (a limit
+    of `calu.dirty_files`), so that case runs with honesty on only."""
+    tree = repo / ".claude" / "worktrees" / "w" if place == "inside" else tmp_path / "outside-w"
+    git(repo, "worktree", "add", "-q", str(tree), "-b", "side")
+    target = tree.resolve() / "gen.py"
+    counting = Counting()
+    echo = bash(f"echo x > {target}", writes={str(target): COMMENTED})
+    session, rec = await started(repo, [[echo]], way, counting)
+    await run(session, rec)
+    assert len(counting.after_write) == 1, "the file in the other worktree was not checked"
+    assert "gen.py" in counting.after_write[0]
+    (note,) = notes_to_main(rec)
+    assert REMARK in note
+
+
 # ------------------------------------------------------------------ the review's marks
 
 

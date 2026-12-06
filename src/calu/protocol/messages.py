@@ -370,6 +370,8 @@ class HonestyTrustParams(BaseModel):
     not remembered), and that commit is recorded as trusted with the source "user" and the
     client's name. With `path`:
     the SHA-256 of that file's present content is recorded the same way, and `rev` is ignored.
+    The file is watched from then on, and its worktree enters the session's honesty scope, so
+    that worktree is reviewed and counted from then on.
     The session then looks up its baseline again and sends `honesty.update`. Result:
     `HonestyTrustResult`; a `rev` that names no commit and a file that cannot be read are
     errors.

@@ -52,10 +52,12 @@ ESCALATION_RESOLVED = "escalation_resolved"
 """Channel of escalations resolved by an operator."""
 
 TRUST_CHANGED = "trust_changed"
-"""Channel of changes to the trusted commits and trusted file contents (migration 0029)."""
+"""Channel of changes to the trusted commits and trusted file contents (created in
+`0001_baseline.sql`; the payload's keys are those of migration 0013)."""
 
 SESSION_REQUESTED = "session_requested"
-"""Channel of new requests for a session, which `calu serve` answers (migration 0032)."""
+"""Channel of new requests for a session, which `calu serve` answers (created in
+`0001_baseline.sql`)."""
 
 ARC_MESSAGE = "arc_message"
 """Channel of new messages in ARC's chat channels, payload `{"channel_id", "id"}`

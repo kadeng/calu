@@ -67,15 +67,17 @@ def found(log: WriteLog, before: str, now: str, *, root: Path | None = ROOT) -> 
     return attribute(log, file=FILE, root=root, before=before, now=now, command="cmd")
 
 
-def test_rule_1_a_content_that_was_checked_is_skipped():
-    """A content noted as checked is nobody's change, whatever else the log holds. A
-    check that failed takes the note back, and the content is attributed again."""
+def test_rule_1_a_change_that_was_checked_is_skipped():
+    """A change noted as checked is nobody's change, whatever else the log holds. The
+    same content reached from another content is another change and is attributed. A
+    check that failed takes the note back, and the change is attributed again."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
-    log.note_checked(FILE, "n")
+    log.note_checked(FILE, "b", "n")
     assert found(log, "b", "n").cause is Cause.CHECKED
     assert found(log, "b", "other").cause is Cause.COMMAND
-    log.forget_checked(FILE, "n")
+    assert found(log, "y", "n").cause is Cause.COMMAND
+    log.forget_checked(FILE, "b", "n")
     assert found(log, "b", "n").cause is Cause.COMMAND
 
 
@@ -255,19 +257,19 @@ def test_without_the_commands_record_and_without_a_last_agent_the_cause_is_unkno
 
 def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
     """The log keeps `CALLS_KEPT` edit calls and commands and `CONTENTS_KEPT` checked
-    contents. The oldest go first, and what was dropped no longer explains or skips."""
+    changes. The oldest go first, and what was dropped no longer explains or skips."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "b", "n")
-    log.note_checked(FILE, "seen")
+    log.note_checked(FILE, "b", "seen")
     assert found(log, "b", "n").cause is Cause.EDITS
     for number in range(CALLS_KEPT):
         edit(log, f"x{number}", "p", "q", file="/project/other.py")
     assert len(log.edits) == CALLS_KEPT and "e" not in log.edits
     assert found(log, "b", "n").cause is Cause.COMMAND
     for number in range(CONTENTS_KEPT):
-        log.note_checked(FILE, f"c{number}")
-    assert len(log.checked) == CONTENTS_KEPT and not log.was_checked(FILE, "seen")
+        log.note_checked(FILE, "b", f"c{number}")
+    assert len(log.checked) == CONTENTS_KEPT and not log.was_checked(FILE, "b", "seen")
     for number in range(CALLS_KEPT):
         log.command_begins(f"c{number}", None, [OTHER])
         log.worked(None, [Path(f"/w{number}")])
@@ -276,12 +278,12 @@ def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
 
 
 def test_clear_empties_the_log():
-    """`clear` forgets the calls, the last agents and the checked contents."""
+    """`clear` forgets the calls, the last agents and the checked changes."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "b", "n")
     log.worked("sub", [ROOT])
-    log.note_checked(FILE, "n")
+    log.note_checked(FILE, "b", "n")
     log.clear()
     assert not log.edits and not log.commands and not log.last and not log.checked
     assert found(log, "b", "n") == Attribution(Cause.UNKNOWN)

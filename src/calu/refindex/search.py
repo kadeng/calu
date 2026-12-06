@@ -193,10 +193,13 @@ class SearchIndex:
     nested: Sequence[str] = ()
     """Directories below `root`, relative to it, that are checkouts of their own (git
     worktrees). Nothing in them is read: their code is not this checkout's."""
-    left_out: Callable[[str], bool] | None = None
+    left_out: Callable[[str, bool], bool] | None = None
     """Says whether a file, relative to `root`, is left out of the search; None leaves none
     out. A session passes what its honesty checks leave out (`HonestyState.left_out`), so
-    that the rule lives in one place."""
+    that the rule lives in one place. The second argument is True when the file comes from
+    git's list of tracked and untracked files that git does not ignore (`git ls-files
+    --cached --others --exclude-standard`), so the caller need not ask git whether it
+    ignores the file; False for a file of the walk."""
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find every place that holds the bare name of `unit`, in a worker thread.
@@ -348,7 +351,8 @@ class SearchIndex:
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return [], f"The files could not be listed ({type(exc).__name__})."
-        if done.returncode == 0:
+        listed = done.returncode == 0
+        if listed:
             names = sorted(set(os.fsdecode(done.stdout).split("\0")) - {""})
         else:
             names = []
@@ -368,7 +372,7 @@ class SearchIndex:
         if nested:
             names = [name for name in names if not name.startswith(nested)]
         if self.left_out is not None:
-            names = [name for name in names if not self.left_out(name)]
+            names = [name for name in names if not self.left_out(name, listed)]
         if len(names) > MAX_FILES:
             return names[:MAX_FILES], f"Only {MAX_FILES} of {len(names)} files were searched."
         return names, ""

@@ -42,7 +42,16 @@ names are its headings.
 | Honesty F4: fewer spurious users of a changed unit (strings, comments, unreachable units in TS/JS) | 2026-12-05 | `honesty-worktree-misattribution.md`, section 4; requirement 108 |
 | Honesty F5: stable ids, so that units to judge again can clear | 2026-12-05 | Same note, section 4 |
 | Honesty F7: late notes only for findings on code the session wrote, never for another checkout | 2026-12-05 | Same note, section 6 |
-| A subagent's or the main agent's edit-tool write is blamed on a read-only command that ran in the same moment | 2026-12-05 | Same note, section 9 |
+| Changes blamed on the wrong agent: built in commit 34d728d9, in `calu.write_log`. Two points are open, in the next two rows | 2026-12-05 | `checker-notes-attribution.md`, section 7 and "Built:"; tests in `tests/unit/test_write_log.py` and `test_write_attribution.py` |
+| Attribution, open: no run with a real Claude Code shows that a subagent reads the context attached to its tool call | 2026-12-05 | `test-plan.md`, AO13 to AO15 |
+| Attribution, open: a command in another worktree was blamed for an edit in the main checkout. The cause is not found. One guess: the command's worktree was seconds old, calu's registry did not list it yet, and calu then counts such a command for the main checkout | 2026-12-05 | `checker-notes-attribution.md`, "Built:" |
+| Honesty hardening, low priority by the owner's word. Only an agent that works against calu on purpose reaches the five items below | 2026-12-05 | `review-honesty-per-checkout.md`, "Hardening, low priority"; `honesty-per-checkout-design.md`, section 6 |
+| Hardening: a worktree directory replaced by a symbolic link moves the checkers' read root | 2026-12-05 | Same |
+| Hardening: worktree names reach text for a person unescaped | 2026-12-05 | Same |
+| Hardening: a file made untracked and ignored runs unjudged with the default exclusions | 2026-12-05 | Same |
+| Hardening: the language servers' sandbox does not hide calu's private directories. `calu_private_paths()` returns unexpanded `~` paths; one line | 2026-12-05 | Same |
+| Hardening: `confined` falls back to an unsandboxed start, and `calu doctor` starts programs it finds | 2026-12-05 | Same |
+| A commit that holds left-out files is certified, and those files count as reviewed also after the exclusion settings are switched off (review finding S5). A fix would store per certified commit which files were left out | 2026-12-05 | `honesty-per-checkout-design.md`, section 6 |
 | `calu.run` stops a session at its own end without a time limit, so a stop that hangs blocks the shutdown of `calu serve` | 2026-12-05 | `review-honesty-scope.md`, S7; PLAN D337 |
 
 **An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them

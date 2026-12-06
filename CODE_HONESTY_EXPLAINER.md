@@ -177,7 +177,7 @@ be dirty while another is clean.
   A worktree another session left behind is not checked and does not block this session
   until then.
 - **Certifying a worktree:** a step in a worktree without a trusted commit waits for you.
-  `/trust <worktree>` certifies its present commit.
+  `/trust <worktree> HEAD` certifies its present commit.
 - **What a step changed:** the review that runs in the background looks only at the checkout
   a tool call wrote to. A search, a file read or a web lookup starts no review.
 - **After a merge** the merged code is judged in the receiving checkout like any change. One

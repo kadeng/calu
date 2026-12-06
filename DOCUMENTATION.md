@@ -3318,8 +3318,9 @@ A step in a worktree waits for a person when the worktree has no trusted commit,
 in the main checkout. The message names the worktree and the command. Any checkout is
 certified in one of these ways:
 
-- `/trust <worktree>` in a client certifies that worktree's `HEAD`;
-  `/trust <worktree> <commit-or-branch>` names another commit.
+- `/trust <worktree> HEAD` in a client certifies that worktree's `HEAD`. The second word
+  may also be another commit or branch, resolved in that worktree. Type both words: a
+  client reads a single word after `/trust` as a commit or branch of the main checkout.
 - `/trust-file PATH` certifies one file's present content. The path is the one Calu shows,
   a path relative to the worktree, or an absolute path. In `honesty.judging` "units" this
   also settles the file: the code that uses it is not judged again because of it.
