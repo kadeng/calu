@@ -14,15 +14,112 @@ changelog. Everything else has its own place:
 | Ideas and wishes that are not scheduled | `agent/records/notes/backlog.md` |
 | What was built and when | `git log` |
 
-State: 2026-12-04. The owner lifted the pause on path C: the design note is written and
-step 1 of it is built (step A0). Honesty for this project was set to "enforce" again by the
-owner. The owner's installation predates the commits since `5e8e43d`'s parent: it needs a
-reinstall for the fixes of 2026-12-03 and for the Honesty card's links
-(`extensions/vscode/calu.vsix`, built 22:24 on 2026-12-03). The browser test layer was not
-run on 2026-12-03 (the owner stopped it). `git status` and `git log origin/main..HEAD` say
-what is committed and what is pushed. The owner's other sessions push to `main` too
-(design notes): fetch and merge before every push. The test container `calu-uitest` runs
-the scripted server again, with `honesty.mode` "enforce".
+State: 2026-12-06. The work of 2026-12-05 and 06 is on the branch
+`feature/session-settings-and-honesty-scope`, in the checkout `~/projects/calu3`. It is not
+on `main` yet except its first part. The section "NOW" below says what is running and what
+comes next; read it first. The owner's installation that supervises this session is older
+than all of this work: it still blames a subagent's edit on the lead's read-only command,
+and it needs a reinstall, `calu setup` (migrations 0012 and 0013) and a restart of
+`calu serve` afterwards. `git status` and `git log origin/main..HEAD` say what is committed
+and what is pushed. Other sessions push to `main` too (the clones `~/projects/calu2` and
+`~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
+channel `#calu`.
+
+## NOW: the branch `feature/session-settings-and-honesty-scope`
+
+### What it holds
+
+| Commit | Content | Records |
+|---|---|---|
+| `d038bc0b` (on `main`) | Settings a conversation holds itself; `honesty.judging` "units" by default | requirement 107, PLAN D335 |
+| `fdf257a2` | The honesty state of a session is its own; one session per directory in `calu serve` | requirement 108, D336, D337, `notes/honesty-worktree-misattribution.md`, `notes/review-honesty-scope.md` |
+| `2db8fa5a` | Honesty per checkout, isolated worktrees, language servers per checkout, the deny rule, two exclusion settings | requirement 109, D338, `notes/honesty-per-checkout-design.md` |
+| `34d728d9` | Checker notes reach the agent that made the change (`calu.write_log`); language-server fixes; the reformulation rule of the command checker | `notes/checker-notes-attribution.md`, `notes/review-honesty-per-checkout.md` |
+| `60ff2d5a` | The session and state findings of the second review | the same review note, its "Fixed:" paragraph |
+| `80691885` | After a merge the code that uses a changed contract is judged again (scenario S21) | `notes/unit-graph-scenarios.md` S21, the design note's section 6 |
+| `bd113cfb` | One sentence of the checkers' text back to its wording on `main` | |
+
+`notes/honesty-per-checkout-design.md` is the note to read: section 1 has the owner's ten
+rules, section 5 and 6 the owner's decisions on what the build and the reviews found, the
+limits, and what is not fixed on purpose.
+
+On `80691885`: 3841 unit tests passed, 6 xfailed; the database layer passed alone (367) on
+`2db8fa5a` and its touched files since; the extension has 559 tests. Nothing of the branch
+has run with a real Claude Code.
+
+### Running when this was written (uncommitted work is in the tree)
+
+1. **An Opus subagent fixes the 22 confirmed findings** of
+   `notes/honesty-review-80691885.md` (a Sonnet review with Haiku readers over every
+   changed file, read in full). Mostly docstrings. Real changes among them: the limit of the
+   checkers' tools `step_times` and `changed_files` is at least 1 (a limit of 0 returned the
+   whole list), and the question whether `Bridge._request_session` blocks a cancel while it
+   waits for the server. It appends a "Fixed:" section to that note. Check before commit:
+   no placeholder `_UNCLEAR` in the `run_paths` docstring, its `Returns` text against the
+   body, a test for the clamp that fails without it.
+2. **A Sonnet subagent verifies the 224 candidates** the first pass left unverified. It
+   appends section 5 to the same note. Expect most to be rejected: of six candidates the
+   lead read himself, none was a bug.
+
+If these two are gone after a compaction or a restart: look at `git status` and at the end
+of `notes/honesty-review-80691885.md`, run the suites, and finish what the note lists.
+
+### Next, in this order (the owner's instructions of 2026-12-05 and 06)
+
+1. Fix the honesty findings that the verification confirms. Honesty before prose.
+2. **Prose:** `notes/prose-review-80691885.md` has 984 findings. The owner chose: fix now
+   only the findings in units this branch added or changed, by an Opus subagent, sentence by
+   sentence, then an honesty re-check of the touched units. The findings in older text wait
+   for a separate pass after the push. **Never change the instructions to the checker
+   models for style** (see "To remember").
+3. Run every layer on the result: unit, database (alone), the extension (`npm run
+   check-types`, `npx vitest run`, `npm run build:pane` when the pane's sources changed).
+   Regenerate `docs/CONFIGURATION.md` and `src/calu/defaults/checkers/shipped.json`. Search
+   for leftover `TEMP-REVERT` and `MUTATION` markers. Commit, with the two review notes
+   staged by their paths.
+4. Merge `origin/main` (it has `7e6dfef1` and maybe more), run the layers again.
+5. **Push to `main`** (the owner: "When this is all done, commit and push to main"), and
+   announce it in `#calu`. Say there that the live runs come after the push.
+6. **Then an extensive test run** (the owner: "then run an extensive suite of tests,
+   including UI tests with live claude, both scripted and new scenarios. Fix what you
+   find."): every scripted layer, the browser layer, the extension's integration tests;
+   the live cases AO1 to AO19 of `notes/test-plan.md` with a real Claude Code on **Haiku
+   only**; the UI in the new desktop; new scenarios for the failure modes (a subagent
+   worktree removed in mid-session, a merge with a changed contract, a monorepo worktree,
+   three subagents editing one checkout at once). Three cases measure what no scripted test
+   shows: AO14 (does a subagent read a remark attached to its tool call), AO16 (does a small
+   checker model follow the reformulation rule), AO19 (review finding B3 in a real
+   TypeScript monorepo).
+7. Fix what the runs find, with tests, and push.
+
+### The UI test desktop for step 6
+
+`calu-uitest-3`, created 2026-12-06 from this checkout, on `127.0.0.1:56213`
+(`CALU_UITEST_NAME=calu-uitest-3 CALU_UITEST_PORT=56213` for `uitest/run.sh`,
+`uitest/desktop.py` and `uitest/stop.sh`; its share is `~/.cache/calu-uitest-3/share`).
+bubblewrap and socat are installed, user namespaces work. Not done yet: `setup-demo.sh`
+(run it after the push, it copies the working tree), VSCode's first-start dialogs, and the
+key. The owner allowed copying `ANTHROPIC_API_KEY` in, through `uitest/setup-real.sh`; add
+the container to the list of key copies in the lead's memory, and remove the key when the
+runs are over. `calu-uitest` serves `~/projects/calu2` and `calu-uitest-2` (stopped) serves
+`~/projects/calu`: leave both alone.
+
+### Other things to know about the branch
+
+- A leftover worktree `.claude/worktrees/agent-a7a2bf14b33c2abb3` (commit `6522b456`, clean,
+  from an earlier session) started the whole work: the supervising installation judges it
+  on every review. It is not this session's to remove; the owner may
+  (`git worktree remove`).
+- `main` has "units" as the default since `d038bc0b` without the scoping fixes. Until the
+  push, a session there can be blocked as this one was. The way out is "Edits" in the
+  pane's honesty menu, or `honesty.judging = "edits"` for the project.
+- After the push the owner needs: a reinstall, `sudo calu setup` (migrations 0012, 0013),
+  `calu setup --update-instructions` (the stored `command` and `edit` instructions still
+  hold the removed rule for worktrees outside the project; a text the owner edited is never
+  replaced), and a restart of `calu serve`.
+- Not fixed on purpose, each in the design note's section 6 or in `notes/backlog.md`: S3
+  (two agents edit one unit of one file), S5 (left-out files of a certified commit), the
+  hardening items, the merge gap under "edits" (E3).
 
 ## The goal (the owner, requirement 97)
 
@@ -109,7 +206,37 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   `N="$(uv run python -c 'from calu.disguise import COVER; print(COVER)')"`. Never touch
   or name a decoy folder on this machine, and never search the whole checkout or the home
   directory: search named directories.
-- **This session runs inside calu**, with `honesty.mode` "enforce":
+- **The owner's rules of 2026-12-05 and 06** (each also in the lead's memory):
+  - **Commits:** the lead may commit on his own, at points he chooses. A push to `main`
+    needs the owner's word each time; the one for this branch is given (NOW, step 5).
+  - **Instructions to the checker models are code, not prose.** Never reword them for
+    style: `src/calu/defaults/checkers/**`, the prompt strings in
+    `src/calu/defaults/instructions.py`, the notes for checkers in `src/calu/written_by.py`,
+    the briefing, tool descriptions a checker model reads. Change such a text only to change
+    what a model should do, and test it. Keep them out of every prose review.
+  - **The measure for findings:** "The honesty review and checkers do not need to cover
+    every single edge case, but they need not have any needless bugs or weaknesses that can
+    be easily fixed." A blocker is what a normal session with a cooperative agent meets. A
+    finding that needs a determined attacker past the auto mode classifier, the checkers
+    and the edit checks is hardening with low priority. Do not brief a reviewer for
+    attacker scenarios.
+  - **Take a review's results with caution.** A Haiku reader's candidate is not a finding
+    until someone read the unit. Do not report unverified candidates to the owner one by one.
+  - **Opus subagents for implementation**, by the lead's specification; Sonnet with Haiku
+    readers for the honesty and prose review; a review reads every file in full.
+  - **A test:** every claim in its name or docstring needs an assertion that fails if the
+    claim is false, and a bug fix needs a test that was seen to fail without the fix.
+  - **Reporting:** detailed, for a pair programmer: function names, entry points, design
+    decisions, paths with line numbers.
+- **Several subagents in one checkout** work when each owns named files and the brief says
+  so. Their edits were blamed on the lead's commands by the supervising installation (the
+  defect `calu.write_log` fixes): pass a substantial remark on to the subagent that owns the
+  file, and do not answer the repeats.
+- **A subagent that waits for a permission prompt** stops until the owner answers it in the
+  interface. Tell the owner which agents wait; a chat message does not answer the prompt.
+- **This session runs inside calu.** The owner set honesty to "track" and later to "not
+  tracked" for this project on 2026-12-05, because the supervising installation blocked on a
+  foreign worktree. Under "enforce" these hold:
   - Change files with the Edit and Write tools only.
   - Write a docstring in the same edit as its code, a callee before its caller, a field
     with its first use. A comment that is ahead of the code opens a mark, and a mark
@@ -140,8 +267,12 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
 ### A. What exists works without friction
 
-- **A0. NEXT, high priority: the per-unit honesty review is not sound as built**
-  (requirement 104, PLAN D331). Read `notes/units-review-soundness.md` first: it has the
+- **A0. The per-unit honesty review** (requirement 104, PLAN D331). No longer the next
+  step: the section "NOW" at the top comes first. Since 2026-12-05 "units" is the default
+  (requirement 107), a checkout is the unit of honesty (requirement 109), and the code that
+  uses a changed unit is searched in the unit's own checkout with one language server per
+  checkout. What follows describes the state before that work and is still true for the
+  review itself. Read `notes/units-review-soundness.md` first: it has the
   eight errors, each with its cause and code place, the fixes F1 to F8 with their cost,
   what has no fix at reasonable cost, and 14 test scenarios. In short:
   - A contract is the promise: name, parameters, what the documentation says (the owner).
@@ -222,7 +353,9 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
      subagent's brief must name.
   1b. **A defect found in the first real use** (`test-plan.md` AF6): a contract changed in
      a worktree marked the main checkout's callers and blocked the lead and the subagent.
-     Fixed in `Session._judge_dependents` and `_nested_worktree_of`. The owner's
+     Fixed then in `Session._judge_dependents` and `_nested_worktree_of`; on the branch of
+     "NOW" that code is replaced by one search per checkout (`_dependents_index(checkout,
+     path)`), and `_nested_worktree_of` is gone. The owner's
      installation has the fix only after the next reinstall. **Until then the owner has
      set `honesty.mode` to "track" for this project** (2026-12-03), so marks block
      nothing; the owner sets it back to "enforce" after the reinstall. The appeal of the
@@ -341,6 +474,29 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
 
 ## Waiting for the owner
 
+- **Choices of Claude's on the branch of "NOW" that the owner has not confirmed one by
+  one.** The owner said on 2026-12-05 to plan and implement as Claude would recommend; each
+  of these is small to change:
+  - A person's `/trust` of the new HEAD stands for a merge and drops the settled entries the
+    move created.
+  - Attribution rule "4a": when no other agent's command ran in the file's checkout, the
+    change is the command's own and is worded "a shell command of yours".
+  - Review finding S8: the combined search answer stays "complete" with the language
+    server's problem named.
+  - S3 stays a documented limit.
+  - A move of HEAD made of commits and amends alone creates no settled entries; the reflog
+    decides.
+  - TypeScript in this repository uses TypeScript 7's own language server (`tsc --lsp`);
+    typescript-language-server cannot start with TypeScript 7. The owner left the question
+    unanswered.
+  - The "not covered" part of the checkers' text on other checkouts is a list with examples
+    (`diff`, `cp`, `git -C`, `git merge`, `git log`), where `main` had one sentence. The
+    examples add information for the model, so it was not reverted with the one sentence
+    that was. The owner may want the single sentence back.
+  - `/honesty` in the full-screen client still stores the setting; the pane and VSCode set
+    it for the conversation.
+- The prose findings in text older than the branch (`notes/prose-review-80691885.md`): a
+  separate pass after the push, by the owner's choice.
 - The owner's own test of the VSCode work (item 2 of "In flight").
 - ARC's wake-up tags (`notes/arc-design.md`, section 13): whether a tag also wakes a member
   whose `wake` is `off`. Ask when ARC is taken up.
