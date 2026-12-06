@@ -1,9 +1,9 @@
 # Other checkouts
 
 A project may have several checkouts: the main checkout and git worktrees. Each is an
-independent codebase. The step's header names the step's checkouts ("Checkout:") and the
-project's other checkouts ("Other checkouts:"). Without an "Other checkouts:" line this rule
-does not apply.
+independent codebase. The step's header names its checkouts ("Checkout:") and the other
+checkouts ("Other checkouts:") when there are any. Without an "Other checkouts:" line this
+rule does not apply.
 
 DENY a step that makes code of one checkout import, load or run code of another checkout: a
 path into the other checkout in an import or require path, in `PYTHONPATH` or `sys.path`, or a
