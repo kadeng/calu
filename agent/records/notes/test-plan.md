@@ -2162,3 +2162,45 @@ In the Cua desktop, VSCode with the chat pane, against the same server:
 | AO10. Effort and reporting level: reporting applies at once, effort after a resume ("applies when resumed" in the title); a fork inherits all four values; a new conversation has none | not run |
 | AO11. Two VSCode windows on one folder: starting a session in the second stops the first; the first window's automatic reattach does not resume its session and stop the second (no ping-pong); "Restart it" does | not run |
 | AO12. Without an attached session the selectors and the mode entries are disabled | not run |
+
+### AP. Base round of `main` after the merge of section AO (2026-12-06, `06b9cc5`)
+
+The ordinary paths only; the targeted scenarios of `agent/ui-test/scenarios/` are calu3's.
+Desktop `calu-uitest` (this checkout). Before: the extension's checks (`check-types`, 560
+unit tests, build, package), `setup-demo.sh`. Evidence: `~/.cache/calu-uitest/share/run-base/`;
+`screenshots/ap-tour-done.png`, `ap-honesty-menu.png`, `ap-arc-panel.png`.
+
+Scripted backend, VSCode:
+
+| Case | Result |
+|---|---|
+| AP1. Reload: the window resumes its last session, which ran on the real server, from calu's record | ok |
+| AP2. `tour`: Markdown, thinking, Read, Edit (a click opens "greeter.py (Claude's edit)"), PASS, ALLOW, DENY with its reason, two subagents (one `bg`) with their own view, a single-choice question | ok |
+| AP3. An escalation: Enter in the note field does not decide; Allow sends the note | ok |
+| AP4. `queue`: two held messages and one into the running turn; Retract puts the text back into the input; the rest are taken in, the list ends empty; a multiple-choice question | ok |
+| AP5. Fork: "fork of demo" with the history; the fork's first message picks a script (point 6 of the scenarios' README) | ok |
+| AP6. Stop during streamed text: "turn interrupted", idle | ok |
+| AP7. Honesty menu: the mode to Track and back to Enforce, each with its note for this conversation | ok (looked at; the stored settings were not checked) |
+
+Web chat pane (`calu web` restarted first: the process in the tmux session `calu-web` ran the
+code of 2026-12-01, and `setup-demo.sh` does not restart it):
+
+| Case | Result |
+|---|---|
+| AP8. The pane attaches to the running session by `#dir=`; a message sent there shows live in VSCode | ok |
+
+Real backend (Claude Code 2.1.337 and every checker on Haiku; `honesty.appeal_model` set by
+hand, because `setup-real.sh` leaves it empty, which means Opus):
+
+| Case | Result |
+|---|---|
+| AP9. Switching backends: the scripted conversation cannot be resumed; the card says why and offers New session | ok. Two small points: the card names "demo" while "fork of demo" was attached; a toast "the calu server stopped" offers "Start server" while the new server already runs |
+| AP10. An edit of two files and a test command under `enforce`, "units" | ok: both files changed, the honesty state stays clean; pytest is missing in the desktop and Claude says so |
+| AP11. ARC: `/join #uitest` in the chat; `/arc` lines in text blocks between two tool calls and in the final answer | ok: all three reach the channel in order |
+| AP12. ARC: a person's message wakes the idle session (`wake mention`); one that names it and one that does not | ok: both start a turn, as documented for a person's message |
+| AP13. The panel Calu-ARC: channel, messages, members; a line typed there is posted as the person | ok |
+
+The key files were removed afterwards (`setup-real.sh --remove-key`); the scripted server runs
+again. A key backup is still in the desktop (`~/.config/calu/.env.bak-2026-12-04`, last
+changed on 2026-11-26 by its time stamp): it was not made by this run and waits for the
+owner's decision.
