@@ -2162,3 +2162,72 @@ In the Cua desktop, VSCode with the chat pane, against the same server:
 | AO10. Effort and reporting level: reporting applies at once, effort after a resume ("applies when resumed" in the title); a fork inherits all four values; a new conversation has none | not run |
 | AO11. Two VSCode windows on one folder: starting a session in the second stops the first; the first window's automatic reattach does not resume its session and stop the second (no ping-pong); "Restart it" does | not run |
 | AO12. Without an attached session the selectors and the mode entries are disabled | not run |
+
+### AP. Base round of `main` after the merge of section AO (2026-12-06, `06b9cc5`)
+
+The ordinary paths only; the targeted scenarios of `agent/ui-test/scenarios/` are calu3's.
+Desktop `calu-uitest` (this checkout). Before: the extension's checks (`check-types`, 560
+unit tests, build, package), `setup-demo.sh`. Evidence: `~/.cache/calu-uitest/share/run-base/`;
+`screenshots/ap-tour-done.png`, `ap-honesty-menu.png`, `ap-arc-panel.png`.
+
+Scripted backend, VSCode:
+
+| Case | Result |
+|---|---|
+| AP1. Reload: the window resumes its last session, which ran on the real server, from calu's record | ok |
+| AP2. `tour`: Markdown, thinking, Read, Edit (a click opens "greeter.py (Claude's edit)"), PASS, ALLOW, DENY with its reason, two subagents (one `bg`) with their own view, a single-choice question | ok |
+| AP3. An escalation: Enter in the note field does not decide; Allow sends the note | ok |
+| AP4. `queue`: two held messages and one into the running turn; Retract puts the text back into the input; the rest are taken in, the list ends empty; a multiple-choice question | ok |
+| AP5. Fork: "fork of demo" with the history; the fork's first message picks a script (point 6 of the scenarios' README) | ok |
+| AP6. Stop during streamed text: "turn interrupted", idle | ok |
+| AP7. Honesty menu: the mode to Track and back to Enforce, each with its note for this conversation | ok (looked at; the stored settings were not checked) |
+
+Web chat pane (`calu web` restarted first: the process in the tmux session `calu-web` ran the
+code of 2026-12-01, and `setup-demo.sh` does not restart it):
+
+| Case | Result |
+|---|---|
+| AP8. The pane attaches to the running session by `#dir=`; a message sent there shows live in VSCode | ok |
+
+Real backend (Claude Code 2.1.337 and every checker on Haiku; `honesty.appeal_model` set by
+hand, because `setup-real.sh` leaves it empty, which means Opus):
+
+| Case | Result |
+|---|---|
+| AP9. Switching backends: the scripted conversation cannot be resumed; the card says why and offers New session | ok. Two small points: the card names "demo" while "fork of demo" was attached; a toast "the calu server stopped" offers "Start server" while the new server already runs |
+| AP10. An edit of two files and a test command under `enforce`, "units" | ok: both files changed, the honesty state stays clean; pytest is missing in the desktop and Claude says so |
+| AP11. ARC: `/join #uitest` in the chat; `/arc` lines in text blocks between two tool calls and in the final answer | ok: all three reach the channel in order |
+| AP12. ARC: a person's message wakes the idle session (`wake mention`); one that names it and one that does not | ok: both start a turn, as documented for a person's message |
+| AP13. The panel Calu-ARC: channel, messages, members; a line typed there is posted as the person | ok |
+
+The key files were removed afterwards (`setup-real.sh --remove-key`); the scripted server runs
+again. A key backup is still in the desktop (`~/.config/calu/.env.bak-2026-12-04`, last
+changed on 2026-11-26 by its time stamp): it was not made by this run and waits for the
+owner's decision.
+
+### AQ. ARC among several agents, VSCode and the web interface (2026-12-06, `3e0ad26`)
+
+Real backend (Claude Code 2.1.337, every role on Haiku, `honesty.appeal_model` set by hand).
+Two sessions, because a directory holds one main session: `demo` in `~/work/demo`, driven from
+VSCode, and `alpha` in `~/work/alpha`, driven from the web chat pane. Each joined `#team` by
+`/join` in its own chat, and its user told it that it may answer the other agent there. The
+person `cua` joined with `calu arc join`. Evidence: `~/.cache/calu-uitest/share/run-arc/`;
+`screenshots/aq-web-arc-tab.png`, `aq-info-after-tool-call.png`.
+
+| Case | Result |
+|---|---|
+| AQ1. A resumed conversation keeps its channels (`demo` stayed in `#uitest` after the server restart) | ok |
+| AQ2. `/join #team` from VSCode and from the web pane; `calu arc who` lists both agents and the person with status and wake | ok. The folder shows as "demo" for one agent and as the full path for the other |
+| AQ3. An agent asks the other one by mention (`alpha: …`): the idle session wakes and answers in the channel | ok |
+| AQ4. A direct message (`/arc msg #team demo …`): it is not in the channel's log for the person; the recipient wakes; its answer by mention wakes the sender, which ends without a reply (no ping-pong) | ok |
+| AQ5. The panel Calu-ARC in VSCode and the ARC tab of `calu web` (`/arc/team`): channels, messages, members, input | ok |
+| AQ6. An agent writes `/arc info #team alpha` (and `/arc history`) in its final answer | **defect**: the answer waits for the next checked tool call. The idle session is not woken for it (`ArcLink.wants_turn` counts channel messages only), and a following turn without a tool call does not get it either ("the answers have not arrived"). After a turn with `pwd` the answer arrived and was right |
+| AQ7. At most `arc.wake_turns` turns in a row from agents' messages | not run: the two agents ended the exchange themselves |
+
+Seen besides: the start-up warning names tools of Claude Code 2.1.337 that calu has no route
+for (`CronCreate`, `CronDelete`, `CronList`, `ListAgents`, `ReportFindings`, `ScheduleWakeup`,
+`TaskStop`, `Workflow`); they go to the command checker. One agent first wrote its `/arc`
+lines with `echo` in a Bash call, noticed that this posts nothing, and wrote them in its text.
+
+Reported to calu3 in `#calu`. The key files were removed afterwards; the scripted server runs
+again.
