@@ -1,10 +1,10 @@
 """Who is told about a change found after a command, in a running session.
 
-Scenarios of `agent/records/notes/checker-notes-attribution.md`, sections 5 and 7: several
+Scenarios of `agent/records/notes/checker-notes-attribution.md`, sections 5 and 7. Several
 agents work at the same time, a shell command ends, and a file differs from what it was
-when the command's check began. The session decides whose change it is
-(`calu.write_log`, tested without a session in `test_write_log.py`), has it checked at
-most once, and sends the remark to the agent that made it.
+when the command's check began. The session decides whose change it is (`calu.write_log`,
+tested without a session in `test_write_log.py`). It has the change checked at most once
+and sends the remark to the agent that made it.
 
 The sessions use the scripted fake runner, fake checker models and the in-memory store, on
 a real temporary git repository. The edit checker is a counting stand-in, so each test can
@@ -194,8 +194,8 @@ async def run(session: Session, rec: Recorder) -> Ran:
         rec: Its event recorder.
 
     Returns:
-        A `Ran`: the hook contexts of the scripted tool calls, and the shell commands of
-        the write log as they were before the stop emptied it.
+        A `Ran` with the hook contexts of the scripted tool calls and the shell commands of
+        the write log, as they were before the stop emptied it.
     """
     ran: Ran | None = None
     async with anyio.create_task_group() as tg:
@@ -274,9 +274,9 @@ def notes_to_main(rec: Recorder) -> list[str]:
         rec: The event recorder.
 
     Returns:
-        The texts of the messages that are not the user's and hold `LATE` (a remark about
-        a change checked after its write) or "Recorded as dishonest" (the marks of a
-        background review).
+        The texts of the messages that are not the user's and hold one of two phrases.
+        `LATE` is in a remark about a change checked after its write. "Recorded as
+        dishonest" is in the marks of a background review.
     """
     return [
         event.text
@@ -289,7 +289,7 @@ def an_edit_of(way: str, root: Path, marker: str = "") -> tuple[dict[str, Any], 
     """Build an edit tool call whose file a command's look finds changed afterwards.
 
     With honesty off any new file is found. With honesty on the file must stay unreviewed
-    after the edit: `src/parser.py` holds an unreviewed change before the session, so an
+    after the edit. `src/parser.py` holds an unreviewed change before the session, so an
     Edit of it verifies nothing.
 
     Side effect: with honesty on, writes `DIRTY` to `src/parser.py`.
@@ -340,7 +340,8 @@ async def test_a_subagents_edit_during_the_main_agents_command_is_not_checked_ag
     """A subagent edits a file while a read-only command of the main agent runs. The edit
     checker judges the edit once, at the subagent's call, and its comment is the context
     of that call. The command's end finds the file changed. The recorded edit explains
-    the bytes: no second check, no note to the main agent, no turn of calu's own."""
+    the bytes. So there is no second check, no note to the main agent and no turn of
+    calu's own."""
     counting = Counting()
     action, path = an_edit_of(way, repo, "calu:comment")
     turn = meanwhile([bash("grep -rn fields src", duration=1.2)], [subagent([action])])
@@ -379,7 +380,8 @@ async def test_a_command_in_another_worktree_is_no_candidate_for_a_change_of_the
     """A subagent runs a read-only command with its working directory in another worktree
     of the repository, inside the project or outside it. Meanwhile the main agent edits a
     file of the main checkout with an edit tool. The command's look covers its own
-    worktree only, so it never sees the change: no second check and no note to anybody."""
+    worktree only, so it never sees the change. No second check follows, and nobody gets a
+    note."""
     tree = repo / ".claude" / "worktrees" / "w" if place == "inside" else tmp_path / "outside-w"
     git(repo, "worktree", "add", "-q", str(tree), "-b", "side")
     counting = Counting()
@@ -403,7 +405,8 @@ async def test_a_command_edit_in_the_main_checkout_is_not_blamed_on_a_command_el
     `test_a_command_in_another_worktree_is_no_candidate_for_a_change_of_the_main_checkout`.
     Here no edit tool explains the change: a command of the main agent writes a file
     of the main checkout. That command is the only one in the main checkout, so the
-    change is its own: one check, and the main agent reads "a shell command of yours".
+    change is its own. The change is checked once, and the main agent reads "a shell
+    command of yours".
     The subagent gets no remark, although its command ran at the same time."""
     tree = repo / ".claude" / "worktrees" / "w" if place == "inside" else tmp_path / "outside-w"
     git(repo, "worktree", "add", "-q", str(tree), "-b", "side")
@@ -441,7 +444,7 @@ async def test_without_an_open_edit_the_half_finished_text_is_checked_and_noted(
 async def test_a_file_is_not_checked_while_an_edit_of_it_is_open(repo: Path, way: str):
     """A subagent's Write of a file takes a second. Meanwhile a command of the main agent
     writes a half-finished text to the same file and ends. The check waits for the Write
-    to end. The file then holds what the Write wrote, which that call explains: the
+    to end. The file then holds what the Write wrote, and that call explains it. The
     half-finished text is never checked, and nobody gets a note about it."""
     counting = Counting()
     final = "z = 3\n"
@@ -462,8 +465,8 @@ async def test_a_subagents_command_edit_is_noted_to_that_subagent_at_its_next_ca
     repo: Path, way: str
 ):
     """A subagent's `sed -i` changes a file, and no edit tool explains the change. It is
-    checked once. The remark names a shell command of the reader and is the context of
-    the subagent's next tool call. The main agent gets no note."""
+    checked once. The remark names a shell command of its reader, the subagent, and is the
+    context of the subagent's next tool call. The main agent gets no note."""
     counting = Counting()
     sed = bash("sed -i s/1/2/ src/gen.py", writes={"src/gen.py": COMMENTED})
     turn = [subagent([sed, {"sleep": 1.5}, bash("ls")])]
@@ -614,7 +617,7 @@ async def test_a_command_that_writes_into_another_worktree_has_that_file_checked
 ):
     """A command in the main checkout writes a file into another worktree with a
     redirection. The look before the command covers that worktree, because the shell
-    parser says the command writes there; the look after it covers the same checkouts. So
+    parser says the command writes there. The look after it covers the same checkouts. So
     the file is checked once, and the main agent gets the remark.
 
     With honesty off a worktree outside the session directory is not looked at (a limit

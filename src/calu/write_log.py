@@ -1,10 +1,10 @@
-"""Who changed a file: the write log of a session and the attribution of a found change.
+"""The write log of a session, and the attribution of a found change to its cause.
 
 A session finds some changes of files only after they were written: when a shell command
 ends, it compares the files of the command's checkouts with what they were when the
 command's check began. Several agents work at the same time, so the change need not be the
-command's. This module keeps what the session knows about its tool calls and decides from it
-whose change a found change is (`agent/records/notes/checker-notes-attribution.md`,
+command's. This module keeps what the session knows about its tool calls. From that it
+decides whose change a found change is (`agent/records/notes/checker-notes-attribution.md`,
 section 7):
 
     rule  condition                                        the change is
@@ -27,9 +27,9 @@ and 4a need the record of the command. Without it the change still goes to the l
 of the file's checkout (rule 4). Without that agent the cause is unknown (rule 5). In both
 cases the change is checked.
 
-`WriteLog` is the data: one per run of a session, in memory, bounded. `attribute` is the
-decision, a function that only reads the log. The module imports nothing from calu and
-reads no file: the session gives it the hashes.
+`WriteLog` holds the data: one log per run of a session, in memory, of bounded size.
+`attribute` makes the decision; it is a function that only reads the log. The module
+imports nothing from calu and reads no file: the session gives it the hashes.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ class EditRecord:
         """Say which change of content this call provably made.
 
         The call made a change only if the file held the predicted content when the call
-        ended. A file with other bytes was written by something else as well, and a call
+        ended. If the file holds other bytes, something else wrote to it as well. A call
         whose result cannot be predicted proves nothing.
 
         Returns:
@@ -137,16 +137,17 @@ class Attribution:
     cause: Cause
     """The rule that decided."""
     agent: str | None = None
-    """The agent the change is attributed to, None for the main agent: with `EDITS` the
-    agent of the last edit call of the chain, with `COMMAND` the command's agent, with
-    `WORKTREE` the last agent of the checkout. Without meaning for the other causes."""
+    """The agent the change is attributed to; None for the main agent. With `EDITS` it is
+    the agent of the last edit call of the chain. With `COMMAND` it is the command's agent.
+    With `WORKTREE` it is the last agent of the checkout. For the other causes it has no
+    meaning."""
     calls: tuple[str, ...] = ()
     """With `EDITS`: the ids of the edit calls that lead from the content before to the
     content now, in order."""
     alone: bool = False
     """With `COMMAND`: True if no other command at all ran in the file's checkout
     meanwhile, so the change is this one command's. False if other commands of the same
-    agent ran there: the change is one of that agent's commands'."""
+    agent ran there. The change then comes from one of that agent's commands."""
 
 
 @dataclass
@@ -171,8 +172,8 @@ class WriteLog:
     )
     """(file, SHA-256 before, SHA-256 after) for the changes the checkers of the edit route
     judged after the write, or are judging; at most `CONTENTS_KEPT`. A change is keyed by
-    both contents: a file that comes back to a content checked earlier made another change,
-    which is checked again."""
+    both contents. So a file that comes back to a content checked earlier made another
+    change, and that change is checked again."""
     position: int = 0
     """Counts the events the log was told of, so that their order is known."""
 
@@ -360,9 +361,9 @@ def edit_chain(log: WriteLog, file: str, before: str, now: str, since: int) -> l
         since: The log position from which the change is looked for.
 
     Returns:
-        A shortest row of records: the first starts at `before` or replaces the whole
-        content, each next starts at the content the one before it wrote, and the last
-        wrote `now`. Empty if there is none.
+        A shortest chain of records. The first starts at `before` or replaces the whole
+        content. Each next one starts at the content the one before it wrote. The last one
+        wrote `now`. Empty if there is no such chain.
     """
     steps: list[tuple[EditRecord, str | None, str]] = []
     for record in log.edits.values():
@@ -395,7 +396,7 @@ def attribute(
     command: str,
     wait_for_edits: bool = True,
 ) -> Attribution:
-    """Decide whose change a change is that was found after a shell command.
+    """Attribute a change found after a shell command to its cause.
 
     The rules are tried in the order of the module docstring. Nothing is changed.
 
@@ -407,14 +408,14 @@ def attribute(
             it did not exist then.
         now: The hash of its bytes now.
         command: Claude's id of the command after which the change was found.
-        wait_for_edits: False leaves out rule 3, for a change that was looked at again
-            already.
+        wait_for_edits: False skips rule 3. It is for a change that was already looked at
+            again.
 
     Returns:
-        The attribution. Rules 2 and 4a need the record of the command. A lost record of
-        the command explains nothing and skips no check. The change then goes to the last
-        agent of the file's checkout (`WORKTREE`). It is `UNKNOWN` when no such agent is
-        known. `CHECKED` and `OPEN_EDIT` do not need the command's record.
+        The attribution. Rules 2 and 4a need the record of the command. Without that
+        record, no edit chain explains the change, and no check is skipped. The change goes
+        to the last agent of the file's checkout (`WORKTREE`). It is `UNKNOWN` when no such
+        agent is known. `CHECKED` and `OPEN_EDIT` do not need the command's record.
     """
     if log.was_checked(file, before, now):
         return Attribution(Cause.CHECKED)

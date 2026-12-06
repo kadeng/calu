@@ -11,7 +11,7 @@ linter (the owner, requirements 57 and 58).
 a known one. A language can have more than one entry: TypeScript has two servers, and a
 project can run only the one that fits its TypeScript version (`unusable`).
 
-Where a server is looked for (`find_server`), per checkout:
+`find_server` looks for a server in these places, per checkout:
 
     1. the tool folders of the checkout     <root>/.venv/bin, <root>/node_modules/.bin
     2. the tool folders of its packages     <root>/extensions/vscode/node_modules/.bin
@@ -20,7 +20,7 @@ Where a server is looked for (`find_server`), per checkout:
        for a worktree                       `node_modules`
     4. the path
 
-How far a server is believed depends on its readiness rule (`ServerKind.ready_rule`,
+A server's readiness rule decides how far calu believes it (`ServerKind.ready_rule`,
 implemented by `calu.refindex.lsp.LspNavigator`). Only an answer of a ready server can show
 that a place means another unit. A server that is not ready confirms uses and outlines
 files, and dismisses nothing. Each rule and what it rests on:
@@ -45,12 +45,12 @@ files, and dismisses nothing. Each rule and what it rests on:
 
 The measurement behind "tsserver": typescript-language-server starts two tsserver
 processes by default. While the project loads, it sends `textDocument/definition` to the
-one that reads single files only. Asked right after `initialize` for the definition of a
-call of an imported function, it answered with the import line of the asking file, 0.2 s
-before its progress "Initializing JS/TS language features" ended. That answer would
-dismiss a real use. With the initialization option `tsserver.useSyntaxServer` "never" the
-same question was answered after the progress ended, with the definition in the other
-file. So calu sends that option, and takes no answer that arrived while a progress was
+one that reads single files only. That process was asked right after `initialize` for the
+definition of a call of an imported function. It answered with the import line of the
+asking file, 0.2 s before its progress "Initializing JS/TS language features" ended. That
+answer would dismiss a real use. With the initialization option `tsserver.useSyntaxServer`
+"never" the same question was answered after the progress ended, with the definition in
+the other file. So calu sends that option, and takes no answer that arrived while a progress was
 open.
 
 The "progress" rule has no measurement behind it. It is conservative in one direction
@@ -94,20 +94,20 @@ class ServerKind:
     command: tuple[str, ...]
     """The program and its arguments; the server speaks the protocol on stdin and stdout."""
     project_bins: tuple[str, ...] = ()
-    """Directories of the project, relative to it or to one of its packages, in which the
-    program is looked for first: where the project's own tools are installed."""
+    """Directories of the project in which the program is looked for first, relative to the
+    project or to one of its packages. The project's own tools are installed there."""
     ready_log: str = ""
     """A regular expression for the log message with which the server says that it has read
     the project; "" if none is known. Used by the rule "log"."""
     ready_rule: str = ""
     """One of `READY_RULES`: how the server shows that it has read the project. "" with a
-    `ready_log` means "log". A server with no rule is never taken as ready: it confirms uses
-    and outlines files, but an answer of it is not complete, and no place is dismissed
-    because of it (`NavigatorIndex.resolve_blocking`)."""
+    `ready_log` means "log". A server with no rule is never taken as ready. It confirms uses
+    and outlines files, but its answers are not complete, and no place is dismissed because
+    of one (`NavigatorIndex.resolve_blocking`)."""
     init_options: Mapping[str, Any] = field(default_factory=dict[str, Any], hash=False)
     """The `initializationOptions` the server is started with."""
     needs: str = ""
-    """What the program needs besides itself, checked by `unusable`: "tsserver" (a
+    """The requirement of the program besides itself, which `unusable` checks: "tsserver" (a
     TypeScript installation with `lib/tsserver.js`), "typescript7" (the program is the
     `tsc` of TypeScript 7 or later), or "" for nothing."""
 
@@ -191,8 +191,8 @@ def kinds_for(path: str, configured: Mapping[str, Sequence[str]]) -> tuple[Serve
         of `KNOWN`. With one: that server alone, or nothing if its command is empty. A
         configured entry is not looked for in the project (`project_bins` is empty) and
         needs nothing (`needs` is ""): its command is used as written. For a known language
-        it keeps the language's readiness rule and options: those of the known server with
-        the same program name, else those of the language's first entry.
+        it keeps the language's readiness rule and options. They come from the known server
+        with the same program name, or else from the language's first entry.
     """
     known = tuple(kind for kind in KNOWN if path.endswith(kind.suffixes))
     for ending, command in configured.items():
@@ -361,7 +361,7 @@ def unusable(kind: ServerKind, program: Path, root: Path) -> str:
     """Say why an installed server program cannot work for a project, if that is known.
 
     Two cases are known, both for TypeScript. typescript-language-server runs TypeScript's
-    `tsserver.js`, which TypeScript 7 no longer ships; measured 2026-12-05: version 5.3.0
+    `tsserver.js`, which TypeScript 7 no longer ships. Measured on 2026-12-05, version 5.3.0
     next to TypeScript 7.0.2 answers `initialize` with "Could not find a valid TypeScript
     installation". And `tsc` has a language server (`--lsp`) from TypeScript 7 on only.
 
@@ -487,9 +487,12 @@ def locate(
         fallback: As `find_server`.
 
     Returns:
-        (the command line with the program's path, True) if the program is a file in one of
-        the project's own tool folders; (the command line as it is, False) if the program is
-        on the path; ((), False) if it is not installed or cannot work (`unusable`).
+        (command line, own):
+
+        - (the command line with the program's path, True) if the program is a file in one
+          of the project's own tool folders;
+        - (the command line as it is, False) if the program is on the path;
+        - ((), False) if it is not installed or cannot work (`unusable`).
     """
     found = find_server((kind,), root, near, fallback)
     return found.command, found.own

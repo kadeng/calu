@@ -486,8 +486,8 @@ export class PaneGroup implements vscode.Disposable {
   /**
    * Let the panes that wait for a server try their remembered session again once another
    * pane attached a session, which shows that a server answers (`panesToRetry`, requirement
-   * 88). Each such pane attaches its remembered session again as "Restart it" does, but
-   * as an automatic reattach (`ChatHost.reattachRemembered`): nobody asked for it.
+   * 88). Each such pane attaches its remembered session again as "Restart it" does. Since
+   * nobody asked for it, it does so as an automatic reattach (`ChatHost.reattachRemembered`).
    *
    * @returns Nothing. Remembers which panes are attached for the next call.
    */

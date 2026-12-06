@@ -711,8 +711,8 @@ class Bridge:
         would stop the other session in turn. Two editor windows on one folder would then
         stop each other's session at every reconnect. The check counts every running session
         of this host and user in the directory, whoever runs it. A person's own action sends no
-        `automatic` and resumes the session: the "Restart it" button, or choosing the
-        session.
+        `automatic` and resumes the session. Such an action is a press of "Restart it" or the
+        choice of the session.
 
         Side effects:
             - Detaches first if a session is attached.
@@ -882,9 +882,9 @@ class Bridge:
         2. `serve.one_session_per_directory` is on in the directory's settings. These are the
            settings of the project registered for the directory, else the global ones.
 
-        The check is wider than the rule of `calu serve`. Every session of `running` counts:
-        also a `calu run` session and a session of another server, which a resume through
-        this user's server would not stop. A resume would stop the other session if the same
+        The check is wider than the rule of `calu serve`. Every session of `running` counts,
+        also a `calu run` session and a session of another server. A resume through this
+        user's server would not stop those. A resume would stop the other session if the same
         server runs it. Otherwise it would put a second session into the directory.
 
         Settings that cannot be read count as on. So a doubt never leads to such a resume.

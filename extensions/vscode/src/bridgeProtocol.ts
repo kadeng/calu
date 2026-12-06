@@ -425,9 +425,9 @@ export interface BridgeRequestParams {
   'ide.unlock': { password: string };
   'ide.sessions': { all?: boolean } & WithPassword;
   /**
-   * `automatic`: true for a reattach the editor makes by itself. The bridge then does not
-   * resume a stopped session while another session runs in its directory and
-   * `serve.one_session_per_directory` is on there.
+   * `automatic`: true for a reattach the editor makes by itself. For such a reattach the
+   * bridge does not resume a stopped session while another session runs in its directory,
+   * if `serve.one_session_per_directory` is on there.
    */
   'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string; automatic?: boolean };
   'ide.detach': Record<string, never>;

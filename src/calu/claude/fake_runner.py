@@ -803,12 +803,12 @@ class FakeRunner:
     ) -> None:
         """Run one scripted tool call through the gate and report `ToolUse` and `ToolResult`.
 
-        An allowed call reports the scripted "result"; a denied call reports the denial
-        message as an error result, and an allowed call with "fails" reports its "result" as an
+        An allowed call reports the scripted "result". A denied call reports the denial
+        message as an error result. An allowed call with "fails" reports its "result" as an
         error result without writing anything. With "fails" set to "after-writes" it writes
-        its "writes" first; its "run" program is not run. An allowed call with "duration" takes that
-        many seconds; if it is interrupted meanwhile it reports `INTERRUPTED_TOOL_RESULT` as
-        an error result instead.
+        its "writes" first; its "run" program is not run. An allowed call with "duration"
+        takes that many seconds; if it is interrupted meanwhile it reports
+        `INTERRUPTED_TOOL_RESULT` as an error result instead.
 
         Side effect: an action with "writes" writes (or deletes) those files in the call's
         working directory, and an action with "run" runs that program there, after the gate

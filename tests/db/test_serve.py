@@ -448,8 +448,8 @@ async def test_the_web_interface_asks_the_server_for_a_session(
             rows = {row.id: row for row in await herd.sessions(db, active_only=False)}
             assert rows[started].directory == str(tmp_path)
             assert rows[started].ended_at is None
-            # One session per directory: the new one stopped the first, which the server
-            # still hosts, so that a client can start it again.
+            # One session per directory: the new one stopped the first. The server still
+            # hosts the first, so that a client can start it again.
             assert rows[first.session_id or ""].ended_at is not None
             assert len(server.sessions) == 2
 

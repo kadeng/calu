@@ -459,8 +459,8 @@ async def test_an_automatic_reattach_does_not_resume_a_session_another_one_took_
     db_url: str, tmp_path: Path, store: CredentialStore
 ):
     """The owner, 2026-12-05: one session per directory. An editor's own reattach must not
-    resume the session that a newer one stopped; the person's attach does, and stops that
-    newer session in turn."""
+    resume the session that a newer one stopped. The person's attach resumes it and stops
+    that newer session in turn."""
     session_url = await prepare(db_url, tmp_path)
     store.save("user", session_url, None)
     workspace = tmp_path / "project"

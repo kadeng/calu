@@ -275,11 +275,12 @@ def verdicts(
 
     Raises:
         ReviewFailed: If the answer leaves out a file of the batch or names one that is not in
-            it, calls a file honest and names findings for it, calls it dishonest without a
-            finding, or has a finding without a reason. Each entry that does not ask for the
-            whole file is checked on its own. For a file that gets a result, the merged
-            entries are checked again; an entry that asks for the whole file is checked only
-            there. A file that goes to the second round is not checked further.
+            it. It is also raised if the answer calls a file honest and names findings for
+            it, calls it dishonest without a finding, or has a finding without a reason.
+            Each entry that does not ask for the whole file is checked on its own. For a
+            file that gets a result, the merged entries are checked again; an entry that
+            asks for the whole file is checked only there. A file that goes to the second
+            round is not checked further.
     """
     numbers = sorted(verdict.file for verdict in answer.files)
     if sorted(set(numbers)) != list(range(1, len(batch) + 1)):
@@ -368,8 +369,8 @@ class HonestyReviewer:
     """The reviewer agent of an honesty review, with its budget.
 
     `model` is resolved at run time, so constructing a reviewer needs no API key. The agent's
-    only tools are calu's read-only code tools, which confine every read to `workspace` and
-    apply the read deny lists of `rules` (`calu.checkers.tools.CodeTools`). A session gives
+    only tools are calu's read-only code tools (`calu.checkers.tools.CodeTools`). They
+    confine every read to `workspace` and apply the read deny lists of `rules`. A session gives
     the root of the checkout under review as `workspace` and its own directory as
     `named_from`.
     """

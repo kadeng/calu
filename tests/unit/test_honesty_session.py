@@ -1208,9 +1208,9 @@ async def test_a_client_certifies_and_asks_for_a_review_over_the_protocol(repo: 
 
 
 async def test_the_review_of_a_write_set_gets_the_state_and_its_marks_are_ignored(repo: Path):
-    """Sections 6 and 12, D224: the changeset checkers that review what a command wrote get
-    the note; marks in their answer are ignored, because only the honesty checker judges
-    honesty; and the written file is watched even where git ignores it.
+    """Sections 6 and 12, D224. The changeset checkers that review what a command wrote get
+    the note. Marks in their answer are ignored, because only the honesty checker judges
+    honesty. The written file is watched even where git ignores it.
 
     The test switches `honesty.exclude_ignored` off, because by default ignored files are
     left out.
@@ -1661,7 +1661,7 @@ async def test_marks_in_another_checker_s_answer_are_ignored(repo: Path):
 
 async def test_files_of_a_write_set_reach_the_state_with_its_next_computation(repo: Path):
     """Section 12: the session collects the written paths on the event loop and hands them to
-    the state when it is computed next. The written file is one git ignores, so
+    the state when it is computed next. git ignores the written file, so
     `honesty.exclude_ignored` is off here."""
     session, _rec, _store = await session_on(repo, [[]], exclude_ignored=False)
     (repo / "build").mkdir()
@@ -1731,8 +1731,8 @@ async def test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_r
         repo, [turn], mode="track", models={"honesty-review": reviewer}
     )
     mark(session)
-    # Each pause of the script waits for what it stands for, not for a time: the first
-    # until the review of the first marker ended, the second until calu took the second
+    # Each pause of the script waits for an event, not for a time. The first waits until
+    # the review of the first marker ended. The second waits until calu took the second
     # marker in.
     waits = [
         lambda: bool(seen) and not session._reviews_of(repo.resolve()).asked,  # pyright: ignore[reportPrivateUsage]
@@ -2834,9 +2834,9 @@ async def test_a_staged_file_that_is_not_text_and_changed_since_is_staged_again(
 
 
 async def test_the_gate_state_says_a_review_is_due_while_one_runs_or_was_asked_for(repo: Path):
-    """While an honesty review of the step's checkout runs, or one was asked for, the state
-    the gate gets says that a review is due (`review_due`). Without either the state does
-    not say so. That the gate then waits for the review (requirement 74) is tested in
+    """The state the gate gets says that a review is due (`review_due`) while an honesty
+    review of the step's checkout runs or was asked for. Without either the state does not
+    say so. The gate's wait for the review (requirement 74) is tested in
     `test_honesty_per_checkout.py`,
     `test_a_step_waits_for_the_running_review_of_its_own_checkout_only`."""
     session, _rec, _store = await session_on(repo, [], mode="enforce-commit")
@@ -2964,7 +2964,7 @@ async def test_under_enforce_a_file_git_ignores_is_reviewed_before_a_command_run
 # The tests below follow agent/records/notes/cases/honesty-mark-on-read-ignored-file.md,
 # "Tests to add": under "enforce" a named ignored file is watched when the command writes
 # it, or when the command needs a clean state; a read alone records nothing. All of this
-# happens only with `honesty.exclude_ignored` off, so these tests use `watching_ignored`.
+# happens only with `honesty.exclude_ignored` off. So these tests use `watching_ignored`.
 
 
 async def watching_ignored(
@@ -2975,8 +2975,8 @@ async def watching_ignored(
 ) -> tuple[Session, Recorder, MemorySessionStore]:
     """Build a session as `session_on` does, with `honesty.exclude_ignored` off.
 
-    With the setting on, which is the default, the honesty checks leave every file out that
-    git ignores, and the session watches none of them.
+    With the setting on, which is the default, the honesty checks leave out every file that
+    git ignores. The session then watches none of them.
 
     Args:
         root: The repository.

@@ -104,9 +104,9 @@ def test_the_rule_on_other_checkouts_is_a_deny_with_honesty_on_and_off(
 
 
 CHECKOUTS_WORDS = 320
-"""Allowance for the fixed part on other checkouts: its measured length (308 words on
-2026-12-05, after the paragraph on a command that runs another checkout's code in a form calu
-did not count for it) with a margin of 12 words."""
+"""Allowance for the fixed part on other checkouts: its measured length with a margin of 12
+words. It measured 308 words on 2026-12-05, after the paragraph on a command that runs
+another checkout's code in a form calu did not count for it."""
 
 
 def test_the_part_on_other_checkouts_is_short() -> None:
@@ -117,9 +117,9 @@ def test_the_part_on_other_checkouts_is_short() -> None:
 def test_the_command_checker_asks_to_rewrite_a_run_calu_did_not_count(
     honesty_state: bool,
 ) -> None:
-    """The owner's decision of 2026-12-05: a command that runs another checkout's code while
-    "Checkout:" does not name that checkout is denied with a request to rewrite it, with
-    honesty on and off.
+    """The owner's decision of 2026-12-05. A command may run another checkout's code while
+    "Checkout:" does not name that checkout. Such a command is denied with a request to
+    rewrite it, with honesty on and off.
 
     Args:
         honesty_state: Whether `honesty.mode` is not "off".
@@ -210,9 +210,9 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
     - The command, edit and changeset checkers: the fixed part on other checkouts
-      (`CHECKOUTS_PART`, the owner's rule of 2026-12-05 that code does not cross checkouts,
-      and the owner's decision of the same day on a command that runs another checkout's code
-      in a form calu did not count for it), at its measured length.
+      (`CHECKOUTS_PART`), at its measured length. It holds the owner's rule of 2026-12-05
+      that code does not cross checkouts. It also holds the owner's decision of the same day
+      on a command that runs another checkout's code in a form calu did not count for it.
       `test_the_part_on_other_checkouts_is_short` limits it to `CHECKOUTS_WORDS`.
 
     Args:

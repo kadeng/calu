@@ -1,11 +1,11 @@
-"""Which checkouts a session's honesty state covers, and what a command is blamed for.
+"""The checkouts a session's honesty state covers, and the changes a command is blamed for.
 
 Scenarios of `agent/records/notes/honesty-worktree-misattribution.md`, as fixed there:
 
 - F1: the background review (`honesty.judging` "units") covers only the checkouts a call
   wrote to, and a call that wrote nothing schedules none.
-- F2: a git worktree that no step of the session used is not reviewed, not marked, not
-  counted and does not hold up a step. It enters the state when a step works there.
+- F2: a git worktree that no step of the session used is not reviewed, marked or counted.
+  It does not hold up a step. It enters the state when a step works there.
   Creating a worktree does not bring it in (requirement 109).
 - F3: `honesty.excluded_paths` and `honesty.generated_paths` match the path relative to the
   checkout's own root.
@@ -179,7 +179,8 @@ async def test_a_foreign_worktree_stays_out_of_a_session_that_never_uses_it(repo
     """The defect of section 1 of the note. A worktree an earlier session left holds a file no
     one reviewed. This session searches, reads the worktree's log with `git -C`, edits a file
     of the main checkout and runs the tests there. Nothing of the worktree is reviewed,
-    marked, counted or in the way, and no read-only call schedules a background review."""
+    marked or counted, and nothing of it holds up a step. No read-only call schedules a
+    background review."""
     await leave_foreign_worktree(repo)
     seen: list[str] = []
     session, rec, store = await session_on(
@@ -511,7 +512,7 @@ async def test_a_parallel_mark_during_a_command_blames_nothing(repo: Path) -> No
 
 
 async def test_a_command_that_writes_the_file_is_still_checked(repo: Path) -> None:
-    """The same withdrawal, and the command really rewrites the file: its new content is
+    """The same withdrawal, but here the command really rewrites the file. Its new content is
     checked like an edit, as before."""
     (repo / "src/parser.py").write_text(CHANGED, encoding="utf-8")
     session, rec, store = await session_on(
@@ -593,9 +594,9 @@ def commit_index(root: Path) -> str:
 
 
 def test_a_staged_content_in_the_stored_trust_is_reviewed(repo: Path) -> None:
-    """A staged content that the working file also has, and whose SHA-256 the stored trust
-    holds, counts as reviewed (after a restart too: no blob was verified in this session).
-    The commit of it may be certified."""
+    """A staged content counts as reviewed when the working file also has it and the stored
+    trust holds its SHA-256. This holds after a restart too, since no blob was verified in
+    this session. The commit of it may be certified."""
     state = staged_case(repo, "# staged\n", "# staged\n")
     assert state.unreviewed() == Unreviewed()
     assert state.uncertified(commit_index(repo)) == ""
@@ -643,8 +644,8 @@ def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -
 
 
 def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path) -> None:
-    """The gap section 8 names: a content this session verified, staged while the working
-    file holds the settled content, counted as reviewed. It does not any more."""
+    """Section 8 names a gap. A content this session verified, staged while the working file
+    holds the settled content, counted as reviewed. It no longer does."""
     state = staged_case(repo, "# staged\n", "# working\n")
     state.trusted_hashes = {sha("# working\n"): "check"}
     state.shared.verified_blobs[hash_bytes(b"# staged\n").blob] = "check"
@@ -845,7 +846,7 @@ async def reviews_of(
 
 async def test_a_failed_command_that_wrote_gets_its_review(repo: Path) -> None:
     """S3: `sed -i ... && pytest` with a failing test ends with an error result, and no hook
-    runs after it. What it wrote is reviewed all the same. A failed command that wrote
+    runs after it. The review still covers what it wrote. A failed command that wrote
     nothing schedules no review."""
     wrote = bash(
         "sed -i s/sorted// src/parser.py && pytest",
@@ -868,9 +869,9 @@ async def test_a_write_into_another_checkout_is_reviewed_there(repo: Path) -> No
 
 async def test_a_measured_write_set_brings_its_checkouts_into_the_scope(repo: Path) -> None:
     """S3: a measured write set names a file of a worktree outside the scope. The worktree
-    enters the scope. Its root is among the written roots, and once the session notes the
-    change of those roots (`_note_change`, as `_apply_honesty` does), its background review
-    is due."""
+    enters the scope. Its root is among the written roots. Once the session notes the change
+    of those roots (`_note_change`, as `_apply_honesty` does), its background review is
+    due."""
     await leave_foreign_worktree(repo)
     session, _rec, _store = await session_on(repo, [], judging="units", settle_s=3600)
     old = (repo / OLD).resolve()
@@ -910,8 +911,8 @@ async def test_only_a_tool_that_can_write_project_files_schedules_a_review(
 async def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
     """S3: calu's own output (the trace directory) and the files of
     `honesty.excluded_extensions` are not among the contents. So when only such a file
-    changes during a command, the command changed nothing and schedules no review. A
-    session shows it: a command that writes only `notes.md` schedules none, one that writes
+    changes during a command, the command changed nothing and schedules no review. In a
+    session, a command that writes only `notes.md` schedules none. A command that writes
     `README` schedules the review of the main checkout.
 
     The tracked `.gitignore` is not among them either: it is a hidden file, which
@@ -1058,8 +1059,8 @@ def test_two_threads_get_one_state_for_a_checkout(repo: Path) -> None:
 
 def test_only_a_removal_names_who_withdrew(tmp_path: Path) -> None:
     """N1: a person's certification announces the same content hash with the action "add".
-    It is not remembered as a withdrawal; a removal is, and so is a payload of a database
-    whose migration 0013 has no `action` yet."""
+    It is not remembered as a withdrawal. A removal is remembered, and so is a payload of a
+    database whose migration 0013 has no `action` yet."""
     from tests.unit.helpers import make_session
 
     session, _rec, _store = make_session(tmp_path, [])

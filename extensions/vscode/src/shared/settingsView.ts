@@ -293,10 +293,10 @@ export interface SetupInput {
  *   (place).") when it is reachable, else level "missing" with the problem as message. Then a
  *   "server" row if `status.server` is present and no finding is named "server": level "ok"
  *   with the number of running sessions, or with none running level "note" and the fix
- *   "startServer" if a server command is known. Without a status: one row "calu" of level
- *   "missing" with the fixes
- *   "installCalu" and "restartBridge", whose message is the host's "calu:" problem line if
- *   there is one. A missing `claude` never gets an install fix.
+ *   "startServer" if a server command is known. Without a status there is one row "calu" of
+ *   level "missing" with the fixes "installCalu" and "restartBridge". Its message is the
+ *   host's "calu:" problem line if there is one. A missing `claude` never gets an install
+ *   fix.
  */
 export function setupRows(input: SetupInput): SetupRow[] {
   const { status } = input;
@@ -384,8 +384,9 @@ export function setupSummary(rows: readonly SetupRow[]): SetupSummary {
  * link jumps to the setting's row in the full list. The card shows a link only for a key the
  * bridge lists, so an older calu that lacks a setting gets no link for it.
  *
- * The last four decide which files the honesty checks leave out: by file name extension, by
- * path, in hidden paths and by git's ignore rules (requirements 103 and 109). They are rows
+ * The last four decide which files the honesty checks leave out. They select files by file
+ * name extension, by path, in hidden paths and by git's ignore rules (requirements 103 and
+ * 109). They are rows
  * of the full list like every setting, but nobody finds them there without knowing their
  * names.
  *

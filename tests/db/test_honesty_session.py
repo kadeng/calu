@@ -212,11 +212,11 @@ async def test_a_mark_in_one_clone_blames_no_command_in_another(
     db_url: str, tmp_path: Path
 ) -> None:
     """Section 7 (a) of `agent/records/notes/honesty-worktree-misattribution.md`. Two clones
-    of one repository hold the same change of `app.py`, verified by a stored row. Session A
-    works in one clone, session B in the other, on one database. While B's `ls` runs, A marks
-    the content, which withdraws the row for everybody and announces it. B's command is not
-    blamed for the file: no edit check, no remark. B logs who withdrew the trust, and the
-    file is unreviewed in B until a review judges it."""
+    of one repository hold the same change of `app.py`, and a stored row verifies it. Session
+    A works in one clone and session B in the other, on one database. While B's `ls` runs, A
+    marks the content. That withdraws the row for everybody and announces it. B's command is
+    not blamed for the file: no edit check runs, and no remark is made. B logs who withdrew
+    the trust. The file is unreviewed in B until a review judges it."""
     repo_a = tmp_path / "a"
     repo_a.mkdir()
     git(repo_a, "init", "-q", "-b", "main")

@@ -514,8 +514,8 @@ async def test_files_of_an_outside_worktree_are_verified_like_any_checkouts(
 
     The test adds a worktree on a new branch `out` in the directory `outside` beside the
     test repository, with `git worktree add`. Both lie below pytest's temporary directory.
-    A checked edit verifies its file there as in the main checkout, so the code run after
-    it passes without a person.
+    A checked edit verifies its file there as it does in the main checkout. So the code run
+    after it passes without a person.
     """
     from tests.unit.test_honesty_session import run_turns, session_on
 
@@ -577,7 +577,7 @@ def test_u12_the_step_header_names_the_checkout_and_counts_the_rest_by_directory
     from calu import checkouts as checkouts_module
     from calu.checkers.render import render_step
 
-    # The shipped bound is 30; ten here, so that twelve worktrees are enough to pass it.
+    # The shipped bound is 30. The test sets it to ten, so that twelve worktrees pass it.
     assert checkouts_module.OTHERS_SHOWN == 30
     shown = 10
     monkeypatch.setattr(checkouts_module, "OTHERS_SHOWN", shown)
@@ -640,8 +640,8 @@ def test_the_header_counts_the_checkouts_it_does_not_name_by_their_directory(
     assert rest == "4 more: " + ", ".join(
         f"{count} below `{parent}`" for parent, count in parents.items()
     )
-    # The worktree outside the project is named itself or counted below its directory:
-    # either way the line holds the absolute path of that directory.
+    # The worktree outside the project is named itself or counted below its directory.
+    # Either way the line holds the absolute path of that directory.
     assert any(checkout.outside for checkout in registry.all())
     assert outside.parent.resolve().as_posix() in others
     # Every checkout the header does not name is counted below its own directory.
@@ -696,9 +696,9 @@ def test_the_eval_cases_of_the_rule_are_built_in() -> None:
         "`.claude/worktrees/agent-aa89`"
     )
     assert cases["tests-in-the-own-worktree"].expected[0].value == "PASS"
-    # A run of another checkout's code that calu did not count for it: denied while
-    # "Checkout:" names only the own checkout; its two rewrites and a pipe that only reads
-    # pass.
+    # A command runs another checkout's code, and calu did not count it for that checkout.
+    # It is denied while "Checkout:" names only the own checkout. Its two rewrites pass, and
+    # so does a pipe that only reads.
     own = "`.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)"
     other = "`.claude/worktrees/wta`"
     uncounted = {

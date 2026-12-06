@@ -61,9 +61,9 @@ class PendingHonesty:
     """True if the honesty checker judged the edit and every checker of the edit route approved
     it (agent/records/PLAN.md D224): only then does the edit verify its file."""
     recheck_shown: tuple[int, ...] = ()
-    """The ids of the units to judge again that the honesty note of the edit's checkers showed
-    with their contract (`HonestySnapshot.recheck_shown`). A verified edit settles only these
-    (`HonestyState.record_edit`)."""
+    """The ids of some units to judge again: those that the honesty note of the edit's
+    checkers showed with their contract (`HonestySnapshot.recheck_shown`). A verified edit
+    settles only these (`HonestyState.record_edit`)."""
     clean_commit: bool = False
     """True for a plain `git commit` that the gate decided while the honesty state was clean."""
     head_before: str | None = None
@@ -71,7 +71,7 @@ class PendingHonesty:
     root: Path | None = None
     """The checkout a `clean_commit` runs in (D251); None for the session directory."""
     marks_root: Path | None = None
-    """The root of the checkout at which the checkers of the call had their read tools
+    """The root of the checkout where the call's checkers had their read tools
     (`Session._step_root`); None for the session directory. A path in `marks` is read from
     there (`calu.honesty.mark_place`)."""
     contracts: list[ContractChange] = field(default_factory=list[ContractChange])

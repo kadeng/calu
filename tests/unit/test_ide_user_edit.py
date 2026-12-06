@@ -229,8 +229,8 @@ async def test_a_file_the_user_wrote_through_the_bridge_is_unreviewed(
 ):
     """The honesty state shows an editor's upload like any change made outside calu.
 
-    The test switches `honesty.exclude_ignored` off, because by default ignored files are
-    left out, and one of the uploads is a file git ignores.
+    The test switches `honesty.exclude_ignored` off. By default ignored files are left out,
+    and one of the uploads is a file git ignores.
     """
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)

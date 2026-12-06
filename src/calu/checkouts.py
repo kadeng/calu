@@ -26,7 +26,7 @@ steps marks a file there. Creating a worktree is not touching it.
     cd targets ┤
     run paths  ┴─> Checkouts.of() ─> {checkout, ...} ─> honesty state, snapshots, checker note
 
-This module reads git and the file system only; it imports nothing of calu's checkers at run
+This module reads git and the file system only. It imports nothing of calu's checkers at run
 time, so the rules engine, the honesty state and the session can all use it.
 """
 
@@ -53,7 +53,7 @@ WORKTREES_DIR = (".claude", "worktrees")
 
 OTHERS_SHOWN = 30
 """How many other checkouts the line for a checker names one by one. The checkers deny a step
-that makes code cross checkouts, so they need every checkout's root: the rest is counted per
+that makes code cross checkouts, so they need every checkout's root. The rest is counted per
 parent directory (`Checkouts.header`)."""
 
 
@@ -524,7 +524,7 @@ class Checkouts:
             The checkout of `cwd` first, then the checkout of each directory in order, then
             the checkout of each path of `run`, each once. A directory or a path outside
             every checkout adds nothing. A `cwd` outside every checkout gives the main
-            checkout, which is how calu treated such a step before (outside the project).
+            checkout. calu treated a step outside the project that way before.
 
         Example:
             `cd .claude/worktrees/b && python x.py` from the session directory belongs to the
@@ -547,10 +547,10 @@ class Checkouts:
 
         Returns:
             (the step's checkouts, the other checkouts) as `Checkout.describe` names them, each
-            line a comma-separated list. The second names at most `OTHERS_SHOWN` and then
-            counts the rest by the directory they lie in, e.g. "and 5 more: 3 below
-            `.claude/worktrees`, 2 below `/tmp/trees`", so that a checker knows where every
-            other checkout is. ("", "") when the registry knows no worktree: a project
+            line a comma-separated list. The second names at most `OTHERS_SHOWN` checkouts.
+            It counts the rest by the directory they lie in, e.g. "and 5 more: 3 below
+            `.claude/worktrees`, 2 below `/tmp/trees`". So a checker knows where every other
+            checkout is. ("", "") when the registry knows no worktree: a project
             without worktrees gets no such lines.
 
         Example:

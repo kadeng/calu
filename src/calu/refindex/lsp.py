@@ -25,8 +25,8 @@ Two things were measured with basedpyright 1.40.2 on calu's own code and shaped 
 
 - A server that has not finished reading the project answers with an empty list and no
   error. So the navigator is only `ready` after the server showed that it has read the
-  project: basedpyright with a log message (`ready_log`), other servers by the rule
-  `calu.refindex.servers` names for them (`ready_rule`). The client keeps what the rules
+  project. basedpyright shows it with a log message (`ready_log`). Other servers show it by
+  the rule `calu.refindex.servers` names for them (`ready_rule`). The client keeps what the rules
   read: log messages, work-done progress (`$/progress`) and status notifications.
 - For about two seconds after it was told about a new file, the server still answers without
   it. So after `changed` the next question waits `SETTLE_S`.
@@ -441,9 +441,9 @@ class LspClient:
     def _read(self) -> None:
         """Read the server's messages until its output ends (the reader thread).
 
-        Side effects: stores answers, log messages and what the other notifications say
-        about the server's state (`_note`), answers the server's own requests,
-        and sets `_ended` at the end of the output or at a message that cannot be read. At
+        Side effects: stores answers and log messages. Stores what the other notifications
+        say about the server's state (`_note`). Answers the server's own requests. Sets
+        `_ended` at the end of the output or at a message that cannot be read. At
         the end of the output it also waits up to `REAP_WAIT_S` for the process to end, so
         that a server that ended by itself does not stay a zombie until `close`.
         """
@@ -525,7 +525,7 @@ class LspNavigator:
         """Say whether the server runs and shows, by its rule, that it has read the project.
 
         The answer is about now. A server that was ready is not ready while it reports new
-        work (the rules that look at progress or at a status), so a caller that dismisses a
+        work (the rules that look at progress or at a status). So a caller that dismisses a
         place on an answer asks this before the question and after the answer.
 
         Returns:
@@ -849,8 +849,8 @@ class LspNavigator:
 
         For a session that stops the servers of a checkout it no longer works in. A task
         may still hold the index. Its next question then gets an error, which the index
-        reports as "does not know". So no process is started that nobody would stop. Never
-        raises.
+        reports as "does not know". So the task cannot start a process that nobody would
+        stop. Never raises.
         """
         self._retired = True
         self.close()

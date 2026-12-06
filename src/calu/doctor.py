@@ -1043,10 +1043,10 @@ SERVER_START_S = 20.0
 def server_start_problem(command: Sequence[str], root: Path, own_bin: Path | None) -> str:
     """Start a language server once and say why it does not work, if it does not.
 
-    Side effects: starts the program as a session would (`calu.refindex.launch.confined`:
-    as the session's user, without calu's keys, inside bubblewrap if that can start a
-    sandbox), sends `initialize`, waits up to `SERVER_START_S` for the answer, and stops the
-    program.
+    Side effects: starts the program as a session would, sends `initialize`, waits up to
+    `SERVER_START_S` for the answer, and stops the program. The program runs as the
+    session's user, without calu's keys, and inside bubblewrap if that can start a sandbox
+    (`calu.refindex.launch.confined`).
 
     Args:
         command: The server's command line.
