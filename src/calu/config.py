@@ -1253,12 +1253,14 @@ class ArcConfig(ConfigModel):
 
 
 class HumanDiffsConfig(ConfigModel):
-    """The user's own edits in the IDE, recorded as diffs inside the project (D253).
+    """The user's own edits in the IDE, recorded as diffs inside the project.
 
     With `enabled` on, every save of a file in the editor of VSCode or PyCharm that is attached
     to a session adds a unified diff of that save to a file below `directory`, so that a later
-    prompt can show Claude how the user edits ("rewrite the documentation like this"). Only
-    files that git tracks are recorded; Claude's edits, the writes of other programs and of
+    prompt can show Claude how the user edits ("rewrite the documentation like this"). One
+    exception: PyCharm sends no save for a minute after the session answered that the
+    setting is off. Its saves in the first minute after switching it on can be missing.
+    Only files that git tracks are recorded; Claude's edits, the writes of other programs and of
     the PyCharm synchronisation are not. The diffs are written as they are, without
     redaction.
     """
@@ -1266,8 +1268,9 @@ class HumanDiffsConfig(ConfigModel):
     enabled: bool = False
     """Record the user's saves in the IDE. Each save appends one block to
     `<directory>/<date>/<user>/<path>.tmp.diff` (the UTC date, the OS user the session works
-    for, the file's path with "/" written as "__"). An editor that is attached to a session
-    notices a change of this setting within a minute."""
+    for, the file's path with "/" written as "__"). VSCode sends every save to the attached
+    session, so a change of this setting applies from the next save. PyCharm sends no save for
+    a minute after the session answered that the setting is off."""
     directory: str = "agent/human-diffs"
     """Where the diffs go, relative to the project directory. An absolute path, and a path
     with a `..` component, are refused. When calu creates the directory, it writes a

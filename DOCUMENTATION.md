@@ -3015,8 +3015,13 @@ calu config set human_diffs.enabled true --project shop    # one project
 The settings dialogs of both extensions and the web interface show the switch in the pane
 "Your own edits". When the session traces are off, each of them offers to switch them on as
 well, and the command line prints the command that does it. Nothing else is switched on
-without your yes. An editor that is attached to a session notices a change of the setting
-within a minute.
+without your yes. VSCode sends every save to the attached session, so a change of the setting
+applies from the next save. PyCharm sends no save for a minute after the session answered
+that the setting is off.
+
+When a save is not recorded, VSCode writes the reason into its output channel "calu", for
+example `not tracked by git` or `off`. It writes one line per change of the outcome, not one
+per save.
 
 ### What is recorded
 

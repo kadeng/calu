@@ -7,7 +7,11 @@
  *                                                 ──► before (kept per uri)
  *     onDidSaveTextDocument  ── before + document text ──► humanDiffParams ──► session.call
  *                                                          human_diffs.add {path, before, after}
- *     answer {enabled: false} ──► gate.heard(false): nothing is sent for OFF_PAUSE_MS
+ *     answer {recorded, file, reason} ──► SaveReports.line: one log line when the outcome
+ *                                         differs from the previous save's
+ *
+ * Every save is sent while a session is attached, also after an answer that the feature is
+ * off. The session's setting can change at any time, and no save may be lost meanwhile.
  *
  * The base is the text the user's buffer started from, not the file on disk at the save. If
  * Claude wrote the file while the buffer had unsaved edits, and the user overwrote it, the diff
@@ -17,9 +21,6 @@
  */
 
 import { relativePathWithin } from '../commentPayload';
-
-/** Milliseconds the extension sends nothing after the session said the feature is off. */
-export const OFF_PAUSE_MS = 60_000;
 
 /** The longest text the extension sends as `before` or `after` (the session's own limit). */
 export const MAX_CHARS = 1_000_000;
@@ -35,36 +36,34 @@ export interface HumanDiffParams {
 }
 
 /**
- * Whether saves are worth sending: not while the session said the feature is off.
+ * The log lines about the session's answers to `human_diffs.add`, one per change of outcome.
+ *
+ * Each outcome is "recorded" or the session's reason for not recording ("off", "not tracked
+ * by git", ...). A line is written when the outcome differs from the previous answer's, so a
+ * session with the feature off logs once and not at every save. Example:
+ *
+ *     line("a.py", {enabled: false, reason: "off"})                    -> "... a.py not recorded: off"
+ *     line("b.py", {enabled: false, reason: "off"})                    -> null
+ *     line("a.py", {enabled: true, recorded: true, file: "agent/..."}) -> "... recorded in agent/..."
  */
-export class HumanDiffGate {
-  private offUntil = 0;
+export class SaveReports {
+  private last: string | null = null;
 
   /**
-   * Tell whether a save should be sent now.
+   * Return the log line for one answer, or null if its outcome equals the previous one.
    *
-   * @param attached Whether a session is attached.
-   * @param now The current time in milliseconds.
-   * @returns True if a session is attached and no "off" answer arrived in the last
-   *   `OFF_PAUSE_MS`.
+   * @param path The saved file, relative to the folder.
+   * @param answer The session's answer (untrusted; anything that is not an object counts as
+   *   an answer without a reason).
+   * @returns The line, or null.
    */
-  wanted(attached: boolean, now: number): boolean {
-    return attached && now >= this.offUntil;
-  }
-
-  /**
-   * Take note of the session's answer.
-   *
-   * @param enabled `enabled` of the answer.
-   * @param now The current time in milliseconds.
-   */
-  heard(enabled: boolean, now: number): void {
-    this.offUntil = enabled ? 0 : now + OFF_PAUSE_MS;
-  }
-
-  /** Forget an "off" answer, e.g. after an attach to another session. */
-  reset(): void {
-    this.offUntil = 0;
+  line(path: string, answer: unknown): string | null {
+    const a = typeof answer === 'object' && answer !== null ? (answer as { recorded?: unknown; file?: unknown; reason?: unknown }) : {};
+    const outcome = a.recorded === true ? 'recorded' : typeof a.reason === 'string' && a.reason ? a.reason : 'no reason given';
+    if (outcome === this.last) return null;
+    this.last = outcome;
+    if (outcome === 'recorded') return `[calu] your saves are recorded as diffs again: ${path} in ${typeof a.file === 'string' ? a.file : '?'}`;
+    return `[calu] your save of ${path} was not recorded as a diff: ${outcome} (further saves with the same outcome are not logged)`;
   }
 }
 
