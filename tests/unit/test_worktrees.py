@@ -551,6 +551,36 @@ async def test_with_honesty_off_an_outside_worktrees_steps_pass_and_it_gets_no_d
     assert not (outside / DIRECTORY).exists()
 
 
+async def test_with_honesty_off_the_session_keeps_a_state_for_an_outside_worktree_it_used(
+    repo: Path,
+) -> None:
+    """Scenario SG8 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    This test records what the session does today.
+
+    `honesty.mode` is "off". A Write and a command run in a worktree outside the project.
+    Both pass. After the run the session holds two honesty states: one for the main
+    checkout, one for that worktree.
+
+    Open question for the owner: should a session with honesty off keep a state for a
+    worktree it used? The fix record of `agent/records/notes/honesty-review-80691885.md`,
+    item 50, leaves it open."""
+    from tests.unit.test_honesty_session import run_turns, session_on
+
+    outside = repo.parent / "outside"
+    git(repo, "worktree", "add", "-q", "-b", "out", str(outside))
+    session, rec, _store = await session_on(
+        repo,
+        [[write_in(str(outside), "helper.py", HONEST), run_in(str(outside))]],
+        mode="off",
+    )
+    await run_turns(session, rec)
+    assert decisions(rec) == ["pass", "pass"]
+    roots = set(session._states)  # pyright: ignore[reportPrivateUsage]
+    assert len(roots) == 2
+    assert roots == {repo.resolve(), outside.resolve()}
+
+
 def test_the_states_of_several_checkouts_combine_for_a_step_and_for_the_overview() -> None:
     from calu.honesty import Baseline, HonestySnapshot, Unreviewed, combine_snapshots
 

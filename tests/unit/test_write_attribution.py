@@ -35,7 +35,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.claude.fake_runner import FakeRunner
-from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
+from calu.protocol.messages import ChatSendParams, CheckResult, TurnResult, UserInput
 from calu.session import BY_COMMAND, COMMAND_EDIT_REMARK, Session
 from calu.testing import fake_unit_checker, rule_based_checker
 from calu.write_log import CommandRecord, WriteLog
@@ -578,6 +578,60 @@ async def test_with_check_edits_after_a_subagents_edit_is_checked_once_and_told_
     assert f"about `{path}`, which an edit tool of yours changed" in text
     assert notes_to_main(rec) == []
     assert f"{path}, changed" not in logs(rec)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "defect: the look after a command ignores `files.user_edit`. `calu.write_log.attribute` "
+        "has no cause for a reported save of the person, so the save counts as the command's "
+        "own change (Cause.COMMAND). `Session._check_found` has it checked as an edit and "
+        "sends Claude a note about 'a shell command of yours'."
+    ),
+)
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_commands(
+    repo: Path, way: str
+):
+    """Scenario SG5 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    The main agent runs a read-only command. The command takes 1.5 s. While it runs, the
+    test writes `src/parser.py`. The session then gets `files.user_edit` for that file, as
+    from an editor save. The test asserts four things:
+
+    - The session logs the person's write.
+    - Claude gets no note that names "a shell command of yours" for that file.
+    - The checkers of edits judge nothing after the write.
+    - With honesty on, the file is unreviewed in the honesty state.
+
+    The last point is what `Session.user_edit` documents: the file counts as a change made
+    outside calu. A check as the person's own save needs `human_diffs.add` with
+    `honesty.check_human_edits` on. This test sends no `human_diffs.add`."""
+    counting = Counting()
+    saved = PARSER + "\nLIMIT = 5  # calu:comment\n"
+    session, rec = await started(
+        repo, [[bash("ls -R src", duration=1.5)]], way, counting, models={}
+    )
+    unreviewed: list[str] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(CheckResult, 1, timeout=20)
+        (repo / "src" / "parser.py").write_text(saved, encoding="utf-8")
+        await session.user_edit(["src/parser.py"], client="vscode")
+        await rec.wait_for(TurnResult, 1, timeout=20)
+        await wait_quiet(session)
+        await anyio.sleep(0.3)
+        await wait_quiet(session)
+        if way != "off":
+            unreviewed = list((await session.honesty_snapshot()).unreviewed.paths)
+        await session.stop()
+    assert "the user wrote src/parser.py in the editor" in logs(rec)
+    notes = [note for note in notes_to_main(rec) if "src/parser.py" in note]
+    assert not [note for note in notes if "a shell command of yours" in note], notes
+    assert counting.after_write == []
+    if way != "off":
+        assert "src/parser.py" in unreviewed
 
 
 # ------------------------------------------------------------------ rule 1: a checked change

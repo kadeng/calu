@@ -1591,6 +1591,58 @@ def test_a_reflog_longer_than_the_bound_counts_as_a_move(repo: Path) -> None:
     assert not commits_only(repo, old, new, limit=2)
 
 
+STORE = '"""Storage."""\n\n\ndef save(row):\n    """Return the row as saved."""\n    return row\n'
+"""`src/store.py`, a file that a merged branch deletes."""
+
+STORE_USER = (
+    '"""Uses the store."""\n\nfrom src.store import save\n\n\n'
+    'def keep(row):\n    """Save a row."""\n    return save(row)\n'
+)
+"""`src/keeper.py`, whose unit `keep` uses `save` of `src/store.py`."""
+
+
+def test_a_file_a_merge_deletes_gets_no_settled_content_and_its_caller_none_either(
+    repo: Path,
+) -> None:
+    """Scenario SG4 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    This test records a documented limit of `HonestyState.settle_moved`.
+
+    The limits of `agent/records/notes/honesty-per-checkout-design.md` state it: "A file
+    that a move deletes gets no entry. Code that still uses it is not judged again because
+    of the deletion." The docstring of `settle_moved` says: "A deleted file gets no entry,
+    so code here that still uses it is not judged again for the deletion."
+
+    `main` has `src/store.py` and its caller `src/keeper.py`. The branch `b` deletes
+    `src/store.py`. It also changes `src/parser.py`. `main` merges `b`. The test asserts
+    three things about `settle_moved` over the merge. It makes one entry. That entry is
+    `src/parser.py` at its content before the merge. Neither `src/store.py` nor
+    `src/keeper.py` gets an entry.
+
+    Side effects: commits, a branch and a merge in the test repository."""
+    (repo / "src" / "store.py").write_text(STORE, encoding="utf-8")
+    (repo / "src" / "keeper.py").write_text(STORE_USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "store")
+    git(repo, "checkout", "-q", "-b", "b")
+    git(repo, "rm", "-q", "src/store.py")
+    (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "no store")
+    git(repo, "checkout", "-q", "main")
+    (repo / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "new")
+    old = git(repo, "rev-parse", "HEAD")
+    git(repo, "merge", "-q", "--no-edit", "b")
+    new = git(repo, "rev-parse", "HEAD")
+    assert not (repo / "src" / "store.py").exists(), "the merge did not delete the file"
+    state = HonestyState(repo)
+    assert state.settle_moved(old, new, 100) == 1
+    assert state.settled == {"src/parser.py": sha(PARSER)}
+    assert "src/store.py" not in state.settled
+    assert "src/keeper.py" not in state.settled
+
+
 async def trust_fields_new(store: Any) -> None:
     """Store the trust of `FIELDS_NEW`, as if another session had verified it.
 
@@ -1877,6 +1929,49 @@ def test_the_reason_without_a_baseline_names_the_checkout_and_its_command() -> N
     assert "(main checkout, worktree b)" in both and "`/trust` or `/trust b HEAD`" in both
 
 
+async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by_its_path(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the line client.
+
+    An outside worktree lies at `/tmp/x/out`. The reason offers `/trust /tmp/x/out HEAD`.
+    Typed into the console, it sends `honesty.trust` with that worktree and `HEAD`.
+
+    A path with a space is refused. The reason for `/tmp/x/my out` offers
+    `/trust /tmp/x/my out HEAD`. The console reads three words. It prints its usage line.
+    It sends nothing. The usage line does not name the space as the cause. The full-screen
+    client and the extension also refuse it; their tests are in `test_tui_admin.py` and
+    `slashCommands.test.ts`."""
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    class Recording:
+        """A protocol client that keeps each request and answers as a session would."""
+
+        async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
+            """Keep one request.
+
+            Args:
+                method: The request method.
+                params: Its params.
+
+            Returns:
+                The answer of a recorded certification of that checkout.
+            """
+            sent.append((method, dict(params or {})))
+            return {"recorded": True, "commit_id": "4f2a9c1d07", "checkout": "/tmp/x/out"}
+
+    typed: list[str] = []
+    for place in ("/tmp/x/out", "/tmp/x/my out"):
+        reason = no_baseline_reason("The rule", COMMITS, [place])
+        (command,) = re.findall(r"`(/trust [^`]+)`", reason)
+        typed.append(command)
+        await Console(Recording()).line(command)  # type: ignore[arg-type]
+    assert typed == ["/trust /tmp/x/out HEAD", "/trust /tmp/x/my out HEAD"]
+    assert sent == [("honesty.trust", {"rev": "HEAD", "checkout": "/tmp/x/out"})]
+    out = capsys.readouterr().out
+    assert "[error] usage: /trust [worktree] [commit-or-branch]" in out
+
+
 @pytest.mark.parametrize("where", ["nested", "outside"])
 async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: str) -> None:
     """No commit is trusted. A code run in a worktree waits for a person, and the reason
@@ -2127,6 +2222,136 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     assert '"""Return the fields of a line, sorted."""' in asked
     assert '"""Return the fields of a line, sorted, as a list."""' in asked
     assert decisions(rec) == ["PASS", "PASS", "PASS"]
+
+
+@pytest.mark.parametrize(
+    "refreshed",
+    [
+        "after the review",
+        pytest.param(
+            "while the review is held",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "defect: `Session._review_checkout` runs a further pass with the stale "
+                    "checkout after the registry dropped it. `_review_once` then calls "
+                    "`_follow_command_changes` and `_review_plan`, whose `_state_of` creates "
+                    "a new state for the removed worktree. The registry does not change "
+                    "again, so `_exclude_from_states` never drops that state."
+                ),
+            ),
+        ),
+    ],
+)
+async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_review_flag(
+    repo: Path, refreshed: str
+) -> None:
+    """Scenario SG3 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    The worktree `old` holds a file no one reviewed. Its review starts. The test holds the
+    review inside the reviewer. The review's `running` flag is set then. The test removes
+    the worktree's directory and its git record (`git worktree prune`). Then it releases
+    the review. The real reviewer runs on the vanished directory. The test reads the
+    registry again in one of two places: after the review ended, or while it was held.
+
+    The test asserts:
+
+    - The review ends with a result, and no exception leaves the session.
+    - The session's state is "idle" or "stopped" afterwards, not "failed".
+    - The registry no longer names `old`, and no honesty state is kept for it.
+    - No review of `old` counts as running or pending.
+    - A code run in the main checkout passes.
+
+    Side effects: a worktree, two commits and their removal, in the test repository."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], models={"honesty-review": fake_reviewer({})})
+    await certify_first(repo, store)
+    entered = anyio.Event()
+    release = anyio.Event()
+    build = session._reviewer  # pyright: ignore[reportPrivateUsage]
+
+    class Held:
+        """The reviewer of `old`, held until the test releases it."""
+
+        def __init__(self, inner: Any) -> None:
+            """Wrap the real reviewer.
+
+            Args:
+                inner: The reviewer the session built.
+            """
+            self.inner = inner
+
+        async def review(self, *args: Any, **kwargs: Any) -> Any:
+            """Say that the review is entered, wait for the release, then review.
+
+            Args:
+                *args: The arguments of the real reviewer's `review`.
+                **kwargs: Its keyword arguments.
+
+            Returns:
+                The real reviewer's outcome.
+            """
+            entered.set()
+            await release.wait()
+            return await self.inner.review(*args, **kwargs)
+
+    def reviewer(unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
+        """Build the session's reviewer; the one of a worktree is held.
+
+        Args:
+            unit_plans: As `Session._reviewer`.
+            checkout: As `Session._reviewer`.
+
+        Returns:
+            The real reviewer, wrapped in `Held` for a checkout that is not the main one.
+        """
+        inner = build(unit_plans, checkout)
+        return inner if checkout is None or checkout.main else Held(inner)
+
+    session._reviewer = reviewer  # pyright: ignore[reportPrivateUsage]
+    in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
+    results: list[HonestyReviewResult] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+
+        async def review_old() -> None:
+            """Run the review of `old` and keep its answer."""
+            results.append(await session._run_review(False, None, [old]))  # pyright: ignore[reportPrivateUsage]
+
+        tg.start_soon(review_old)
+        with anyio.fail_after(10):
+            await entered.wait()
+        assert session._reviews_of(old.root).running  # pyright: ignore[reportPrivateUsage]
+        shutil.rmtree(repo / OLD)
+        git(repo, "worktree", "prune")
+        if refreshed == "while the review is held":
+            await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        release.set()
+        with anyio.fail_after(10):
+            while not results:
+                await anyio.sleep(0.01)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        decided = await session.gate.decide(in_main, None)
+        state = session.state
+        found = {
+            "other checkouts": [checkout.root for checkout in session.checkouts.others],
+            "a state for old": old.root in states(session),
+            "a review of old pending": session._review_pending([old.root]),  # pyright: ignore[reportPrivateUsage]
+            "a review running": session._review_running,  # pyright: ignore[reportPrivateUsage]
+        }
+        await session.stop()
+        assert state in ("idle", "stopped")
+        assert found == {
+            "other checkouts": [],
+            "a state for old": False,
+            "a review of old pending": False,
+            "a review running": False,
+        }
+        assert len(results) == 1
+        assert decided.decision.decision.value == "PASS"
 
 
 @pytest.mark.parametrize("where", WHERE)

@@ -504,6 +504,24 @@ describe('the settings a conversation holds itself (conversation_settings.*)', (
     const older = applyEvent(initialViewState(), ev('ui.attached', { session_id: 's2', snapshot: { state: 'idle', workspace: '/w' }, events: [] }));
     expect(older.conversation).toEqual({ own: {}, honestyJudging: 'units' });
   });
+
+  // Scenario SG6 of agent/ui-test/scenarios/11-scripted-gaps.md.
+  it('hide the "stored" note of the honesty menu while the conversation holds its own mode', () => {
+    // The stored mode is "track"; the session runs "enforce" because the conversation chose it.
+    const enforcing = applyEvents(initialViewState(), [
+      ev('ui.honestyStored', { mode: 'track' }),
+      ev('honesty.update', { mode: 'enforce' }),
+    ]);
+    const own = (mode: string) => applyEvent(enforcing, ev('conversation_settings.changed', { settings: { own: { 'honesty.mode': mode }, honesty_judging: 'units' } }));
+    const held = own('enforce');
+    expect(honestyStoredNote(held.honesty, held.honestyStored, held.conversation)).toBe('');
+    // Without an own value the session's mode differs from the stored one: the note shows.
+    expect(honestyStoredNote(enforcing.honesty, enforcing.honestyStored, enforcing.conversation)).toBe('stored: track');
+    // Stored, own and session mode all "track": no note.
+    const tracking = applyEvent(own('track'), ev('honesty.update', { mode: 'track' }));
+    expect(tracking.conversation.own).toEqual({ 'honesty.mode': 'track' });
+    expect(honestyStoredNote(tracking.honesty, tracking.honestyStored, tracking.conversation)).toBe('');
+  });
 });
 
 describe("Claude Code's permission mode (D247)", () => {
