@@ -101,7 +101,8 @@ class _Lexed:
 
 
 MAX_KEPT_HITS = 200_000
-"""The most per-file results a `SearchMemo` keeps; at this number it forgets all of them."""
+"""How many per-file results a `SearchMemo` may hold when a pass starts: with this many or
+more, `SearchMemo.begin` forgets all of them. Within a pass it may hold more."""
 
 type _FileState = tuple[int, int]
 """A file's modification time in nanoseconds and its size: equal means "not changed"."""
@@ -135,7 +136,8 @@ class SearchMemo:
     hits: dict[_HitKey, tuple[tuple[Place, ...], int]] = field(
         default_factory=dict[_HitKey, tuple[tuple[Place, ...], int]]
     )
-    """Per file and name: the kept places and the number of hits left out."""
+    """Per file and name: the kept places and the number of hits left out. Bounded only at
+    the start of a pass (`MAX_KEPT_HITS`)."""
     listed: tuple[list[str], str] | None = None
     """The file list of this pass with its problem text; None until it was listed."""
     states: dict[str, _FileState | None] = field(default_factory=dict[str, _FileState | None])
@@ -288,7 +290,10 @@ class SearchIndex:
     def _search_file(
         self, name: str, text: str, unit: Unit, word: re.Pattern[str], member_only: bool
     ) -> tuple[list[Place], int]:
-        """Search one file's text for the unit's bare name.
+        r"""Search one file's text for the unit's bare name.
+
+        A Python file that the lexer reads has its lines counted at "\n" only, as the lexer
+        counts them; every other file at every line break `str.splitlines` knows.
 
         Args:
             name: The file, relative to the project directory.
@@ -318,7 +323,10 @@ class SearchIndex:
             outside = None if lexed is None else _outside(lexed, unit.name, member_only)
         places: list[Place] = []
         left_out = 0
-        for number, line in enumerate(text.splitlines(), start=1):
+        # The lexer's positions count lines at "\n" only; `splitlines` would also break at a
+        # form feed and other separators and shift every later line against them.
+        lines = text.split("\n") if outside is not None else text.splitlines()
+        for number, line in enumerate(lines, start=1):
             for found in word.finditer(line):
                 if name == unit.path and number == unit.line:
                     left_out += 1

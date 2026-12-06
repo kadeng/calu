@@ -777,10 +777,13 @@ class LockingConfig(ConfigModel):
     `~/.local/state/calu/locks`). Every Calu process that shares the locks names the same one.
     It must belong to the user and must not be writable by the group or others."""
     command_wait_s: float = Field(default=600.0, gt=0, le=3600)
-    """How long a command waits for its locks before it is denied. It never waits longer than
-    Claude Code lets the permission check take (about 15 minutes, minus the check itself)."""
+    """How long a command waits for its locks before it is denied. When the PreToolUse hook
+    approves the command, the wait is also capped. The cap is what is left of the hook's 15
+    minutes, minus a margin of 30 s. When a person approved the command after Claude Code
+    asked for permission, this setting alone limits the wait."""
     edit_wait_s: float = Field(default=600.0, gt=0, le=3600)
-    """How long an edit waits for its locks before it is denied, capped the same way."""
+    """How long an edit waits for its locks before it is denied. The cap of `command_wait_s`
+    applies in the same two cases."""
 
 
 DEFAULT_EXCLUDED_EXTENSIONS = (
@@ -1654,7 +1657,8 @@ PROVIDER_KEYS = frozenset(
         "LOGFIRE_TOKEN",
     }
 )
-"""Keys of model providers used by checkers; always hidden from Claude Code."""
+"""Keys of model providers used by checkers, and the token of Logfire, a tracing service;
+always hidden from Claude Code."""
 
 CALU_SECRET_ENV = frozenset({"CALU_TOKEN", "CALU_DB_OWNER_PASSWORD", "CALU_LAUNCH"})
 """calu's own variables that `claude.pass_env` refuses: a client token (`calu attach`), the

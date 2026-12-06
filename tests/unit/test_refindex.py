@@ -118,6 +118,16 @@ def test_a_directory_without_git_is_searched_whole(tmp_path: Path) -> None:
     assert found == [("a.py", 1)]
 
 
+def test_a_form_feed_in_a_python_file_does_not_shift_the_line_numbers(tmp_path: Path) -> None:
+    """Python counts a form feed as whitespace inside a line, not as a line break.
+
+    The comment on line 2 is left out and the call on line 3 is reported as line 3.
+    """
+    (tmp_path / "a.py").write_text("x = 1\x0c\n# add_user\nadd_user()\n", encoding="utf-8")
+    found = places(SearchIndex(tmp_path), Unit("b.py", "add_user"))
+    assert found == [("a.py", 3)]
+
+
 def test_by_default_only_files_of_the_units_own_language_are_searched(project: Path) -> None:
     """A Python unit is looked for in Python files only: the shell script that holds the same
     word is not read. Whether another language calls the unit is left for later."""

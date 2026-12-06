@@ -300,7 +300,8 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Apply a view event to the chat view.
+   * Apply a view event to the chat view. A `ui.starting` with a string `title` and without
+   * `slow: true` also brings the chat into view.
    *
    * @param event The event.
    * @returns Nothing.
@@ -605,8 +606,9 @@ export class ChatHost implements Disposable {
 
   /**
    * Take over the result of `ide.attach` / `ide.start`: rebuild the chat view (or continue it,
-   * with `resumed`), ask for the usage, and load what the replayed events do not hold: the
-   * recorded earlier turns of the conversation and the stored honesty mode.
+   * with `resumed`), ask for the usage, bring the chat into view, and, unless `resumed`, load
+   * what the replayed events do not hold: the recorded earlier turns of the conversation and
+   * the stored honesty settings.
    *
    * @param result The result.
    * @param resumed True if `result.events` are only those after the ones the chat view has.
@@ -748,7 +750,8 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Read the stored honesty mode for the header chip (`ui.honestyStored`). No password prompt;
+   * Read the stored honesty mode for the header chip (`ui.honestyStored`), then the stored
+   * `honesty.check_human_edits` for the menu (`ui.checkHumanEdits`). No password prompt;
    * failures are logged only.
    *
    * @param sessionId The session the attach was for; the answer is dropped if another one is
@@ -1148,8 +1151,8 @@ export class ChatHost implements Disposable {
    *     mode "all", for a finished turn. Both appear only while the person cannot see the chat.
    *     That is the case when the chat is not visible or the window lacks the focus (`chatUnseen`).
    *     With several chats (`HostUi.paneName`) the notification names the folder. Its button
-   *     ("Show" for an escalation, "Open" for a finished turn) brings this chat into view
-   *     (`present`).
+   *     brings this chat into view (`present`). For an escalation the button is "Show" with
+   *     several chats and "Open" with one; for a finished turn it is "Open".
    *
    * @param method The event's method.
    * @param params The event's params.

@@ -369,8 +369,9 @@ class NavigatorIndex:
         Returns:
             Per place, in the same order: the dotted name of the innermost unit whose lines
             contain the place; "" for a line outside every unit; None if the navigator
-            could not outline the file (it is not installed, failed, or does not read that
-            kind of file).
+            could not outline the file (it is not installed, or it failed). Whether the
+            navigator reads that kind of file (`covers`) is not asked: a navigator that
+            answers with no units for it gives "" for each place.
         """
         async with self._one_at_a_time:
             return await anyio.to_thread.run_sync(self._units_around, list(places))

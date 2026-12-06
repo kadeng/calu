@@ -1790,12 +1790,22 @@ class SdkRunner:
         and the SDK-id mapping, `session_id`, the skills and the prompts of agents, the
         compactions, the interrupt state, `rate_limits`, `background_tasks`, and the permission
         mode state (through `_mode_events`). It also consumes a pending human text when its
-        replay arrives (`_user_source`).
+        replay arrives (`_user_source`), and the oldest pending slash command when the effect
+        of a command Claude Code ran by itself arrives (`_local_command`).
 
-        A user-role text of the main agent becomes `UserInput` with source "user" only if the
-        session sent it for a human; every other one (calu's own notes, task notifications,
-        hook feedback) gets `NOT_FROM_USER`, which the session records narrated and never as
-        the user's words.
+        Three kinds of user-role text of the main agent are handled first. None of them gets
+        a `NOT_FROM_USER` input:
+
+        - Claude Code's line about an interrupt gives no event.
+        - Skill text gives at most a `tool.files` event (`_skill_text`).
+        - The output of a local command (`<local-command-stdout>`) gives the command's
+          `UserInput` with source "user" (`_local_command`), and an info `Log` with the
+          output if there is any.
+
+        Any other user-role text of the main agent becomes `UserInput` with source "user"
+        only if the session sent it for a human. Every other one (calu's own notes, task
+        notifications, hook feedback) gets `NOT_FROM_USER`, which the session records
+        narrated and never as the user's words.
 
         Args:
             msg: A message from `ClaudeSDKClient.receive_messages`; unknown types are ignored.
@@ -2025,8 +2035,11 @@ class SdkRunner:
         Args:
             tools: The `tools` list of the CLI's init message (anything else is ignored).
 
+        Only the first `tools` list of the runner is looked at: a later list gives [] even
+        when it holds unknown tools.
+
         Returns:
-            One warning `Log` the first time unknown tools are seen, else [].
+            One warning `Log` if the first `tools` list holds unknown tools, else [].
         """
         if self._tools_reported or not isinstance(tools, list):
             return []

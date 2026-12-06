@@ -1712,7 +1712,8 @@ class Session:
 
         Returns:
             The instructions from the database, or the ones shipped with calu if the database
-            has no enabled checker type of that name.
+            has no enabled checker type of that name. "" if the shipped file cannot be read
+            (the error is logged).
         """
         stored = self.settings.instructions(name)
         if stored:
@@ -1772,7 +1773,8 @@ class Session:
         """Create one step checker from its database definition and configuration.
 
         Args:
-            name: Checker type name ("command" or "edit").
+            name: The name of any checker type of a route ("command", "edit", "honesty", a
+                further checker of the database such as "security").
             cfg: Model and limits from the configuration.
 
         Returns:
@@ -2116,6 +2118,9 @@ class Session:
     def _scope_states(self, checkouts: Sequence[Checkout] | None) -> list[HonestyState]:
         """Return the honesty states of some checkouts, or of the whole honesty scope.
 
+        Side effects: a given checkout without a state gets one (`_state_of`), which puts it
+        into the session's honesty scope.
+
         Args:
             checkouts: The checkouts (a step's); None for the checkouts of the session's
                 honesty scope (`_used_checkouts`).
@@ -2141,8 +2146,9 @@ class Session:
             checkout: A checkout of the registry.
 
         Returns:
-            The checkout's copy of the trace directory while tracing is on, and for the main
-            checkout also the worktrees nested in it, which are checkouts of their own (their
+            The checkout's copy of the trace directory while tracing is on. For the main
+            checkout also the directory of the user's own diffs (`human_diffs`) while it is
+            set, and the worktrees nested in it, which are checkouts of their own (their
             directory entry would otherwise be an unreviewable file of the main checkout).
             For the main checkout, while that file is intact (`_decoy_intact`), also the
             project's decoy file (`calu.decoys.PROJECT_DECOY`): calu writes it itself, and its
@@ -2208,8 +2214,10 @@ class Session:
           reused; a changed command starts a new one.
 
         The first two are reused while the file's modification time and size stay the same,
-        so a file changed without a new time or size is not read again. One request is
-        answered at a time; another waits.
+        so a file changed without a new time or size is not read again. The snapshot and the
+        graph of the units that are not clean are built for each request at once; only the
+        step that adds the clean units around them runs for one request at a time, and
+        another waits for it.
 
         Side effects: reads git and the project's files in worker threads; may start the
         language server; adds to the kept search results and parsed files.
@@ -3092,9 +3100,11 @@ class Session:
         and when that agent is a subagent that has ended (`_add_remark`). The marks'
         reasons in it are given as `told_reason` gives them.
 
-        Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. At its
-        end, if the session is idle, the waiting notes start a turn (`_tell_late`). Never
-        raises: a failure is logged.
+        Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. After it added
+        notes, and after a failure, the waiting notes start a turn if the session is idle
+        (`_tell_late`). It returns without that when no checkout of `roots` is in the scope,
+        when the review reports a problem, and when no new mark is open. Never raises: a
+        failure is logged.
 
         Args:
             roots: The roots of the checkouts to review. A root that is no longer in the
@@ -3795,8 +3805,9 @@ class Session:
           content of it is checked, and the watch of the decoys escalates it too;
         - the files beyond `COMMAND_EDIT_FILES` (a `log` event names the first).
 
-        Side effects: as `_dirty_look` and `_check_found_changes`. At its end, if the session is
-        idle, the waiting notes start a turn (`_tell_late`). Never raises.
+        Side effects: as `_dirty_look` and `_check_found_changes`. After the changes were
+        checked, the waiting notes start a turn if the session is idle (`_tell_late`). It
+        returns without that when the changed files cannot be found (logged). Never raises.
 
         Args:
             step: The command, after its tool result.
@@ -4202,8 +4213,10 @@ class Session:
         Does nothing while `changes.check_command_edits` is off.
 
         Side effects: as `_check_found_changes`; takes the command's entry of
-        `_contents_before` or `_dirty_before`. At its end, if the session is idle, the
-        waiting notes start a turn (`_tell_late`). Never raises.
+        `_contents_before` or `_dirty_before`. After the changes were checked, the waiting
+        notes start a turn if the session is idle (`_tell_late`). It returns without that
+        when it has nothing to look at (no entry, or the setting off) and when the changed
+        files cannot be found (logged). Never raises.
 
         Args:
             step: The command, after its tool result.
@@ -4315,8 +4328,8 @@ class Session:
 
         The review is specified in `agent/records/notes/honesty-spec.md`, section 4.
 
-        The gate calls this for a step that needs a clean honesty state, and `request_review`
-        calls it for a person (`_run_review` has the steps).
+        `_run_review` has the steps and returns more; this returns its problem only. The
+        gate's callback is `_gate_review`, and `request_review` calls `_run_review` itself.
 
         Args:
             asked: True when a person asked for the review.
@@ -5852,7 +5865,8 @@ class Session:
         Side effects: emits `honesty.update` and remembers what it sent.
 
         Args:
-            snapshot: The state as computed; None sends only the mode (for the mode "off").
+            snapshot: The state as computed; None sends only the mode, whether a review
+                runs, and the worktree names (for the mode "off").
         """
         info = HonestyInfo(
             mode=self.config.honesty.mode,
@@ -6817,7 +6831,9 @@ class Session:
         checkers get the note of the honesty state, and the marks of a honesty checker among them
         are recorded at once, because the command has already run (`_apply_record`); marks in the
         answer of any other checker are ignored (agent/records/PLAN.md D224). A change the checkers
-        deny is undone, so the marks of a DENY, which name that change, are not recorded.
+        deny is undone, so the marks of a DENY, which name that change, are not recorded. A
+        mark's path is read from the checkout at which the checkers' read tools were rooted
+        (`_step_root`), as for the checkers of a call.
 
         Args:
             route: The route whose checkers run (the changeset route).
@@ -6849,6 +6865,8 @@ class Session:
                 ]
             )
             if pending.marks:
+                # Read the marks' paths from the checkout the gate rooted the tools at.
+                pending.marks_root = await anyio.to_thread.run_sync(self._step_root, step)
                 await self._apply_record(pending)
         return decision, runs
 
@@ -10287,6 +10305,9 @@ class Session:
     async def _narrate_safely(self, outputs: list[ClaudeOutput]) -> str:
         """Narrate `outputs`; never raises (errors are logged).
 
+        Side effect: while traces are on (`traces`), queues a block with `outputs` and the
+        narration for the session's trace file, also when the narration is "".
+
         Args:
             outputs: Claude's thinking and text blocks of one agent.
 
@@ -10808,6 +10829,9 @@ class Session:
     def _spawn(self, func: Callable[..., Awaitable[None]], *args: Any) -> None:
         """Start a background task that `stop` waits for.
 
+        Without a run's task group (`RunState.tg` is None) it does nothing: the work is
+        dropped.
+
         Narration, storing a turn and folding the chat summary run next to the next tool call,
         so they must not delay Claude; `stop` and the end of the session wait for them, so that
         a finished session has recorded its last turn.
@@ -10953,10 +10977,12 @@ class Session:
     ) -> None:
         """Start the trace file of this run if `traces.enabled` is on; never raises.
 
-        Side effects: sets `self.traces` and starts the writer's task in `tg`, which creates
-        the file `<traces.directory>/<UTC date>/<user>/session_NNN.md` (in the default
-        `traces.layout` and `traces.file_names`) with this process's
-        file access (as root, that of the session's user, D206). A failure is logged, and
+        Side effects: closes a writer that `self.traces` still holds, in a task of `tg`. That
+        writes what it has queued and a last line ("The session ended.") to its file, whether
+        or not traces are on now. Then it sets `self.traces` and starts the writer's task in
+        `tg`, which creates the file `<traces.directory>/<UTC date>/<user>/session_NNN.md`
+        (in the default `traces.layout` and `traces.file_names`) with this process's file
+        access (as root, that of the session's user, D206). A failure is logged, and
         the session runs without a trace.
 
         Args:
@@ -11464,9 +11490,10 @@ class Session:
             One change per named unit, with the file's path as `_contract_key` names it
             (relative to the session directory, absolute in a worktree outside it), the
             unit's name with dots between its parts, line 0, and the contract before and now
-            as the checker wrote them. [] with `honesty.dependents` off, for a file calu
-            parses itself, and for a file outside the session directory and outside every
-            worktree.
+            as the checker wrote them, each stripped of surrounding whitespace; an empty
+            contract before is replaced by the unit's name. [] with `honesty.dependents` off,
+            for a file calu parses itself, and for a file outside the session directory and
+            outside every worktree.
         """
         cfg = self.config.honesty
         if cfg.mode == "off" or not cfg.dependents or parses(edit_path):
@@ -12122,7 +12149,7 @@ def _combined_result(
 
         - `ran` is True if at least one review's result was applied.
         - `problem` holds the problems of the reviews that had one, each after the name of
-          its checkout, e.g. "In worktree b: ...". It is "" if none had a problem.
+          its checkout, e.g. "In the worktree b: ...". It is "" if none had a problem.
         - `needs_person` is True if a review with a problem said so.
     """
     problems = [

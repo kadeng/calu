@@ -173,6 +173,54 @@ async def test_a_database_that_does_not_answer_is_one_finding() -> None:
     assert "calu setup" in found[0].advice
 
 
+@pytest.mark.anyio
+async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connection succeeds, the query of the migrations fails: two findings, no raise.
+
+    No database: `connect` and `earlier_migrations` are replaced. The test also checks that the
+    connection is closed.
+    """
+    closed: list[bool] = []
+
+    class Connection:
+        """A connection that only records its close."""
+
+        async def close(self) -> None:
+            """Record the close."""
+            closed.append(True)
+
+    async def connect(_url: str) -> Connection:
+        """Hand out the fake connection.
+
+        Args:
+            _url: Ignored.
+
+        Returns:
+            The fake connection.
+        """
+        return Connection()
+
+    async def earlier_migrations(_conn: object) -> bool:
+        """Fail as a query on a schema the login may not read.
+
+        Args:
+            _conn: Ignored.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        raise RuntimeError("permission denied for table schema_migrations")
+
+    monkeypatch.setattr(doctor, "connect", connect)
+    monkeypatch.setattr(doctor, "earlier_migrations", earlier_migrations)
+    found = await doctor.database_findings("postgresql://unused")
+    assert [(f.name, f.ok) for f in found] == [("database", True), ("schema", False)]
+    assert "permission denied" in found[1].detail
+    assert closed == [True]
+
+
 def test_the_web_packages_are_reported_but_never_essential() -> None:
     """An installation whose web packages are missing has every other command."""
     findings = doctor.extra_findings()

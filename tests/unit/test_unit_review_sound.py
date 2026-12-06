@@ -3,10 +3,11 @@
 `agent/records/notes/unit-graph-design.md`, section 1: when the state is clean, every unit
 was judged honest against the contracts that the units it uses have now. Each test replays
 a sequence of saves from `agent/records/notes/units-review-soundness.md` (section 6) with
-`honesty.judging` "units" and ends with a command that runs project code. The scripted
-models answer from what a request shows them, so a test passes only if the review showed
-the change that matters. No real model is called, and no language server is started: each
-file is one unit here.
+`honesty.judging` "units" and ends with a command that runs project code. One test,
+`test_a_command_is_refused_after_the_saves_of_a_scenario`, runs in the mode "edits" too.
+The scripted models answer from what a request shows them, so a test passes only if the
+review showed the change that matters. No real model is called, and no language server is
+started: each file is one unit here.
 
 Every test writes small Python files below the test repository.
 """
@@ -800,7 +801,7 @@ async def test_a_command_is_refused_after_the_saves_of_a_scenario(
 ) -> None:
     """The same sequences of a person's saves in both modes of `honesty.judging`.
 
-    Each file is one unit here (no outline). The mode "edits" is the default and is not
+    Each file is one unit here (no outline). The mode "edits" is the older mode and is not
     changed by the work on the per-unit review; this test records where it stands
     (`agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
     files, saves = SAVES[scenario]

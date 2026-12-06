@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import venv
 from pathlib import Path
 from typing import Any
@@ -458,7 +459,9 @@ def test_typescripts_server_is_not_believed_while_it_loads_a_project(
     """Rule "tsserver". Measured: while typescript-language-server loads a project, it
     answers "where is this defined" with the import line of the asking file. So it is ready
     only after `$/typescriptVersion` and while no work-done progress is open. Here the
-    progress stays open for the whole test, then the server is asked again after its end."""
+    progress stays open for 2 s. The first `resolve_blocking` and the `find` run while it is
+    open; the test then waits for its end, and the last two `resolve_blocking` run after
+    it."""
     monkeypatch.setattr("calu.refindex.lsp.START_TIMEOUT_S", 0.5)
     version = {"method": "$/typescriptVersion", "params": {"version": "5.9.3"}}
     create = {"request": "window/workDoneProgress/create", "params": {"token": "t"}}
@@ -568,7 +571,10 @@ def test_the_general_rule_waits_for_the_end_of_reported_work_and_a_quiet_time(
     monkeypatch.setattr("calu.refindex.lsp.QUIET_S", 0.4)
     monkeypatch.setattr("calu.refindex.lsp.START_TIMEOUT_S", 10.0)
     with scripted(tmp_path / "silent", "progress", ELSEWHERE) as index:
+        started = time.monotonic()
         assert index.resolve_blocking(Place("b.ts", 3, 6), UNIT) is Resolution.UNKNOWN
+        # Far below `START_TIMEOUT_S`: only `FIRST_PROGRESS_S` is waited for.
+        assert time.monotonic() - started < 5.0
     stages = [begin("load"), end("load"), {"sleep": 0.1}, begin("index"), {"sleep": 0.3}]
     with scripted(tmp_path / "staged", "progress", {**ELSEWHERE, "after": stages}) as index:
         # The second stage began inside the quiet time and never ends.
@@ -1118,16 +1124,19 @@ def write(root: Path, files: dict[str, str]) -> None:
 async def kept_use(index: NavigatorIndex, unit: Unit, use: Place) -> None:
     """Check that a use in a worktree, which the server resolves outside it, is kept.
 
+    Side effect: starts the index's language server (`navigator.start`).
+
     Args:
-        index: The index on a real server, started in the worktree. It knows the main
-            checkout's root, where the server finds the definition.
+        index: The index on a real server, for the worktree. It knows the main checkout's
+            root, where the server finds the definition.
         unit: A unit of the worktree.
         use: A place of the worktree that uses it.
 
     Raises:
         AssertionError: If the server does not resolve the place to a file outside the
-            worktree (then the test does not show finding B3), or if the place is neither
-            a user nor a use to be judged.
+            worktree (then the test does not show finding B3), if the index resolves the
+            place to anything but `Resolution.UNKNOWN`, or if the place is neither a user
+            nor a use to be judged.
     """
     index.navigator.start()
     defined = index.navigator.definitions(Position(use.path, use.line, use.column))

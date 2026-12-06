@@ -474,3 +474,54 @@ def test_no_hold_is_placed_on_a_session_that_holds_everything_already() -> None:
     hold = run.ReloadHold()
     assert hold.place(run.HOLD_ALL) is False
     assert hold.release(run.HOLD_ALL) is None
+
+
+class _TakenPortServer:
+    """Stands in for `SessionServer` in `_listen`: its `listen` binds a port that is taken.
+
+    The bind uses anyio, not `websockets.serve`. It fails with the same `OSError` (address in
+    use) as the real server's bind. The stub opens no connection and starts nothing else.
+    """
+
+    def __init__(self) -> None:
+        """Create the events `_listen` reads; `address` stays empty."""
+        self.ready = anyio.Event()
+        self.shutdown = anyio.Event()
+        self.address = ""
+
+    async def listen(self, host: str, port: int, socket_path: object) -> None:
+        """Bind `host` and `port` and fail.
+
+        Args:
+            host: The interface.
+            port: A port that another socket of the test holds.
+            socket_path: Ignored.
+
+        Raises:
+            OSError: Always, from the bind.
+        """
+        del socket_path
+        listener = await anyio.create_tcp_listener(local_host=host, local_port=port)
+        await listener.aclose()
+        raise AssertionError("the port was not taken")
+
+
+class _NoStore:
+    """A session store without a session row: `_listen` records nothing in it."""
+
+    session_id = None
+
+
+async def test_a_taken_port_is_reported_and_ends_a_session_that_stays(tmp_path, capsys):
+    """`_listen` keeps "Never raises" when the protocol server cannot bind its port.
+
+    The bind fails inside `_listen`'s task group, which raises an exception group; the
+    function still prints "could not start" and sets `shutdown` of a session that stays.
+    """
+    async with await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0) as taken:
+        port = taken.extra(anyio.abc.SocketAttribute.local_port)
+        server = _TakenPortServer()
+        options = run.RunOptions(workspace=tmp_path, port=port, stay=True, interactive=False)
+        await run._listen(server, options, "token", _NoStore())  # type: ignore[arg-type]
+    assert "the protocol server could not start" in capsys.readouterr().err
+    assert server.shutdown.is_set()

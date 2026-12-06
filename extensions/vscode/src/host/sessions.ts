@@ -356,9 +356,12 @@ export class Sessions {
   /**
    * Attach to a running session.
    *
+   * With `null`, not `quiet`, and several sessions in the workspace, it opens the session
+   * picker (`pick`) and waits for the person's choice.
+   *
    * @param session Id or id prefix of the session; null = the session of the workspace.
-   * @param quiet True for the attempt at start-up: no password prompt, and no error message
-   *   when no session matches, several match or the database cannot be asked.
+   * @param quiet True for the attempt at start-up: no password prompt, no picker, and no error
+   *   message when no session matches, several match or the database cannot be asked.
    * @returns True if a session is attached afterwards. While `ide.attach` runs, the chat shows
    *   "Attaching to <name>…", or for `null` that the database is asked for this folder's
    *   session (`ui.busy` "attach").

@@ -753,3 +753,71 @@ Unfinished: none. Prompt text that needs the owner's decision: none.
 22. `test_a_program_in_the_sandbox_cannot_write_or_reach_the_network`: test. It now tries a connection to a loopback listener of the test (reached outside, refused inside) and checks that `/tmp` inside shows only the way to the project directory.
 
 Also done at the lead's request: `CombinedIndex.referrers` iterates over the places it gave the judge, and a place missing from the answer stays unclear (code; test `test_a_place_the_judges_answer_leaves_out_stays_unclear`, fails without the change). `HonestyReviewer` `verdicts()`: doc on an entry that asks for the whole file of a file shown whole.
+
+## Fixed: the 52 findings of section 5 and the possible bugs of 5.4 (2026-12-06, not committed)
+
+Section 5.1:
+
+1. `bridgeProtocol.ts` header: doc. The diagram names `ide.question.event` and `ide.question.lookup`.
+2. `ChatHost.dispatch`: doc. Names the reveal for a `ui.starting` with a string title and without `slow: true`.
+3. `ChatHost.onAttached`: doc. Names the reveal; the history and the stored honesty settings load only without `resumed`.
+4. `ChatHost.loadStoredHonesty`: doc. Names `honesty.check_human_edits` and `ui.checkHumanEdits`.
+5. `ChatHost.onSessionEvent`: doc. "Show" only with several chats, else "Open".
+6. `Sessions.attach`: doc. A non-quiet attach with `null` opens the picker when several sessions run.
+7. `presetForModel`: doc. `model` is compared trimmed.
+8. `setupRows`: doc. Names the "ok" rows and the conditions of both rows.
+9. `CodeTools`: doc. A nested worktree is left out of `find_files` and `grep_files`, but readable by path and listed by `changed_files`.
+10. `FakeRunner._tool`: doc. Names `tool_succeeded`, `review_write_set` and its note.
+11. `ClaudeSdkRunner._translate`: doc. The three cases handled first; `_local_command` consumes a pending slash command.
+12. `_unknown_tools_warning`: doc. Only the first tools list is looked at.
+13. `LockingConfig.command_wait_s`, `edit_wait_s`: doc, checked in the code. In the PreToolUse hook the wait is capped by the hook's time left minus 30 s (`Session.pre_tool_use`). After a person approved through `ask`, the setting alone limits it (`locks.take(step, None)`). `docs/CONFIGURATION.md` regenerated.
+14. `PROVIDER_KEYS`: doc. Names the Logfire token.
+15. `doctor` module text: doc. Names `git ls-files` and the start of each language server.
+16. `database_findings`: code. A failed query of the migrations is a "schema" finding "cannot be read". Test `test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceback`; it failed with the RuntimeError before.
+17. `local_findings` and `store_findings`: doc. Name the self-approval and key-value findings.
+18. `StepGate.judge`: doc. The two conditions of the DENY of a compound commit line.
+19. `IgnoredFiles.ignored`: doc. After a refusal git is asked once per path of the batch.
+20. `HonestyState._review_candidates`: doc. Names the files of the units to judge again.
+21. `HonestyState.review_plan`: doc. Only the contents that are not skipped, left out as reviewed or generated are kept.
+22. `NavigatorIndex.units_around`: doc. `covers` is not asked; such a file gives "".
+23. `MAX_KEPT_HITS`, `SearchMemo.hits`: doc. Bounded at the start of a pass only.
+24. `run._listen`: code. `except* OSError`. Test `test_a_taken_port_is_reported_and_ends_a_session_that_stays` (a port that is taken); it failed with an ExceptionGroup before. The docstring names what is caught and what escapes.
+25. `Session._instructions`: doc. "" when the shipped file cannot be read.
+26. `Session._checker`: doc. `name` is any checker type of a route.
+27. `Session._scope_states`: doc. Creates a state, and so extends the scope.
+28. `Session._excluded_of`: doc. Names the human-diffs directory.
+29. `Session.honesty_graph`: doc. Only the neighbour step runs one request at a time.
+30. `Session._review_changes`: doc. Says when `_tell_late` runs and the three returns without it.
+31. `Session.honesty_review`: doc. The two callers removed; `_gate_review` and `request_review` named as they are.
+32. `Session._emit_honesty`: doc. None sends the mode, the review flag and the worktree names.
+33. `Session._narrate_safely`: doc. Names the trace block.
+34. `Session._spawn`: doc. Without a task group the work is dropped.
+35. `Session._start_traces`: doc. Names the closing of the previous writer.
+36. `Session._named_contracts`: doc. Stripped texts; an empty "before" becomes the name.
+37. `_combined_result`: doc. The example reads "In the worktree b: ...".
+38. `tests/db/test_trust.py` module text: doc. Five things; the announcements and `prune`/`--file`.
+39. `test_what_cannot_be_resolved_is_not_certified`: test. Asserts one line of error output.
+40. `tools_case`: doc. The link leads to `src/only_main.py`.
+41. `test_an_edit_settles_only_the_units_its_checkers_were_shown`: test. Asserts the contract of `fields` before and now in the checker's request.
+42. `run_with`: doc. After the first call's pre-check, whatever its verdict.
+43. `test_a_doc_comment_changed_by_a_command_...`: doc. The sentence on a second review is replaced by what is asserted: the change is logged once.
+44. `test_a_check_is_not_sufficient_where_a_review_is_required`: doc. The comment says the review's record counts again once the user's record is gone.
+45. `test_typescripts_server_is_not_believed_while_it_loads_a_project`: doc. The progress is open for 2 s; which calls run before and after.
+46. `test_the_general_rule_waits_...`: test. Asserts that the silent case takes less than 5 s.
+47. `test_unit_review_sound.py` module text: doc. One test also runs the mode "edits".
+48. `test_a_command_is_refused_after_the_saves_of_a_scenario`: doc. "the older mode".
+49. `_finish`: doc. Writes nothing and reports success.
+50. `test_with_honesty_off_...`: test. Renamed to `test_with_honesty_off_an_outside_worktrees_steps_pass_and_it_gets_no_decoy`, with a docstring and an assertion that no decoy folder is planted there. Not asserted: that the session keeps no honesty state of that worktree. It does keep one with the mode "off"; whether it should is open.
+51. `asks` in `test_worktrees.py`: doc. True for any reason the rules ask.
+
+Section 5.3:
+
+52. `WriteSets.measure`: doc. Every checkout the command belongs to; the union of the changes.
+
+Section 5.4:
+
+- `GeneratedRules.file_reason`: bug, fixed. It reads through `_open_regular`. Test `test_a_named_pipe_is_judged_by_its_path_without_waiting_for_a_writer` (a FIFO, 5 s thread timeout); it showed the call blocked before. Side effect of the fix: a symbolic link is judged by its path alone, as in the other reads of `calu.honesty`; test `test_a_link_to_a_generated_file_is_judged_by_its_own_path`.
+- `Session._review_checkers`: bug, fixed. The marks are read from the checkout of `_step_root(step)`, where the gate rooted the changeset checkers' tools. Test `test_a_write_set_checkers_mark_relative_to_its_worktree_is_recorded_there` (both worktree places); before the fix the mark on `src/extra.py` landed in no state.
+- `_search_file`: bug, fixed. A lexed Python file has its lines split at "\n" only. Test `test_a_form_feed_in_a_python_file_does_not_shift_the_line_numbers`; before, a comment hit was reported and the call was on line 4 instead of 3.
+- `_check_command_edits`: no bug. The returns without `_tell_late` add no note; a note from elsewhere is told by its own source or by the end of the turn. No test can show a lost note. Its docstring and that of `_check_dirty_edits` now say when `_tell_late` runs (doc only).
+- `kept_use`: doc. Its Raises names the `Resolution.UNKNOWN` assertion; it names the start of the language server.

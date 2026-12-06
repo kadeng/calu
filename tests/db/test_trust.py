@@ -1,14 +1,17 @@
 """Trusted commits and trusted file contents in the database, and `calu honesty trust ...`.
 
 The tables of migration 0029 hold what was certified as honest, each row with the source of
-its trust (user > review > check). These tests check four things.
+its trust (user > review > check). These tests check five things.
 
 - What a session proven by its key may do: add any source, and withdraw a file content that it
   or another session verified.
 - What the user login without a session may do: add the source "user" only, remove and prune.
   Both run as `calu_admin` (agent/records/PLAN.md D265).
 - That a stronger source replaces a weaker one and never the reverse.
-- What the store returns and what the command line prints.
+- Which changes of trust are announced (`trust_changed`), and that each announcement names
+  what changed and who changed it.
+- What the store returns and what the command line prints, `calu honesty prune` and
+  `--file` included.
 """
 
 import hashlib
@@ -663,6 +666,7 @@ async def test_what_cannot_be_resolved_is_not_certified(project, capsys) -> None
         err = capsys.readouterr().err
         # A CliError is printed as its message alone; any other error with its type name.
         assert err.startswith("calu: ") and "Error: " not in err, err
+        assert len(err.strip().splitlines()) == 1, err
     conn = await connect(user_url)
     try:
         assert await trust.trusted_commits(Db(conn)) == []
