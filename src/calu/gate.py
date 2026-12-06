@@ -532,6 +532,9 @@ def combine_decisions(verdicts: list[tuple[str, CheckDecision]]) -> CheckDecisio
     - Suggested rule: an escalated step keeps the first suggested rule of a checker that
       escalated it. Any other decision keeps none.
 
+    With a single verdict, none of this applies: that checker's decision is returned
+    unchanged, with all of its fields, its suggested rule and its reason included.
+
     Args:
         verdicts: One (checker name, decision) pair per checker that ran, the route's own
             checker first; must not be empty.
@@ -2211,7 +2214,8 @@ def _question_reason(tool_input: dict[str, Any]) -> str:
         tool_input: The input of the `AskUserQuestion` call.
 
     Returns:
-        One line per question with its options, or a fallback sentence if the input holds none.
+        "Claude asks: " and the questions, each with its options (if any) in parentheses, joined by
+        "; " into one line. "Claude asks a question." if the input holds no question.
     """
     questions = tool_input.get("questions")
     lines: list[str] = []

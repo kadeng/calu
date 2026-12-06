@@ -5,6 +5,7 @@ small class with fixed answers. No language server and no model is started.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.refindex import Place, Referrers, SearchIndex, Unit
 from calu.refindex.combined import CombinedIndex
-from calu.refindex.judge import CONTEXT_LINES, MatchJudge
+from calu.refindex.judge import CONTEXT_LINES, Answer, MatchJudge
 from calu.refindex.model import Resolution
 
 pytestmark = pytest.mark.anyio
@@ -164,6 +165,38 @@ async def test_a_judge_that_fails_leaves_its_places_unclear(tmp_path: Path) -> N
     answer = await index.referrers(UNIT)
     assert [p.path for p in answer.referrers] == ["typed.py"]
     assert sorted(p.path for p in answer.unclear) == ["far.py", "glue.rs"]
+
+
+async def test_a_place_the_judges_answer_leaves_out_stays_unclear(tmp_path: Path) -> None:
+    """A judge stand-in answers "no" for `far.py` and leaves `glue.rs` out of its answer:
+    `far.py` is dismissed, `glue.rs` stays unclear and is not lost."""
+
+    class Partial(MatchJudge):
+        """A judge that answers only about `far.py`."""
+
+        async def judge(self, unit: Unit, places: Sequence[Place]) -> dict[Place, Answer]:
+            """Answer "no" for the places in `far.py` and nothing for the others.
+
+            Args:
+                unit: The unit, unused.
+                places: The places asked about.
+
+            Returns:
+                "no" for each place in `far.py`.
+            """
+            return {place: "no" for place in places if place.path == "far.py"}
+
+    def unused(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("the stand-in calls no model")
+
+    root = project(tmp_path)
+    index = CombinedIndex(
+        SearchIndex(root, same_language=False), FastIndex(), Partial(root, FunctionModel(unused))
+    )
+    answer = await index.referrers(UNIT)
+    assert [p.path for p in answer.referrers] == ["typed.py"]
+    assert [p.path for p in answer.unclear] == ["glue.rs"]
+    assert answer.dismissed == 3  # the definition, other.py and far.py
 
 
 async def test_a_place_the_judge_cannot_see_in_context_stays_unclear_without_a_question(

@@ -651,8 +651,9 @@ class LoginProtection:
     Claude Code runs as. Two arrangements keep calu's logins out of their reach: the logins
     are stored encrypted with a password, or calu runs as root and Claude Code as another
     user (`--sudo`, `--user`), so that the commands can read neither calu's store nor its
-    memory. A `calu_admin` password published in the place file (`calu setup --no-password`
-    as root, D228) is readable by every user and defeats both.
+    memory. A `calu_admin` password published with the place file (`calu setup --no-password`
+    as root, D228) defeats both for the users who can read it (`published_admin_login`): the
+    user who ran `sudo calu setup`, or every user for a place file of before D279.
     """
 
     privileged: bool = False

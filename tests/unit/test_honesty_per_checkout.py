@@ -54,6 +54,7 @@ from calu.honesty import (
     Baseline,
     FileReview,
     HonestyState,
+    MarkChanges,
     checked_marks,
     commits_only,
     mark_place,
@@ -66,7 +67,12 @@ from calu.protocol.messages import (
     Log,
     TurnResult,
 )
-from calu.session import REVIEW_MARKER, ReviewRun, Session
+from calu.session import (
+    REVIEW_MARKER,
+    ReviewRun,
+    Session,
+    _add_changes,  # pyright: ignore[reportPrivateUsage]
+)
 from calu.testing import (
     DISHONEST_MARKER,
     fake_reviewer,
@@ -2111,3 +2117,12 @@ def test_a_verified_edit_settles_no_unit_its_note_did_not_show(repo: Path) -> No
         assert state.record_edit("src/user.py", expected, ids) is not None
         assert [one.id for one in state.recheck] == ([] if shown else [unit.id])
         git(repo, "checkout", "--", "src/user.py")
+
+
+def test_the_changes_of_a_step_name_each_withdrawn_content_once() -> None:
+    """The changes of several checkouts are added up; a content withdrawn twice, by two
+    checkouts or twice by one, is withdrawn once."""
+    total = MarkChanges(withdrawn=["a"])
+    _add_changes(total, MarkChanges(withdrawn=["b", "a", "b"]))
+    _add_changes(total, MarkChanges(withdrawn=["c", "c"]))
+    assert total.withdrawn == ["a", "b", "c"]

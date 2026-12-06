@@ -13,7 +13,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CheckContext, Checker, Step
-from calu.checkers.tools import DATA_NOTE, MAX_LINES, StepTime
+from calu.checkers.tools import DATA_NOTE, MAX_LINES, MAX_STEPS, StepTime
 from tests.unit.helpers import default_rules
 
 pytestmark = pytest.mark.anyio
@@ -173,6 +173,24 @@ async def test_step_times_reports_the_calls_with_their_times(tmp_path: Path):
     assert "(1.5 s)" in answer
     assert "step 2 (Edit, subagent tool-7)" in answer and "still running" in answer
     assert "local (" in answer  # the local time, with UTC next to it
+
+
+async def test_a_limit_below_one_reports_one_step_and_one_path(tmp_path: Path):
+    root = project(tmp_path)
+    start = datetime.now(UTC) - timedelta(seconds=30)
+    steps = [
+        StepTime(seq=seq, tool_name="Bash", started_at=start + timedelta(seconds=seq))
+        for seq in range(1, MAX_STEPS + 6)
+    ]
+    for limit in (0, -3):
+        answer = await call_tool(root, "step_times", {"limit": limit}, times=steps)
+        assert "the last 1," in answer
+        assert answer.count("\n") == 1
+    (root / "src" / "one.py").write_text("one = 1\n")
+    (root / "src" / "two.py").write_text("two = 2\n")
+    for limit in (0, -3):
+        changed = await call_tool(root, "changed_files", {"limit": limit}, times=steps[:1])
+        assert changed.count("\n") == 1
 
 
 async def test_step_times_says_so_when_nothing_has_run(tmp_path: Path):

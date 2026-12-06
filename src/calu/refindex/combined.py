@@ -86,7 +86,10 @@ class CombinedIndex:
         unclear = left
         if self.judge is not None and left:
             unclear = []
-            for place, answer in (await self.judge.judge(unit, left)).items():
+            answers = await self.judge.judge(unit, left)
+            for place in left:
+                # A place the judge's answer leaves out counts as "unsure".
+                answer = answers.get(place, "unsure")
                 if answer == "yes":
                     confirmed.setdefault((place.path, place.line), place)
                 elif answer == "no":
