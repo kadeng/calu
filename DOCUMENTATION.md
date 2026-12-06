@@ -4620,7 +4620,7 @@ how Calu keeps the checkers' keys from Claude Code.
 
 | Component | Account | Configured by |
 |---|---|---|
-| Claude Code | the account the machine is signed in with: Claude Pro or Max, an Anthropic API key, AWS Bedrock, Google Vertex, Microsoft Foundry | Claude Code itself. Calu's one switch is `claude.use_bedrock`, which sets `CLAUDE_CODE_USE_BEDROCK=1` |
+| Claude Code | the account the machine is signed in with: Claude Pro or Max, an Anthropic API key, AWS Bedrock, Google Vertex, Microsoft Foundry | Claude Code itself. Calu has two settings for it. `claude.use_bedrock` sets `CLAUDE_CODE_USE_BEDROCK=1`. `claude.max_concurrent_subagents` (30) sets `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` from the next start of a session |
 | Checkers, narrator, summarizer, honesty reviewer, trace redactor | a provider of their own | model strings in Calu's configuration; keys in `~/.config/calu/.env` |
 
 A Claude Code subscription authenticates the `claude` CLI, not API calls of other programs, so

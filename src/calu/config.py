@@ -556,6 +556,12 @@ class ClaudeConfig(ConfigModel):
     """Set `CLAUDE_CODE_USE_BEDROCK=1` for Claude Code, so that it runs on AWS Bedrock with
     the environment's AWS credentials. False leaves the variable as it is; calu does not
     otherwise touch how Claude Code authenticates."""
+    max_concurrent_subagents: int | None = Field(default=30, ge=1)
+    """How many subagents Claude Code may run at once. calu sets
+    `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` to this number for Claude Code. Without the
+    variable, Claude Code 2.1.332 reported a limit of 20 in its own message. None leaves the
+    variable as calu's environment has it. A change applies from the next start of a
+    session."""
     permission_mode: PermissionMode | None = None
     """Permission mode for Claude Code. None (default): `permissions.defaultMode` of Claude
     Code's settings files when one sets it, else "auto", as in an interactive `claude` (calu

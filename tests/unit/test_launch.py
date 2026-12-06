@@ -174,6 +174,8 @@ def test_pass_env_reaches_claude_code_of_another_user(
     given = {"PATH": os.environ["PATH"], "CALU_TEST_DSN": DSN, "PGPASSWORD": "x"} | env
     built = environment(spec, given)
     assert built["CALU_TEST_DSN"] == DSN and "PGPASSWORD" not in built
+    # The limit of concurrent subagents is a `CLAUDE_*` variable, which the launcher keeps.
+    assert built["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] == "30"
 
     # The installed launcher, as the Agent SDK starts it with calu's environment.
     done = subprocess.run(
