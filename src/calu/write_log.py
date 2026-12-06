@@ -25,13 +25,15 @@ section 7):
 Rules 2 and 3a are exact: they compare SHA-256 hashes of file contents. Rules 4a and 4 are
 heuristics.
 
-Rules 1 to 3a need a record that is there. A lost record therefore skips no check. Rules 2
-and 4a need the record of the command. Without it, rule 3a takes any save the log still
-keeps; a change no save explains still goes to the last agent of the file's checkout (rule
-4). Without that agent the cause is unknown (rule 5). In both cases the change is checked.
+Rules 1 to 3a need a record that is there. A lost record therefore skips no check. Rules 2,
+3a and 4a need the record of the command. Without it the change still goes to the last
+agent of the file's checkout (rule 4). Without that agent the cause is unknown (rule 5). In
+both cases the change is checked.
 
-A save reported after the look that found the change explains nothing: that change was
-attributed already.
+The saves come from `human_diffs.add`, which VSCode and the chat pane's host send after a
+save, with the hash of the file's content after it. The file sync of `calu ide` reports a
+save before it writes, so its saves are not in the log. A save reported after the look that
+found the change explains nothing: that change was attributed already.
 
 `WriteLog` holds the data: one log per run of a session, in memory, of bounded size.
 `attribute` makes the decision; it is a function that only reads the log. The module
@@ -213,7 +215,8 @@ class WriteLog:
 
         Args:
             file: The saved file, named as in the edit records.
-            sha256: The SHA-256 of the file's bytes after the save; `ABSENT` for no file.
+            sha256: The SHA-256 of the file's bytes after the save, as the session read
+                them when `human_diffs.add` reported the save.
         """
         self.saves.pop((file, sha256), None)
         self.saves[file, sha256] = self._next()
@@ -464,10 +467,9 @@ def attribute(
         4. `WORKTREE`: the last agent that edited or ran a command in the checkout.
         5. `UNKNOWN`.
 
-        Rules 2 and 4a need the record of the command. Without that record, no edit chain
-        explains the change, and no check is skipped. Rule 3a then takes any save the log
-        still keeps. `CHECKED`, `OPEN_EDIT` and `USER_SAVE` do not need the command's
-        record.
+        Rules 2, 3a and 4a need the record of the command. Without that record, no edit
+        chain or save explains the change, and no check is skipped. `CHECKED` and
+        `OPEN_EDIT` do not need the command's record.
     """
     if log.was_checked(file, before, now):
         return Attribution(Cause.CHECKED)
@@ -480,7 +482,7 @@ def attribute(
             )
     if wait_for_edits and log.edit_open_on(file):
         return Attribution(Cause.OPEN_EDIT)
-    if log.saved_since(file, now, 0 if found is None else found.opened):
+    if found is not None and log.saved_since(file, now, found.opened):
         return Attribution(Cause.USER_SAVE)
     if found is not None:
         others = [

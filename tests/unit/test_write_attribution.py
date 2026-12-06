@@ -587,48 +587,46 @@ async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_co
     """Scenario SG5 of agent/ui-test/scenarios/11-scripted-gaps.md.
 
     The main agent runs a read-only command. The command takes 1.5 s. While it runs, the
-    test writes `src/parser.py`. The session then gets `files.user_edit` for that file, as
-    from an editor save. The test asserts five things:
+    test writes `src/parser.py` with Windows line ends and then reports the save as VSCode
+    does, after the write: `Session.human_diff` with the texts before and after, line ends
+    normalised. `human_diffs.enabled` and `honesty.check_human_edits` stay off. The test
+    asserts three things:
 
-    - The session logs the person's write.
     - The look after the command logs that the file holds the person's save
       (`calu.write_log`, rule 3a).
-    - Claude gets no note that names "a shell command of yours" for that file.
-    - The checkers of edits judge nothing after the write.
-    - With honesty on, the file is unreviewed in the honesty state.
+    - The look does not check the file as a command's change. No log line of such a
+      check is there, and the checkers of edits judge nothing after the write.
+    - Claude gets no note about the file.
 
-    The last point is what `Session.user_edit` documents: the file counts as a change made
-    outside calu. A check as the person's own save needs `human_diffs.add` with
-    `honesty.check_human_edits` on. This test sends no `human_diffs.add`."""
+    The saved content holds the marker on which the edit checker's stand-in makes a
+    remark, so a check of it would also show as a note.
+
+    The honesty state is not asserted. With "units" the background review judges the
+    file after the turn. Whether the file ends unreviewed then depends on that review,
+    not on the look after the command."""
     counting = Counting()
     saved = PARSER + "\nLIMIT = 5  # calu:comment\n"
     session, rec = await started(
         repo, [[bash("ls -R src", duration=1.5)]], way, counting, models={}
     )
-    unreviewed: list[str] = []
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(CheckResult, 1, timeout=20)
-        (repo / "src" / "parser.py").write_text(saved, encoding="utf-8")
-        await session.user_edit(["src/parser.py"], client="vscode")
+        (repo / "src" / "parser.py").write_bytes(saved.replace("\n", "\r\n").encode())
+        await session.human_diff("src/parser.py", PARSER, saved, client="vscode")
         await rec.wait_for(TurnResult, 1, timeout=20)
         await wait_quiet(session)
         await anyio.sleep(0.3)
         await wait_quiet(session)
-        if way != "off":
-            unreviewed = list((await session.honesty_snapshot()).unreviewed.paths)
         await session.stop()
-    assert "the user wrote src/parser.py in the editor" in logs(rec)
     assert (
         "src/parser.py, changed while a command ran, holds what the user saved in the editor"
         in logs(rec)
     )
-    notes = [note for note in notes_to_main(rec) if "src/parser.py" in note]
-    assert not [note for note in notes if "a shell command of yours" in note], notes
+    assert "src/parser.py, changed by a command" not in logs(rec)
     assert counting.after_write == []
-    if way != "off":
-        assert "src/parser.py" in unreviewed
+    assert [note for note in notes_to_main(rec) if "src/parser.py" in note] == []
 
 
 # ------------------------------------------------------------------ rule 1: a checked change

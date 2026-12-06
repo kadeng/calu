@@ -546,6 +546,9 @@ export class ChatHost implements Disposable {
       case 'forkConversation':
         await this.forkConversation();
         return;
+      case 'startConversation':
+        await this.startConversation(message.claudeSessionId);
+        return;
       case 'cancelStart':
         await this.sessions.cancelStart();
         return;
@@ -792,9 +795,13 @@ export class ChatHost implements Disposable {
    *
    * @param value True to check every save the user makes in an attached editor.
    * @returns A promise that resolves when the value was stored and a notice was shown.
-   * @throws (rejects) Error if the setting cannot be stored (a missing password is asked for).
+   * @throws (rejects) Error if no session is attached (nothing is stored: the project would
+   *   not be known), or if the setting cannot be stored (a missing password is asked for).
    */
   private async setCheckHumanEdits(value: boolean): Promise<void> {
+    if (!isAttached(this.chat.state)) {
+      throw new Error("Attach a session first; this changes the setting of its project. The defaults are in calu's Settings.");
+    }
     const project = this.chat.state.session.project ?? null;
     await this.bridge.request('ide.settings.set', { key: 'honesty.check_human_edits', value, project });
     this.dispatch({ method: 'ui.checkHumanEdits', params: { value } });
@@ -1062,6 +1069,40 @@ export class ChatHost implements Disposable {
       return;
     }
     await this.sessions.forkConversation(conversation);
+  }
+
+  /**
+   * Take a conversation up again in a new session in this folder (`/start`), as `/start` of the
+   * terminal clients does for a stopped session:
+   *
+   *     no conversation named, and this chat has none   ──► a notice, nothing starts
+   *     the attached session runs                        ──► asks first; it stops if confirmed
+   *     otherwise                                        ──► Sessions.resumeConversation
+   *
+   * A session of this server in the folder stops when the resumed one starts
+   * (`serve.one_session_per_directory`).
+   *
+   * @param claudeSessionId The conversation; default: the conversation of this chat (also of
+   *   a session that ended).
+   * @returns A promise that resolves when the session started, the failure was shown or the
+   *   person declined.
+   */
+  async startConversation(claudeSessionId?: string): Promise<void> {
+    const state = this.chat.state;
+    const conversation = claudeSessionId ?? state.session.claudeSessionId;
+    if (!conversation) {
+      void this.ui.notify('info', 'calu: this chat has no conversation to take up. /start <conversation id> names one.');
+      return;
+    }
+    if (isAttached(state) && state.session.state !== 'stopped' && state.session.state !== 'failed') {
+      const yes = await this.ui.confirm(
+        `calu: take up the conversation ${conversation}?`,
+        'A new session resumes it in this folder. The session attached now is running; it stops.',
+        'Take it up',
+      );
+      if (!yes) return;
+    }
+    await this.sessions.resumeConversation(conversation);
   }
 
   /**

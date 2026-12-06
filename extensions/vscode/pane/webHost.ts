@@ -31,6 +31,7 @@ import { findingOk } from '../src/shared/hints';
 import { resolveItemAction, workspaceRelative } from '../src/shared/itemMenu';
 import { parseWebviewMessage, type ChatSettings, type HostMessage, type WebviewMessage } from '../src/shared/messages';
 import { buildServerHelp } from '../src/shared/serverCommand';
+import { withoutCodicons } from '../src/shared/sessionPick';
 import { isSourceRef, splitLine } from '../src/shared/sourceRefs';
 import { PROMPT_TITLE, promptText } from '../src/shared/unlock';
 import { applyEvent, initialViewState, isKnownFile, own, type ViewEvent, type ViewState } from '../src/shared/viewState';
@@ -497,10 +498,17 @@ export function startPane(config: PaneConfig): { view: PaneView; host: ChatHost 
     info: (text) => void dialogs.notify('info', text),
     input: dialogs.input,
     pickSession: async (picks) => {
+      // The pane draws no codicons: "$(add) New session…" is shown as "New session…".
       const rows = picks.map((p) =>
         p.separator
-          ? { label: p.label }
-          : { label: p.label, description: p.description, detail: p.detail, value: p.choice, ...(p.choice.kind === 'stored' ? { secondary: 'Fork' } : {}) },
+          ? { label: withoutCodicons(p.label) }
+          : {
+              label: withoutCodicons(p.label),
+              description: p.description,
+              detail: p.detail,
+              value: p.choice,
+              ...(p.choice.kind === 'stored' ? { secondary: 'Fork' } : {}),
+            },
       );
       const chosen = await dialogs.choose('Sessions', rows);
       return chosen ? { choice: chosen.value, fork: chosen.secondary } : undefined;

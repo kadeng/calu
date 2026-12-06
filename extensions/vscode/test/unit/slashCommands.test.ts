@@ -9,7 +9,7 @@ const table = allCommands();
 describe('command table', () => {
   it('holds the extension commands and the built-in Claude Code commands, sorted', () => {
     expect(CALU_COMMANDS.map((c) => c.name)).toEqual([
-      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'checkers', 'checker-context', 'sessions', 'new', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove', 'join', 'leave', 'arc',
+      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'checkers', 'checker-context', 'sessions', 'new', 'start', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove', 'join', 'leave', 'arc',
     ]);
     // No /help: a session without a terminal answers that it is not available.
     expect(CLAUDE_COMMANDS.map((c) => c.name)).toEqual(['compact', 'clear', 'usage', 'context', 'cost']);
@@ -174,6 +174,39 @@ describe('Markdown rendering', () => {
   });
 });
 
+const CONVERSATION = 'b02e47b2-1c3d-4e5f-8a9b-0c1d2e3f4a5b';
+
+describe('/start, as in the terminal clients', () => {
+  it('takes up the conversation of this chat, or the one named, also without an attached session', () => {
+    expect(resolveSlash('/start', 's1')).toEqual({ kind: 'message', message: { type: 'startConversation' } });
+    expect(resolveSlash('/start', null)).toEqual({ kind: 'message', message: { type: 'startConversation' } });
+    expect(resolveSlash(`/start ${CONVERSATION}`, null)).toEqual({
+      kind: 'message',
+      message: { type: 'startConversation', claudeSessionId: CONVERSATION },
+    });
+  });
+
+  it('refuses an argument that is no conversation id', () => {
+    for (const text of ['/start new', '/start abc', `/start ${CONVERSATION} more`]) {
+      expect(resolveSlash(text, 's1')).toEqual({ kind: 'error', text: '/start takes a conversation id (a UUID), or nothing for the conversation of this chat.' });
+    }
+  });
+
+  it('is in the list with what it does', () => {
+    expect(table.find((c) => c.name === 'start')?.description).toBe(
+      'Take the conversation of this chat up again, or the one named: /start [conversation id]',
+    );
+  });
+});
+
+describe('/effort', () => {
+  it('says in the list what a change does: this conversation, from its next resume or fork', () => {
+    expect(table.find((c) => c.name === 'effort')?.description).toBe(
+      'Change the thinking effort of this conversation (from its next resume or fork)',
+    );
+  });
+});
+
 describe('the honesty commands of calu attach', () => {
   it('/trust names HEAD, a commit or a commit in a worktree, as in the terminal client', () => {
     expect(resolveSlash('/trust', 's1')).toEqual({ kind: 'message', message: { type: 'honestyTrust' } });
@@ -212,7 +245,7 @@ describe('the honesty commands of calu attach', () => {
   });
 
   it('every message they post passes the host\'s check unchanged', () => {
-    for (const text of ['/trust', '/trust main', '/trust wt v1.2', '/trust-file x.py', '/trust-file', '/honesty-review']) {
+    for (const text of ['/trust', '/trust main', '/trust wt v1.2', '/trust-file x.py', '/trust-file', '/honesty-review', '/start', `/start ${CONVERSATION}`]) {
       const result = resolveSlash(text, 's1');
       if (result.kind !== 'message') throw new Error(text);
       expect(parseWebviewMessage(JSON.parse(JSON.stringify(result.message)))).toEqual(result.message);

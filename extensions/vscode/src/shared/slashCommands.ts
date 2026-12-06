@@ -14,7 +14,7 @@
  */
 
 import { LEVELS, LEVEL_IDS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, type LevelId, type PermissionModeId } from './levels';
-import { CLAUDE_EFFORTS, CLAUDE_MODELS, HONESTY_MODES, type ClaudeEffort, type HonestyMode, type WebviewMessage } from './messages';
+import { CLAUDE_EFFORTS, CLAUDE_MODELS, HONESTY_MODES, isConversationId, type ClaudeEffort, type HonestyMode, type WebviewMessage } from './messages';
 
 /** One slash command. */
 export interface SlashCommand {
@@ -67,7 +67,7 @@ export const CLAUDE_COMMANDS: readonly SlashCommand[] = [
 /** Commands of the extension. */
 export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('model', 'calu', 'Change the model of the running session', CLAUDE_MODELS.map((m) => ({ value: m, description: m === 'default' ? "Claude Code's default model" : `The latest ${m} model` }))),
-  command('effort', 'calu', 'Change the thinking effort (sessions started from now on)', CLAUDE_EFFORTS.map((e) => ({ value: e, description: e === 'default' ? "Claude Code's default effort" : '' }))),
+  command('effort', 'calu', 'Change the thinking effort of this conversation (from its next resume or fork)', CLAUDE_EFFORTS.map((e) => ({ value: e, description: e === 'default' ? "Claude Code's default effort" : '' }))),
   command('level', 'calu', 'Change the supervision level', LEVELS.map((l) => ({ value: l.id, description: l.name }))),
   command('mode', 'calu', "Switch Claude Code's permission mode", PERMISSION_MODES.map((m) => ({ value: m, description: PERMISSION_MODE_TEXTS[m].description }))),
   command('honesty', 'calu', 'Change the code honesty mode', [
@@ -83,6 +83,7 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('checker-context', 'calu', 'Show the conversation as the checkers see it'),
   command('sessions', 'calu', 'Switch to another running session'),
   command('new', 'calu', 'Start a new session'),
+  command('start', 'calu', 'Take the conversation of this chat up again, or the one named: /start [conversation id]'),
   command('fork', 'calu', 'Fork the conversation into a new session'),
   command('rename', 'calu', 'Rename the attached session'),
   command('settings', 'calu', "Open calu's settings"),
@@ -197,7 +198,9 @@ export type SlashResult =
  *   the side question `sideAsk`, and "/btw" alone opens the side questions. "/join", "/leave"
  *   and "/arc" become the ARC command `arcCommand` of the attached session ("/leave #ch" is
  *   "part #ch"). "/model NAME" accepts any model name of up to 100 letters, digits and
- *   `_.:[]-`, not only the listed aliases.
+ *   `_.:[]-`, not only the listed aliases. "/start" and "/start ID" are `startConversation`
+ *   without and with the conversation id, also without an attached session; an ID that is
+ *   no UUID is an "error".
  *
  *   "error" in three cases: an argument that is not one of the command's values (for
  *   "/model": not such a name); a command that needs an argument and has none; a command
@@ -252,6 +255,13 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       return { kind: 'ui', action: 'sessions' };
     case 'new':
       return { kind: 'message', message: { type: 'newSession' } };
+    case 'start':
+      // As `/start` of the terminal clients; the host resumes the conversation in this folder.
+      // No attached session is needed: the conversation of a session that ended can be named.
+      if (!arg) return { kind: 'message', message: { type: 'startConversation' } };
+      return isConversationId(arg)
+        ? { kind: 'message', message: { type: 'startConversation', claudeSessionId: arg } }
+        : { kind: 'error', text: '/start takes a conversation id (a UUID), or nothing for the conversation of this chat.' };
     case 'fork':
       return needsSession({ type: 'forkConversation' });
     case 'rename':

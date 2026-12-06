@@ -218,18 +218,26 @@ def test_rule_3a_a_save_reported_before_the_command_began_does_not_count():
     assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
 
 
-def test_rule_3a_without_the_commands_record_any_kept_save_counts():
-    """The record of the command is lost. A save the log still keeps explains the change.
-    The log keeps `CONTENTS_KEPT` saves. The oldest goes first. Once the save is dropped,
-    the change goes to the last agent of the checkout (rule 4)."""
+def test_rule_3a_without_the_commands_record_no_save_explains_the_change():
+    """The record of the command is lost. A save of the same content does not explain the
+    change, so it is still checked: it goes to the last agent of the checkout (rule 4)."""
     log = WriteLog()
     log.worked("sub", [ROOT])
+    log.user_saved(FILE, "n")
+    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, "sub")
+
+
+def test_rule_3a_the_log_keeps_a_bounded_number_of_saves():
+    """The log keeps `CONTENTS_KEPT` saves. The oldest goes first. Once the save is
+    dropped, it no longer explains the change, and rule 4a decides."""
+    log = WriteLog()
+    log.command_begins("cmd", "sub", [ROOT])
     log.user_saved(FILE, "n")
     assert found(log, "b", "n") == Attribution(Cause.USER_SAVE)
     for number in range(CONTENTS_KEPT):
         log.user_saved(FILE, f"s{number}")
     assert len(log.saves) == CONTENTS_KEPT
-    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, "sub")
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
 
 
 def test_rule_4a_the_only_command_in_the_checkout_made_the_change():

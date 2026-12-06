@@ -95,6 +95,10 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   "Retract", no honesty graph and no list of the code to judge again.
 - `/trust` for a worktree in the web interface; a checker cannot mark files of a worktree
   outside the project.
+- A save through the file sync of `calu ide` (PyCharm over SSH) is still named as a running
+  command's change: `files.user_edit` would have to carry the hash of the content it is
+  about to write. Also: an editor opened on a subfolder reports paths relative to that
+  subfolder (`_report_user_edit` in src/calu/ide/bridge.py).
 - The length guard of the checker instructions has allowances for the generated-code
   sections and the owner's AI-slop rule. A checker suggested shortening the sections
   instead; not weighed yet.

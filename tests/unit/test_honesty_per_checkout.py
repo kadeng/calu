@@ -2441,6 +2441,37 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
         assert decided.decision.decision.value == "PASS"
 
 
+async def test_a_removed_worktree_loses_its_state_after_a_lookup_read_the_list_again(
+    repo: Path,
+) -> None:
+    """The worktree `old` is in the honesty scope. The test removes its directory and its
+    git record (`git worktree prune`) and adds the worktree `new`. A lookup of a path in
+    `new` (`Checkouts.of`) reads the list again by itself. The next `_refresh_checkouts`
+    then reports no change of the list. The test asserts that it still drops the state
+    of `old` and keeps no state for it.
+
+    Side effects: two worktrees, two commits and the removal of one worktree, in the
+    test repository."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], models={"honesty-review": fake_reviewer({})})
+    await certify_first(repo, store)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        assert old.root in states(session)
+        shutil.rmtree(repo / OLD)
+        git(repo, "worktree", "prune")
+        git(repo, "worktree", "add", "-q", ".claude/worktrees/new", "-b", "new")
+        found = session.checkouts.of(repo / ".claude" / "worktrees" / "new" / "README")
+        assert found is not None and not found.main
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        kept = states(session)
+        await session.stop()
+        assert old.root not in kept
+
+
 @pytest.mark.parametrize("where", WHERE)
 async def test_a_worktree_whose_directory_is_gone_is_no_checkout(repo: Path, where: str) -> None:
     """S2 of `review-honesty-per-checkout.md`. A step in a worktree brings it into the

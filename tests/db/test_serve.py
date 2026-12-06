@@ -178,16 +178,21 @@ async def test_without_a_server_the_request_is_withdrawn(db_url: str, tmp_path: 
 async def test_requests_the_server_refuses_say_why(db_url: str, tmp_path: Path):
     session_url = await prepare(db_url, tmp_path)
     conversation = "11111111-2222-4333-8444-555555555555"
+    # The limit counts running sessions; in one directory a start stops the session there
+    # (`serve.one_session_per_directory`), so the two that fill the server run apart.
+    first, second = tmp_path / "one", tmp_path / "two"
+    first.mkdir()
+    second.mkdir()
     async with owner_db(db_url) as db, serving(session_url, max_sessions=2) as server:
         missing = await ask(db, request(tmp_path / "nowhere"))
         assert missing.state == "failed" and "is not a directory" in missing.message
         bad = await ask(db, request(tmp_path, kind="fork", claude_session_id="abc"))
         assert bad.state == "failed" and "no Claude session id" in bad.message
-        one = await ask(db, request(tmp_path, kind="resume", claude_session_id=conversation))
+        one = await ask(db, request(first, kind="resume", claude_session_id=conversation))
         assert one.state == "started"
-        twice = await ask(db, request(tmp_path, kind="resume", claude_session_id=conversation))
+        twice = await ask(db, request(first, kind="resume", claude_session_id=conversation))
         assert twice.state == "failed" and "already runs the conversation" in twice.message
-        fork = await ask(db, request(tmp_path, kind="fork", claude_session_id=conversation))
+        fork = await ask(db, request(second, kind="fork", claude_session_id=conversation))
         assert fork.state == "started"
         full = await ask(db, request(tmp_path))
         assert full.state == "failed" and "its limit" in full.message
