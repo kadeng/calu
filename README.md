@@ -482,7 +482,7 @@ diagrams.
 
 Calu improves the security of a coding session considerably. The improvement is
 probabilistic. A checker is a language model, so it raises the chance that a bad step is
-caught, and it does not guarantee it.
+caught, but it does not guarantee it.
 
 - The checkers judge every step against your rules. A rule can name the data and the
    destinations that matter in your project. Auto mode's general safety check still runs as
