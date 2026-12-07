@@ -27,14 +27,19 @@ export type Listen<T> = (listener: (value: T) => unknown) => Disposable;
 
 /** Fires values to its listeners. */
 export class Emitter<T> {
-  private listeners: ((value: T) => unknown)[] = [];
+  /** One entry per subscription, so one function subscribed twice has two entries. */
+  private listeners: { call: (value: T) => unknown }[] = [];
 
-  /** Subscribe to the emitter (see `Listen`). */
+  /**
+   * Subscribe to the emitter (see `Listen`). Disposing the subscription removes only its
+   * own entry, also when the same function is subscribed more than once.
+   */
   readonly event: Listen<T> = (listener) => {
-    this.listeners.push(listener);
+    const entry = { call: listener };
+    this.listeners.push(entry);
     return {
       dispose: () => {
-        this.listeners = this.listeners.filter((l) => l !== listener);
+        this.listeners = this.listeners.filter((e) => e !== entry);
       },
     };
   };
@@ -47,9 +52,9 @@ export class Emitter<T> {
    * @returns Nothing.
    */
   fire(value: T): void {
-    for (const listener of [...this.listeners]) {
+    for (const entry of [...this.listeners]) {
       try {
-        listener(value);
+        entry.call(value);
       } catch {
         // A listener's failure is its own.
       }
