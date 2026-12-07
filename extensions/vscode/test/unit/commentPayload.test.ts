@@ -131,10 +131,19 @@ describe('buildCommentParams', () => {
     expect('ref' in params).toBe(false);
   });
 
-  it('rejects empty comments and ambiguous input', () => {
+  it('rejects empty comments and input with neither or both of file and diff', () => {
     expect(() =>
       buildCommentParams({ path: 'a', selection: sel(0, 0, 0, 0), text: '  ', file: { text: '' } }),
     ).toThrow(/empty/);
-    expect(() => buildCommentParams({ path: 'a', selection: sel(0, 0, 0, 0), text: 'x' })).toThrow();
+    expect(() => buildCommentParams({ path: 'a', selection: sel(0, 0, 0, 0), text: 'x' })).toThrow(/exactly one/);
+    expect(() =>
+      buildCommentParams({
+        path: 'a',
+        selection: sel(0, 0, 0, 0),
+        text: 'x',
+        file: { text: 'f' },
+        diff: { side: 'after', beforeText: '', afterText: 'n' },
+      }),
+    ).toThrow(/exactly one/);
   });
 });

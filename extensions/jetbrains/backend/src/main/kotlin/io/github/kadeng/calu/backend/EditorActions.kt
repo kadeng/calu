@@ -81,7 +81,8 @@ class EditorActions(private val project: Project) {
     private val service get() = CaluProjectService.of(project)
 
     /**
-     * Translate a path that calu names into the path this IDE opens.
+     * Translate a path that calu names into the path this IDE opens. The first use of the
+     * project's wiring starts the bridge in the background (see `CaluProjectService.wiring`).
      *
      * @param path A path from calu: absolute on calu's machine, or relative to the session's directory.
      * @return The path on the IDE's machine, or `null` if the file has no counterpart here (SSH
@@ -328,7 +329,8 @@ class EditorActions(private val project: Project) {
 
     /**
      * Return the command that starts the calu server from a terminal of this machine (for the
-     * SSH mode through `ssh -t`, for WSL through `wsl.exe`).
+     * SSH mode through `ssh -t`, for WSL through `wsl.exe`). The first use of the project's
+     * wiring starts the bridge in the background (see `CaluProjectService.wiring`).
      *
      * @return The command line for the IDE's terminal.
      */
