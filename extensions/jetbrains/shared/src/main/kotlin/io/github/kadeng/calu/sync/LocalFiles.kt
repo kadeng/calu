@@ -105,11 +105,13 @@ interface LocalFiles {
     suspend fun delete(path: String)
 
     /**
-     * Return the editor's text of a file if it differs from the file on disk.
+     * Return the editor's text of a file while the editor holds unsaved changes of it. The text
+     * can equal the file on disk (an edit undone without a save); callers compare hashes, so
+     * that case acts like the disk's content.
      *
      * @param path relative path.
      * @return the unsaved text as the bytes a save would write; null if no editor holds unsaved
-     *   text of the file.
+     *   changes of the file.
      */
     suspend fun unsaved(path: String): ByteArray?
 
@@ -152,7 +154,10 @@ open class DiskLocalFiles(val root: Path, private val paths: PathMapper = PathMa
         paths.isExcluded(path) || path.split('/').any { it in LOCAL_EXCLUDED_NAMES || it.startsWith(UPLOAD_PREFIX) }
 
     /**
-     * Resolve a relative path below the root, refusing every path that leaves it.
+     * Resolve a relative path below the root, refusing every path that leaves it and every path
+     * the listing leaves out by name ([excludedByName]: `.git`, `.idea`, `.hg`, `.svn`, upload
+     * files, the excluded directories of the path rules). So no read, write or delete reaches
+     * them, whatever path the engine passes.
      *
      * @param path relative path.
      * @return the absolute path.
@@ -160,7 +165,7 @@ open class DiskLocalFiles(val root: Path, private val paths: PathMapper = PathMa
      *   to it is a symbolic link.
      */
     protected fun resolve(path: String): Path {
-        if (paths.problem(path) != null) throw IOException("not a path of the project: $path")
+        if (paths.problem(path) != null || excludedByName(path)) throw IOException("not a path of the project: $path")
         var at = root
         val segments = path.split('/')
         for ((i, segment) in segments.withIndex()) {

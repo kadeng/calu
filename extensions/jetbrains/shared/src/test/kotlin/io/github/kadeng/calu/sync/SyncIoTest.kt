@@ -219,6 +219,13 @@ class SyncIoTest {
         assertThrows<java.io.IOException> { runBlocking { local.write("dirlink/x", "x".toByteArray(), null) } }
         assertThrows<java.io.IOException> { runBlocking { local.write("../x", "x".toByteArray(), null) } }
         assertFalse(Files.exists(outside.resolve("x")))
+        // The names the listing leaves out are never written, deleted or read either.
+        assertThrows<java.io.IOException> { runBlocking { local.write(".idea/workspace.xml", "y".toByteArray(), null) } }
+        assertThrows<java.io.IOException> { runBlocking { local.write("pkg/.svn/x", "y".toByteArray(), null) } }
+        assertThrows<java.io.IOException> { runBlocking { local.write(".calu-upload-1", "y".toByteArray(), null) } }
+        assertThrows<java.io.IOException> { runBlocking { local.delete(".idea/workspace.xml") } }
+        assertEquals("x", Files.readString(root.resolve(".idea/workspace.xml")))
+        assertNull(local.read(".idea/workspace.xml"))
         local.write("new/deep/c.txt", "c".toByteArray(), 384)
         assertArrayEquals("c".toByteArray(), local.read("new/deep/c.txt"))
         assertEquals(384, local.entry("new/deep/c.txt")!!.mode)
