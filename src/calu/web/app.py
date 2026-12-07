@@ -1155,8 +1155,7 @@ class LocalOnly:
                 where = self.host_name + (f":{port}" if port.isdigit() else "")
                 return (
                     f"host {host!r} is not the name of this interface; open "
-                    f"{self.scheme or 'http'}://{where}/ "
-                    "(with the ?token=... that `calu web` printed, the first time)"
+                    f"{self.scheme or 'http'}://{where}/"
                 )
             return f"host {host!r} is not this machine (the interface serves loopback only)"
         changes = scope["type"] == "websocket" or scope.get("method") not in SAFE_METHODS

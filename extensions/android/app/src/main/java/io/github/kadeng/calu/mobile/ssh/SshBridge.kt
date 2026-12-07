@@ -23,7 +23,8 @@ import kotlin.concurrent.thread
  * @property host The server's name or address.
  * @property port Its SSH port.
  * @property user The account on the server.
- * @property command How calu is started there: "calu", or a path to it.
+ * @property command How calu is started there: "calu", or a path to it. The server's shell reads
+ *   it unquoted (see [remoteCommand]), so it may contain shell syntax.
  */
 data class SshTarget(val host: String, val port: Int, val user: String, val command: String = "calu")
 

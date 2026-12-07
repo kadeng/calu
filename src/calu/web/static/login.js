@@ -1,8 +1,8 @@
-// The page a browser gets for the address `calu web` printed (`?token=...`). The server has set
-// the session cookie. This stores the second secret, the key, where only this origin can read
-// it: localStorage belongs to scheme, host and port. Then it goes on to the address without the
-// token. Every request that changes something carries the key (calu.js, triage.js, live.js,
-// arc.js, and the chat pane in pane/).
+// The page a browser gets after a correct password (TokenGate). The server has set the session
+// cookie. This stores the second secret, the key, where only this origin can read it:
+// localStorage belongs to scheme, host and port. Then it goes on to the address the browser
+// asked for before the sign-in. Every request that changes something carries the key (calu.js,
+// triage.js, live.js, arc.js, and the chat pane in pane/).
 (() => {
   const meta = (name) => document.querySelector(`meta[name="${name}"]`).content;
   try {
