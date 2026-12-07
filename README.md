@@ -6,7 +6,7 @@ Calu runs [Claude Code](https://claude.com/claude-code) and has independent chec
 judge every step before it runs. Enable or disable these features during a session, modify rules on the fly. Your choice.
 
 - Calu is a **coding harness that wraps and extends Claude Code**. It has what you expect from a
-    coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app ( to unblock sessions while afk ).
+    coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app.
 - **Checker agents** can judge every command, edit, commit and subagent task against rules
    that you write. They can work in addition to Claude Code's auto mode.
 - **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
