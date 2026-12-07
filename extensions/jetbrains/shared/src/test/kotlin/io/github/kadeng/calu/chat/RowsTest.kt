@@ -121,7 +121,7 @@ class RowsTest {
     }
 
     @Test
-    fun `a PASS without judged, or with judged true, keeps its PASS chip`() {
+    fun `a PASS without judged, with judged true or with a judged that is no boolean keeps its PASS chip`() {
         for (judged in listOf("", ",\"judged\":true", ",\"judged\":\"no\"")) {
             val state = applyEvents(
                 initialViewState(),

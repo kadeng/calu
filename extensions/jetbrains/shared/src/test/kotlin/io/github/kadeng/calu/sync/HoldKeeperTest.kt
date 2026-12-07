@@ -129,7 +129,7 @@ class HoldKeeperTest {
         assertNull(SyncStore(storeDir).loadHolds(), "the record is gone with the hold")
     }
 
-    @Test fun `a session list without the session ends the kept hold, a running or unread list does not`() = runBlocking {
+    @Test fun `a session list that shows the session stale ends the kept hold, a running or unread list does not`() = runBlocking {
         val bridge = FakeFsBridge(mapOf("h.txt" to lines))
         holdBeforeRestart(bridge)
         val second = ideRun(bridge)

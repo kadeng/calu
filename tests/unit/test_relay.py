@@ -260,7 +260,7 @@ async def test_the_relay_refuses_a_session_outside_the_projects_directory(
     assert filed == []
 
 
-async def test_insecure_lets_loopback_attach_without_a_token_but_not_ask_for_sessions(
+async def test_insecure_lets_loopback_attach_and_list_without_a_token_but_not_start_a_session(
     tmp_path: Path,
 ) -> None:
     async with relayed(tmp_path, insecure=True) as it:

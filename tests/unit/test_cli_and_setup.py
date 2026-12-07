@@ -390,7 +390,7 @@ def test_an_empty_password_at_credential_set_user_stores_the_login_without_encry
     assert store.load(logins.USER) == bytearray(DSN.encode())
 
 
-def test_every_command_sees_the_keys_in_calu_s_own_env_file(
+def test_calu_doctor_sees_the_keys_in_calu_s_own_env_file(
     monkeypatch: pytest.MonkeyPatch,
     store: CredentialStore,
     tmp_path: Path,
