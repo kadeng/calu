@@ -49,7 +49,11 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
     private var closedBecause: String? = null
     private val ended = CompletableDeferred<String>()
 
-    /** The bridge's notifications, in the order they arrived; the oldest are dropped beyond 64 unread. */
+    /**
+     * The bridge's notifications, in the order they arrived; the oldest are dropped beyond 64
+     * unread. A notification that arrives while nothing collects is lost, so a caller starts
+     * collecting before it sends the request that causes notifications.
+     */
     val events: SharedFlow<RpcEvent> = notifications
 
     /**

@@ -541,7 +541,8 @@ def shipped_status(name: str, stored: str) -> ShippedStatus:
         stored: The text the database holds.
 
     Returns:
-        The status; "edited" for a name without shipped versions.
+        The status; for a name that `shipped.json` does not list, "current" if the text
+        equals the present one and otherwise "edited".
 
     Raises:
         FileNotFoundError: If no shipped text of that name exists.

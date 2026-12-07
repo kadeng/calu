@@ -1184,6 +1184,8 @@ export interface StatusBarEntry {
  *     no session attached       $(shield) calu
  *     decisions open            $(shield) calu: 2 waiting          (warning)
  *     session busy / idle       $(shield) calu: working / calu: idle
+ *     session escalated, none open here  $(shield) calu: waiting
+ *     session starting / stopped / failed  $(shield) calu: starting / stopped / failed
  *     link reconnecting / lost  $(shield) calu: reconnecting / calu: connection lost
  *     the server stopped        $(shield) calu: server stopped     (hint "server-stopped")
  *     nothing answers, server runs  $(shield) calu: session ended

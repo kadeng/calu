@@ -278,6 +278,7 @@ def build_graph(
 
     Side effects: reads the files of the graph's units: the unreviewed files, the marked files,
     the files with units to judge again, and the files of the units whose change caused that.
+    A symbolic link is not read: its units appear as the whole file.
 
     Args:
         root: The project directory.

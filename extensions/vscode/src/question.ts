@@ -363,7 +363,8 @@ function comment(author: string, markdown: string): vscode.Comment {
  * @param params The lookup.
  * @returns By kind, with `truncated` set when a list was cut:
  *   - "definition", "references", "implementations": at most `MAX_FOUND` locations, each with
- *     its line's text.
+ *     its line's text (at most `MAX_LINE` characters). A location in a file outside the folder
+ *     (a library's) is named by its absolute path, and its line is read from that file too.
  *   - "workspace_symbols": at most `MAX_FOUND` symbols of the folder.
  *   - "document_symbols": at most `MAX_OUTLINE` symbols of the file.
  *   - "hover": the hover text, at most `MAX_HOVER` characters.

@@ -354,8 +354,9 @@ class CaluSync(
     }
 
     /**
-     * Compare both sides now ("Sync now"), with a progress indicator that can cancel it. The
-     * comparison runs later on the driver's coroutine. An exception that the synchroniser passes
+     * Compare both sides now ("Sync now"), with a progress indicator that can cancel it. It
+     * replays the queue first, which drops a queued path the server does not list, with a note.
+     * The comparison runs later on the driver's coroutine. An exception that the synchroniser passes
      * on is logged there and does not reach the caller; the status is not updated for it.
      */
     fun syncNow() {

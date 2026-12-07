@@ -211,7 +211,7 @@
     const typing = document.activeElement && document.activeElement.id === "note";
     // Enter in the note decides nothing: a note is typed before a denial as often as before
     // an approval, so the decision is always a button or its key (Escape leaves the note).
-    if (asking) return;  // a, d and s mean nothing for a question: an answer is needed
+    if (asking) return;  // no key works while a question is shown: it needs a typed answer
     if (typing && event.key !== "Escape") return;
     if (event.key === "a") { event.preventDefault(); answer("allow"); }
     if (event.key === "d") { event.preventDefault(); answer("deny"); }

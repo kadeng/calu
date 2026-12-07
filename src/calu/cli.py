@@ -1909,7 +1909,9 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
 
         no logins stored             ──► which database (`--database`: a local one in Docker,
                                          a server that exists, RDS with IAM); the new user
-                                         password; `db-admin` is stored
+                                         password; `db-admin` is stored (for a server that
+                                     refuses calu's login method, with the server's own
+                                     method if the person agrees)
         `db-admin` stored            ──► the user password opens it (none if it is empty);
                                          `--set-password` chooses a new one, `--no-password`
                                          an empty one
