@@ -409,8 +409,9 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
     Returns:
         The units around every place the index reported, confirmed or unclear, except places
         in an `import` statement. The changed unit itself is left out, unless it uses itself.
-        A decorator line counts for the definition it decorates. More kinds of use are
-        followed within the file of a place:
+        In a file calu does not parse, that takes the unit's definition line; where it is not
+        known, the unit is left out with its uses of itself. A decorator line counts for the
+        definition it decorates. More kinds of use are followed within the file of a place:
 
         - an import that binds the unit under another name (`import f as quiet`): the units
           that use that name; and, when the import is at the top level of its file, the
@@ -451,6 +452,8 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
     # Each round searches for the unit under one name; an import at the top level of a
     # file that binds it under another name adds a round for that name (`ALIAS_ROUNDS`).
     rounds: list[tuple[list[Unit], str]] = [(targets, name)]
+    # The definition lines of the changed unit, for the files calu does not parse.
+    own_lines = {(target.path, target.line) for target in targets if target.line}
     aliased: set[tuple[str, str]] = set()
     for depth in range(ALIAS_ROUNDS + 1):
         following: list[tuple[list[Unit], str]] = []
@@ -488,8 +491,14 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
                         # judged it with the change before its eyes.
                         if place.path != change.path:
                             units.add((place.path, ""))
-                    elif not (place.path == change.path and unit.rsplit(".", 1)[-1] == name):
-                        # The unit around the place, except the changed unit's own definition.
+                    elif not (
+                        place.path == change.path
+                        and unit.rsplit(".", 1)[-1] == name
+                        and (not own_lines or (place.path, place.line) in own_lines)
+                    ):
+                        # The unit around the place, except the changed unit's own
+                        # definition: its line where that is known, otherwise every place
+                        # inside the unit. A use of the unit inside itself counts.
                         units.add((place.path, unit))
                     continue
                 tree, around, imports = known
