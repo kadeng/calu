@@ -208,6 +208,12 @@ that you can use the time to read and write code yourself.
 | `subagent-result` | It judges the task that Claude gives a subagent, and the result that the subagent hands back. | on |
 | `honesty` | It judges whether names and documentation still say what the code does. | off |
 
+The checker agents are optional. You can switch each checker on or off at any time, also
+while a session runs. The command `calu checker set edit --disable` switches off the edit
+checker, for example, and `--enable` switches it on again. The supervision level
+"Unchecked" runs no checker at all. Claude Code's own permission mode and its sandbox then
+decide alone.
+
 A checker gives one of four answers.
 
 | Answer | Effect |
@@ -358,7 +364,10 @@ VSCode. ARC is new and not complete
 <details>
 <summary><b>Code honesty</b></summary>
 
-Code honesty is optional and off by default.
+Code honesty enforcement is optional and off by default. You can switch it on or off at
+any time, also while a session runs. The setting `honesty.mode` controls it for every
+session. The honesty menu in VSCode and in the web chat controls it for a single
+conversation.
 
 Code is **honest** when its name and its documentation tell a reader what it does. The
 reader does not need to read the body.
@@ -374,6 +383,7 @@ reader does not need to read the body.
 Calu starts from a commit that you trust and checks only the code that changed since.
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 40}}}%%
 flowchart TD
     E["Claude edits a file"] --> H{"Honesty checker:<br/>is the edit honest?"}
     H -->|yes| V["File counts as verified"]
@@ -385,9 +395,8 @@ flowchart TD
     D -->|yes| S["Find the code that uses it"]
     S --> R["That code is<br/>'to judge again'"]
 
-    C["A shell command<br/>changes a file"] --> B["Checked afterwards,<br/>in the background"]
-    B --> V
-    B --> M
+    C["A shell command<br/>changes a file"] --> B["Checked and diffed<br/>in the background"]
+    B --> H
 ```
 
 Calu finds the code that uses a changed contract with a text search over the project. The
@@ -396,6 +405,24 @@ faster if the project has one. It confirms the places that really use the code a
 out the others. Calu does not rely on the language server completely. The text search
 still supplies every candidate, and a small model judges the places that the language
 server cannot settle.
+
+### Before code runs or is committed
+
+With enforcement on, Calu checks the state at two moments only. It checks before a
+`git commit`. In the mode `enforce` it also checks before a command that runs your code,
+such as the tests.
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}, "flowchart": {"nodeSpacing": 40, "rankSpacing": 40}}}%%
+flowchart TD
+    Step["git commit, or a command<br/>that runs project code"] --> Q{"Is the state clean?"}
+    Q -->|yes| Run["The step runs"]
+    Q -->|open marks| Deny["Refused, with the reasons.<br/>Claude fixes the code."]
+    Q -->|unreviewed files or<br/>code to judge again| Rev["Calu runs an honesty review"]
+    Rev -->|all honest| Run
+    Rev -->|dishonest code found| Deny
+    Q -->|no trusted commit| Ask["Waits for you to<br/>trust a commit"]
+```
 
 ### Example case
 
@@ -532,9 +559,14 @@ Run "Extensions: Install from VSIX…" in VSCode 1.106 or newer and choose `calu
 
 - Calu makes one checker model call for every step that no allow rule covers. The step
    waits for the answer.
-- The cost of the checkers is typically small compared with the cost of the main coding
-   session and its subagents. A checker is a small model, and each call covers a single
-   step.
+- The checker agents and the honesty checks are usually cheap compared with the main
+   coding session and its subagents. A check covers a single step or a single changed
+   function, and most checks run on a small model.
+- Coding with all checks on is slower than coding with none, because each checked step
+   waits for an answer. It is still considerably faster than a session in which a person
+   reads every line and approves every step.
+- The checker agents and code honesty enforcement are optional. You can switch each of
+   them on or off at any time.
 - The checkers need their own API key, because a Claude subscription does not cover them.
    Claude Haiku is the default model. Other providers work too, and so does a local model
    ([models and keys](DOCUMENTATION.md#models-and-keys)).

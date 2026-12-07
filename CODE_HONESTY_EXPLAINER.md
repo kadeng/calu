@@ -138,9 +138,8 @@ flowchart TD
     D -->|yes| S["Find the code that uses it"]
     S --> R["That code is<br/>'to judge again'"]
 
-    C["A shell command<br/>changes a file"] --> B["Checked afterwards,<br/>in the background"]
-    B --> V
-    B --> M
+    C["A shell command<br/>changes a file"] --> B["Checked and diffed<br/>in the background"]
+    B --> H
 ```
 
 ### Before code runs or is committed
