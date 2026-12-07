@@ -33,7 +33,7 @@ sys.exit(int(os.environ.get("STUB_EXIT", "0")))
 
 
 @pytest.fixture
-def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def docker_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Put a stub `docker` on PATH and return the file it records calls in.
 
     Args:
@@ -79,7 +79,7 @@ def composed(log: Path) -> list[dict]:
 
 
 def test_a_start_never_replaces_a_database_that_keeps_its_files_elsewhere(
-    docker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    docker_log: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """On 2026-11-13 a setup as root replaced the user's running database. A start must not.
 
@@ -89,15 +89,15 @@ def test_a_start_never_replaces_a_database_that_keeps_its_files_elsewhere(
     monkeypatch.setattr(local, "container_data", lambda: "volume:calu-db_data")
     with pytest.raises(local.DockerError, match="already exists on this machine"):
         local.up(5544, "owner-pw", data)
-    assert composed(docker) == []
+    assert composed(docker_log) == []
     # The same location is the same database: a restart, or a repeated first start.
     monkeypatch.setattr(local, "container_data", lambda: f"{data}/pg")
     local.up(5544, "owner-pw", data)
-    assert len([call for call in composed(docker) if "up" in call["args"]]) == 2
+    assert len([call for call in composed(docker_log) if "up" in call["args"]]) == 2
 
 
 def test_a_first_start_without_a_password_is_refused_before_any_compose_call(
-    docker: Path,
+    docker_log: Path,
 ) -> None:
     """Without a volume the password makes the owner, so it must not be silently skipped.
 
@@ -110,15 +110,17 @@ def test_a_first_start_without_a_password_is_refused_before_any_compose_call(
     try:
         with pytest.raises(ValueError, match="needs the owner password"):
             local.up(port=55432)
-        assert [call["args"][:3] for call in calls(docker)] == [["volume", "inspect", local.VOLUME]]
+        assert [call["args"][:3] for call in calls(docker_log)] == [
+            ["volume", "inspect", local.VOLUME]
+        ]
     finally:
         del os.environ["STUB_EXIT"]
 
 
-def test_up_starts_the_compose_project_and_waits(docker: Path) -> None:
+def test_up_starts_the_compose_project_and_waits(docker_log: Path) -> None:
     """The command has to name calu's own compose file and project, and wait for health."""
     local.up(port=5599, owner_password="secret")
-    recorded = calls(docker)
+    recorded = calls(docker_log)
     started = [call for call in recorded if "up" in call["args"]]
     assert len(started) == 2, "the first start, then once more without the password"
     args = started[0]["args"]
@@ -136,7 +138,7 @@ def test_up_starts_the_compose_project_and_waits(docker: Path) -> None:
     }
 
 
-def test_a_failing_docker_becomes_an_error_with_its_output(docker: Path) -> None:
+def test_a_failing_docker_becomes_an_error_with_its_output(docker_log: Path) -> None:
     """`calu db up` has to say what docker said, not raise a traceback at the user."""
     os.environ["STUB_EXIT"] = "1"
     os.environ["STUB_STDERR"] = "no space left on device"
@@ -148,10 +150,10 @@ def test_a_failing_docker_becomes_an_error_with_its_output(docker: Path) -> None
         del os.environ["STUB_STDERR"]
 
 
-def test_down_keeps_the_volume(docker: Path) -> None:
+def test_down_keeps_the_volume(docker_log: Path) -> None:
     """The data survives `calu db down`: no `-v` in the command."""
     local.down()
-    args = calls(docker)[0]["args"]
+    args = calls(docker_log)[0]["args"]
     assert args[:2] == ["compose", "-f"]
     assert args[-1] == "down"
     assert "-v" not in args and "--volumes" not in args
@@ -180,11 +182,11 @@ def test_the_owner_url_and_password_are_usable(tmp_path: Path) -> None:
     assert parsed["port"] == "5599"
 
 
-def test_up_removes_trust_from_the_containers_authentication(docker: Path) -> None:
+def test_up_removes_trust_from_the_containers_authentication(docker_log: Path) -> None:
     """D163: the image trusts connections from inside the container, so `docker exec ... psql`
     got in without a password. Every start converts pg_hba.conf, after the container is up."""
     local.up(port=5599, owner_password="secret")
-    recorded = [call["args"] for call in calls(docker)]
+    recorded = [call["args"] for call in calls(docker_log)]
     started = next(i for i, args in enumerate(recorded) if args[-3:] == ["up", "-d", "--wait"])
     hardened = next(i for i, args in enumerate(recorded) if "exec" in args)
     assert hardened > started
@@ -231,12 +233,12 @@ def test_a_new_database_gets_a_private_directory_with_a_mountable_one_inside(
         local.prepare_data_dir(tmp_path / "a:b")
 
 
-def test_the_container_mounts_the_chosen_directory(docker: Path, tmp_path: Path) -> None:
+def test_the_container_mounts_the_chosen_directory(docker_log: Path, tmp_path: Path) -> None:
     data = str(local.prepare_data_dir(tmp_path / "db"))
     with pytest.raises(ValueError, match="owner password"):
         local.up(5544, None, data)  # nothing initialized there: never create a database unasked
     local.up(5544, "owner-pw", data)
-    first, second = composed(docker)[:2]
+    first, second = composed(docker_log)[:2]
     assert first["env"] == {
         "CALU_DB_PORT": "5544",
         "CALU_DB_OWNER_PASSWORD": "owner-pw",
@@ -258,18 +260,18 @@ def _no_docker() -> bool:
 
 
 def test_a_stopped_local_database_is_started_when_it_is_needed(
-    docker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    docker_log: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`calu run` starts the local database itself (the owner's request of 2026-11-13)."""
     data = str(local.prepare_data_dir(tmp_path / "db"))
     block = local.DockerBlock(port=5544, data=data)
     monkeypatch.setattr(local, "listening", lambda port, timeout_s=0.5: True)
-    assert local.ensure_running(block) is False and calls(docker) == [], "it answers: no docker"
+    assert local.ensure_running(block) is False and calls(docker_log) == [], "it answers: no docker"
     monkeypatch.setattr(local, "listening", lambda port, timeout_s=0.5: False)
     # Nothing was ever initialized there: an on-demand start does not create a database.
     with pytest.raises(local.DockerError, match="`calu db up` creates it"):
         local.ensure_running(block)
-    assert calls(docker) == []
+    assert calls(docker_log) == []
     # A record of the old form on a volume that does not exist may be somebody's own server:
     # nothing is started, and the connection attempt reports what is wrong.
     monkeypatch.setenv("STUB_EXIT", "1")  # `docker volume inspect` finds no volume
@@ -280,10 +282,10 @@ def test_a_stopped_local_database_is_started_when_it_is_needed(
     with monkeypatch.context() as patch:
         patch.setattr(local, "volume_exists", _no_docker)
         assert local.ensure_running(local.DockerBlock(port=5544, data=local.VOLUME_DATA)) is False
-    docker.unlink()
+    docker_log.unlink()
     (Path(data) / "pg" / "18").mkdir()
     assert local.ensure_running(block) is True
-    started = composed(docker)[0]
+    started = composed(docker_log)[0]
     assert started["args"][-3:] == ["up", "-d", "--wait"]
     assert started["env"]["CALU_DB_DATA"] == f"{data}/pg"
     assert started["env"]["CALU_DB_OWNER_PASSWORD"] == "", "no secret goes to docker"

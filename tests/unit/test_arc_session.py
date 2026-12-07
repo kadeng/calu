@@ -40,11 +40,16 @@ def joined(
 
 
 async def until(condition: Any, what: str, timeout: float = 5) -> None:
-    """Wait until `condition()` holds; raise TimeoutError if it is still false after `timeout` s."""
-    with anyio.fail_after(timeout):
-        while not condition():
-            await anyio.sleep(0.01)
-    assert condition(), what
+    """Wait until `condition()` holds; raise TimeoutError if it is still false after `timeout` s.
+
+    The error's message is `what`, so a failing test says which wait it was.
+    """
+    try:
+        with anyio.fail_after(timeout):
+            while not condition():
+                await anyio.sleep(0.01)
+    except TimeoutError as exc:
+        raise TimeoutError(f"still false after {timeout} s: {what}") from exc
 
 
 def entries(session: Session) -> list[str]:

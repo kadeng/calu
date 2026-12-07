@@ -911,8 +911,9 @@ async def test_only_a_tool_that_can_write_project_files_schedules_a_review(
 
 
 async def test_the_contents_leave_out_what_no_review_judges(repo: Path) -> None:
-    """S3: calu's own output (the trace directory) and the files of
-    `honesty.excluded_extensions` are not among the contents. So when only such a file
+    """S3: calu's own output (the trace directory, put into `excluded` here as the session
+    does while tracing is on) and the files of `honesty.excluded_extensions` are not among
+    the contents. So when only such a file
     changes during a command, the command changed nothing and schedules no review. In a
     session, a command that writes only `notes.md` schedules none. A command that writes
     `README` schedules the review of the main checkout.

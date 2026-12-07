@@ -277,6 +277,9 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
     def refuse(args: object) -> None:
         """Raise if `args` would change the machine's own Docker.
 
+        Only the leading words are compared, so an option before the subcommand
+        (`docker -H host run`) hides it; calu itself sends no such command.
+
         Args:
             args: The command as a list of words; anything else is not looked at.
 

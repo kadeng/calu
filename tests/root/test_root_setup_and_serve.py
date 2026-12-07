@@ -1,8 +1,8 @@
 """`calu setup` and `calu serve` as real root (D206, D208, D215, D228, D239, D265).
 
 The place file is the machine's own `/var/lib/calu/database.json` here, as root's calu writes
-it; the tests keep a file that was there before and put it back afterwards. The login file
-`user-login.json` next to it is removed and not restored. `calu serve`
+it; the tests keep a file that was there before and put it back afterwards, and so they do
+with the login file `user-login.json` next to it. `calu serve`
 starts Claude Code through calu's launcher; a stand-in program answers the Agent SDK's
 start-up requests and records who it runs as.
 """
@@ -52,19 +52,28 @@ def real_place_file(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
     Side effects (root box only): removes `CALU_PLACE_FILE` from the environment for the
     test; keeps the content of an existing `/var/lib/calu/database.json` and writes it back
-    afterwards, or removes the file if there was none. It also removes the login file
-    (`place.login_path()`, `user-login.json`) after the test and does not restore it, so a
-    login file of the machine's own is deleted by a test run.
+    afterwards, or removes the file if there was none. It does the same with the login file
+    (`place.login_path()`, `user-login.json`), and gives a restored login file back its
+    owner and mode.
 
     Yields:
         `calu.db.place.PATH`.
     """
     monkeypatch.delenv(place.PATH_ENV, raising=False)
     before = place.PATH.read_bytes() if place.PATH.exists() else None
+    login = place.login_path()
+    login_before = (login.read_bytes(), login.stat()) if login.exists() else None
     try:
         yield place.PATH
     finally:
-        place.login_path().unlink(missing_ok=True)
+        login.unlink(missing_ok=True)
+        if login_before is not None:
+            content, status = login_before
+            descriptor = os.open(login, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as restored:
+                restored.write(content)
+            os.chown(login, status.st_uid, status.st_gid)
+            login.chmod(stat.S_IMODE(status.st_mode))
         if before is None:
             place.PATH.unlink(missing_ok=True)
         else:
@@ -101,8 +110,8 @@ def test_storing_the_logins_as_root_publishes_the_user_login_only_without_a_user
     file and the entries from before D265.
 
     Side effects (root box only): the place file (kept and restored by `real_place_file`);
-    the login file `user-login.json` below `/var/lib/calu`, written and read back (removed by
-    `real_place_file` afterwards); a store below `tmp_path`.
+    the login file `user-login.json` below `/var/lib/calu`, written and read back (put back as it
+    was, or removed, by `real_place_file` afterwards); a store below `tmp_path`.
     """
     store = CredentialStore(tmp_path / "etc" / "calu" / "credentials.json")
     owner = Target.parse(b"postgresql://calu_owner:owner-pw@127.0.0.1:5434/calu")

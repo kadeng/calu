@@ -640,22 +640,44 @@ async def test_a_session_whose_login_is_refused_for_good_stops_and_says_why(
 
 
 def test_the_calu_process_cannot_be_read_by_other_processes_of_the_user() -> None:
-    """cs2: what calu keeps in memory to reconnect is out of reach of same-user processes."""
+    """cs2: what calu keeps in memory to reconnect is out of reach of same-user processes.
+
+    A child process calls `harden_process` and waits; this test, a process of the same user,
+    then tries to read the child's environment and memory through `/proc`. Run as root, the
+    test checks only the flag and the owner of the `/proc` files, because root may read them.
+    """
+    import os
     import subprocess
     import sys
 
     code = (
-        "import ctypes, os\n"
+        "import ctypes, os, sys\n"
         "from calu.run import harden_process\n"
         "libc = ctypes.CDLL(None)\n"
         "before = libc.prctl(3, 0, 0, 0, 0)\n"
         "assert harden_process()\n"
-        "print(before, libc.prctl(3, 0, 0, 0, 0), os.stat('/proc/self/environ').st_uid)\n"
+        "print(before, libc.prctl(3, 0, 0, 0, 0), os.stat('/proc/self/environ').st_uid,"
+        " flush=True)\n"
+        "sys.stdin.read()\n"
     )
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    before, after, owner_uid = done.stdout.split()
-    # PR_GET_DUMPABLE: 1 before, 0 after; the /proc files then belong to root.
-    assert (before, after, owner_uid) == ("1", "0", "0")
+    child = subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        before, after, owner_uid = child.stdout.readline().split()
+        # PR_GET_DUMPABLE: 1 before, 0 after; the /proc files then belong to root.
+        assert (before, after, owner_uid) == ("1", "0", "0")
+        if os.geteuid() != 0:
+            for name in ("environ", "mem"):
+                with pytest.raises(PermissionError):
+                    Path(f"/proc/{child.pid}/{name}").read_bytes()
+    finally:
+        child.communicate("", timeout=30)
+    assert child.returncode == 0
 
 
 # ------------------------------------------------------------------ the project (ga3)

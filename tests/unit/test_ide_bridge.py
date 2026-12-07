@@ -418,6 +418,7 @@ async def test_the_bridge_ends_when_asked_or_when_the_editor_closes_its_end(
     with anyio.fail_after(10):
         async with bridged(tmp_path, store) as editor:
             await editor.request("ide.initialize")
+            # No shutdown: the block's end closes the editor's end, and `serve` has to return.
 
 
 def test_the_protocol_schema_describes_the_side_question_and_the_usage():

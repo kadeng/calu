@@ -315,6 +315,10 @@ async def test_a_lock_directory_that_cannot_be_used_denies_every_command_and_edi
     locks.issue(step)
     reason = await locks.take(step, None)
     assert reason.startswith("Not run: Calu's locking cannot use its directory")
+    change = edit(str(tree.main.root / "x.py"), "e1")
+    locks.issue(change)
+    reason = await locks.take(change, None)
+    assert reason.startswith("Not run: Calu's locking cannot use its directory")
     read = Step(cwd=CWD, tool_name="Read", tool_input={"file_path": "x"}, tool_use_id="r1")
     assert await locks.take(read, None) == ""
 

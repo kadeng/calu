@@ -11,6 +11,7 @@ A run through `agent/records/notes/test-plan.md` section C corrected these point
 The tests use scripted sessions and a stand-in for the database only.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -401,7 +402,8 @@ async def test_running_lists_one_line_per_session_waiting_first_and_filters() ->
         assert isinstance(page, TextScreen)
         lines = page.text.splitlines()
         assert lines[0].startswith('▸ bbbb2222  escalated · 2 open  "payment refactoring"')
-        rows = [line for line in lines if "  for 0 s" in line]
+        # The rows were built a moment ago; under load the page may say "for 1 s" or more.
+        rows = [line for line in lines if re.search(r"  for \d+ s\b", line)]
         assert len(rows) == 4 and all(len(line) <= 100 for line in rows), "one line per session"
         assert any(line.startswith("▸ cccc3333") and "…" in line for line in lines)
         assert '"this one"' in run.line("status"), "the list told the client its session's name"

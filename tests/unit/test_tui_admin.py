@@ -910,12 +910,13 @@ async def test_without_the_credential_fork_names_the_command_instead() -> None:
 # ------------------------------------------------------------------ calu_admin (D213)
 
 
-async def test_with_the_sessions_database_known_nothing_is_read_from_the_store(tmp_path) -> None:
+async def test_with_the_sessions_database_known_a_typed_password_logs_in_there(tmp_path) -> None:
     """The access logs in as `calu_admin` with a typed password, and the session's database is used.
 
     Without a password the access asks for one (`PasswordNeeded`). A typed password makes a
     connection attempt to 127.0.0.1:1, which nothing answers. That failure is an `AdminFailed`
-    and not a `PasswordNeeded`. The test does not check that the credential store is not read.
+    and not a `PasswordNeeded`. The credential store here is empty; the access looks in it
+    once, for a stored login of the same database without a password.
     """
     from calu.setup import USER_ROLE, user_login
 
