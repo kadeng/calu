@@ -1,8 +1,10 @@
 """A `SessionStore` without a database, for unit tests and dry runs.
 
 It keeps everything it is given in lists and dicts, so a test can assert what the session
-recorded, and it never fails. Escalations stay open until a test resolves them with `resolve`,
-which stands for the operator's `calu_resolve_escalation`.
+recorded. It has no failure of its own, such as a lost connection; asked about a step id it
+was never given (`decide_step`, `finish_step`), it raises `KeyError`. Escalations stay open
+until a test resolves them with `resolve`, which stands for the operator's
+`calu_resolve_escalation`.
 """
 
 import itertools

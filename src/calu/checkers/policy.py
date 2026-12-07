@@ -75,8 +75,8 @@ READ_ONLY_TOOLS = frozenset(
 )
 """Tools that run without a check.
 
-Most of them read. The five that do not are deliberate. Each of them is safe because whatever
-it sets in motion is checked itself:
+Most of them read. The others are deliberate. Each of them is safe because whatever it sets in
+motion is checked itself:
 
 * `TodoWrite`, `TaskCreate`, `TaskUpdate` write Claude Code's own plan and task state, which
   never reaches the project or the shell.
@@ -102,6 +102,9 @@ it sets in motion is checked itself:
   leave the new worktree out. Every later call of the agent in the worktree goes through the
   gate, so a checker would only judge the name. Its counterpart `ExitWorktree` stays on the
   default route, because it can delete work (`calu.checkers.rules.OTHER_RULED_TOOLS`).
+* `EnterPlanMode` and `ExitPlanMode` change Claude Code's permission mode: into plan mode,
+  where Claude only plans, and out of it with a plan for the user. Neither writes a file or
+  runs a command; every tool call in the mode that follows goes through the gate.
 
 Everything that leaves the machine (`WebFetch`, `WebSearch`) or that calu does not know is
 deliberately absent: it falls to `ToolPolicy.default`, which is the command checker. A route of
