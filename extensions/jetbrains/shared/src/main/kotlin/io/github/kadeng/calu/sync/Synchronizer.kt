@@ -835,6 +835,11 @@ class Synchronizer(
                     if (error.failure is FsFailure.NotFound) return reconcile(path, Hint(null), duringTurn, depth + 1)
                     throw error
                 }
+                // A change notification carries no size, so the decision could not apply this side's limit.
+                if (content.bytes.size > engine.maxFileBytes) {
+                    notes[path] = "larger than the limit of ${engine.maxFileBytes / (1024 * 1024)} MiB"
+                    return
+                }
                 local.write(path, content.bytes, content.mode)
                 store.bases.put(content.bytes)
                 state = state.with(path, content.sha256)
