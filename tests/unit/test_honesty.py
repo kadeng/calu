@@ -514,5 +514,8 @@ async def test_an_acp_editor_is_told_the_state():
     first, second = (str(chunk) for chunk in sent)
     assert "recorded as dishonest: src/parser.py:fields" in first
     assert "22 unreviewed file(s)" in first and "an honesty review is required" in first
-    assert "Commands that execute project code and commits wait" in first
+    assert (
+        "Commands that execute project code and commits are refused or escalated until this "
+        "is settled" in first
+    )
     assert "code honesty: clean" in second

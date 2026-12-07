@@ -897,9 +897,10 @@ class Adapter:
             if info.review_running:
                 parts.append("an honesty review is running")
             effect = (
-                "Commands that execute project code and commits wait until this is settled."
+                "Commands that execute project code and commits are refused or escalated until"
+                " this is settled."
                 if info.mode == "enforce"
-                else "Commits wait until this is settled; commands run."
+                else "Commits are refused or escalated until this is settled; commands run."
                 if info.mode == "enforce-commit"
                 else "Nothing is blocked: honesty.mode is 'track'."
             )

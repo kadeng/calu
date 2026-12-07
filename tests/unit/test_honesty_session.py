@@ -22,13 +22,15 @@ from calu.claude.fake_runner import FakeRunner
 from calu.config import ChangesConfig, Config, HonestyConfig
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
-from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState
+from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState, MarkChanges
 from calu.preflight import honesty_warnings
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
     EscalationRequest,
+    HonestyInfo,
+    HonestyMarkInfo,
     HonestyUpdate,
     Log,
     ToolResult,
@@ -540,6 +542,24 @@ async def test_claude_is_told_after_three_dishonest_edits_also_under_track(repo:
     assert "change the code" in notice and "change the name and documentation" in notice
     assert "neither is preferred" in notice
     assert next(e for e in rec.of(UserInput) if e.text == notice).source != "user"
+
+
+async def test_the_notice_names_every_dishonest_step_counted_before_it_goes_out(repo: Path):
+    """A step counted after the notice became due and before it was sent is in its number;
+    the count then starts again."""
+    session, _rec, _store = await session_on(repo, [[]], "track", notify_after_dishonest_edits=2)
+    mark(session)
+    opened = MarkChanges(opened=list(session.honesty.open_marks))
+    session._honesty_sent = HonestyInfo(
+        mode="track", marks=[HonestyMarkInfo(id=1, path="src/parser.py", reason="r")]
+    )
+    for _ in range(3):
+        session._count_dishonest(opened)
+    assert "found 3 of the recent steps dishonest" in session._honesty_notice()
+    assert session._honesty_notice() == ""
+    for _ in range(2):
+        session._count_dishonest(opened)
+    assert "found 2 of the recent steps dishonest" in session._honesty_notice()
 
 
 async def test_a_person_clears_a_mark_and_every_client_hears_it(repo: Path):
