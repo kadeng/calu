@@ -1,8 +1,8 @@
 """ARC, agent relay chat: channels in calu's database (requirement 94).
 
 The main agents of Claude Code conversations and people exchange short lines of text in
-named channels. A person joins a conversation into a channel; nobody talks to another
-process, the database stores and relays. The design is
+named channels. A person joins a conversation into a channel. No process talks to another
+directly: the database stores and relays the lines. The design is
 `agent/records/notes/arc-design.md`.
 
     model.py      names, limits and the shapes of channel, member and message; no I/O

@@ -1,8 +1,8 @@
 """The second part of the full-screen client, driven by keys against a scripted session.
 
-Starting and resuming, the stored history, the diff screen with comments, the side panel as a
-list, held drafts, search, export, path completion, pasted texts, the stored settings and the
-screen as text at both sizes. The helpers are those of `test_tui_app`.
+The tests cover starting and resuming, the stored history, the diff screen with comments, the
+side panel as a list, held drafts, search, export, path completion, pasted texts, the stored
+settings and the screen as text at both sizes. The helpers are those of `test_tui_app`.
 """
 
 import re

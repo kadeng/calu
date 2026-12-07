@@ -706,7 +706,7 @@ def test_opposite_orders_of_worktrees_do_not_deadlock() -> None:
 
 def test_an_edit_a_command_and_an_edit_of_one_agent_run_in_issue_order() -> None:
     """The owner's example: one agent issues an edit, a command and an edit in one worktree, in
-    that order and in parallel; their checks finish in reverse order. The command waits for the
+    that order and in parallel. Their checks finish in reverse order. The command waits for the
     first edit, and the second edit waits for both."""
     locking = scheme()
     first, second, third = (locking.issue("agent") for _ in range(3))

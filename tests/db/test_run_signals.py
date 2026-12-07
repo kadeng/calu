@@ -32,7 +32,7 @@ FAKECALU = Path(__file__).parents[2] / "uitest" / "rootbox" / "fakecalu.py"
 
 @pytest.fixture
 def runtime() -> Iterator[Path]:
-    """A short `XDG_RUNTIME_DIR`: a socket's path may be 107 bytes long at most."""
+    """Use a short `XDG_RUNTIME_DIR`, because a socket's path may be 107 bytes long at most."""
     with tempfile.TemporaryDirectory(prefix="crt-") as name:
         yield Path(name)
 
@@ -101,7 +101,7 @@ async def test_sigterm_stops_calu_run_in_order(db_url: str, tmp_path: Path, runt
 async def test_a_root_session_whose_claude_code_is_root_binds_no_token_free_socket(
     db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    """D226: no token only where the kernel tells the client apart from Claude Code.
+    """D226: a socket without a token is bound only where the kernel tells clients apart.
 
     `calu run --user root` runs everything as root (`RunOptions.run_as` is None), so a
     command of Claude Code would be a root client of `/run/calu/sessions/<id>.sock`. The

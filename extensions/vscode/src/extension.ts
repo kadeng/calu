@@ -49,7 +49,7 @@ import type { FixAction } from './shared/settingsModel';
 import { isSourceRef, splitLine } from './shared/sourceRefs';
 import { isAttached, isKnownFile, own, type ViewState } from './shared/viewState';
 
-/** What `activate` returns (used by integration tests). Each member is the pane in front's. */
+/** What `activate` returns, for the integration tests. Each member belongs to the pane in front. */
 export interface CaluApi {
   readonly bridge: Bridge;
   readonly chat: ChatViewProvider;
@@ -104,7 +104,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
 
   // ---------------------------------------------------------------- status bar item
 
-  // The "calu" item of the status bar: always visible, also while the view is hidden or folded
+  // The "calu" item of the status bar is always visible, also while the view is hidden or folded
   // away behind the secondary side bar's "…". Clicking it opens the calu chat, which a new
   // profile does not show at first. It shows the state of the pane in front.
   const statusItem = vscode.window.createStatusBarItem('calu.status', vscode.StatusBarAlignment.Right, 100);
@@ -372,9 +372,9 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   }
 
   /**
-   * Open a link from rendered Markdown: http(s) links in the browser, relative links as files
-   * of the pane's root folder (a trailing ":<line>", "#L<line>" or "#<line>" puts the cursor
-   * there, `splitLine`); other schemes and paths outside the folder are ignored.
+   * Open a link from rendered Markdown. http(s) links open in the browser. Relative links open
+   * as files of the pane's root folder (a trailing ":<line>", "#L<line>" or "#<line>" puts the
+   * cursor there, `splitLine`). Other schemes and paths outside the folder are ignored.
    *
    * @param pane The pane whose chat shows the link.
    * @param href The link target (untrusted).
@@ -525,8 +525,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   showStatus(panes.front.chat.state);
   statusItem.show();
 
-  // "Ask Claude About This": question threads at the code, answered by a read-only session of
-  // the bridge of the file's folder (`question.ts`).
+  // "Ask Claude About This" makes question threads at the code. A read-only session of the
+  // bridge of the file's folder answers them (`question.ts`).
   const questions = new QuestionThreads({
     paneOf: (uri) => {
       const pane = panes.paneOf(uri);
@@ -536,7 +536,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     log: (line) => output.appendLine(line),
   });
 
-  // ARC: the chat channels of agents and people, in a panel of their own, through the bridge
+  // ARC shows the chat channels of agents and people in a panel of their own, through the bridge
   // of the folder whose chat is in front (`arc/arcView.ts`).
   const arc = new ArcViewProvider(context.extensionUri, () => (panes.front.folder ? panes.front.bridge : undefined));
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(ARC_VIEW_ID, arc), arc);

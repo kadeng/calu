@@ -1,8 +1,8 @@
 /**
- * The decisions of the shell of the view `calu.chat` (`webview/shell.ts`, requirement 85,
- * agent/records/notes/vscode-multi-root-design.md, sections 2b and 3): what each frame keeps
- * of the shell's saved state, how a key event is copied to the shell's document, what the tab
- * strip shows, and which of VSCode's theme properties are copied into a frame.
+ * The shell of the view `calu.chat` decides these (`webview/shell.ts`, requirement 85,
+ * agent/records/notes/vscode-multi-root-design.md, sections 2b and 3). It says what each frame
+ * keeps of the shell's saved state, how a key event is copied to the shell's document, what the
+ * tab strip shows, and which of VSCode's theme properties are copied into a frame.
  *
  *     frame setState(s)  ── withPaneState ──► shell's vscode.setState({panes: {key: s, ...}})
  *     frame getState()   ── paneState     ──► s

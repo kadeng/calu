@@ -4,9 +4,9 @@
 def fence(text: str, info: str = "") -> str:
     """Return `text` in a Markdown code fence that the text itself cannot close.
 
-    The fence is one backtick longer than the longest run of backticks in `text` (at least
-    three), so content such as a Bash command containing a line of three backticks stays inside
-    the code block and cannot inject Markdown that hides the rest of the content.
+    The fence is one backtick longer than the longest run of backticks in `text`, and at least
+    three long. So content such as a Bash command with a line of three backticks stays inside
+    the code block. It cannot inject Markdown that hides the rest of the content.
 
     Args:
         text: The content to quote verbatim.

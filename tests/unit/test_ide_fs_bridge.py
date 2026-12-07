@@ -41,7 +41,7 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    """An empty project directory (the credential store lies beside it, not in it)."""
+    """Return an empty project directory (the credential store lies beside it, not in it)."""
     root = tmp_path / "project"
     root.mkdir()
     return root

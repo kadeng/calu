@@ -45,9 +45,9 @@ from calu.markdown import fence
 from calu.models import run_bounded
 
 MAX_INPUT_CHARS = 30_000
-"""Longer input is cut at the start: the end is closest to the next action. Generous, so that
-it practically never cuts (PLAN.md D273); `unread_chars` says when it does, and
-`context.escalate_on_cut` then makes the step wait for a person."""
+"""Longer input is cut at the start, because the end is closest to the next action. The limit
+is generous, so that it practically never cuts (PLAN.md D273). `unread_chars` says when it
+does, and `context.escalate_on_cut` then makes the step wait for a person."""
 
 
 @dataclass(frozen=True)

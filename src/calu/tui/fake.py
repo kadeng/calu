@@ -645,8 +645,8 @@ class FakeSession:
     async def take(self) -> None:
         """Let Claude take in the oldest queued message: `user.input`, then the shorter queue.
 
-        A message for a subagent arrives as a request to relay it. Does nothing with an empty
-        queue.
+        A message for a subagent arrives as a request to relay it. It does nothing if the queue
+        is empty.
         """
         if not self.queue:
             return

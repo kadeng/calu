@@ -1,10 +1,10 @@
 """`calu attach` as a real process against a real session.
 
-The console's commands are covered in process (`tests/unit/test_attach.py`), but the client an
-operator actually runs in tmux has never been driven as a process: the connection, the snapshot
-it prints on attaching, the loop that reads typed lines, the events arriving while it waits, and
-detaching at end of input. All of that lives in `attach()` and in `read_lines`, which a
-FakeClient cannot reach.
+The console's commands are covered in process (`tests/unit/test_attach.py`). The client an
+operator actually runs in tmux has never been driven as a process. This file covers the
+connection, the snapshot it prints on attaching, the loop that reads typed lines, the events
+arriving while it waits, and detaching at end of input. All of that lives in `attach()` and in
+`read_lines`, which a FakeClient cannot reach.
 """
 
 import os
@@ -25,11 +25,11 @@ TIMEOUT_S = 40
 async def _wait_until_connectable(address: str) -> None:
     """Wait until the session's address really accepts a connection.
 
-    `SessionServer.ready` is set once the socket is bound, which should be enough -- but this
+    `SessionServer.ready` is set once the socket is bound, which should be enough. But this
     test failed once in CI with an empty stdout, the symptom of a child whose connect was
-    refused, and a flaky test is worth less than no test. Connecting from here first turns any
-    remaining window into a wait instead of a failure, and if the port never accepts, the
-    message says so about the harness rather than about `calu attach`.
+    refused. A flaky test is worth less than no test. Connecting from here first turns any
+    remaining window into a wait instead of a failure. If the port never accepts, the message
+    says so about the harness rather than about `calu attach`.
 
     Args:
         address: The `ws://host:port` address the session recorded.
@@ -176,10 +176,10 @@ async def test_attach_reports_a_refused_token_instead_of_a_traceback(tmp_path: P
 async def test_attach_answers_an_escalation_and_the_session_continues(tmp_path: Path) -> None:
     """The loop the README showcases, through the real pipes.
 
-    `calu attach` is where an operator answers a step that waits, and the console's commands are
-    covered in process -- but not the loop as a whole: the escalation arriving unasked while the
-    client idles, `/why` fetching what the checker saw, `/allow` resolving it, and Claude going
-    on afterwards. A client that prints the question but cannot answer it would pass every
+    `calu attach` is where an operator answers a step that waits. The console's commands are
+    covered in process, but the loop as a whole is not: the escalation arriving unasked while
+    the client idles, `/why` fetching what the checker saw, `/allow` resolving it, and Claude
+    going on afterwards. A client that prints the question but cannot answer it would pass every
     in-process test and be useless.
     """
     turns = [

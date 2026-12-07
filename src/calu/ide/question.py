@@ -10,11 +10,12 @@ editor's lookups, and no other tool.
            ◄─ ide.question.lookup ─   a lookup tool was called  ◄────────────┘ lookup tools
            ── ide.question.lookup_result ─►
 
-This module holds everything that needs no Claude Code: the names of the session's tools
-(`READ_TOOLS`, `LOOKUPS`), its environment (`question_env`), its prompt (`first_prompt`),
-the lookups' parameters and the text of their results, and the desk that runs one session
-per thread of the editor. It does not import the Agent SDK, so `calu ide` starts without
-it; the session itself is `calu.ide.question_engine`, imported with the first question.
+This module holds everything that needs no Claude Code. It holds the names of the session's
+tools (`READ_TOOLS`, `LOOKUPS`), its environment (`question_env`) and its prompt
+(`first_prompt`). It also holds the lookups' parameters, the text of their results, and the
+desk that runs one session per thread of the editor. It does not import the Agent SDK, so
+`calu ide` starts without it. The session itself is `calu.ide.question_engine`, imported with
+the first question.
 """
 
 import json
@@ -62,8 +63,8 @@ NEVER_TOOLS = (
     "Task",
     "Skill",
 )
-"""Tools named once more as disallowed, though `READ_TOOLS` already leaves them out: the
-ones that write, run a program, reach the network or start another agent."""
+"""These tools are disallowed once more, though `READ_TOOLS` already leaves them out: they
+write, run a program, reach the network or start another agent."""
 
 LOOKUP_SERVER = "editor"
 """The name of the in-process MCP server that offers the editor's lookups."""
@@ -453,10 +454,10 @@ def question_env(environ: Mapping[str, str], home: Path) -> dict[str, str]:
 
     Returns:
         Variable name -> value. First the `env` block of the user's Claude Code settings
-        (`settings_env`). Then, as "" (unset for Claude Code) and over any value of that
-        block: the checkers' provider keys and calu's own secrets always;
-        `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` too when the user has a subscription
-        login (`has_subscription`), so that Claude Code uses the subscription and not a key.
+        (`settings_env`). Then "" (unset for Claude Code) for the checkers' provider keys and
+        calu's own secrets, which overrides any value of that block. With a subscription
+        login (`has_subscription`), `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are ""
+        too, so that Claude Code uses the subscription and not a key.
     """
     hidden = set(PROVIDER_KEYS) | set(CALU_SECRET_ENV)
     if has_subscription(environ, home):
@@ -715,8 +716,8 @@ class QuestionDesk:
             prompt = question.strip()
         turn = _Turn(prompt)
         try:
-            # Without a wait: the thread is on the desk and free, so its stream is open and
-            # empty, and the session's task cannot end between the lookup and this line.
+            # The send does not wait. The thread is on the desk and free, so its stream is open
+            # and empty, and the session's task cannot end between the lookup and this line.
             thread.send.send_nowait(turn)
         except anyio.WouldBlock, anyio.BrokenResourceError, anyio.ClosedResourceError:
             raise RpcError(QUESTION_FAILED, SESSION_ENDED) from None
@@ -856,7 +857,7 @@ class QuestionDesk:
         Side effects: starts and ends the session (`OpenEngine`); sends the progress to the
         editor; takes the thread off the desk as soon as the session is to end, before
         Claude Code is stopped. Raises no `Exception`: a question that gets no answer is
-        given the reason. One that the session never took gets the reason the session did
+        given the reason. A question the session never took gets the reason the session did
         not start, `QuestionStopped` if the thread was ended, else `SESSION_ENDED`.
 
         Args:

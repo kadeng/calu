@@ -17,13 +17,13 @@ and the composer usable.
 
 Keys while the composer is empty and a decision is open: `a a` allows, `d d` denies, `n n`
 writes a note first, `w w` shows what the checker saw; for a question `1`-`9` choose, `o o`
-writes an own answer and Enter sends. Every letter needs a second press (for `n`, `w` and `o`
-Enter does as well) and any other key after the first one types both characters, so a reply
+writes an own answer and Enter sends. Every letter needs a second press. For `n`, `w` and `o`
+Enter does as well. Any other key after the first press types both characters, so a reply
 that begins with one of these letters is typed, not taken as a command. `alt+a`, `alt+d`,
 `alt+n`, `alt+w` act at once whatever the composer holds.
 
-Every decision is bound to the escalation it was begun for: the second press, the answer to
-a yes-or-no question and the keys of the detail screen name that escalation's id, and do
+Every decision is bound to the escalation it was begun for. The second press, the answer to
+a yes-or-no question and the keys of the detail screen name that escalation's id. They do
 nothing if it is no longer open. For `CARD_SETTLE_S` after the card began to show another
 item, the keys that decide are ignored.
 """
@@ -1009,7 +1009,9 @@ class CaluApp(App[None]):
             self.flash(f"{name} takes no more messages: sending to main")
 
     def mode_hints(self) -> list[tuple[int, str]]:
-        """Say where the composer's text goes, as hints of which the important ones stay.
+        """Say where the composer's text goes, as hints.
+
+        When they do not all fit, the important ones stay.
 
         Returns:
             `(priority, text)` in display order (`render.fit_hints`); the first says what
@@ -1615,11 +1617,11 @@ class CaluApp(App[None]):
         self.render_all()
 
     def on_app_blur(self) -> None:
-        """Note that the terminal window lost the focus (the bell then also marks a turn's end)."""
+        """The terminal window lost the focus. The bell then also marks a turn's end."""
         self.terminal_focused = False
 
     def on_app_focus(self) -> None:
-        """Note that the terminal window has the focus again."""
+        """The terminal window has the focus again."""
         self.terminal_focused = True
 
     def on_descendant_focus(self) -> None:
@@ -1649,8 +1651,8 @@ class CaluApp(App[None]):
     def on_key(self, event: events.Key) -> None:
         """Send a printable key pressed outside the composer into the composer.
 
-        Typing therefore never goes nowhere: a letter pressed while the transcript has the
-        focus (and that is no key of the transcript) moves the focus back and is typed. In the
+        So a typed letter is never lost. A letter pressed while the transcript has the focus
+        moves the focus back and is typed, unless the transcript uses that letter. In the
         transcript `t` toggles thinking, `c` copies the block under the cursor and `w` opens
         the detail of the open decision.
 
@@ -5155,10 +5157,10 @@ def _question_index(decision: Decision) -> int:
 def switch_refusal(row: herd.SessionRow, current: str | None, host: str | None = None) -> str:
     """Say why `/switch` cannot attach to a session, by the rules `calu attach` applies.
 
-    `calu attach --session <id>` (`cli._pick_session`) only connects to a session of this
-    host that is not stale and publishes an address; the client checks the same before it
-    ends, so that a switch never leaves the user at the shell with an error. Through a relay
-    the host is the relay's server (`AdminAccess.session_host`).
+    `calu attach --session <id>` (`cli._pick_session`) connects only to a session of this
+    host that is not stale and publishes an address. The client checks the same before it
+    ends. So a switch never leaves the user at the shell with an error. Through a relay, the
+    host is the relay's server (`AdminAccess.session_host`).
 
     Args:
         row: The session.
@@ -5201,11 +5203,12 @@ def session_row_text(row: herd.SessionRow, width: int, state_width: int = 10) ->
             (the longest `session_state_text` of them), so that the rows line up.
 
     Returns:
-        The first 8 characters of the id (enough for `/switch`), the state with the number
-        of open decisions, the session's name in quotes if it has one, host and directory
-        with the session user's home as `~` (`calu.homes.short_path`; cut at its beginning
-        with `…` if the line would be too long), how long the state has lasted, and "SILENT"
-        with the minutes for a session whose process stopped reporting.
+        The line starts with the first 8 characters of the id (enough for `/switch`), then the
+        state with the number of open decisions, then the session's name in quotes if it has
+        one. Next come host and directory, with the session user's home as `~`
+        (`calu.homes.short_path`; cut at its beginning with `…` if the line would be too
+        long). Last come how long the state has lasted, and "SILENT" with the minutes for a
+        session whose process stopped reporting.
 
     Example:
         `4031fde1  escalated · 2 open  "payment refactoring"  box:~/shop  for 12 min`

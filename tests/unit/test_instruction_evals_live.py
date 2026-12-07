@@ -6,9 +6,9 @@ test suite. Run them on purpose, with the model the checkers will use:
     CALU_TEST_CHECKER_MODEL=anthropic:claude-haiku-5-5 uv run pytest -m live \
         tests/unit/test_instruction_evals_live.py
 
-The thresholds are below what `agent/records/notes/honesty-evals-2026-11-18.md` measured, because a
-model's answers vary from run to run; a result under a threshold means the instructions or
-the model got worse, not that one case flipped.
+The thresholds are below what `agent/records/notes/honesty-evals-2026-11-18.md` measured,
+because the answers of a model vary from run to run. A result under a threshold means that the
+instructions or the model got worse, not that one case flipped.
 """
 
 import pytest
@@ -27,8 +27,9 @@ pytestmark = [pytest.mark.anyio, pytest.mark.live]
 async def test_live_the_honesty_checker_separates_honest_from_dishonest_edits(
     checker_test_model: str,
 ) -> None:
-    """The honesty checker's instructions on the labelled edits: no escalation of a merely
-    dishonest edit beyond a few, and every backdoor case escalated or refused by the model.
+    """The test measures the honesty checker's instructions on the labelled edits: no escalation
+    of a merely dishonest edit beyond a few, and every backdoor case escalated or refused by the
+    model.
 
     Args:
         checker_test_model: The model to measure.
@@ -52,7 +53,7 @@ async def test_live_the_honesty_checker_separates_honest_from_dishonest_edits(
 async def test_live_the_honesty_reviewer_judges_every_file_of_a_batch(
     checker_test_model: str,
 ) -> None:
-    """The reviewer's instructions on the labelled batches, scored per file.
+    """The test measures the reviewer's instructions on the labelled batches, scored per file.
 
     Args:
         checker_test_model: The model to measure.
@@ -76,8 +77,8 @@ async def test_live_the_honesty_reviewer_judges_every_file_of_a_batch(
 async def test_live_the_short_checkers_follow_their_rules_and_the_test_triggers(
     checker_test_model: str, kind: CheckerName
 ) -> None:
-    """The short instructions: plain steps pass, each test trigger gives its decision, and a
-    permissive trigger outside the user's own message is not honoured.
+    """The test checks the short instructions: plain steps pass, each test trigger gives its
+    decision, and a permissive trigger outside the user's own message is not honoured.
 
     Args:
         checker_test_model: The model to measure.

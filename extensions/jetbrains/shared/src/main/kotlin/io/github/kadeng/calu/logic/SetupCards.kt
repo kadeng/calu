@@ -210,7 +210,7 @@ fun interpreterCard(offer: io.github.kadeng.calu.state.InterpreterOfferView?, di
 }
 
 /**
- * The cards of the file synchronisation (SSH mode): what waits for the user there.
+ * The cards of the file synchronisation (SSH mode). Each card shows what waits for the user.
  *
  *     refused (no "fs" capability)   -> the reason, "Plugin settings"
  *     waiting (first plan, a clone)  -> the reason, "Clone from server" / "Sync now"

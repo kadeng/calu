@@ -1,10 +1,10 @@
 """What a browser may ask a session for, checked against what the session answers at all.
 
 The relay forwards only the requests in `calu.web.app.LIVE_METHODS` and refuses everything
-else, which is a default-deny list and therefore only as good as its being kept up to date. Two
-ways it can rot: a name in it that the protocol does not answer (dead weight that reads like a
-feature), and a new protocol method that nobody decided about -- it is then silently refused to
-every browser, which is the safe direction but not a decision anyone made.
+else. This is a default-deny list, so it is only as good as its upkeep. It can rot in two
+ways. A name in it that the protocol does not answer is dead weight that reads like a
+feature. A new protocol method that nobody decided about is silently refused to every
+browser. That is the safe direction, but no one made that decision.
 """
 
 import ast

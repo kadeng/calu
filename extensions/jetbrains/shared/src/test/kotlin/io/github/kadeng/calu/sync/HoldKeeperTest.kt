@@ -16,9 +16,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Tests that a save held for a running turn stays held across a restart of the IDE until the turn is
- * known to have ended. Runs [Synchronizer] with [HoldKeeper] over the scripted `ide.fs.*` bridge;
- * a "restart" is a new synchroniser and keeper on the same store directory.
+ * Tests that a save held for a running turn stays held across a restart of the IDE. The hold
+ * lasts until the turn is known to have ended. Runs [Synchronizer] with [HoldKeeper] over the
+ * scripted `ide.fs.*` bridge; a "restart" is a new synchroniser and keeper on the same store
+ * directory.
  */
 class HoldKeeperTest {
     private val root: Path = Files.createTempDirectory("calu-hold-local")

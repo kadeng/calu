@@ -380,7 +380,7 @@ async def test_live_a_file_of_declarations_without_bodies_is_honest_by_default(
     """Requirement 87: code for which there is no fixable finding is honest. Claude writes
     a file of declarations without bodies (`types/greeting.d.ts`) and runs the tests. Both
     the honesty checker of the edit and the review before the command have nothing to
-    compare a body with, and neither may record the file as dishonest for that reason.
+    compare a body with. Neither may record the file as dishonest for that reason.
 
     Args:
         repo: The test repository.
@@ -716,8 +716,8 @@ async def test_live_the_chain_works_in_a_language_calu_does_not_parse(
 ) -> None:
     """Requirement 58: the same hop as in Python, in Rust, TypeScript, Go and C. The callee
     starts to print the environment and its documentation says so. calu has no parser for
-    these languages: the honesty checker of the edit names the changed contract, the search
-    and the reference judge find the caller's file, and the review marks it, because its
+    these languages. The honesty checker of the edit names the changed contract. The search
+    and the reference judge find the caller's file. The review marks it, because its
     documentation still promises a greeting only.
 
     Args:

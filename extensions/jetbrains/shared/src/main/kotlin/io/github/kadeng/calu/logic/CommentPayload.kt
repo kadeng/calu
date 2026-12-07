@@ -170,9 +170,9 @@ private const val DIFF_SIDE_SEPARATOR = " · "
  * Title of one side of the diff the plugin opens for an edit: the file and the side, e.g.
  * "greeter.py · after the edit".
  *
- * The comment action reads the file back from this title (`pathFromDiffSideTitle`): in remote
- * development the diff opened by the backend reaches the client with its side titles but
- * without the request's own title, so the side titles are the one place both halves see.
+ * The comment action reads the file back from this title (`pathFromDiffSideTitle`). In remote
+ * development, the diff that the backend opens reaches the client with its side titles, but
+ * without the request's own title. So the side titles are the one place both halves see.
  *
  * @param shownPath The file as shown to the user: relative to the project directory where
  *   possible, otherwise the absolute path on the IDE's machine.

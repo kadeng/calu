@@ -330,9 +330,9 @@ def _cut(text: str) -> str:
 def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
     """Describe an earlier conversation that ran without calu as one turn for the checkers.
 
-    The turn has no user input of its own: the messages are quoted inside a narration that
-    says where they come from, so a checker reads them as a report and not as the user's
-    words in this session.
+    The turn has no user input of its own. The messages are quoted inside a narration that
+    says where they come from, so a checker reads them as a report, not as the user's words
+    in this session.
 
     Args:
         inputs: What `user_inputs` returned.

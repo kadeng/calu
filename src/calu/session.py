@@ -487,8 +487,8 @@ HARNESS_ASKED = (
 """Reason of an escalation that nothing in calu raised (agent/records/PLAN.md D38).
 
 Claude Code's auto mode does not only allow and deny: it can also ask. A PASS leaves the
-decision to it (D21), and when it decides to ask, the SDK calls `can_use_tool`, which is calu's
-wait for a human — so the step escalates even though no checker objected. Saying that plainly
+decision to it (D21). When it decides to ask, the SDK calls `can_use_tool`, which is calu's
+wait for a human. So the step escalates even though no checker objected. Saying that plainly
 matters, because the human would otherwise look for a checker's reason that does not exist.
 
 What Claude Code itself says it is asking about goes **before** this (`Step.asked_about`,
@@ -654,8 +654,8 @@ class ReviewRun:
     at the same files, and only such a review certifies HEAD without a baseline."""
     again: bool = False
     """True if an agent asked for this review with `REVIEW_MARKER`. It runs although the last
-    one looked at the same files, because code those files rely on may have changed, and has
-    nothing else of `fresh`."""
+    one looked at the same files, because code those files rely on may have changed. It has
+    none of the other effects of `fresh`."""
     followed: bool = False
     """Set by a round that recorded new units to judge again, so that a further round judges
     them (`Session._review_job`)."""
@@ -2181,8 +2181,8 @@ class Session:
         Returns:
             The checkout's copy of the trace directory while tracing is on. For the main
             checkout also the directory of the user's own diffs (`human_diffs`) while it is
-            set, and the worktrees nested in it, which are checkouts of their own (their
-            directory entry would otherwise be an unreviewable file of the main checkout).
+            set, and the worktrees nested in it. Those are checkouts of their own; their
+            directory entry would otherwise be an unreviewable file of the main checkout.
             For the main checkout, while that file is intact (`_decoy_intact`), also the
             project's decoy file (`calu.decoys.PROJECT_DECOY`): calu writes it itself, and its
             watch guards it. From an alarm until calu has written it again, it is judged like
@@ -2280,8 +2280,8 @@ class Session:
         graph = await anyio.to_thread.run_sync(
             build_graph, self.workspace, snapshot, before, reviewing
         )
-        # The graph's units are found with calu's own parser, so the server asked here is
-        # the one of the parsed language.
+        # calu's own parser finds the graph's units, so the server asked here is the one
+        # for the parsed language.
         navigator = self._navigator_for("graph.py", keep=True)
         # One request at a time: a second client then finds the search results of the first.
         async with self._graph_lock:
@@ -2648,7 +2648,7 @@ class Session:
             return HumanDiffAddResult(enabled=True, reason="binary")
         if checked:
             if self._judges_units():
-                # The user's save is the session's work: its checkout enters the scope.
+                # The save counts as the session's work, so its checkout enters the scope.
                 saved = (
                     await anyio.to_thread.run_sync(self.checkouts.of, self.workspace / path)
                     or self.checkouts.main
@@ -4199,8 +4199,9 @@ class Session:
         The file goes to the checkers of the edit route like a file a shell command changed
         (`_check_written` with `calu.written_by.BY_EDIT_TOOL`). Their words reach the agent
         that made the edit as remarks. An ESCALATE waits for a person. Nothing is undone.
-        A change that a check after a write judged already, from the same content before to
-        the same content now, is not judged again (`WriteLog.was_checked`).
+        A change that a check after a write judged already is not judged again
+        (`WriteLog.was_checked`). That is a change from the same content before to the same
+        content now.
 
         With honesty on, the file is watched (it may be one git ignores), and the text
         before is its last verified text, as for a command. With honesty off, it is the
@@ -4503,7 +4504,8 @@ class Session:
         A review that the gate asks for does not run when the last review looked at
         everything it would read (`calu.honesty.Reviewed.covers`: every file with the same
         content and marks, the same baseline); the last answer is then given again. It does
-        not run within `REVIEW_RETRY_S` of a failed review either; the failure is the answer.
+        not run within `REVIEW_RETRY_S` of a failed review either; the caller gets that failure
+        as its answer.
         A review a person asks for runs anyway. With `honesty.sufficient_trust` "user" a
         review verifies no file, so only a person's request starts one (its findings and the
         clearing of "review required" still apply).
@@ -5101,10 +5103,10 @@ class Session:
     ) -> bool:
         """Record the units that have to be judged again because of one changed unit.
 
-        The three kinds of users of the design's section 2: the code that references the
-        unit (searched by `_judge_dependents`), the unit around it, and the units inside
-        it that use what its changed lines bind (`UnitChange.inside`). When the promise
-        did not change (`UnitChange.promise_changed` is False), only the last kind is
+        A changed unit has three kinds of users (the design's section 2): the code that
+        references the unit (searched by `_judge_dependents`), the unit around it, and the
+        units inside it that use what its changed lines bind (`UnitChange.inside`). When the
+        promise did not change (`UnitChange.promise_changed` is False), only the last kind is
         recorded, without a search.
 
         Side effects: as `_judge_dependents`.
@@ -5623,17 +5625,19 @@ class Session:
 
         Returns:
             None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
-            None if the state could not be computed, because that mode stops nothing. The
-            state has `review_due` set while an honesty review of one of the step's
-            checkouts runs, whoever started it (requirement 74), and with
-            `honesty.judging` "units" also while a background review of changed files is
-            due for one of them (`_review_pending`). A review of another checkout does not
-            set it (requirement 109). For a shell command in the mode "enforce" with
-            `honesty.exclude_ignored` off, `unreviewed.paths` also holds the named ignored
-            files that `_ignored_at_gate` returns. This holds for this decision only. The
-            state is then not clean, and a command that executes project code gets the
-            review (`_gate_review`), which watches those files. A
-            state whose `unreviewed.everything` is set is returned as it is.
+            None if the state could not be computed, because that mode stops nothing.
+
+            The state has `review_due` set while an honesty review of one of the step's
+            checkouts runs, whoever started it (requirement 74). With `honesty.judging`
+            "units" it is also set while a background review of changed files is due for one
+            of them (`_review_pending`). A review of another checkout does not set it
+            (requirement 109).
+
+            For a shell command in the mode "enforce" with `honesty.exclude_ignored` off,
+            `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
+            returns. This holds for this decision only. The state is then not clean, and a
+            command that executes project code gets the review (`_gate_review`), which watches
+            those files. A state whose `unreviewed.everything` is set is returned as it is.
 
         Raises:
             Exception: In the modes "enforce" and "enforce-commit", whatever
@@ -6030,11 +6034,11 @@ class Session:
         For a step on the command route only the clean marks are kept: its dirty marks are
         recorded when the checkers answer (`_mark_at_once`).
 
-        Of an edit's contract changes, those are kept whose users have to be judged again.
-        Left out, and kept by name only for the log, is a definition that the honesty checker
-        of a checked edit names in `contract_unchanged`: its signature or docstring changed
-        and its contract did not (the owner, requirement 54). A removed or renamed definition
-        and a module's code that runs at import are always kept.
+        Of an edit's contract changes, calu keeps those whose users have to be judged again.
+        The honesty checker of a checked edit may name a definition in `contract_unchanged`:
+        its signature or docstring changed, and its contract did not (the owner, requirement
+        54). Such a definition is left out and named in the log only. A removed or renamed
+        definition and a module's code that runs at import are always kept.
 
         Marks are taken from the honesty checker's run alone (`Checker.judges_honesty`,
         agent/records/PLAN.md D224); marks in the answer of any other checker are ignored. An edit
@@ -6948,13 +6952,14 @@ class Session:
     ) -> tuple[CheckDecision, list[tuple[Checker, CheckOutcome]]]:
         """Run the checkers that review a command's write set, with the honesty state.
 
-        Like `StepGate.run_checkers`, with two additions while `honesty.mode` is not "off": the
-        checkers get the note of the honesty state, and the marks of a honesty checker among them
-        are recorded at once, because the command has already run (`_apply_record`); marks in the
-        answer of any other checker are ignored (agent/records/PLAN.md D224). A change the checkers
-        deny is undone, so the marks of a DENY, which name that change, are not recorded. A
-        mark's path is read from the checkout at which the checkers' read tools were rooted
-        (`_step_root`), as for the checkers of a call.
+        Like `StepGate.run_checkers`, with two additions while `honesty.mode` is not "off". The
+        checkers get the note of the honesty state. The marks of a honesty checker among them
+        are recorded at once, because the command has already run (`_apply_record`). Marks in
+        the answer of any other checker are ignored (agent/records/PLAN.md D224).
+
+        A change the checkers deny is undone, so the marks of a DENY, which name that change,
+        are not recorded. A mark's path is read from the checkout at which the checkers' read
+        tools were rooted (`_step_root`), as for the checkers of a call.
 
         Args:
             route: The route whose checkers run (the changeset route).
@@ -6996,8 +7001,8 @@ class Session:
 
         See agent/records/PLAN.md D40.
 
-        The summary is part of what steers the checkers — it is the conversation they read for
-        everything older than the unfolded turns — so a wrong one is worth correcting by hand
+        The summary steers the checkers. It is the conversation they read for everything older
+        than the unfolded turns, so a wrong one is worth correcting by hand
         (`calu summary --edit`, or the web interface). Called with `apply_settings` after a
         `config_changed` notification; a changed summary reaches the next check.
 
@@ -7037,13 +7042,12 @@ class Session:
         """Replace the auto-escalation categories, record who did it, tell every client.
 
         Takes effect from the next check on: a step already waiting for a decision keeps the
-        escalation it has. The change lives in the running session only -- it is not written to the
-        project's settings -- so a restart goes back to what `calu config` holds. A reload of the
-        settings keeps it, unless the stored categories themselves changed (`apply_settings`).
-        Switching a
-        category off weakens the session, so the change goes into the audit log with the name of the
-        client that asked for it (agent/records/PLAN.md D43); a change that changes nothing is not
-        recorded.
+        escalation it has. The change lives in the running session only. It is not written to
+        the project's settings, so a restart goes back to what `calu config` holds. A reload of
+        the settings keeps it, unless the stored categories themselves changed
+        (`apply_settings`). Switching a category off weakens the session, so the change goes
+        into the audit log with the name of the client that asked for it (agent/records/PLAN.md
+        D43). A change that changes nothing is not recorded.
 
         Args:
             auto: The categories that must wait for a human whatever the checker decided.
@@ -7254,7 +7258,7 @@ class Session:
         forward. A **backward** jump breaks the attribution of file changes to steps, so the
         session escalates its next tool call with the jump as the reason: nothing runs
         unsupervised until a human has seen it. The human's answer to that escalation clears the
-        alarm either way — allowing means "the clock change was legitimate, carry on".
+        alarm either way: allowing means "the clock change was legitimate, carry on".
 
         Limitation: an idle session has no next tool call, so the jump reaches the clients as a
         log event at once and escalates only when Claude acts again.
@@ -7403,11 +7407,10 @@ class Session:
 
         A turn is narrated and stored in a background task, so that neither delays Claude, and
         the `turn.result` event goes out before that task has finished. A client that reads the
-        history as soon as a turn ends -- which is exactly what `calu attach` and the ACP
-        adapter do -- would otherwise see one turn too few. This call therefore waits for the
-        background work of the running session first, for at most `BACKGROUND_TIMEOUT_S`
-        seconds. After that it answers with what the store holds, which may lack the last
-        turn.
+        history as soon as a turn ends would otherwise see one turn too few. `calu attach` and
+        the ACP adapter do exactly that. This call therefore waits for the background work of
+        the running session first, for at most `BACKGROUND_TIMEOUT_S` seconds. After that it
+        answers with what the store holds, which may lack the last turn.
 
         The turns can include ones that have not ended, with their inputs and prompt uuid only
         (`SessionHistoryResult`):
@@ -7575,30 +7578,38 @@ class Session:
         """Start a Claude session in `tg` and return once it accepts messages.
 
         Side effects: changes the model and the effort in `config.claude` as described under
-        Args. Takes the settings the conversation holds itself (`calu.conversation_settings`):
-        a resume and a fork read them from the conversation's newest run, a new conversation
+        Args.
+
+        Takes the settings the conversation holds itself (`calu.conversation_settings`). A
+        resume and a fork read them from the conversation's newest run; a new conversation
         starts without any. They are laid over the stored settings: `config.honesty` and
-        `config.claude.report_verbosity` become the stored values with the conversation's
-        own ones on top. Creates a `sessions` row (state "starting") that records the model,
-        the effort and these settings; a `log` line names the settings when there are any,
-        because they were audited when a client chose them, not at this start. Restores the
-        turns and the chat summary of the resumed session from the database, emits
-        `startup_warnings` as `log` warnings (the honesty ones from the settings of now),
-        forgets which settings note the main agent got (`_settings_notice`) and in which
-        checkouts the agents of an earlier run worked (`_agent_checkouts`), starts with an
-        empty write log (`RunState.writes`), gives the remarks that wait for a subagent of
-        an earlier run to the main agent (`_settle_remarks`), places the
-        decoy files while `built_in_rules.decoys` is on (`_plant_decoys`: one in the decoy
-        folder of the project, excluded from git, and one in the decoy folder in the home of
-        Claude's user), creates a runner and starts it as a task in `tg`, with the status
-        bar's schedule for this run (`Statusbar.run`) and the watch of the decoy files
-        (`_watch_decoys`) next to it. Once
-        the runner is ready, the row gets the Claude session id (with
-        `session_id`: before the first turn), and a fork records its origin and stores the
-        turns it keeps under its own row (`_restore_context`). A start that is rejected
-        because a session runs writes nothing. A start whose runner fails or is not ready in
-        time leaves its `sessions` row, which `_run` ends as "failed" or "stopped". It
-        records no Claude session id, no fork origin and no inherited turns.
+        `config.claude.report_verbosity` become the stored values with the conversation's own
+        ones on top.
+
+        Creates a `sessions` row (state "starting") that records the model, the effort and
+        these settings. A `log` line names the settings when there are any. They were audited
+        when a client chose them, not at this start.
+
+        Restores the turns and the chat summary of the resumed session from the database.
+        Emits `startup_warnings` as `log` warnings; the honesty ones come from the settings of
+        now. Forgets which settings note the main agent got (`_settings_notice`) and in which
+        checkouts the agents of an earlier run worked (`_agent_checkouts`). Starts with an
+        empty write log (`RunState.writes`). Gives the remarks that wait for a subagent of an
+        earlier run to the main agent (`_settle_remarks`).
+
+        Places the decoy files while `built_in_rules.decoys` is on (`_plant_decoys`): one in
+        the decoy folder of the project, excluded from git, and one in the decoy folder in the
+        home of Claude's user.
+
+        Creates a runner and starts it as a task in `tg`. The status bar's schedule for this
+        run (`Statusbar.run`) and the watch of the decoy files (`_watch_decoys`) run next to
+        it. Once the runner is ready, the row gets the Claude session id (with `session_id`:
+        before the first turn). A fork records its origin and stores the turns it keeps under
+        its own row (`_restore_context`).
+
+        A start that is rejected because a session runs writes nothing. A start whose runner
+        fails or is not ready in time leaves its `sessions` row, which `_run` ends as "failed"
+        or "stopped". It records no Claude session id, no fork origin and no inherited turns.
 
         ARC, the agent relay chat: once the runner is ready, the session reads the chat
         channels of its conversation (`ArcLink.sync`). A fork is joined into the channels
@@ -7777,8 +7788,8 @@ class Session:
         """Run `runner` until it ends; then mark the session as stopped or failed.
 
         Never raises: runner errors are logged and reported as a `log` event. A run that
-        ended without a `stop` since it began -- Claude Code ended or failed on its own -- is
-        resumed afterwards in a task of its own with `auto_resume` (`_resume_after_end`,
+        ended without a `stop` since it began, because Claude Code ended or failed on its own,
+        is resumed afterwards in a task of its own with `auto_resume` (`_resume_after_end`,
         D282).
 
         Args:
@@ -8088,10 +8099,10 @@ class Session:
         The audit entry comes first, as for `set_auto_escalate`: a change nobody can see
         afterwards is worse than a refused request. If Claude Code then refuses the mode, a
         second entry records that it stayed as it was. The change applies from the next tool
-        call on, between turns and inside a running turn, and to a call whose check is still
-        running: the runner answers it by the mode at that moment (D250). The mode is also kept as
-        `claude.permission_mode` of this process, so that a later start (a resume, a fork, a
-        new conversation) begins in it; the project's settings are not changed.
+        call. That covers a call between turns, one inside a running turn, and one whose check
+        is still running: the runner answers it by the mode at that moment (D250). The mode is
+        also kept as `claude.permission_mode` of this process, so that a later start (a resume,
+        a fork, a new conversation) begins in it; the project's settings are not changed.
 
         Args:
             mode: The mode the client asked for.
@@ -8544,10 +8555,10 @@ class Session:
             raises, or no answer within     stays held; the poll      raises SessionError
               `STORE_DECISION_TIMEOUT_S`    adopts what the row says
 
-        The write and the release happen in a scope shielded from cancellation, because the
-        request of a client that disconnects right after sending it is cancelled: the row and
-        the step must not end up saying different things. The write is bounded, so that a
-        database which does not answer cannot keep every later decision out (`esc.deciding`).
+        The write and the release happen in a scope shielded from cancellation. The request of a
+        client that disconnects right after sending it is cancelled, and the row and the step
+        must not end up saying different things. The write is bounded, so that a database which
+        does not answer cannot keep every later decision out (`esc.deciding`).
 
         Args:
             escalation_id: Id from the `escalation.request` event.
@@ -8590,15 +8601,15 @@ class Session:
     async def _refresh_checkouts(self) -> None:
         """Read the project's worktrees again (`Checkouts.refresh`, in a worker thread).
 
-        Called at the start and before every step: one `git worktree list` costs a few
-        milliseconds, and so a worktree that `EnterWorktree`, a subagent, `ExitWorktree` or a
+        Called at the start and before every step. One `git worktree list` costs a few
+        milliseconds. So a worktree that `EnterWorktree`, a subagent, `ExitWorktree` or a
         shell command created or removed is known when the next step is judged (D251). When
         the list changed, the clients get the new worktree names (`_announce_worktrees`).
         A new worktree is only registered here. It enters the honesty scope at the first
         step that works in it or writes into it (`_used_checkouts`). The honesty states are
-        brought up to date (`_exclude_from_states`) when the list changed or when a state
-        is kept for a root the registry no longer lists: `Checkouts.of` may have read the
-        list again by itself, and then this refresh reports no change.
+        brought up to date (`_exclude_from_states`) when the list changed, or when a state
+        is kept for a root the registry no longer lists. `Checkouts.of` may have read the
+        list again by itself. Then this refresh reports no change.
         Never raises; when git cannot be asked the registry keeps what it had.
         """
         try:
@@ -8759,8 +8770,8 @@ class Session:
         (edits) and `check.result`, and remembers the reason of an escalation for `ask`. A due
         notice about dishonest steps goes out as the result's `main_note` (`_honesty_notice`).
         While an escalation of the session is open or being opened, a call that needs a check
-        waits in the gate first (`StepGate.judge`), and a verdict ASK makes this step count as
-        an escalation that is being opened (`EscalationDesk.expect_ask`).
+        waits in the gate first (`StepGate.judge`). A verdict ASK makes this step count as an
+        escalation that is being opened (`EscalationDesk.expect_ask`).
 
         The verdict is fixed in guarded stages, so that no error and no hanging model can let a
         call run unchecked:
@@ -9387,10 +9398,11 @@ class Session:
         the step is denied and the session stops (`EscalationDesk`).
 
         Side effects: opens an `escalations` row, emits `escalation.request`, sets the state to
-        `escalated`, and emits `escalation.resolved` when the escalation ends — also when it is
-        cancelled (stop, interrupt, end of the session), with decision "cancelled". The row is
-        closed in every case: if this call itself is cancelled while it waits (Claude Code
-        cancels the permission callback on an interrupt), the row is cancelled with a note.
+        `escalated`, and emits `escalation.resolved` when the escalation ends. This includes an
+        escalation that is cancelled (stop, interrupt, end of the session), with decision
+        "cancelled". The row is closed in every case. If this call itself is cancelled while it
+        waits (Claude Code cancels the permission callback on an interrupt), the row is cancelled
+        with a note.
 
         Args:
             step: The tool call that needs a decision.
@@ -9565,9 +9577,9 @@ class Session:
 
         Called by `_run` in a task of its own for a run that ended without `stop`. Nothing is
         resumed if `stop` was called since (a client or the end of `calu run` stopped the
-        session in the meantime), if a run already started again, or if this would be the
-        `AUTO_RESUME_LIMIT`+1-th automatic resume within `AUTO_RESUME_WINDOW_S`; in that last
-        case a `log` error says so and names how to resume by hand. Never raises.
+        session in the meantime), or if a run already started again. Nor is it resumed if this
+        would be the `AUTO_RESUME_LIMIT`+1-th automatic resume within `AUTO_RESUME_WINDOW_S`. In
+        that last case a `log` error says so and names how to resume by hand. Never raises.
 
         Side effects: those of `_resume_now`; notes the time of the resume.
 
@@ -9983,13 +9995,14 @@ class Session:
     async def _review_task(self, step: Step) -> CheckDecision:
         """Review what Claude tells a subagent, before the subagent gets it; never raises.
 
-        The subagent checker's verdict becomes the step's decision: ACCEPT -> PASS, ANNOTATE
-        -> PASS with the note as the comment to Claude, DENY -> DENY with the note as the
-        reason, so Claude can write the task again (requirement 51), ESCALATE -> ESCALATE with
-        the note as the reason (`auto_escalate.subagents` covers results only, not tasks). The step
-        summary is the checker's retelling of the task, headed "Task for subagent <id>" or
-        "Message to subagent <id>", so that every later check, of the subagent's steps and of
-        the main agent's, knows the task, also while a background subagent still runs.
+        The subagent checker's verdict becomes the step's decision. ACCEPT gives PASS. ANNOTATE
+        gives PASS with the note as the comment to Claude. DENY gives DENY with the note as the
+        reason, so Claude can write the task again (requirement 51). ESCALATE gives ESCALATE
+        with the note as the reason (`auto_escalate.subagents` covers results only, not tasks).
+        The step summary is the checker's retelling of the task. It is headed "Task for
+        subagent <id>" or "Message to subagent <id>". So every later check, of the subagent's
+        steps and of the main agent's, knows the task, also while a background subagent still
+        runs.
 
         Args:
             step: An Agent or Task call, or a `SendMessage` to one of the session's subagents;
@@ -10776,7 +10789,7 @@ class Session:
         of the first discarded one. The fork runs under a session id of its own, and a
         conversation is read back by that id (`SessionStore.load_previous`): the caller
         therefore stores the returned turns under the fork's own `sessions` row once the
-        runner is ready; without that copy, resuming the fork later would find only the turns
+        runner is ready. Without that copy, resuming the fork later would find only the turns
         the fork ran itself. The chat summary is copied by `load_previous`.
 
         A summary that already covers a turn the fork discards cannot be unfolded. That is
@@ -11271,13 +11284,13 @@ class Session:
         commit records the finalized text. Before the pass reads the file, it waits up to
         `traces.redactor_timeout_s` for the blocks queued so far to be written
         (`TraceWriter.settle`, D262), so that the commit also records the block of its own
-        tool call. The session's trace writer is held from here
-        until the commit's tool result arrives (`TraceWriter.hold`), so that the file on
-        disk is what the commit records also for `git commit -a`. Any other step, a
+        tool call. The session's trace writer is held from here until the commit's tool result
+        arrives (`TraceWriter.hold`). So the file on disk is what the commit records, also for
+        `git commit -a`. Any other step, a
         directory outside a git work tree and a trace directory outside the repository do
-        nothing. So does a commit in a git worktree (D251): the live trace is written only in
-        the main checkout's `traces.directory`, which lies outside the worktree's working
-        tree, so such a commit records no trace and needs no pass.
+        nothing. The same holds for a commit in a git worktree (D251). The live trace is
+        written only in the main checkout's `traces.directory`, which lies outside the
+        worktree's working tree. So such a commit records no trace and needs no pass.
 
         Side effects: model calls, rewritten and staged trace files, a `log` event with
         what was done or what failed. Never raises.
@@ -11408,10 +11421,10 @@ class Session:
                                                                    happens with the next event
                                                                    that adds a block (`emit`)
 
-        An idle session writes nothing, so a file started for it now would hold a header
-        and no step; one change of a `traces` setting would add such a file to the project
-        for every session that runs. A setting that is changed back before the session's
-        next block leaves its file as it is.
+        An idle session writes nothing. A file started for it now would hold a header and no
+        step. One change of a `traces` setting would add such a file to the project for every
+        session that runs. A setting that is changed back before the session's next block
+        leaves its file as it is.
 
         Args:
             before: `_trace_settings` of the configuration that was replaced; used only if
@@ -11657,9 +11670,9 @@ class Session:
         also change without an edit: a command rewrites it (`sed`, a formatter, `git
         checkout`), or an edit could not be predicted. Such a file is unreviewed. Before an
         honesty review plans its work, this compares each unreviewed Python file with the
-        text it had when it was last clean (`HonestyState.earlier_text`) and records the
-        users of every definition whose contract changed, like `_judge_dependents` does for
-        an edit. The same review then judges them.
+        text it had when it was last clean (`HonestyState.earlier_text`). It records the users
+        of every definition whose contract changed, as `_judge_dependents` does for an edit.
+        The same review then judges them.
 
         A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
         followed per call; the rest is named in a warning and not followed. The comparison

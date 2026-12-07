@@ -20,13 +20,14 @@
 #                       its GitHub release and checks the archive's SHA-256 against the value
 #                       written below before anything of it runs
 #   4. install_calu     `uv tool install --reinstall git+<source>@<ref>`: uv downloads calu's
-#                       source from that repository, its Python packages from PyPI (only
-#                       files uploaded at least MIN_AGE ago, against a compromised fresh
-#                       release; `uv tool install` does not read calu's uv.lock) and, if
-#                       needed, a Python build. As root everything goes into /usr/local/lib/calu
-#                       (the command into /usr/local/bin), owned by root and writable by root
-#                       only, which `calu ... --sudo` checks before it runs calu as root.
-#                       As a user it goes where uv puts tools (the command into ~/.local/bin).
+#                       source from that repository, its Python packages from PyPI and, if
+#                       needed, a Python build. It takes only files uploaded at least MIN_AGE
+#                       ago, which guards against a compromised fresh release. `uv tool install`
+#                       does not read calu's uv.lock. As root, everything goes into
+#                       /usr/local/lib/calu and the command into /usr/local/bin. Root owns it,
+#                       and only root can write to it; `calu ... --sudo` checks this before it
+#                       runs calu as root. As a user it goes where uv puts tools (the command
+#                       into ~/.local/bin).
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands
@@ -36,8 +37,9 @@
 #                       there is no terminal. `calu setup` asks its own questions and creates
 #                       or migrates the database
 #
-# Apart from that setup, which you start by answering yes, it starts nothing, creates no
-# database, changes no calu setting and writes nothing outside the places named above. Running it again updates calu; `calu uninstall` (or `sudo calu
+# Apart from that setup, the script starts nothing, creates no database, changes no calu
+# setting and writes nothing outside the places named above. The setup runs only when you
+# answer yes. Running the script again updates calu. `calu uninstall` (or `sudo calu
 # uninstall`) removes calu, its logins and its local database, but none of the programs of
 # steps 2, 3 and 5. The whole script is one function called on the last line, so a download
 # that breaks off runs nothing.

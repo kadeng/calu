@@ -1294,8 +1294,8 @@ class SessionModel:
 
         The snapshot replaces every value it carries: state, ids, model, effort, agents, queue,
         switches, honesty marks and the status bar. An open escalation the model does not know
-        yet becomes a decision (with a step block if its tool call was never seen); a decision
-        the snapshot no longer lists has ended while this client was away and is closed as
+        yet becomes a decision (with a step block if its tool call was never seen). A decision
+        the snapshot no longer lists ended while this client was away; it is closed as
         "resolved".
 
         Args:
@@ -1360,9 +1360,9 @@ class SessionModel:
         - otherwise (one of its steps was replayed): its inputs and the steps that were not
           replayed, without its answer.
 
-        A turn's input counts as replayed by Claude Code's id of its prompt
-        (`TurnRecord.prompt_uuid`) where the turn has one and the replayed inputs have ids at
-        all; only otherwise by its text.
+        A turn's input counts as replayed by the id of its prompt, which is Claude Code's
+        (`TurnRecord.prompt_uuid`), when the turn has one and the replayed inputs have ids at
+        all. Otherwise it counts as replayed by its text.
         A line of the client follows the stored blocks and says what they are.
 
         Precondition: the model holds no blocks (a new or a reset model); otherwise nothing is
@@ -2172,8 +2172,8 @@ class SessionModel:
         The session reports an answered question as "deny" with the answer in the note; the
         model knows from the request that the item was a question and records "answered", or
         "declined" if the note is the session's sentence for a denial. A decision made by
-        another client is announced ("decided elsewhere") only when it arrives live: a
-        replayed one happened before this client attached, and the step line shows it.
+        another client is announced ("decided elsewhere") only when it arrives live. A replayed
+        decision happened before this client attached; the step line shows it.
 
         Args:
             event: The event.
@@ -2215,9 +2215,8 @@ class SessionModel:
         the subagent in `to` and carries the user's own text. A session that does not say so
         (an older calu) sends the whole request: the block is then matched with the queue
         entry for a subagent whose text the input contains. Either way the block shows the
-        user's text with "relayed to <agent>". A copy of it
-        (`UserBlock.echo`) goes into the subagent's own tab, so that the tab shows what the
-        user sent to that agent.
+        user's text with "relayed to <agent>". A copy of it (`UserBlock.echo`) goes into the
+        subagent's own tab, so that the tab shows what the user sent to that agent.
 
         Args:
             event: The event.

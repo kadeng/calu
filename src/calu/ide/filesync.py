@@ -15,9 +15,9 @@
 
 The requests exist for an editor that works on a copy of the project and reaches the server over SSH
 only (`agent/records/notes/jetbrains-sync-spec.md`). A write of the editor is the user's own
-edit: no checker judges it. One lock serialises the writes and the scans of one bridge, so
-that the comparison with the base and the replacement have no other write of the bridge
-between them, and a scan never reports the bridge's own write a second time.
+edit: no checker judges it. One lock serialises the writes and the scans of one bridge.
+Between the comparison with the base and the replacement, no other write of the bridge
+runs, and a scan never reports the bridge's own write a second time.
 
 The watcher polls: every `poll_s` seconds (longer if a scan is slow, see
 `calu.ide.files.poll_interval`) it lists the files as a manifest would and compares size,

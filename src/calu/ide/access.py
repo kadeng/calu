@@ -25,7 +25,7 @@ password is the same error again, with a message that says so (`calu.logins.wron
 `data.unlocked` lists what is held. A blank password is a password like any other.
 
 The bridge keeps the connection of its last request and uses it for the next one
-(`calu.db.kept`): a login costs about a second by design (D279), and a request per second
+(`calu.db.kept`). A login costs about a second by design (D279), and a request per second
 would make every list and every setting in the editor slow. The connection is replaced when
 it is dead or the login differs, and closed with the bridge (`Access.close`). A request that
 brings a typed password opens a new one, so that the database checks it. The login that

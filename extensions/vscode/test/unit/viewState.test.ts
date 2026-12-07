@@ -79,8 +79,8 @@ describe('applyEvent', () => {
     expect(turns[3]).toMatchObject({ costUsd: 0.001, costDelta: null });
     expect(s.usage).toMatchObject({ costUsd: 0.001, numTurns: 1 });
 
-    // Another session starts without the cost and the context of the one shown before: the
-    // first turn of a fork showed the difference to the old session's total as its own cost.
+    // Another session starts without the cost and the context of the one shown before.
+    // The first turn of a fork showed the difference to the old session's total as its own cost.
     const withContext = applyEvent(s, ev('ui.usage', { context: { tokens: 20000, max_tokens: 1000000 }, rate_limits: [], cost_usd: 0.0041, num_turns: 1 }));
     expect(withContext.usage.context).toMatchObject({ tokens: 20000 });
     const other = applyEvent(withContext, ev('ui.attached', { session_id: 's2', snapshot: { state: 'idle', workspace: '/w' }, events: [] }));

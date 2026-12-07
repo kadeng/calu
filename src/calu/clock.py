@@ -4,7 +4,7 @@ See agent/records/PLAN.md D32.
 
 A checker tells which step changed a file by comparing the file's ctime with the times of the
 steps (`calu.checkers.tools.changed_files`). An unprivileged process cannot forge a ctime, so
-that comparison is sound — as long as the wall clock does not move. If it jumps backwards, a
+that comparison is sound as long as the wall clock does not move. If it jumps backwards, a
 change made now can look as if it belonged to an earlier step.
 
 So calu compares its own two clocks:
@@ -28,10 +28,9 @@ reported as what it most often is, a pause of the machine.
 - A forward jump of more than `max_forward_s` is only logged: a first time-server sync after a
   boot legitimately jumps forward.
 
-Setting the clock needs CAP_SYS_TIME, which the agent does not have, so this is defence in
-depth — and it also catches an administrator or a broken sync quietly corrupting the
-attribution. calu never trusts a time the agent reports; only its own two clocks and the file
-system.
+Setting the clock needs CAP_SYS_TIME, which the agent does not have. This is defence in depth.
+It also catches an administrator or a broken sync quietly corrupting the attribution. calu
+never trusts a time the agent reports. It uses only its own two clocks and the file system.
 """
 
 import logging
@@ -90,7 +89,7 @@ class ClockJump:
         )
         if self.backward:
             return moved
-        # Hours forwards is what a paused virtual machine looks like when it goes on.
+        # Hours forwards is what a paused virtual machine looks like after it resumes.
         return (
             f"{moved}. The usual cause is that the machine was asleep or paused for that "
             "long (a laptop's sleep under WSL2, a suspended virtual machine); a first time "
@@ -102,8 +101,7 @@ class ClockWatch:
     """Samples the two clocks and reports a jump of the wall clock.
 
     `check` compares the clocks with the last sample and stores the new sample; `run` is the
-    loop that samples. A caller that wants
-    no task can call `check` itself.
+    loop that samples. A caller that wants no task can call `check` itself.
     """
 
     def __init__(

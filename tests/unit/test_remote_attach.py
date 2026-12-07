@@ -1,10 +1,10 @@
 """A client on another machine: `calu attach` through a forwarded port, and the tunnel breaking.
 
 A user with a headless server reaches a session through `ssh -L <port>:127.0.0.1:<port>`.
-`Tunnel` stands in for that forward: a TCP relay on a port of its own that can be cut (every
-connection ends without a WebSocket close frame, as when `ssh` dies or the network goes away)
-and opened again on the same port. Both terminal clients must then try again by themselves
-and continue after the last event they showed.
+`Tunnel` stands in for that forward. It is a TCP relay on a port of its own that can be cut:
+every connection ends without a WebSocket close frame, as when `ssh` dies or the network goes
+away. It can be opened again on the same port. Both terminal clients must then try again by
+themselves and continue after the last event they showed.
 """
 
 from collections.abc import AsyncGenerator

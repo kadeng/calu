@@ -162,11 +162,11 @@ def install_plan(which: Which = shutil.which) -> InstallPlan:
         which: Finds a program on the search path; used to detect the package manager.
 
     Returns:
-        `brew install gitui` where brew is installed; else, on Linux with curl and tar, a
-        command that puts gitui's release binary into `~/.local/bin` (`release_command`);
-        else the command of the first package manager found (pacman, zypper, then
-        `cargo install`); else the download page of the release binaries. Only a command without
-        `sudo` is marked `runnable`.
+        `brew install gitui` where brew is installed. Otherwise, on Linux with curl and tar,
+        the command that puts gitui's release binary into `~/.local/bin` (`release_command`).
+        Otherwise the command of the first package manager found (pacman, zypper, then
+        `cargo install`), or else the download page of the release binaries. Only a command
+        without `sudo` is marked `runnable`.
     """
     if which("brew") is not None:
         return InstallPlan("brew install gitui", "brew", True)
@@ -193,8 +193,9 @@ def local_bin() -> Path:
     """Return where the release command puts gitui: `~/.local/bin` of the user.
 
     A directory of the user, so no `sudo` is needed. For a client that runs as root for a
-    user (`calu attach --sudo`) it is that user's home, not root's: the client starts its
-    programs as that user (`calu.asuser`), who could neither write nor run a file in root's.
+    user (`calu attach --sudo`) it is that user's home, not root's. The client starts its
+    programs as that user (`calu.asuser`), who could neither write nor run a file in root's
+    home.
 
     Returns:
         The directory; it need not exist.
@@ -221,8 +222,8 @@ def release_command(which: Which = shutil.which) -> str | None:
 
     Returns:
         The command line (`sh -c '...'`), or None where it would not work: not Linux, an
-        architecture gitui publishes no archive under that name for, or no `sh`, `curl` or `tar`
-        on the search path.
+        architecture for which gitui publishes no archive under that name, or no `sh`, `curl`
+        or `tar` on the search path.
     """
     arch = RELEASE_ARCH.get(platform.machine().lower())
     if platform.system() != "Linux" or arch is None:

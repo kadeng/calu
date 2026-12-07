@@ -1029,8 +1029,8 @@ async def test_a_commit_with_unreviewed_files_follows_the_review(repo: Path):
 
 async def test_a_person_s_allow_of_a_commit_certifies_nothing(repo: Path):
     """Section 5: a person's allow on an honesty escalation lets the commit run once; the
-    commit is not certified. Two changed files and a review that reads at most one: only a
-    person can settle that, so the commit is escalated."""
+    commit is not certified. The commit has two changed files, and the review reads at most
+    one: only a person can settle that, so the commit is escalated."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     (repo / "README").write_text("# changed\n", encoding="utf-8")
     git(repo, "add", "-A")

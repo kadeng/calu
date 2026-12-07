@@ -279,8 +279,8 @@ async def test_a_session_of_this_machine_whose_process_is_gone_is_stale_at_once(
     db_url: str,
 ) -> None:
     """After a `calu serve` was restarted, its dead sessions were listed as running until
-    their silence passed the threshold. A process this machine's process table no longer
-    holds is evidence enough; one of another process table is left to the silence."""
+    their silence passed the threshold. A process that this machine's process table no longer
+    holds is evidence enough. For a process of another process table, the silence decides."""
     owner = await connect(db_url)
     db = Db(owner)
     try:
@@ -523,8 +523,8 @@ async def test_no_escalation_stays_open_for_a_session_that_is_known_to_be_gone(
     """The queue a human works through holds only questions a session may still wait for.
 
     A session whose process is gone cannot close its own escalations. Listing the herd closes
-    them where the session is known to be gone -- it ended, its process no longer exists on
-    this host -- as cancelled and with the reason: nobody decided them (D57). A session that
+    them where the session is known to be gone (it ended, and its process no longer exists on
+    this host), as cancelled and with the reason: nobody decided them (D57). A session that
     is only silent keeps its question and is marked (D56) until the silence has lasted a day
     (`herd.CLOSE_SILENT_AFTER_S`). This test uses a silence of ten minutes and does not reach
     that limit.
@@ -673,7 +673,7 @@ async def test_a_session_that_ends_closes_its_open_escalations(db_url: str) -> N
 
 
 async def test_an_escalation_nobody_waits_for_can_be_cancelled(db_url: str) -> None:
-    """Cancelling records that nothing was decided, which is the truth.
+    """Cancelling records that nothing was decided.
 
     See agent/records/PLAN.md D57.
     """
@@ -882,7 +882,7 @@ async def test_checker_token_totals_show_whether_the_cache_is_working(db_url: st
         await run(1, 20_000, 40, 0)
         shared = await run(2, 20_000, 60, 19_000)
         # The same step escalated twice. The join over escalations must not count its tokens
-        # again -- it is one check, not two.
+        # again. It is one check, not two.
         await store.open_escalation("first", {}, shared)
         await store.open_escalation("again", {}, shared)
 
@@ -1052,7 +1052,7 @@ async def test_a_client_with_no_address_finds_the_session_and_mints_its_own_toke
         assert endpoint.address == "ws://127.0.0.1:8765"
         assert endpoint.session_id == session_id
         assert endpoint.token_id is not None
-        # The minted token is one the session really accepts, which is the whole point.
+        # The minted token is one that the session really accepts.
         assert await store.client_token_ok(token_hash(endpoint.token)) is True
 
         rows = await herd.list_tokens(db, session_id)

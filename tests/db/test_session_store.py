@@ -607,9 +607,9 @@ async def test_a_second_fold_after_a_resume_keeps_every_turn_exactly_once(db_url
 
     A turn must reach the checkers exactly once, folded into the summary or verbatim. Seeing
     it twice inflates the prompt that the fold bounds (D63 measures the cost); seeing it
-    nowhere loses the conversation. The interesting case is the second fold, because
-    `load_previous` filters on `folded` of the session it loads from while
-    `mark_folded` writes the flag on the session that folds.
+    nowhere loses the conversation. The second fold is the interesting case. `load_previous`
+    filters on `folded` of the session it loads from, while `mark_folded` writes the flag on
+    the session that folds.
     """
     store, conn = await session_store(db_url)
     try:

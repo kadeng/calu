@@ -42,10 +42,10 @@ The server closes a connection itself in two cases, each with its own WebSocket 
                                 connects again and subscribes after the last sequence number
                                 it received.
 
-Token revocation (agent/records/PLAN.md D30) and open connections: a token is checked against the
+Token revocation (agent/records/PLAN.md D30) and open connections. A token is checked against the
 database at `initialize`, again before every request that is not in `READ_ONLY_METHODS`, every
-`REVALIDATE_S` seconds for every open connection (`SessionServer.sweep`), when the session ends and
-when a new one has started. A connection whose token was revoked is closed. See
+`REVALIDATE_S` seconds for every open connection (`SessionServer.sweep`), when the session ends,
+and when a new one has started. A connection whose token was revoked is closed. See
 `SessionServer.observe` for what counts as revoked.
 
 While the database gives no answer (an error of any kind, or no answer within
@@ -199,9 +199,9 @@ with `CLOSE_POLICY`. A peer without a token cannot hold connections open (`Clien
 
 MAX_PRE_AUTH_CHARS = 64 * 1024
 """Largest message (in characters) a client may send before a successful `initialize`. The
-WebSocket layer accepts frames up to `MAX_FRAME_BYTES` (room for images), so a larger message has
-already been read when this is checked; the connection is closed with `CLOSE_TOO_BIG`, so the
-peer cannot send a second one on it (`Client._read`)."""
+WebSocket layer accepts frames up to `MAX_FRAME_BYTES` (room for images). A larger message has
+therefore already been read when this is checked. The connection is then closed with
+`CLOSE_TOO_BIG`, so the peer cannot send a second one on it (`Client._read`)."""
 
 CLOSE_POLICY = 1008
 """WebSocket close code "policy violation" (RFC 6455): no `initialize` in time."""
@@ -346,9 +346,9 @@ class SessionServer:
             revalidate_s: Seconds between two checks of the tokens of the open connections.
             check_s: Seconds a request waits for the database's answer about its token.
             insecure: Let every connection on a Unix socket and every TCP connection from a
-                loopback address in without a token (`--insecure`, agent/records/PLAN.md D227). Any
-                process on this machine that can reach the port, and any process of the
-                socket's owner, then acts as a client.
+                loopback address in without a token (`--insecure`, agent/records/PLAN.md
+                D227). Any process on this machine that can reach the port, and any process of
+                the socket's owner, then acts as a client.
 
         Side effects: registers `on_event` with the bus, so the server learns of the end and
         the start of a session at the moment the session reports it.
@@ -390,10 +390,10 @@ class SessionServer:
         """Accept clients until `shutdown` is set or the caller is cancelled.
 
         With `socket_path` the server binds a **Unix socket** instead of a TCP port
-        (agent/records/PLAN.md §6): the file system then decides who may connect, instead of every
-        process on the machine being able to reach a loopback port. Its directory is created with
-        mode 0700 and the socket itself with 0600, so only this user can reach it; a stale socket
-        from a process that died is replaced.
+        (agent/records/PLAN.md §6). The file system then decides who may connect, where a
+        loopback port lets every process on the machine reach the server. The directory is
+        created with mode 0700 and the socket itself with 0600, so only this user can reach it.
+        A stale socket from a process that died is replaced.
 
         Side effects: sets `address` once the socket is bound (the port the operating system
         chose if `port` was 0, or `unix:<path>`) and then sets `ready`; with `socket_path`,
@@ -602,8 +602,9 @@ class SessionServer:
                                         |                          | this session
 
         "Revoked" is remembered for the whole process. Nothing is concluded from an answer
-        during which the session row or the running state changed, nor for a row that has
-        ended before `session_ended` is through with it; the next check decides.
+        during which the session row or the running state changed. Nothing is concluded either
+        for a row that has ended before `session_ended` is through with it. The next check
+        decides.
 
         The session role can ask "is this hash valid" and nothing else (D28), so these rules
         are how an operator's revocation is told from the session's own clean-up. Where the
@@ -729,10 +730,10 @@ class SessionServer:
 
         The question runs as a task of the server's task group (`observe`), so it is neither
         cut short when the caller stops waiting nor cancelled with the caller's connection.
-        Callers that ask about the same token while a question is open share it, and none of
-        them waits past `check_s` seconds after the question was asked: while the database
-        stays away, a request is not held up again and again. When the answer arrives it is
-        applied, and the connections of a token that turned out revoked are closed.
+        Callers that ask about the same token while a question is open share it. None of them
+        waits past `check_s` seconds after the question was asked. While the database stays
+        away, a request is not held up again and again. When the answer arrives it is applied,
+        and the connections of a token that turned out revoked are closed.
 
         Args:
             sha: SHA-256 of a client token.
@@ -1023,8 +1024,8 @@ class Client:
         is still read or still waits is answered with -32001 and not served) and closes the
         connection with `CLOSE_TOKEN_REVOKED`. A request that already runs is finished. The
         close waits, for at most `REFUSAL_WAIT_S`, until the -32001 responses of the requests
-        that were checking the token are sent, so the request that noticed the revocation
-        gets its response and not only a closed connection.
+        that were checking the token are sent. The request that noticed the revocation then gets
+        its response, not only a closed connection.
 
         Args:
             why: The close reason the client is given, at most 123 bytes.

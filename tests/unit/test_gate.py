@@ -441,7 +441,7 @@ async def test_a_new_tool_call_waits_while_an_escalation_is_open(tmp_path: Path)
             e for e in rec.of(Log) if "waits" in e.message and request.escalation_id in e.message
         ]
 
-        # A call that needs no check is not held: reading is not probing.
+        # A call that needs no check is not held: a read does not count as a probe.
         read = Step(
             tool_name="TodoWrite", tool_input={"todos": []}, tool_use_id="t3", cwd=str(tmp_path)
         )

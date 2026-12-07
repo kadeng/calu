@@ -39,7 +39,7 @@ from calu.tui.theme import Palette
 from calu.tui.widgets.chrome import KeyLine, Lines, Picked
 
 CATCH_UP_S = 6.0
-"""How long, after a save, the session is asked for the saved instructions before the screen
+"""How long, after a save, the session is asked for the saved instructions. Then the screen
 says that the session does not show them. The session re-reads its settings when the database
 announces the change, usually within a second."""
 
@@ -418,8 +418,8 @@ class CheckersScreen(Screen[None]):
             self._draw()
             self.query_one("#checkers-scroll").focus()
             # The session re-reads its settings when the database announces the change, a
-            # moment after the save: it is asked until it shows the saved text, and the
-            # warning below is for a session that still does not after `CATCH_UP_S`.
+            # moment after the save. It is asked until it shows the saved text. The warning
+            # below is for a session that still does not show it after `CATCH_UP_S`.
             waited = 0.0
             while True:
                 await self.reload(keep_message=True)

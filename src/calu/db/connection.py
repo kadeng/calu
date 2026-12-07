@@ -263,8 +263,8 @@ class ConnectionSource:
 
     This object is the one place where a session keeps what it needs to log in again (REQUIREMENTS
     16; this replaces agent/records/PLAN.md D19): the login lives in this process's memory only. It
-    is never written to the environment, to a command line or to a file, so the Claude Code process
-    that calu starts does not inherit it, and `repr` does not show it.
+    is never written to the environment, to a command line or to a file. So the Claude Code
+    process that calu starts does not inherit it, and `repr` does not show it.
     """
 
     def __init__(self, target: Target | str | bytes | bytearray) -> None:

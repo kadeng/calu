@@ -2,7 +2,7 @@
  * The chat of one project, without any user interface: it owns the view state, applies the
  * bridge's events to it with the reducer, and turns the user's actions into bridge requests.
  * It is the part of the VSCode extension's host (`extension.ts`, `sessions.ts`, `chatView.ts`)
- * that a second front end needs as well, so it lives in `shared` and runs in the backend.
+ * that a second front end needs as well. So it lives in `shared` and runs in the backend.
  *
  *     BridgeSupervisor ──status──────────► bridge.status ─┐
  *                      ──session.event──► <event>        ├─► applyEvent ──► state ──► subscribers
@@ -80,7 +80,7 @@ import kotlinx.serialization.json.buildJsonObject
 /** Milliseconds after which a waiting `ide.start` is shown as slow (no server may be running). */
 const val SLOW_START_MS: Long = 3000
 
-/** Steps asked from `session.history` after an attach. */
+/** The number of steps asked from `session.history` after an attach. */
 const val HISTORY_STEPS: Int = 300
 
 /** Milliseconds between two requests for the running sessions while no session is attached. */

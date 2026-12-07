@@ -4,9 +4,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 
 /**
- * Opens the IDE's terminal with a command (the one use of the terminal plugin's API: the
- * Reworked Terminal API of 2025.3 and later, which belongs to the IDE's window and therefore
- * to the frontend).
+ * Opens the IDE's terminal with a command. This is the one use of the terminal plugin's API,
+ * the Reworked Terminal API of 2025.3 and later. That API belongs to the IDE's window, so it
+ * belongs to the frontend.
  */
 object TerminalOpener {
     /**

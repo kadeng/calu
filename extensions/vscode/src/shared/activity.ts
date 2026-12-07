@@ -1,8 +1,8 @@
 /**
  * The activity line of the chat view (pure, no DOM): what Claude is doing right now.
  *
- * The line has three columns at fixed offsets (CSS grid in `media/chat.css`), so that changing
- * spinner glyphs, verbs and digits never move the other parts:
+ * The line has three columns at fixed offsets (CSS grid in `media/chat.css`). Changing spinner
+ * glyphs, verbs and digits then never moves the other parts:
  *
  *     | icon | label (LABEL_COLUMN_CH wide) | elapsed |
  *     | ✻    | Combobulating…               | 12s     |   busy (spinner and verb change)

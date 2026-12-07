@@ -130,7 +130,7 @@ class Listed:
 
     name: str
     state: str
-    """Docker's state: running, exited, created, paused, ..."""
+    """Docker's state, such as running, exited, created or paused."""
     image: str
     joined: bool
     """Whether it is on calu's network, as `calu container join` leaves it."""
@@ -210,7 +210,7 @@ class Mount:
     """A mount of a container."""
 
     kind: str
-    """bind, volume or tmpfs."""
+    """The kind of mount: bind, volume or tmpfs."""
     source: str
     destination: str
 
@@ -307,15 +307,15 @@ class Details:
     programs: list[str] = field(default_factory=list)
     """Which of claude, socat, bwrap, curl, bash and tmux are installed."""
     user_namespaces: str = "unknown"
-    """"yes", "no" or "unknown": whether Claude Code's sandbox can create its namespaces."""
+    """Whether Claude Code's sandbox can create its namespaces: "yes", "no" or "unknown"."""
     calu: str = ""
     """What `calu --version` prints there; "" without calu."""
     projects: str = PROJECTS
-    """The projects directory `projects_default` proposes."""
+    """`projects_default` proposes the projects directory."""
     server: str = "none"
-    """The tmux session `SESSION`: "none", "running" or "ended"."""
+    """The state of the tmux session `SESSION` is "none", "running" or "ended"."""
     logins: dict[str, bool] = field(default_factory=dict)
-    """Claude Code's login for root and each user; empty without calu."""
+    """Whether Claude Code is logged in for root and each user; empty without calu."""
 
     def text(self) -> str:
         """Render the details for a person.

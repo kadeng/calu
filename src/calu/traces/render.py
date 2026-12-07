@@ -50,11 +50,11 @@ In the narrated form a block is created where Claude's first words appear and fi
 and the writer (`calu.traces.writer`) sets the narration.
 
 Thinking in the plain form (agent/records/PLAN.md D241). Claude Code returns thinking as a
-summary, which can arrive as streamed fragments (`assistant.delta` with `thinking`) and as one
-or more completed texts of the same message (`assistant.thinking`; a later one rewrites the
-earlier). The renderer keeps one pending thinking block per agent. It writes the block once, in its
-last completed form, or from the fragments streamed so far if no completed form came. It
-does so when the agent's thinking is over:
+summary. The summary can arrive as streamed fragments (`assistant.delta` with `thinking`), and
+as one or more completed texts of the same message (`assistant.thinking`; a later one rewrites
+the earlier). The renderer keeps one pending thinking block per agent. It writes the block
+once, in its last completed form, or from the fragments streamed so far if no completed form
+came. It does so when the agent's thinking is over:
 
     pending block of agent A is written when    A's text, tool call, check or escalation
                                                 comes; A's thinking of another message

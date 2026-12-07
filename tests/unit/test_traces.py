@@ -1087,8 +1087,8 @@ def test_the_request_names_the_block_and_whether_it_may_be_removed():
 
 
 def removing(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """A redaction agent that removes every excerpt with a question mark where it may, and
-    drops the question lines of an excerpt where it may not remove the whole block."""
+    """A redaction agent that removes every excerpt with a question mark where it may. Where
+    it may not remove the whole block, it drops the question lines of the excerpt."""
     prompt = _last_prompt(messages)
     piece = excerpt_of(prompt)
     if "?" in piece and "may be removed as a whole" in prompt:

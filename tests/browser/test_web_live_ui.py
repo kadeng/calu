@@ -37,8 +37,8 @@ async def test_the_live_view_streams_and_answers_an_escalation(
         await page.wait_for_selector(".escalation")
         card = await page.inner_text(".escalation")
         assert "deploy" in card and "calu:escalate" in card
-        # D140: the tool call shows its command, not its input as JSON, and the verdict is a
-        # badge coloured by the decision -- before, every verdict was orange, a PASS included.
+        # D140: the tool call shows its command, not its input as JSON. The verdict is a badge
+        # coloured by the decision. Before, every verdict was orange, a PASS included.
         assert await page.text_content("#stream .tool .tag") == "Bash"
         assert '{"command"' not in await page.inner_text("#stream")
         assert await page.locator("#stream .check .decision.escalate").count() == 1
@@ -287,7 +287,7 @@ async def test_claudes_text_is_shown_as_markdown_and_a_read_image_as_a_thumbnail
         # What looks like markup in Claude's text stays text.
         assert await page.locator("#planted").count() == 0
         assert "<b id='planted'>x</b>" in await page.inner_text("#stream .md")
-        # One thumbnail: for the image, not for the text file; and it really loaded.
+        # The thumbnail is for the image, not for the text file, and it really loaded.
         await page.wait_for_function(
             "[...document.querySelectorAll('#stream .thumb img')]"
             ".some((image) => image.complete && image.naturalWidth === 1)"
@@ -322,7 +322,7 @@ async def test_an_image_is_attached_to_a_message_and_shown_with_it(
         await page.wait_for_function(
             "document.getElementById('stream').textContent.includes('I see one pixel.')"
         )
-        # Sent: the waiting image is gone from the form and shown under the user's message.
+        # After sending, the waiting image is gone from the form and shown under the user's message.
         assert await page.locator("#attached .attached").count() == 0
         await page.wait_for_function(
             "[...document.querySelectorAll('#stream .thumb img')]"
@@ -360,8 +360,8 @@ async def test_the_live_view_switches_claude_codes_permission_mode(
 async def test_side_questions_and_the_usage_panel_in_the_live_view(
     db_url: str, tmp_path: Path, page
 ) -> None:
-    """D248: a side question is answered in this page only, a follow-up sends the history;
-    the usage line opens the panel with Claude Code's /usage, read without a turn."""
+    """D248: a side question is answered in this page only. A follow-up sends the history.
+    The usage line opens the panel with Claude Code's /usage, read without a turn."""
     from calu.claude import FakeRunner
 
     async with running(db_url, tmp_path, []) as (base, session_id, session):

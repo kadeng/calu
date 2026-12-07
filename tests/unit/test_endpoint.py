@@ -108,7 +108,7 @@ def test_two_sessions_of_one_directory_have_to_be_named(
     second = row(str(tmp_path), id="bbbbbbbb-0000-0000-0000-000000000000", minute=2)
     with pytest.raises(CliError) as raised:
         _pick_session([first, second], None)
-    # Two running sessions are a question for the user, never a reason to resume a third.
+    # With two running sessions the user chooses. calu does not resume a third.
     assert not isinstance(raised.value, cli.NoRunningSession)
     message = str(raised.value)
     assert "2 sessions" in message
@@ -194,8 +194,8 @@ def test_a_session_id_where_the_address_goes_is_refused_with_the_right_option() 
 def test_a_given_address_takes_the_token_from_the_environment_or_asks_for_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The remote way: a token need not stand on the command line, and a refused one is
-    asked for again on a terminal; a blank answer gives up."""
+    """The remote way: a token need not stand on the command line. A refused token is asked
+    for again on a terminal, and a blank answer gives up."""
     tokens: list[str] = []
     monkeypatch.setattr(cli, "probe", accepting(tokens, good="right"))
     monkeypatch.setenv("CALU_TOKEN", "right")
@@ -256,8 +256,7 @@ def test_a_session_behind_a_symbolic_link_is_still_found(
 
     `calu run` resolves the workspace before it writes the row and `Path.cwd()` is resolved,
     which is what makes the plain string comparison of the two sound. The test enters the
-    project through a link to show that the invariant holds in the one case where it could
-    break.
+    project through a link to show that the invariant holds in the case where it could break.
     """
     project = tmp_path / "project"
     project.mkdir()
@@ -273,10 +272,11 @@ def test_the_acp_adapter_never_reads_a_password_from_the_editor_s_stream(
     """An editor's protocol line must not be taken for a password.
 
     `calu acp` speaks ACP on its standard input, and `read_password` reads a line from standard
-    input whenever it is not a terminal. Asking for the password of an encrypted credential
-    there would therefore swallow the editor's `initialize` request, treat it as the password
-    and fail with "wrong password", with the stream already broken. The adapter refuses
-    instead. The test checks that the request line is still unread in stdin afterwards.
+    input whenever it is not a terminal. Asking there for the password of an encrypted
+    credential would swallow the editor's `initialize` request. The request would be taken as
+    the password, and the call would fail with "wrong password" with the stream already broken.
+    The adapter refuses instead. The test checks that the request line is still unread in stdin
+    afterwards.
     """
     from calu.credentials import CredentialStore
 

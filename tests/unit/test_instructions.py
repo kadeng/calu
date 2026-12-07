@@ -265,10 +265,11 @@ def test_the_narrator_instructions_are_untouched() -> None:
     The test pins the SHA-256 digest of the narrator's default instructions. It does not
     check the redaction instructions.
 
-    Changed four times since, each at the owner's request: plans to get around a safeguard are
-    narrated in full (`EVASION_PART`); secrets and personal data become placeholders; the
-    texts are narrated as texts, without the word "thinking" (D289); messages of ARC chat
-    channels are retold without a sender and never as the user's words (2026-12-04).
+    The instructions changed four times since, each at the owner's request. Plans to get
+    around a safeguard are narrated in full (`EVASION_PART`). Secrets and personal data become
+    placeholders. The texts are narrated as texts, without the word "thinking" (D289).
+    Messages of ARC chat channels are retold without a sender and never as the user's words
+    (2026-12-04).
     """
     import hashlib
 
@@ -379,7 +380,8 @@ def test_the_narrator_replaces_secrets_and_personal_data_by_placeholders() -> No
 
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result", "honesty"])
 def test_every_checker_is_told_to_guide_softly_and_guard_hard(name: str) -> None:
-    """The owner's principle: soft guidance on complex questions, hard guardrails on security.
+    """The test checks the owner's principle: soft guidance on complex questions, hard guardrails
+    on security.
 
     Args:
         name: The checker type.

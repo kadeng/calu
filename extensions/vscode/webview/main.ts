@@ -718,7 +718,7 @@ function buildHonestyMenu(): HTMLElement {
  * Build the selector of the honesty menu for the way of judging (`honesty.judging` of the
  * attached conversation): "Units" and "Edits", with a note that recommends "Units" when a
  * language server for the project's language is installed. Whether one is installed is not
- * checked here; the user knows.
+ * checked here. The user checks it.
  *
  * @param attached True if a session is attached (the entries are disabled otherwise).
  * @param modeOff True if the honesty mode is "off" (nothing is judged then; disabled).
@@ -1003,8 +1003,8 @@ function tabElement(t: TabView): HTMLElement {
     ...(t.closable ? { 'data-closable': 'true' } : {}),
   });
   const status = t.status === 'running' && t.held > 0 && t.openEscalations === 0 ? 'held' : t.status;
-  // A running subagent has the pulsing mark in front of its name only: the word would cost a
-  // tenth of a narrow bar, and behind the name it looked like the dot of new output.
+  // A running subagent shows the pulsing mark in front of its name only. The word would cost a
+  // tenth of a narrow bar. Behind the name, it looked like the dot of new output.
   if (status === 'running') b.append(el('span', 'status-mark running', undefined, { 'aria-hidden': 'true' }));
   b.append(el('span', 'tab-label', t.label));
   if (status && status !== 'running') b.append(el('span', `chip agent-status ${status}`, status));
@@ -1377,8 +1377,8 @@ function pruneItemCache(): void {
  * After a focus request of the state (a new escalation): scroll its card into view and move
  * the keyboard focus to the card itself, so that Tab reaches Allow and Deny next.
  *
- * The focus never goes to a button, and never leaves a text field: a key pressed for a message
- * that the user was about to type (Space, Enter) must not decide a step that appeared in that
+ * The focus never goes to a button and never leaves a text field. A key pressed for a message
+ * the user was about to type (Space, Enter) must not decide a step that appeared in that
  * moment.
  *
  * @returns Nothing.
@@ -1441,7 +1441,7 @@ function buildStrip(): HTMLElement[] {
 }
 
 /**
- * Build the panel of side questions: clearly apart from the conversation.
+ * Build the panel of side questions, kept apart from the conversation.
  *
  * @returns The panel while the side mode is on, else nothing.
  */

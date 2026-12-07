@@ -1,6 +1,6 @@
-// The busy indicator: the `ui.busy` reducer case, the pure helpers of shared/busy.ts and what
-// the setup cards, the session dropdown and its button show while a slow action runs, and the
-// time limit that releases a blocking action.
+// The busy indicator: the `ui.busy` reducer case, the pure helpers of shared/busy.ts, and what
+// the setup cards, the session dropdown and its button show while a slow action runs. It also
+// tests the time limit that releases a blocking action.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUSY_LIMIT_MS, BusyTracker, busyText, busyTimeoutText, changesSession, sessionChangeBusy } from '../../src/shared/busy';
 import { BUSY_CARD, sessionLabel, sessionMenu, setupCards } from '../../src/shared/chatModel';

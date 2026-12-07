@@ -1221,8 +1221,9 @@ export class ChatHost implements Disposable {
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. Any other loss: offer to attach again; "Attach again" tries the same
-   * session first and shows the session list only if that session is gone.
+   * The chat then shows the session list and no notification. Any other loss: offer to attach
+   * again; "Attach again" tries the same session first and shows the session list only if that
+   * session is gone.
    *
    * @param message The bridge's explanation.
    * @param cause The bridge's `cause` (untrusted; missing from an older calu).

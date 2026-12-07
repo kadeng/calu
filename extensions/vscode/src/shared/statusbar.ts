@@ -1,6 +1,6 @@
 /**
- * The status bar of the attached session (no DOM, no `vscode`): what the chat shows of it and
- * what its toggle button sends.
+ * The status bar of the attached session, without DOM or `vscode`. It says what the chat shows
+ * and what the toggle button sends.
  *
  *     /statusbar <text> or the toggle ──► setStatusbar {command} ──► host: statusbar.set
  *     session ──► statusbar.update (each new setting, each new status text) ──► ViewState.statusbar

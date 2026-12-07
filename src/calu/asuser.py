@@ -59,9 +59,9 @@ CHILD_KEEP = (
 )
 """Environment variables a program calu starts as the user keeps, as shell patterns: what git
 and calu's helper programs need to run (path, locale, terminal, proxies, certificates, git's
-own settings). Unlike Claude Code's `calu.launch.DEFAULT_KEEP` it keeps no `ANTHROPIC_*` or
-`CLAUDE_*` variable: git runs hooks, filters and an fsmonitor the project configures, which
-Claude can write, so no key of a model provider may reach these programs."""
+own settings). Unlike Claude Code's `calu.launch.DEFAULT_KEEP`, it keeps no `ANTHROPIC_*` or
+`CLAUDE_*` variable. Git runs hooks, filters and an fsmonitor that the project configures, and
+Claude can write those. So no key of a model provider may reach these programs."""
 
 SYS_SETGROUPS = {"x86_64": 116, "aarch64": 159}
 """Number of the `setgroups` system call per machine type. The C library's `setgroups` changes
@@ -234,11 +234,11 @@ def enter(run_as: RunAs, state_root: Path = STATE_ROOT) -> None:
     """Make this process work as the user wherever it touches files or starts programs.
 
     Side effects, for the rest of the process: sets the calling thread's file-system identity
-    (`fs_identity`), so call it in the main thread before any other thread exists; sets
-    `XDG_STATE_HOME` to `state_home(run_as)`, so calu's snapshots are kept where the user's
-    git can write them, and `CLAUDE_CONFIG_DIR` to `<home>/.claude`, so calu reads the
+    (`fs_identity`), so call it in the main thread before any other thread exists. It sets
+    `XDG_STATE_HOME` to `state_home(run_as)`, so that the user's git can write calu's
+    snapshots there. It sets `CLAUDE_CONFIG_DIR` to `<home>/.claude`, so that calu reads the
     conversations Claude Code keeps for that user; makes `child` return that user. Everything
-    that needs root's files (the credential store, the checker keys) must have been read.
+    that needs root's files (the credential store, the checker keys) must have been read first.
 
     Args:
         run_as: The user; `prepare` has been called for it.

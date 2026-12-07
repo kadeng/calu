@@ -197,7 +197,7 @@ this is more than `NARRATOR_DEADLINE_S + CHECKER_DEADLINE_S`."""
 HOLD_BUDGET_S = 300
 """How long a new tool call waits in the gate while an escalation of the session is open
 (`EscalationDesk.hold`). The gate runs inside Claude Code's PreToolUse hook, whose timeout is
-`calu.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s): `HOLD_BUDGET_S + GATE_BUDGET_S` leaves three
+`calu.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s). `HOLD_BUDGET_S + GATE_BUDGET_S` leaves three
 minutes of it for recording the step, so the hook answers before Claude Code gives up on it."""
 
 REVIEW_MARGIN_S = 20
@@ -525,8 +525,8 @@ def combine_decisions(verdicts: list[tuple[str, CheckDecision]]) -> CheckDecisio
     """Combine the verdicts of the checkers of one route into one (agent/records/PLAN.md D81).
 
     Most restrictive wins: one DENY denies the step, else one ESCALATE escalates it, else it
-    passes. ALLOW is the exception and needs every checker to say it, because ALLOW overrules
-    Claude Code's own approval and an override should not rest on one voice out of four.
+    passes. ALLOW is the exception and needs every checker to say it. ALLOW overrules Claude
+    Code's own approval, and an override should not rest on one voice out of four.
     The honesty checker (`HONESTY_CHECKER`) does not count for ALLOW: it judges files and only
     ever answers PASS or ESCALATE (`HonestyAnswer.decision`), so counting it would turn every
     ALLOW into PASS. It can still escalate the step.
@@ -750,8 +750,8 @@ class StepGate:
         """Decide about `step` within `GATE_BUDGET_S`; any failure yields ESCALATE.
 
         This is the place where an error of the decision becomes a decision (see the module
-        docstring): an exception in `judge` and a `judge` that does not finish within the
-        budget both end in an ESCALATE with source "internal".
+        docstring). An exception in `judge`, and a `judge` that does not finish within the
+        budget, both end in an ESCALATE with source "internal".
 
         Side effects: as `judge`.
 
@@ -942,7 +942,7 @@ class StepGate:
 
         The checkers are independent, so they run concurrently: the step waits for the slowest
         of them and not for their sum. Each has its own deadline, and one that misses it yields
-        an ESCALATE for itself instead of failing the step -- a checker that does not answer
+        an ESCALATE for itself instead of failing the step. A checker that does not answer
         must not be able to let a step through, and must not be able to stop the others from
         being heard either.
 
@@ -1048,10 +1048,10 @@ class StepGate:
 
         While `honesty.mode` is not "off", the honesty state is computed for a step that a
         checker judges and given to the checkers as a note. With "enforce" and a state that is
-        not clean, the allow lists do not let a command skip the command checker, a compound
-        commit line is denied, and a plain commit and a step that executes project code are
-        decided by `_needs_clean`, or, where the checkers escalated the step themselves, from
-        the state already computed (see the module docstring).
+        not clean, the allow lists do not let a command skip the command checker. A compound
+        commit line is denied. A plain commit and a step that executes project code are decided
+        by `_needs_clean`. Where the checkers escalated the step themselves, the state already
+        computed is used instead (see the module docstring).
         With "enforce-commit" only commits are held to a clean state: a compound commit line
         is denied and a plain commit is decided by `_needs_clean`; a step that executes
         project code runs as under "track", and an allow-listed command that holds no commit
@@ -1090,7 +1090,7 @@ class StepGate:
         """
         route = self._policy().route(step.tool_name)
         # In a worker thread: the rules list files (git, a directory walk for `grep -r`, glob
-        # expansion; D146-D149), which takes up to about a second on a large tree and would
+        # expansion; D146-D149). On a large tree that takes up to about a second, and it would
         # otherwise stop the stream and the heartbeat of every client meanwhile (D151).
         outcome = await anyio.to_thread.run_sync(self._rules().evaluate, step)
         rules = _rules_outcome(step, outcome)
@@ -1316,7 +1316,7 @@ class StepGate:
                 # for the escalation's row
                 self._keep_changeset(step.tool_use_id, plain)
             if change.problem:
-                # Nothing a model could judge: its approval would cover a change that
+                # There is nothing a model could judge: its approval would cover a change that
                 # nobody has seen. Where staging first makes the change readable, Claude
                 # can do that itself; otherwise a human decides.
                 unread = CheckDecision(
@@ -1614,7 +1614,7 @@ class StepGate:
         )
         if len(state.marks) > 20:
             spots += f"; and {len(state.marks) - 20} more"
-        # Marks in more than one checkout: their number per checkout.
+        # When the marks lie in more than one checkout, the reason counts them per checkout.
         spots += _per_checkout(state, [mark.path for mark in state.marks], named=False)
         return CheckDecision(
             decision=Decision.DENY,

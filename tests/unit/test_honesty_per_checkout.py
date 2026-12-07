@@ -2516,7 +2516,7 @@ def test_a_verified_edit_settles_no_unit_its_note_did_not_show(repo: Path) -> No
 
 
 def test_the_changes_of_a_step_name_each_withdrawn_content_once() -> None:
-    """The changes of several checkouts are added up; a content withdrawn twice, by two
+    """The changes of several checkouts are added up. A content withdrawn twice, by two
     checkouts or twice by one, is withdrawn once."""
     total = MarkChanges(withdrawn=["a"])
     _add_changes(total, MarkChanges(withdrawn=["b", "a", "b"]))

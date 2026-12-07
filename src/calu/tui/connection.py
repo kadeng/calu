@@ -309,8 +309,8 @@ class Link:
         On the first attach, and after a reconnect whose replay has a gap, the model starts
         empty: the stored history of the session comes first (`SessionModel.load_history`,
         without what the replayed events cover), then the replayed events. A line of the client
-        says where a gap is: after a rebuild, and when the replay does not reach back to the
-        start of the session and the session has no stored history for the part before.
+        marks where a gap is. That is after a rebuild, or where the replay does not reach back
+        to the start of the session and the session has no stored history for the part before.
 
         Args:
             connection: The open connection.
@@ -384,11 +384,11 @@ class Link:
         client falling behind or an announced stay away (`closed_reason` is then set). The
         connection state of the model says which. A connection the session closes while the
         attach itself still asks (`state.get`, the stored history) counts like one closed
-        afterwards. A connection that broke (`BROKEN_CODES`), and every attempt after it that
-        cannot reach the address, is tried again for `REDIAL_FOR_S` seconds, with the model's
-        connection state "reconnecting" (attempt number, no limit, and the last error as the
-        reason); a session that refuses the token at such an attempt has ended or revoked it,
-        which ends the link.
+        afterwards. A connection that broke (`BROKEN_CODES`) is tried again, and so is every
+        attempt after it that cannot reach the address. The tries last `REDIAL_FOR_S` seconds.
+        The model's connection state is "reconnecting" (attempt number, no limit, and the last
+        error as the reason). A session that refuses the token at such an attempt has ended or
+        revoked it, which ends the link.
         """
         after_seq = self.after_seq
         reconnects = 0

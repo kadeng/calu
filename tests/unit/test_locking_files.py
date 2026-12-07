@@ -330,7 +330,7 @@ def test_the_owner_is_compared_with_the_file_system_uid(
 ) -> None:
     """The owner, 2026-11-26: every step of a root `calu serve --user` session was refused
     with "the lock directory ... belongs to another user". After `asuser.enter` the process
-    keeps euid 0 while its file access, and the directory it creates, are the user's."""
+    keeps euid 0. Its file access, and the directory it creates, are the user's."""
     status = tmp_path / "status"
     status.write_text("Name:\tpython\nUid:\t0\t0\t0\t1000\nGid:\t0\t0\t0\t1000\n")
     assert filelocks._file_uid(status) == 1000

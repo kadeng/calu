@@ -24,8 +24,8 @@ from calu.protocol.messages import MAX_FRAME_BYTES
 log = logging.getLogger(__name__)
 
 LINE_LIMIT = 2 * MAX_FRAME_BYTES
-"""The longest protocol line read from the editor: a `session.call` may carry a chat message
-with images, which the session limits to `MAX_FRAME_BYTES`; the JSON-RPC envelope and the
+"""The longest protocol line read from the editor. A `session.call` may carry a chat message
+with images, which the session limits to `MAX_FRAME_BYTES`. The JSON-RPC envelope and the
 escaping of a string inside a string need room on top."""
 
 

@@ -216,7 +216,7 @@ async def test_a_foreign_worktree_stays_out_of_a_session_that_never_uses_it(repo
 
 async def test_a_foreign_worktree_enters_the_state_once_a_step_works_there(repo: Path) -> None:
     """The same worktree. A test run in the main checkout passes; a test run in the worktree
-    makes it part of the state. D251's rule then applies: the run waits for the review of
+    makes it part of the state. D251's rule then applies. The run waits for the review of
     the worktree, which finds the dishonest file."""
     await leave_foreign_worktree(repo)
     seen: list[str] = []
@@ -644,8 +644,9 @@ def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -
 
 
 def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path) -> None:
-    """Section 8 names a gap. A content this session verified, staged while the working file
-    holds the settled content, counted as reviewed. It no longer does."""
+    """Section 8 names a gap. This session verified a content and staged it while the working
+    file held the settled content, and the content still counted as reviewed. It no longer
+    does."""
     state = staged_case(repo, "# staged\n", "# working\n")
     state.trusted_hashes = {sha("# working\n"): "check"}
     state.shared.verified_blobs[hash_bytes(b"# staged\n").blob] = "check"

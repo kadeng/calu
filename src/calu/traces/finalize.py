@@ -2,7 +2,7 @@
 
 The per-block pass (`calu.traces.writer`) keeps the live file safe on disk at any time. Before
 a commit, the part of each trace file that the commit would add is redacted once more, as a
-whole, so that the redaction model sees a whole stretch of the session (REQUIREMENTS 45). The
+whole. So the redaction model sees a whole stretch of the session (REQUIREMENTS 45). The
 part that is committed already is never read by the redaction model and never changed:
 
     HEAD:path       ┌───────────── committed ─────────────┐
@@ -11,11 +11,11 @@ part that is committed already is never read by the redaction model and never ch
                                                                                   marker line
 
 The marker line names a check value (SHA-256 of everything above it, 16 hex digits). A later
-pass that finds a valid marker after the committed part starts behind it, so a second pass
-before the same commit (Claude's commit and the pre-commit hook) redacts nothing twice. A
-file that differs from `HEAD:path` other than by an appended part (somebody edited it by
-hand) is compared line by line (`difflib`): each added or changed stretch of lines is
-redacted on its own, the lines the file shares with `HEAD` stay as they are.
+pass starts behind a valid marker that follows the committed part. So a second pass before
+the same commit (Claude's commit and the pre-commit hook) redacts nothing twice. A file that
+differs from `HEAD:path` other than by an appended part was edited by hand. It is compared
+line by line (`difflib`). Each added or changed stretch of lines is redacted on its own. The
+lines the file shares with `HEAD` stay as they are.
 
 Where the text comes from and where it goes:
 

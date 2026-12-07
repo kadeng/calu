@@ -6,9 +6,9 @@
  *                                        ▲ password needed                               │
  *                                        └──── answerPassword ◄── passwordRequests ──────┘
  *
- * The password the user types travels frontend → backend → `ide.unlock` and is kept in a
- * `PasswordMemory` of the application (`CaluPasswords`), keyed by the calu that is reached, so
- * that one entry serves every project and every restart of a bridge until the IDE closes.
+ * The password the user types travels frontend → backend → `ide.unlock`. The backend keeps it in
+ * a `PasswordMemory` of the application (`CaluPasswords`), keyed by the calu that is reached.
+ * One entry serves every project and every restart of a bridge until the IDE closes.
  *
  * Nothing runs before a person approved the project's settings (`.idea/calu.xml` can come with a
  * repository; D279, S4). Until then the wiring has a launcher that refuses, and an approval

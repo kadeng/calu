@@ -2,8 +2,8 @@
 
 The adapter (`calu acp ADDRESS --token=...`) is started as a child, as an editor starts it,
 and spoken to with the client side of the `agent-client-protocol` package, which checks every
-message of the agent against the protocol's schema. That is what calu's own tests cannot do:
-they speak the protocol as calu understands it.
+message of the agent against the protocol's schema. calu's own tests cannot do that: they speak
+the protocol as calu understands it.
 
 The host runs a conversation that touches each part an editor uses:
 

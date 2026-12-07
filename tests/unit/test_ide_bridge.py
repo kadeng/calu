@@ -61,8 +61,9 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 def no_place_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep this machine's place file (`/var/lib/calu/database.json`) out of every test.
 
-    The bridge's logins (`calu.ide.access`) and `calu doctor`'s findings read it; with it, a
-    test of a machine without a calu login would depend on whether root's calu is set up here.
+    The bridge's logins (`calu.ide.access`) and `calu doctor`'s findings read it. With it in
+    place, a test of a machine without a calu login would depend on whether root's calu is set
+    up here.
     """
 
     def no_file(path: Path | None = None, owner: int = 0) -> Target:
@@ -502,7 +503,7 @@ async def test_a_token_that_cannot_be_revoked_is_reported_to_the_editor(
 def test_a_bridge_of_root_for_a_user_works_for_that_user(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The chat pane of `calu web --sudo`: its sessions and requests are the user's, not root's.
+    """The chat pane of `calu web --sudo` uses the user's sessions and requests, not root's.
 
     Such a web interface runs as root for one user; its pane could not resume a session
     because the bridge took itself for root.

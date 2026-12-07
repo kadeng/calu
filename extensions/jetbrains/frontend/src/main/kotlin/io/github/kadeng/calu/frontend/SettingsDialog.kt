@@ -12,11 +12,12 @@
  *     │ Honesty ●1        │                                                 │
  *     └ what was saved, or calu's refusal ──────────────────────── [Close] ─┘
  *
- * A change is stored at once (a switch or a choice when it is made, a text when Enter is
- * pressed or the field loses the focus, a long text with its "Save" button); calu validates
- * and its refusal is shown under the control. A marker shows what differs from the default,
- * "Reset" removes the stored value. The page "Models" has the presets and "one model for
- * everything"; the page "Checkers" opens a checker's instructions in an editor tab.
+ * A change is stored at once. A switch or a choice is stored when it is made. A text is stored
+ * when Enter is pressed or the field loses the focus. A long text is stored with its "Save"
+ * button. calu validates each change, and its refusal is shown under the control. A marker
+ * shows what differs from the default. "Reset" removes the stored value. The page "Models" has
+ * the presets and "one model for everything". The page "Checkers" opens a checker's
+ * instructions in an editor tab.
  */
 package io.github.kadeng.calu.frontend
 

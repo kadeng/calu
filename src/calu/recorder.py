@@ -143,9 +143,9 @@ class Recorder:
 
         A session that cannot write is one nobody can watch or unblock: its steps and its
         escalations do not reach the database, and the fleet shows it as gone (D56). A single
-        failure is tolerated, because a network hiccup must not end an overnight run; the
-        `config.store_failures_before_stop`-th in a row stops the session, which gives the
-        machine back and leaves the conversation resumable.
+        failure is tolerated, because a network hiccup must not end an overnight run. The
+        `config.store_failures_before_stop`-th failure in a row stops the session. That gives
+        the machine back and leaves the conversation resumable.
 
         Args:
             what: What was attempted, for the message.

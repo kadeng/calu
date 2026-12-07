@@ -87,8 +87,8 @@ async def test_the_connection_of_the_last_request_is_used_again() -> None:
 
 
 async def test_another_login_a_dead_connection_and_fresh_each_open_a_new_one() -> None:
-    """A request for another key, a request that finds the connection dead, and a request
-    with `fresh` each close the kept connection and open another."""
+    """Three requests each close the kept connection and open another: one for another key,
+    one that finds the connection dead, and one with `fresh`."""
     kept, opener = KeptConnection(), Opener()
     await kept.use("a", opener, same)
     await kept.use("b", opener, same)
@@ -102,8 +102,8 @@ async def test_another_login_a_dead_connection_and_fresh_each_open_a_new_one() -
 
 
 async def test_a_connection_error_drops_the_connection_and_is_passed_on() -> None:
-    """When the work fails with a connection error, the error reaches the caller once, the
-    connection is closed, and the next request opens a new one. Any other error keeps the
+    """When the work fails with a connection error, the error reaches the caller once and the
+    connection is closed. The next request opens a new one. Any other error keeps the
     connection."""
     kept, opener = KeptConnection(), Opener()
 

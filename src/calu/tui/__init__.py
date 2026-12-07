@@ -2,7 +2,7 @@
 
 A client of the protocol like the web live view and the ACP adapter. It needs Textual, an
 ordinary dependency of calu. `calu.tui.start` imports
-nothing from Textual, so `calu.cli` can ask `start.available()` without it; `start.run_tui`
+nothing from Textual, so `calu.cli` can ask `start.available()` without it. `start.run_tui`
 imports the app when it is called.
 
     calu attach            the full-screen client, when input and output are a terminal

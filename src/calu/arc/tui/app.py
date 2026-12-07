@@ -10,7 +10,7 @@
 
 The app shows what `calu.arc.tui.client.ArcClient.snapshot` reads and hands every line
 the person types to `ArcClient.run`. It reads again after each line and whenever `changed`
-returns, which the caller makes return when the database announces a change. All text of
+returns. The caller makes `changed` return when the database announces a change. All text of
 channels is shown as text: no markup is interpreted, and control characters are shown as
 signs (`calu.controls`). The colours are the full-screen session client's
 (`calu.tui.theme`).

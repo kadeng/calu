@@ -457,7 +457,7 @@ def test_failed_reloads_hold_once_and_a_reload_that_succeeds_goes_back() -> None
 
 
 def test_a_level_a_person_chose_during_the_hold_stands() -> None:
-    """The owner: "Confirm everything" must not come back every time (2026-11-27).
+    """The owner asked that "Confirm everything" not come back every time (2026-11-27).
 
     A session whose settings cannot be reloaded holds every checked step. That is fail
     closed. A person who then chooses another level has read why the session holds, so the

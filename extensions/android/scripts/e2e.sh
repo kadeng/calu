@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The end-to-end test of calu's Android app: the app in the emulator logs in to the SSH test
+# The end-to-end test of calu's Android app. The app in the emulator logs in to the SSH test
 # box with its own key, starts `calu ide` there and decides two steps of a scripted session.
 #
 # Usage: extensions/android/scripts/e2e.sh [--password]

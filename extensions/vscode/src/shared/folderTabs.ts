@@ -1,8 +1,8 @@
 /**
  * One chat pane per root folder of the workspace (requirement 85,
- * agent/records/notes/vscode-multi-root-design.md): which folders get a pane, which panes start
- * and stop when the folders change, which pane is in view, which one follows the active
- * editor, and the tab of each folder with its attention state.
+ * agent/records/notes/vscode-multi-root-design.md). The functions decide which folders get a
+ * pane, which panes start and stop when the folders change, which pane is in view, which one
+ * follows the active editor, and the tab of each folder with its attention state.
  *
  *     workspace folders ── paneFolders ──► the first MAX_PANES folders with a file: URI
  *     running panes + folders ── folderChanges ──► panes to start, panes to stop
@@ -204,8 +204,8 @@ export function tabNames(panes: readonly FolderRef[]): string[] {
  *   (`asksAboutSession`); default none.
  * @returns One tab per folder in the order of `panes`. The text comes from `tabNames`. `asks`
  *   is true for a folder in `asking` that is not in view. The label is the text, followed by
- *   ", needs you (N waiting)" when N > 0, else by ", needs you: the session could not be
- *   attached again" when `asks`.
+ *   ", needs you (N waiting)" when N > 0. Otherwise it is followed by ", needs you: the session
+ *   could not be attached again" when `asks`.
  */
 export function paneTabs(
   panes: readonly FolderRef[],

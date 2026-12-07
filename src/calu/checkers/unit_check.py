@@ -18,8 +18,8 @@ returns the same kind of result, so either can run an honesty review:
 
 Every request of a batch begins with the same bytes: the instructions, then the shared text.
 A provider that caches prompts charges them once. Requests that run at the same time do not
-share a cache entry before the first one has answered, so the first task of a batch runs
-alone and the others follow at the same time, at most `concurrency` over all batches.
+share a cache entry before the first one has answered. So the first task of a batch runs
+alone, and the others follow at the same time, at most `concurrency` over all batches.
 
 A review counts only as a whole, as the honesty reviewer's: if one task fails or the review
 takes longer than `timeout_s`, it returns a problem and no result for any file.
@@ -207,7 +207,7 @@ class ContractOfUnit:
 
 @dataclass(frozen=True)
 class UnitOutcome(ReviewOutcome):
-    """The result of a review by `UnitReviewer`: the honesty reviewer's, and the contracts."""
+    """A review by `UnitReviewer` gives the honesty reviewer's result and the changed contracts."""
 
     contracts: tuple[ContractOfUnit, ...] = ()
     """The units whose contract changed. Empty if `problem` is set."""

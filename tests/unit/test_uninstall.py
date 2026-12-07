@@ -91,8 +91,8 @@ def user_install(home: Path) -> Path:
 
 
 def test_a_users_run_plans_its_own_files_database_and_installation(tmp_path: Path) -> None:
-    """As a user: the configuration and state directories, the local database whose files
-    the user owns (container, data directory), and the uv tool installation with its
+    """As a user, the plan holds the configuration and state directories, the local database
+    whose files the user owns (container, data directory), and the uv tool installation with its
     command; prerequisites and projects are named as kept."""
     home = tmp_path / "home"
     module = user_install(home)
@@ -114,8 +114,8 @@ def test_a_users_run_plans_its_own_files_database_and_installation(tmp_path: Pat
 
 
 def test_a_users_run_leaves_roots_database_and_says_who_removes_it(tmp_path: Path) -> None:
-    """The Docker daemon is shared: a database whose data directory the user does not own
-    is root's, and a user's run names `sudo calu uninstall` for it instead of removing it."""
+    """The Docker daemon is shared. A database whose data directory the user does not own
+    belongs to root. A user's run names `sudo calu uninstall` for it instead of removing it."""
     if os.geteuid() == 0:
         pytest.skip("needs a user that is not root")
     home = tmp_path / "home"
@@ -148,8 +148,8 @@ def test_a_checkout_is_not_removed_and_roots_installation_is_named(tmp_path: Pat
 
 
 def test_the_confirmation_must_be_the_phrase_and_typed_by_hand() -> None:
-    """The phrase, exactly; an answer in under `MIN_SECONDS` is refused as automated; the
-    end of the input is no confirmation."""
+    """The phrase must match exactly. An answer in under `MIN_SECONDS` is refused as automated.
+    The end of the input is no confirmation."""
     times = iter([0.0, 3.0])
     uninstall.confirm(lambda _p: "remove calu", lambda: next(times))
 
@@ -205,8 +205,8 @@ def test_removal_runs_the_database_first_and_reports_each_item(tmp_path: Path) -
 
 
 def test_the_default_runner_cannot_change_the_machines_docker_in_a_test() -> None:
-    """The guard of `tests/conftest.py` also covers the uninstaller's own runner, which is
-    the default of `remove` and is bound when that function is defined. Without a fake
+    """The guard of `tests/conftest.py` also covers the uninstaller's own runner. That runner
+    is the default of `remove` and is bound when the function is defined. Without a fake
     `docker` in a temporary directory, a changing command raises and no process starts.
     The volume named here cannot exist, so a broken guard would remove nothing."""
     assert uninstall.remove.__defaults__ is not None

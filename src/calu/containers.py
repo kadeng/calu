@@ -52,8 +52,9 @@ CLAUDE_INSTALLER = "https://claude.ai/install.sh"
 """Claude Code's own installer, run in the container in step 3a."""
 
 PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl", "tmux": "tmux"}
-"""The distribution package of each program calu installs in a container (the same name in
-apt-get, dnf and apk): step 3a's, and tmux, which `calu container wizard` runs the server in."""
+"""The distribution package of each program that calu installs in a container. The names are
+the same in apt-get, dnf and apk. Step 3a installs them. tmux is there for `calu container
+wizard`, which runs the server in it."""
 
 PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat"}
 """How step 3a names the programs of `missing_programs` to a person."""
@@ -470,8 +471,8 @@ class Plan:
 
     steps: tuple[Step, ...]
     notes: tuple[str, ...] = ()
-    """Lines to print: skipped steps, commands to run by hand, the arrangements and the
-    sandbox (sections 5.3 and 5.4)."""
+    """The lines to print cover skipped steps, commands to run by hand, the arrangements and
+    the sandbox (sections 5.3 and 5.4)."""
 
 
 @dataclass(frozen=True)

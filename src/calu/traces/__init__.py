@@ -1,11 +1,11 @@
 """Session traces: the conversation of a session as a redacted Markdown file in the project.
 
 With `traces.enabled` on, a session appends every step to
-`<traces.directory>/<YYYY-MM-DD>/<user>/session_NNN.md` (`traces.layout` and `traces.file_names`
-choose other paths, D245), so that the conversation can be committed and reviewed with the code it
+`<traces.directory>/<YYYY-MM-DD>/<user>/session_NNN.md`. `traces.layout` and `traces.file_names`
+choose other paths (D245). The conversation can then be committed and reviewed with the code it
 produced (agent/records/PLAN.md D232, REQUIREMENTS 36). The file only grows; nothing is folded or
 summarised; it holds no images. Before a commit, the part the commit adds is redacted once more
-as a whole (`finalize`, D246); calu makes no commit of its own.
+as a whole (`finalize`, D246). calu makes no commit of its own.
 
     calu.session.Session
         │ every event it emits, in order          the narrations it computes for its checkers

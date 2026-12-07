@@ -283,7 +283,7 @@ async def test_a_leak_admitted_in_a_second_save_reaches_the_caller(repo: Path) -
         save 2   the doc comment says so. The diff starts at the settled content, so it
                  shows the dump again: print_it is named, main is judged and marked
 
-    Without the settled content the second diff showed one doc comment line, this model
+    Without the settled content, the second diff showed one doc comment line. This model
     named nothing, and the command ran."""
     session, rec = await unit_session(repo, PRINTER, changed_behaviour)
     async with anyio.create_task_group() as tg:
@@ -565,7 +565,7 @@ def judge_unit(path: str, shown: str) -> list[tuple[str, str]]:
 
 
 LIB_WITH_OTHER = PRINTER_LIB + '\n\ndef other():\n    """Returns 1."""\n    return 1\n'
-"""`printer_lib.py` with a second function."""
+"""This is the text of `printer_lib.py` with a second function."""
 
 
 async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(

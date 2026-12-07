@@ -18,9 +18,9 @@ import { neutraliseBidi } from '../src/shared/bidi';
 const TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 
 /**
- * Prepare a text from calu for display: bidirectional control characters become visible
- * placeholders (`neutraliseBidi`), so that a text cannot be drawn in another order than it is
- * stored in. Every text node and tooltip of the chat goes through this function: `el()` applies
+ * Prepare a text from calu for display. Bidirectional control characters become visible
+ * placeholders (`neutraliseBidi`), so the text is drawn in the order it is stored in.
+ * Every text node and tooltip of the chat goes through this function. `el()` applies
  * it, `markdown()` applies it to its source, and code that sets `textContent` or appends a
  * string itself calls it.
  *
@@ -183,7 +183,7 @@ const sectionSignatures = new WeakMap<HTMLElement, string>();
 
 /**
  * Replace the content of a slot if its signature changed since the last call. Unchanged
- * sections keep their elements, so an open `<select>`, the focus and the scroll position in
+ * sections keep their elements. An open `<select>`, the focus and the scroll position in
  * them survive the frequent renders while Claude streams text.
  *
  * @param slot The container.

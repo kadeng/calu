@@ -7,7 +7,7 @@ from calu.herd import EscalationRow
 
 
 def test_an_escalation_renders_everything_needed_to_decide_it() -> None:
-    """D30: the database alone must carry what a decision needs — no session, no live stream."""
+    """D30: the database alone must carry what a decision needs: no session, no live stream."""
     row = EscalationRow(
         id=12,
         session_id="s-1",

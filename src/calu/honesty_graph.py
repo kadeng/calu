@@ -471,9 +471,9 @@ async def add_neighbours(
     - the units that use it, from the reference index: as `caller` for a dishonest unit,
       as `related` for a changed one.
 
-    A unit that is in the graph already keeps its state. It only gets the edge and, in its
-    hover text, a line that names the unit it is used by or uses. So two
-    changed units of which one uses the other are connected, too.
+    A unit that is in the graph already keeps its state. It gets only the edge, and its
+    hover text gets a line that names the unit it is used by or uses. Two changed units,
+    one using the other, are connected too.
 
     The index should be a cheap one (the word search, a code navigator), because the view
     must cost no model call.
@@ -596,9 +596,9 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
 
     Returns:
         (dotted name, what changed) for each definition that changed or is new. A new class
-        is named once, without its methods. [("", ...)] stands for the whole file: a file
-        that is not Python, too large, unreadable or does not parse, a file without an
-        earlier text, and a file whose change is outside every definition.
+        is named once, without its methods. The result is [("", ...)] for the whole file. That
+        is the case for a file that is not Python, too large, unreadable or does not parse, for
+        a file without an earlier text, and for a file whose change is outside every definition.
     """
     text = read_text(root, path)
     if text is None:

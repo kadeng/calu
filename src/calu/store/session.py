@@ -227,10 +227,10 @@ class SessionStore(Protocol):
     """Where a session records what it does. See the module docstring.
 
     Every method may raise `psycopg.Error` (or, for the in-memory store, nothing). The session
-    reports a failed call as a `log` error and counts it: a single failure is tolerated, because a
-    network hiccup must not end an overnight run, and `config.store_failures_before_stop` failures
-    in a row stop the session, because one nobody can watch or unblock should give the machine back
-    (agent/records/PLAN.md D59). The count resets on the next call that works.
+    reports a failed call as a `log` error and counts it. A single failure is tolerated, because
+    a network hiccup must not end an overnight run. `config.store_failures_before_stop` failures
+    in a row stop the session. A session that nobody can watch or unblock should give the machine
+    back (agent/records/PLAN.md D59). The count resets on the next call that works.
     """
 
     session_id: str | None
@@ -1317,8 +1317,8 @@ class DatabaseSessionStore:
         fork continues it under a new row), and the row-level security of migration 0015 lets a
         session read only the rows of sessions that share its own Claude session id. A session
         that is about to read a conversation therefore says which one, by writing that id to
-        its own row. The policy needs that id, and an operator can see it: a session that claimed a
-        conversation it has no business with stands in the database next to the real one, with
+        its own row. The policy needs that id. An operator can see it too: a session that claimed
+        a conversation it has no business with stands in the database next to the real one, with
         a different directory.
 
         An id that is already recorded is left alone, so this never overwrites what Claude Code
@@ -1363,8 +1363,8 @@ class DatabaseSessionStore:
         conversation has no other session. A non-empty summary is copied into this session's own
         `chat_summaries` row, with the number of turns it covers, unless the session already has
         one. That makes the row this session reads (`load_summary`) and the row an operator
-        corrects (`calu summary --edit`, D40) the same one, and the correction then survives the
-        next resume because a tie on `covered_turns` goes to the newer session.
+        corrects (`calu summary --edit`, D40) the same one. The correction then survives the next
+        resume, because a tie on `covered_turns` goes to the newer session.
 
         Args:
             claude_session_id: The Claude session id that is resumed.
@@ -1426,8 +1426,8 @@ class DatabaseSessionStore:
             b"SELECT c.summary, c.covered_turns FROM chat_summaries c"
             b" JOIN sessions s ON s.id = c.session_id"
             b" WHERE c.session_id = ANY(%s)"
-            # The newest session wins a tie, so that the row a resuming session adopts -- and
-            # an operator's correction of it (D40) -- beats the one it was copied from.
+            # The newest session wins a tie. The row a resuming session adopts, and an
+            # operator's correction of it (D40), then beats the one it was copied from.
             b" ORDER BY c.covered_turns DESC, s.started_at DESC LIMIT 1",
             (sessions,),
         )
@@ -1444,7 +1444,7 @@ class DatabaseSessionStore:
 
         Turn numbers continue across a resume while the rows are spread over the sessions that
         recorded them, so a turn is looked up in all of them. Where two rows carry the same
-        number -- a fork continues from the numbers it inherited -- the newest session wins.
+        number (a fork continues from the numbers it inherited), the newest session wins.
 
         Args:
             conn: The connection to use (the caller holds the lock).
@@ -1777,10 +1777,10 @@ class DatabaseSessionStore:
     async def client_token_ok(self, token_sha256: str) -> bool:
         """Ask the database whether a hash is one of this session's tokens (see the protocol).
 
-        Side effect: `calu_client_token_ok` stamps `last_used_at` on the matching row, and the
-        hash is kept in memory if none was kept yet, so that a client which authenticated with a
-        minted token can still have its decisions recorded (`decide_escalation` needs a hash of
-        this session, and the role cannot read one back).
+        Side effect: `calu_client_token_ok` stamps `last_used_at` on the matching row. If no
+        hash is kept in memory yet, this one is kept, so that a client that authenticated with a
+        minted token can still have its decisions recorded. `decide_escalation` needs a hash of
+        this session, and the role cannot read one back.
 
         Args:
             token_sha256: SHA-256 of the token a client sent.

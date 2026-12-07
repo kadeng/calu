@@ -92,7 +92,7 @@ def test_a_started_subagent_is_tied_to_its_tool_call(tmp_path: Path) -> None:
 
 
 def test_the_status_of_a_subagent_follows_its_notifications(tmp_path: Path) -> None:
-    """ "completed" and "failed" are kept; anything else means it stopped."""
+    """The statuses "completed" and "failed" are kept. Any other status means the task stopped."""
     sdk = runner(tmp_path)
     sdk.agents["call-1"] = AgentInfo(agent_id="call-1")
 

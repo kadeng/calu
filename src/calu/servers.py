@@ -232,7 +232,7 @@ async def record_end(db: Db, server_id: str) -> bool:
 async def beat(db: Db, server_id: str) -> bool:
     """Stamp the server's heartbeat (`servers.last_seen`), every `herd.HEARTBEAT_S` seconds.
 
-    A row that is not stamped for `herd.STALE_AFTER_S` counts as not running: it claims no
+    A row that is not stamped for `herd.STALE_AFTER_S` counts as not running. It claims no
     request, keeps no other server from the requests in its directory, and its tokens are
     refused (migration 0040).
 
@@ -256,8 +256,8 @@ async def end_gone_peers(db: Db, server_id: str) -> list[str]:
     """End the rows of the other servers of this host and user whose process is gone.
 
     The database lists the open rows of the same host, OS user and process table
-    (`calu_server_peers`); for each, this process looks up the pid (`herd.process_gone`), and
-    a row whose process is gone is ended with its tokens revoked (`calu_server_gone`, which
+    (`calu_server_peers`). For each, this process looks up the pid (`herd.process_gone`). A
+    row whose process is gone is ended, with its tokens revoked (`calu_server_gone`, which
     checks the same process table again). A request in such a server's directory is then
     claimed by another server at once, without waiting until the row is stale.
 

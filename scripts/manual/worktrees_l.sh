@@ -31,8 +31,9 @@
 # session, so a step that is expected to ask is the last one of its session.
 # The project's .claude/settings.json adds command hooks that append each hook input to
 # /tmp/wtl-hooks/<project>.jsonl and decide nothing.
-# While the test-only probe is installed (probe-on), it logs the checkout lines a checker reads,
-# the checkouts calu assigned each step to and each honesty snapshot to /tmp/wtl-probe.
+# While the test-only probe is installed (probe-on), it logs to /tmp/wtl-probe the checkout
+# lines a checker reads. It also logs the checkout that calu assigns to each step and to each
+# honesty snapshot.
 # calu is installed from a commit as uitest/README.md says (CALU_UITEST_SOURCE); a reinstall
 # removes the probe.
 set -euo pipefail
@@ -107,10 +108,11 @@ EOF
     echo "project $q ready ($(cat .gitignore | tr '\n' ' '))"
 }
 
-# Make the project of the run s5. It deletes $REPO and its hook log, clones the mounted
-# checkout to $REPO, gives the clone its own .venv (uv sync), registers it as the calu
-# project wtl-repo, sets that project's honesty.mode to enforce, traces on and an escalation
-# timeout of 300 s, and certifies the clone's HEAD as honest (calu honesty trust).
+# Make the project of the run s5. It deletes $REPO and its hook log, and clones the mounted
+# checkout to $REPO. The clone gets its own .venv (uv sync) and is registered as the calu
+# project wtl-repo. That project's honesty.mode is set to enforce, traces are switched on, and
+# its escalation timeout is 300 s. Then the clone's HEAD is certified as honest (calu honesty
+# trust).
 make_repo() {
     rm -rf "$REPO" "$LOG/wtl-repo.jsonl"
     git clone -q /workspace/calu "$REPO"

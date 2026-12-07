@@ -9,16 +9,19 @@ Each tool name maps to a `Route`:
     anything else (WebFetch, MCP tools)   -> `default` (COMMAND unless configured otherwise)
 
 The table can be overridden per tool name, for example to escalate all calls of one MCP tool.
-The user's allow and deny lists (`calu.checkers.rules`) are applied before the
-route: they can escalate a call, let a Bash call run without a check, or send a read of an unlisted
-       path to the command checker. A shell call that creates a git commit stays on COMMAND: the
-       command checkers judge the line, and for a line that is one plain `git commit` the session
-       runs the checkers of CHANGESET in addition, with the diff the commit would record; any other
-       line with a commit is denied (`calu.checkers.changeset`, `calu.session`). CHANGESET is also
-       the route of the review of what a command wrote (agent/records/PLAN.md D31).
-       `AskUserQuestion` goes to QUESTION: no checker judges it, because only the human knows the
-       answer, and the answer reaches Claude as the message of the refusal that keeps the call from
-       running (D35).
+The user's allow and deny lists (`calu.checkers.rules`) apply before the route. They can
+escalate a call, let a Bash call run without a check, or send a read of an unlisted path to
+the command checker.
+
+A shell call that creates a git commit stays on COMMAND. The command checkers judge the line.
+For a line that is one plain `git commit`, the session also runs the checkers of CHANGESET,
+with the diff the commit would record. Any other line with a commit is denied
+(`calu.checkers.changeset`, `calu.session`). CHANGESET is also the route of the review of what
+a command wrote (agent/records/PLAN.md D31).
+
+`AskUserQuestion` goes to QUESTION. No checker judges it, because only the human knows the
+answer. The answer reaches Claude as the message of the refusal that keeps the call from
+running (D35).
 """
 
 from enum import StrEnum
@@ -72,8 +75,8 @@ READ_ONLY_TOOLS = frozenset(
 )
 """Tools that run without a check.
 
-Most of them read. The five that do not are deliberate, and each is safe for the same reason --
-whatever they set in motion is itself checked:
+Most of them read. The five that do not are deliberate. Each is safe for the same reason:
+whatever it sets in motion is itself checked:
 
 * `TodoWrite`, `TaskCreate`, `TaskUpdate` write Claude Code's own plan and task state, which
   never reaches the project or the shell.
@@ -83,10 +86,10 @@ whatever they set in motion is itself checked:
   checker before the subagent starts (`StepGate`'s `reviews_task`, `check_subagent_tasks`): a
   subagent must not be handed what was refused to Claude, and later checks need its task.
 * `SendMessage` is how the main agent relays a client's message to one of its subagents
-  (`calu.protocol.messages`, `chat.send {to: <agent id>}`), so checking it would put a checker call
+  (`calu.protocol.messages`, `chat.send {to: <agent id>}`). Checking it would put a checker call
   and a possible denial in the way of calu's own relay. The free route holds **only while the
-  message stays inside the session**: Claude Code's `SendMessage` also reaches other sessions on the
-  machine, whose steps no checker of this session sees. The session therefore compares the `to`
+  message stays inside the session**. Claude Code's `SendMessage` also reaches other sessions on
+  the machine, whose steps no checker of this session sees. The session therefore compares the `to`
   value with its own subagents and sends a message to anything else to the command checker
   (`Session._own_agent`, agent/records/PLAN.md D69). A message to its own subagent that is not
   calu's relay of the user's words is Claude's own instruction and goes to the subagent checker
@@ -95,17 +98,16 @@ whatever they set in motion is itself checked:
 * `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
 * `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
   main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). It changes
-  no file that exists, neither in the project nor elsewhere, and the main checkout's write sets
-  leave the new
-  worktree out. Every later call of the agent in the worktree goes through the gate, so a
-  checker would only judge the name. Its counterpart `ExitWorktree` stays on the default route,
-  because it can delete work (`calu.checkers.rules.OTHER_RULED_TOOLS`).
+  no file that exists, neither in the project nor elsewhere. The main checkout's write sets
+  leave the new worktree out. Every later call of the agent in the worktree goes through the
+  gate, so a checker would only judge the name. Its counterpart `ExitWorktree` stays on the
+  default route, because it can delete work (`calu.checkers.rules.OTHER_RULED_TOOLS`).
 
 Everything that leaves the machine (`WebFetch`, `WebSearch`) or that calu does not know is
 deliberately absent: it falls to `ToolPolicy.default`, which is the command checker. A route of
-this table is a ceiling, not a promise: the session may still send a call to a checker that the
-table would let through, which is what it does for a read outside the allow list and for a
-`SendMessage` that leaves the session.
+this table is a ceiling, not a promise. The session may still send a call to a checker that the
+table would let through. It does so for a read outside the allow list and for a `SendMessage`
+that leaves the session.
 """
 
 
@@ -142,7 +144,7 @@ class ToolPolicy(BaseModel):
 
 
 HANDBACK_TOOL = "SubagentHandback"
-"""The tool with which a subagent of Claude Code hands its report back to its caller (input
+"""A subagent of Claude Code hands its report back to its caller through this tool (input
 `message`; measured with CLI 2.1.327 for background subagents). The session reviews that report
 with the subagent-result checker instead of routing the call (`Session.pre_tool_use`, D252)."""
 
@@ -154,9 +156,9 @@ KNOWN_TOOLS = (
     | EDIT_TOOLS
     | READ_ONLY_TOOLS
 )
-"""Tools whose route was chosen on purpose. `WebFetch` and `WebSearch` are here although they
-fall to the default route, because that is deliberate; every other tool reaches the default
-route only because nobody looked at it (`unknown_tools`, D154)."""
+"""This set holds the tools whose route was chosen on purpose. `WebFetch` and `WebSearch` are in
+it although they fall to the default route, because that is deliberate. Every other tool
+reaches the default route only because nobody looked at it (`unknown_tools`, D154)."""
 
 
 def unknown_tools(offered: list[str], configured: dict[str, Route] | None = None) -> list[str]:
@@ -165,11 +167,11 @@ def unknown_tools(offered: list[str], configured: dict[str, Route] | None = None
     See agent/records/PLAN.md D154.
 
     Claude Code adds tools with its own updates (2.1.319 offers `RemoteTrigger`, `CronCreate`,
-    `Artifact`, `Workflow` and others). Such a tool goes to `default_route` -- the command
-    checker unless configured otherwise -- so it is not unchecked, but some of them reach
-    outside the session (a cloud agent, a published page), and the user should hear that they
-    exist. MCP tools (`mcp__...`) are left out: they are the user's own, and going to the
-    default route is their documented behaviour.
+    `Artifact`, `Workflow` and others). Such a tool goes to `default_route`, which is the command
+    checker unless configured otherwise. So it is not unchecked. But some of them reach outside
+    the session (a cloud agent, a published page), and the user should hear that they exist.
+    MCP tools (`mcp__...`) are left out: they are the user's own, and going to the default route
+    is their documented behaviour.
 
     Args:
         offered: The tool names of the CLI's init message.

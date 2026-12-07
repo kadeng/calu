@@ -98,7 +98,7 @@ def test_missing_sandbox_tools_are_reported(monkeypatch):
 
 def test_a_temporary_directory_too_long_for_the_sandbox_sockets_is_reported(monkeypatch):
     """Host rehearsal (test plan M15): a TMPDIR of 120 bytes made Claude Code's sandbox fail
-    with "Failed to create bridge sockets"; every Bash command of the session failed."""
+    with "Failed to create bridge sockets". Every Bash command of the session failed."""
     monkeypatch.setattr(preflight.sys, "platform", "linux")
     long_dir = "/tmp/" + "x" * 100
     (warning,) = preflight.sandbox_socket_warnings(Config(), {"TMPDIR": long_dir})
@@ -195,8 +195,8 @@ def test_an_open_network_is_reported_at_every_start() -> None:
     narrow = Config(claude=ClaudeConfig(sandbox=SandboxConfig(allowed_domains=["pypi.org"])))
     assert preflight.network_warnings(narrow) == []
 
-    # A closed network is the safe end, but it explains every failing download, so it is said
-    # once at the start rather than left to be guessed from a stuck install (D45).
+    # A closed network is the safe end. It explains every failing download, so it is said once
+    # at the start, not left to be guessed from a stuck install (D45).
     closed = preflight.network_warnings(Config())
     assert len(closed) == 1
     assert "blocks every outgoing connection" in closed[0]
@@ -379,7 +379,7 @@ def test_the_users_own_claude_setup_that_a_session_leaves_out_is_named(tmp_path:
 
 def test_a_password_free_credential_without_a_sandbox_is_named(tmp_path: Path) -> None:
     """D162: a credential stored without a password is named when no working sandbox keeps
-    it from the programs Claude runs, because such a credential can resolve escalations."""
+    it from the programs Claude runs. Such a credential can resolve escalations."""
     from calu.credentials import CredentialStore, KdfParams
 
     store = CredentialStore(
@@ -416,7 +416,7 @@ def test_the_password_commands_name_setup_for_calus_logins_and_credential_set_fo
 
 
 def test_calus_own_directories_follow_the_xdg_variables(tmp_path: Path, monkeypatch) -> None:
-    """The credential store and the env file move with XDG_CONFIG_HOME; so must the deny list."""
+    """The credential store and the env file move with XDG_CONFIG_HOME. The deny list must too."""
     from calu import changes, credentials
     from calu.config import calu_private_paths, user_env_file
 
@@ -887,7 +887,7 @@ def test_under_another_user_calus_own_directories_are_written_for_claudes_home(
 
 def test_the_sandbox_off_recommendation_is_shown_unless_it_is_known_to_be_met() -> None:
     """Requirement 42: with the sandbox off, password-protected logins and/or --sudo are
-    strongly recommended; the warning is left out only where that is known to hold."""
+    strongly recommended. The warning is left out only where that is known to hold."""
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
     unknown = preflight.sandbox_off_warnings(off, None)
     assert unknown == [preflight.SANDBOX_OFF_ADVICE]
@@ -950,8 +950,8 @@ def test_without_the_sandbox_nothing_of_calu_or_claude_code_asks_for_bubblewrap(
 
     The test checks only calu's own start-up warnings and its settings. With `enabled: false`
     and neither bwrap nor socat on PATH, calu passes `enabled: false` and has no check of its
-    own that refuses. The test does not run Claude Code. That Claude Code itself starts in this
-    case, with `enabled: false, failIfUnavailable: true`, was measured (CLI 2.1.319,
+    own that refuses. The test does not run Claude Code. Claude Code itself starts in this
+    case, with `enabled: false, failIfUnavailable: true`. This was measured (CLI 2.1.319,
     agent/records/notes/spike-results.md, which cites this test by its name)."""
     monkeypatch.setattr(preflight.shutil, "which", lambda name: None)
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})

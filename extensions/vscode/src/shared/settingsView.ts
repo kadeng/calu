@@ -210,8 +210,8 @@ export interface SaveSummary {
 }
 
 /**
- * Summarise the saves of the settings dialog. Each setting has its own state (its row shows an
- * error or the stored value); this text is the summary and never says "not saved" for all of
+ * Summarise the saves of the settings dialog. Each setting has its own state: its row shows an
+ * error or the stored value. This text is the summary. It never says "not saved" for all of
  * them when only some failed.
  *
  *     a save is on its way                   -> "Saving…"
@@ -291,9 +291,9 @@ export interface SetupInput {
  * @returns With a status: one row per finding (see `setupItems`). Then a "database" row if
  *   `status.database` is present and no finding is named "database": level "ok" ("Reachable
  *   (place).") when it is reachable, else level "missing" with the problem as message. Then a
- *   "server" row if `status.server` is present and no finding is named "server": level "ok"
- *   with the number of running sessions, or with none running level "note" and the fix
- *   "startServer" if a server command is known. Without a status there is one row "calu" of
+ *   "server" row if `status.server` is present and no finding is named "server". It has level
+ *   "ok" with the number of running sessions. With none running, it has level "note" and the
+ *   fix "startServer" if a server command is known. Without a status there is one row "calu" of
  *   level "missing" with the fixes "installCalu" and "restartBridge". Its message is the
  *   host's "calu:" problem line if there is one. A missing `claude` never gets an install
  *   fix.

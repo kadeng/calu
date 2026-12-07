@@ -221,8 +221,8 @@ def initialize_result(name: str, version: str) -> dict[str, Any]:
 
     `loadSession` is advertised, because calu can replay a conversation from the database
     (`session.history`). A prompt may carry text, embedded context and images (calu's chat
-    takes images, D220), no audio. `session/list` is offered and names the one session this
-    adapter serves: an editor that lists an agent's sessions (JetBrains asks every minute)
+    takes images, D220) but not audio. `session/list` is offered and names the one session this
+    adapter serves. An editor that lists an agent's sessions (JetBrains asks every minute)
     otherwise takes the agent for one that cannot be used in the project.
 
     Args:

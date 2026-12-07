@@ -1,8 +1,8 @@
 """The changeset a commit would create, and how to recognise a commit (agent/records/PLAN.md D26).
 
-A step checker judges one edit with limited context, which is the right altitude for style,
-documentation and local design, and the wrong one for "is this change correct and complete?".
-That question has an answer only once the change exists. The commit is the moment it does:
+A step checker judges one edit with limited context. That suits style, documentation and local
+design. It does not suit "is this change correct and complete?". That question has an answer
+only once the change exists. The commit is the moment it does:
 
     Claude runs a shell line (Bash, Monitor) that contains `git commit`
         rules (deny lists)        a force push or a deletion still asks the human first
@@ -49,19 +49,18 @@ taken **without the repository's configuration**:
 git reads `config` from the common directory, so no setting of the repository reaches the diff.
 No program a setting names is run. That covers a file system monitor, content filters, an
 external diff, a text conversion and the fetch of missing objects. No setting can leave a file
-out of the diff or change how it is shown. `DIFF_OPTIONS` states the same on the command line,
-and `--text` shows the content of a file that an attribute declares binary. calu itself then
-leaves out the content of binary data files (`without_binary_content`): a file that is named
-like an image or a font and holds a NUL character is shown as its name and the size of its
-change. The rule
-goes by the name and the content, both of which the agent chooses. Code hidden in a file named
-`x.png` is not read at the commit. It is not run by that name either: running it takes a
+out of the diff or change how it is shown. `DIFF_OPTIONS` states the same on the command line.
+`--text` shows the content of a file that an attribute declares binary. calu itself then leaves
+out the content of binary data files (`without_binary_content`): a file that is named like an
+image or a font and holds a NUL character is shown as its name and the size of its change. The
+rule goes by the name and the content, both of which the agent chooses. Code hidden in a file
+named `x.png` is not read at the commit. It is not run by that name either: running it takes a
 command, which the command checker judges.
 
 `-a` makes git read the files of the working tree while it commits. calu's diff reads them the
-same way, with the settings that decide how a file's content becomes a blob copied from the
+same way. It uses the settings that decide how a file's content becomes a blob, copied from the
 repository as plain values (`MIRRORED_CORE`). A content filter is a program, so calu does not
-run it: if a changed file has a `filter` attribute, the changeset of an `-a` commit counts as
+run it. If a changed file has a `filter` attribute, the changeset of an `-a` commit counts as
 unreadable, and Claude is told to stage the change first (the staged content is already what
 the commit records).
 
@@ -660,7 +659,7 @@ def is_commit(command: str, cwd: Path) -> bool:
 
 @dataclass(frozen=True)
 class Changeset:
-    """What calu read of the change a plain commit would record.
+    """calu reads the change that a plain commit would record.
 
     Exactly one of three holds: `problem` is set and `text` is "" (the change could not be
     read); `text` is "" and `problem` is "" (the commit would record nothing); `text` holds

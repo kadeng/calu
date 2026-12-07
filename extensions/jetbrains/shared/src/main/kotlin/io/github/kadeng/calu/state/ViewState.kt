@@ -171,7 +171,7 @@ object UserSource {
     /** Another Claude session on the machine. */
     const val CROSS_SESSION: String = "cross_session"
 
-    /** calu or Claude Code: a checker's note, the notification of a finished background task, hook feedback. */
+    /** The text comes from calu or Claude Code: a checker's note, the notification of a finished background task, or hook feedback. */
     const val SYSTEM: String = "system"
 }
 

@@ -1,8 +1,9 @@
 """What a command wrote: snapshots, the write set, its review and the undo (`WriteSets`).
 
 `WriteSets` is the component of `calu.session.Session` for the optional write-set snapshot
-(agent/records/PLAN.md D31). The step checker judges a command before it runs and cannot know what
-it will write; this measures the change afterwards and, if `changes.review` is on, has it judged:
+(agent/records/PLAN.md D31). The step checker judges a command before it runs, and it cannot
+know what the command will write. This measures the change afterwards. If `changes.review` is
+on, it has the change judged:
 
     Session.start ── prepare ──► a snapshot repository of this run (if `changes.snapshot`)
     a command is approved ── snapshot_before ──► the tree before it runs
@@ -31,18 +32,18 @@ Guarantees:
   (`Session.step_checkouts`). Its write set is the union, with paths relative to the
   session directory. The main checkout's snapshots leave out the worktrees nested in it. A
   write into another checkout by a program that only handles data (`tee ../b/x`) is not in
-  the write set: that checkout is not snapshotted for the command.
+  the write set. That checkout is not snapshotted for the command.
 - A failing snapshot never stops a run: it is reported, and the session goes on without write
   sets.
 - A file the user wrote through an editor while a command ran (`user_edited`, reported by
   `calu ide` before it writes) is left out of that command's write set: it is neither
   recorded as the command's, nor shown to the changeset checkers, nor undone with it.
 
-Where the state is: the snapshot repository of the run (`RunState.snapshots`) and the open
-"before" snapshot of each call (`PerCall.before`, `PerCall.overlapped`) are fields of the
-session's `calu.run_state.RunState`, which this class gets through a callable, because
-`Session.start` replaces the object. The class holds no reference to the session; asking a
-human, running the checkers and writing to the store go through callables.
+The state is kept in fields of the session's `calu.run_state.RunState`: the snapshot
+repository of the run (`RunState.snapshots`) and the open "before" snapshot of each call
+(`PerCall.before`, `PerCall.overlapped`). This class gets that state through a callable,
+because `Session.start` replaces the object. The class holds no reference to the session.
+Asking a human, running the checkers and writing to the store go through callables.
 """
 
 import logging
@@ -146,13 +147,13 @@ class Measured:
     """The tree after it, of the same checkout; "" if not measured."""
     step_id: int | None
     summary: str
-    """What the checker said the step does, for the comparison with the written paths."""
+    """The checker's summary of what the step does. The written paths are compared with it."""
     error: str = ""
     """Why the write set could not be measured; `change` is empty then and `after` is ""."""
     parts: tuple[tuple[Window, str, tuple[str, ...]], ...] = ()
-    """Per checkout: the window before the command, the tree after it, and the paths written
-    there as the checkout's snapshots name them (without the window's prefix); what an undo
-    reverts (D251)."""
+    """For each checkout: the window before the command, the tree after it, and the paths
+    written there, as the checkout's snapshots name them (without the window's prefix). An
+    undo reverts these paths (D251)."""
 
 
 class RunCheckers(Protocol):
@@ -264,8 +265,8 @@ class WriteSets:
         """Held while a worktree's snapshot repository is created, so that two commands that
         start at once in a new worktree create it once."""
         self.excluded: Sequence[str] = ()
-        """Directories, relative to the project directory, that no write set names: calu's
-        own output inside the project (the session traces, D232). The session sets it."""
+        """Directories, relative to the project directory, that no write set names. They hold
+        calu's own output inside the project (the session traces, D232). The session sets it."""
         self._user_edits: dict[str, float] = {}
         """Path -> `time.monotonic()` of the last report that the user writes it."""
         self._opened: dict[str, float] = {}
@@ -448,7 +449,7 @@ class WriteSets:
 
         For an approved command that is held behind an escalation after its snapshot was
         taken (`Session._checked`), or whose locks are given back while a person decides about
-        it (`Session.ask`, D276): the snapshot is taken again when the command may run, so that
+        it (`Session.ask`, D276). The snapshot is taken again when the command may run. Then
         what other calls write meanwhile is not counted as its write set, and its open window
         does not mark the windows of other commands as overlapping.
 
@@ -472,8 +473,8 @@ class WriteSets:
         """Measure a finished command's write set if the review has not done it already (D31).
 
         The PostToolUse hook for Bash measures and reviews while Claude waits, which is the
-        better moment; this is the fallback for a call that never reaches that hook (a denied
-        call, a runner without hooks) and does nothing when the measurement already ran.
+        better moment. This is the fallback for a call that never reaches that hook (a denied
+        call, a runner without hooks). It does nothing when the measurement already ran.
 
         Args:
             tool_use_id: Claude's id of the finished call.
@@ -617,8 +618,8 @@ class WriteSets:
 
         A write set that could not be measured (`Measured.error`) cannot be reviewed or
         undone; with the review on, it is escalated with `WRITE_SET_UNMEASURED` instead of
-        being skipped. The exception is an overlapping write set: it returns "" before the
-        error is looked at, so an unmeasured write set of overlapping commands is neither
+        being skipped. An overlapping write set is the exception: it returns "" before the
+        error is looked at. So an unmeasured write set of overlapping commands is neither
         asked about nor mentioned to Claude.
 
         Side effects: measures and records the write set (see `measure`), may change

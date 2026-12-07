@@ -13,8 +13,8 @@ memory, so it can reconnect; `ReopeningDb` does that:
 
 No statement is ever run twice. A statement that fails because the connection died while it ran
 raises to its caller (the web interface answers 503), and the next statement gets a new
-connection. Whether a failed write took effect is unknown in that case, so repeating it is the
-operator's decision and not this class's.
+connection. Whether a failed write took effect is unknown in that case. Repeating the write is
+the operator's decision, not this class's.
 """
 
 import logging
@@ -33,9 +33,9 @@ log = logging.getLogger(__name__)
 PROBE_AFTER_S = 1.0
 """Idle time after which a connection is tested before it is used again.
 
-The statements of one request follow each other within milliseconds, and the pages poll every
-two to four seconds, so in practice the first statement of a request is preceded by a probe and
-the others are not.
+The statements of one request follow each other within milliseconds. The pages poll every two
+to four seconds. In practice, the first statement of a request is preceded by a probe, and the
+others are not.
 """
 
 Opener = Callable[[], Awaitable[psycopg.AsyncConnection]]

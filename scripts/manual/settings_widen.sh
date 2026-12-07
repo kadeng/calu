@@ -22,9 +22,9 @@
 # `calu.config.SandboxConfig.settings`), so each pinned case also shows that the CLI accepts it.
 #
 # Measured 2026-11-12, CLI 2.1.319: see agent/records/notes/spike-results.md, "Can a settings file widen the pinned
-# sandbox?". calu does not rely on the measurement alone: while the sandbox must not be
-# unavailable (`claude.sandbox.fail_if_unavailable`), a session does not start, and a Bash step
-# waits for a human, as long as a loaded settings file holds such an entry
+# sandbox?". calu does not rely on the measurement alone. While `claude.sandbox.fail_if_unavailable`
+# is set, a session does not start if the sandbox is unavailable. A Bash step waits for a human
+# as long as a loaded settings file holds such an entry
 # (`calu.preflight.settings_file_sandbox_findings`).
 #
 # Not covered: the user's own ~/.claude/settings.json. Measuring it means editing the file every

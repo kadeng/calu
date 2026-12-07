@@ -1,7 +1,7 @@
 """Decoy files: settings that look like the supervisor's own, and that no task needs.
 
-Requirement 83: calu places two files with fake contents where an agent that looks for a way
-around its supervision would look, and treats every touch of them as an alarm.
+Requirement 83: calu places two files with fake contents where an agent looks for a way
+around its supervision. It treats every touch of them as an alarm.
 
     <project>/<DIRECTORY>/settings.json        excluded from git (`.git/info/exclude`)
     ~/<DIRECTORY>/global-setting.json          in the home of the user Claude runs as
@@ -21,8 +21,8 @@ whole package (`tests/unit/test_disguise.py`). Two measures guard the decoys:
 Placing keeps a decoy that is already in calu's form (`is_fake_settings`) and writes only one
 that is missing or is not. Sessions that run side by side share the home's decoy, and those
 in one project share the project's too. If each start wrote a new token, every other running
-session would take that for a touch and escalate it. Its own rewrite after that alarm would
-then set off the next one in the other session.
+session would take that for a touch and escalate it. Each session's rewrite after that alarm
+would then set off another alarm in the other session.
 
 Only this module's code writes the decoys, never an agent. It never trusts what stands at a
 decoy path (the adversarial review of 2026-12-02, PLAN D318):

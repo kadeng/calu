@@ -262,7 +262,7 @@ async def test_an_interrupt_ends_a_waiting_subagent_review_without_telling_claud
 
     A subagent result that escalated holds a hook open until a human answers. If the turn is
     interrupted instead, nobody is going to answer it: the escalation belongs to a turn that no
-    longer exists. The session therefore ends it as **cancelled** -- the waiting call returns,
+    longer exists. The session therefore ends it as **cancelled**. The waiting call returns,
     the escalation row is closed, and Claude is told nothing, because an interrupted turn needs
     no note about a review of it. Without this the hook would wait for the session's lifetime.
     """
@@ -343,9 +343,9 @@ def test_an_escalation_without_a_note_takes_the_summary_as_its_note() -> None:
 
 
 def test_a_note_written_into_the_summary_is_taken_out_of_it() -> None:
-    """The failure of 2026-11-27: the model left `note` out and wrote its remark at the end of
-    the summary after "Note:". The summary is split there and the check does not fail. The
-    schema the model is shown names `note` as required, so that it writes the key at all."""
+    """On 2026-11-27 the model left `note` out and wrote its remark at the end of the summary,
+    after "Note:". The summary is split there and the check does not fail. The schema the
+    model is shown names `note` as required, so that it writes the key at all."""
     from types import SimpleNamespace
 
     from calu.checkers.result_checker import ResultReview, ResultVerdict, _require_note

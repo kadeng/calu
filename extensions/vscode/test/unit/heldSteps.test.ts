@@ -1,6 +1,6 @@
 // This file tests the steps calu holds back while a decision is open (`step.held`, PLAN D237
-// (6)), the folding of finished subagents in the tab bar, the second line of the session
-// dropdown, stale sessions, and the status bar item.
+// (6)). It also tests the folding of finished subagents in the tab bar, the second line of the
+// session dropdown, stale sessions and the status bar item.
 import { describe, expect, it } from 'vitest';
 import { foldTabs, heldByAgent, otherOpenEscalations, heldTools, sessionMenu, statusBarEntry, tabList, waitingElsewhere, type TabView } from '../../src/shared/chatModel';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';

@@ -241,9 +241,9 @@ export type Item =
       images: ImageView[];
       /**
        * Number of the turn the message belongs to: `turnBase + turnCount + 1` when the message
-       * arrived, which is the conversation's own number once the recorded history was read
-       * (`ViewState.turnBase`), and a count over the turns this view saw before that. For
-       * `rewindBefore` / `forkBefore`; the host prefers the turn it finds for `uuid` in the
+       * arrived. After the recorded history was read, this is the conversation's own number
+       * (`ViewState.turnBase`). Before that, it counts the turns this view saw. For
+       * `rewindBefore` / `forkBefore`, the host prefers the turn it finds for `uuid` in the
        * recorded history.
        */
       turn: number;
@@ -1226,10 +1226,10 @@ function confirmComment(state: ViewState, message: { text: string; turn: number;
 }
 
 /**
- * Append an item to an agent's list (copy-on-write). Above `MAX_ITEMS_PER_AGENT` the oldest
- * items are dropped together with the tools and escalations that only they referenced; a
- * leading "launch" item (subagent instructions) is always kept as the first item. An unknown
- * subagent key gets a placeholder agent (see `ensureAgent`), so its tab exists.
+ * Append an item to an agent's list (copy-on-write). Above `MAX_ITEMS_PER_AGENT`, the oldest
+ * items are dropped. So are the tools and escalations that only they referenced. A leading
+ * "launch" item (subagent instructions) is always kept as the first item. An unknown subagent
+ * key gets a placeholder agent (see `ensureAgent`), so its tab exists.
  *
  * @param state The current state (not modified).
  * @param key The list to append to; created if missing.

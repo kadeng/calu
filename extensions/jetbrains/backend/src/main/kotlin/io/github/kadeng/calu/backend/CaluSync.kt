@@ -157,8 +157,8 @@ class CaluSync(
     /** Start: listen to the bridge and to local file changes, and publish the status. */
     fun start() {
         scope.launch { sync.status.collect { controller.dispatch("ui.sync", syncEvent(it)) } }
-        // A conflict resolved in the dialog, by "Sync now" or on the other side closes its
-        // notification, and its line in the transcript is marked "resolved" (it stays).
+        // A conflict resolved in the dialog, by "Sync now" or on the other side, closes its
+        // notification. Its line in the transcript is marked "resolved" and stays.
         scope.launch {
             var before = emptySet<String>()
             sync.status.map { it.conflicts.toSet() }.distinctUntilChanged().collect { open ->
@@ -179,8 +179,9 @@ class CaluSync(
         bus.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) = onVfsEvents(events)
         })
-        // A hold kept from before a restart ends when the chat learns that its turn is over:
-        // after an attach (the snapshot's state) or a new session list, not only at a session event.
+        // A hold kept from before a restart ends when the chat learns that its turn is over.
+        // The chat learns it after an attach (the snapshot's state) or a new session list, not
+        // only at a session event.
         scope.launch {
             controller.updates().collect { update ->
                 val method = (update as? io.github.kadeng.calu.chat.ChatUpdate.Event)?.event?.method

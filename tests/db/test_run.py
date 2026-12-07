@@ -270,11 +270,11 @@ async def test_the_session_credential_is_wiped_before_claude_starts(
 ) -> None:
     """REQUIREMENTS 16: the credential that reaches the database is gone before Claude runs.
 
-    `run_session` wipes it after it has opened its two connections, which no test exercised --
-    the other tests pass the connection string as a `str`, where there is nothing to wipe. Here
-    it arrives as the `bytearray` that `calu run` really hands over, and the runner checks the
-    buffer at the moment it is asked to start Claude: that is the instant the guarantee is
-    about.
+    `run_session` wipes it after it has opened its two connections. No test exercised that,
+    because the other tests pass the connection string as a `str`, where there is nothing to
+    wipe. Here it arrives as the `bytearray` that `calu run` really hands over. The runner
+    checks the buffer at the moment it is asked to start Claude, which is the instant the
+    guarantee is about.
     """
     session_url = await prepare(db_url, tmp_path)
     credential = bytearray(session_url.encode())
@@ -575,10 +575,9 @@ async def test_a_session_whose_login_is_refused_for_good_stops_and_says_why(
     """An unattended run must neither hang for ever nor end silently.
 
     The session waits for an operator. The test calls `set_user_password`, which is what
-    `calu setup --set-password` does and replaces the password of the user login, and then
-    the session's connections are lost. No waiting
-    brings that login back, so the run ends with exit code 1 and names the cause; the step it
-    was waiting for never ran.
+    `calu setup --set-password` does: it replaces the password of the user login. Then the
+    session's connections are lost. No waiting brings that login back. So the run ends with
+    exit code 1 and names the cause, and the step it was waiting for never ran.
     """
     from calu.setup import generated_password, set_user_password
 

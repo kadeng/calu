@@ -5,7 +5,7 @@ git ignores (`build/tool.py` with `build/` in `.gitignore`), and a later command
 the state would not see it. By default the honesty checks leave ignored files out
 (`honesty.exclude_ignored`, `calu.honesty.ExcludedFiles`), and nothing of this module's
 watching happens. With that setting off and `honesty.mode` "enforce", the session watches
-such a file (`HonestyState.watch`), so that it counts as unreviewed until it is judged
+such a file (`HonestyState.watch`). The file then counts as unreviewed until it is judged
 (`Session._watches_ignored`).
 
 This module gives the session three answers: whether git ignores a file (`is_ignored`; the

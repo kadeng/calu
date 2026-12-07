@@ -185,11 +185,11 @@ class Secrets:
     ) -> Secrets:
         """Collect the secret values that are present in the process environment.
 
-        Collected are the values of the variables in `names` (the variables calu hides from
-        Claude Code: provider keys, the names of calu's env file, `hidden_env`), the values of
-        every variable whose name says that it holds a credential (a KEY, TOKEN, SECRET,
-        PASSWORD or CREDENTIAL word in its name), and the password of every variable whose
-        value is a URL with `user:password@`.
+        It collects the values of the variables in `names` (the variables calu hides from
+        Claude Code: provider keys, the names of calu's env file, `hidden_env`). It also
+        collects the values of every variable whose name says that it holds a credential (a
+        KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL word in its name), and the password of
+        every variable whose value is a URL with `user:password@`.
 
         Args:
             names: Names of variables whose values are secret whatever they are called.

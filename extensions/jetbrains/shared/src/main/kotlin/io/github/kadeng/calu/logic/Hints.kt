@@ -1,7 +1,7 @@
 /**
- * Setup hints of the chat view (no IntelliJ Platform import): what is missing for the chat to
- * work and which button fixes it. The host side of the plugin computes them and sends them to
- * the view with `ui.hints`.
+ * The setup hints of the chat view (no IntelliJ Platform import). A hint says what is missing
+ * for the chat to work and which button fixes it. The host side of the plugin computes them
+ * and sends them to the view with `ui.hints`.
  *
  *     calu not found            -> "calu-missing"   button: Open settings (set the calu command)
  *     claude not found          -> "claude-missing" button: How to install (opens the docs)

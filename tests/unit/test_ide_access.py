@@ -94,8 +94,8 @@ async def test_a_held_login_comes_first(tmp_path: Path):
 async def test_a_place_file_with_a_password_comes_before_the_user_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """An empty user password as root (`sudo calu setup --no-password`): the place file
-    publishes the user login, and nothing is asked."""
+    """As root, an empty user password (`sudo calu setup --no-password`) makes the place file
+    publish the user login, and nothing is asked."""
     shared = Target.parse("postgresql://calu_admin:published@db.example:5432/calu")
     monkeypatch.setattr(access_module, "shared_login", lambda: shared)
     access = Access(store_with(tmp_path, user="pw"))
@@ -168,7 +168,7 @@ async def test_the_logins_of_an_earlier_calu_give_the_no_database_message(
 async def test_with_only_roots_place_file_the_password_logs_in_as_calu_admin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """A user of root's calu: no entry of their own, so the editor asks; the typed password
+    """A user of root's calu has no entry of their own, so the editor asks. The typed password
     is the password of `calu_admin` at the place file's database, and nothing is stored."""
     root_place(monkeypatch)
     store = CredentialStore(tmp_path / "credentials.json", kdf=TEST_KDF)
@@ -251,7 +251,7 @@ async def test_a_stored_login_the_database_refuses_is_called_outdated(
 async def test_a_typed_password_the_database_refuses_is_a_wrong_or_blank_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Only root's place file: the database checks the typed password itself."""
+    """Only root's place file is used, so the database checks the typed password itself."""
     root_place(monkeypatch)
     refusing_database(monkeypatch)
     access = Access(CredentialStore(tmp_path / "credentials.json", kdf=TEST_KDF))

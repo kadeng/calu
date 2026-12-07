@@ -11,9 +11,9 @@
 
 Every read and write of a file names it relative to an open directory descriptor, so that a
 directory which is replaced by a link while a request runs cannot lead it out of the project.
-The listing (the walk, git and its existence checks) works on paths: a directory swapped for
-a link during a listing can add names from outside to it, never their contents, which are
-read through the descriptors (`describe`). Nothing here needs more rights than the user who
+The listing (the walk, git and its existence checks) works on paths. A directory swapped for
+a link during a listing can add names from outside to it, but never their contents: those
+are read through the descriptors (`describe`). Nothing here needs more rights than the user who
 started the bridge has. All methods block: call them from a worker thread. The rules that need
 no file access are in `calu.ide.files`, the contract in
 `agent/records/notes/jetbrains-sync-spec.md`.
@@ -682,9 +682,9 @@ class Tree:
 
         Side effects: on success one `rename` replaces the target (a reader sees the old or
         the new content) and the temporary file's place is closed. On any failure the
-        temporary file is discarded and the target is untouched, unless the failure comes
-        after the rename (reading the new file's state): then the new content is in place
-        although the request reports `IO_ERROR`.
+        temporary file is discarded and the target is untouched. The exception is a failure
+        after the rename, while the new file's state is read: then the new content is in
+        place, although the request reports `IO_ERROR`.
 
         Args:
             temp: The temporary file with the whole content.

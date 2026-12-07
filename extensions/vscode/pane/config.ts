@@ -1,12 +1,12 @@
 /**
- * What the browser pane was opened with: the key of a `calu web` login in this origin and the
- * parts of the address's fragment. Pure apart from the storage it is given.
+ * The pane's configuration: the key of a `calu web` login in this origin and the parts of the
+ * address's fragment. Its functions are pure apart from the storage they are given.
  *
  *     /pane#dir=/home/me/project&session=4f1c  ──readPaneConfig──►
  *         {key: "", dir: "/home/me/project", session: "4f1c"}
  *     ──keptFragment──►  "#dir=%2Fhome%2Fme%2Fproject&session=4f1c"
  *
- * A pane in a frame of another site gets neither the cookie nor the key of a login; it asks for
+ * A pane in a frame of another site gets neither the cookie nor the key of a login. It asks for
  * the password of `calu web` and sends it in its WebSocket's subprotocol (`loginProtocols`).
  * The password stays in the page's memory and is never stored (PLAN.md D279).
  */

@@ -429,9 +429,9 @@ async def test_a_message_to_a_subagent_needs_both_an_id_and_a_text(capsys):
 def console_commands() -> list[str]:
     """Return every command `Console.line` answers, read out of its own `match` statement.
 
-    The list used to be written out by hand here, and a command missing from `/help` is a
-    command nobody finds -- `/why`, which is what an escalation is decided from, was missing
-    once. A hand-written list cannot catch the next one, so the arms of the `match` are parsed
+    The list used to be written out by hand here. A command missing from `/help` is a command
+    nobody finds: `/why`, which is what an escalation is decided from, was missing once. A
+    hand-written list cannot catch the next one, so the arms of the `match` are parsed
     instead: `case "/why":` and `case "/allow" | "/deny":` both contribute their literals.
 
     Returns:

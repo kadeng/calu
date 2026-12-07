@@ -221,7 +221,7 @@ class ArcClient:
         room = next(r for r in rooms if r.name == self.channel)
         snapshot.topic = room.topic
         member = mine.get(room.name)
-        # Direct messages only where the person sent or received them.
+        # A direct message is shown only where the person sent or received it.
         snapshot.messages = await self.store.tail(
             room.name, SCROLLBACK, viewer=member.id if member else None
         )

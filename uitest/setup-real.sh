@@ -22,7 +22,7 @@
 #   ~/.claude/settings.json    (mode 600)  its `env` block: Claude Code reads it itself
 #
 # Both are needed. calu blanks every variable of its env file in the environment it hands to
-# Claude Code, so a key that is only there never reaches Claude Code; Claude Code's own
+# Claude Code. A key that is only there never reaches Claude Code. Claude Code's own
 # settings are the machine's set-up, which calu neither checks nor changes.
 #
 # What it does:
