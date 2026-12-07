@@ -537,19 +537,17 @@ use several clients at once.
 
 <img src="docs/assets/calu_vscode_screen.jpg" width="90%" alt="Calu in VSCode">
 
-- The [VSCode extension](extensions/vscode) shows the chat next to the code. It has
-   a tab for each subagent, a diff for every edit, approval cards, comments on lines,
-   questions about code, the checkers' instructions and all settings. It works in
-   Remote-SSH, WSL and dev container windows.
+- The [VSCode extension](extensions/vscode) is the recommended full fledged UI, including for multi-agent sessions. It shows agent chats (one per top level dir in the Workspace) next to the code. It has a tab for each subagent, a diff for every edit, approval cards, comments on lines,
+questions about code, editable checker' instructions and all settings. It works in Remote-SSH, WSL and dev container windows.
 - The web interface (`calu web`) has the chat, the configuration, the sessions of every
-   machine and the steps that wait for you.
+   machine and the steps that wait for you. May even be used across machines for cloud-based
+   setups.
 - The terminal command `calu attach` opens a full-screen client. It also has a line client
    for pipes.
-- The [Android app](extensions/android) shows the steps that wait for you. It is a
-   first version and has run only in an emulator.
-- The [PyCharm plugin](extensions/jetbrains) is still unstable.
-- The command `calu acp` connects ACP editors such as Zed and Neovim. This adapter is
-   experimental.
+- The [Android app](extensions/android) is designed to allow you to unblock coding sessions
+while your're away from your computer. Not manually tested yet.
+- A [PyCharm plugin](extensions/jetbrains) exists but is not properly tested yet.
+- The command `calu acp` connects ACP editors such as Zed and Neovim. Experimental, not recommended for use.
 
 The VSCode extension is not on a marketplace yet, so you build it yourself:
 
@@ -565,25 +563,16 @@ Run "Extensions: Install from VSIX…" in VSCode 1.106 or newer and choose `calu
 <details>
 <summary><b>Cost, and what you give up</b></summary>
 
-- Calu makes one checker model call for every step that no allow rule covers. The step
-   waits for the answer.
 - The checker agents and the honesty checks are usually cheap compared with the main
    coding session and its subagents. A check covers a single step or a single changed
    function, and most checks run on a small model.
-- Coding with all checks on is slower than coding with none, because each checked step
-   waits for an answer. It is still considerably faster than a session in which a person
-   reads every line and approves every step.
-- The checker agents and code honesty enforcement are optional. You can switch each of
-   them on or off at any time.
+- Coding with all checks on is of course slower than coding with none, because each checked step
+   waits for an answer. It is still much faster than a session in which a person
+    approves every step, and also arguably safer. You can still disable checkers for speed, and you **should** still think and participate.
 - The checkers need their own API key, because a Claude subscription does not cover them.
    Claude Haiku is the default model. Other providers work too, and so does a local model
-   ([models and keys](DOCUMENTATION.md#models-and-keys)).
-- Calu needs a PostgreSQL database and a server process. Docker can start the database.
-- You work in Calu's clients and not in Claude Code's terminal UI. Calu refuses the
-   permission modes `plan`, `dontAsk` and `bypassPermissions`.
-- Sessions run on Linux and WSL2. Support for macOS comes later.
-- Calu is alpha software. The [documentation](DOCUMENTATION.md) lists the features
-   that are experimental.
+   ([models and keys](DOCUMENTATION.md#models-and-keys)). Claude's Ultra subscription
+   currently gives you monthly credits you can use for this 
 
 </details>
 
@@ -591,10 +580,10 @@ Run "Extensions: Install from VSIX…" in VSCode 1.106 or newer and choose `calu
 
 | Document | Content |
 |---|---|
-| [DOCUMENTATION.md](DOCUMENTATION.md) | It covers installation, concepts, tasks and the reference. |
 | [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) | It explains code honesty with examples and diagrams. |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | It lists every setting. |
 | [docs/TESTING.md](docs/TESTING.md) | It describes how Calu is tested. |
+| [DOCUMENTATION.md](DOCUMENTATION.md) | Reference docs that go beyond this Readme. |
 
 ## Licence
 
