@@ -1541,9 +1541,9 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
 
     - the diff text is every line after the first line with a `<<` plus every file the
       splitter resolved as a redirect, as an argument of the diff tool or of git, as an
-      argument of a `cat` (`cat x | patch`) or as an option's value; an unresolved `<`
-      redirect, or an unresolved argument of the diff tool or of git (a variable, an
-      unmatched glob), leaves the diff unchecked;
+      argument of a `cat` (`cat x | patch`) or as an option's value. Any of these that
+      cannot be resolved (a variable, an unmatched glob) leaves the diff unchecked: a `<`
+      redirect, an argument of the diff tool, of git or of `cat`, or an option's value;
     - the header paths are those of `+++` lines, of `---` and context-diff `***` lines whose
       next line is `+++` or `---`, of `diff --git`, `rename from`/`rename to` and
       `copy from`/`copy to` lines, quotes removed, each distinct path once;
@@ -1623,7 +1623,16 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
             continue
         for candidate in used.paths:
             if candidate is None:
-                if used.via.startswith(("redirect <", "argument of patch", "argument of git")):
+                if used.via.startswith(
+                    (
+                        "redirect <",
+                        "argument of patch",
+                        "argument of gpatch",
+                        "argument of git",
+                        "argument of cat",
+                        "value of an option",
+                    )
+                ):
                     found.unchecked = f"`{used.raw}` ({used.via}) cannot be resolved"
                 continue
             if str(candidate).startswith(NEVER_READ) or candidate in sources:
