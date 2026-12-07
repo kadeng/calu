@@ -692,7 +692,9 @@ class Console:
         """Send a comment on a range of lines of a project file.
 
         The client reads the file itself, because the protocol carries the text of the
-        document, not a path the session would open (`comment.add`).
+        document, not a path the session would open (`comment.add`). PATH is normally
+        relative to the project directory, but it is not checked: a file anywhere this client
+        can read is read, and its whole content is sent to the session as `after_text`.
 
         Args:
             rest: "PATH FROM TO TEXT".

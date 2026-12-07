@@ -284,7 +284,8 @@ def calu_install(
 
     Raises:
         ContainerError: If calu has to be installed and no ref or no reachable source is
-            known; the message names `--calu-ref` and `--calu-source`.
+            known; the message names the option that supplies it (`--calu-ref`, or
+            `--calu-source` for a source the container cannot reach).
     """
     if ref is None and host.commit is not None and container.calu == host.line():
         return CaluInstall(note=f"{container.name} has the host's calu ({container.calu})")

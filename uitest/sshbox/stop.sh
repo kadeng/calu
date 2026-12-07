@@ -18,6 +18,9 @@ if [ "${1:-}" = "--remove" ]; then
         exit 0
     fi
     docker network disconnect "$NET" "$DESKTOP" >/dev/null 2>&1 || true
-    docker network rm "$NET" >/dev/null 2>&1 || true
-    echo "$NAME and $NET removed"
+    if docker network rm "$NET" >/dev/null 2>&1; then
+        echo "$NAME and $NET removed"
+    else
+        echo "$NAME removed; $NET kept (another container is still connected, or it is gone)"
+    fi
 fi

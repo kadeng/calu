@@ -410,6 +410,24 @@ async def test_a_denied_step_is_shown_as_a_failed_tool_call() -> None:
     await run_adapter(calu, body)
 
 
+async def test_an_unclean_honesty_state_tells_the_editor_that_steps_are_refused() -> None:
+    calu = FakeCalu({"state.get": {"state": "running", "calu_session_id": "s1"}})
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        for mode in ("enforce", "enforce-commit"):
+            await h.adapter.on_event(
+                "honesty.update", {"mode": mode, "baseline": "abc", "unreviewed_count": 2}
+            )
+        updates = await h.editor.wait_updates(2)
+        texts = [update["content"]["text"] for update in updates]
+        assert all("refused or escalated until this is settled" in text for text in texts)
+        assert "Commands that execute project code and commits" in texts[0]
+        assert "commands run" in texts[1]
+
+    await run_adapter(calu, body)
+
+
 async def test_an_escalation_asks_the_editor_and_passes_the_answer_on() -> None:
     calu = FakeCalu({"state.get": {"state": "escalated", "calu_session_id": "s1"}})
 

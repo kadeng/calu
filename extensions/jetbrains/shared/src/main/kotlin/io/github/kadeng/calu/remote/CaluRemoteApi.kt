@@ -221,8 +221,10 @@ interface CaluRemoteApi : RemoteApi<Unit> {
     suspend fun getSettings(projectId: ProjectId): PluginSettingsDto
 
     /**
-     * Store the editor-side settings. Side effect: if what decides how calu is reached changed,
-     * the bridge is stopped and started with the new settings.
+     * Store the editor-side settings and count them as approved for launching calu in this IDE,
+     * as an approval request answered with "approve" would. Only the settings page, where the
+     * person sees and saves them, may call it. Side effect: if what decides how calu is reached
+     * changed, the bridge is stopped and started with the new settings.
      *
      * @param projectId The project.
      * @param settings The new settings.

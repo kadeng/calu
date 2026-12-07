@@ -188,6 +188,15 @@ class SynchronizerTest {
         assertEquals("r\n", get("r.py"))
     }
 
+    @Test fun `a remote change above this side's file limit is not downloaded and is noted`() = runBlocking {
+        val bridge = FakeFsBridge(mapOf("a.py" to "v1\n"))
+        val s = sync(bridge)
+        s.connect(caps)
+        s.remoteChanged(bridge.change("big.txt", "x".repeat(600)))
+        assertNull(get("big.txt"))
+        assertTrue(s.status.value.notes["big.txt"]!!.contains("larger"), s.status.value.notes.toString())
+    }
+
     @Test fun `a path the bridge reports as skipped is listed at once and the local copy stays`() = runBlocking {
         val bridge = FakeFsBridge(mapOf("a.py" to "v1\n", "big.bin" to "small\n"))
         val s = sync(bridge)

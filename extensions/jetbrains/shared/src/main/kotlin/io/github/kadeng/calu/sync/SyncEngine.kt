@@ -147,7 +147,7 @@ interface SyncEngine {
  * @property paths the path rules; `paths.caseInsensitiveLocal` switches the collision check on.
  * @property maxFileBytes per-file limit: [decide] and [plan] skip a one-sided change of a file
  *   above it (`Skip(TOO_LARGE)`). [onRemoteChanged] and [onLocalSaved] get no size and do not
- *   apply it.
+ *   apply it; the `Synchronizer` checks the size of a download itself before it writes.
  * @property maxMergeBytes merge limit: if both sides changed a file and the larger of the two
  *   versions is above it, the result is `Conflict(TOO_LARGE)` instead of `Merge`.
  */

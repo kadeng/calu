@@ -713,7 +713,8 @@ async def changeset(cwd: Path, command: str) -> Changeset:
     Runs `git rev-parse`, then `git diff --stat` and `git diff` with a configuration of calu's
     own (module docstring), in the repository of `cwd`. For `-a` it also runs `git config`
     (`_mirrored_core`), then `git diff --name-only` and `git check-attr` (`_refuse_filtered`).
-    Never raises: a missing git, a directory
+    Under root the git calls run as the session user with a filtered environment. Raises only
+    UnicodeEncodeError for a lone surrogate in `command`. A missing git, a directory
     that is no repository, a timeout and a line that is no plain commit come back as a result
     with `problem` set, which the caller must not hand to a model as if it were the change.
 
