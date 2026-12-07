@@ -312,8 +312,8 @@ async def test_a_deny_match_is_recorded_as_the_rules_outcome(tmp_path: Path):
     ],
 )
 def test_a_deny_rule_is_not_sidestepped_by_a_prefix(tmp_path: Path, command: str) -> None:
-    """D145: deny rules are anchored, and an assignment, a wrapper or a path took a command
-    past them -- the "always ask" of `sudo` and force pushes did not hold."""
+    """D145: deny rules are anchored. An assignment, a wrapper or a path took a command past
+    them, so the "always ask" of `sudo` and force pushes did not hold."""
     outcome = default_rules(tmp_path).evaluate(bash(command))
     assert outcome.ask, f"{command!r} must wait for a person"
     assert not outcome.allowed
@@ -364,8 +364,8 @@ def test_a_grep_of_the_project_asks_when_it_would_read_a_protected_file(tmp_path
 
 
 def test_a_git_ignored_protected_file_does_not_make_a_grep_ask(tmp_path: Path) -> None:
-    """D146: Claude Code's Grep skips git-ignored files (measured), and so does the check --
-    otherwise every search of a project with an ignored `.env` would wait for a person.
+    """D146: Claude Code's Grep skips git-ignored files (measured), and so does the check.
+    Otherwise every search of a project with an ignored `.env` would wait for a person.
 
     Runs `git init` in a temporary directory."""
     import subprocess
@@ -506,7 +506,7 @@ def test_a_worktree_is_judged_like_the_project_it_checks_out(tmp_path: Path) -> 
 
 def test_a_monitor_command_meets_the_same_rules_as_bash(tmp_path: Path) -> None:
     """D156: `Monitor` runs its `command` in the same shell as Bash (CLI 2.1.319), but the
-    rules only looked at tools named Bash -- `Monitor(command="sudo ...")` skipped them."""
+    rules only looked at tools named Bash. `Monitor(command="sudo ...")` skipped them."""
     from calu.checkers.policy import Route, ToolPolicy
 
     (tmp_path / ".env").write_text("K=1\n", encoding="utf-8")
@@ -558,7 +558,7 @@ def test_a_command_that_only_mentions_calu_is_not_refused(tmp_path: Path) -> Non
 
 def test_designsync_uploads_meet_the_read_deny_list(tmp_path: Path) -> None:
     """D165: DesignSync reads `localDir` and each `localPath` from disk and uploads them to
-    claude.ai -- a read the read deny list never saw."""
+    claude.ai. The read deny list never saw that read."""
     (tmp_path / "keys").mkdir()
     (tmp_path / "keys" / "server.pem").write_text("k\n", encoding="utf-8")
     (tmp_path / "ui").mkdir()
@@ -638,7 +638,7 @@ def test_a_search_of_an_ignored_directory_or_a_nested_repository_is_checked(
     tmp_path: Path,
 ) -> None:
     """D168 (found in review): git's list is empty for an ignored directory and stops at a
-    nested repository, but ripgrep reads both -- such a Grep was allowed without any check.
+    nested repository, but ripgrep reads both. Such a Grep was allowed without any check.
 
     Runs git in a temporary repository."""
     import subprocess
@@ -784,7 +784,7 @@ def test_a_container_command_on_calus_database_asks(
 
 def test_an_uninitialised_submodule_does_not_recurse(tmp_path: Path) -> None:
     """D172 (second review): git lists `./` inside an empty submodule, which was listed again
-    until RecursionError -- so every search of such a project asked.
+    until RecursionError. So every search of such a project asked.
 
     Runs git (`init`, `submodule`, `commit`) in temporary repositories."""
     import subprocess
@@ -965,8 +965,8 @@ def test_a_secret_in_an_uninitialised_submodule_is_not_skipped(tmp_path: Path) -
 
 
 def test_diffs_are_stripped_the_way_the_tool_strips_them(tmp_path: Path) -> None:
-    """D173: D172 checked every suffix of a diff path -- slow on big diffs and wrong for a
-    nested `docs/CLAUDE.md`; quoted names, `git apply` from stdin and heredocs were missed."""
+    """D173: D172 checked every suffix of a diff path. That was slow on big diffs and wrong for
+    a nested `docs/CLAUDE.md`. Quoted names, `git apply` from stdin and heredocs were missed."""
     import time
 
     (tmp_path / "nested.diff").write_text(
@@ -985,7 +985,7 @@ def test_diffs_are_stripped_the_way_the_tool_strips_them(tmp_path: Path) -> None
     ):
         assert rules.evaluate(bash(command, str(tmp_path))).ask, command
     # D174: the strip level is no longer guessed, so a nested docs/CLAUDE.md asks as if it were
-    # the root one -- a deliberate false positive, in the safe direction.
+    # the root one. This is a deliberate false positive, in the safe direction.
     for command in ("git apply nested.diff", "patch -p1 < nested.diff"):
         assert rules.evaluate(bash(command, str(tmp_path))).ask, command
     big = "".join(

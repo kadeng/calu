@@ -167,9 +167,9 @@ class ChatControllerTest {
     @Test
     fun `ssh mode - after a dropped connection the controller attaches again`() = runBlocking {
         val counter = java.io.File(tmp, "count").apply { writeText("") }
-        // Each connection is a new bridge process, as over SSH; the first one ends after eight
+        // Each connection is a new bridge process, as over SSH. The first one ends after eight
         // answers. The scripted bridge keeps no session between processes, so the second attach
-        // finds an empty session. The test checks only that the controller attaches again; it
+        // finds an empty session. The test checks only that the controller attaches again. It
         // does not check the transcript or the `after_seq` of the second attach.
         val ssh = script(
             "ssh",

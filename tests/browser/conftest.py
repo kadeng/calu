@@ -44,8 +44,8 @@ async def page() -> AsyncIterator[Any]:
 def _under_the_policy(page: Any) -> Any:
     """Make `page.wait_for_function` work under the interface's Content-Security-Policy.
 
-    Playwright evaluates a plain expression with `eval` inside the page, which the policy
-    forbids (no `unsafe-eval`), and the tests are to run under the real policy, not around it.
+    Playwright evaluates a plain expression with `eval` inside the page. The policy forbids
+    that (no `unsafe-eval`). The tests run under the real policy, not around it.
     A function is compiled by the browser's debugger instead, so an expression is wrapped into
     one: `"a === b"` becomes `"() => (a === b)"`.
 
@@ -86,7 +86,7 @@ async def serve(app: Any) -> AsyncGenerator[str]:
     """
     import uvicorn
 
-    # No lifespan: the application has no startup or shutdown handlers, and leaving it on makes
+    # No lifespan: the application has no startup or shutdown handlers. Leaving it on makes
     # the shutdown log a cancelled lifespan receive.
     config = uvicorn.Config(
         app, host="127.0.0.1", port=0, log_level="warning", access_log=False, lifespan="off"

@@ -130,11 +130,11 @@ async def add_project(
     refers to.
 
     With the "proxy" policy, the new project is given `DEFAULT_ALLOWED_DOMAINS` as its starter
-    list in `claude.sandbox.allowed_domains` (agent/records/PLAN.md D45). That is written into
-    the project's settings rather than applied silently at load time, so `calu config get --project`
-    shows it and `calu config add|remove claude.sandbox.allowed_domains` edits it. Without it
-    "proxy" would mean the same as "none" -- an empty allow list reaches nothing -- and every
-    package install in a new project would fail.
+    list in `claude.sandbox.allowed_domains` (agent/records/PLAN.md D45). That list is written
+    into the project's settings, not applied silently at load time. So the setting shows in
+    `calu config get --project`. `calu config add|remove claude.sandbox.allowed_domains` edits it.
+    Without it, "proxy" would mean the same as "none": an empty allow list reaches nothing, and
+    every package install in a new project would fail.
 
     Args:
         db: A connection of the database owner.

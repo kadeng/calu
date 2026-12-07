@@ -434,9 +434,10 @@ private val NUMBER_TEXT = Regex("^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$")
  * @return `Ok`: a boolean (`TOGGLE`), a number (`NUMBER`; a whole number is written without a
  *   decimal point), a list of the non-empty trimmed lines (`LIST`), the parsed JSON (`JSON`),
  *   the text as entered (`MARKDOWN`), else the trimmed text; JSON null for an empty input of a
- *   nullable setting, except a `LIST` setting, whose empty input gives an empty array. `Error` for a number that is not one, a decimal where a whole number is
- *   needed, a value outside `choices`, invalid JSON, or an empty input of a `NUMBER` or `JSON`
- *   setting that cannot be empty.
+ *   nullable setting, except a `LIST` setting, whose empty input gives an empty array. `Error`
+ *   for a number that is not one, a decimal where a whole number is needed, a value outside
+ *   `choices`, invalid JSON, or an empty input of a `NUMBER` or `JSON` setting that cannot be
+ *   empty.
  */
 fun parseControlValue(row: SettingsRowView, input: String): ParsedValue {
     if (row.control == ControlKind.TOGGLE) return ParsedValue.Ok(JsonPrimitive(input == "true"))

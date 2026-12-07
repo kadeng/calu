@@ -1,6 +1,6 @@
 // Remembered sessions (requirement 88, agent/records/notes/vscode-multi-root-design.md,
-// "Remembered sessions"): the pure parts. Why a reattach failed, the text of the
-// "reattach-failed" card, its buttons, and when the chat counts as asking.
+// "Remembered sessions"): the pure parts. The tests cover why a reattach failed, the text of
+// the "reattach-failed" card, its buttons and when the chat counts as asking.
 import { describe, expect, it } from 'vitest';
 import { REATTACH_CARD, asksAboutSession, setupCards } from '../../src/shared/chatModel';
 import { buildHints, reattachMessage, reattachProblem } from '../../src/shared/hints';

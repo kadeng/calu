@@ -1,7 +1,7 @@
 /**
- * Types of the bridge protocol: what the extension asks `calu ide` and what `calu ide` tells the
- * extension (agent/records/notes/vscode-extension-spec.md, sections 2 and 6). Hand-written; the session
- * protocol that the bridge relays is in `protocol.generated.ts`.
+ * The types of the bridge protocol. They say what the extension asks `calu ide` and what
+ * `calu ide` tells the extension (agent/records/notes/vscode-extension-spec.md, sections 2 and 6).
+ * Hand-written. The session protocol that the bridge relays is in `protocol.generated.ts`.
  *
  *     extension --request--> calu ide            ide.* and session.call {method, params}
  *     extension <--notification-- calu ide       session.event {method, params}, ide.link, ide.log,
@@ -336,8 +336,8 @@ export interface IdeTemporaryRule {
 }
 
 /**
- * Params of `ide.question.ask`: a question about the code, answered by a read-only Claude Code
- * session of the bridge (agent/records/notes/code-question-design.md).
+ * Params of `ide.question.ask`. A read-only Claude Code session of the bridge answers a question
+ * about the code (agent/records/notes/code-question-design.md).
  */
 export interface IdeQuestionAskParams {
   /** The user's question. */
@@ -409,8 +409,8 @@ export type LookupResult =
   | { text: string };
 
 /**
- * A parameter that requests using stored data accept. Other clients send it; the extension
- * does not: it sends `ide.unlock` once instead (see `BridgeError.NEEDS_PASSWORD`).
+ * A parameter that the requests using stored data accept. Other clients send it. The extension
+ * does not. It sends `ide.unlock` once instead (see `BridgeError.NEEDS_PASSWORD`).
  */
 interface WithPassword {
   /** Password of the credential named by error -32010. */
@@ -540,10 +540,11 @@ export interface BridgeNotifications {
 export type LinkState = 'attached' | 'reconnecting' | 'lost';
 
 /**
- * Why the bridge gave up the connection (`ide.link lost` `cause`, set by `calu.ide.link`):
- * "unreachable" nothing answers at the session's address (its process or its server stopped,
- * or the network is down); "revoked" the token was revoked; "refused" the session refused the
- * connection; "closed" the session closed every new connection.
+ * The reason the bridge gave up the connection (`ide.link lost` `cause`, set by
+ * `calu.ide.link`). The values are: "unreachable", nothing answers at the session's address (its
+ * process or its server stopped, or the network is down); "revoked", the token was revoked;
+ * "refused", the session refused the connection; "closed", the session closed every new
+ * connection.
  */
 export type LostCause = 'unreachable' | 'revoked' | 'refused' | 'closed';
 

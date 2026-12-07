@@ -1,7 +1,7 @@
 /**
- * The pure parts of the offer "Set up running and debugging on <host>" (SSH mode): which
- * server PyCharm's SSH interpreter connects to, the command that guesses the Python on the
- * server, and the checks of the path the user confirms.
+ * The pure parts of the offer "Set up running and debugging on <host>" (SSH mode). They decide
+ * which server PyCharm's SSH interpreter connects to, which command guesses the Python on the
+ * server, and how the path the user confirms is checked.
  *
  *     plugin settings ──sshDestination──► alias, user?      `ssh -G` output ──parseSshDump──► user, port
  *     ssh <host> pythonGuessCommand(dir) ──parsePythonGuess──► "/home/dev/project/.venv/bin/python"
@@ -75,10 +75,10 @@ fun sshEndpoint(setting: String, dump: String?, localUser: String): SshEndpoint 
 const val PYTHON_GUESS_MARK: String = "calu-python:"
 
 /**
- * Build the remote command that guesses the Python of the project on the server: the
- * project's virtual environment (`.venv`, `venv`) if it has one, else `python3`, else `python`
- * on the PATH of a non-interactive SSH command, else the newest `~/.local/bin/python3*` (where
- * uv installs its Pythons, which a non-interactive SSH command does not have on its PATH).
+ * Build the remote command that guesses the Python of the project on the server. It tries, in
+ * this order: the project's virtual environment (`.venv`, `venv`), `python3`, `python` on the
+ * PATH of a non-interactive SSH command, and the newest `~/.local/bin/python3*`. uv installs
+ * its Pythons there, and a non-interactive SSH command does not have that folder on its PATH.
  *
  * @param remoteDir The project directory on the server (absolute).
  * @return One POSIX shell command; it prints [PYTHON_GUESS_MARK] followed by the path, or

@@ -36,7 +36,7 @@ export interface SaveTarget {
  * waits for it, at most `READ_WAIT_MS`); after the save, one `session.call` goes to that pane's
  * bridge. Every save is sent while the pane's session is attached, whatever earlier answers
  * said. A failed request is logged. So is each change in the outcome of a bridge's answers
- * (`SaveReports`). Nothing is shown: a save never fails because of this.
+ * (`SaveReports`) is logged too. Nothing is shown: a save never fails because of this.
  *
  * @param target Names the pane of a file; `undefined` if no pane's folder holds it.
  * @param log Receives the log lines.

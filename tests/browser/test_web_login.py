@@ -99,8 +99,8 @@ class OtherServer:
 
 
 async def test_the_login_works_in_a_browser_and_no_other_port_can_use_it(db_url: str, page) -> None:
-    """End to end: the test logs in, lets a server on another port record the cookies that the
-    browser sends it, and replays one of them against calu web, which must refuse it."""
+    """End to end: the test logs in. A server on another port records the cookies that the
+    browser sends it. Then one of them is replayed against calu web, which must refuse it."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")

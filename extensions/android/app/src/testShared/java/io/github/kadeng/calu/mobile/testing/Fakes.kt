@@ -57,7 +57,7 @@ fun session(
 )
 
 /**
- * A scripted calu server: a [Herd] that keeps its lists in memory.
+ * The scripted calu server is a [Herd] that keeps its lists in memory.
  *
  * A test changes the server with [add] and [remove], which report to the watch as the real
  * bridge does, ends the connection with [fail], and reads what the app did from [resolved]
@@ -172,8 +172,8 @@ class FakeHerd(private val password: String? = null) : Herd {
 }
 
 /**
- * A scripted way to the server: each [open] gives the next herd of [herds], after the host
- * key check a real connection makes.
+ * The scripted way to the server gives the next herd of [herds] on each [open]. It makes the
+ * host key check that a real connection makes first.
  *
  * @param hostKey The fingerprint the server shows.
  * @param herds The connections to hand out, in order; a test adds more for reconnects.

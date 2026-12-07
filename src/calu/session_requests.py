@@ -206,9 +206,9 @@ async def claim(db: Db, hostname: str, os_user: str, pid: int) -> SessionRequest
 async def claim_served(db: Db, server_id: str, pid: int) -> SessionRequest | None:
     """Take the oldest recent pending request meant for a recorded server (D243).
 
-    The server's `servers` row names its host, OS user and projects directory. It gets the
-    requests its own relay filed, and the operators' requests of its host and user whose
-    directory is inside its projects directory or inside no other running server's
+    The server's `servers` row names its host, OS user and projects directory. The server gets
+    the requests its own relay filed. It also gets the operators' requests of its host and user
+    whose directory is inside its projects directory, or inside no other running server's
     (migration 0039). The caller still checks the resolved directory and refuses what is
     outside. Each request is claimed at most once.
 

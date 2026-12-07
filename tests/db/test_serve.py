@@ -223,7 +223,7 @@ async def test_only_recent_requests_for_this_host_and_user_are_claimed(db_url: s
 
 
 async def test_calu_start_as_a_process_gets_a_session_and_attaches(db_url: str, tmp_path: Path):
-    """The command a user runs: no address, no token, no password; then `/shutdown`."""
+    """The test runs the command as a user does: no address, token or password, then `/shutdown`."""
     session_url = await prepare(db_url, tmp_path)
     workspace = tmp_path / "project"
     workspace.mkdir()

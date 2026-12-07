@@ -11,9 +11,9 @@ The checkers are the rule-based fakes (`calu.testing`), so no checker API key is
                                           [--honesty track|enforce] [--trust-head]
 
 It creates a throwaway database on the test server, runs `calu setup` in it, runs one session
-and prints what the database holds afterwards; the database is dropped at the end -- but a run
-that is **interrupted** (Ctrl-C, a timeout around the command, a crash of the interpreter)
-leaves it behind, so they collect. `docker compose exec caludb psql -U calu_owner -d calu -c
+and prints what the database holds afterwards. The database is dropped at the end. A run that
+is **interrupted** (Ctrl-C, a timeout around the command, a crash of the interpreter) leaves it
+behind, so they collect. `docker compose exec caludb psql -U calu_owner -d calu -c
 "SELECT datname FROM pg_database WHERE datname LIKE 'calu_smoke%'"` lists them, and
 `DROP DATABASE <name> WITH (FORCE)` removes one; five had accumulated by the evening of
 2026-11-10, all from interrupted runs. With
@@ -183,7 +183,7 @@ async def main(args: argparse.Namespace) -> int:
         codes: list[int] = []
         run_as = None
         if args.user:
-            # calu as root, Claude Code and calu's work in the project as that user (D206).
+            # calu runs as root. Claude Code and calu's work in the project run as that user (D206).
             run_as = asuser.resolve(args.user)
             asuser.prepare(run_as)
 

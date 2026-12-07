@@ -52,8 +52,8 @@ import org.junit.runner.RunWith
 private const val HOST_KEY = "SHA256:Zm9yIHRoZSB0ZXN0cyBvZiB0aGUgc2NyZWVucw"
 
 /**
- * The app's screens on a device, against a scripted server. The controller and the Compose
- * screens are the real ones; [FakeHerd] takes the place of the SSH connection.
+ * The test runs the app's screens on a device against a scripted server. The controller and
+ * the Compose screens are the real ones. [FakeHerd] takes the place of the SSH connection.
  */
 @RunWith(AndroidJUnit4::class)
 class ScreensTest {

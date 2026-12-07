@@ -226,10 +226,10 @@ def command_variants(command: str, words: list[str] | None = None) -> list[str]:
     ordinary spellings put something else there: a variable assignment (`X=1 sudo ...`), a
     command that runs the next one (`env`, `nohup`, `timeout 5`, `xargs`, ...) and a path
     (`/usr/bin/sudo`). Without this, each of them would take a command past the deny list. It
-    strips them
-    one layer at a time and returns every stage, so a rule written for the plain command matches
-    all of them. It is used for the deny list only: an allow rule must match the command as
-    written, so the extra forms can only make a step wait for a person, never let one through.
+    strips them one layer at a time and returns every stage. So a rule written for the plain
+    command matches all of them. It is used for the deny list only. An allow rule must match
+    the command as written, so the extra forms can only make a step wait for a person, never
+    let one through.
 
     Args:
         command: One simple command as the splitter recorded it.

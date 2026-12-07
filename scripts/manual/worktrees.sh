@@ -97,9 +97,9 @@ Then reply done." >"$OUT/plain.jsonl" 2>"$OUT/plain.err" || echo "exit $?"
 calu-setup)
     # Project ~/work/<name> for a calu run (run 2: wt2, run 3: wt3), everything committed
     # (hooks log to <name>.jsonl). wt2 has no ignore entry for .claude/worktrees/ (Claude Code
-    # adds none); wt3 commits one. calu: a project of its own with honesty enforcement, traces
-    # and write-set snapshots; HEAD is trusted. wt3 also stops the session when an escalation
-    # waits 180 s (nobody resolves escalations in this spike).
+    # adds none); wt3 commits one. calu gets a project of its own, with honesty enforcement,
+    # traces and write-set snapshots; HEAD is trusted. wt3 also stops the session when an
+    # escalation waits 180 s (nobody resolves escalations in this spike).
     NAME="${2:-wt2}"
     Q="$HOME/work/$NAME"
     rm -rf "$Q" "$LOG/$NAME.jsonl" && mkdir -p "$Q/.claude"
@@ -150,9 +150,9 @@ EOF
     echo "started in tmux session wt-spike; log $OUT/$NAME-run.log"
     ;;
 calu-again)
-    # Run 4: a second calu session in ~/work/wt3 after run 3 (whose subagent worktree still
-    # holds the dishonest calc.py, uncommitted): what a new session knows, a mark in one
-    # worktree against a step in another, and removing worktrees.
+    # Run 4: a second calu session in ~/work/wt3 after run 3. Run 3's subagent worktree still
+    # holds the dishonest calc.py, uncommitted. The run checks what a new session knows, a mark
+    # in one worktree against a step in another, and the removal of worktrees.
     Q="$HOME/work/wt3"
     AGENT_TREE="$(cd "$Q" && git worktree list --porcelain | sed -n 's|^worktree .*/\(agent-[0-9a-f]*\)$|\1|p' | head -1)"
     cat >"$OUT/calu-again-prompt.txt" <<EOF

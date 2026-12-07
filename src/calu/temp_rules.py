@@ -17,8 +17,8 @@ to allow such a step only where that setting is off.
 
 The table `temporary_rules` (migrations 0002 and 0003) enforces the limits too, so a client
 that skips this module cannot store a rule of eight days. Adding and removing go through the
-user login (`calu_admin`), which Claude does not have; the audit trigger records each change
-and announces it as `config_changed`, so a running session reads its rules again.
+user login (`calu_admin`), which Claude does not have. The audit trigger records each change and
+announces it as `config_changed`. A running session then reads its rules again.
 
 Nothing here tells Claude which rules are active (the owner's decision, 2026-11-26).
 """

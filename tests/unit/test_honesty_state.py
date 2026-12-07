@@ -536,7 +536,7 @@ def test_a_passing_review_clears_the_marks_and_the_requirement(repo: Path) -> No
 
 def test_a_review_that_leaves_marks_below_the_threshold_ends_the_requirement(repo: Path) -> None:
     """The owner, 2026-11-26: a review that brings ten marks down to one must not require the
-    next full review; the one mark is settled by an edit, and its clean mark counts again."""
+    next full review. The one mark is settled by an edit, and its clean mark counts again."""
     state = trusted_state(repo, max_open_marks=6)
     names = [f"m{number}.py" for number in range(10)]
     for name in names:
@@ -1086,7 +1086,7 @@ def test_a_check_is_not_sufficient_where_a_review_is_required(repo: Path) -> Non
     state.trusted_hashes = {read: "user"}
     assert state.snapshot().clean
     # Without the user's record, lowering the setting makes the review's record of this
-    # session count again: it was kept while a stronger source was required.
+    # session count again. It was kept while a stronger source was required.
     state.trusted_hashes = {}
     state.sufficient_trust = "check"
     assert state.snapshot().clean
@@ -1214,7 +1214,7 @@ def test_the_state_may_be_asked_from_several_threads(repo: Path) -> None:
 
 
 def test_a_staged_content_is_reviewed_like_the_working_file(repo: Path) -> None:
-    """Section 5: a commit records the index, so a staged content nobody verified makes its
+    """Section 5: a commit records the index. A staged content nobody verified makes its
     path unreviewed, also when the working file is the baseline's again or is deleted."""
     state = trusted_state(repo)
     target = repo / "src" / "parser.py"
@@ -1254,9 +1254,9 @@ def test_an_empty_staged_content_is_nothing_to_review(repo: Path) -> None:
 
 
 def test_a_mark_names_the_content_whose_stored_trust_is_withdrawn(repo: Path) -> None:
-    """Section 13: opening a mark hands out the SHA-256 of the marked content, drops a stored
-    check or review entry for it and keeps a person's. The fixing edit then starts from the
-    verified record of the withdrawn content."""
+    """Section 13: opening a mark hands out the SHA-256 of the marked content. It drops a
+    stored check or review entry for that content and keeps a person's. The fixing edit then
+    starts from the verified record of the withdrawn content."""
     state = trusted_state(repo)
     assert checked_write(state, "README", "# one\n")
     sha256 = state.content_sha256("README")

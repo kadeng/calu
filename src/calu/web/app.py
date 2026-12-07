@@ -157,8 +157,8 @@ _BIDI = re.compile("[" + "".join(BIDI_NAMES) + "]")
 def visible(value: Any) -> Any:
     """Make the bidirectional control characters of a value visible, for a page.
 
-    These characters are invisible and change the order in which the text after them is
-    drawn, so a command or a file name could be displayed in another order than it is stored
+    These characters are invisible. They change the order in which the text after them is
+    drawn. So a command or a file name could be displayed in another order than it is stored
     and run in. Each is replaced by its name in white square brackets; letters of
     right-to-left scripts are not touched. The templates apply this to every value they
     print (`finalize`), and `static/shared.js` does the same for what the scripts render.
@@ -1058,8 +1058,8 @@ def _same(given: str, token: str) -> bool:
 class LocalOnly:
     """Refuse requests that a page from another site could have caused (agent/records/PLAN.md D136).
 
-    The interface serves loopback only -- but a browser on this machine will send requests to
-    a loopback address on behalf of **any** site it has open, with the login's cookie where
+    The interface serves loopback only. A browser on this machine nevertheless sends requests
+    to a loopback address on behalf of **any** site it has open, with the login's cookie where
     the site is another port of this host name. Without this check,
     a page anywhere could submit "allow" for escalations 1 to 100. A form POST is sent
     cross-site without asking, and the ids are small integers. Such a page could also rewrite
@@ -1978,10 +1978,10 @@ async def _live(websocket: WebSocket, state: _State, session_id: str) -> None:
         try:
             await _relay(websocket, row, token)
         except RequestFailed as exc:
-            # The token was refused, which is not a networking problem: it was revoked since
-            # this server minted it -- by hand (D30) or because the session it belonged to
-            # ended (D108). The cached one is dropped and a fresh one minted, which is what
-            # `live_tokens` promised; only a second refusal is reported.
+            # The token was refused. That is not a networking problem: it was revoked since
+            # this server minted it, by hand (D30) or because its session ended (D108). The
+            # cached one is dropped and a fresh one minted, as `live_tokens` promises. Only a
+            # second refusal is reported.
             state.live_tokens.pop(session_id, None)
             if not last_attempt:
                 continue
@@ -2443,8 +2443,8 @@ async def resolve(request: Request, state: _State) -> Response:
 async def triage(request: Request, state: _State) -> Response:
     """Show the triage mode: one escalation at a time, with the queue behind it.
 
-    This is the mode the owner asked for — sit in front of it and answer what comes, across
-    every session and host. The page polls `waiting_json`, so an escalation that opens anywhere
+    The owner asked for this mode: sit in front of it and answer what comes, across every
+    session and host. The page polls `waiting_json`, so an escalation that opens anywhere
     appears without a reload, with a browser notification if the human allowed those.
 
     Args:
@@ -2813,9 +2813,9 @@ def _group_of(row: herd.SessionRow) -> str:
 
     Returns:
         The group's name. A session with an open escalation is in "needs you" whatever its state
-        says, because that is what a human has to act on -- unless it has stopped saying it is
-        there (D56), in which case it is "gone": answering its escalation would reach nobody,
-        and showing it among the sessions that need a decision would waste the operator's time.
+        says, because a human has to act on it. The exception is a session that has stopped
+        saying it is there (D56). It is in "gone": answering its escalation would reach nobody,
+        and listing it among the sessions that need a decision would waste the operator's time.
         A session that has ended is "ended", whatever state its row last recorded.
     """
     if row.ended_at is not None:

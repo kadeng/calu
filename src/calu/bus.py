@@ -6,8 +6,8 @@
 
 Every event gets a sequence number, counted from 1 per calu process (`Event.seq`). A client that
 connects takes the current state (`state.get`) and then subscribes with the sequence number it
-has reached; the bus hands it the events after that number from the ring buffer and sends the
-following ones as they happen. A client that was away longer than the buffer reaches is told so
+has reached. The bus hands it the events after that number from the ring buffer and sends
+the following ones as they happen. A client that was away longer than the buffer reaches is told so
 (`EventsSubscribeResult.complete` is False) and should take a fresh snapshot.
 
 An event can carry images (`UserInput.images`, up to `MAX_IMAGES` of `MAX_IMAGE_BYTES` each).
@@ -235,9 +235,9 @@ class Bus:
         """
         subscription = Subscription(bus=self)
         if not self._clients:
-            # Only the first client replaces the event, and only because an `anyio.Event` cannot be
+            # Only the first client replaces the event, because an `anyio.Event` cannot be
             # cleared. Replacing it on every subscribe orphaned a waiter that had captured the old
-            # object -- `calu run` awaits `bus.no_clients` while a client is attached, so a second
+            # object: `calu run` awaits `bus.no_clients` while a client is attached, so a second
             # client joining left the run waiting for ever (agent/records/PLAN.md D80).
             self.no_clients = anyio.Event()
         self._clients.append(subscription)

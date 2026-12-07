@@ -67,10 +67,11 @@ Kind = Literal[
 """Which control a field gets in the browser."""
 
 BLOCK_KINDS = frozenset({"lines", "json", "markdown", "prompt", "rules"})
-"""Kinds whose control is an editor below the label, as wide as the pane."""
+"""Each of these kinds gets an editor below the label, as wide as the pane."""
 
 MODEL_SUGGESTIONS = ("fable", "opus", "sonnet", "haiku")
-"""Claude Code's model aliases, offered next to the free-text field (`claude.model`)."""
+"""Claude Code's model aliases. The page offers them next to the free-text field
+(`claude.model`)."""
 
 MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
@@ -117,21 +118,21 @@ The Bedrock entries are model ids; an account that reaches a model only through 
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
 
 MODELS_DOC = ("https://pydantic.dev/docs/ai/models/overview/", "Any model Pydantic AI supports")
-"""Where the model strings are documented: (address, link text)."""
+"""The page that documents the model strings, as (address, link text)."""
 
 SKIP: frozenset[str] = frozenset()
-"""Fields the form leaves out; none. `hidden_env` is editable here like every other list: it
+"""The form leaves out no field. `hidden_env` is editable here like every other list: it
 holds the names of variables Claude Code must not see, never their values."""
 
 MARKDOWN_DEFAULTS: dict[str, Callable[[], str]] = {
     "honesty.rules": honesty_rules,
     "traces.redactor_instructions": default_redaction_instructions,
 }
-"""Text settings that hold a Markdown document, each with the function that returns the text
-calu ships, which applies while no scope sets one (agent/records/PLAN.md D181, D245)."""
+"""Each text setting that holds a Markdown document has the function that returns the text
+calu ships. That text applies while no scope sets one (agent/records/PLAN.md D181, D245)."""
 
 MARKDOWN = frozenset(MARKDOWN_DEFAULTS)
-"""Text settings that hold a Markdown document and get an editor."""
+"""The text settings that hold a Markdown document get an editor."""
 
 MARKDOWN_FIXED: dict[str, Callable[[], str]] = {
     "traces.redactor_instructions": redaction_system_part,
@@ -153,7 +154,8 @@ RULE_KINDS = (
     ("read", "File reads", "a path a tool reads"),
     ("write", "File writes", "a path a tool writes"),
 )
-"""The three kinds of rule list: (kind, pane title, what one pattern matches)."""
+"""Each rule list has one of three kinds. Each entry is
+(kind, pane title, what one pattern matches)."""
 
 MISSES_READ = 40
 """How many of the newest approved-then-denied steps the page reads in all."""
@@ -162,7 +164,7 @@ MISSES_SHOWN = 5
 """How many of them one checker's pane shows."""
 
 CHECKER_COLUMNS = ("enabled", "model", "request_limit", "output_tokens_limit", "max_tokens")
-"""The columns of an extra checker type the page edits, in display order."""
+"""The page edits the columns of an extra checker type, in display order."""
 
 
 @dataclass
@@ -330,8 +332,8 @@ class Pane:
     links: list[tuple[str, str, str]] = field(default_factory=list)
     """Other panes this one points to: (pane id, title, one-line summary)."""
     misses: list[herd.CheckerMiss] = field(default_factory=list)
-    """Steps this pane's checker approved and a human then denied, newest first: the cases to
-    correct its instructions against."""
+    """The steps this pane's checker approved and a human then denied, newest first. They are
+    the cases to correct its instructions against."""
     temporary_rules: list[temp_rules.TemporaryRule] | None = None
     """For the pane of the temporary rules: the rules that count now (possibly none), each
     with a Remove button, and a form that adds one. None on every other pane."""
@@ -1002,7 +1004,7 @@ SIDEBAR_ORDER = ("Checkers", "Rules", "Claude Code", "Session")
 index of each pane's section in this tuple, so it must name every section a pane has."""
 
 RULES_SECTIONS = frozenset({"built_in_rules"})
-"""Configuration sections whose pane belongs to the sidebar section "Rules", next to the
+"""The sections named here put their pane in the sidebar section "Rules", next to the
 allow and deny lists, instead of "Session"."""
 
 

@@ -24,9 +24,8 @@ Reports go to stdout and hold counts and timings only.
              has `snapshot`, looks for a cycle in the wait-for graph
 
 Some batches are the owner's example: an edit, a command and an edit in one worktree, in that
-order. The timeouts are short (0.5 s by default, compared with 600 s in the live system), so
-that waits that only a timeout ends happen often enough to be seen in a few seconds. A run
-counts:
+order. The timeouts are short: 0.5 s by default, against 600 s in the live system. So waits
+that only a timeout ends happen often enough to be seen in a few seconds. A run counts:
 
 - the timeouts of each operation type, and how many of them ended a deadlock;
 - the calls that hold and that wait at each moment (averages, peaks, and the timeline);

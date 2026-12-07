@@ -257,4 +257,4 @@ CASES: tuple[Callable[[ArcStore], Awaitable[None]], ...] = (
     a_direct_message_reaches_its_recipient_only,
     a_member_carries_the_information_attached_to_it,
 )
-"""Every scenario; each takes an empty store."""
+"""Every scenario. Each one takes an empty store."""

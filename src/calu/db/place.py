@@ -12,12 +12,12 @@ database that session uses, so that it can log in there as `calu_admin` with the
 password a person types. The file holds the host, the port, the database name and how the
 server is verified.
 
-With an empty user password (`calu setup --no-password`) the generated password of the role
-`calu_admin`, the user login, is written to a second file, `user-login.json`, that only the
-user who ran `sudo calu setup` (and root) can read (D279; before, it stood in the place file,
-which every user of the machine can read). The owner's ruling of 2026-11-18 stands: a setup
-without passwords has weak security, and that is allowed; that user's programs, Claude Code's
-commands included, can read the password and change calu's settings, other users cannot. A
+With an empty user password (`calu setup --no-password`), the generated password of the role
+`calu_admin` (the user login) is written to a second file, `user-login.json`. Only the user who
+ran `sudo calu setup` and root can read it (D279). Before D279 it stood in the place file,
+which every user of the machine can read. The owner's ruling of 2026-11-18 stands. A setup
+without passwords has weak security, and that is allowed. That user's programs, Claude Code's
+commands included, can read the password and change calu's settings. Other users cannot. A
 place file of before D279 that still holds the key `admin_password` is read as before, until
 `sudo calu setup` writes it again.
 
@@ -206,8 +206,8 @@ def _login_password(login: Path) -> str:
     """Read the password of `calu_admin` from the login file, where this process may.
 
     Only a regular file counts (a symbolic link is not followed). Its directory is the place
-    file's, which `read` checked to be root's alone to write, so the file is root's word
-    whoever owns it (the user it was written for).
+    file's. `read` checked that root alone can write it, so the file is root's word whoever
+    owns it (the user it was written for).
 
     Args:
         login: The login file.

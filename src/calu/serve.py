@@ -17,19 +17,19 @@ may start a session is decided by the database's logins, not by who can reach a 
 this process. The server prints one line per event of a session's life; the conversation is
 shown by the session's clients.
 
-The server also listens on one relay port for all its sessions (`calu.relay`, D242): it records
-itself in `servers` (`calu.servers`), and a client with a server token reaches every session it
-runs through that one port, and may ask it for a new session (a request row filed through the
-token, `calu.servers.file_request`).
+The server also listens on one relay port for all its sessions (`calu.relay`, D242). It records
+itself in `servers` (`calu.servers`). A client with a server token reaches every session it
+runs through that one port. The client may also ask the server for a new session (a request
+row filed through the token, `calu.servers.file_request`).
 
 One running session per directory (`serve.one_session_per_directory`, on by default): when a
 session of the server starts in a directory, the server stops its other running sessions in
 that directory (`Server._starting`). The setting of the starting session's project decides.
 
-The server stamps its row every `herd.HEARTBEAT_S` seconds and, before each look for
-requests, ends the rows of this user's other servers in its process table whose process is
-gone, so that a server that died without ending its row does not keep the requests of its
-directory (agent/records/PLAN.md D244).
+The server stamps its row every `herd.HEARTBEAT_S` seconds. Before each look for requests, it
+ends the rows of this user's other servers in its process table whose process is gone. A
+server that died without ending its row would otherwise keep the requests of its directory
+(agent/records/PLAN.md D244).
 """
 
 import getpass
@@ -540,8 +540,8 @@ class Server:
             --relay-port N  ──► N, or RelayPortTaken
             (none)          ──► the first free port of relay_ports(projects)
 
-        Without `--relay-port`, a taken first port is printed, and so is the port that is
-        taken instead. Later ports that are taken are skipped without a message.
+        Without `--relay-port`, a taken first port is printed, and so is the port the relay
+        takes instead. Later ports that are taken are skipped without a message.
 
         Returns:
             The bound relay (not yet running).
@@ -852,13 +852,12 @@ class Server:
         Side effects: writes the request's outcome ("started" once a client can find the
         session, "failed" with the reason otherwise), prints the session's lines with a label
         of its own, and removes the request from `sessions` at the end. A session whose start
-        cannot be reported (no session row, or "started" not written) is stopped at once: its
+        cannot be reported (no session row, or "started" not written) is stopped at once. Its
         requester would never learn of it, and no client would ever attach to it. A start
         that would exceed `max_sessions` sessions in total first ends stopped sessions for
         good (`_make_room`); their conversations stay resumable. A resume first ends for
         good a stopped session that holds the same conversation (`_end_stopped_holders`).
-        The scope the session runs
-        in is kept in `_session_scopes` while the session lives.
+        The scope the session runs in is kept in `_session_scopes` while the session lives.
 
         Args:
             db: The server's connection, for the request's outcome.

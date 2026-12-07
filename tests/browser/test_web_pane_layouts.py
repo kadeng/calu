@@ -12,8 +12,9 @@ shown in an iframe of a page of another site, laid out like a notebook applicati
 
 at the sizes of a 2560x1440 monitor and of MacBook Pro 16" and 14" displays (their default
 scaled resolutions), as a narrow side bar, and in its own window. Each layout runs a turn that
-escalates, decides it, opens the session menu, a file and a diff, and follows the settings
-link, which must open the full web interface in another window, not inside the frame.
+escalates and decides it. Then it opens the session menu, a file and a diff, and follows the
+settings link. That link must open the full web interface in another window, not inside the
+frame.
 
 `CALU_PANE_SCREENSHOTS=<dir>` saves a picture of each state for a person to look at.
 """
@@ -278,8 +279,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtu
 
     monkeypatch.setattr(place, "PATH", tmp_path / "no-place.json")
     monkeypatch.delenv(place.PATH_ENV, raising=False)
-    # A short path of its own: a Unix socket path may have at most 107 bytes, and pytest's
-    # temporary paths of parallel workers are longer.
+    # The socket gets a short path of its own. A Unix socket path may have at most 107 bytes,
+    # and pytest's temporary paths of parallel workers are longer.
     runtime = Path(tempfile.mkdtemp(prefix="calu-pane-"))
     request.addfinalizer(lambda: shutil.rmtree(runtime, ignore_errors=True))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))

@@ -29,8 +29,9 @@ PASTE_MARK = re.compile(r"\[pasted (\d+) lines? #(\d+)\]")
 """The marker that stands for a pasted text in the composer."""
 
 NEWLINE_KEYS = frozenset({"ctrl+j", "alt+enter", "shift+enter"})
-"""Keys that insert a newline. Enter itself sends; `shift+enter` only arrives as its own key
-in terminals that report it, so `ctrl+j` and `alt+enter` are the keys that always work."""
+"""Keys that insert a newline. Enter itself sends. A terminal delivers `shift+enter` as its
+own key only if it reports that key, so `ctrl+j` and `alt+enter` are the keys that always
+work."""
 
 
 class Composer(TextArea):

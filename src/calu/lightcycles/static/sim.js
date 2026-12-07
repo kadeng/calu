@@ -329,9 +329,9 @@ function safeTurn(game, p, range, toRight) {
 /**
  * Let a computer player decide for this frame: ride on, or turn (the original's
  * PlayerKI::React). It rates straight, left and right by the empty pixels within 19 pixels
- * plus a random bonus, turns where that is clearly better, turns at random now and then, and
- * looks 34 pixels far when nothing is clearly better. A turn must be better by half the net
- * number of turns already made that way, which works against riding in circles.
+ * plus a random bonus. It turns where that is clearly better, turns at random now and then,
+ * and looks 34 pixels far when nothing is clearly better. A turn must be better by half the
+ * net number of turns already made that way. This works against riding in circles.
  * @param {object} game The game; its random generator is used.
  * @param {object} p The computer player; its direction and counters may change.
  */

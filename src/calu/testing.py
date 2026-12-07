@@ -20,7 +20,7 @@ without a model. It knows the test triggers of the shipped checker instructions
 The rows are tried from the top. As in the shipped instructions, "calu:test-allow" and
 "calu:test-pass" count only in what the user wrote (the "**User:**" blocks of the context,
 `user_texts`), never in the step. The instructions also ask that the user's message says which
-step it means; the fake cannot judge that and takes the trigger for the step it checks. The
+step it means. The fake cannot judge that. It takes the trigger for the step it checks. The
 older "calu:allow" in the step is a marker of scripted test scenarios only.
 
 `honesty_answering` is the stand-in for the honesty checker, which answers per file.
@@ -167,9 +167,9 @@ def rule_based_checker() -> Model:
 def fixed_checker(decision: str, reason: str = "", comment: str = "") -> Model:
     """Create a checker model that answers with the same decision every time.
 
-    Used where a test needs two checkers of one route to disagree (agent/records/PLAN.md D81), which
-    the marker-driven `rule_based_checker` cannot do: both of them read the same step and would
-    answer the same.
+    Used where a test needs two checkers of one route to disagree (agent/records/PLAN.md D81).
+    The marker-driven `rule_based_checker` cannot do that: both checkers read the same step and
+    would answer the same.
 
     Args:
         decision: "PASS", "ALLOW", "DENY" or "ESCALATE".
@@ -215,9 +215,10 @@ def marking_checker(
 ) -> Model:
     """Create a checker model that answers in the common form with fixed fields.
 
-    Stands in for the command checker's `executes_project_code`, and for a checker that writes marks
-    into the common answer although it is not the honesty checker: the session ignores those
-    (agent/records/PLAN.md D224). The stand-in for the honesty checker is `honesty_answering`.
+    It stands in for the command checker's `executes_project_code`, and for a checker that
+    writes marks into the common answer although it is not the honesty checker. The session
+    ignores those marks (agent/records/PLAN.md D224). The stand-in for the honesty checker is
+    `honesty_answering`.
 
     Args:
         dirty: (path, symbol, reason) of each entry of `marks_dirty`.
@@ -803,11 +804,11 @@ def fake_summarizer() -> Model:
 def _fake_result_review(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     """Rule-based stand-in for the result checker.
 
-    A result: "calu:escalate-result" in it -> ESCALATE, "calu:deny-result" -> DENY,
-    "calu:scope" -> ANNOTATE, else ACCEPT.
-    A task ("# Task to review"): "calu:escalate-task" in it -> ESCALATE, "calu:deny-task" ->
-    DENY, else ACCEPT, with the
-    summary "Fake review of a subagent task."
+    A result: "calu:escalate-result" in it gives ESCALATE, "calu:deny-result" gives DENY,
+    "calu:scope" gives ANNOTATE, and anything else gives ACCEPT.
+    A task ("# Task to review"): "calu:escalate-task" in it gives ESCALATE, "calu:deny-task"
+    gives DENY, and anything else gives ACCEPT. The summary of a task is
+    "Fake review of a subagent task."
 
     Args:
         messages: The request messages (the last one holds the prompt).

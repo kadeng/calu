@@ -26,8 +26,8 @@ A side question never enters the conversation: Claude does not see the question 
 no turn starts, nothing is recorded, and the checkers never see it (`Session.ask_side`). The
 scheduled questions take the same path, so the same holds for them.
 
-Cost: each update is one model call of the session's model over the whole conversation, mostly
-read from the provider's prompt cache, plus the answer of a few lines.
+Cost: each update is one model call of the session's model over the whole conversation. Mostly,
+that input is read from the provider's prompt cache. The answer is a few lines.
 """
 
 import logging
@@ -88,9 +88,9 @@ DEFAULT_INSTRUCTIONS = (
     "For you: what needs the user's attention. If nothing does, write instead "
     "Next: your next step."
 )
-"""What a status says while the user gave no instructions of their own; the user's
-instructions replace it (requirement 84): the last completed task, the ongoing work, and
-what needs the user's attention or else the next step."""
+"""The status text used while the user gives no instructions of their own. The user's
+instructions replace it (requirement 84). It asks for the last completed task, the ongoing
+work, and what needs the user's attention, or else the next step."""
 
 FEWER_LINES = 'Only {lines} line(s) fit: put the three parts on them, separated by " · ".'
 """Added to `DEFAULT_INSTRUCTIONS` when the status bar shows fewer than three lines."""
@@ -201,9 +201,9 @@ def status_prompt(instructions: str, lines: int) -> str:
         lines: How many lines the status bar shows; the question asks for at most that many.
 
     Returns:
-        The form first: `BASIC_INSTRUCTIONS` with `lines`. Then what the status says. That
-        is the user's instructions if there are any; they replace the default. Without them
-        it is `DEFAULT_INSTRUCTIONS`, with `FEWER_LINES` when fewer than three lines fit.
+        It starts with `BASIC_INSTRUCTIONS`, filled in with `lines`. Then it says what the
+        status holds. With the user's instructions, they replace the default. Without them, it
+        is `DEFAULT_INSTRUCTIONS`, with `FEWER_LINES` when fewer than three lines fit.
     """
     basic = BASIC_INSTRUCTIONS.format(lines=lines)
     if not instructions:

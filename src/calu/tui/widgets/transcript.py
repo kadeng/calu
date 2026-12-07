@@ -8,8 +8,8 @@ costs the same after two thousand steps as after ten, and nothing has to be fold
 Scrolling:
 
 * While the view is at the end (`following`), new content keeps it at the end.
-* Once the user has scrolled up, new content is appended below and the visible lines do not
-  move: the scroll offset stays, and if a block **above** the first visible line changes its
+* Once the user has scrolled up, new content is appended below. The visible lines do not
+  move: the scroll offset stays. If a block **above** the first visible line changes its
   height, the offset moves by that difference, so the same lines stay under the eye.
 * `new_below` counts the blocks that arrived since; returning to the end clears it and
   resumes following.
@@ -58,8 +58,8 @@ class Transcript(ScrollView, can_focus=True):
     class Resized(Message):
         """The widget has its new size after a resize of the terminal or of the layout.
 
-        The app draws the parts whose text depends on the width when this arrives: only
-        then are the sizes of the widgets beside the transcript the new ones as well.
+        The app draws the parts whose text depends on the width when this arrives. The
+        widgets beside the transcript have their new sizes only from then on.
         """
 
     class Opened(Message):

@@ -1,8 +1,8 @@
 """Client tokens of a served session against the real database: revocation and decisions.
 
-The unit tests cover the same behaviour with the in-memory store. These run the protocol
-server on a `DatabaseSessionStore`, so that what `calu token revoke` writes, what the session
-revokes itself when it ends (D108) and what `calu_client_decision` accepts are the real thing.
+The unit tests cover the same behaviour with the in-memory store. These tests run the protocol
+server on a `DatabaseSessionStore`. They check the real thing: what `calu token revoke` writes,
+what the session revokes itself when it ends (D108), and what `calu_client_decision` accepts.
 """
 
 from collections.abc import AsyncGenerator
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 @dataclass
 class Running:
-    """A started session on the database, its protocol server and its printed token."""
+    """A session started on the database. It has a protocol server and a printed token."""
 
     db: Db
     store: DatabaseSessionStore
@@ -89,7 +89,7 @@ async def running(
 
 
 async def printed_row(run: Running) -> herd.TokenRow:
-    """The `client_tokens` row of the printed token of the store's current session."""
+    """Return the `client_tokens` row of the printed token of the store's current session."""
     rows = await herd.list_tokens(run.db, run.store.session_id)
     assert len([row for row in rows if not row.label]) == 1
     return next(row for row in rows if not row.label)

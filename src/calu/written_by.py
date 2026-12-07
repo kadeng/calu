@@ -95,7 +95,7 @@ WRITTEN_TAIL = (
     "for that person. If Claude should ask the user something, PASS and say so in your "
     "comment."
 )
-"""The end of the notes below: what a checker's answer does to a change that is written."""
+"""The notes below end with what a checker's answer does to a change that is already written."""
 
 BY_EDIT_CALLS = WrittenBy(
     note=(
@@ -127,19 +127,20 @@ _UNEXPLAINED = (
     "The session shows it as a Write of the file's new text; in your reason, call it the "
     "change, not a Write. It is already written to the file. "
 )
-"""The beginning of the checkers' notes for a change no call explains; `cause` says why."""
+"""The checkers' notes for a change that no call explains begin with this text. `cause` says
+why."""
 
 _UNEXPLAINED_REFUSED = (
     "As an edit this would have been refused: if the change is yours, change the file "
     "accordingly; otherwise say in your answer what you know about it."
 )
-"""The end of a remark for a DENY, to a reader who may not have made the change."""
+"""A remark for a DENY ends with this text, for a reader who may not have made the change."""
 
 _UNEXPLAINED_ASKED = (
     "As an edit this would have waited for the user's decision, and nobody decided: say so "
     "in your answer."
 )
-"""The end of a remark for an ESCALATE nobody decided, to such a reader."""
+"""A remark for an ESCALATE that nobody decided ends with this text, for such a reader."""
 
 BY_WORKTREE = WrittenBy(
     note=(
@@ -215,4 +216,5 @@ FOR_ENDED_SUBAGENT = (
     'or cannot be reached, so the note comes to you. "You" and "yours" in it mean the '
     "subagent.]\n{remark}"
 )
-"""How a remark for a subagent is framed when the main agent gets it instead."""
+"""The frame of a remark for a subagent. The main agent gets the remark in this frame when
+the subagent has ended or cannot be reached."""

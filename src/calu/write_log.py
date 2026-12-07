@@ -181,8 +181,8 @@ class WriteLog:
     )
     """(file, SHA-256 before, SHA-256 after) for the changes the checkers of the edit route
     judged after the write, or are judging; at most `CONTENTS_KEPT`. A change is keyed by
-    both contents. So a file that comes back to a content checked earlier made another
-    change, and that change is checked again."""
+    both contents. So a file that returns to a content checked earlier makes another change,
+    and that change is checked again."""
     saves: OrderedDict[tuple[str, str], int] = field(
         default_factory=OrderedDict[tuple[str, str], int]
     )

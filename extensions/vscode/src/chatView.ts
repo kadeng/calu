@@ -1,8 +1,8 @@
 /**
- * The chat of one pane (one root folder, requirement 85): the authoritative `ViewState`, mirrored
- * into the pane's frame of the view `calu.chat`. The view itself, its shell and the routing of
- * messages belong to `PaneGroup` (`paneGroup.ts`); this class reaches its frame through a
- * `ChatOutlet`.
+ * The chat of one pane (one root folder, requirement 85). It keeps the authoritative `ViewState`
+ * and mirrors it into the pane's frame of the view `calu.chat`. The view itself, its shell and
+ * the routing of messages belong to `PaneGroup` (`paneGroup.ts`). This class reaches its frame
+ * through a `ChatOutlet`.
  *
  *     dispatch(event) --> state = applyEvent(state, event) --> outlet.post {type: "event"}
  *     frame "ready"   --> outlet.post {type: "reset", state}   (after the frame (re)loaded)

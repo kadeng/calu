@@ -63,7 +63,7 @@ LONG = (
     "python - <<'PY'\nimport shutil\nshutil.rmtree('/srv/app/logs')\nprint('cleaned')\nPY\n"
     "systemctl --user restart app.service\njournalctl --user -u app.service -n 50"
 )
-"""A command of nine lines, the first of them longer than the card is wide."""
+"""The command has nine lines. The first is longer than the card is wide."""
 
 
 @pytest.fixture
@@ -864,8 +864,8 @@ async def test_falling_behind_during_the_first_attach_is_not_a_failed_attach() -
 async def test_a_save_that_the_session_does_not_show_is_reported_as_such(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The session is given a moment to re-read its settings first (a session that is only
-    slower than the save is no other database). Here the two time limits of that wait
+    """The session gets a moment to re-read its settings first. A session that is only
+    slower than the save is not another database. Here the two time limits of that wait
     (`CATCH_UP_S`, `CATCH_UP_STEP_S`) are cut to 0.02 s each."""
     from calu.tui.screens import checkers
 

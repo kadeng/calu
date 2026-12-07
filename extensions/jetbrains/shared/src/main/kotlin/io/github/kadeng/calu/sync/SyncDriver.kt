@@ -33,8 +33,8 @@ import kotlinx.coroutines.launch
  * @param supervisor the bridge of the project.
  * @param scope scope of the driver's two coroutines; cancelling it ends the driver.
  * @param log receives lines for the IDE's log.
- * @param around runs the connection's work (which can be a long first copy), e.g. under a
- *   progress indicator whose cancel button cancels the work; the default just runs it.
+ * @param around runs the connection's work, which can be a long first copy. For example, it runs
+ *   under a progress indicator whose cancel button cancels the work. The default just runs it.
  */
 class SyncDriver(
     val sync: Synchronizer,

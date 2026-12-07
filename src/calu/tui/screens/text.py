@@ -84,8 +84,8 @@ class TextScreen(Screen[None]):
         """Render the line of keys.
 
         Returns:
-            The page's own keys, then leaving, scrolling, the filter and asking again; as
-            many of them as fit the width, none cut.
+            The page's own keys come first, then leaving, scrolling, the filter and asking
+            again. As many of them as fit the width are shown, none cut.
         """
         if self.filtering:
             return " type to filter · enter keeps the filter · esc clears it"

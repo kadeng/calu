@@ -19,7 +19,7 @@ Run it inside the UI-testing desktop, from a checkout that has calu's dependenci
 
 The login is the `user` entry of the credential store (the role `calu_admin`, which `calu
 serve` uses too; `calu setup` wrote it). If the calu user password is not empty, it is asked on
-the terminal, or read as one line from stdin when stdin is no terminal; with an empty one
+the terminal, or read as one line from stdin when stdin is no terminal. With an empty one
 nothing is asked. `--dsn` skips the store.
 
 A session plays one scripted turn per user message. The first message chooses the scenario:
@@ -505,9 +505,9 @@ def late_finding(marker: str) -> FakeScript:
 
     Turn 1 writes the file `LATE_FILES[marker]` with a heredoc and ends at once. The command
     itself carries no marker, so the command checker passes it. The written text carries
-    `marker`, so the fake edit checker of `changes.check_command_edits` refuses it ("deny")
-    or puts it to a person ("escalate") after the turn has ended; calu then starts a turn of
-    its own with the finding. Turn 2 is the scripted answer to that message.
+    `marker`. The fake edit checker of `changes.check_command_edits` then refuses it ("deny")
+    or puts it to a person ("escalate") after the turn has ended. calu starts a turn of its
+    own with the finding. Turn 2 is the scripted answer to that message.
 
     The text names the run, so a second run in the same project still changes the file. Each
     marker has its own file, so the diff never shows the other marker in a removed line (the

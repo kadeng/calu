@@ -199,10 +199,10 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
         keys = PROVIDER_KEYS_BY_PREFIX[prefix]
         if any(env.get(key) for key in keys):
             continue
-        # What a missing key costs depends on the role: a checker that cannot answer escalates
-        # its step, while a narrator or a summarizer that cannot answer only leaves the
-        # checkers with less context. Saying "every check ... escalates" for all of them was
-        # wrong for two of the six roles.
+        # What a missing key costs depends on the role. A checker that cannot answer escalates
+        # its step. A narrator or a summarizer that cannot answer only leaves the checkers with
+        # less context. Saying "every check ... escalates" for all of them was wrong for two of
+        # the six roles.
         # The roles are already named in the sentence above, so the consequence does not
         # repeat them; only the two non-checker roles are worth naming by what they produce.
         produces = {"narrator": "the narration", "summarizer": "the folded summary"}
@@ -237,8 +237,8 @@ def unknown_provider_warnings(
     - A variable of the provider is set in calu's environment and is in none of the three
       sets. The warning names exactly that variable and the command that hides it.
     - calu cannot find out which variable the provider reads. The warning says so and names no
-      variable; it stays until the model string is changed, because nothing calu could check
-      would show that the right variable is hidden.
+      variable. It stays until the model string is changed: nothing calu could check would
+      show that the right variable is hidden.
 
     Args:
         config: The session configuration.
@@ -317,11 +317,11 @@ def network_warnings(config: Config, platform: str | None = None) -> list[str]:
         A warning if the commands may reach **every** domain (the wildcard of the "full"
         policy), because that is a deliberate choice worth seeing at every start. One warning
         if the commands can reach no domain: every download then fails, and the warning says
-        why. No warning for a policy in between. On Linux also one warning when
-        `allow_unix_sockets` names sockets: Claude Code ignores that list there (it is a
-        macOS setting) and its sandbox refuses every Unix socket a command tries to create
-        (measured 2026-11-20 with CLI 2.1.329, DOCUMENTATION.md "Developing Calu inside
-        Calu"). An empty list for a sandbox that is off.
+        why. No warning for a policy in between. On Linux, one more warning when
+        `allow_unix_sockets` names sockets. Claude Code applies that list on macOS only, and
+        its Linux sandbox refuses every Unix socket a command tries to create (measured
+        2026-11-20 with CLI 2.1.329, DOCUMENTATION.md "Developing Calu inside Calu"). An empty
+        list for a sandbox that is off.
     """
     sandbox = config.claude.sandbox
     if not sandbox.enabled:
@@ -352,11 +352,11 @@ def network_warnings(config: Config, platform: str | None = None) -> list[str]:
 
 
 def heartbeat_warnings(config: Config) -> list[str]:
-    """Return no warning: the heartbeat no longer depends on a setting (agent/records/PLAN.md D56).
+    """Return no warning: the heartbeat depends on no setting (agent/records/PLAN.md D56).
 
-    `clock.check_interval_s` used to be the heartbeat interval as well, so a long or
-    switched-off clock watch made a live session look stale after `herd.STALE_AFTER_S` seconds,
-    and this function warned about it. The session now stamps `sessions.last_seen` every
+    `clock.check_interval_s` used to be the heartbeat interval as well. A long or switched-off
+    clock watch then made a live session look stale after `herd.STALE_AFTER_S` seconds, and
+    this function warned about it. The session now stamps `sessions.last_seen` every
     `herd.HEARTBEAT_S` seconds whatever the clock watch is set to, so there is nothing left to
     warn about. The function stays so that `warnings` keeps its list of sources.
 
@@ -374,10 +374,10 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     """Warn when code honesty is switched on by halves.
 
     The honesty checker (an extra checker of the edit route) and `honesty.mode` are set separately.
-    Honesty is judged by the honesty checker alone (agent/records/PLAN.md D224): with the mode on
-    and the checker disabled, no step is judged for honesty, no edit verifies its file, and only the
-    honesty review and a person's trust decide. With the checker enabled and the mode off, its marks
-    are dropped.
+    The honesty checker alone judges honesty (agent/records/PLAN.md D224). With the mode on and
+    the checker disabled, no step is judged for honesty, no edit verifies its file, and only the
+    honesty review and a person's trust decide. With the checker enabled and the mode off, its
+    marks are dropped.
 
     Args:
         config: The session configuration.
@@ -495,14 +495,17 @@ def bedrock_warnings(
 ) -> list[str]:
     """Report Bedrock models configured on a machine where boto3 finds no AWS credentials.
 
-    `key_warnings` cannot cover Bedrock: its credentials come from the environment, `~/.aws`, SSO or
-    an instance role, not from one variable. Leaving it unchecked meant a session whose checkers are
-    on Bedrock started without a word and then escalated every step (agent/records/PLAN.md D132).
-    This asks boto3's credential chain; whether AWS **accepts** the credentials is `calu doctor
-    --keys`. Measured: 7 ms when credentials are found, and about 2 s when none are, because the
-    chain's last step asks the EC2 metadata service and waits for it -- so the delay is paid only in
-    the misconfiguration this warning exists for. The metadata probe is not switched off, because on
-    EC2 an instance role is a legitimate source and the warning would then be false.
+    `key_warnings` cannot cover Bedrock: its credentials come from the environment, `~/.aws`,
+    SSO or an instance role, not from one variable. Without this check, a session whose
+    checkers are on Bedrock started without a word and then escalated every step
+    (agent/records/PLAN.md D132).
+
+    This asks boto3's credential chain. Whether AWS **accepts** the credentials is
+    `calu doctor --keys`. Measured: 7 ms when credentials are found, and about 2 s when none
+    are, because the chain's last step asks the EC2 metadata service and waits for it. So the
+    delay is paid only in the misconfiguration this warning exists for. The metadata probe is
+    not switched off, because on EC2 an instance role is a legitimate source and the warning
+    would then be false.
 
     Args:
         config: The session configuration.
@@ -546,7 +549,7 @@ def cli_model_warnings(config: Config) -> list[str]:
 
     `claude:<alias>` once ran a check through the `claude` CLI. It was removed: every checker,
     the narrator, the summarizer and the honesty reviewer run through Pydantic AI, and the CLI
-    runs only the main coding agent. A stored configuration may still name such a model; it is
+    runs only the main coding agent. A stored configuration may still name such a model. It is
     not refused when it is loaded, so that an old configuration does not stop calu from
     starting. Every call of such a role fails instead (Pydantic AI: "Unknown model"), and a
     failed check escalates to the user. This warning says so at every start.
@@ -648,12 +651,12 @@ class LoginProtection:
     """What keeps Claude Code's commands from calu's logins when the sandbox does not.
 
     Requirement 42: with the sandbox off, Claude's commands run with the rights of the OS user
-    Claude Code runs as. Two arrangements keep calu's logins out of their reach: the logins
+    Claude Code runs as. Two arrangements keep calu's logins out of their reach. The logins
     are stored encrypted with a password, or calu runs as root and Claude Code as another
     user (`--sudo`, `--user`), so that the commands can read neither calu's store nor its
     memory. A `calu_admin` password published with the place file (`calu setup --no-password`
-    as root, D228) defeats both for the users who can read it (`published_admin_login`): the
-    user who ran `sudo calu setup`, or every user for a place file of before D279.
+    as root, D228) defeats both for the users who can read it (`published_admin_login`). Those
+    are the user who ran `sudo calu setup`, or every user for a place file of before D279.
     """
 
     privileged: bool = False
@@ -775,8 +778,8 @@ def setting_source_warnings(
     `claude.setting_sources` loads every source by default, as a plain `claude` does (D178).
     Someone who narrows it (to keep personal permission rules out, say) leaves out
     `~/.claude/settings.json`, `~/.claude/CLAUDE.md`, `~/.claude/skills/` or the project's
-    `.claude/settings.local.json` -- and their hooks and skills then simply do not run. This
-    says which of them exist, once per start, and how to include them again. It reads files
+    `.claude/settings.local.json`. Their hooks and skills then simply do not run. This says
+    which of them exist, once per start, and how to include them again. It reads files
     only; a file that cannot be read or parsed is skipped.
 
     Args:
@@ -857,13 +860,14 @@ def settings_file_sandbox_findings(
 ) -> list[tuple[str, list[str]]]:
     """List sandbox entries of Claude Code's settings files that go beyond calu's configuration.
 
-    calu's sandbox settings come from the database and reach Claude Code as `--settings`, which has
-    precedence over the settings files (agent/records/PLAN.md D15). The files of the loaded sources
-    (`claude.setting_sources`: `~/.claude/settings.json`, `<workspace>/.claude/settings.json`,
-    `<workspace>/.claude/settings.local.json`) may still hold a `sandbox` object. This reads those
-    files and compares; it changes nothing. A missing file holds no entries. A file that exists and
-    that calu cannot read as a JSON object is itself a finding, because calu cannot say what it
-    sets; so is a `sandbox` key calu does not know.
+    calu's sandbox settings come from the database and reach Claude Code as `--settings`, which
+    has precedence over the settings files (agent/records/PLAN.md D15). The files of the loaded
+    sources (`claude.setting_sources`: `~/.claude/settings.json`,
+    `<workspace>/.claude/settings.json`, `<workspace>/.claude/settings.local.json`) may still
+    hold a `sandbox` object. This reads those files and compares; it changes nothing. A missing
+    file holds no entries. A file that exists and that calu cannot read as a JSON object is
+    itself a finding, because calu cannot say what it sets. So is a `sandbox` key calu does not
+    know.
 
     Args:
         config: The session configuration, or its `claude` part alone (which is all a runner
@@ -876,11 +880,11 @@ def settings_file_sandbox_findings(
         (the file as a message names it, its entries as "key: value" texts) for every loaded
         file that has such entries; [] when the sandbox is off (calu asks for none) or no file
         goes beyond calu's configuration. An entry of a list (`SANDBOX_LIST_KEYS`) counts when
-        calu's own list does not hold it (for domains: unless calu allows every domain); a
+        calu's own list does not hold it (for domains: unless calu allows every domain). A
         switch (`SANDBOX_SWITCH_KEYS`) counts when it is set to anything other than its
-        strengthening value (`0` or "no" may be read as off) and calu's configuration does
-        not hold the weakening value itself; a key of `SANDBOX_VALUE_KEYS` counts when it is
-        present with any value but null.
+        strengthening value (`0` or "no" may be read as off), and calu's configuration does not
+        hold the weakening value itself. A key of `SANDBOX_VALUE_KEYS` counts when it is present
+        with any value but null.
     """
     claude = config.claude if isinstance(config, Config) else config
     sandbox = claude.sandbox
@@ -951,14 +955,13 @@ def settings_file_sandbox_blockers(
 ) -> list[str]:
     """Return the reasons for which a session must not start: sandbox entries of settings files.
 
-    calu passes its sandbox settings with `--settings`, and for the project's files and three
-    keys that precedence was measured (`agent/records/notes/spike-results.md`, "Can a settings
-    file widen the
-    pinned sandbox?"). For the user's file, for other keys and for other CLI versions, calu
-    cannot be sure what the sandbox is. With `claude.sandbox.fail_if_unavailable`, a sandbox
-    calu cannot be sure of is a reason not to run. The runner then refuses the start. During
-    a session a Bash step waits for a person while a finding exists, because the files can
-    change while a session runs.
+    calu passes its sandbox settings with `--settings`. That precedence was measured for the
+    project's files and three keys (`agent/records/notes/spike-results.md`, "Can a settings
+    file widen the pinned sandbox?"). For the user's file, for other keys and for other CLI
+    versions, calu cannot be sure what the sandbox is. With
+    `claude.sandbox.fail_if_unavailable`, a sandbox calu cannot be sure of is a reason not to
+    run. The runner then refuses the start. During a session a Bash step waits for a person
+    while a finding exists, because the files can change while a session runs.
 
     Args:
         config: The session configuration, or its `claude` part alone, with the project's
@@ -1057,7 +1060,7 @@ def launch_permission_mode(
 ) -> PermissionMode | None:
     """Choose the `--permission-mode` calu passes when it starts Claude Code.
 
-    An interactive `claude` starts in auto mode when no settings file chooses a mode; a start
+    An interactive `claude` starts in auto mode when no settings file chooses a mode. A start
     through the Agent SDK without `--permission-mode` starts in "default" (both measured with
     CLI 2.1.319, agent/records/PLAN.md D241). calu passes "auto" in that case, so that a
     session gets the same mode as a plain `claude`. A mode the user chose is kept:
@@ -1088,8 +1091,8 @@ def expected_permission_mode(
 
     `claude.permission_mode` decides when it is set, then `permissions.defaultMode` of a loaded
     settings file (`settings_permission_mode`); without either calu passes "auto"
-    (`launch_permission_mode`). This reads files only. It is an expectation: a managed policy
-    or a model without an auto mode can make Claude Code start in another mode, which is why
+    (`launch_permission_mode`). This reads files only. It is an expectation. A managed policy
+    or a model without an auto mode can make Claude Code start in another mode. That is why
     the runner reports the mode Claude Code really runs in when the session starts.
 
     Args:
@@ -1261,9 +1264,9 @@ def warnings(
 ) -> list[str]:
     """Return all start-up warnings (sandbox, API keys, write sets, network, settings files).
 
-    The permission mode gives no warning: calu starts Claude Code in auto mode unless the user
-    chose another mode (`launch_permission_mode`), and a mode the user chose is not repeated
-    at every start (agent/records/PLAN.md D241); `calu doctor` states it.
+    The permission mode gives no warning. calu starts Claude Code in auto mode unless the user
+    chose another mode (`launch_permission_mode`). A mode the user chose is not repeated at
+    every start (agent/records/PLAN.md D241); `calu doctor` states it.
 
     Args:
         config: The session configuration.

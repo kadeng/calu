@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 
-/** The pure parts of the sync I/O layer: ignore rules, the remote store over a scripted bridge, the local store, texts. */
+/** Tests of the pure parts of the sync I/O layer: ignore rules, the remote store over a scripted bridge, the local store and texts. */
 class SyncIoTest {
     @Test fun `gitignore - names, directories, anchors, globs and negation`() {
         val g = GitIgnore()

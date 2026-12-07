@@ -79,8 +79,8 @@ def test_a_duration_outside_one_minute_to_seven_days_is_refused(text: str, why: 
 def test_the_rule_command_takes_duration_and_scope_before_the_text(
     arguments: str, expected: tuple[str | None, str | None, str]
 ) -> None:
-    """`/rule [duration] [--session | --project | --global] <text>`, in either order; a second
-    duration is part of the text."""
+    """The slash command takes `/rule [duration] [--session | --project | --global] <text>`,
+    in either order; a second duration is part of the text."""
     assert split_command(arguments) == expected
 
 

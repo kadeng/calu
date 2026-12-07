@@ -1,9 +1,9 @@
 """`calu acp` as a real process, driven the way an editor drives it.
 
 `tests/unit/test_acp.py` exercises the adapter in process, with the peer wired to memory
-streams. What that cannot cover is the entry point itself: that the command parses, that stdin
-and stdout really carry the protocol, that **nothing but** protocol lines reach stdout (one
-stray line of text breaks a JSON-RPC stream), and that the log goes to stderr instead.
+streams. That test does not cover the entry point itself. This test checks that the command
+parses, that stdin and stdout carry the protocol, that **nothing but** protocol lines reach
+stdout (one stray line of text breaks a JSON-RPC stream), and that the log goes to stderr.
 
 So this starts a real session with its WebSocket server, spawns `python -m calu acp` as a
 subprocess, and speaks ACP to its pipes. It also covers `calu.__main__`, which is how the
@@ -11,8 +11,8 @@ command is spawned here.
 
 **Coverage does not see any of it**, because the code runs in another process: `calu/acp/serve.py`
 still reports about 40% while being exercised end to end. Do not "fix" that by replacing the
-subprocess with mocks -- the point of this test is the part mocks cannot check, that the real
-process carries the protocol on its real pipes and keeps its log off stdout.
+subprocess with mocks. This test checks what mocks cannot: that the real process carries the
+protocol on its real pipes and keeps its log off stdout.
 """
 
 import json
@@ -200,10 +200,10 @@ async def test_calu_acp_carries_a_denial_and_replays_a_loaded_session(tmp_path: 
 
     See agent/records/PLAN.md D24, D65b, D81.
 
-    These are the two paths an editor depends on and that no in-process test covers end to end:
-    a refusal has to arrive as a failed tool call with the reason, because an editor shows
-    nothing else, and `session/load` has to replay the conversation **before** it returns, which
-    the ACP specification requires of an agent that advertises `loadSession`.
+    An editor depends on these two paths, and no in-process test covers them end to end. A
+    refusal has to arrive as a failed tool call with the reason, because an editor shows
+    nothing else. `session/load` has to replay the conversation **before** it returns; the ACP
+    specification requires this of an agent that advertises `loadSession`.
     """
     turns = [
         [

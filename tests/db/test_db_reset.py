@@ -83,7 +83,8 @@ async def _reset(store: CredentialStore, typist: Typist, monkeypatch: pytest.Mon
 async def test_a_reset_needs_the_password_and_a_phrase_typed_by_hand(
     db_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The owner's ask: tables dropped and recreated, a password, and a phrase no script types."""
+    """The owner asked that the tables be dropped and created again, behind a password and a
+    phrase that no script types."""
     store = CredentialStore(tmp_path / "credentials.json")
     store.save("db-admin", db_url, "pw")
     conn = await connect(db_url)
@@ -113,7 +114,8 @@ async def test_a_reset_needs_the_password_and_a_phrase_typed_by_hand(
         assert await run(store) == 1  # a wrong password
         assert await untouched()
 
-        # The password and the phrase, typed in more than two seconds: everything is new.
+        # The typist takes more than two seconds to type the password and the phrase. Then
+        # everything is new.
         assert await _reset(store, Typist(cli.RESET_PHRASE, 3.0), monkeypatch) == 0
         said = capsys.readouterr().out
         assert "1 project(s)" in said and "the database is empty again" in said

@@ -43,7 +43,7 @@ from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
 from calu.tui.theme import LIGHT
 
 SIZES = ((120, 36), (80, 24))
-"""The terminal sizes every state is drawn at: a wide one and the classic default."""
+"""Every state is drawn at these terminal sizes: a wide one and the classic default."""
 
 
 class Clock:
@@ -82,8 +82,8 @@ CONTEXT = {
     "chat_summary": "The user works on the step gate of the project. Nothing was folded yet.",
     "checker_runs": [],
 }
-"""What the scripted session answers to `escalation.context` for the force push, which a deny
-rule stopped before any checker ran."""
+"""The scripted session answers `escalation.context` with this for the force push. A deny rule
+stopped the push before any checker ran."""
 
 CHECKED = {
     **CONTEXT,
@@ -101,7 +101,7 @@ CHECKED = {
         }
     ],
 }
-"""The same context for a step that a checker escalated: with its run."""
+"""A step that a checker escalated gets the same context, with its run."""
 
 LONG_COMMAND = (
     "cd /srv/app && git fetch origin && git reset --hard origin/main && find . -name '*.pyc' "
@@ -116,7 +116,7 @@ PY
 systemctl --user restart app.service
 journalctl --user -u app.service -n 50 --no-pager"""
 )
-"""A command that does not fit on the decision card."""
+"""The command does not fit on the decision card."""
 
 WORKFLOW_BEFORE = """name: checks
 on: [push, pull_request]
@@ -133,10 +133,10 @@ WORKFLOW_AFTER = WORKFLOW_BEFORE.replace(
     "      - run: uv run pytest -q\n",
     "      - run: uv run pytest -q -m 'not live'\n      - run: uv run ruff check .\n",
 )
-"""An edit of a workflow file, small enough for the card."""
+"""The edit of a workflow file is small enough for the card."""
 
 Drive = Callable[[Pilot[None], CaluApp, FakeSession, Clock], Awaitable[None]]
-"""What a state does after its scenario was played: keys, further events."""
+"""A state does this after its scenario was played: it presses keys or sends further events."""
 
 
 async def nothing(pilot: Pilot[None], app: CaluApp, session: FakeSession, clock: Clock) -> None:
@@ -346,7 +346,7 @@ HONESTY_STATE: dict[str, Any] = {
     "review_running": False,
     "clean": False,
 }
-"""The honesty state of the honesty pictures: one mark, two unreviewed files."""
+"""The honesty state of the honesty pictures has one mark and two unreviewed files."""
 
 
 def honesty(*parts: str) -> Drive:
@@ -517,7 +517,7 @@ STATES: list[tuple[str, str, Drive, str]] = [
     ("31-help-filtered", "simple_turn", typed("f1", "slash", "text:git", "enter"), ""),
     ("32-first-press-of-w", "escalation", keys("w"), ""),
 ]
-"""`(file name, scenario, what to do after it, theme)` per state."""
+"""Each state is `(file name, scenario, what to do after it, theme)`."""
 
 
 async def shoot(name: str, scenario: str, drive: Drive, theme: str, size: tuple[int, int]) -> str:

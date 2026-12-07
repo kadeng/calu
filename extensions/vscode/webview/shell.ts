@@ -1,7 +1,7 @@
 /**
- * The shell of the view `calu.chat` (requirement 85, agent/records/notes/vscode-multi-root-design.md,
- * sections 2b and 3): one frame per root folder, each running its own copy of the chat script
- * (`webview/main.ts`), and the tab strip below them.
+ * The shell is the view `calu.chat` (requirement 85, agent/records/notes/vscode-multi-root-design.md,
+ * sections 2b and 3). It has one frame per root folder, each running its own copy of the chat
+ * script (`webview/main.ts`), and the tab strip below them.
  *
  *     start:  fetch dist/webview.js and media/chat.css once; post shellReady
  *     host:   panes {tabs, inView, pinned} -> make the frame of the pane in view (first time
@@ -13,7 +13,7 @@
  *     focus:  the shell's window gets the focus on its body -> into the frame shown
  *
  * A frame is same-origin with the shell (`srcdoc`). Before its script runs, the shell gives it
- * `acquireVsCodeApi`, which returns an API object for that pane: `postMessage`, `getState` and
+ * `acquireVsCodeApi`. The function returns an API object for that pane: `postMessage`, `getState` and
  * `setState` (one saved state per pane inside the shell's), `onHostMessage`, `isShown` and
  * `onShown`. The theme (VSCode's `--vscode-*` properties, the body's classes and data
  * attributes, VSCode's default stylesheet) is copied into each frame and copied again when it

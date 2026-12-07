@@ -46,9 +46,10 @@ const val DENIAL_NOTE = "denied by the Android end-to-end test"
 const val APPROVAL_NOTE = "allowed by the Android end-to-end test"
 
 /**
- * The app against a real calu server through SSH: sshd, `calu ide`, PostgreSQL and a session
- * that waits for a decision. `scripts/e2e.sh` prepares the server and passes it as arguments
- * of the instrumentation; without them the two tests that need a server are skipped.
+ * The test runs the app against a real calu server through SSH: sshd, `calu ide`, PostgreSQL
+ * and a session that waits for a decision. `scripts/e2e.sh` prepares the server and passes it
+ * as arguments of the instrumentation. Without them the two tests that need a server are
+ * skipped.
  *
  * Arguments: `caluHost`, `caluPort`, `caluUser`; optional `caluCommand` (default "calu"),
  * `caluPassword` (the calu user password, for a server that asks for one) and `caluHostKeys`

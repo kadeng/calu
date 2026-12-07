@@ -103,9 +103,9 @@ def test_a_setup_without_a_user_password_shares_the_user_login(tmp_path: Path, m
 
 
 def test_commands_use_the_shared_login_and_ask_nothing(tmp_path: Path, monkeypatch):
-    """D228: after a setup without passwords, also the commands of a user who cannot read
-    root's store find the database in the place file and its login in the login file next to
-    it (D279), and they ask for nothing. A place file written without that login shares none."""
+    """D228: after a setup without passwords, the commands of a user who cannot read root's store
+    also find the database in the place file. Its login is in the login file next to it (D279),
+    and they ask for nothing. A place file written without that login shares none."""
     from calu import cli
     from calu.credentials import CredentialStore
 

@@ -1,5 +1,5 @@
 /**
- * The ARC view: calu's chat channels of agents and people in a panel of its own
+ * The ARC view shows calu's chat channels of agents and people in a panel of its own
  * (agent/records/notes/arc-design.md, 6.4). It is shown and hidden without the chat.
  *
  *     view `calu.arc` (webview/arc/main.ts) ◄── ArcViewProvider ──► the front folder's bridge

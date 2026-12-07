@@ -16,11 +16,12 @@ How it works:
 
 Which edges it believes:
 
-- Imports, inheritance, overrides, decorators, and a function passed as a value: all of them.
+- Imports, inheritance, overrides, decorators, and a function passed as a value: the index
+  believes every edge of these kinds.
 - Calls: yes, when the program says how it found the target and that way is not a match by
   name. Examples are an import, the type of the receiver, or a function in the same file.
 - Calls where the program only matched the name (the ways listed in `UNPROVEN`), or names no
-  way at all: the index believes none of these edges and reports no referrer for them. For a
+  way at all: the index believes none of these edges. It reports no referrer for them. For a
   name match the program picks one function of that name, and it picks the wrong one about
   as often as the right one.
 - The program's edge kind USAGE: the index believes none of these edges either, for the same

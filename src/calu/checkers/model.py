@@ -7,9 +7,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 CheckerEffort = Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-"""How much a checker model may think, passed to the provider as Pydantic AI's `thinking`
-setting: "off" asks for no thinking at all, the rest name a level. None (the default) leaves the
-provider's own default alone, and a model without a thinking mode ignores it."""
+"""This setting says how much a checker model may think. It is passed to the provider as Pydantic
+AI's `thinking` setting: "off" asks for no thinking at all, the rest name a level. None (the
+default) leaves the provider's own default alone, and a model without a thinking mode ignores it."""
 
 
 class Decision(StrEnum):
@@ -217,11 +217,12 @@ class CheckDecision(StepVerdict):
 
 
 MAX_CHANGED_CONTRACTS = 12
-"""How many changed contracts of one file calu takes from an answer of the honesty checker."""
+"""calu takes at most this many changed contracts of one file from an answer of the honesty
+checker."""
 
 ALL_SYMBOLS = "*"
-"""Symbol of a clean mark that closes every open mark of its file: what a file-wide HONEST
-verdict of the honesty checker turns into (`HonestyAnswer.decision`)."""
+"""The symbol of a clean mark that closes every open mark of its file. A file-wide HONEST verdict
+of the honesty checker turns into this mark (`HonestyAnswer.decision`)."""
 
 
 class ChangedContract(BaseModel):
@@ -251,7 +252,7 @@ class ChangedContract(BaseModel):
 
 
 class UnitHonesty(BaseModel):
-    """What the honesty checker says about one function, method or class."""
+    """The honesty checker's statement about one function, method or class."""
 
     symbol: str = Field(
         description="The function, method or class, e.g. `fields` or `Parser.fields`."
@@ -501,17 +502,16 @@ class Step(BaseModel):
     tool_name: str
     tool_input: dict[str, Any]
     prior_text: str | None = None
-    """For a change that is written already (a save of the user in an editor, shown as a
-    Write of the saved text): the file's text before it. None for a tool call, whose file
-    still has the earlier content when the step is judged."""
+    """The file's text before a change that is already written: a save of the user in an editor,
+    shown as a Write of the saved text. It is None for a tool call, whose file still has the
+    earlier content when the step is judged."""
     tool_use_id: str | None = None
     agent_id: str | None = None
     cwd: str
     checkout: str = ""
-    """calu's description of the checkouts the call belongs to: the one its working directory
-    lies in, e.g. "`.claude/worktrees/wta` (worktree, branch `worktree-wta`)", then, comma
-    separated, those its `cd` targets lie in (`calu.checkouts`, D251); "" when the project has no
-    worktree."""
+    """It describes the checkouts that the call belongs to: the one its working directory lies
+    in, e.g. "`.claude/worktrees/wta` (worktree, branch `worktree-wta`)", then, comma separated,
+    those its `cd` targets lie in (`calu.checkouts`, D251); "" when the project has no worktree."""
     other_checkouts: str = ""
     """calu's description of the project's other checkouts; "" when there are none."""
     sandbox: str = ""
@@ -526,23 +526,24 @@ class Step(BaseModel):
     narration: str = ""
     """Claude's thinking and text before this call, narrated in indirect speech (may be "")."""
     narration_cut: int = 0
-    """Characters of Claude's thinking and text before this call that the narrator did not
-    read, because they were longer than `calu.context.narrator.MAX_INPUT_CHARS` (0: none).
-    The rendered step says so; with `context.escalate_on_cut` an approval becomes an escalation."""
+    """The number of characters of Claude's thinking and text before this call that the narrator
+    did not read. It did not read them because the text was longer than
+    `calu.context.narrator.MAX_INPUT_CHARS`. 0 means none. The rendered step says so; with
+    `context.escalate_on_cut` an approval becomes an escalation."""
     asked_about: str = ""
-    """What Claude Code says it is asking permission for, when **it** raised the question
+    """Claude Code's own words for the permission it asks for, when **it** raised the question
     (agent/records/PLAN.md D60).
 
-    Its own prompt sentence and subtitle, e.g. "Claude wants to fetch https://example.net/" --
-    the SDK says to show this rather than rebuilding a sentence from the tool name and the
-    input, and for a capability request like `SandboxNetworkAccess` the name and the input say
-    nothing a human can act on. Empty for the ordinary case, where a checker or a rule raised
-    the escalation and the step speaks for itself."""
+    Its own prompt sentence and subtitle, e.g. "Claude wants to fetch https://example.net/".
+    The SDK says to show this rather than rebuilding a sentence from the tool name and the
+    input. For a capability request like `SandboxNetworkAccess`, the name and the input say
+    nothing a human can act on. It is empty in the ordinary case, where a checker or a rule
+    raised the escalation and the step speaks for itself."""
 
 
 @dataclass(frozen=True)
 class SubagentTask:
-    """What Claude tells one of its subagents: the task that starts it, or a later message.
+    """Claude's text for one of its subagents: the task that starts it, or a later message.
 
     `agent_id` is the protocol id of the subagent (the id of the Agent tool call that starts
     it), or for a message the `to` value of the `SendMessage` call; `prompt` is Claude's text
@@ -561,7 +562,7 @@ class SubagentTask:
 
 @dataclass(frozen=True)
 class SubagentResult:
-    """The final result of a subagent and the task it was given.
+    """It holds the final result of a subagent and the task it was given.
 
     `agent_id` is the protocol agent id (id of the Agent tool call); `prompt` is the task text
     Claude gave the subagent; `background` tells whether it ran in the background; `handback`

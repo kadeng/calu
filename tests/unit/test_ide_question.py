@@ -165,8 +165,8 @@ def test_a_settings_file_without_an_env_block_gives_nothing(tmp_path: Path, cont
 
 
 def test_the_first_prompt_names_the_place_and_quotes_the_selection() -> None:
-    """File, lines and the selected text in a fence the text cannot close, then the
-    question."""
+    """The first prompt names the file and the lines, and quotes the selected text in a fence
+    the text cannot close. The question follows."""
     place = Place("src/a.py", 3, 5, "x = 1\n```\ny = 2")
     prompt = first_prompt(place, "What does this do?", [])
     assert "src/a.py, lines 3-5." in prompt
@@ -818,8 +818,8 @@ async def answer_of(messages: list[Any]) -> tuple[Answer, list[tuple[str, str]],
 async def test_the_engine_reports_tool_calls_and_the_growing_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each tool call is a status; the text of the message being written is told as it
-    grows and starts anew with each message; the answer is Claude Code's result."""
+    """Each tool call is a status. The text of the message being written is told as it grows,
+    and it starts anew with each message. The answer is Claude Code's result."""
     monkeypatch.setattr("calu.ide.question_engine.TEXT_INTERVAL_S", 0.0)
     start = StreamEvent(uuid="u", session_id="s", event={"type": "message_start"})
     reading = AssistantMessage(

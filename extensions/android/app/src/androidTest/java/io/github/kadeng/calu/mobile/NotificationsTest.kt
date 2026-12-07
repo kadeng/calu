@@ -42,9 +42,9 @@ import org.junit.runner.RunWith
 private const val HOST_KEY = "SHA256:Zm9yIHRoZSB0ZXN0cyBvZiB0aGUgc2NyZWVucw"
 
 /**
- * The app's activity, its watch service and its Android notifications, against a scripted
- * server: the real [MainActivity] shows a controller the test put into [CaluApp], and the
- * notifications are read back from Android.
+ * The test runs the app's activity, its watch service and its Android notifications against a
+ * scripted server. The real [MainActivity] shows a controller that the test put into
+ * [CaluApp], and the notifications are read back from Android.
  */
 @RunWith(AndroidJUnit4::class)
 class NotificationsTest {

@@ -21,8 +21,8 @@ cost time and tokens and end the run with `UsageLimitExceeded`. It also gives th
 `OUTPUT_RETRIES` chances to correct a structured answer that does not validate, and logs the
 rejected answers when it runs out of them, since nothing else keeps them. A request the
 provider refused (`ContentFilterError`, e.g. Anthropic's `stop_reason: "refusal"`) is written
-whole to the refusal file of `calu.logfile` (`record_refusal`), so that what triggered it can be
-studied later; the log gets one line that names the file.
+whole to the refusal file of `calu.logfile` (`record_refusal`). That keeps what triggered the
+refusal for a later study. The log gets one line that names the file.
 
 Importing this module sets `PYDANTIC_AI_NO_BANNER=1` unless the variable is set already:
 Pydantic AI otherwise prints an advertisement for its observability service into the terminal
@@ -69,10 +69,10 @@ MISTRAL_EU_BASE_URL = "https://api.eu.mistral.ai"
 MAX_ANSWER_TOKENS = 8_000
 """Default cap on the output tokens of one model answer (thinking included on most providers).
 
-Measured on a reasoning model: with 4000, a checker judging an obfuscated command reproducibly spent
-the whole cap on thinking and never wrote a decision, which escalates the step with "the checker
-failed" instead of deciding it (agent/records/PLAN.md D72). `CheckerConfig.max_tokens` overrides it
-per checker."""
+Measured on a reasoning model: with 4000, a checker judging an obfuscated command reproducibly
+spent the whole cap on thinking. It never wrote a decision, so the step escalated with "the
+checker failed" instead of being decided (agent/records/PLAN.md D72). `CheckerConfig.max_tokens`
+overrides it per checker."""
 
 OUTPUT_RETRIES = 2
 """How often one run asks the model again for an answer that failed validation (wrong shape,
@@ -473,10 +473,10 @@ def resolve_model(model: str | Model) -> str | Model:
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.
 
-    A provider that refuses to be built — Mistral's, for example, raises when no API key is set
-    — leaves the string unchanged and logs a warning, so that resolving a model never stops a
-    session from starting. The failure then happens at the first check of that checker, where it
-    becomes an ESCALATE whose reason names the error and a human decides. `calu.preflight` warns
+    A provider that refuses to be built (Mistral's, for example, raises when no API key is set)
+    leaves the string unchanged and logs a warning. So resolving a model never stops a session
+    from starting. The failure then happens at the first check of that checker, where it
+    becomes an ESCALATE whose reason names the error, and a human decides. `calu.preflight` warns
     about the missing key at every start.
 
     Returns:

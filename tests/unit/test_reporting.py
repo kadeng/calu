@@ -40,7 +40,7 @@ def _notes(rec: Recorder) -> list[str]:
 
 
 def test_default_asks_for_nothing_and_each_other_level_for_its_instruction():
-    """The default level puts nothing into the system prompt; a change message names the
+    """The default level puts nothing into the system prompt. A change message names the
     instruction, or for "default" revokes the earlier one, in calu's disguised frame."""
     assert system_prompt_part("default") == ""
     assert system_prompt_part("technical").endswith(INSTRUCTIONS["technical"])

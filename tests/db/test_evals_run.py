@@ -248,9 +248,9 @@ def load_cases_text(document: str) -> list:
 async def test_every_enabled_checker_is_measured_including_an_extra_one(db_url: str) -> None:
     """D93: a route carries several checkers, and each is a judgement of its own.
 
-    `calu evals` measured one checker per route, so the honesty checker -- which sits beside
-    the edit checker -- was never measured, and an eval case about it would have been judged by
-    the edit checker instead and passed for the wrong reason.
+    `calu evals` measured one checker per route. So the honesty checker, which sits beside the
+    edit checker, was never measured. An eval case about it would have been judged by the edit
+    checker instead, and it would have passed for the wrong reason.
     """
     conn = await connect(db_url)
     try:

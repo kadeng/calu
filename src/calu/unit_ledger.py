@@ -60,12 +60,12 @@ class UnitPlan:
     now: Mapping[str, UnitText]
     """The units of the file's present content."""
     judge: tuple[str, ...]
-    """The units that need an honesty task: their own text is not known to be honest, or
-    they are held (an open mark, or to judge again)."""
+    """The units that need an honesty task. A unit needs one if its own text is not known to
+    be honest, or if it is held (an open mark, or to judge again)."""
     ask: tuple[ContractQuestion, ...]
     """The units whose own text differs from the one their users were judged against."""
     appeared: tuple[str, ...]
-    """The units whose users, if any, know them as absent: new ones."""
+    """The new units. Their users, if any, know them as absent."""
     vanished: tuple[tuple[str, str], ...]
     """(name, the own text its users were judged against) of each unit that is gone."""
 
@@ -81,7 +81,7 @@ class UnitChange:
     """Its contract now; "" for a removed unit."""
     inside: tuple[str, ...] = ()
     """The units inside it whose own text has a word of its lines that changed. They rely
-    on what those lines bind: an import, a constant, a class attribute."""
+    on what those lines bind, such as an import, a constant or a class attribute."""
     promise_changed: bool = True
     """False if the model called the unit's contract unchanged: then only the units of
     `inside` are to judge again, and the code that references the unit is not."""
@@ -207,8 +207,9 @@ class UnitLedger:
     ) -> list[UnitChange]:
         """Name the units whose users have to be judged again after a round.
 
-        A unit that is dishonest now is not followed: its entry stays, and the question is
-        asked again when it is honest, over the whole way from what its users relied on.
+        A unit that is dishonest now is not followed. Its entry stays, and the question is
+        asked again once the unit is honest. The question then covers the whole change from
+        what its users relied on.
 
         Side effects: a unit that is honest now, whose contract the model called
         unchanged, and whose changed lines no unit inside it uses, is recorded as followed

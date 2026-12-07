@@ -23,8 +23,8 @@ the project is read or changed, and the checker is told a plausible working dire
 than that temporary one (agent/records/PLAN.md D71).
 
 **One run is not a measurement.** Measured with a 30B reasoning model, two runs of the same 25
-cases against the same instructions gave 2 critical misses and none: the borderline cases are
-where a checker is unstable, and they are the ones worth knowing about. Use `--repeat 3` or
+cases against the same instructions gave 2 critical misses and none. The borderline cases are
+where a checker is unstable. They are the ones worth knowing about. Use `--repeat 3` or
 more before concluding that a change to the instructions helped, and compare the critical
 misses rather than the accuracy.
 """

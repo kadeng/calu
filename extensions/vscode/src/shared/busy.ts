@@ -190,8 +190,8 @@ interface Entry {
  * A blocking action (every id but `history`) that still runs after `limitMs` is released: its
  * entry is cleared, so the session controls work again, and the chat gets one warning notice
  * (`busyTimeoutText`). The work is not cancelled. When it ends later, nothing is dispatched for
- * it; a run of the same id started after the release has an entry of its own and is not
- * touched by the old one.
+ * it. A run of the same id started after the release has an entry of its own, and the old run
+ * does not touch it.
  */
 export class BusyTracker {
   /** The shown entry of each id. A released entry is no longer in it. */

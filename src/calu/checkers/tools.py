@@ -14,12 +14,12 @@ escalating. The tools are:
 The last two answer "who did this?" instead of "what does this say?" (agent/records/PLAN.md D32). A
 file's ctime cannot be set by an unprivileged process, so comparing it with the times of the steps
 attributes a change to a step. The ctime does **not** give the content of the change (D31's
-snapshot is the option for that). It gives only the *last* change of a file, because a later write
+snapshot is the option for that). It gives only the *last* change of a file. A later write
 overwrites the evidence of an earlier one, and the later write is attributed in its place.
 calu watches its own clock for exactly this reason (`calu.clock`).
 
 The checker runs inside the calu process, outside the sandbox that confines the agent under
-review, and the agent can ask it (through a file it wrote) to read something. So every bound is
+review. The agent can ask it, through a file it wrote, to read something. So every bound is
 enforced here, by calu, and none is delegated to a library (Pydantic AI's `LocalWorkspace`
 confines nothing by its own account, and is no longer used):
 
@@ -418,7 +418,7 @@ class CodeTools:
         A file's ctime is set by the kernel on every change of the file or its metadata, and an
         unprivileged process cannot set it to another value (unlike the modification time, which
         `touch` can backdate). Comparing it with the times of the steps therefore says which
-        step last touched a path — which is how you tell whether a command changed more than it
+        step last touched a path. That is how you tell whether a command changed more than it
         said it would.
 
         Two limits to keep in mind: only the **last** change of a file is visible, because a
@@ -660,9 +660,9 @@ class CodeTools:
         `SKIP_DIRS` are left out. So is a directory that holds a `.git` of its own, such as a
         git worktree nested in the checkout (requirement 109, rule 4), a submodule or another
         repository. A file there can still be read by its name (`read_lines`). A symbolic
-        link to a directory is never walked into. A link
-        to a file is yielded only if `_confine_own` accepts it, like every other entry. So nothing
-        outside the project and nothing the read deny lists cover is yielded. At most
+        link to a directory is never walked into. A link to a file is yielded only if
+        `_confine_own` accepts it, like every other entry. So nothing outside the project and
+        nothing the read deny lists cover is yielded. At most
         `MAX_SCAN` files are visited, so one call cannot walk a huge tree.
 
         Args:

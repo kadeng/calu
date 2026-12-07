@@ -1,5 +1,6 @@
 /**
- * The checker picker and the entry to the dialog of calu's own settings (`SettingsDialog.kt`).
+ * The file holds the checker picker and the entry to the dialog of calu's own settings
+ * (`SettingsDialog.kt`).
  */
 package io.github.kadeng.calu.frontend
 

@@ -6,19 +6,19 @@ can reach:
     /run/calu/sessions/              root, 0700
     /run/calu/sessions/<id>.sock     root, 0600      <id> is the session's row id
 
-A client that runs as root (`calu attach --sudo`) finds the socket by the session's id, checks
-that the socket and every directory above it belong to root and that nobody else may use
-them, and connects. The session accepts such a connection without a client token when the
-kernel reports the peer as root: the file system and the kernel have done what the token does
-for a TCP connection. A program of the unprivileged user can neither open the socket nor
+A client that runs as root (`calu attach --sudo`) finds the socket by the session's id. It
+checks that the socket and every directory above it belong to root, and that nobody else may
+use them. Then it connects. The session accepts such a connection without a client token when
+the kernel reports the peer as root. The file system and the kernel then do what the token
+does for a TCP connection. A program of the unprivileged user can neither open the socket nor
 replace it.
 
-Binding, checking and connecting need root's file access; a process that has switched its
+Binding, checking and connecting need root's file access. A process that has switched its
 file identity to its user runs them through `calu.asuser.as_root`.
 
 The same functions, with `owner` set to a user's uid, bind and check the `--insecure`
-sockets in `user_root()` (D227). Those are that user's alone, not root's: every program of
-that user, Claude Code's commands included, can connect to them, and the session asks no
+sockets in `user_root()` (D227). Those are that user's alone, not root's. Every program of
+that user can connect to them, Claude Code's commands included, and the session asks no
 token there. Where a docstring below says "root", read "the owner" for those sockets.
 """
 
@@ -88,10 +88,10 @@ def bind(path: Path, owner: int = 0) -> socket.socket:
 
     Side effects: creates the socket's directory and the one above it with mode 0700 if they
     are missing, removes a socket file left by an earlier process, creates the socket with
-    mode 0600. Both directories are checked whether calu created them or found them: an
+    mode 0600. Both directories are checked whether calu created them or found them. An
     existing `/run/calu` that somebody else owns or may write to is refused before anything
     is removed or bound in it. If the check of the new socket fails after the bind, the
-    listener is closed and the socket file stays in place; a client refuses it by the same
+    listener is closed and the socket file stays in place. A client refuses it by the same
     check.
 
     Args:
@@ -166,9 +166,9 @@ def _directory_problems(directory: Path, owner: int) -> list[str]:
 def problems(path: Path, owner: int = 0) -> list[str]:
     """Say why a socket cannot be trusted to be root's alone. Needs root's file access.
 
-    Checked without following a symbolic link at the socket's own name: the path is a
-    socket, it and its directory belong to `owner`, and neither grants anything to a group
-    or to others; the directory above (`/run/calu`) belongs to `owner` and its group and
+    Checked without following a symbolic link at the socket's own name. The path is a
+    socket. It and its directory belong to `owner`, and neither grants anything to a group
+    or to others. The directory above (`/run/calu`) belongs to `owner`, and its group and
     others cannot write to it, so nobody else can replace the socket's directory.
 
     Args:
@@ -283,8 +283,7 @@ def peer_pid(connection: socket.socket) -> int | None:
 
 MAX_SOCKET_PATH = 100
 """Bytes a Unix socket path may have. The kernel's limit is 108 including the terminating zero
-(`sun_path`), and a few bytes of margin keep the message friendlier than `AF_UNIX path too
-long`."""
+(`sun_path`). A few bytes of margin keep the message friendlier than `AF_UNIX path too long`."""
 
 
 def check_socket_path(socket_path: Path) -> None:

@@ -1,13 +1,13 @@
 """The Claude Code plugins calu carries in its package (requirement 106).
 
-Two plugins, each a directory below `calu/defaults/plugins/` that Claude Code loads with
-`--plugin-dir` (the Agent SDK's `plugins` option):
+The package has two plugins. Each is a directory below `calu/defaults/plugins/` that Claude
+Code loads with `--plugin-dir` (the Agent SDK's `plugins` option):
 
     code-honesty   the skill for writing honest code; every calu session gets it. Its files
                    name neither calu nor its cover name, because a supervised agent reads them
     calu-setup     the skills for setting up calu (containers, configuration); only
-                   `calu wizard` loads it, in a Claude Code session that is not supervised by
-                   calu and in which the person approves every command and every write
+                   `calu wizard` loads it. That Claude Code session is not supervised by
+                   calu, and the person approves every command and every write
 
 Imports nothing from calu, so that the session runner and the command line can use it.
 """

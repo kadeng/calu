@@ -37,9 +37,9 @@ async def test_one_model_for_every_role_reaches_both_places_it_is_kept(
 ) -> None:
     """The configuration's role keys **and** every checker definition, or `honesty` lags behind.
 
-    D51 makes the configuration win over a definition, but an extra checker on a route takes
-    its model from its definition alone (D81), so a command that set only the keys would leave
-    the honesty checker on the old model with nothing saying so.
+    D51 makes the configuration win over a definition. An extra checker on a route takes its
+    model from its definition alone (D81). So a command that set only the keys would leave the
+    honesty checker on the old model, with nothing saying so.
     """
     conn = await connect(db_url)
     try:

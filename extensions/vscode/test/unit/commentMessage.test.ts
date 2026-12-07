@@ -1,4 +1,5 @@
-// The message of a comment "for Claude": written, read back, labelled, and shown in the chat.
+// The tests cover the message of a comment "for Claude": how it is written, read back, labelled
+// and shown in the chat.
 import { describe, expect, it } from 'vitest';
 import { commentLabel, commentMessageText, parseCommentMessage, sameComment, type SentComment } from '../../src/shared/commentMessage';
 import { MAIN, applyEvent, applyEvents, initialViewState, type ViewEvent } from '../../src/shared/viewState';

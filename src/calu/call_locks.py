@@ -1,9 +1,9 @@
 """The locks of one session's tool calls (agent/records/notes/locking.md, section 9).
 
-`CallLocks` connects a session to `calu.locking`. It decides which locks a tool call takes,
-issues the call's ticket when its check begins, takes the locks of an approved call in a worker
-thread (with a bounded wait that a cancellation ends), and gives them back when the call ends.
-With locking off (`LockingConfig.enabled` false) it makes the same calls on `NoLockingScheme`,
+`CallLocks` connects a session to `calu.locking`. It decides which locks a tool call takes. It
+issues the call's ticket when its check begins. It takes the locks of an approved call in a
+worker thread, with a bounded wait that a cancellation ends. It gives them back when the call
+ends. With locking off (`LockingConfig.enabled` false) it makes the same calls on `NoLockingScheme`,
 which takes no lock and never waits.
 
     tool                                    locks
@@ -206,10 +206,10 @@ class CallLocks:
     is shared with other sessions and processes, and tool call ids are unique only per session.
 
     The settings can change while the session runs (`reconfigure`). A call keeps the setting
-    that was in effect when its check began (`issue`): a call issued with locking off takes no
-    lock even if locking is on by the time it is approved, and a call issued with locking on
-    still takes its locks after locking was switched off. A second take of a call (`take` after
-    `release`) and every call issued later use the new setting.
+    that was in effect when its check began (`issue`). A call issued with locking off takes no
+    lock, even if locking is on when it is approved. A call issued with locking on still takes
+    its locks after locking was switched off. A second take of a call (`take` after `release`)
+    and every call issued later use the new setting.
 
     Attributes:
         config: The locking settings in effect for calls issued from now on.
@@ -427,9 +427,9 @@ class CallLocks:
 
         The first `take` of a call uses its ticket and the setting in effect when it was issued.
         A later one (after `release`, e.g. when a person decided) uses the setting in effect
-        now and enters the queues at once, with a ticket of its own (agent
-        "retake:<tool call id>"), so that a cancellation ends its wait, too. The wait runs in a
-        worker thread; when this coroutine is cancelled, the ticket is withdrawn and a lease
+        now. It enters the queues at once, with a ticket of its own (agent
+        "retake:<tool call id>"), so that a cancellation ends its wait too. The wait runs in a
+        worker thread. When this coroutine is cancelled, the ticket is withdrawn, and a lease
         that arrives anyway is given back.
 
         A command that got its locks has the generations of its locks read and compared with

@@ -1,7 +1,7 @@
 // What every page of the web interface carries: the attention badge and the jump palette.
 //
-// The badge answers "does anything need me?" without opening a page, because the point of the
-// interface is many sessions at once; the palette answers "take me to that session" in two
+// The badge answers "does anything need me?" without opening a page. The point of the
+// interface is many sessions at once. The palette answers "take me to that session" in two
 // keystrokes (Ctrl/Cmd+K). Both read /api/sessions, which also counts the waiting escalations,
 // so one poll serves both. No framework, no build step.
 (() => {
@@ -14,8 +14,9 @@
   let waiting = 0;
   let seen = Number(sessionStorage.getItem("calu-waiting") || "0");
 
-  // Polls that failed in a row. One can be a restart; from the second on the badge says that
-  // the count is not known, because "nothing waiting" would be a guess.
+  // `failed` counts the polls that failed in a row. One failure can be a restart. From the
+  // second on, the badge says that the count is not known, because "nothing waiting" would be
+  // a guess.
   let failed = 0;
 
   async function poll() {
@@ -141,8 +142,8 @@
 })();
 
 // The key of this browser's login (login.js stored it). The server changes nothing for a request
-// without it, so every form that posts gets it as the hidden field `_key`: once when the page
-// has loaded, which also covers `form.submit()`, and again at submit for a form added later.
+// without it. So every form that posts gets it as the hidden field `_key`: once when the page
+// has loaded (which also covers `form.submit()`), and again at submit for a form added later.
 // The scripts that post with fetch send it as the header `X-Calu-Key` themselves.
 (() => {
   let key = "";
@@ -163,8 +164,8 @@
   document.addEventListener("submit", (event) => give(event.target), true);
 })();
 
-// The theme switch in the header: the system's theme, then light, then dark, then the system's
-// again. The choice lives in this browser only (localStorage); the inline script in base.html
+// The theme switch in the header cycles through the system's theme, then light, then dark, then
+// the system's theme again. The choice lives in this browser only (localStorage); the inline script in base.html
 // applies it before the stylesheet, so a reload never flashes the other theme.
 (() => {
   const button = document.getElementById("theme-switch");
@@ -198,8 +199,8 @@
   });
 })();
 
-// Copy buttons: a command line to paste into a terminal is what the session page offers, so
-// copying it should not depend on selecting a line that scrolls sideways.
+// The copy buttons exist because a command line to paste into a terminal is what the session
+// page offers. Copying it should not depend on selecting a line that scrolls sideways.
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button.copy[data-copy]");
   if (!button) return;

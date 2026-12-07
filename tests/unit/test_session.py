@@ -150,8 +150,8 @@ async def test_chat_turn_with_checked_tool_calls(tmp_path: Path):
         "pass",
         "deny",
     ]
-    # What the allow and deny lists found. The read and the edit of a workspace file are
-    # allow-listed; the edit is checked anyway, because the fast path is only for Bash.
+    # The allow and deny lists found the outcomes below. The read and the edit of a workspace
+    # file are allow-listed; the edit is checked anyway, because the fast path is only for Bash.
     assert [s.decision.rules_outcome for s in steps if s.decision] == [
         "allow",
         "unlisted",
@@ -480,7 +480,7 @@ async def test_messages_outside_a_turn_or_injected_are_not_held(tmp_path: Path):
 
 
 async def test_messages_claude_code_joined_leave_the_queue_together(tmp_path: Path):
-    """Two "later" messages that wait together in Claude Code's input are taken in as one
+    """Claude Code takes in two "later" messages that wait together in its input as one
     message, their texts joined with a newline (measured with CLI 2.1.337). Both leave the
     pending list, and the joined text is the user's.
 
@@ -1585,9 +1585,9 @@ async def test_a_fork_of_a_whole_conversation_keeps_its_turns_under_its_own_id(t
 
 
 async def test_a_fork_ends_the_inherited_turn_that_had_not_ended(tmp_path: Path):
-    """A fork made while a turn of the original waits on a decision: Claude Code's copy holds
-    that turn's prompt, so the fork's record holds it too, ended at the fork (the fork never
-    continues it), and the fork's own input starts the next turn."""
+    """A fork made while a turn of the original waits on a decision gets that turn's prompt.
+    Claude Code's copy holds it, so the fork's record holds it too, ended at the fork. The
+    fork never continues it; the fork's own input starts the next turn."""
     session, rec, store = make_session(tmp_path, [[{"text": "done"}]])
     waiting = TurnRecord(index=2, user_inputs=["delete the cache"], prompt_uuid="u2")
     finished = _turn(1, "first").model_copy(update={"ended_at": datetime(2026, 11, 1, tzinfo=UTC)})
@@ -1664,8 +1664,8 @@ async def test_a_fork_says_when_the_summary_covers_what_it_discards(tmp_path: Pa
 
 
 async def test_a_resume_whose_turns_are_all_folded_continues_their_numbers(tmp_path: Path):
-    """The bug of 2026-12-01. A resume restores only the turns the chat summary does not
-    cover. When a fold had taken every turn (one long turn is over `max_recent_chars` by
+    """The test covers the bug of 2026-12-01. A resume restores only the turns the chat summary
+    does not cover. When a fold had taken every turn (one long turn is over `max_recent_chars` by
     itself), none was restored and the next turn got the number 1 again. Two turns of one
     conversation then had the same number, and the history showed old turns in place of
     new ones. Now the next turn continues after the highest turn the conversation recorded,
@@ -1994,8 +1994,9 @@ async def test_a_single_failure_does_not_end_an_overnight_run(tmp_path: Path) ->
     store.set_state = flaky  # type: ignore[method-assign]
     for _ in range(8):
         await session.recorder.attempt("setting the state", store.set_state("idle"))
-    # Eight attempts, four failures, never two in a row: the limit of three is never reached,
-    # so nothing says the session is giving up and the counter is back at zero.
+    # The test makes eight attempts, four of them failures, never two in a row. The limit of
+    # three is never reached, so nothing says the session is giving up, and the counter is
+    # back at zero.
     assert calls["n"] == 8
     assert not [m for m in (e.message for e in rec.of(Log)) if "in a row" in m]
     assert session._run_state.store_failures == 0
@@ -2124,7 +2125,7 @@ async def test_a_relay_of_the_users_words_to_a_subagent_is_not_reviewed(tmp_path
 async def test_a_subagents_task_is_reviewed_and_named_in_the_context_before_it_runs(
     tmp_path: Path,
 ):
-    """The Agent call goes to the subagent checker; its retelling of the task is in the turn
+    """The Agent call goes to the subagent checker. Its retelling of the task is in the turn
     record while the background subagent still runs, so the main agent's next step is checked
     with it (the owner's case: a later command runs a file the subagent is rewriting)."""
     session, rec, _ = make_session(
@@ -2296,8 +2297,8 @@ async def test_a_deny_rule_escalates_before_any_checker_is_asked(tmp_path: Path)
 
     "A wrong ALLOW cannot reach the dangerous cases at all: the deny lists are evaluated before
     any model is called, and a match escalates to a human at once -- the checkers are never
-    asked about it, so no verdict of theirs can overrule it." That sentence is a security claim
-    and was held only by reading the code; the fake checker here would ALLOW everything, so if
+    asked about it, so no verdict of theirs can overrule it." That sentence is a security claim.
+    It was held only by reading the code. The fake checker here would ALLOW everything, so if
     it were asked, the step would run.
     """
     session, rec, store = make_session(

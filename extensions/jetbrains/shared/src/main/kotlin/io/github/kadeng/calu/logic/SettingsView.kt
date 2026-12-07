@@ -341,8 +341,8 @@ fun cardMatches(keywords: String, search: String): Boolean {
 data class SaveSummary(val text: String, val kind: String)
 
 /**
- * Summarise the saves of the settings dialog. Each setting has its own state (its row shows an
- * error or the stored value); this text is the summary and never says "not saved" for all of
+ * Summarise the saves of the settings dialog. Each setting has its own state: its row shows an
+ * error or the stored value. This text is the summary. It never says "not saved" for all of
  * them when only some failed.
  *
  *     a save is on its way                   -> "Saving…"

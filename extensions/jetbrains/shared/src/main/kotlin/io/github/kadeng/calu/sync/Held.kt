@@ -97,8 +97,9 @@ fun holdEnded(state: ViewState, sessionId: String?): Boolean {
 }
 
 /**
- * Keeps the held paths across a restart of the IDE (test plan B23): every answer is stored with the
- * session id, and a record found at the start stays held until [holdEnded] is true for its session.
+ * Keeps the held paths across a restart of the IDE (test plan B23). Every result of [held] is
+ * stored with the session id. A record found at the start stays held until [holdEnded] is true
+ * for its session.
  *
  * @param load reads the record stored by the last IDE run (null if none).
  * @param save stores the record (null removes it); failures are the caller's to ignore.

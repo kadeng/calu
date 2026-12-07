@@ -96,9 +96,9 @@ def _note_is_required(schema: dict[str, Any]) -> None:
     Args:
         schema: The JSON schema of `ResultReview`; changed in place.
     """
-    # Seen on 2026-11-27 with the checker model of the owner's installation: with `note`
+    # Seen on 2026-11-27 with the checker model of the owner's installation. With `note`
     # optional, the model answered {"verdict": "ANNOTATE", "summary": ...} in three attempts out
-    # of three, with its remark at the end of the summary or missing. The check failed four
+    # of three. Its remark was at the end of the summary or missing. The check failed four
     # times in one session.
     required = schema.setdefault("required", [])
     if "note" not in required:
@@ -404,10 +404,10 @@ def _require_note(ctx: RunContext[Any], output: ResultReview) -> ResultReview:
     there: the text after it becomes the note.
 
     An ESCALATE without a note takes the summary as its note: a small model often writes
-    what the user has to decide into the summary, and asking it again fails the check as often
+    what the user has to decide into the summary. Asking it again fails the check as often
     as it helps. The person who decides then reads that text. An ANNOTATE or DENY without a
-    note is asked for again. On the last attempt an ANNOTATE without a note counts as ACCEPT:
-    it has nothing to tell Claude, and a check that fails for it makes a person decide about
+    note is asked for again. On the last attempt an ANNOTATE without a note counts as ACCEPT.
+    It has nothing to tell Claude. A check that fails for it would make a person decide about
     an ordinary task or result.
 
     Args:

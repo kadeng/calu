@@ -11,8 +11,8 @@ See agent/records/PLAN.md D265 (the owner's decision of 2026-11-24: one "user" l
                              at setup for a server)
 
 One password protects both entries: the **user password**, chosen at `calu setup`. The role
-`calu_admin` logs in with the same password, so a client that knows only where the database
-is (root's place file, `calu.db.place`) logs in with what its user types. An **empty** user
+`calu_admin` logs in with the same password. A client that knows only where the database is
+(root's place file, `calu.db.place`) therefore logs in with what its user types. An **empty** user
 password means that calu never asks for one: both entries are stored without encryption
 (the file's mode protects them) and `calu_admin` gets a generated password, because
 PostgreSQL lets no role log in with an empty one.
@@ -82,8 +82,8 @@ def choose_intro(local: bool) -> str:
             same password protects.
 
     Returns:
-        Three sentences: what the password is for, what else it protects, and what an empty
-        one means.
+        The text has three sentences. They say what the password is for, what else it protects,
+        and what an empty one means.
     """
     also = (
         " It also protects the login of the local database's owner (migrations)."

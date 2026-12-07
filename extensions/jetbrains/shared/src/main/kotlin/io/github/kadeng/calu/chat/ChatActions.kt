@@ -41,7 +41,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 
-/** Turns asked from `session.history` to find the conversation's number of a message's turn. */
+/**
+ * The most turns that `conversationTurn` asks from `session.history`, to find the conversation's
+ * number of a message's turn.
+ */
 const val TURN_LOOKUP_LIMIT: Int = 1000
 
 /**

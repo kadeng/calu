@@ -1,7 +1,7 @@
 /**
  * The synchronisation of one project copy with its remote directory: the part that reads and
  * writes. It asks the [SyncEngine] for each decision and carries it out on a [LocalFiles] and a
- * [RemoteFileStore]; it knows no IDE class, so the same code runs in tests against a real bridge.
+ * [RemoteFileStore]. It knows no IDE class, so the same code runs in tests against a real bridge.
  *
  *     bridge running ──connect()──► ide.paths, ide.fs.subscribe ──► queue replay ──► full comparison
  *     ide.fs.changed ──remoteChanged()──┐
@@ -323,7 +323,7 @@ class Synchronizer(
      * 3. Replay the queue.
      * 4. Compare both sides, unless the subscription continued without a gap.
      *
-     * A cancellation is passed on. A lost connection or a failed request is in [status]. Other
+     * A cancellation is passed on. A lost connection or a failed request is shown in [status]. Other
      * exceptions are not caught here, for example the `IllegalArgumentException` of a path or
      * root that the bridge's wire form refuses.
      *

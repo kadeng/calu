@@ -50,8 +50,8 @@ the message of the refusal that keeps the call from running, which the spike sho
 ASK_PENDING_S = 30.0
 """How long a step whose gate verdict was ASK counts as an escalation that is being opened
 (`EscalationDesk.expect_ask`) if `ask` is never called for it. Claude Code calls `ask` right
-after the hook answered, so this only bounds the case where it does not; without the bound such
-a step would hold every later one for `calu.gate.HOLD_BUDGET_S`."""
+after the hook answered. This bound applies only when it does not. Without it, such a step
+would hold every later one for `calu.gate.HOLD_BUDGET_S`."""
 STORE_DECISION_TIMEOUT_S = 30.0
 """Upper bound for writing a client's decision about an escalation, or the cancellation of an
 escalation, to the database. These writes are shielded from cancellation, so without a bound a
@@ -121,7 +121,7 @@ class Escalation:
     """True if this was a question of the agent and `answer` carries the human's answer (D35)."""
     outcome: Outcome = "interrupted"
     """How the escalation ended; set together with `answer`. While `answer` is None it reads
-    "interrupted", which is what an escalation is whose wait was cancelled before any answer."""
+    "interrupted". That is the value of an escalation whose wait was cancelled before any answer."""
     deciding: bool = False
     """True while a client's decision is being written to the database (`decide`)."""
     resolved_by: str = ""
@@ -718,7 +718,7 @@ class EscalationDesk:
               `STORE_DECISION_TIMEOUT_S`    adopts what the row says
 
         The write and the release happen in a scope shielded from cancellation, because the
-        request of a client that disconnects right after sending it is cancelled: the row and
+        request of a client that disconnects right after sending it is cancelled. The row and
         the step must not end up saying different things. The write is bounded, so that a
         database which does not answer cannot keep every later decision out (`esc.deciding`).
 
@@ -855,9 +855,9 @@ class EscalationDesk:
         # The interrupt cancels the hooks, so no `ask` follows for the verdicts they carried.
         self._asking.clear()
         self._wake_held()
-        # Pending reviews of foreground subagent results belong to the interrupted turn; the
-        # hooks that wait for them may not be cancelled by Claude Code, so they are ended here
-        # (as cancelled: no note is sent to Claude). Background subagents keep running.
+        # Pending reviews of foreground subagent results belong to the interrupted turn. The
+        # hooks that wait for them may not be cancelled by Claude Code, so they are ended here,
+        # as cancelled: no note is sent to Claude. Background subagents keep running.
         for esc_id, esc in list(self.escalations.items()):
             if esc.step.tool_name == "SubagentResult" and not esc.step.tool_input.get("background"):
                 self.escalations.pop(esc_id, None)

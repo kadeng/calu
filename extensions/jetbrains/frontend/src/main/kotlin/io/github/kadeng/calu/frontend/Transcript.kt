@@ -12,7 +12,7 @@
  * The transcript of a session that ended (`transcriptEnded`: the server stopped) stays readable,
  * drawn faded under a line "Session ended"; its open cards are one line each.
  *
- * The reducer copies on write, so "unchanged" is an identity comparison per item: a session of
+ * The reducer copies on write, so "unchanged" is an identity comparison per item. A session of
  * a thousand items costs a thousand reference comparisons per event and one changed row.
  * Components are created once and changed in place; a streamed text changes one text pane.
  * All functions here must be called on the EDT.
@@ -71,7 +71,10 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.plaf.LayerUI
 
-/** Longest detail text a row shows when expanded; the rest is reachable through "Copy details". */
+/**
+ * A row shows at most this many characters of its detail when expanded. The rest is reachable
+ * through "Copy details".
+ */
 const val MAX_DETAIL_CHARS: Int = 20_000
 
 /** What rows ask their surroundings to do. */
@@ -641,7 +644,7 @@ class TranscriptView(private val host: RowHost) {
             val dropped = if (ids.isEmpty()) -1 else order.indexOf(ids[0])
             val kept = if (dropped >= 0) order.size - dropped else -1
             if (dropped >= 0 && kept <= ids.size && order.subList(dropped, order.size) == ids.subList(0, kept)) {
-                // Rows left at the start (the bound on items), rows were added at the end.
+                // Rows were dropped at the start (the bound on items), and new rows were added at the end.
                 repeat(dropped) { list.remove(0) }
                 for (id in order.subList(0, dropped)) { views.remove(id); drawn.remove(id) }
                 for (id in ids.subList(kept, ids.size)) list.add(view(id))

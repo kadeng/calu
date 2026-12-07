@@ -71,7 +71,7 @@ interface BridgeLauncher {
      */
     val reconnects: Boolean
 
-    /** One line that says what is started, for the log; never contains a secret. */
+    /** Describes what is started in one line, for the log. The line never contains a secret. */
     fun describe(): String
 
     /**
@@ -276,8 +276,9 @@ const val SSH_CONNECT_TIMEOUT_S: Int = 15
  * `-T`: no terminal, the streams carry the protocol. `BatchMode=yes`: ssh never asks for a
  * passphrase or password on the protocol streams; it fails instead, and `SshLauncher.diagnose`
  * says what to do. `ConnectTimeout`: a host that does not answer fails after
- * [SSH_CONNECT_TIMEOUT_S] seconds instead of the system's two minutes. The two `ServerAlive` options end a dead connection after about 45 seconds,
- * so that the supervisor can connect again. The user's `~/.ssh/config` applies as for any `ssh`.
+ * [SSH_CONNECT_TIMEOUT_S] seconds instead of the system's two minutes. The two `ServerAlive`
+ * options end a dead connection after about 45 seconds, so that the supervisor can connect
+ * again. The user's `~/.ssh/config` applies as for any `ssh`.
  * The remote command is one argument, quoted for the server's POSIX shell.
  *
  * @param s The settings.

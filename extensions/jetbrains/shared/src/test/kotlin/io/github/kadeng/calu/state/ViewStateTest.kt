@@ -86,7 +86,7 @@ class ApplyEventTest {
         assertEquals(0.001, s.usage.costUsd)
         assertEquals(1, s.usage.numTurns)
 
-        // Another session starts without the cost and the context of the one shown before: the
+        // Another session starts without the cost and the context of the one shown before. The
         // first turn of a fork showed the difference to the old session's total as its own cost.
         val withContext = applyEvent(
             s,

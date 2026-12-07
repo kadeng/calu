@@ -154,8 +154,8 @@ def test_the_launcher_refuses_to_change_users_without_root(shared_dir: Path) -> 
 
 
 def test_after_enter_calu_touches_files_as_the_user_and_stays_root(shared_dir: Path) -> None:
-    """D211: files that calu creates belong to the user, a file of root's cannot be read with the
-    user's identity, and `as_root` opens it again."""
+    """D211: files that calu creates belong to the user. A file of root's cannot be read with
+    the user's identity. `as_root` opens it again."""
     project = shared_dir / "project"
     project.mkdir()
     os.chown(project, OTHER_UID, OTHER_UID)
@@ -391,7 +391,7 @@ def test_prepare_takes_over_existing_directories_and_keeps_their_content(
         )
         assert (directory / "kept.txt").read_text() == "earlier run\n"
         assert (directory / "kept.txt").stat().st_uid == 0
-    # Done again on what it left: nothing changes, nothing is refused.
+    # Running it again on the result changes nothing and refuses nothing.
     asuser.prepare(bare, state_root)
     assert stat.S_IMODE(state.stat().st_mode) == 0o700 and state.stat().st_uid == OTHER_UID
     # A named user keeps its home exactly as it is; only calu's state home is created.

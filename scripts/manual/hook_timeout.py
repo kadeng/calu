@@ -1,7 +1,7 @@
 """Does a PreToolUse hook that does not answer in time let the tool call run?
 
-calu's whole guarantee rests on this: a hook that hangs must stop the step, not wave it
-through. The reference says the in-process hook of the Agent SDK fails **closed** (the call is
+calu's guarantee depends on this. A hook that hangs must stop the step; it must not wave the
+step through. The reference says the in-process hook of the Agent SDK fails **closed** (the call is
 not run and Claude gets a "hook didn't respond" result, CLI v2.1.210+), while a shell hook of a
 plugin fails **open** (the call continues through the normal permission flow). This spike checks
 the SDK path with the installed CLI.

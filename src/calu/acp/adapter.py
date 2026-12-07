@@ -31,9 +31,9 @@ for the same calu session:
     session/load    "abc"          ─┘   (also "abc~<anything>", an id of an earlier `calu acp`)
 
 `session/list` names the calu session id itself, which stays valid across restarts of
-`calu acp`. While several ACP sessions are live, each of them shows the whole conversation:
-every `session/update` is sent once per live id, and every open escalation is asked in each of
-them; the first answer decides and the later ones are dropped. A prompt's own text is not
+`calu acp`. While several ACP sessions are live, each of them shows the whole conversation.
+Every `session/update` is sent once per live id, and every open escalation is asked in each of
+them. The first answer decides; the later ones are dropped. A prompt's own text is not
 echoed to the ACP session that sent it, and it is to the others. `session/cancel` interrupts
 the one calu session, so the waiting prompts of every ACP session answer `cancelled`.
 `session/close` ends one id; Claude's turn is interrupted only if that ACP session has a prompt
@@ -1058,9 +1058,9 @@ class Adapter:
     async def _on_turn_result(self, params: dict[str, Any]) -> None:
         """End the prompt turns the editor is waiting for, once no background task is left.
 
-        A prompt whose message is still in the session's queue (`chat.queue`) stays open: the
-        turn that just ended was started by an earlier message, of this editor or of another
-        client, and Claude has not read this one yet.
+        A prompt whose message is still in the session's queue (`chat.queue`) stays open. The
+        turn that just ended was started by an earlier message, from this editor or from another
+        client. Claude has not read this one yet.
 
         A Claude turn can end while background tasks still run (a background command, a
         Monitor, a Workflow); Claude Code then starts another turn by itself when they finish
@@ -1086,7 +1086,7 @@ class Adapter:
             )
             return
         waiting_texts = Counter(text.strip() for text in self._queued)
-        for turn in reversed(self._turns):  # of two equal texts, the newer one is the queued one
+        for turn in reversed(self._turns):  # with two equal texts, the newer one is the queued one
             if waiting_texts[turn.text.strip()] > 0:
                 waiting_texts[turn.text.strip()] -= 1
             else:
@@ -1200,8 +1200,8 @@ class Adapter:
             return
         if note:
             # "Always" was answered like "once" (see `DECISIONS`). The person clicked a button
-            # that says "remember", so they are told what really happened, in the editor, at
-            # the moment they chose -- otherwise they find out by being asked again.
+            # that says "remember". They are told what really happened, in the editor, at the
+            # moment they chose; otherwise they find out by being asked again.
             await self._update(acp.message_chunk("agent_message_chunk", f"{ALWAYS_HINT}\n", None))
 
     def _question_content(self, call_id: str, question: str) -> list[dict[str, Any]]:
@@ -1242,8 +1242,8 @@ class Adapter:
         """
         if self._peer is None:
             raise ConnectionError("the adapter is not attached to a peer")
-        # The dialog shows what it is about: an editor that draws only this request (and
-        # not the tool call it announced before) had a question without a subject.
+        # The dialog must show what it is about. An editor that draws only this request, and
+        # not the tool call it announced before, shows a question without a subject.
         known = self._calls.get(call_id) or {}
         name = str(known.get("name") or "")
         tool_call: dict[str, Any] = {
@@ -1307,8 +1307,8 @@ class Adapter:
         """
         tool_name = str(step.get("tool_name", ""))
         tool_input = step.get("tool_input") or {}
-        # A step without an id: its `seq` alone repeats across the sessions of a conversation,
-        # so the time it was recorded is part of the id.
+        # The step has no id of its own: its `seq` alone repeats across the sessions of a
+        # conversation, so the time it was recorded is part of the id.
         call_id = str(step.get("tool_use_id") or f"step-{step.get('seq')}-{step.get('created_at')}")
         summary = str(step.get("summary") or "").strip()
         await self._update(

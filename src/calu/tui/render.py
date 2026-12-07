@@ -516,7 +516,7 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
     Returns:
         The verdict word, `BADGE_WIDTH` columns wide: PASS muted, ALLOW green, DENY red,
         ESCALATE orange; `check…` while no check was reported for a running step.
-        `held` for a held step, which includes one whose approval is recorded and that waits
+        `held` for a held step. This includes a step whose approval is recorded and that waits
         before it runs. Blank for an Agent call whose subagent was started.
     """
     word = step.verdict
@@ -654,7 +654,7 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
 
     Returns:
         The lines, each at most `view.width` columns, except the `files` line and the diff
-        header of an expanded step: a long path is not cut there.
+        header of an expanded step. A long path is not cut there.
     """
     palette = view.palette
     waiting = step.waiting == "open"
@@ -704,7 +704,7 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     if held:
         lines.append(_under("held", held_text(model), palette.muted, view, palette.orange))
     # The result of an answered question is the session's text for Claude around the answer
-    # shown above, and it is no failure.
+    # shown above. It is no failure.
     if step.is_error and step.result and step.verdict not in {"DENY", "DENIED", "ANSWERED"}:
         lines.append(_under("error", step.result, palette.muted, view, palette.red))
     if started is not None:
@@ -889,9 +889,10 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         view: Width and colours.
 
     Returns:
-        The input, every check with its reason, its comment and the honesty checker's status
-        of each file (its dishonest units and its request for a person), the result (the first
-        `RESULT_LINES` lines), the files and the diffs, each line behind a `│` guide.
+        The lines of the input, of each check with its reason and comment, of the honesty
+        checker's status for each file with its dishonest units and its request for a person,
+        of the result (the first `RESULT_LINES` lines), of the files and of the diffs. Each
+        line is behind a `│` guide.
     """
     palette = view.palette
     inner = View(**{**view.__dict__, "width": view.width - 6})
@@ -1036,8 +1037,8 @@ def text_lines(block: TextBlock, model: SessionModel, view: View) -> list[Text]:
         view: Width and colours.
 
     Returns:
-        The lines, indented by two columns; in the view of all agents a subagent's text
-        has the agent's name in the same gutter column as the steps have it.
+        The lines, indented by two columns. In the view of all agents, a subagent's text
+        shows the agent's name in the gutter column where the steps show it.
     """
     palette = view.palette
     lines: list[Text] = []
@@ -1244,8 +1245,7 @@ def status_line(model: SessionModel, view: View, spinner: str = "") -> Text:
 
     Cells that do not fit are left out from the least important one: connection, usage
     limits, context fill, cost, supervision level and permission mode, model. The state and
-    the number of open
-    decisions always stay.
+    the number of open decisions always stay.
 
     Args:
         model: The model.
@@ -1410,8 +1410,8 @@ def tabs_line(
 
     When the tabs do not fit the width, the row shows the tabs around the selected one
     (`tabs_window`). A marker at each cut end counts the tabs that are not shown there, e.g.
-    `◂3` and `5▸`, with `!` if one of them waits for the user; a click on a marker selects
-    the nearest hidden tab on that side, a waiting one first.
+    `◂3` and `5▸`. The marker has a `!` if one of the hidden tabs waits for the user. A click
+    on a marker selects the nearest hidden tab on that side. A waiting tab comes first.
 
     Args:
         model: The model.
@@ -1648,11 +1648,11 @@ def card_lines(
             when the card asks for it; "" otherwise.
 
     Returns:
-        The lines: a head with kind, agent, tool, the escalation's id (`#12`, as `/allow`,
-        `/deny`, `/why` and `calu resolve` take it) and waiting time; the step or the question
-        with its options; the reason; a checker's suggested temporary rule as the `/rule`
-        command that adds it; the user's note and the session's refusal if any; and
-        the last line. The last line is one of these:
+        The lines. The head holds the kind, the agent, the tool, the escalation's id (`#12`,
+        as `/allow`, `/deny`, `/why` and `calu resolve` take it) and the waiting time. Then
+        come the step or the question with its options, the reason, a checker's suggested
+        temporary rule as the `/rule` command that adds it, and the user's note and the
+        session's refusal if there are any. The last line is one of these:
 
         - A line that says this client's decision is on its way.
         - A line that says the client is not connected (reconnecting or detached).
@@ -2333,8 +2333,8 @@ def start_card_lines(
         next_effort: The effort the next start asks for; None keeps the configured one.
 
     Returns:
-        The lines: the state, what Enter starts (the conversation, model and effort), and the
-        commands that start something else.
+        The lines. They show the state, what Enter starts (the conversation, model and
+        effort), and the commands that start something else.
     """
     palette = view.palette
     failed = model.state == "failed"

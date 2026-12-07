@@ -1,6 +1,6 @@
 /**
- * Recording the user's own saves as diffs (agent/records/PLAN.md D253): the parts without the
- * IDE, shared with the tests. The backend's `HumanDiffSaveListener` uses them.
+ * Records the user's own saves as diffs (agent/records/PLAN.md D253). This file holds the parts
+ * that need no IDE; the tests share them. The backend's `HumanDiffSaveListener` uses them.
  *
  *     fileContentLoaded / fileContentReloaded / a save ──► SaveBases: base = the document's text
  *     beforeDocumentSaving ── gate.wanted()? ── before: the base (the text the buffer started
@@ -59,8 +59,9 @@ class HumanDiffGate {
 }
 
 /**
- * The text each loaded document started from: its text when the IDE last loaded it, reloaded it
- * from disk or saved it, without the user's unsaved edits since. Thread-safe; the keys are held
+ * Tracks the text each loaded document started from: its text when the IDE last loaded it,
+ * reloaded it from disk or saved it, without the user's unsaved edits since. Thread-safe; the
+ * keys are held
  * weakly (a document the IDE drops is forgotten, and loading it again sets a new base).
  *
  * Example: `loaded(d, "v1")`; the user types; Claude writes "v2" on disk and the user keeps the

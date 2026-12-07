@@ -1,7 +1,7 @@
 """What the full-screen client asks of the session: `calu.tui.actions.Actions`.
 
-Against the scripted session of `calu.tui.fake`, without an app: the exact request of each
-intention, and how a refusal reaches the user.
+The tests run against the scripted session of `calu.tui.fake`, without an app. They check
+the exact request of each intention and how a refusal reaches the user.
 """
 
 from collections.abc import AsyncGenerator, Callable

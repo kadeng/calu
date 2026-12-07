@@ -251,7 +251,8 @@ async def test_relay_start_files_through_the_token_and_waits_for_the_outcome(
 
 
 def test_a_claimed_request_outside_the_projects_directory_is_refused(tmp_path: Path) -> None:
-    """D243: the same rule for every request the server claims, also one of `calu start`."""
+    """D243: the same rule applies to every request the server claims, also to one of
+    `calu start`."""
     from calu.serve import Refused
 
     projects = (tmp_path / "projects").resolve()

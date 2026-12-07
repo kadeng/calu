@@ -38,8 +38,8 @@ CONFIRM_PHRASE = "remove calu"
 """What a person types to confirm the removal."""
 
 MIN_SECONDS = 2.0
-"""The least time typing `CONFIRM_PHRASE` may take; a faster answer was not typed by a person
-looking at the prompt (piped input, a pasted line, an automatic "yes")."""
+"""The least time that typing `CONFIRM_PHRASE` takes. A faster answer did not come from a
+person at the prompt. Such answers are piped input, a pasted line or an automatic "yes"."""
 
 ROOT_HOME = Path("/usr/local/lib/calu")
 """The root installation of `install.sh` (agent/records/PLAN.md D211, D264)."""
@@ -197,9 +197,9 @@ def _database_items(
 ) -> tuple[list[Item], list[str]]:
     """Plan the removal of the local database in Docker.
 
-    The Docker daemon is the machine's, so the local database may be root's (`sudo calu
-    setup`) although a user asks. A run that is not root's leaves a database whose data
-    directory it does not own, and says so.
+    The Docker daemon belongs to the machine, so the local database may belong to root
+    (`sudo calu setup`) even when a user runs this command. A run that is not root's leaves
+    such a database alone and says so.
 
     Args:
         runner: Runs docker.

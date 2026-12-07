@@ -13,8 +13,8 @@ deny list to each of them.
         otherwise             ->  every file below D, hidden ones included, except `.git`
         then                  ->  keep the files that G matches (all of them without G)
 
-The listing errs towards too many files: a file listed that the search would skip only makes
-the step ask, while a file missed would be read unchecked.
+The listing errs towards too many files. A file listed that the search would skip only makes
+the step ask; a file missed would be read unchecked.
 """
 
 import fnmatch

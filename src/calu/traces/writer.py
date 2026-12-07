@@ -33,7 +33,7 @@ never written:
 
 The narrated form: a block of Claude's text and thinking is queued where the text appeared
 and gets its narration later. The session passes each narration it computes for its checkers
-to `narration`, which finds the block by the outputs it narrates; a block that got none within
+to `narration`. That finds the block by the outputs it narrates. A block that got none within
 `narration_wait_s` after it was closed is narrated by the writer's own call of `narrate`.
 """
 
@@ -169,7 +169,7 @@ class TraceWriter:
             flush_timeout_s: Seconds `close` waits for the blocks that are still in work.
             after: The writer of the same session that this one follows (the `traces`
                 settings changed), or None. This writer creates its file once that one has
-                created its own, so the files are numbered in the order of the session, and
+                created its own. So the files are numbered in the order of the session, and
                 its header names that file.
             trace_root: The trace directory (`<workspace>/<traces.directory>`), which
                 `target` is inside or equal to: where earlier traces are searched, and the

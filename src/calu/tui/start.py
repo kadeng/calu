@@ -134,9 +134,10 @@ def exit_lines(ended: TuiExit, again: str = "calu attach") -> list[str]:
             token> calu attach ws://127.0.0.1:8765` for a client that was given an address.
 
     Returns:
-        The lines: why the connection ended (if the session closed it or it broke), the
-        session and its state, how many decisions wait, and how to attach again (after the
-        relay refused the server token: with a new one, and where to mint it).
+        The lines say why the connection ended (if the session closed it or it broke), which
+        session and state there are, how many decisions wait, and how to attach again. After
+        the relay refused the server token, the attach line asks for a new token and names
+        where to mint it.
     """
     from calu.attach import closer
     from calu.protocol.messages import CLOSE_SERVER_TOKEN_REVOKED
@@ -176,9 +177,9 @@ def options_from(config: Path, history: Path, environ: Mapping[str, str]) -> Tui
         environ: The environment; `CALU_TUI_THEME` overrides the theme of the file.
 
     Returns:
-        The options: theme, bell, toasts, thinking, panel width and keys from the file (its
-        problems are kept for the client to show), and both paths, so that the client stores
-        later choices and the sent texts.
+        The options hold the theme, bell, toasts, thinking, panel width and keys from the file.
+        Its problems are kept for the client to show. Both paths are included as well, so that
+        the client stores later choices and the sent texts.
     """
     from calu.tui import settings
     from calu.tui.app import TuiOptions

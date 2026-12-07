@@ -405,7 +405,7 @@ def from_fields(
     IAM authentication always gets `verify-full`, because the token is sent as a password.
 
     A password login to a host other than this machine also gets `require_auth=scram-sha-256`
-    and, where TLS is used, `channel_binding=require` (D279): without them a machine in the
+    and, where TLS is used, `channel_binding=require` (D279). Without them, a machine in the
     middle that presents any certificate could ask for the password in clear text and read
     it, or relay a SCRAM login. Where an existing server's configuration refuses them, `calu
     setup` keeps the server's own method only after a person agreed (`Target.with_server_auth`).

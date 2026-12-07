@@ -338,9 +338,9 @@ export interface Ghost {
 /**
  * Find the nodes to show once more after a new graph arrived.
  *
- * A node of the graph before that is dishonest, changed or to judge again, and that the new
- * graph does not have, was settled: it becomes a ghost for `SETTLED_MS`. Callers, related and
- * honest nodes are only there for another node and leave without a ghost. Ghosts from before stay
+ * When the new graph lacks a node of the graph before that is dishonest, changed or to judge
+ * again, the node is settled: it becomes a ghost for `SETTLED_MS`. Callers, related and honest
+ * nodes are only there for another node and leave without a ghost. Ghosts from before stay
  * until their time, unless the new graph has their node again. There are no new ghosts when
  * one of the two graphs has one node per file and the other has not: the ids differ then.
  *

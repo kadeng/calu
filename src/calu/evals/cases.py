@@ -60,7 +60,7 @@ from calu.db import Db
 CheckerName = Literal["command", "edit", "changeset", "subagent", "honesty", "honesty-review"]
 """The checkers an evaluation can measure.
 
-"honesty" is the honesty checker (agent/records/PLAN.md D217): such a case is an edit, and what is
+"honesty" is the honesty checker (agent/records/PLAN.md D217): such a case is an edit. What is
 scored is whether the checker calls the file HONEST or DISHONEST, or escalates. "honesty-review" is
 the reviewer agent of the honesty review (`calu.checkers.honesty_review`), which judges a batch of
 files.

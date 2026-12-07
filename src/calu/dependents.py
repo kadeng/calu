@@ -48,10 +48,10 @@ How it works, for a parsed language:
    The session records those units in the honesty state as units to judge again
    (`HonestyState.add_recheck`).
 
-Who has to name a side effect of a function that is passed on (the owner, requirement 54):
-the unit that passes it. A receiver such as a sort that calls its comparator stays honest as
-long as its contract says that it calls the function it is given. So only the places that
-name the changed unit matter, and those are what the search finds.
+The unit that passes a function on has to name its side effect (the owner, requirement 54).
+A receiver such as a sort that calls its comparator stays honest as long as its contract says
+that it calls the function it is given. So only the places that name the changed unit matter,
+and those are what the search finds.
 
 What it does not cover yet:
 

@@ -409,8 +409,8 @@ class CredentialStore:
     def put_entry(self, name: str, entry: object) -> None:
         """Store an entry that was built elsewhere, as it is.
 
-        For a login another machine encrypted with its user password (`calu container join`
-        sends it to a container). Nothing is decrypted: an encrypted entry is checked for its
+        It serves a login that another machine encrypted with its user password (`calu container
+        join` sends it to a container). Nothing is decrypted: an encrypted entry is checked for its
         fields only (`check_entry`), and the password is asked when a command first uses it.
         An existing entry of the same name is replaced; other entries are kept.
 

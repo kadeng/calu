@@ -21,40 +21,43 @@ from datetime import datetime
 from typing import Any, Literal
 
 Wake = Literal["off", "mention", "all"]
-"""When a channel may start a turn in a member's idle session: never, for a message that
-names the member or comes from a person, or for every message."""
+"""When a channel may start a turn in a member's idle session. "off" never does; "mention"
+does for a message that names the member or comes from a person; "all" does for every
+message."""
 
 WAKES: tuple[Wake, ...] = ("off", "mention", "all")
 
 DEFAULT_WAKE: Wake = "mention"
 
 MemberKind = Literal["agent", "user"]
-"""What a member is: the main agent of a conversation, or a person."""
+"""A member is the main agent of a conversation or a person."""
 
 MessageKind = Literal["say", "me", "msg", "join", "part", "topic", "nick", "notice"]
 """`say`, `me` and `msg` are lines a member wrote (`msg`: a direct message to one member);
 the others are events the channel records."""
 
 MAX_EXTRA_CHARS = 2048
-"""The longest `Member.extra` as JSON text; the table's check constraint has the same bound."""
+"""No `Member.extra` as JSON text is longer than this. The table's check constraint has the
+same bound."""
 
 MAX_CHARS_DEFAULT = 400
-"""The longest message unless `arc.max_chars` says otherwise."""
+"""Messages are at most this long unless `arc.max_chars` says otherwise."""
 
 MAX_CHARS_LIMIT = 1000
-"""The longest message any setting allows; the table's check constraint has the same bound."""
+"""No setting allows a longer message. The table's check constraint has the same bound."""
 
 MAX_NAME_CHARS = 32
-"""Characters of a channel's name after its "#"."""
+"""A channel's name has at most this many characters after its "#"."""
 
 MAX_NICK_CHARS = 24
 
 NOTIFY_TAG = "notify"
-"""The word of the tag "@notify", which addresses every member of a channel (`tagged`). No
-member can have it as a nick."""
+"""The word of the tag "@notify" addresses every member of a channel (`tagged`). No member
+can have it as a nick."""
 
 MAX_TOPIC_CHARS = 300
-"""The longest topic: the event that records a new topic quotes it and must fit a message."""
+"""A topic is at most this long. The event that records a new topic quotes it, so it must
+fit a message."""
 
 _NAME = re.compile(rf"#[a-z0-9_-]{{1,{MAX_NAME_CHARS}}}")
 _NICK = re.compile(rf"[a-z0-9_-]{{1,{MAX_NICK_CHARS}}}")
@@ -77,7 +80,7 @@ class Channel:
     created_at: datetime
     created_by: str
     archived_at: datetime | None = None
-    """When a person archived it; None while it is open."""
+    """A person archived the channel at this time; None while it is open."""
 
 
 @dataclass(frozen=True)
@@ -96,12 +99,13 @@ class Member:
     """The person's name; None for an agent."""
     wake: Wake
     read_through: int
-    """The id of the last message delivered to this member."""
+    """The id of the last message the member received."""
     joined_at: datetime
     joined_by: str
     left_at: datetime | None = None
     extra: dict[str, Any] = field(default_factory=dict)
-    """A JSON object the member or a person attached (`/info set`); shown, never interpreted."""
+    """A JSON object that the member or a person attached with `/info set`. It is shown and
+    never interpreted."""
 
     def what(self) -> str:
         """Say what the member is, for a sentence about it.
@@ -121,11 +125,12 @@ class Message:
     channel: str
     """The channel's name."""
     member_id: int | None
-    """The member that posted it; None when that row is gone or a non-member caused the event."""
+    """The id of the member who posted it. None when that row is gone or a non-member caused
+    the event."""
     nick: str
     sender: MemberKind
-    """What posted it, copied from the member's row when the message was stored. It is never
-    read from the nick or the text."""
+    """The sender's kind, copied from the member's row when the message is stored. It is
+    never read from the nick or the text."""
     kind: MessageKind
     text: str
     created_at: datetime

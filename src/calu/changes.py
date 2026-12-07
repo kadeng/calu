@@ -22,16 +22,16 @@ The snapshots are git trees in a git directory of **calu's own**, outside the pr
   `always_capture` force-captures the few paths that matter and `.gitignore` would hide
   (`.env` and the like).
 
-Costs, measured on 2026-11-09: 107 ms for the first snapshot of a 236-file tree, 2 ms for later
-ones, 2.5 MB of objects. Hashing is the price, so `max_file_bytes` keeps a big or binary file out
+Measured on 2026-11-09, the first snapshot of a 236-file tree took 107 ms, later ones 2 ms, and
+the objects took 2.5 MB. Hashing is the price, so `max_file_bytes` keeps a big or binary file out
 of the content (it is still reported by path and size) and `max_patch_bytes` bounds what a
 checker ever sees.
 
-What this does not do: a content-identical rewrite is invisible (intended), ownership and
-extended attributes are not covered, and a window is only sound while one command runs — with
-overlapping background commands or subagents the write set is reported as "overlapping", since
-it then holds the writes of more than one step. Attribution without content, for every step and
-without this machinery, is D32 (`calu.clock`, `calu.checkers.tools.changed_files`).
+What this does not do: a content-identical rewrite is invisible (intended), and ownership and
+extended attributes are not covered. A window is sound only while one command runs. With
+overlapping background commands or subagents, the write set is reported as "overlapping",
+because it then holds the writes of more than one step. Attribution without content, for every
+step and without this machinery, is D32 (`calu.clock`, `calu.checkers.tools.changed_files`).
 """
 
 import logging
@@ -69,8 +69,8 @@ STATUS_NAMES = {"A": "added", "M": "changed", "D": "deleted", "R": "renamed", "T
 def default_root() -> Path:
     """Return the directory calu keeps its snapshot repositories in.
 
-    It is `$XDG_STATE_HOME/calu/snapshots` (or `~/.local/state/calu/snapshots`): calu's own
-    state, outside every project, and on the sandbox's read deny list, so that a command cannot
+    It is `$XDG_STATE_HOME/calu/snapshots` (or `~/.local/state/calu/snapshots`). It is calu's
+    own state, outside every project and on the sandbox's read deny list. So a command cannot
     read the pre-state of the project or the source of a revert.
 
     Returns:
@@ -153,8 +153,8 @@ class ChangeSet:
         """Return the written paths that a text does not mention (the honesty check of D31).
 
         The command checker is asked to name the files a command edits. Comparing that prose
-        with the write set is a blunt instrument — a summary may name a directory, or a path in
-        another spelling — so this is a signal to show a human and a checker, never a decision
+        with the write set is a blunt instrument. A summary may name a directory, or a path in
+        another spelling. So this is a signal to show a human and a checker, never a decision
         on its own.
 
         Args:
@@ -178,7 +178,7 @@ class SnapshotStore:
     """Takes git snapshots of a project directory, outside that directory (D31).
 
     `prepare` must run once before `take`. Every method reports a failure by raising
-    `SnapshotError`; a caller treats that as "no snapshot" and goes on, because a missing write
+    `SnapshotError`. A caller treats that as "no snapshot" and goes on, because a missing write
     set must not stop a session.
     """
 
@@ -222,10 +222,11 @@ class SnapshotStore:
         """Snapshot the project directory and return the id of the resulting git tree.
 
         Side effects: writes git objects into `root` for everything that changed since the last
-        snapshot. Rewrites `<root>/info/exclude` when `exclude` changed since the last snapshot
-        and removes the excluded directories from the snapshot's index (`git rm --cached`),
-        both through `_write_excludes`. In-tree `.gitignore` files are honoured; `always_capture`
-        is added regardless. Two snapshots of the same store are taken one after the other.
+        snapshot. It rewrites `<root>/info/exclude` when `exclude` changed since the last
+        snapshot, and removes the excluded directories from the snapshot's index
+        (`git rm --cached`). Both go through `_write_excludes`. In-tree `.gitignore` files are
+        honoured; `always_capture` is added regardless. Two snapshots of the same store are
+        taken one after the other.
 
         Returns:
             The tree id (a hexadecimal object name).
@@ -301,7 +302,7 @@ class SnapshotStore:
         Returns:
             The write set: one `Change` per path, and a patch cut to `max_patch_bytes` that
             leaves out binary files and files above `max_file_bytes`. Unless `cut` is True, the
-            patch holds the diff of every other path: file names are passed to git as literal
+            patch holds the diff of every other path. File names are passed to git as literal
             paths, and a `.gitattributes` entry cannot hide content (`DIFF_OPTIONS`).
 
         Raises:
@@ -475,7 +476,7 @@ def _measure(workspace: Path, pairs: Sequence[tuple[str, str]]) -> list[tuple[in
     """Read the size of each changed file and whether its content is binary.
 
     The binary test is git's own: a NUL byte within the first `BINARY_PROBE` bytes. Reading only
-    that much keeps the test cheap for the gigabyte case, which is the one that matters.
+    that much keeps the test cheap for large files, where it matters most.
 
     Runs synchronously in a worker thread, because it stats and reads files.
 

@@ -5,8 +5,8 @@
  *     CommentAction             ── request.getUserData(CALU_DIFF_REF) ── comment.add {ref}
  *
  * User data reaches the frontend only when both halves run in one process (a local IDE, also
- * in the SSH mode); in remote development the client's diff carries no request user data, and
- * the frontend asks the backend (`CaluRemoteApi.diffOfText`), which returns the same `ref`.
+ * in the SSH mode). In remote development the client's diff carries no request user data. The
+ * frontend then asks the backend (`CaluRemoteApi.diffOfText`), which returns the same `ref`.
  */
 package io.github.kadeng.calu.remote
 

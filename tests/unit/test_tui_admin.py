@@ -1,8 +1,8 @@
 """The checkers screen, code honesty and the git program of the full-screen client.
 
 What the client changes in the database (a checker's instructions, `honesty.mode`) goes
-through `calu.tui.adminaccess.AdminAccess`, which `FakeAdmin` replaces here; the program
-`f4` starts goes through `CaluApp.run_program`, `which` and `environ`, which the tests set.
+through `calu.tui.adminaccess.AdminAccess`, which `FakeAdmin` replaces here. The program
+`f4` starts goes through `CaluApp.run_program`; the tests set `which` and `environ` for it.
 No test reads this machine's credential store or starts one of its programs.
 """
 

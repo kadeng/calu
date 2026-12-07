@@ -33,10 +33,10 @@ private val NOT_REPLAYED: Set<String> =
 /**
  * Rebuild the state from the result of `ide.attach` / `ide.start` (reducer case `ui.attached`).
  *
- *     1. drop the transcript of the session shown before -- unless `resumed` is true: the
- *        plugin attached again to the session this state shows, asked only for the events after
- *        `lastSeq` and got them without a gap (after a restart of the bridge); the transcript
- *        then stays and the events continue it
+ *     1. drop the transcript of the session shown before, unless `resumed` is true. `resumed`
+ *        means that the plugin attached again to the session this state shows. It asked only for
+ *        the events after `lastSeq` and got them without a gap (after a restart of the bridge).
+ *        The transcript then stays, and the events continue it.
  *     2. replay `events` (the recorded events of the session, oldest first)  -> transcript
  *     3. apply `snapshot` (authoritative for what is true now):
  *          session state, model, effort, agents, queue, auto-escalation, honesty, limits;

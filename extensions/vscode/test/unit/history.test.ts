@@ -201,8 +201,8 @@ describe('ui.history', () => {
     expect(main[1]).toMatchObject({ kind: 'user', text: 'read the greeter', turn: 1, uuid: 'u1', stored: true, source: 'user' });
     expect(main[4]).toMatchObject({ kind: 'assistant', text: 'It greets.', stored: true });
     expect(main[5]).toMatchObject({ kind: 'turn', stored: true, costUsd: null });
-    // The session's own items follow, numbered as the conversation numbers its turns: the
-    // view counted "and commit" as its turn 1, the conversation has it as turn 3.
+    // The session's own items follow. They are numbered as the conversation numbers its turns:
+    // the view counted "and commit" as its turn 1, the conversation has it as turn 3.
     expect(live.items[MAIN][0]).toMatchObject({ kind: 'user', turn: 1 });
     expect(main[9]).toMatchObject({ kind: 'user', text: 'and commit', uuid: 'u3', turn: 3 });
     expect(main[10]).toBe(live.items[MAIN][1]);

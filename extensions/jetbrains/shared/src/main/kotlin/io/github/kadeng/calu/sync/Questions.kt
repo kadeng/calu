@@ -1,8 +1,8 @@
 /**
- * The questions the synchronisation of the SSH mode asks the user, as data: text, buttons,
- * which button is the default (Enter) and which one has the keyboard focus. The backend shows
- * them with a dialog of its own (`ChoiceDialog`); keeping them here lets unit tests check the
- * rule that matters:
+ * The questions the synchronisation of the SSH mode asks the user, as data. Each one has its
+ * text, its buttons, the default button (Enter) and the button with the keyboard focus. The
+ * backend shows them with a dialog of its own (`ChoiceDialog`); keeping them here lets unit
+ * tests check the rule that matters:
  *
  *     a button that can lose a file or a change   never the default, never focused
  *     a question where every answer loses data    no default at all; the focus is on Cancel
@@ -124,8 +124,8 @@ enum class HeldRunChoice {
  * The question shown when a run or debug configuration starts while local saves are held
  * until Claude's turn ends (the server still has the old content of those files).
  *
- * "Upload now and run" is the default: it loses nothing (an upload that would overwrite a
- * change of the agent is refused by the synchronisation's base check and becomes a conflict).
+ * "Upload now and run" is the default, because it loses nothing. An upload that would overwrite
+ * a change of the agent is refused by the synchronisation's base check and becomes a conflict.
  *
  * @param held The held files, relative to the project; must not be empty.
  * @return The question; map its answer with `heldRunChoice`.

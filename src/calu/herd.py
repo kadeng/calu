@@ -3,8 +3,8 @@
 See agent/records/PLAN.md §8, REQUIREMENTS 12, 13.
 
 These queries need no running session: they work from any machine that can reach the database.
-Besides the database they read the local process table, to judge whether the process of a
-session on this machine is gone, and `stored_conversations` reads the transcripts that Claude
+Besides the database, they read the local process table to judge whether the process of a
+session on this machine is gone. `stored_conversations` reads the transcripts that Claude
 Code keeps below the user's home. `resolve` calls `calu_resolve_escalation`, which notifies
 the waiting session, so the session continues within a second.
 
@@ -13,7 +13,7 @@ the waiting session, so the session continues within a second.
 
 `calu token` is the other half of D30: a session accepts every non-revoked token of its own
 session, so a token minted here lets a client (an editor's ACP adapter, a local command, a
-remote interface) attach without the terminal that started the session, and revoking it closes
+remote interface) attach without the terminal that started the session. Revoking it closes
 that access again.
 """
 
@@ -65,8 +65,8 @@ A session stamps `last_seen` every `HEARTBEAT_S` seconds, so one minute is six m
 That is long enough that a slow machine, a paused process or a short database outage is not
 called dead. It is short enough that a session whose machine or container went away is marked
 within a minute. The value was three minutes before, and an editor's session list showed such
-a session as running in the meantime. A session whose process is known to be gone is stale at once
-(`SessionRow.gone`)."""
+a session as running in the meantime. A session whose process is known to be gone is stale at
+once (`SessionRow.gone`)."""
 
 HEARTBEAT_S = 10.0
 """Seconds between two `last_seen` stamps of a running session.
@@ -178,7 +178,7 @@ class EscalationRow:
     """Whether the session has ended; then the silence means nothing."""
     about: str = ""
     """What the step is: the command, the edited path, or the tool's name. A queue of reasons
-    without the steps they are about cannot be triaged -- a reader had to open every entry to
+    without the steps they are about cannot be triaged. A reader had to open every entry to
     see what it was (agent/records/PLAN.md D127)."""
 
     @property
@@ -246,8 +246,8 @@ class TokenRow:
 async def close_gone(db: Db) -> int:
     """Close the open escalations of sessions that are gone, so the queue holds none of them.
 
-    An escalation is closed -- recorded as "cancelled" with a note that says why, because
-    nobody decided it (agent/records/PLAN.md D57) -- when its session
+    An escalation is closed and recorded as "cancelled", with a note that says why, because
+    nobody decided it (agent/records/PLAN.md D57). That happens when its session
 
     1. has ended (`sessions.ended_at`), or
     2. is stale (silent for more than `STALE_AFTER_S`, D56), ran in this machine's process
@@ -362,7 +362,7 @@ async def sessions(db: Db, active_only: bool = True, recent_ended: int = 0) -> l
         rows = await db.all(_session_query("s.name") + where, params)
     except psycopg.errors.UndefinedColumn:
         # A schema from before migration 0036 (a newer calu on a database nobody ran `calu
-        # setup` on since): the sessions are listed without names instead of not at all.
+        # setup` on since): the sessions are listed without names rather than left out.
         rows = await db.all(_session_query("''") + where, params)
     return _session_rows(rows)
 
@@ -610,8 +610,8 @@ async def conversations(
 
     The last activity of a conversation is the latest of: the start of one of its `calu run`s
     and the start or end of one of its stored turns. A turn is stored when it starts, with
-    the user's input, and again when it ends, so a conversation is listed from its first
-    input on, also when it was stopped during its first turn, and the input of a running
+    the user's input, and again when it ends. So a conversation is listed from its first
+    input on, also when it was stopped during its first turn. The input of a running
     turn is the "last input". A conversation without a stored turn has nothing to resume.
     A fork stores the turns it inherits when it starts, so it is listed from then on, with
     the last input of the conversation it copied until it has a turn of its own.
@@ -816,9 +816,9 @@ async def stored_conversations(
     """List the conversations of a directory that can be resumed: calu's and Claude Code's own.
 
     The conversations calu has stored turns of (`conversations`), and those that only Claude
-    Code's transcripts know (`with_transcripts`, D209): a conversation started with `claude`
-    itself. A conversation of calu's whose stored turns hold no message of the user (e.g. one
-    continued without a first message) shows the last message of its transcript. The
+    Code's transcripts know (`with_transcripts`, D209). These are conversations started with
+    `claude` itself. A conversation of calu's whose stored turns hold no message of the user
+    (e.g. one continued without a first message) shows the last message of its transcript. The
     transcripts are read below the Claude configuration directory of the user this process
     runs as, or works for (`CLAUDE_CONFIG_DIR`, `calu.asuser.enter`).
 
@@ -940,10 +940,10 @@ async def resolve(
     answer Claude receives as the result of its `AskUserQuestion` call, and the call itself does not
     run.
 
-    "cancel" is **not** a decision and is recorded as such: it clears an escalation nobody can
-    act on any more -- a session whose process is gone (D56) -- so the queue a human works
-    through holds only entries that still mean something, and the history does not claim that
-    somebody allowed or denied a step that never ran (D57).
+    "cancel" is **not** a decision and is recorded as such. It clears an escalation that nobody
+    can act on any more, because the session's process is gone (D56). The queue a human works
+    through then holds only entries that still mean something, and the history does not claim
+    that somebody allowed or denied a step that never ran (D57).
 
     Args:
         db: A connection whose role may call `calu_resolve_escalation` (the database owner or
@@ -1288,8 +1288,8 @@ async def setting_changes(db: Db, session_id: str, limit: int = 50) -> list[Sett
     """Read the changes of one session's own settings, newest first.
 
     These are the changes that live in the running process rather than in the project's
-    configuration -- `auto_escalate.set` from a client, and the categories a settings reload
-    brought -- written by `calu_session_setting_change` (migration 0013). Changes of the
+    configuration, such as `auto_escalate.set` from a client and the categories a settings
+    reload brought. `calu_session_setting_change` (migration 0013) writes them. Changes of the
     project's configuration are in the same table with `session_id IS NULL`, recorded by the
     triggers of migration 0001, and are not returned here.
 
@@ -1390,10 +1390,11 @@ class CheckerRunRow:
 async def escalation_runs(db: Db, escalation_id: int) -> list[CheckerRunRow]:
     """Read what the checkers decided about the step of one escalation.
 
-    The escalation's own `reason` says why the step stopped, which is not the same thing: when an
-    auto-escalation category holds a step back (agent/records/PLAN.md D42) the reason is "every edit
-    waits for a human" and what the checkers actually thought is only here. `calu escalation` prints
-    these, so a decision taken from the database alone sees them (D30).
+    The escalation's own `reason` says why the step stopped. It does not say what the checkers
+    thought: when an auto-escalation category holds a step back (agent/records/PLAN.md D42),
+    the reason is "every edit waits for a human", and what the checkers actually thought is only
+    here. `calu escalation` prints these, so a decision taken from the database alone sees them
+    (D30).
 
     Args:
         db: The connection.
@@ -1601,7 +1602,7 @@ class CheckerStats:
     """Escalations it caused that a human denied: the caution was right."""
     passed_then_denied: int
     """Steps it approved that a human then denied, because an auto-escalation category held
-    them anyway (D42): the misses, which are the error that matters (D50)."""
+    them anyway (D42). These misses are the error that matters (D50)."""
     median_ms: int | None
     """Median duration of one check, or None when nothing was timed."""
     input_tokens: int
@@ -1835,7 +1836,7 @@ async def checker_stats(db: Db, since_days: int | None = None) -> list[CheckerSt
     """Summarise what the checkers decided and how often a human disagreed.
 
     This is the free half of `calu evals`: it reads what already happened instead of running
-    the checkers again, so it costs nothing and says something the eval set cannot -- how they
+    the checkers again, so it costs nothing. It says something the eval set cannot: how they
     behave on this project's real steps. The two numbers that matter most are these. An
     escalation a human **allowed** cost an interruption for nothing. A step a checker
     **passed** that a human then denied is a miss. It only exists in the record when an

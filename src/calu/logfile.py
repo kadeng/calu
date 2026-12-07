@@ -16,8 +16,8 @@ contents, commands, possibly secrets; it is kept as private as the log.
 
 The directory is created with mode 0700 and the file with mode 0600. Both lie in calu's state
 directory, which Claude Code's sandbox may not read (`calu.paths.calu_private_dirs`). The file
-is opened before the process switches its file access to another user (`calu.asuser.enter`)
-and stays open, so the records of a session that runs as that user still reach a file only root
+is opened before the process switches its file access to another user (`calu.asuser.enter`).
+It stays open, so the records of a session that runs as that user still reach a file only root
 can read. The file is appended to and never rotated or truncated by calu.
 
 At import time this module imports nothing from calu, so that `calu.cli` can set the log up
@@ -190,12 +190,14 @@ def setup(command: str, stderr: TextIO | None = None) -> Path | None:
     and one for stderr (replacing those of an earlier call; other handlers stay), sets the
     root logger's level to INFO, and routes Python's warnings into the log
     (`logging.captureWarnings`). If the file cannot be opened, prints one line saying so to
-    stderr; the records then reach stderr only, still as one line each. Opens the refusal file
-    (`refusals_path`, mode 0600) the same way for the logger `REFUSALS_LOGGER`, which then
-    stops passing its records on; if it cannot be opened, prints one line saying so, and the
-    refusal records are dropped. When the log file also failed, the refusal file's line is
-    left out, because the log file's line already names the cause. Both files are opened
-    here, before `calu.asuser.enter` can switch the file access to another user.
+    stderr. The records then reach stderr only, still as one line each.
+
+    The refusal file (`refusals_path`, mode 0600) is opened the same way for the logger
+    `REFUSALS_LOGGER`, which then stops passing its records on. If it cannot be opened, the
+    command prints one line saying so, and the refusal records are dropped. When the log file
+    also failed, the refusal file's line is left out, because the log file's line already names
+    the cause. Both files are opened here, before `calu.asuser.enter` can switch the file
+    access to another user.
 
     Args:
         command: The command's name; it names the file (`log_path`).

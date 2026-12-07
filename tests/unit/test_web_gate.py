@@ -387,7 +387,7 @@ def password_gate(
 async def test_each_wrong_password_waits_longer_and_a_quiet_minute_resets_the_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review finding: the count of wrong passwords never decayed, so one burst of guesses kept
+    """Review finding: the count of wrong passwords never decayed. One burst of guesses kept
     the operator's own attempts waiting 8 s for as long as the process ran."""
     gate, _passwords, slept, client = password_gate(monkeypatch)
     async with client:
@@ -441,8 +441,8 @@ async def test_a_database_failure_is_not_counted_as_a_wrong_password(
 async def test_the_wait_after_a_wrong_password_does_not_hold_up_the_right_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review finding: the delay was slept while holding the check lock, so the operator's
-    right password queued behind every wrong one another process had posted."""
+    """Review finding: the delay was slept while holding the check lock. The operator's right
+    password therefore queued behind every wrong one that another process had posted."""
     passwords = Passwords()
     gate = TokenGate(Recorder(), passwords)
     waiting = anyio.Event()

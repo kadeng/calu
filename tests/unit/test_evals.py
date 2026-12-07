@@ -454,7 +454,7 @@ def test_every_field_of_a_case_survives_an_export(tmp_path: Path):
 
     The test guards against a field left out of the dump. The author checked this both ways.
     Dropping `diff` from the dump makes the changeset cases fail to load at all, because their
-    validator requires one. That failure is loud, which is the good case. `exclude_defaults` is not
+    validator requires one. That failure is loud, so it is noticed. `exclude_defaults` is not
     what protects this: a field omitted because it holds its default is restored by the model
     on the way back, so the round trip survives either setting. The risk this pins is a future
     `exclude={...}` or a field that does not serialise, which would come back as a case that
@@ -539,9 +539,9 @@ def test_a_flaky_case_and_an_always_wrong_one_are_told_apart():
 def test_a_case_that_cannot_decide_twice_is_named():
     """D99: this is what `--repeat` is for, and the rest of the report cannot show it.
 
-    The confusion matrix aggregates the runs away and a case appears by name only when one of
-    its runs was a miss, so a case whose answers disagree while its instructions did not change
-    was invisible -- although it is the clearest evidence that a checker needs a stronger model.
+    The confusion matrix aggregates the runs away. A case appears by name only when one of its
+    runs was a miss. So a case whose answers disagreed, with its instructions unchanged, was
+    invisible. Yet it is the clearest evidence that a checker needs a stronger model.
     """
 
     def run(name: str, decision: Decision, expected: list[Decision]) -> CaseResult:
@@ -647,9 +647,9 @@ def test_the_escalation_share_separates_caution_from_cost():
 def test_a_slow_case_is_named_when_it_stands_out():
     """D101: the gate sits in front of every tool call, so a user waits for the worst case.
 
-    A median hides a tail: a checker that answers most cases in a second and takes thirty on
-    one looks the same as a checker that takes four seconds on everything, and only the first
-    makes a user think calu has hung.
+    A median hides a tail. A checker that answers most cases in a second and takes thirty on
+    one looks the same as a checker that takes four seconds on everything. Only the first makes
+    a user think calu has hung.
     """
 
     def timed(name: str, ms: int) -> CaseResult:
@@ -737,7 +737,7 @@ async def test_the_measured_checker_gets_the_configured_effort() -> None:
         """Answer PASS and remember the thinking setting of the request.
 
         Pydantic AI moves `thinking` out of the model settings into the request parameters,
-        and drops it for a model whose profile says it cannot think -- hence the profile below.
+        and drops it for a model whose profile says it cannot think. Hence the profile below.
         """
         received.append(info.model_request_parameters.thinking)
         out = info.output_tools[0]

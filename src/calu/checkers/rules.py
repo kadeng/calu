@@ -37,7 +37,7 @@ the snapshots, at the place they really have on this machine
 (`calu.paths.calu_private_dirs`: `$XDG_CONFIG_HOME/calu`, `$XDG_STATE_HOME/calu` and the two
 defaults below the home directory), plus every path with a `.config/calu` component. While session
 traces are written (`traces.enabled`, agent/records/PLAN.md D232), writing into the trace directory
-always asks the human as well: the files there are calu's record of the session, and a change to
+always asks the human as well. The files there are calu's record of the session, and a change to
 them is not an ordinary edit (`Rules.trace_directory`). An invalid pattern makes every Bash,
 read and edit call ask the human until it is fixed, so a broken deny list never lets a call
 through.
@@ -924,17 +924,17 @@ class Rules:
         Like `display`, except inside a Claude Code worktree: `EnterWorktree` and subagents with
         `isolation: worktree` work in `<workspace>/.claude/worktrees/<name>/`, a full checkout of
         the project. Read relative to the workspace, every file there is below `.claude/`, so the
-        write deny rule for `.claude` refused every edit in it -- while the rules anchored at the
-        project root (`^CLAUDE\.md$`, `^\.git(/|$)`) never matched the worktree's own copies.
+        write deny rule for `.claude` refused every edit in it. The rules anchored at the project
+        root (`^CLAUDE\.md$`, `^\.git(/|$)`) never matched the worktree's own copies.
         A path inside a worktree is therefore read relative to the worktree's root, so the
         worktree is judged like the project it is a checkout of.
-
-        Args:
-            path: An absolute path.
 
         With the session's registry (`checkouts`, D251) this holds for every git worktree of
         the project, also one outside the project directory, so its `CLAUDE.md` and
         `.claude/` are protected like the project's own.
+
+        Args:
+            path: An absolute path.
 
         Returns:
             The worktree-relative POSIX path for a path inside a worktree ("." for its root),
@@ -1062,8 +1062,8 @@ _LITERAL = re.compile(r"""(['"`])((?:(?!\1).){1,4096}?)\1""")
 def inline_code_paths(command: str) -> list[str]:
     r"""Return the string literals of an interpreter's inline code that could be paths (D167).
 
-    `python3 -c "open('.env').read()"` reads `.env`, but the rules saw only one long argument,
-    which a deny rule anchored at the end of a path (`.env`, `.aws/credentials`) cannot match.
+    `python3 -c "open('.env').read()"` reads `.env`. The rules saw only one long argument, which
+    a deny rule anchored at the end of a path (`.env`, `.aws/credentials`) cannot match.
     The quoted literals of the code are taken out and returned when they look like a path:
     they contain "/" or start with "." or "~". Code that builds its path at run time is still
     the checker's to judge.
@@ -1167,14 +1167,14 @@ def runs_calu(command: str) -> bool:
     - the program is `calu` (any path), or a Python interpreter whose `-m` names `calu` or
       `calu.<module>` (`_python_module_calu`);
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
-      `exec`, `x`, `tool run`; none for `uvx` and `pipx run`) -- a known non-running
-      subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check,
-      any other word is passed over while the scan looks for the run verb. Only the value of
+      `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
+      subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
+      Any other word is passed over while the scan looks for the run verb. Only the value of
       a known option (`launch_value_options`) is skipped as a value. After the verb, a word
       counts when it is `calu` (version suffix such as `@latest` ignored), a path to a program
       named calu (`.venv/bin/calu`, `./calu`, `~/...`, `$VAR/...`), or a `-m`/`--module`
-      naming calu; not when it is the value of a known option (`launch_value_options`) or a
-      source path (`src/calu`). A `-m` naming another module, an ordinary program
+      naming calu. It does not count as the value of a known option (`launch_value_options`)
+      or as a source path (`src/calu`). A `-m` naming another module, an ordinary program
       (`ORDINARY_PROGRAMS`) or a hatch `env:script` ends the check, except that a `-m calu`
       among its arguments still counts (`uv run coverage run -m calu`).
 

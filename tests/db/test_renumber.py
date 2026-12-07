@@ -1,8 +1,8 @@
 """The repair of turn numbers that repeat within a conversation (`calu.db.renumber`, D312).
 
-Builds what calu wrote before the fix, in a database of its own on the test server: a
-conversation of three runs that each numbered their turns from 1 again, and a fork of the
-whole conversation that did the same. Then plans and applies the repair.
+It builds, in a database of its own on the test server, what calu wrote before the fix. That
+is a conversation of three runs, each numbering its turns from 1 again, and a fork of the
+whole conversation that did the same. Then it plans and applies the repair.
 """
 
 from datetime import UTC, datetime

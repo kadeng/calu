@@ -6,7 +6,7 @@
  * in the chat as the user's message and waits in the queue while Claude works.
  */
 
-/** Most marks the message lists; the rest is counted ("and N more"). */
+/** The message lists at most this many marks; the rest is counted ("and N more"). */
 export const MAX_FIX_MARKS = 20;
 /** Longest reason of one mark in the message, in characters. */
 export const MAX_FIX_REASON = 400;

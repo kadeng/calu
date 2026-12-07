@@ -140,9 +140,9 @@ class FsException(val failure: FsFailure, message: String) : Exception(message)
  *
  * @param error the exception of a request.
  * @return the failure: one of the codes -32030 to -32039 by the table of [FsFailure];
- *   `Offline` for a closed connection (`RpcClosedException`) or an `IllegalStateException`
- *   (the supervisor throws it when the bridge does not run; any other code that throws this type
- *   counts as offline too); `Other` for the rest.
+ *   `Offline` for a closed connection (`RpcClosedException`) or for an `IllegalStateException`.
+ *   The supervisor throws the latter when the bridge does not run. Any other code that throws
+ *   this type counts as offline too. `Other` for the rest.
  */
 fun fsFailureOf(error: Throwable): FsFailure {
     if (error is FsException) return error.failure
@@ -407,10 +407,10 @@ class RemoteFileStore(private val call: BridgeCall, limits: RemoteLimits = Remot
     }
 
     /**
-     * Create or replace one remote file. Up to the request limit the content goes in one
-     * `ide.fs.write`; above it in `ide.fs.write.begin`, chunks and `commit`. If a chunk or the
-     * commit fails, or the caller is cancelled, the upload is aborted (`ide.fs.write.abort`) so
-     * that the bridge frees it; the remote file is then unchanged.
+     * Create or replace one remote file. Up to the request limit, the content goes in one
+     * `ide.fs.write`. Above it, the content goes through `ide.fs.write.begin`, chunks and
+     * `commit`. If a chunk or the commit fails, or the caller is cancelled, the upload is aborted
+     * (`ide.fs.write.abort`), so that the bridge frees it. The remote file is then unchanged.
      *
      * @param path canonical relative path.
      * @param bytes the new content.

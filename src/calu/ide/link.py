@@ -247,7 +247,7 @@ class SessionLink:
             if self._last_seq > before:
                 without_progress = 0
             elif stood:
-                # A connection that stood and brought no event: counted, so that a session
+                # A connection that stood and brought no event is counted, so that a session
                 # that closes every new connection at once does not keep the link busy.
                 without_progress += 1
             now = time.monotonic()

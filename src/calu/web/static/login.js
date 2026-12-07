@@ -1,6 +1,6 @@
 // The page a browser gets for the address `calu web` printed (`?token=...`). The server has set
-// the session cookie; this stores the second secret, the key, where only this origin can read
-// it (localStorage belongs to scheme, host and port), and goes on to the address without the
+// the session cookie. This stores the second secret, the key, where only this origin can read
+// it: localStorage belongs to scheme, host and port. Then it goes on to the address without the
 // token. Every request that changes something carries the key (calu.js, triage.js, live.js).
 (() => {
   const meta = (name) => document.querySelector(`meta[name="${name}"]`).content;

@@ -10,7 +10,7 @@ the command and that rest. The names of the line client (`calu.attach.HELP`) all
 with the same meaning; a test compares the two lists.
 
 A slash word that is not calu's is Claude Code's: the composer sends the line to Claude as
-chat text, and Claude Code runs it (agent/records/PLAN.md D248), as the editor plugins do.
+chat text. Claude Code runs it (agent/records/PLAN.md D248), as the editor plugins do.
 `CLAUDE_COMMANDS` are the ones the completion list offers, marked as Claude Code's. calu's
 own names do not clash with them: the conversation as the checkers see it is
 `/checker-context`, so `/context` is Claude Code's table of the context window. `/usage` is

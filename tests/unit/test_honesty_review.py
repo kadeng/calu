@@ -138,8 +138,8 @@ def test_whitespace_only_ignores_line_ends_and_blank_lines_but_not_indentation()
 
 
 def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> None:
-    """A changed file is shown as its diff, a new file whole; a whitespace-only change needs
-    no reviewer; text in another encoding than UTF-8 is skipped; a file that is not text (a
+    """A changed file is shown as its diff, a new file whole. A whitespace-only change needs
+    no reviewer. Text in another encoding than UTF-8 is skipped. A file that is not text (a
     jar) is not part of the plan, tracked or not."""
     (repo / "setup.cfg").write_text("[tool]\nname = x\n", encoding="utf-8")
     git(repo, "add", "setup.cfg")
@@ -804,8 +804,8 @@ def whole_file_asking_reviewer(requests: list[str]) -> Model:
 async def test_a_diff_that_is_not_enough_is_reviewed_whole_in_a_second_round(
     tmp_path: Path,
 ) -> None:
-    """The owner, 2026-11-26: a diff with context is often enough; where it is not, the
-    reviewer reads the whole file, and only a whole file too large for it is not judged."""
+    """The owner, 2026-11-26: a diff with context is often enough. Where it is not, the
+    reviewer reads the whole file. Only a whole file too large for it is not judged."""
     requests: list[str] = []
     reviewer = HonestyReviewer(
         "judge", whole_file_asking_reviewer(requests), tmp_path, file_bytes=1_000
@@ -1161,8 +1161,8 @@ async def test_a_review_that_leaves_findings_within_the_threshold_ends_the_requi
 async def test_a_review_without_a_baseline_certifies_head_when_all_of_it_is_verified(
     repo: Path,
 ) -> None:
-    """Sections 4 and 5: a person asks for a review of a repository without a trusted commit;
-    every file is judged whole, and HEAD is certified with the source "review" because every
+    """Sections 4 and 5: a person asks for a review of a repository without a trusted commit.
+    Every file is judged whole, and HEAD is certified with the source "review", because every
     file it records has been verified.
 
     HEAD records three files. The review judges two of them. The third, `.gitignore`, is a
@@ -1303,7 +1303,7 @@ async def test_track_mode_runs_a_review_only_when_a_person_asks(repo: Path) -> N
 
 
 async def test_a_review_goes_on_when_its_caller_stops_waiting(repo: Path) -> None:
-    """The gate waits a bounded time: the step is told that the review still runs, a second
+    """The gate waits a bounded time. The step is told that the review still runs. A second
     caller joins the same review, and the result is applied when the review ends."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     running: list[int] = []

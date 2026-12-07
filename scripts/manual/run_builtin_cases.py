@@ -11,7 +11,7 @@ The key must not carry a carriage return (D70); a `.env` written on Windows give
 that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 250k input and
 50k output tokens per run with `repeat=3`, and about two minutes.
 
-One run is not a measurement: two runs of the same instructions have differed by two critical
+One run is not a measurement. Two runs of the same instructions have differed by two critical
 misses. Run it twice and compare the critical misses, not the accuracy.
 """
 

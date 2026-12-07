@@ -11,20 +11,20 @@ is the owner's, and the first provider whose credentials are present wins:
 Bedrock is checked by asking STS who the caller is, because AWS credentials come from many
 places (environment, `~/.aws`, an instance role, SSO) and their presence alone says nothing.
 The API keys are checked by presence, as the owner specified: a key that is set but expired is
-the provider's error at the first check, which escalates the step and names it -- `calu doctor`
+the provider's error at the first check, which escalates the step and names it. `calu doctor`
 is where to look then.
 
 On Bedrock the EU profile is **discovered** with `ListInferenceProfiles` from an EU source
-region rather than written in here. AWS recommends exactly that (profile IDs are added as models
-are), and it means calu only offers a profile the account can call. When listing is not allowed,
-the fallback is a profile ID calu has used before.
+region rather than written in here. AWS recommends exactly that, because profile IDs are added as
+models are. It also means calu only offers a profile the account can call. When listing is not
+allowed, the fallback is a profile ID calu has used before.
 
 Effort "medium" is set for Haiku on the Anthropic API, where it was measured on 2026-11-11:
 three known cases answered correctly with the structured decision. It is **not** set on
-Bedrock: `calu.models.resolve_model` turns thinking off for Claude on Bedrock because, when last
-measured there, Pydantic AI could not force the structured answer with thinking on, and a run's
-effort would override that. Re-measure with `calu evals` on an account that has Bedrock before
-changing it.
+Bedrock. `calu.models.resolve_model` turns thinking off for Claude on Bedrock, for this reason.
+When last measured there, Pydantic AI could not force the structured answer with thinking on.
+A run's effort would override that. Re-measure with `calu evals` on an account that has Bedrock
+before changing it.
 """
 
 import re
@@ -38,9 +38,9 @@ FIREWORKS_MODEL = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30
 """The model stay-in-the-loop measures its checkers with (its CLAUDE.md)."""
 
 MISTRAL_MODEL = "mistral:mistral-medium-latest"
-"""Mistral Medium, by Mistral's `-latest` alias -- the same convention as the narrator default
-`ministral-3b-latest`. Not verified against the model list: the key on the development machine
-had expired when this was written."""
+"""Mistral Medium, by Mistral's `-latest` alias. It follows the same convention as the narrator
+default `ministral-3b-latest`. The model name is not verified against the model list. The key on
+the development machine had expired when this was written."""
 
 ANTHROPIC_MODEL = "anthropic:claude-haiku-5-5"
 """The current Haiku on the Anthropic API."""

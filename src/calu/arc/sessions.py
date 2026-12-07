@@ -39,7 +39,7 @@ class Run:
     session_id: str
     """The id of the `sessions` row."""
     name: str
-    """The name a person gave the session; "" for none."""
+    """The session's name, as a person set it; "" if none."""
     state: str
     """The row's state, e.g. "idle", "running", "escalated", "stopped"."""
     directory: str

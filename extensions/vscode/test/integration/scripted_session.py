@@ -119,8 +119,8 @@ async def run(workspace: Path, endpoint: Path) -> None:
     )
     token = new_token()
     async with anyio.create_task_group() as tg:
-        # Started before a client connects, as `calu serve` does: the session has its id and
-        # a client can attach and send at once.
+        # Start the session before a client connects, as `calu serve` does. The session then
+        # has its id, and a client can attach and send at once.
         await session.start(tg)
         server = SessionServer(session, bus, token_hash(token), tg)
         tg.start_soon(server.listen, "127.0.0.1", 0)

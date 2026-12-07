@@ -106,8 +106,8 @@ def diff_paths(diff: str) -> set[str]:
 
     A commit names no file in its command, so the gate uses this to tell the checkers which
     open marks are on the files the commit records. Only the `diff --git a/x b/x` headers are
-    read, and the `b/` side is taken, because that is the file as it will be after the commit
-    (a rename's `a/` side no longer exists).
+    read. The `b/` side is taken, because it is the file as it will be after the commit; a
+    rename's `a/` side no longer exists.
 
     Args:
         diff: The diff as `git diff` prints it; may be empty or a placeholder.
@@ -870,7 +870,7 @@ def run_git(
 
     The command runs with `calu.checkers.changeset.GIT_OPTIONS` (no pager, no file system
     monitor, no rewrite of the index), without prompting and without fetching missing objects.
-    git reads every object as the repository stores it under its own id: object replacement
+    git reads every object as the repository stores it under its own id. Object replacement
     (`refs/replace`) and the grafts file are switched off, so the tree git names for a commit
     id is the tree of that commit.
     The honesty state uses commands that list names and ids (`rev-parse`, `rev-list`,
@@ -1069,7 +1069,7 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
     The HEAD reflog of the checkout is read, newest first, up to the first entry whose
     commit is `old`. That entry is the state before the move and is not looked at. Every
     entry after it must be a commit (`PLAIN_COMMITS`): `git commit`, also with `--amend`.
-    A commit changes no working file, so through it no contract reached a new caller
+    A commit changes no working file, so no contract reached a new caller through it
     (`calu.session.Session._settle_moves`).
 
     Args:
@@ -1089,7 +1089,7 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
           instead, which records no checkout;
         - git cannot read the reflog.
 
-        In doubt the move counts.
+        When in doubt, the move counts.
     """
     try:
         path = os.fsdecode(run_git(root, ["rev-parse", "--git-path", "logs/HEAD"])).strip()
@@ -1829,7 +1829,7 @@ class GeneratedRules:
     A generated file is not judged for honesty. An honesty review verifies it without a
     model, and a mark on it is not recorded. An Edit, Write, MultiEdit or NotebookEdit of a
     generated file is to escalate to a person. So is any other tool call or command that
-    modifies generated files selectively without going through a code-generation tool,
+    changes generated files selectively, without going through a code-generation tool,
     command or script.
 
     How far the code achieves that:
@@ -3533,12 +3533,12 @@ class HonestyState:
             otherwise                                       -> the reviewer gets the diff
                                                                against the baseline's content
 
-        The diffs have `context_lines` lines of context around each change. The text of every
-        content read here that is neither skipped, nor left out as reviewed, nor generated is kept
-        in `HonestyShared.texts`, so that the next review of the file, once this content is
-        verified, shows only the change since it. A diff carries the
-        whole present content too (`ReviewFile.content`), for a second round in which the
-        reviewer reads the whole file (`calu.checkers.honesty_review`). A file whose text for
+        The diffs have `context_lines` lines of context around each change. The text of each
+        content read here is kept in `HonestyShared.texts`, unless the content is skipped, left
+        out as reviewed, or generated. So the next review of the file, once this content is
+        verified, shows only the change since it. A diff carries the whole present content too
+        (`ReviewFile.content`), for a second round in which the reviewer reads the whole file
+        (`calu.checkers.honesty_review`). A file whose text for
         the reviewer (the diff with its excerpts, or the whole file) is larger than
         `file_bytes` is skipped. So a small change of a large file is reviewed, and a large new
         file is not.
@@ -4378,9 +4378,9 @@ class HonestyState:
         at every call (`IgnoredFiles`). `IgnoredFiles` runs git only when its answer is out
         of date.
 
-        Neither the baseline nor the trust is read. So two calls give different results
-        only in two cases. Bytes changed: a file's content, or what the index holds. Or the
-        settings that leave files out changed.
+        Neither the baseline nor the trust is read. Two calls give different results only
+        when bytes changed (a file's content, or what the index holds) or the settings that
+        leave files out changed.
 
         Side effects: updates the caches `_hashed`, `_last_sha256` and `_skipped`.
 

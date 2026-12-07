@@ -11,8 +11,9 @@
  *
  * `calu serve` starts sessions only in its projects directory and below it (`--projects`,
  * default the directory it starts in; PLAN D243). The plugin names one with `--projects`
- * (`projectsDirFor`): the folder that holds the project, so that one server also serves the
- * neighbouring projects, or the project's own folder where that parent is too wide or refused.
+ * (`projectsDirFor`). It names the folder that holds the project, so that one server also
+ * serves the neighbouring projects. Where that parent is too wide or refused, it names the
+ * project's own folder.
  * A `--projects` among the extra arguments wins.
  *
  * The plugin never runs this command as a child process: it may ask for a sudo password or a
@@ -154,8 +155,8 @@ private fun servesNote(argv: List<String>): String {
  *
  * @param input The settings and what is installed.
  * @return The command for a POSIX shell with its tool ("tmux", "screen" or "plain"), detach hint
- *   and note (which names the directory served). With tmux, the serve command is one quoted argument (tmux passes it to a shell);
- *   with screen, its arguments follow screen's own.
+ *   and note (which names the directory served). With tmux, the serve command is one quoted
+ *   argument, since tmux passes it to a shell. With screen, its arguments follow screen's own.
  */
 fun buildServerHelp(input: ServerCommandInput): ServerHelp {
     val argv = serveArgv(input.calu, input.sudo, input.insecure, input.extraArgs, input.projects)

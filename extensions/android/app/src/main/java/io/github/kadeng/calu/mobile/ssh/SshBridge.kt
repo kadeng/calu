@@ -44,9 +44,10 @@ private const val KEY_EXCHANGE_TIMEOUT_MS = 30_000
 private const val STDERR_KEPT = 2_000
 
 /**
- * The command line the app runs on the server: `<command> ide`, the editor bridge of calu, in
- * a login shell, so that the user's profile sets the PATH; `~/.local/bin`, where calu's
- * installer puts the command, is added for a profile that does not.
+ * Builds the command line the app runs on the server: `<command> ide`, the editor bridge of
+ * calu, in a login shell. The login shell takes the PATH from the user's profile. The PATH
+ * gets `~/.local/bin` added, where calu's installer puts the command, for a profile that does
+ * not set it.
  *
  * @param command The configured command, e.g. "calu" or "/opt/calu/bin/calu". It is the
  *   user's own setting and is passed to the shell as written.

@@ -1004,9 +1004,9 @@ class Bridge:
                 `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
         user = wanted.os_user
-        # Only the wait for the server can be taken back (`ide.start.cancel`): `work` drops
-        # this scope from `_start_waits` in the step in which the server's answer arrives, so
-        # a cancel after that finds nothing to take back and the request attaches.
+        # Only the wait for the server can be taken back (`ide.start.cancel`). `work` drops
+        # this scope from `_start_waits` in the step in which the server's answer arrives. A
+        # cancel after that finds nothing to take back, and the request attaches.
         waiting = anyio.CancelScope()
 
         async def work(db: Db) -> Endpoint:
@@ -1085,7 +1085,7 @@ class Bridge:
         request whose outcome the server has reported is not affected. Once its wait returns,
         the request is no longer counted here. It then names the session if a name was given,
         mints a token and attaches to the started session. Only a cancel that arrives while
-        the wait is still reading the row that says "started" ends the request; the session
+        the wait is still reading the row that says "started" ends the request. The session
         then runs with nobody attached (`calu sessions` lists it).
 
         Args:

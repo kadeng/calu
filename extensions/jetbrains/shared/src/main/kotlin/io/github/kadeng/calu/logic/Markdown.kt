@@ -255,11 +255,11 @@ private val FILE_CODE_SPAN = Regex("<code>([^<]{1,400})</code>")
 /**
  * Turn the code spans of Claude's text that name a file into links.
  *
- * A span whose whole text is a file a tool call touched (optionally with `:line` or
- * `:line:column`) links to that file (`lookupFile`); else a span whose whole text is one source
- * reference ([sourceRefOf]) links to that relative path, which the IDE resolves against the
- * session's directory. A span that is already inside a link and everything else stay as they
- * are. Opening a file shows it in the editor and runs nothing.
+ * A span whose whole text is a file that a tool call touched (optionally with `:line` or
+ * `:line:column`) links to that file (`lookupFile`). Otherwise, a span whose whole text is one
+ * source reference ([sourceRefOf]) links to that relative path. The IDE resolves that path
+ * against the session's directory. A span that is already inside a link, and everything else,
+ * stay as they are. Opening a file shows it in the editor and runs nothing.
  *
  * @param html HTML of `markdownToHtml`.
  * @param index The files the session's tool calls named (`buildFileIndex`).

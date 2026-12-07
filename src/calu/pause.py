@@ -2,8 +2,8 @@
 
 A client asks for a pause (`pause.set`) to have time to review what the session does. The
 pause does not interrupt anything that runs. It takes effect at the next tool call that needs a
-check -- an edit, a command, a commit, the start of a subagent, of any agent of the session:
-the call is checked as usual and, if approved, waits before its answer goes to Claude Code.
+check (an edit, a command, a commit, the start of a subagent, of any agent of the session). The
+call is checked as usual and, if approved, waits before its answer goes to Claude Code.
 
     pause.set {paused: true}  ──►  paused until now + pause_timeout_s
     a checked call is approved ──► waits (`Pause.wait`) ──► the pause ends ──► the call runs

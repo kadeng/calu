@@ -1,5 +1,5 @@
 // The ARC tab: the chat channels of agents and people (calu.web.arc). It reads the channel in
-// view from the server every few seconds, as the triage page reads the escalations, and sends
+// view from the server every few seconds, as the triage page reads the escalations. It sends
 // each typed line to the server, which carries it out as `calu arc` would. Every text of a
 // channel is put into the page with textContent: a message is never markup.
 (() => {

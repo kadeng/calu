@@ -213,10 +213,10 @@ async def test_a_client_that_reconnects_gets_the_events_it_missed(tmp_path: Path
             await protocol.request("session.start", {})
             await protocol.request("chat.send", {"text": "hello"})
             await first.wait_for("turn.result")
-            # The session settles into `idle` after the turn result, so waiting for the turn
-            # alone can leave that last event outside `last_seq`, and the reconnecting client
-            # would then receive it. Wait until the session is idle and this client has seen
-            # every event the bus has.
+            # The session settles into `idle` after the turn result. Waiting for the turn alone
+            # can leave that last event outside `last_seq`, and the reconnecting client would
+            # then receive it. Wait until the session is idle and this client has seen every
+            # event the bus has.
             with anyio.fail_after(10):
                 while True:
                     state = await protocol.request("state.get")
@@ -466,9 +466,9 @@ async def test_a_stale_socket_file_is_replaced(tmp_path: Path):
 async def test_setting_the_auto_escalation_categories_tells_every_client(tmp_path: Path):
     """`auto_escalate.set` changes the session and announces it to the other clients.
 
-    A client may offer the categories as a setting of its own -- the ACP adapter maps them to
-    ACP's session modes -- so one client changing them must not leave another showing the old
-    state (agent/records/PLAN.md D42).
+    A client may offer the categories as a setting of its own. The ACP adapter maps them to
+    ACP's session modes. So when one client changes them, another must not keep showing the
+    old state (agent/records/PLAN.md D42).
     """
     async with served(tmp_path) as run:
         setter_events, watcher_events = Events(), Events()
@@ -535,8 +535,8 @@ async def test_the_history_holds_the_turn_that_just_ended(tmp_path: Path):
     """A client reading the history right after `turn.result` sees that turn.
 
     The turn is narrated and stored in a background task while the event is already out, so
-    without a wait this is a race. It was one: an earlier version of this test, which read the
-    history without waiting, failed intermittently.
+    without a wait this is a race. An earlier version of this test, which read the history
+    without waiting, failed intermittently because of it.
     """
     turns = [[{"text": "first"}], [{"text": "second"}]]
     async with served(tmp_path, turns) as run:
@@ -1113,10 +1113,10 @@ async def test_a_revoked_token_is_refused_every_request_that_changes_the_session
 
     This test failed about one run in ten under load, for two reasons.
 
-    1. The server closed the connection of a revoked token a fixed 0.1 s after the database's
-       answer, "so that the error response goes out first". On a busy machine the close came
-       first, and the request got a closed connection instead of its response. The close now
-       waits for the response, and this test runs without the 0.1 s.
+    1. The server closed the connection of a revoked token a fixed 0.1 s after the
+       database's answer, "so that the error response goes out first". On a busy machine the
+       close came first. The request then got a closed connection instead of its response.
+       The close now waits for the response, and this test runs without the 0.1 s.
     2. The server's own scheduled check, 1 s after its start (`FIRST_CHECK_S`), could fall
        between a revocation and its request. The connection is then closed before the request
        is read, which is the other documented refusal (the next test). The test keeps the

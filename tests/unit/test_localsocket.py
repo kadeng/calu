@@ -85,7 +85,7 @@ def test_before_a_switch_root_access_is_a_plain_call():
 async def test_a_root_peer_on_the_local_socket_needs_no_token(
     tmp_path: Path, short: Path, monkeypatch
 ):
-    """The session trusts the kernel's word about the peer, and only that."""
+    """The session trusts only the kernel's word about the peer."""
     workspace = tmp_path / "work"
     workspace.mkdir()
     root = short / "run" / "sessions"

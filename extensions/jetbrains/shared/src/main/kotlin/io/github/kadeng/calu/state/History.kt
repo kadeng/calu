@@ -2,8 +2,8 @@
  * The recorded conversation of a session (`session.history`) as entries for the transcript
  * (pure: no IntelliJ Platform dependency).
  *
- * The events an attach replays only reach back to the start of the session's process, and not
- * even that far once the replay buffer moved on. A resumed, forked or rewound conversation has
+ * The events an attach replays only reach back to the start of the session's process. Once the
+ * replay buffer has moved on, they reach less far. A resumed, forked or rewound conversation has
  * earlier turns that only calu's record holds:
  *
  *     session.history {turns, steps}
@@ -19,9 +19,9 @@
  * The first recorded turn that has an input or a step among the replayed ones is the boundary
  * (the same rule as `SessionModel.load_history` of calu's terminal client). An input is found
  * by Claude Code's id of the prompt if the turn has one and the replay has ids at all, else by
- * its text (deviation from `history.ts`, which also accepts an equal text of another turn). Of the boundary turn
- * only what the replay lacks is added: its inputs if none of them was replayed, and its steps
- * that were not replayed if no input was replayed.
+ * its text. This differs from `history.ts`, which also accepts an equal text of another turn.
+ * Of the boundary turn only what the replay lacks is added: its inputs if none of them was
+ * replayed, and its steps that were not replayed if no input was replayed.
  *
  * Nothing is invented: a step of an inherited turn has only the tool's name, the decision and
  * the checker's summary (`TurnRecord.steps`); thinking, streamed text between the steps, diffs
