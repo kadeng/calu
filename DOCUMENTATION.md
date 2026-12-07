@@ -3513,10 +3513,11 @@ calu start ~/src/other --no-attach      # another directory; attach later
   server stops its other sessions in the same directory. A start is a new conversation, a
   resume, a fork, or `/start` in a client of a stopped session. The stopped session's clients
   get a warning. It names the new session and the `/start` line that takes the conversation
-  up again. That start stops the new session in turn. calu never resumes a stopped session
-  by itself. An editor that reattaches by itself, for example after a reload, attaches to
-  the session that runs in its folder instead. Choosing the stopped session in the editor
-  resumes it. The rule counts the calu sessions of this server only. A subagent's worktree
+  up again. In VSCode and the web interface's chat pane, `/start` resumes the conversation
+  in a new session in the folder. Either way, the session that took over stops. calu never
+  resumes a stopped session by itself. An editor that reattaches by itself, for example
+  after a reload, attaches to the session that runs in its folder instead. Choosing the
+  stopped session in the editor resumes it. The rule counts the calu sessions of this server only. A subagent's worktree
   is another directory. Other servers, other hosts and plain Claude Code are not affected.
   The setting `serve.one_session_per_directory` switches the rule off, per project or
   globally ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
@@ -3526,7 +3527,7 @@ calu start ~/src/other --no-attach      # another directory; attach later
 | Option | Effect |
 |---|---|
 | `--projects DIR` | the projects directory (default: the current directory) |
-| `--max-sessions N` | how many sessions run at once (default 10) |
+| `--max-sessions N` | how many sessions run at once (default 10). Stopped sessions do not count towards that limit. The server keeps at most N sessions in all, though. A start beyond that ends stopped sessions for good, those started longest ago first. Their conversations stay. "Resume" or `calu start --resume` continues them |
 | `--idle-timeout MINUTES` | end a session that has been idle that long with no client attached; its conversation stays and `calu start --resume` continues it. Default: never |
 | `--relay-port N`, `--no-relay` | set the relay port (`0`: any free one), or switch the relay off |
 | `--user`, `--sudo`, `--secure`, `--insecure` | see [Calu as root](#calu-as-root-claude-code-as-another-user) |

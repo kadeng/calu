@@ -1,4 +1,4 @@
-"""Lost database connections: `Db` and `Notifier` reconnect, and statements wait meanwhile."""
+"""`Db` and `Notifier` reconnect after a lost database connection; statements wait meanwhile."""
 
 import logging
 import os

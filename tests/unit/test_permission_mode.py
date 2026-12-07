@@ -78,7 +78,7 @@ async def test_a_switch_between_turns_is_applied_recorded_and_announced(tmp_path
 async def test_the_log_line_of_a_switch_between_turns_leaves_the_session_idle(
     tmp_path: Path,
 ) -> None:
-    """The runner's line about the new mode is no work of Claude: the session stays idle.
+    """The runner's line about the new mode is not Claude's work: the session stays idle.
 
     The SDK runner follows Claude Code's report of a new mode with a `log` event; with the
     real CLI that line set the session "running" between turns (test plan K, 2026-11-19).

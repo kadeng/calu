@@ -1,4 +1,4 @@
-// Commands that install uv and calu, and the report about claude.
+// Tests the commands that install uv and calu, and the report about claude.
 import { describe, expect, it } from 'vitest';
 import {
   CLAUDE_DOCS_URL,

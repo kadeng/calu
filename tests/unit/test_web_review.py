@@ -59,7 +59,7 @@ async def test_a_requested_session_keeps_the_project_of_the_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review finding: a session started from the web lost the project of the session it came
-    from, so it was filed under whatever the directory's configuration said."""
+    from. It was therefore filed under whatever the directory's configuration said."""
     filed: list[session_requests.SessionRequest] = []
 
     async def session(_db: Any, _session_id: str) -> Any:

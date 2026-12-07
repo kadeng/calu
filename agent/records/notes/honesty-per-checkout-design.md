@@ -237,4 +237,22 @@ Limits the builders named:
   files; the honesty review of that worktree can.
 - The honesty graph is still built over the main checkout. A worktree's units get no
   neighbours from their own checkout in the view.
-- `calu honesty trust` inside a worktree is not tested.
+- `calu honesty trust` inside a worktree is not tested. (Tested since 2026-12-06:
+  `test_trust_inside_a_worktree_certifies_that_worktrees_head` in `tests/db/test_trust.py`.)
+
+## 7. After the test run of 2026-12-06
+
+Found by the scripted gaps of `agent/ui-test/scenarios/11-scripted-gaps.md` and fixed:
+
+- A worktree removed while its review runs gets no state again. The review ends for a
+  checkout git no longer lists (`Session._listed_state`, `_gone_review`).
+- A file a person saved in the attached editor during a command is nobody's change (rule 3a
+  of `calu.write_log.attribute`). `checker-notes-attribution.md`, section 7, has the rule.
+- The escalation without a baseline offers no `/trust` command for a worktree whose path
+  holds whitespace. No client can read such a command.
+
+The owner's decision of 2026-12-06: with `honesty.mode` "off" the session keeps an honesty
+state for each worktree it touched ("Keep them"). The states are the session's honesty
+scope. When honesty is switched on for the conversation in mid-run, the worktrees touched
+before are in scope at once. The test is
+`test_with_honesty_off_the_session_keeps_a_state_for_an_outside_worktree_it_used`.

@@ -129,25 +129,25 @@ START_TIMEOUT_S = 10.0
 """How long `calu run` waits for the protocol server to bind its socket."""
 
 QUIT_COMMANDS = ("/quit", "/exit")
-"""Lines that end the session when they are typed instead of a message."""
+"""Typing one of these lines ends the session instead of sending a message."""
 
 IDLE_POLL_S = 0.5
-"""Longest time between two evaluations of "is the run finished" (`IdleSignal.wait`)."""
+"""`IdleSignal.wait` evaluates "is the run finished" again within this many seconds."""
 
 QUEUED_PICKUP_S = 15.0
 """How long an idle session may list a queued message or an open turn before an unattended run
-ends anyway (`IdleSignal`); Claude Code takes a queued message within moments."""
+ends anyway (`IdleSignal`). Claude Code takes a queued message within moments."""
 
 STOP_RECONNECT_S = 5.0
 """How long the last writes of an ending session wait for a database that is away."""
 
 HOLD_AFTER_FAILED_RELOADS = 3
-"""Failed configuration reloads in a row after which every checked step waits for a human.
+"""After this many failed configuration reloads in a row, every checked step waits for a human.
 Stored settings that cannot be applied at all (invalid values, a project row that is gone) hold
 the session at the first failure, because retrying does not repair them."""
 
 HOLD_ALL = AutoEscalate(commands=True, edits=True, subagents=True)
-"""The auto-escalation categories of a session whose configuration is known to be stale."""
+"""The auto-escalation categories a session holds while its configuration is known to be stale."""
 
 
 class ReloadHold:
@@ -211,8 +211,8 @@ Serving = Callable[[str, str], Awaitable[None]]
 
 Ready = Callable[[str | None, str], Awaitable[None]]
 """Called with the id of the `sessions` row (None if the row could not be written) and the
-address, once the protocol server listens and the address is recorded: a client that looks
-the session up in the database finds it from then on."""
+address. It runs once the protocol server listens and the address is recorded. From then on,
+a client that looks the session up in the database finds it."""
 
 EventSink = Callable[[Event], Awaitable[None]]
 """Receives the events of a session, one at a time."""
@@ -255,8 +255,8 @@ class RunOptions:
     """What `calu run` was asked to do.
 
     `prompt` is sent as the first user message. `interactive` reads further messages from stdin
-    until end of input or `/quit`; without it the command ends when Claude has nothing left to
-    do, which is the form for unattended runs (`calu run -p "..." --batch`). A client that is
+    until end of input or `/quit`. Without it, the command ends when Claude has nothing left to
+    do; this is the form for unattended runs (`calu run -p "..." --batch`). A client that is
     attached when that moment comes keeps the run alive until it detaches or sends `shutdown`.
     """
 
@@ -328,11 +328,11 @@ def honesty_lines(info: HonestyInfo) -> list[str]:
         info: The state, from `honesty.update` or from the snapshot of `state.get`.
 
     Returns:
-        One line with the mode, whether the state is clean, the baseline (12 characters of its
-        id and the source of its trust) and the counts; then one line per open mark with its
-        id, one line naming the first unreviewed files, and one naming the project's worktrees
-        (for `/trust <worktree> <ref>`) if it has any. For the mode "off": one line, and the
-        worktrees.
+        One line gives the mode, whether the state is clean, the baseline (12 characters of its
+        id and the source of its trust) and the counts. Then come one line per open mark with
+        its id, a line naming the first unreviewed files, and a line naming the project's
+        worktrees (for `/trust <worktree> <ref>`) if it has any. For the mode "off": one line,
+        and the worktrees.
     """
     worktrees = (
         [
@@ -449,9 +449,9 @@ def format_event(event: Event) -> str | None:
         The text, or None for events the terminal deliberately does not show: the token
         deltas (`assistant.delta`, whose completed block follows), the files and the diff of a
         step (`tool.files`, `edit.diff`), the message queue (`chat.queue`) and the subagent
-        list (`agents.update`) -- a graphical client shows those better -- and the start and
-        end of a hold (`step.held`), which the `log` line before it says in words.
-        `tests/unit/test_event_coverage.py` keeps the list honest: a new event is either
+        list (`agents.update`). A graphical client shows those better. The start and end of a
+        hold (`step.held`) are not shown either, because the `log` line before them says it in
+        words. `tests/unit/test_event_coverage.py` checks this list: a new event is either
         shown here or named there.
     """
     match event:
@@ -578,8 +578,8 @@ STATUS_EVENTS = (
 """The events `calu run` and `calu serve` print (D225): what a person at the terminal has to
 know or act on. A `SessionState` is printed only for the end of the session (`END_STATES`).
 Not printed: the conversation (the user's input, Claude's text and thinking, the tool calls,
-their results and the checkers' verdicts) and the course of the work (the other states, the
-end of each turn, the honesty state); the clients show those."""
+their results and the checkers' verdicts). The course of the work is not printed either (the
+other states, the end of each turn, the honesty state). The clients show those."""
 
 END_STATES = ("stopped", "failed")
 """The session states the terminal shows."""
@@ -653,9 +653,9 @@ class IdleSignal:
                         and  no message is queued  and  no turn is open
                         and  the last turn left no background task)
 
-    Events only wake a waiting `wait` and supply the two facts the session does not keep: that
-    it has worked at all (a latch that is never reset) and how many background tasks the last
-    turn left.
+    Events only wake a waiting `wait`. They also supply the two facts the session does not
+    keep: whether it has worked at all (a latch that is never reset), and how many background
+    tasks the last turn left.
 
     A turn can end while Claude Code still runs background tasks, such as a background
     command, a Monitor, a Workflow or a background subagent. The run does not end then.
@@ -741,8 +741,8 @@ class IdleSignal:
 
         Returns:
             True if the session stopped or failed, or is idle after having worked with no
-            queued message, no open turn and no background task -- or if one of the bounded
-            waits described in the class docstring ran out.
+            queued message, no open turn and no background task. It is also True if one of
+            the bounded waits described in the class docstring ran out.
         """
         now = self._view()
         if now.state in ("stopped", "failed"):
@@ -840,9 +840,9 @@ async def _next_stdin_line() -> str:
     `sys.stdin` is pending; a pending read of another (replaced) stdin is dropped.
 
     The wait polls the read's future every `STDIN_POLL_S` instead of blocking a worker thread
-    on it: AnyIO's worker threads are not daemon threads, so a wait abandoned by a cancelled
-    caller kept the process alive at its exit until a line was typed (after a client's
-    `/shutdown` of `calu run`, test plan M20).
+    on it. AnyIO's worker threads are not daemon threads. A wait abandoned by a cancelled
+    caller therefore kept the process alive at its exit until a line was typed (after a
+    client's `/shutdown` of `calu run`, test plan M20).
 
     Returns:
         The line with its line end, or "" at end of input.
@@ -1069,7 +1069,9 @@ async def run_from(
         pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
-        psycopg.Error: If the database cannot be reached at the start or rejects the login.
+        psycopg.Error: If the database cannot be reached at the start or rejects the login,
+            and also on database errors while choosing the project, reading the conversation
+            to continue or reading its fork point.
     """
     db = Db(await source.open(), source=source)
     try:
@@ -1181,7 +1183,8 @@ async def _run(
         pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
-        psycopg.Error: On database errors while loading the settings.
+        psycopg.Error: On database errors while choosing the project, loading the settings,
+            reading the fork point or the conversation to continue.
     """
     resolved = await _project(db, options)
     if resolved is None:
@@ -1267,8 +1270,8 @@ async def _run(
             session.config.auto_escalate = restored
         session.apply_settings(new)
         # A client may offer the categories as a setting of its own (the ACP adapter maps them
-        # to ACP's session modes), so it has to hear about a change made elsewhere -- and the
-        # change belongs in the audit log either way (D43).
+        # to ACP's session modes), so it has to hear about a change made elsewhere. The change
+        # belongs in the audit log either way (D43).
         try:
             await session.announce_auto_escalate(before)
         except psycopg.Error, TimeoutError:
@@ -1590,7 +1593,7 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
         console: Where to report a problem.
 
     Returns:
-        The fork, or None — both when no fork was asked for and when it cannot be made. The
+        The fork, or None: both when no fork was asked for and when it cannot be made. The
         caller distinguishes the two by `options.fork_id` and `options.fork_before_turn`.
 
     Raises:
@@ -1656,9 +1659,9 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
 
 
 async def _serve_root_clients(server: SessionServer, listener: socket.socket, path: Path) -> None:
-    """Serve a local socket (root's, or an `--insecure` session's); never raises.
+    """Serve a local socket (root's, or an `--insecure` session's).
 
-    A failure costs that socket, not the session.
+    An `OSError` is printed and not raised. Such a failure costs that socket, not the session.
 
     Args:
         server: The protocol server.
@@ -1709,7 +1712,8 @@ async def _listen(
 
     Args:
         server: The protocol server.
-        options: Host and port to bind.
+        options: Where to bind (host and port, or the socket path) and which local sockets
+            to open (`insecure`, `secure`, `run_as`, `quiet`).
         token: The client token to print.
         store: The session store, for the address and the token's hash.
         on_serving: Awaited with the address and the token as well, or None.
@@ -1798,8 +1802,8 @@ async def _listen(
                 # the kernel tells the client apart from Claude Code (D226). With `--user
                 # root` everything Claude Code starts is root as well and would pass that
                 # check, so such a session binds no socket and every client shows a token.
-                # Created with root's file access, which this process has given up for its
-                # own work.
+                # The socket is created with root's file access, which this process has given
+                # up for its own work.
                 path = localsocket.path_of(str(store.session_id))
                 try:
                     listener = await anyio.to_thread.run_sync(

@@ -16,7 +16,8 @@ fast enough; connect again with `after_seq=last_seq`) and with `CLOSE_TOKEN_REVO
 (`calu.protocol.messages`). `fell_behind` tells the first case apart, which is the one where
 connecting again is the right answer.
 
-Used by `calu attach`, `calu acp` and by the end-to-end tests.
+Used by `calu attach` and its terminal clients, `calu acp`, the relay of `calu serve` and the
+end-to-end tests.
 """
 
 import json

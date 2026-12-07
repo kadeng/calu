@@ -40,8 +40,9 @@ def test_the_dialog_lists_the_visible_folders_of_one_level(tmp_path: Path) -> No
 
 
 def test_a_folder_is_chosen_made_or_refused(tmp_path: Path) -> None:
-    """No name and no address: the chosen folder itself. A name: a new, empty folder in
-    it. A name with a path separator, a leading dot or dash, or one that exists, is refused."""
+    """With no name and no address, the chosen folder itself is used. With a name, a new,
+    empty folder in it is made. A name with a path separator, a leading dot or dash, or one
+    that exists, is refused."""
     root = projects_dir(tmp_path)
     assert start.prepare(root, "shop", "", "") == root / "shop"
     made = start.prepare(root, "shop", "new-thing", "")

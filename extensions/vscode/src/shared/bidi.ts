@@ -2,8 +2,9 @@
  * Bidirectional control characters in untrusted text (pure: no `vscode`, no DOM).
  *
  * Unicode has invisible characters that change the order in which the following text is drawn.
- * A command, a file name or a checker's reason that contains one can be displayed in another
- * order than it is stored and run in, so that the user approves something else than they read:
+ * A command, a file name or a checker's reason can contain one. It can then be displayed in
+ * another order than it is stored and run in, so the user approves something other than what
+ * they read:
  *
  *     stored:   "rm -rf <RLO>gnp.tropxe"      drawn without this module:   "rm -rf export.png"
  *     shown by this module:                   "rm -rf ⟦RLO⟧gnp.tropxe"

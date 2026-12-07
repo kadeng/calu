@@ -80,9 +80,9 @@ data class Manifest(val head: String?, val files: List<FileEntry>) {
  * @property deleted true if the file no longer exists on the remote side.
  * @property origin who changed the file, as the bridge reports it: [ORIGIN_IDE] (an `ide.fs.*`
  *   request of this connection: the echo of the plugin's own write), [ORIGIN_AGENT] or
- *   [ORIGIN_OTHER]. Only [ORIGIN_IDE] is reliable: "agent" is partly a guess of the bridge (a
- *   change found while a command of the session ran), and "other" also covers the writes of
- *   another bridge on the same directory. No decision of the engine depends on it.
+ *   [ORIGIN_OTHER]. Only [ORIGIN_IDE] is reliable. "agent" is partly a guess of the bridge: a
+ *   change found while a command of the session ran. "other" also covers the writes of another
+ *   bridge on the same directory. No decision of the engine depends on it.
  * @constructor `origin` may be left out (also for callers compiled before it was added).
  */
 data class RemoteChange @JvmOverloads constructor(
@@ -337,7 +337,7 @@ class SyncState(val head: String? = null, bases: Map<String, String> = emptyMap(
         /**
          * Parses the text of [encode]. No side effects.
          *
-         * @param text the stored text; a trailing empty line and "\r\n" line ends are accepted.
+         * @param text the stored text; empty lines are skipped, and "\r\n" line ends are accepted.
          * @return the state.
          * @throws IllegalArgumentException if the first line is not the header of version 1, a
          *   line has no tab, a hash is malformed or a path occurs twice. The caller then starts

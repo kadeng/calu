@@ -48,7 +48,17 @@ class Passwords:
         """Every password that was checked, in order."""
 
     async def __call__(self, password: str) -> bool:
-        """Check one password; raises OSError while `broken`."""
+        """Check one password; raises OSError while `broken`.
+
+        Args:
+            password: The password the gate was given.
+
+        Returns:
+            Whether the password is "right".
+
+        Raises:
+            OSError: While `broken` is set, as an unreachable database does.
+        """
         self.checked.append(password)
         if self.broken:
             raise OSError("database away")
@@ -64,7 +74,13 @@ class Recorder:
         """(scope type, method or "", body) of every request that passed the guards."""
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        """Record the request, read its body, answer 200 (or accept the WebSocket)."""
+        """Record the request, read its body, answer 200 (or accept the WebSocket).
+
+        Args:
+            scope: The ASGI connection scope.
+            receive: The ASGI receive callable, read until the body ends.
+            send: The ASGI send callable for the answer.
+        """
         if scope["type"] == "websocket":
             self.seen.append(("websocket", "", b""))
             await send({"type": "websocket.accept"})
@@ -91,7 +107,15 @@ def gated() -> tuple[Recorder, TokenGate, httpx.AsyncClient]:
 
 
 async def login(client: httpx.AsyncClient, onward: str = "/") -> tuple[str, str]:
-    """Sign the client in. Returns (the cookie's value, the key on the page)."""
+    """Sign the client in. Returns (the cookie's value, the key on the page).
+
+    Args:
+        client: The client to sign in.
+        onward: The page the login goes on to.
+
+    Returns:
+        The session cookie's value and the key the sign-in page hands out.
+    """
     page = await client.post(LOGIN_PATH, data={"password": "right", "onward": onward})
     assert page.status_code == 200
     cookie = page.headers["set-cookie"]
@@ -213,7 +237,15 @@ async def test_the_live_websocket_needs_the_cookie_and_the_key() -> None:
         cookie, key = await login(client)
 
     async def outcome(cookies: str, subprotocols: list[str]) -> str:
-        """Open a WebSocket with these credentials; return the first ASGI message sent."""
+        """Open a WebSocket with these credentials; return the first ASGI message sent.
+
+        Args:
+            cookies: The Cookie header of the request.
+            subprotocols: The WebSocket subprotocols the request offers.
+
+        Returns:
+            The type of the first message the gate or the application sent.
+        """
         sent: list[dict[str, Any]] = []
 
         async def send(message: dict[str, Any]) -> None:
@@ -254,7 +286,15 @@ async def test_only_so_many_logins_are_remembered(monkeypatch) -> None:
 
 
 def scope(kind: str, **headers: str) -> dict[str, Any]:
-    """An ASGI scope with these headers."""
+    """An ASGI scope with these headers.
+
+    Args:
+        kind: The scope type, "http" or "websocket".
+        **headers: Request headers, by name (lower-cased in the scope).
+
+    Returns:
+        The scope, with method GET and path "/".
+    """
     return {
         "type": kind,
         "method": "GET",
@@ -367,14 +407,25 @@ def test_the_policy_allows_exactly_the_inline_styles_of_the_templates() -> None:
 def password_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[TokenGate, Passwords, list[float], httpx.AsyncClient]:
-    """A gate with a fake password check, a fake clock and a recorded (instant) sleep."""
+    """A gate with a fake password check, a fake clock and a recorded (instant) sleep.
+
+    Args:
+        monkeypatch: Replaces `anyio.sleep` for the test; the replacement is undone afterwards.
+
+    Returns:
+        The gate, its fake password check, the list of recorded waits and a client for it.
+    """
     passwords = Passwords()
     gate = TokenGate(Recorder(), passwords)
     gate._clock = lambda: 1000.0  # the test drives the clock
     slept: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
-        """Record the wait instead of waiting."""
+        """Record the wait instead of waiting.
+
+        Args:
+            seconds: The length of the wait the gate asks for.
+        """
         slept.append(seconds)
 
     monkeypatch.setattr(web_app.anyio, "sleep", fake_sleep)
@@ -387,7 +438,7 @@ def password_gate(
 async def test_each_wrong_password_waits_longer_and_a_quiet_minute_resets_the_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review finding: the count of wrong passwords never decayed, so one burst of guesses kept
+    """Review finding: the count of wrong passwords never decayed. One burst of guesses kept
     the operator's own attempts waiting 8 s for as long as the process ran."""
     gate, _passwords, slept, client = password_gate(monkeypatch)
     async with client:
@@ -441,15 +492,19 @@ async def test_a_database_failure_is_not_counted_as_a_wrong_password(
 async def test_the_wait_after_a_wrong_password_does_not_hold_up_the_right_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review finding: the delay was slept while holding the check lock, so the operator's
-    right password queued behind every wrong one another process had posted."""
+    """Review finding: the delay was slept while holding the check lock. The operator's right
+    password therefore queued behind every wrong one that another process had posted."""
     passwords = Passwords()
     gate = TokenGate(Recorder(), passwords)
     waiting = anyio.Event()
     release = anyio.Event()
 
     async def slow_sleep(_seconds: float) -> None:
-        """Block the wrong guess's answer until the test releases it."""
+        """Block the wrong guess's answer until the test releases it.
+
+        Args:
+            _seconds: The length of the wait the gate asks for; this stand-in ignores it.
+        """
         waiting.set()
         await release.wait()
 
@@ -460,7 +515,11 @@ async def test_the_wait_after_a_wrong_password_does_not_hold_up_the_right_one(
     answers: dict[str, int] = {}
 
     async def post(password: str) -> None:
-        """Post one password and keep the answer's status."""
+        """Post one password and keep the answer's status.
+
+        Args:
+            password: The password to post.
+        """
         answer = await client.post(LOGIN_PATH, data={"password": password, "onward": "/"})
         answers[password] = answer.status_code
 

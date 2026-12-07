@@ -8,8 +8,8 @@ import io.github.kadeng.calu.sync.SyncMark
 
 /**
  * Marks the files of a synchronised copy (SSH mode, "Sync: through calu") in the project view:
- * a file in conflict in red with "sync conflict: …", a folder that contains one with "contains a
- * sync conflict", a file whose local change waits for the agent's turn with "held until the turn
+ * a file in conflict in red with "sync conflict: …", a folder that contains one in red with
+ * "contains a sync conflict", a file whose local change waits for the agent's turn with "held until the turn
  * ends". It reads the synchronisation's current status only; it never creates the plugin's
  * wiring or starts a bridge. `CaluSync` refreshes the project view when the marks change.
  */

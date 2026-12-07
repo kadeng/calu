@@ -17,7 +17,8 @@ by its first argument:
                {"request": "window/workDoneProgress/create", "params": {...}}]}   answered
                                                                                   meanwhile
 
-It reads no file of the project and writes only its answers and the messages of "after".
+It reads no file of the project and writes only its answers, the log line of "ready" and the
+messages of "after".
 """
 
 import json

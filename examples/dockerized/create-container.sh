@@ -12,9 +12,10 @@
 # What it does, in this order:
 #   1. clones the repository into the path on the host, with your own git and credentials;
 #      an existing checkout of the same repository there is used as it is
-#   2. builds calu's image from src/calu/defaults/container/Dockerfile of this checkout, the
-#      one `calu container wizard` builds (Ubuntu 24.04 with uv and tmux, nothing of calu
-#      or Claude Code), sent to `docker build -` on standard input
+#   2. builds calu's image from src/calu/defaults/container/Dockerfile of this checkout. It is
+#      the image that `calu container wizard` builds: Ubuntu 24.04 with uv and tmux, nothing
+#      of calu or Claude Code. The script sends the Dockerfile to `docker build -` on
+#      standard input.
 #   3. creates the container, started with --restart unless-stopped, so it runs until you
 #      stop it and comes back after a reboot:
 #        the checkout       bind-mounted at /projects/<basename of the path>
@@ -22,10 +23,10 @@
 #                           conversations survive a new container)
 #        with --security-opt seccomp=unconfined, systempaths=unconfined (and
 #                           apparmor=unconfined where Docker uses AppArmor): Claude Code's
-#                           sandbox uses bubblewrap, and in a default container bubblewrap
+#                           sandbox uses bubblewrap. In a default container bubblewrap
 #                           cannot create its namespaces or mount a /proc of its own.
 #                           These options make the container less isolated from the host
-#                           than a default one; --no-sandbox-support leaves them out
+#                           than a default one. --no-sandbox-support leaves them out.
 #   4. marks the checkout as a safe git directory for every user of the container (its
 #      owner there is your uid, not root)
 #   5. prints the next steps: `calu container join` on the host, then calu in the container
@@ -33,8 +34,9 @@
 # --user USER also creates the unprivileged user USER in the image, with your uid and gid,
 # so that Claude Code can run as USER and calu as root. Without it everything runs as root.
 #
-# It changes nothing on the host beyond the checkout, the image, the container and its
-# volume. Remove them with: docker rm -f NAME; docker volume rm NAME-home
+# It changes nothing on the host beyond the checkout, the parent directories it creates for
+# the checkout, the image, the container and its volume. Remove them with:
+# docker rm -f NAME; docker volume rm NAME-home
 
 set -euo pipefail
 
@@ -109,7 +111,7 @@ else
     git clone -- "$repo" "$path"
 fi
 
-# 2. The image: the tags are those `calu container wizard` gives the same builds.
+# 2. The image. Its tags match the ones `calu container wizard` gives the same builds.
 [ -f "$dockerfile" ] || die "$dockerfile is missing; run this script from a calu checkout"
 if [ -n "$user" ]; then
     image="calu-container:$user-$(id -u)-$(id -g)"

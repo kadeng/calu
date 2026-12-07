@@ -1,8 +1,8 @@
 """The checkers screen, code honesty and the git program of the full-screen client.
 
 What the client changes in the database (a checker's instructions, `honesty.mode`) goes
-through `calu.tui.adminaccess.AdminAccess`, which `FakeAdmin` replaces here; the program
-`f4` starts goes through `CaluApp.run_program`, `which` and `environ`, which the tests set.
+through `calu.tui.adminaccess.AdminAccess`, which `FakeAdmin` replaces here. The program
+`f4` starts goes through `CaluApp.run_program`; the tests set `which` and `environ` for it.
 No test reads this machine's credential store or starts one of its programs.
 """
 
@@ -226,8 +226,9 @@ async def test_a_protected_user_login_needs_the_right_password(tmp_path: Path) -
 async def test_a_stored_login_the_database_refuses_is_called_outdated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The entry opened, so the password is right; the database's refusal means the stored
-    login is outdated (`calu.logins.outdated`), not that the user typed a wrong password."""
+    """The entry is stored without a password, so it opens without asking; the database's
+    refusal means the stored login is outdated (`calu.logins.outdated`), not that the user
+    typed a wrong password."""
     import psycopg
 
     url = "postgresql://calu_admin@db/calu"
@@ -616,6 +617,31 @@ async def test_trust_in_a_worktree_completes_its_name_and_names_the_checkout() -
         assert "trusted: 4f2a9c1d07 (worktree agent-a1b2) is certified" in run.line("composer-head")
         await command(run, "/trust a b c")
         assert "usage: /trust [worktree] [commit or branch]" in run.line("composer-head")
+
+
+async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space() -> None:
+    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the full-screen client.
+
+    calu's reason offers `/trust /tmp/x/out HEAD` for a worktree outside the project.
+    After a yes the client sends that worktree and `HEAD`. For a path with a space the
+    reason offers no `/trust` command (pinned in `test_honesty_per_checkout.py`, not
+    here). A person who types `/trust /tmp/x/my out HEAD` anyway gets the usage line.
+    The client asks no question and sends nothing. The usage line does not name the space
+    as the cause."""
+    async with running("simple_turn") as run:
+        run.session.honesty_requests = True
+        run.app.describe_commit = lambda workspace, rev: ""
+        await command(run, "/trust /tmp/x/out HEAD")
+        box = run.app.screen
+        assert isinstance(box, ConfirmScreen)
+        assert box.consequences[0] == "HEAD in worktree /tmp/x/out"
+        await run.press("y")
+        await run.pilot.pause()
+        assert run.session.sent("honesty.trust") == [{"rev": "HEAD", "checkout": "/tmp/x/out"}]
+        await command(run, "/trust /tmp/x/my out HEAD")
+        assert not isinstance(run.app.screen, ConfirmScreen)
+        assert "usage: /trust [worktree] [commit or branch]" in run.line("composer-head")
+        assert len(run.session.sent("honesty.trust")) == 1
 
 
 async def test_a_session_without_certification_says_so() -> None:

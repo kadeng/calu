@@ -68,7 +68,7 @@ def trace_files(workspace: Path) -> list[Path]:
 
 
 async def run_script(session: Session, rec, text: str = "go") -> None:
-    """Start the session, send one message, decide the escalation, wait for the turn's end."""
+    """Start the session, send one message, allow the escalation, wait for the turn's end, stop."""
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text=text))
@@ -399,7 +399,7 @@ async def test_a_changed_trace_setting_starts_no_file_in_an_idle_session(tmp_pat
         # A setting that changes the output: nothing happens while the session is idle ...
         session.apply_settings(default_settings(tmp_path, traced(content="plain")))
         assert session.traces is writer and len(trace_files(tmp_path)) == 1
-        # ... and changed back before the next block, the file is simply kept.
+        # ... and changed back before the next block, the file is kept.
         session.apply_settings(default_settings(tmp_path, traced()))
         assert session.traces is writer and not session._trace_stale
 
@@ -624,7 +624,7 @@ def test_one_model_for_every_role_covers_the_redaction_agent():
 
 def test_the_redaction_agent_is_among_the_configured_models_only_while_it_runs():
     """`configured_models`, which the key check reads, lists the trace redaction agent with
-    its model while traces and their redaction are on, and not otherwise."""
+    its model. It does so only while traces and their redaction are on."""
     assert "trace redaction agent" not in preflight.configured_models(Config())
     on = Config(traces=TracesConfig(enabled=True, redactor_model="mistral:mistral-small-2603"))
     assert preflight.configured_models(on)["trace redaction agent"] == "mistral:mistral-small-2603"
@@ -803,8 +803,9 @@ async def test_the_final_pass_waits_for_the_blocks_still_being_redacted(git_repo
 
 
 async def test_claude_is_told_that_the_staged_trace_belongs_in_its_commit(git_repo: Path):
-    """Dogfooding 2026-11-20: Claude saw a trace file in its commit that it had not staged,
-    took it for a mistake and undid the commit; the approval now says why it is there."""
+    """Dogfooding 2026-11-20: Claude saw a trace file in its commit that it had not staged.
+    It took the file for a mistake and undid the commit. The approval now says why the file
+    is there."""
     models = fake_models()
     models["trace-redactor"], _ = final_pass_model()
     session, _rec, _ = make_session(git_repo, [], traced(), checker_models=models)

@@ -178,6 +178,68 @@ def test_rule_3_an_open_edit_of_the_file_makes_the_check_wait():
     assert found(log, "b", "n") == Attribution(Cause.EDITS, "sub", ("e",))
 
 
+def test_rule_3a_content_a_person_saved_during_the_command_is_the_persons():
+    """A person's editor saved the file while the command ran. The file holds the saved
+    content. The change is the person's. That holds also where rule 4a or rule 4 would name
+    an agent. A save of another file does not count, nor a save of other bytes. An edit
+    chain that explains the bytes still wins (rule 2)."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.user_saved(FILE, "n")
+    log.user_saved("/project/b.py", "other")
+    assert found(log, "b", "n") == Attribution(Cause.USER_SAVE)
+    assert found(log, "b", "other").cause is Cause.COMMAND
+    log.command_begins("theirs", "sub", [ROOT])
+    log.worked("sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.USER_SAVE)
+    edit(log, "e", "b", "n")
+    assert found(log, "b", "n").cause is Cause.EDITS
+
+
+def test_rule_3a_a_command_that_changed_the_file_after_the_save_gets_the_change():
+    """The person saves the content "saved" while the command runs. A look that finds
+    "saved" gives the change to the person. A look that finds "n" stands for a command
+    that wrote the file again after the save. The log records no command's writes. Only
+    the hash differs from the saved one. Rule 3a then does not hold. The old rules decide:
+    the change is the command's (rule 4a)."""
+    log = WriteLog()
+    log.command_begins("cmd", "sub", [ROOT])
+    log.user_saved(FILE, "saved")
+    assert found(log, "b", "saved") == Attribution(Cause.USER_SAVE)
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
+
+
+def test_rule_3a_a_save_reported_before_the_command_began_does_not_count():
+    """A save is reported before the command's check began. It explains no change found
+    after that command. This holds also when the file holds the saved bytes again."""
+    log = WriteLog()
+    log.user_saved(FILE, "n")
+    log.command_begins("cmd", "sub", [ROOT])
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
+
+
+def test_rule_3a_without_the_commands_record_no_save_explains_the_change():
+    """The record of the command is lost. A save of the same content does not explain the
+    change, so it is still checked: it goes to the last agent of the checkout (rule 4)."""
+    log = WriteLog()
+    log.worked("sub", [ROOT])
+    log.user_saved(FILE, "n")
+    assert found(log, "b", "n") == Attribution(Cause.WORKTREE, "sub")
+
+
+def test_rule_3a_the_log_keeps_a_bounded_number_of_saves():
+    """The log keeps `CONTENTS_KEPT` saves. The oldest goes first. Once the save is
+    dropped, it no longer explains the change, and rule 4a decides."""
+    log = WriteLog()
+    log.command_begins("cmd", "sub", [ROOT])
+    log.user_saved(FILE, "n")
+    assert found(log, "b", "n") == Attribution(Cause.USER_SAVE)
+    for number in range(CONTENTS_KEPT):
+        log.user_saved(FILE, f"s{number}")
+    assert len(log.saves) == CONTENTS_KEPT
+    assert found(log, "b", "n") == Attribution(Cause.COMMAND, "sub", alone=True)
+
+
 def test_rule_4a_the_only_command_in_the_checkout_made_the_change():
     """No other command ran in the file's checkout meanwhile: the change is the command's.
     A command of another agent in another checkout does not change that."""
@@ -279,12 +341,15 @@ def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
 
 
 def test_clear_empties_the_log():
-    """`clear` forgets the calls, the last agents and the checked changes."""
+    """`clear` forgets the edit calls, the commands, the last agents, the checked changes and
+    the saves."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "b", "n")
     log.worked("sub", [ROOT])
     log.note_checked(FILE, "b", "n")
+    log.user_saved(FILE, "n")
     log.clear()
     assert not log.edits and not log.commands and not log.last and not log.checked
+    assert not log.saves
     assert found(log, "b", "n") == Attribution(Cause.UNKNOWN)

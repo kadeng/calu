@@ -48,10 +48,10 @@ How it works, for a parsed language:
    The session records those units in the honesty state as units to judge again
    (`HonestyState.add_recheck`).
 
-Who has to name a side effect of a function that is passed on (the owner, requirement 54):
-the unit that passes it. A receiver such as a sort that calls its comparator stays honest as
-long as its contract says that it calls the function it is given. So only the places that
-name the changed unit matter, and those are what the search finds.
+The unit that passes a function on has to name its side effect (the owner, requirement 54).
+A receiver such as a sort that calls its comparator stays honest as long as its contract says
+that it calls the function it is given. So only the places that name the changed unit matter,
+and those are what the search finds.
 
 What it does not cover yet:
 
@@ -98,8 +98,9 @@ class ContractChange:
     """The line of the definition after the edit (1-based); 0 if the edit removed it, and
     for a module."""
     before: str
-    """Its decorators, signature and doc comment before the edit. For a module: its code
-    that runs at import (`import_time_code`)."""
+    """Its decorators, signature and doc comment before the edit; for a removed definition
+    only its `def` or `class` line. For a module: its code that runs at import
+    (`import_time_code`)."""
     after: str
     """The same after the edit; "" if the edit removed or renamed the definition."""
 
@@ -244,7 +245,8 @@ def import_time_code(tree: ast.Module, source: str) -> str:
         source: Its text, to quote the statements as written.
 
     Returns:
-        The statements, one after the other, at most `MAX_IMPORT_TIME_CHARS` characters; ""
+        The statements, one after the other. A text longer than `MAX_IMPORT_TIME_CHARS`
+        characters is cut there, and a comment line with a hash of all of it follows. ""
         if the module only defines.
     """
     parts = [ast.get_source_segment(source, node) or ast.unparse(node) for node in _runs(tree.body)]
@@ -616,7 +618,8 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
 
 
 COMMENT_STARTS = ("//", "*", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")
-"""How a line begins that is a comment in most languages. `_name_line` skips such lines, and
+"""How a line begins that is a comment in most languages, or the quotes of a docstring.
+`_name_line` skips such lines, and
 `find_dependents` does not count them as a use in a file calu cannot parse. "#" counts only
 before a space or "!", because `#include` and `#[derive]` are code."""
 
@@ -709,7 +712,8 @@ def _definition_line(root: Path, path: str, qualname: str) -> int:
         qualname: The dotted name.
 
     Returns:
-        The 1-based line of its `def` or `class`; 0 if the file does not define it.
+        The 1-based line of its `def` or `class`; 0 if the file does not define it or cannot
+        be read.
     """
     try:
         text = (root / path).read_text("utf-8", errors="replace")

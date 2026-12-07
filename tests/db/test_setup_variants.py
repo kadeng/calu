@@ -1,9 +1,9 @@
 """`calu setup` for a server that exists already, and what it refuses (agent/records/PLAN.md D205,
 D265).
 
-The local Docker variant is tested without Docker in tests/unit/test_setup_dialog.py; RDS with
-IAM authentication needs an RDS instance and is on the manual checklist (docs/TESTING.md),
-except for what the database side of it does, which is tested here.
+The local Docker variant is tested without Docker, in tests/unit/test_setup_dialog.py. RDS with
+IAM authentication needs an RDS instance, so it is on the manual checklist (docs/TESTING.md).
+Its database side is tested here.
 """
 
 import io
@@ -48,8 +48,8 @@ async def test_an_existing_server_is_set_up_from_host_port_user_password_and_dat
     db_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The database user's password, then the new user password twice: both entries are
-    stored under the user password, and `calu_admin` logs in with it. Gives the server-wide
-    role `calu_admin` the password "user-pw"."""
+    stored under the user password, and `calu_admin` logs in with it. It sets the password of
+    the server-wide role `calu_admin` to "user-pw"."""
     store = CredentialStore(tmp_path / "credentials.json")
     flags, password = server_flags(db_url)
     lines = f"{password}\nuser-pw\nuser-pw\n"
@@ -99,7 +99,10 @@ async def test_a_login_that_cannot_set_calu_up_is_told_what_to_change(
     db_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Without the rights, setup used to end with a database error in the middle of the first
-    migration. It now stops before anything changes and names the SQL for an administrator."""
+    migration. It now stops before anything changes and names the SQL for an administrator.
+
+    Side effects on the test server: creates the role `calu_t_*` and drops it again; revokes
+    CREATE on the schema `public` from PUBLIC and leaves that revoke in place."""
     role = f"calu_t_{uuid.uuid4().hex[:10]}"
     owner = await connect(db_url)
     try:
@@ -108,7 +111,7 @@ async def test_a_login_that_cannot_set_calu_up_is_told_what_to_change(
                 sql.Identifier(role)
             )
         )
-        # As PostgreSQL 15 and later create a database: nobody but its owner creates in public.
+        # From PostgreSQL 15 on, a new database lets only its owner create in `public`.
         await owner.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         store = CredentialStore(tmp_path / "credentials.json")
         flags, _ = server_flags(db_url)
@@ -129,7 +132,10 @@ async def test_a_login_that_cannot_set_calu_up_is_told_what_to_change(
 
 async def test_a_database_that_holds_other_tables_is_not_taken_over(db_url: str) -> None:
     """calu grants its operator role read access to every table of the schema, and
-    `calu db reset` drops the schema: it needs a database of its own."""
+    `calu db reset` drops the schema: it needs a database of its own.
+
+    Side effects on the test server: creates the table `invoices` in the test database and
+    leaves it there."""
     owner = await connect(db_url)
     try:
         assert await preflight(owner) == []
@@ -176,10 +182,15 @@ async def test_the_user_login_leaves_rds_iam_to_log_in_with_its_password(db_url:
 async def test_a_login_with_createrole_passes_and_one_that_cannot_manage_the_roles_does_not(
     db_url: str,
 ) -> None:
-    """The preflight asked for the admin option on every version and passed a login without
-    CREATEROLE that held it. What changing calu's roles needs: CREATEROLE always, and from
-    PostgreSQL 16 on the admin option for each role of `MANAGED_ROLES` that somebody else
-    created."""
+    """The preflight asked for the admin option on every version. It also passed a login that
+    held the admin option but not CREATEROLE. Changing calu's roles needs CREATEROLE always,
+    and from PostgreSQL 16 on the admin option for each role of `MANAGED_ROLES` that somebody
+    else created.
+
+    Side effects on the test server: creates the roles of `MANAGED_ROLES` that are missing and
+    leaves them in place; makes a new role the owner of the test database and of the schema
+    `public`, grants it admin options, and gives both back to the test's login at the end, then
+    drops the new role."""
     role = f"calu_t_{uuid.uuid4().hex[:10]}"
     owner = await connect(db_url)
     try:

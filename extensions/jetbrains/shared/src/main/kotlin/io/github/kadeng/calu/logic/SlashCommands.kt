@@ -13,7 +13,7 @@
  * table is sent as chat text too (a custom command of the project).
  *
  * Port of `extensions/vscode/src/shared/slashCommands.ts`. Where the original posts a webview
- * message, the port names the chat action; a command that needs another input first (a name,
+ * message, the port names the chat action. A command that needs another input first (a name,
  * a choice from a list) opens a part of the view:
  *
  *     /model <m>         Act("setModel", {model})          /model         Ui("model")
@@ -72,7 +72,8 @@ data class SlashCommand(val name: String, val description: String, val source: S
 
 /**
  * Commands of Claude Code that are always offered (sent as chat text). Each one was run
- * through calu against a real Claude Code (CLI 2.1.327), which runs them as commands, not as a turn of the conversation (`/compact` still has the model write its summary):
+ * through calu against a real Claude Code (CLI 2.1.327). Claude Code runs them as commands,
+ * not as a turn of the conversation; `/compact` still has the model write its summary:
  *
  *     /compact   replaces the conversation by a summary; the summary is shown
  *     /clear     Claude forgets the conversation; the transcript stays and a notice says so
@@ -218,8 +219,8 @@ sealed interface SlashResult {
      * Open a part of the view (the command needs a choice or another input).
      *
      * @property action "sessions", "model", "effort", "level", "permission", "honesty", "checkers" (the list
-     *   of checkers to edit), "rename" (ask the new name of the attached session), "settings" or
-     *   "trustFile" (ask which file to trust as honest).
+     *   of checkers to edit), "rename" (ask the new name of the attached session), "settings",
+     *   "side" (ask the side question of `/btw`) or "trustFile" (ask which file to trust as honest).
      */
     data class Ui(val action: String) : SlashResult
 

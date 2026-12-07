@@ -41,8 +41,9 @@ data class Span(val text: String, val bold: Boolean = false, val code: Boolean =
  * Split a Markdown text into headings, fenced code blocks and paragraphs. Everything else of
  * Markdown (lists, quotes, tables, links) stays as the text it is, inside a paragraph.
  *
- * A fence is a line that starts with three or more backticks or tildes; the block ends at a
- * line of at least as many of the same character, or at the end of the text.
+ * A fence is a line that starts, after any spaces, with three or more backticks or tildes. The
+ * block ends at a line that holds only that character, at least as many times as the fence, after
+ * any spaces; or at the end of the text.
  *
  * @param markdown The text.
  * @return Its blocks in order; empty lines between them are dropped.

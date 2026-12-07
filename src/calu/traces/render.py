@@ -23,13 +23,17 @@ Everything here is rendering without input or output, except `create_trace_file`
                                      <DECISION>"; its result: "Result handed back by tool call
                                      N (<tool>): <DECISION>")
     escalation.request               "Escalation E: tool call N (<tool>) waits for a person";
-                                     the reason; the questions of a question of the agent
+                                     the reason. A question of the agent is headed "Escalation
+                                     E: Claude asks the user (tool call N (<tool>))" and
+                                     lists its questions
     escalation.resolved              "Escalation E: allowed | denied | answered | ended
                                      without a decision"; who decided, the note
     tool.result                      nothing
     turn.result                      "End of turn T" ("End of turn" without turn numbers)
+    session.state, turn.result       no heading: "_Claude session: `<id>`_" when the Claude
+    with a session id                session id is new or changed
 
-    every other event                nothing (streaming fragments, states, diffs, lists)
+    every other event                nothing (streaming fragments, other states, diffs, lists)
 
 The trace holds no tool input (commands, edits) and no tool result: the checker's summary of a
 step says what it did (the owner's decision of 2026-11-22). Headings are calu's own words.
@@ -50,11 +54,11 @@ In the narrated form a block is created where Claude's first words appear and fi
 and the writer (`calu.traces.writer`) sets the narration.
 
 Thinking in the plain form (agent/records/PLAN.md D241). Claude Code returns thinking as a
-summary, which can arrive as streamed fragments (`assistant.delta` with `thinking`) and as one
-or more completed texts of the same message (`assistant.thinking`; a later one rewrites the
-earlier). The renderer keeps one pending thinking block per agent. It writes the block once, in its
-last completed form, or from the fragments streamed so far if no completed form came. It
-does so when the agent's thinking is over:
+summary. The summary can arrive as streamed fragments (`assistant.delta` with `thinking`), and
+as one or more completed texts of the same message (`assistant.thinking`; a later one rewrites
+the earlier). The renderer keeps one pending thinking block per agent. It writes the block
+once, in its last completed form, or from the fragments streamed so far if no completed form
+came. It does so when the agent's thinking is over:
 
     pending block of agent A is written when    A's text, tool call, check or escalation
                                                 comes; A's thinking of another message
@@ -177,8 +181,8 @@ def quote(text: str) -> str:
         text: Text written by a person or a model.
 
     Returns:
-        Every line prefixed with "> " (an empty line with ">"), without trailing blank lines;
-        ">" for a text without visible characters.
+        Every line prefixed with "> " (a line without visible characters gets ">"), with the
+        newlines at both ends of `text` left out; ">" for a text without visible characters.
     """
     lines = text.strip("\n").splitlines() or [""]
     return "\n".join(f"> {line}" if line.strip() else ">" for line in lines)
@@ -768,7 +772,12 @@ class TraceRenderer:
         return Block(heading, "\n\n".join(parts))
 
     def _escalation(self, event: EscalationRequest) -> Block:
-        """Render a tool call that waits for a person.
+        """Render an escalation that waits for a person.
+
+        A question of the agent (the event has questions) is headed "Claude asks the user" and
+        lists its questions. Any other escalation is headed with the tool call that waits.
+        The escalation is recorded in `self._escalations` until its `escalation.resolved`
+        event closes it.
 
         Args:
             event: The event.

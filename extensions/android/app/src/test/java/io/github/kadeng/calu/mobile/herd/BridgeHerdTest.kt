@@ -19,9 +19,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A scripted bridge: it answers each request at once with what [answers] holds for its
- * method (the JSON of a `result`, or of an `error` if it starts with `{"code"`), and keeps
- * the requests it got.
+ * The scripted bridge answers each request at once with what [answers] holds for its method
+ * (the JSON of a `result`, or of an `error` if it starts with `{"code"`). For a method that
+ * [answers] does not hold, it answers with the error -32601 "no method". It keeps the
+ * requests it got.
  */
 private class ScriptedBridge(private val answers: Map<String, String>) {
     /** The requests the client sent: method and params. */

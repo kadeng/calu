@@ -59,7 +59,8 @@ export interface GitUriQuery {
  * Parse the JSON query of a `git:` URI (`{"path": ..., "ref": ...}`).
  *
  * @param query The URI's query string (already decoded, as in `vscode.Uri.query`).
- * @returns The parsed path and ref, or `undefined` if the query is not such a JSON object.
+ * @returns The parsed path and ref, or `undefined` if the query is not a JSON object or its
+ *   `path` is not a string. A missing or non-string `ref` becomes "".
  */
 export function parseGitQuery(query: string): GitUriQuery | undefined {
   try {

@@ -85,8 +85,8 @@ def calu_private_paths(environ: Mapping[str, str] | None = None) -> list[str]:
         `calu_private_dirs(environ)` as text, in the same order. A path below Claude Code's
         home directory is written with "~", every other one as an absolute path; no entry is
         relative, because Claude Code would resolve it against its own directory. Claude Code's
-        home is calu's own, except after `calu.asuser.enter`: then it is the user's
-        (`RunAs.home`), the list starts with that user's `~/.config/calu` and
+        home is calu's own, except after `calu.asuser.enter`. After that it is the user's
+        (`RunAs.home`). Then the list starts with that user's `~/.config/calu` and
         `~/.local/state/calu`, and calu's own directories below root's home are written as
         absolute paths, because "~" would name the user's home to Claude Code.
 

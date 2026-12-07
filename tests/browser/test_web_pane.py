@@ -2,10 +2,10 @@
 
 The pane's script is the committed bundle (`src/calu/web/static/pane/pane.js`). Each test
 serves the pane's routes behind the real `SecurityHeaders` and `TokenGate`, with a bridge per
-browser tab; with no database the bridge starts and answers, and the pane shows its input field.
+browser tab. With no database the bridge starts and answers, and the pane shows its input field.
 No test checks the text that says no session is attached. One test opens the pane in its own
-window, one inside an iframe of a page of
-another site, which gets no cookie of a sign-in: there the pane asks for the password (D279).
+window. Another opens it in an iframe of a page of another site. That iframe gets no cookie of
+a sign-in, so there the pane asks for the password (D279).
 """
 
 import functools
@@ -73,6 +73,11 @@ def no_machine_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
     The bridge finds a database through the root place file (`calu.db.place.PATH`) too, so a
     developer machine with a root installation would be asked; the tests want none.
+
+    Args:
+        tmp_path: Temporary directory of the test; the place file is set to a missing file in it.
+        monkeypatch: Used to point `calu.db.place.PATH` there and to unset its environment
+            variable for the test.
     """
     from calu.db import place
 
@@ -124,7 +129,7 @@ async def test_the_pane_in_its_own_window_asks_for_the_password_and_connects(
     project = tmp_path / "project"
     project.mkdir()
     async with serve(pane_app(CredentialStore(tmp_path / "credentials.json"))) as base:
-        # An address of the time when `calu web` printed a token: the token leaves it.
+        # This address is from the time when `calu web` printed a token. The token leaves it.
         await page.goto(f"{base}/pane#token=old&dir={project}")
         await sign_in(page, PASSWORD)
         await wait_for_chat(page)

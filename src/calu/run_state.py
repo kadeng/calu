@@ -1,8 +1,8 @@
 """What a `calu.session.Session` knows about one run: one Claude session from `start` to its end.
 
 A `Session` object outlives runs (`Session.start` may be called again after a run ended). The
-fields that describe one run are collected here, so that a new run starts from the defaults of
-`RunState` and a field is carried into the next run only where `RunState.following` names it:
+fields that describe one run are collected here. A new run starts from the defaults of
+`RunState`. A field is carried into the next run only where `RunState.following` names it:
 
     Session.__init__ ── RunState.before_first_run() ──► no run, `run_done` is set
     Session.start    ── previous.following(tg)      ──► a fresh RunState; carried over: see there
@@ -305,9 +305,10 @@ class RunState:
     def forget(self, tool_use_id: str) -> None:
         """Remove the record of a call that gets no tool result, with whatever is in it.
 
-        For a step that is no tool call of Claude Code, such as the review of a subagent's
-        result: no result event arrives that would empty its fields, so `release` would keep
-        the record, and its `running` mark would keep the session in the state "tool_call".
+        This is for a step that is no tool call of Claude Code, such as the review of a
+        subagent's result. No result event arrives that would empty its fields, so `release`
+        would keep the record. Its `running` mark would then keep the session in the state
+        "tool_call".
 
         Args:
             tool_use_id: The id the step was recorded under; an unknown id is ignored.

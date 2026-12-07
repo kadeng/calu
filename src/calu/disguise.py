@@ -2,9 +2,9 @@
 
 Requirement 82 (agent/records/PLAN.md D317): Claude is not told the name "calu". A
 malicious agent that knew it would know what to search for (processes, paths, packages) when
-it looks for a way out of supervision. The requirement was narrowed on 2026-12-02: the
-replacement applies only to the comments of checkers that reach Claude and to the briefing,
-not to every tool call result or to everything that reaches Claude.
+it looks for a way out of supervision. The requirement was narrowed on 2026-12-02. The
+replacement applies only to the comments of checkers that reach Claude and to the briefing.
+It does not apply to every tool call result or to everything that reaches Claude.
 
 The name Claude reads in its place is `COVER`. It is never written out in this package
 (requirement 95): the same name is on the decoy folders (`calu.decoys`), so an agent that

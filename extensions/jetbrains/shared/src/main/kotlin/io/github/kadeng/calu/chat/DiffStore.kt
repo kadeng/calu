@@ -5,7 +5,10 @@ import io.github.kadeng.calu.json.str
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/** Most diffs kept; the oldest are dropped (the VSCode extension keeps the same number). */
+/**
+ * At most this many diffs are kept. The oldest are dropped. The VSCode extension keeps the same
+ * number.
+ */
 const val MAX_DIFFS: Int = 300
 
 /**

@@ -145,9 +145,9 @@ def test_a_missing_anthropic_key_for_a_checker_is_reported(
 def test_an_entry_can_be_protected_by_the_file_mode_alone(store: CredentialStore) -> None:
     """D104: a password typed for every `calu sessions` is a password people take off.
 
-    The entry is readable without a password, says so through `needs_password`, and the file
-    still has no plaintext of any *encrypted* entry -- but this one is plainly in it, which is
-    the cost and is reported rather than hidden.
+    The entry is readable without a password, and says so through `needs_password`. The file
+    still has no plaintext of any *encrypted* entry. This one is plainly in it. That is the
+    cost, and it is reported rather than hidden.
     """
     store.save("operator", "postgresql://op:p@h/db", None)
     assert store.needs_password("operator") is False

@@ -1,8 +1,8 @@
 """Links into a git browser, instead of a git browser of calu's own (agent/records/PLAN.md phase 6).
 
-Every step records the commit the workspace was on (`steps.git_commit`) and every project may
-record its git remote (`projects.git_remote`), which is enough to link a step to the commit it
-ran on — in the browser the repository already has. calu does not browse git itself: GitHub,
+Every step records the commit the workspace was on (`steps.git_commit`), and every project may
+record its git remote (`projects.git_remote`). Together they link a step to the commit it ran
+on, in the browser the repository already has. calu does not browse git itself. GitHub,
 GitLab, Gitea, cgit and gitweb all do it better, and a session's working tree lives on another
 host anyway.
 
@@ -40,7 +40,8 @@ def commit_url(remote: str, commit: str, template: str = "") -> str:
             and used instead of guessing from the remote.
 
     Returns:
-        The URL, or "" if there is nothing to link to (no commit, or no remote and no template).
+        The URL, or "" if there is nothing to link to: no commit, no remote and no template,
+        or a template with a placeholder other than `{commit}` and `{remote}`.
     """
     if not commit:
         return ""

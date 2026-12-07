@@ -1,6 +1,7 @@
-"""Checks of `calu setup`, `run`, `start`, `web`, `db up` and `credential set` that need no
-database: option checks that come before any password or re-execution, and what the commands
-store, remove or print around a refusal or an interrupt."""
+"""Checks of `calu setup`, `run`, `start`, `web`, `serve`, `db up` and `credential set` that need
+no database. They cover the option checks that run before any password or re-execution, what
+the commands store, remove or print around a refusal or an interrupt, and how `serve` starts
+its web child and stops the local database."""
 
 import asyncio
 import io
@@ -584,8 +585,8 @@ def test_serve_with_web_hands_its_child_the_login_through_a_pipe(
 def test_serve_with_web_refuses_to_start_when_its_child_ends_early(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D279: a child that could not take its port printed its address before and went
-    unnoticed until the server stopped; now the server waits for it and refuses."""
+    """D279: before, a child that could not take its port printed its address and went
+    unnoticed until the server stopped. Now the server waits for it and refuses."""
     import subprocess
 
     stopped: list[bool] = []

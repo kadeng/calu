@@ -83,12 +83,14 @@ def test_without_bubblewrap_the_server_starts_bare_and_says_why(
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap is not installed")
 def test_a_program_in_the_sandbox_cannot_write_or_reach_the_network(tmp_path: Path) -> None:
-    """Runs a shell inside the real sandbox, if bubblewrap can start one on this machine. The
-    shell reads a file of the project directory, also when that lies below `/tmp`. It cannot
-    create one there, and it sees in `/tmp` only the way to the project directory. It cannot connect
-    to a socket that the test listens on at 127.0.0.1, which the same probe reaches outside
-    the sandbox. Creates one file in `tmp_path` beforehand. Opens a loopback listener for the
-    test's duration. Runs this test's Python interpreter inside and outside the sandbox."""
+    """Runs a shell inside the real sandbox, if bubblewrap can start one on this machine.
+
+    The shell reads a file of the project directory, also when that lies below `/tmp`. It
+    cannot create one there, and it sees in `/tmp` only the way to the project directory. It
+    cannot connect to a socket that the test listens on at 127.0.0.1, which the same probe
+    reaches outside the sandbox. Creates one file in `tmp_path` beforehand. Opens a loopback
+    listener for the test's duration. Runs this test's Python interpreter inside and outside
+    the sandbox."""
     (tmp_path / "seen.py").write_text("x = 1\n", encoding="utf-8")
     with socket.create_server(("127.0.0.1", 0)) as listener:
         port = listener.getsockname()[1]

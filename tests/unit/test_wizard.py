@@ -43,7 +43,8 @@ def recorded() -> tuple[list[tuple[str, list[str], dict[str, str]]], object]:
 
 
 def test_the_wizard_starts_claude_code_with_the_setup_plugin_and_every_step_by_hand() -> None:
-    """The plugin, no settings files, the mode manual, auto and bypass locked off, a prompt."""
+    """The start loads the plugin and no settings files, keeps the mode manual, locks auto and
+    bypass off, and passes a prompt."""
     args = wizard.command("/opt/claude", None)
     assert args[0] == "/opt/claude"
     assert args[args.index("--plugin-dir") + 1] == str(plugins.plugin_dir(plugins.SETUP))

@@ -31,7 +31,7 @@ PostgreSQL may follow. Every backend must keep this contract (the owner's decisi
 
 Limit: call the lock API from worker threads, never from the main thread of a program that
 takes Ctrl-C. An asynchronous exception (KeyboardInterrupt, a signal handler that raises) can
-strike between any two statements, also inside `with mutex:`, and can leave a lock held or a
+strike between any two statements, also inside `with mutex:`. It can leave a lock held or a
 mutex taken. No try/except can rule that out in CPython.
 
 Notes for the backends to come. The owner's notes of 2026-11-25 (the danger is reentrancy by
@@ -46,10 +46,10 @@ accident):
 
 From the review of 2026-11-25:
 
-- `request` must have fixed the place in the queue when it returns: the scheme lets the
+- `request` must have fixed the place in the queue when it returns, because the scheme lets the
   agent's next call go ahead at that moment. A PostgreSQL lock call that is merely sent does not
-  say when the server queued it, so that backend must confirm the queued request (e.g. its
-  waiting row in `pg_locks`) before `request` returns. flock has no queue at all; the turnstile
+  say when the server queued it. That backend must confirm the queued request (e.g. its
+  waiting row in `pg_locks`) before `request` returns. flock has no queue at all. The turnstile
   provides it and must survive a waiter that died.
 - `withdraw` must wake a `wait` blocked in another thread: on PostgreSQL a query cancel (and a
   grant that arrives just before it must be handed back); on files no blocking `flock` call, but

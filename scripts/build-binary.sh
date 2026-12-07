@@ -5,8 +5,8 @@
 #
 # PyInstaller freezes the interpreter, calu and its dependencies into one executable. Measured
 # on 2026-11-10 (Linux x86_64, Python 3.14): ~70 MiB, starts in ~1.8 s, applies all migrations,
-# seeds the default checkers and rules and serves the web interface -- `importlib.resources`
-# finds the package data inside the archive, which is what `--collect-data calu` puts there.
+# seeds the default checkers and rules and serves the web interface. `importlib.resources`
+# finds the package data inside the archive; `--collect-data calu` puts that data there.
 #
 # Two flags are not optional:
 #
@@ -15,10 +15,10 @@
 #                              fails at the first command that reads one of them.
 #   --copy-metadata ...        a dependency that reads its **own** package metadata at import
 #                              time (genai_prices, via pydantic-ai) raises
-#                              PackageNotFoundError without it, and nothing at build time warns
-#                              about that. This is the reason the script runs the result below
-#                              instead of only building it: a new dependency of that kind
-#                              breaks the binary and only running it shows that.
+#                              PackageNotFoundError without it. Nothing at build time warns
+#                              about that. This is why the script runs the result below instead
+#                              of only building it: a new dependency of that kind breaks the
+#                              binary, and only running it shows that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-dist}"

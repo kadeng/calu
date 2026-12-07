@@ -2,8 +2,8 @@
 
 A client asks for a pause (`pause.set`) to have time to review what the session does. The
 pause does not interrupt anything that runs. It takes effect at the next tool call that needs a
-check -- an edit, a command, a commit, the start of a subagent, of any agent of the session:
-the call is checked as usual and, if approved, waits before its answer goes to Claude Code.
+check (an edit, a command, a commit, the start of a subagent, of any agent of the session). The
+call is checked as usual and, if approved, waits before its answer goes to Claude Code.
 
     pause.set {paused: true}  ──►  paused until now + pause_timeout_s
     a checked call is approved ──► waits (`Pause.wait`) ──► the pause ends ──► the call runs
@@ -34,9 +34,9 @@ class Pause:
     """Whether the session is paused, until when, and the waits of the calls it holds.
 
     Time is measured with `anyio.current_time` (monotonic); the end is shown to clients as a
-    wall-clock time (`PauseInfo.until`). A pause that ran out is reported as ended by the
-    next call that looks (`info`, `wait`), and every holding call ends its wait at that time
-    by itself.
+    wall-clock time (`PauseInfo.until`). `info` reports a pause that ran out as not paused.
+    The next `wait` ends it and tells the clients, and every holding call ends its wait at
+    that time by itself.
     """
 
     def __init__(self, emit: Callable[[Event], Awaitable[None]]) -> None:

@@ -82,8 +82,8 @@ async def test_a_database_of_the_replaced_migrations_is_refused_until_it_is_rese
     db_url: str,
 ) -> None:
     """D266: a database whose `schema_migrations` names the 44 migrations the baseline
-    replaced cannot be migrated from here: `migrate` and `setup_database` refuse it with a
-    message that names `calu db reset`, change nothing, and a reset (the schema dropped and
+    replaced cannot be migrated from here. `migrate` and `setup_database` refuse it with a
+    message that names `calu db reset`, and change nothing. A reset (the schema dropped and
     created again, as `calu db reset` does) makes it migrate normally."""
     from calu.db import EarlierSchema, earlier_migrations
     from calu.setup import SetupRefused, setup_database
@@ -169,10 +169,10 @@ async def test_checker_change_bumps_version_and_is_audited(db_url: str) -> None:
 async def _session_with_escalation(conn: psycopg.AsyncConnection) -> int:
     """Create a session and an open escalation on the given connection.
 
-    It goes through `calu_start_session` and binds the connection with the session id and the
-    session key, like `DatabaseSessionStore.start` does, because row-level security refuses a
-    direct insert of a `sessions` row (migration 0015) and gives access only to the session
-    whose key the connection holds (migration 0025).
+    It goes through `calu_start_session`. It binds the connection with the session id and the
+    session key, like `DatabaseSessionStore.start` does. Row-level security refuses a direct
+    insert of a `sessions` row (migration 0015), and gives access only to the session whose key
+    the connection holds (migration 0025).
     """
     cur = await conn.execute(
         "INSERT INTO hosts (hostname) VALUES ('h')"
@@ -370,10 +370,10 @@ async def test_a_session_records_its_own_setting_changes(db_url: str) -> None:
 
 async def test_migration_43_leaves_one_user_login(db_url: str) -> None:
     """D265: after the migrations `calu_session` and `calu_operator` cannot log in and have no
-    password; `calu_admin` is a member of `calu_operator`. The roles are server-wide: a test
-    that gave one of them a login before is undone by migration 0043 itself (re-applied here
-    on a fresh database). Reads `pg_authid`, which needs the test server's owner to be a
-    superuser, as the test container's is."""
+    password; `calu_admin` is a member of `calu_operator`. The roles are server-wide, so
+    migration 0043 itself undoes any login that a test gave one of them before (it is
+    re-applied here on a fresh database). Reads `pg_authid`, which needs the test server's
+    owner to be a superuser, as the test container's is."""
     conn = await connect(db_url)
     try:
         await migrate(conn)

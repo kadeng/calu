@@ -1,8 +1,8 @@
 """Every event reaches a person, or is named here as one that deliberately does not.
 
 An event nobody shows is worse than no event: the session records it, a client receives it, and
-the human watching sees nothing. `auto_escalate.changed` was exactly that for a day -- the
-session announced a change of what waits for a human and the terminal said nothing about it.
+the human watching sees nothing. `auto_escalate.changed` was exactly that for a day. The
+session announced a change of what waits for a human, and the terminal said nothing about it.
 
 These tests are structural: they read the dispatch of the terminal renderer and of the ACP
 adapter and insist that every event in `EVENTS` is either handled there or listed below. Adding

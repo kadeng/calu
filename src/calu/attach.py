@@ -123,9 +123,10 @@ def say(text: str, flush: bool = True) -> None:
     """Print one piece of the line client's output, safe for a terminal.
 
     Text of the session (Claude's words, commands, tool results, file content) may hold
-    characters a terminal obeys instead of showing them; each is replaced by a visible sign
-    (`calu.controls.visible`), so that no output can clear the screen, overwrite a line or
-    draw a command in another order than it would run.
+    characters that a terminal obeys instead of showing them. Each is replaced by a visible
+    sign, and a carriage return before a line feed is removed (`calu.controls.visible`), so
+    that no output can clear the screen, overwrite a line or draw a command in another order
+    than it would run.
 
     Args:
         text: What to print, followed by a line break.
@@ -375,7 +376,7 @@ class Console:
         """Handle one typed line: a command, or a chat message. Never raises for a failed request.
 
         A request that fails because the connection is gone ends the console (`quit`), unless
-        the session closed the connection because this client fell behind: `attach` is then
+        the session closed the connection because this client fell behind. Then `attach` is
         connecting again, and the user is told that the line was not sent.
 
         Args:
@@ -428,8 +429,10 @@ class Console:
             text: The line without its line end.
 
         Raises:
-            RequestFailed: If the session refused the request.
-            ConnectionError: If the connection is gone.
+            RequestFailed: If the session refused the request, or the relay refused a
+                `/running`, `/switch`, `/new` or `/fork` request.
+            ConnectionError: If the connection is gone, or the relay closed it before it
+                answered a relayed command.
             OSError: If `/comment` cannot read the file.
         """
         if not text.startswith("/"):
@@ -635,8 +638,9 @@ class Console:
             rest: Its argument.
 
         Raises:
-            RequestFailed: If the session refused `state.get`.
-            ConnectionError: If the connection to the session is gone.
+            RequestFailed: If the session refused `state.get`, or the relay refused the request.
+            ConnectionError: If the connection to the session is gone, or the relay closed the
+                connection before it answered.
         """
         relay = self.relay
         if relay is None:
@@ -787,7 +791,7 @@ async def attach(
     Side effects: connects to `address`, prints the state and every event, and reads lines
     from stdin as chat messages or commands.
 
-    The client handles a closed connection by case.
+    The client handles a closed connection case by case.
 
     The client fell behind (`CLOSE_FELL_BEHIND`): the terminal did not take the output fast
     enough. The client says so, connects again and continues after the last event it printed.

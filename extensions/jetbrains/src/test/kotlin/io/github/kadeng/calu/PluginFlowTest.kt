@@ -49,7 +49,7 @@ class PluginFlowTest : HeavyPlatformTestCase() {
     private val fakeBridge = File("shared/src/test/resources/fake_bridge.py").absolutePath
 
     /**
-     * Pump the EDT until a condition holds.
+     * Pump the EDT until a condition holds. Fails the test when it does not hold within 30 seconds.
      *
      * @param what What is waited for, for the failure message.
      * @param condition The condition.
@@ -68,7 +68,7 @@ class PluginFlowTest : HeavyPlatformTestCase() {
      * switch to the EDT itself, so the test must not block it).
      *
      * @param block The work.
-     * @return The block's result.
+     * @return The block's result. Throws the block's exception when it failed.
      */
     private fun <T> await(block: suspend () -> T): T {
         val done = java.util.concurrent.atomic.AtomicReference<Result<T>?>(null)

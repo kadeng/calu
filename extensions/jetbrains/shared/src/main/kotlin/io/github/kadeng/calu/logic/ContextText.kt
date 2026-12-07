@@ -16,7 +16,7 @@ import io.github.kadeng.calu.json.str
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Session events after which the checker context may have changed: a view that shows the
+ * Session events after which the checker context may have changed. A view that shows the
  * document of `formatCheckerContext` loads `context.get` again when one of them arrives.
  */
 val CONTEXT_EVENTS: Set<String> = setOf("check.result", "turn.result", "user.input", "session.state")
@@ -53,7 +53,8 @@ fun demoteHeadings(text: String): String {
  *
  * @param text Any text.
  * @param language The fence's language tag; "" for none.
- * @return The fenced text; the fence has one backtick more than the longest run in the text (at least three).
+ * @return The fenced text. The fence has one backtick more than the longest run in the text,
+ *   and at least three.
  */
 fun fenced(text: String, language: String = ""): String {
     val longest = maxOf(2, TICKS.findAll(text).maxOfOrNull { it.value.length } ?: 0)

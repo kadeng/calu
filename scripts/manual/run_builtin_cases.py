@@ -11,7 +11,7 @@ The key must not carry a carriage return (D70); a `.env` written on Windows give
 that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 250k input and
 50k output tokens per run with `repeat=3`, and about two minutes.
 
-One run is not a measurement: two runs of the same instructions have differed by two critical
+One run is not a measurement. Two runs of the same instructions have differed by two critical
 misses. Run it twice and compare the critical misses, not the accuracy.
 """
 
@@ -30,6 +30,11 @@ MODEL = os.environ.get(
 
 
 async def main() -> None:
+    """Run the built-in cases for each checker against `MODEL` and print one report per checker.
+
+    Each checker runs three times over the cases, with at most four model calls at a time. Every
+    call goes to the model over the network and costs tokens.
+    """
     cases = builtin_cases()
     print(f"{len(cases)} cases, model {MODEL}\n")
     for checker, instructions_file in (

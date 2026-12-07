@@ -3,7 +3,7 @@
 The handlers of `calu.cli` are what a person reads: `calu escalations` is how they find a step
 that waits, `calu escalation <id>` is what they decide from, and `calu sessions` is the fleet.
 The functions behind them are covered elsewhere; only here does the text an operator sees get
-checked, and a stale or empty line is exactly the kind of thing no other test notices.
+checked. No other test notices a stale or empty line.
 
 The credential path is replaced for these tests: `_with_admin` is given the test database and
 a stand-in credential store that holds every entry, so no password is asked for.
@@ -313,9 +313,8 @@ async def test_the_editor_flow_stores_what_was_written(
         )
 
         # Emptying it is refused, and the refusal says what to write instead (D114). The
-        # reason is not caution about typos: the text covers turns that have left the recent
-        # window, so an empty summary hides them from the checkers rather than summarizing
-        # them -- the one outcome nobody would notice.
+        # reason is not caution about typos. The text covers turns that have left the recent
+        # window. An empty summary hides them from the checkers, and nobody would notice.
         os.environ["EDITOR_EXIT"] = "0"
         os.environ["EDITOR_WRITES"] = "   \n"
         assert await run(["summary", session_id, "--edit"]) == 1
@@ -334,17 +333,17 @@ async def test_the_editor_flow_stores_what_was_written(
 async def test_doctor_checks_the_database_it_is_pointed_at(prepared, capsys) -> None:
     """`calu doctor --db` answers "does this database match this calu?"."""
     db, _session_id, _escalation = prepared
-    # The exit code says whether *anything* a session needs is missing, which depends on the
-    # machine (a CI runner has no `claude`), so only the database's own lines are asserted.
+    # The exit code says whether anything a session needs is missing. That depends on the
+    # machine: a CI runner has no `claude`. So only the database's own lines are asserted.
     await run(["doctor", "--db"])
     said = capsys.readouterr().out
     # It reaches the database and finds the schema current, because the fixture ran `setup`.
     assert "database: answers" in said
     assert "not applied" not in said
 
-    # A migration missing from `schema_migrations` is a note with the command that fixes it --
-    # a note, not a failure, because the session can still run against an older schema until
-    # it needs what the migration adds.
+    # A migration missing from `schema_migrations` is a note, with the command that fixes it.
+    # It is not a failure: the session can still run against an older schema until it needs
+    # what the migration adds.
     await db.execute(
         "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)"
     )
@@ -354,7 +353,7 @@ async def test_doctor_checks_the_database_it_is_pointed_at(prepared, capsys) -> 
     assert "calu db migrate" in behind
 
     # A database that cannot be reached is essential, so it fails whatever else the machine
-    # has -- and it names the command that starts one.
+    # has. It names the command that starts one.
     await db.execute("SELECT 1")  # the fixture's connection is still fine
     import calu.cli as cli_module
 
@@ -477,8 +476,8 @@ async def test_the_misses_are_readable_and_say_so_when_there_are_none(prepared, 
 async def test_the_redaction_instructions_are_shown_edited_and_reset(
     prepared, capsys, tmp_path, db_url: str, monkeypatch
 ) -> None:
-    """D245: `calu traces instructions show|edit|reset`, and a save that would undo a change
-    made while the editor was open is refused, with the edited text kept in its file.
+    """D245: `calu traces instructions show|edit|reset`. A save that would undo a change made
+    while the editor was open is refused, and the edited text is kept in its file.
 
     Side effects: sets `EDITOR` (restored by `monkeypatch`) and the variables `EDITOR_WRITES`
     and `EDITOR_MEANWHILE` of the stub in the process environment; the last two are removed at
@@ -661,7 +660,8 @@ async def test_temporary_rules_are_added_listed_and_removed(prepared, capsys) ->
 
 
 async def test_config_set_of_human_diffs_hints_at_the_traces(prepared, capsys) -> None:
-    """D253: the command line names the command that switches the traces on, and sets nothing."""
+    """D253: `calu config set human_diffs.enabled` stores that switch and names the command that
+    switches the traces on. It never switches the traces on itself."""
     assert await run(["config", "set", "human_diffs.enabled", "true"]) == 0
     said = capsys.readouterr().out
     assert "hint: Session traces are off." in said

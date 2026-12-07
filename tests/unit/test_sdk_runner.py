@@ -45,7 +45,8 @@ class AllowAll:
 
 
 def test_claude_code_authenticates_as_configured(tmp_path: Path):
-    """No billing rule: the options' environment blanks the checker key and sets calu's marker.
+    """calu adds no billing rule. The options' environment blanks the checker key and sets
+    calu's marker.
 
     Besides them it holds only the limit of concurrent subagents. So Claude Code's own
     authentication (Bedrock, Vertex, API keys) is inherited unchanged. The test checks the
@@ -272,7 +273,8 @@ async def test_without_effective_auto_mode_pass_becomes_allow(tmp_path: Path):
 
 
 def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
-    """PreToolUse never waits for a human; the result review hooks do (see RESULTS.md)."""
+    """PreToolUse never waits for a human. The result review hooks may: an escalated result
+    is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
     from calu.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
     from calu.session import CHECKER_DEADLINE_S
 
@@ -721,9 +723,9 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
 
 def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Path) -> None:
     """Unset, the SDK passes `--system-prompt ""`, which leaves Claude without Claude Code's
-    prompt; the preset keeps it and appends the sentence on source references, and after it
-    the briefing about calu when the runner has one, exactly as the runner got it. The
-    runner replaces no name: the real briefing is disguised where it is defined
+    prompt. The preset keeps it and appends the sentence on source references, and after it
+    the briefing about calu when the runner has one, exactly as the runner got it. The runner
+    replaces no name. The real briefing is disguised where it is defined
     (`calu.briefing.BRIEFING`), and this test hands the runner a briefing that is not."""
     from calu.claude.sdk_runner import CLAUDE_APPEND
 

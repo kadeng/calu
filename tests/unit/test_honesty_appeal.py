@@ -1,6 +1,7 @@
 """The appeal of honesty marks (`calu.checkers.appeal`, requirement 67).
 
-The judge is a scripted `FunctionModel`; no model is called. The session tests use the
+The judge of the unit tests is a scripted `FunctionModel`, so they call no model. The last test
+is live: it calls the model of `CALU_TEST_CHECKER_MODEL` as the judge. The session tests use the
 repository and the helpers of `test_honesty_session`.
 """
 
@@ -146,7 +147,7 @@ async def test_an_honest_verdict_closes_the_mark_and_claude_reads_the_outcome(
     repo: Path,  # ruff: ignore[redefined-while-unused]
 ):
     """Claude writes the marker with its reasons. The judge gets the marked file and
-    Claude's words, calls the unit honest, the mark closes, and Claude reads the outcome
+    Claude's words. It calls the unit honest, the mark closes, and Claude reads the outcome
     with its next checked tool call."""
     seen: list[str] = []
     turn = [

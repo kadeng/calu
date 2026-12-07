@@ -13,6 +13,7 @@ import pytest
 from calu import conversation_settings
 from calu.claude.runner import Fork
 from calu.config import ClaudeConfig, Config, HonestyConfig
+from calu.context.turns import TurnRecord
 from calu.protocol.messages import ConversationSettingsChanged
 from calu.session import SessionError
 from tests.unit.helpers import default_settings, make_session
@@ -187,3 +188,35 @@ async def test_a_resume_and_a_fork_inherit_and_a_new_conversation_does_not(
     assert session.config.honesty.mode == "enforce"
     assert session.config.claude.report_verbosity == "default"
     assert session.conversation_settings_info().own == {}
+
+
+async def test_a_rewind_before_a_turn_inherits_the_conversations_settings(
+    tmp_path: Path,
+) -> None:
+    """Scenario SG2 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    A rewind (`--fork-before-turn 2`) is a fork with a fork point. The conversation set
+    `honesty.mode` "enforce" and `claude.effort` "high". The stored settings say "track"
+    and "low". The run branches off before turn 2 and keeps turn 1 only. It records the
+    conversation's values as its own. It runs with mode "enforce" and effort "high"."""
+    stored = Config(
+        claude=ClaudeConfig(effort="low"),
+        honesty=HonestyConfig(mode="track", dependents_navigator_auto=False),
+    )
+    session, _rec, store = make_session(tmp_path, [], stored)
+    original = {"honesty.mode": "enforce", "claude.effort": "high"}
+    store.stored_settings["old"] = dict(original)
+    store.previous["old"] = (
+        [TurnRecord(index=index, user_inputs=[f"turn {index}"]) for index in (1, 2, 3)],
+        "",
+    )
+    rewind = Fork(resume_at="entry-of-turn-1", drops_turn="prompt-of-turn-2", before_turn=2)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id="old", fork=rewind, session_id="rewound")
+        assert [turn.index for turn in session.context.turns] == [1], "no branch before turn 2"
+        await session.stop()
+        tg.cancel_scope.cancel()
+    assert store.own_settings == original
+    assert session.conversation_settings_info().own == original
+    assert session.config.honesty.mode == "enforce"
+    assert session.config.claude.effort == "high"

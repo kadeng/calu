@@ -21,15 +21,16 @@ The standard input of `calu ide` is the editor's protocol stream, so a prompt wo
 request and take it for the password. A login that needs a password the request did not bring
 is therefore the JSON-RPC error `NEEDS_PASSWORD` with `data: {"needs": "user"}`; the editor
 asks its user and repeats the request with `password` (or calls `ide.unlock`). A wrong
-password is the same error again, with a message that says so (`calu.logins.wrong`).
+password is the same error again, with a message that says so (`calu.logins.refused`).
 `data.unlocked` lists what is held. A blank password is a password like any other.
 
 The bridge keeps the connection of its last request and uses it for the next one
-(`calu.db.kept`): a login costs about a second by design (D279), and a request per second
+(`calu.db.kept`). A login costs about a second by design (D279), and a request per second
 would make every list and every setting in the editor slow. The connection is replaced when
 it is dead or the login differs, and closed with the bridge (`Access.close`). A request that
-brings a typed password opens a new one, so that the database checks it. The login that
-`unlock` opened is
+types the password of the place file's login opens a new one, so that the database checks
+it. The user entry's password is checked by its decryption, not by the database. The login
+that `unlock` opened is
 held in this process's memory until it ends; it is never written to a file, a log record or
 a notification.
 """
@@ -324,7 +325,8 @@ class Access:
         """Run `work` with the user login of this machine.
 
         The connection is the bridge's kept one, or a new one that is kept afterwards
-        (`_run`); it is not closed after the request.
+        (`_run`); it is not closed after the request. A password typed for the place file's
+        login always opens a new connection, so that the database checks it.
 
         Args:
             work: Called with the open connection.
@@ -337,9 +339,10 @@ class Access:
 
         Raises:
             RpcError: `NEEDS_PASSWORD` if the login needs a password that is missing or
-                wrong; `NO_DATABASE` if no login is stored or the database cannot be
-                reached or refuses; `INVALID_PARAMS` if `work` raised `admin.AdminError`.
-                An `RpcError` that `work` raises passes through.
+                wrong; `NO_DATABASE` if no login is stored, the place file names no usable
+                database, or the database cannot be reached or refuses; `INVALID_PARAMS` if
+                `work` raised `admin.AdminError`. An `RpcError` that `work` raises passes
+                through.
         """
         login, typed = await self._login(password)
         return await self._run(login, typed, work, start_local)
@@ -459,7 +462,8 @@ class Access:
             NeedsPassword: If the login needs a password that is missing or wrong.
             NoCredential: If no login is stored and no place file names a database, or the
                 store holds only logins of before D265.
-            RpcError: `NO_DATABASE` if the store cannot be read.
+            RpcError: `NO_DATABASE` if the store cannot be read or the place file names no
+                usable database.
         """
         if self._held is not None:
             return self._held, None
@@ -495,7 +499,8 @@ class Access:
         the database checks it.
 
         Side effect: wipes `login` if it is a secret of the store; may open a connection
-        and close the one kept before.
+        and close the one kept before. If the new connection cannot be opened, nothing is
+        kept, so the next request opens a connection again.
 
         Args:
             login: The login.

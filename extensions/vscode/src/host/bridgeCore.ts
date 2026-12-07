@@ -272,8 +272,9 @@ export class BridgeCore {
   /**
    * Start the bridge if it is not running, and wait until `ide.initialize` succeeded.
    *
-   * Concurrent calls share one start. Postcondition on success: `status === "running"` and
-   * `initializeResult` is set.
+   * Concurrent calls share one start. A new start also warns on a protocol version mismatch
+   * and sends the remembered password with `ide.unlock`; a refused password is forgotten.
+   * Postcondition on success: `status === "running"` and `initializeResult` is set.
    *
    * @returns The `ide.initialize` result.
    * @throws (rejects) Error if the launcher fails (`status` "missing" or "error") or
@@ -294,7 +295,8 @@ export class BridgeCore {
   }
 
   /**
-   * Stop the bridge, then start it again.
+   * Stop the bridge, then start it again. The status goes to "stopped" first, also when no bridge
+   * ran, so `onStatus` fires for that change before "starting".
    *
    * @returns The new `ide.initialize` result.
    * @throws (rejects) Like `ensureStarted`.
@@ -405,9 +407,9 @@ export class BridgeCore {
   }
 
   /**
-   * Stop the bridge: send `ide.shutdown`, then end the connection (`Launched.end`). Does nothing
-   * if no bridge runs. Postcondition: `status === "stopped"`. Sessions keep running: they belong
-   * to `calu serve`, not to the bridge.
+   * Stop the bridge: send `ide.shutdown`, then end the connection (`Launched.end`). If no bridge
+   * runs, only the status is set to "stopped". Postcondition: `status === "stopped"`. Sessions
+   * keep running: they belong to `calu serve`, not to the bridge.
    *
    * @returns A promise that resolves once the bridge is gone (never rejects).
    */
@@ -446,7 +448,9 @@ export class BridgeCore {
   }
 
   /**
-   * Open the connection and run `ide.initialize` (body of `ensureStarted`).
+   * Open the connection, run `ide.initialize`, warn on a protocol version mismatch, send the
+   * remembered password with `ide.unlock` (`unlockWithStored`), and set the status to "running"
+   * (body of `ensureStarted`).
    *
    * @returns The `ide.initialize` result.
    * @throws (rejects) See `ensureStarted`.
@@ -488,7 +492,8 @@ export class BridgeCore {
   /**
    * Open a connection through the launcher and put an RPC client on it.
    *
-   * @returns The record of the connection. Its end is handled: the RPC client is closed and the
+   * @returns The record of the connection. Its end is handled: the RPC client first reads a
+   *   partial last line, which can still resolve pending requests, then it is closed, and the
    *   status becomes "exited" (unexpected) or is left to `stop()`.
    * @throws LaunchError or any error of the launcher.
    */
@@ -626,8 +631,9 @@ export class BridgeCore {
 
   /**
    * Ask for a password and send it with `ide.unlock` until it is accepted, the user cancels, or
-   * the attempts of a round are used up. After the first accepted password of a bridge, keeping
-   * it is offered without waiting for the answer.
+   * the attempts of a round are used up. When the step of an accepted password asks for it, the
+   * offer to remember the password runs in the background (`offerRemember`); the round does not
+   * wait for the offer.
    *
    * @param running The bridge to unlock.
    * @returns "unlocked" after an accepted password, "dismissed" after a cancel, "refused" after

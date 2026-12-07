@@ -49,7 +49,11 @@ class ControllerTest {
         now = { clock },
     ).also { runCurrent() }
 
-    /** A controller that is online on [herd]: the host key is trusted already. */
+    /**
+     * A controller that is online on [herd]: the host key is trusted already, and the test
+     * fails unless the link is online. [later] are the herds of the connections made after
+     * the first, in order.
+     */
     private fun TestScope.online(herd: FakeHerd, vararg later: FakeHerd): Pair<Controller, FakeConnector> {
         settings.trustHostKey("box", 22, HOST_KEY)
         val connector = FakeConnector(HOST_KEY, herd, *later)

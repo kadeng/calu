@@ -164,7 +164,7 @@ def test_without_a_database_to_open_nothing_is_asked(
 def test_one_password_serves_the_whole_run_across_a_switch(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore, prompts: list[str], tmp_path: Path
 ) -> None:
-    """The owner's decision: one user password per run of a root client, no second dialog.
+    """The owner decided on one user password per run of a root client: no second dialog.
 
     The client is given the held login complete, after `/switch` as before it; the token of
     the session it left is revoked with the same login, without a prompt.

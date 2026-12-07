@@ -11,11 +11,11 @@ part that is committed already is never read by the redaction model and never ch
                                                                                   marker line
 
 The marker line names a check value (SHA-256 of everything above it, 16 hex digits). A later
-pass that finds a valid marker after the committed part starts behind it, so a second pass
-before the same commit (Claude's commit and the pre-commit hook) redacts nothing twice. A
-file that differs from `HEAD:path` other than by an appended part (somebody edited it by
-hand) is compared line by line (`difflib`): each added or changed stretch of lines is
-redacted on its own, the lines the file shares with `HEAD` stay as they are.
+pass starts behind a valid marker that follows the committed part. So a second pass before
+the same commit (Claude's commit and the pre-commit hook) redacts nothing twice. A file that
+differs from `HEAD:path` other than by an appended part was edited by hand. It is compared
+line by line (`difflib`). Each added or changed stretch of lines is redacted on its own. The
+lines the file shares with `HEAD` stay as they are.
 
 Where the text comes from and where it goes:
 
@@ -140,7 +140,7 @@ def with_blank_line(text: str) -> str:
         text: Any text.
 
     Returns:
-        "" for "", else the text followed by as many newlines as make it end in "\n\n".
+        "" for "", else the text without its trailing newlines, followed by "\n\n".
     """
     if not text:
         return text
@@ -541,7 +541,8 @@ async def finalized_text(
 
     Returns:
         (the new text: kept segments as they are, redacted segments, a marker after the last
-        redacted segment's text; the characters redacted; the pieces withheld).
+        redacted segment's text; the characters redacted; the pieces withheld). The trailing
+        newlines before the marker are replaced by one blank line (`with_blank_line`).
 
     Raises:
         FinalizeError: If the redaction agent could not be reached or took too long

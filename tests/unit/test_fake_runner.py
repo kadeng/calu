@@ -38,13 +38,29 @@ class Played:
         return [event for event in self.seen if isinstance(event, kind)]
 
     async def until(self, kind: type, count: int = 1) -> None:
+        """Wait until `count` events of `kind` were seen; fail after 5 s.
+
+        Args:
+            kind: The event class to count.
+            count: How many events of that class to wait for.
+        """
         with anyio.fail_after(5):
             while len(self.of(kind)) < count:
                 await anyio.sleep(0.005)
 
 
 async def play(tmp_path: Path, turns: list[list[dict[str, Any]]], tg, **attributes) -> Played:
-    """Start a runner on `turns` in the task group and send it the first message."""
+    """Start a fake runner on `turns` in the task group, set its attributes, and queue "go".
+
+    Args:
+        tmp_path: The directory the runner's scripted writes go to.
+        turns: The scripted turns of the fake runner.
+        tg: The task group the runner's loop is started in.
+        **attributes: Attributes to set on the runner before it starts.
+
+    Returns:
+        The played runner and the events it reports.
+    """
     runner = FakeRunner(FakeScript(turns=turns), tmp_path)
     for name, value in attributes.items():
         setattr(runner, name, value)

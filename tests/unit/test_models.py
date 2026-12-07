@@ -159,7 +159,7 @@ def _answers(bad: int) -> tuple[FunctionModel, list[int]]:
 
 @pytest.mark.anyio
 async def test_run_bounded_asks_again_for_an_invalid_answer_up_to_output_retries():
-    """The case of 2026-11-26: one invalid retry failed the subagent check with
+    """On 2026-11-26, one invalid retry failed the subagent check with
     "Exceeded maximum output retries (1)"."""
     model, calls = _answers(bad=OUTPUT_RETRIES)
     result = await run_bounded(
@@ -195,7 +195,7 @@ async def test_run_bounded_logs_the_refused_answers_when_retries_run_out(
 
 
 def test_a_checker_passes_its_effort_to_the_provider() -> None:
-    """The owner's ask: the effort level of a checker model is configurable (CheckerEffort)."""
+    """The owner asked for a checker model's effort level to be configurable (CheckerEffort)."""
     plain = Checker("command", "x", "mistral:mistral-small-2603", Path("/w"))
     assert "thinking" not in plain.settings()  # None leaves the provider's default alone
 
@@ -210,7 +210,7 @@ def test_a_checker_passes_its_effort_to_the_provider() -> None:
 
 
 def test_importing_the_models_module_switches_the_banner_of_pydantic_ai_off() -> None:
-    """`calu run` prints the checkers' verdicts; an advertisement between them is noise.
+    """`calu run` prints the checkers' verdicts. An advertisement between them is noise.
 
     Pydantic AI 2.66 prints a banner at an agent's first run unless this variable is set.
     """
@@ -236,7 +236,7 @@ def _refusing(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 async def test_a_refused_request_is_kept_whole_in_the_refusal_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    """The case of 2026-11-26: narrator requests refused as "reasoning_extraction", with
+    """On 2026-11-26, narrator requests were refused as "reasoning_extraction", with
     nothing kept to find out what triggered it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     logfile.setup("serve", io.StringIO())

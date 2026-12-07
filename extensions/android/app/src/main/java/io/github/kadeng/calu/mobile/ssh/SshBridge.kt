@@ -44,12 +44,14 @@ private const val KEY_EXCHANGE_TIMEOUT_MS = 30_000
 private const val STDERR_KEPT = 2_000
 
 /**
- * The command line the app runs on the server: `<command> ide`, the editor bridge of calu, in
- * a login shell, so that the user's profile sets the PATH; `~/.local/bin`, where calu's
- * installer puts the command, is added for a profile that does not.
+ * Builds the command line the app runs on the server: `<command> ide`, the editor bridge of
+ * calu, in a login shell, so that the user's profile sets the PATH. The command line also
+ * appends `~/.local/bin`, where calu's installer puts the command, for a profile that does not
+ * add it.
  *
- * @param command The configured command, e.g. "calu" or "/opt/calu/bin/calu". It is the
- *   user's own setting and is passed to the shell as written.
+ * @param command The configured command, e.g. "calu" or "/opt/calu/bin/calu". Surrounding
+ *   spaces are removed, and an empty value means "calu". The rest goes into the remote shell
+ *   unquoted, as the user typed it.
  * @return One line for an SSH exec request.
  */
 fun remoteCommand(command: String): String {
@@ -149,7 +151,8 @@ class SshBridge private constructor(
          * Connect, check the server's host key, log in with the app's key and start the bridge.
          * Blocks while the network does; call it off the main thread.
          *
-         * @param target The server, the user and the calu command.
+         * @param target The server, the user and the calu command. The command goes into the
+         *   server's shell unquoted (see [remoteCommand]), so it may contain shell syntax.
          * @param identity The app's SSH key.
          * @param trustedHostKey The fingerprint of the host key the user accepted for this
          *   server, or null if there is none yet.

@@ -20,13 +20,14 @@
 #                       its GitHub release and checks the archive's SHA-256 against the value
 #                       written below before anything of it runs
 #   4. install_calu     `uv tool install --reinstall git+<source>@<ref>`: uv downloads calu's
-#                       source from that repository, its Python packages from PyPI (only
-#                       files uploaded at least MIN_AGE ago, against a compromised fresh
-#                       release; `uv tool install` does not read calu's uv.lock) and, if
-#                       needed, a Python build. As root everything goes into /usr/local/lib/calu
-#                       (the command into /usr/local/bin), owned by root and writable by root
-#                       only, which `calu ... --sudo` checks before it runs calu as root.
-#                       As a user it goes where uv puts tools (the command into ~/.local/bin).
+#                       source from that repository, its Python packages from PyPI and, if
+#                       needed, a Python build. From PyPI it takes only files uploaded at least
+#                       MIN_AGE ago, which guards against a compromised fresh release.
+#                       `uv tool install` does not read calu's uv.lock. As root, everything
+#                       goes into /usr/local/lib/calu and the command into /usr/local/bin.
+#                       Root owns it, and only root can write to it; `calu ... --sudo` checks
+#                       this before it runs calu as root. As a user it goes where uv puts tools
+#                       (the command into ~/.local/bin).
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands
@@ -36,10 +37,11 @@
 #                       there is no terminal. `calu setup` asks its own questions and creates
 #                       or migrates the database
 #
-# Apart from that setup, which you start by answering yes, it starts nothing, creates no
-# database, changes no calu setting and writes nothing outside the places named above. Running it again updates calu; `calu uninstall` (or `sudo calu
+# Apart from that setup, the script starts nothing, creates no database, changes no calu
+# setting and writes nothing outside the places named above. The setup runs only when you
+# answer yes. Running the script again updates calu. `calu uninstall` (or `sudo calu
 # uninstall`) removes calu, its logins and its local database, but none of the programs of
-# steps 2, 3 and 5. The whole script is one function called on the last line, so a download
+# steps 2, 3 and 5. Every function is defined before the last line calls `main`, so a download
 # that breaks off runs nothing.
 #
 # To install exactly what you have read: download the script of one commit, read it, run it.
@@ -89,7 +91,9 @@ install_packages() {
     fi
 }
 
-# Step 1. Arguments: the script's arguments. Sets REF, SOURCE and SANDBOX.
+# Step 1. Arguments: the script's arguments. Sets REF, SOURCE and SANDBOX. Prints the usage and
+# exits on --help; fails on an unknown option, a bad --ref, a system that is not Linux, or
+# --with-sandbox without root.
 check_system() {
     REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0
     while [ $# -gt 0 ]; do
@@ -122,7 +126,9 @@ need_tools() {
     fi
 }
 
-# Step 3. Sets UV to the uv program to use.
+# Step 3. Sets UV to the uv program to use. As a user, takes the uv on PATH if there is one.
+# Otherwise, or as root, it downloads uv UV_VERSION from GitHub into ~/.local/bin (a user) or
+# ROOT_HOME/bin (root) and fails before installing anything when the archive's SHA-256 differs.
 get_uv() {
     if ! is_root && command -v uv >/dev/null 2>&1; then
         UV="$(command -v uv)"
@@ -164,7 +170,9 @@ get_uv() {
     UV="$into/uv"
 }
 
-# Step 4. Installs calu with uv, from SOURCE at REF.
+# Step 4. Installs calu with uv, from SOURCE at REF. As root, into ROOT_HOME with the command
+# in ROOT_BIN; it then deletes ROOT_HOME/cache and removes the other-write bit from everything
+# under ROOT_HOME. As a user, into uv's tool directory.
 install_calu() {
     local spec="git+${SOURCE}@${REF}"
     if is_root; then
@@ -185,7 +193,9 @@ install_calu() {
     fi
 }
 
-# Step 5. Only with --with-sandbox (root).
+# Step 5. Only with --with-sandbox (root). Installs bubblewrap and socat. On Ubuntu 23.10 and
+# later it also writes /etc/apparmor.d/bwrap and loads it with apparmor_parser, if the profile
+# is missing.
 add_sandbox() {
     [ "$SANDBOX" -eq 1 ] || return 0
     say "installing bubblewrap and socat for Claude Code's sandbox"
@@ -209,7 +219,8 @@ EOF
     fi
 }
 
-# Step 6.
+# Step 6. Prints the installed version and the next steps. Fails when the installed calu is
+# missing.
 say_next() {
     local calu_cmd
     if is_root; then calu_cmd="$ROOT_BIN/calu"; else calu_cmd="$HOME/.local/bin/calu"; fi

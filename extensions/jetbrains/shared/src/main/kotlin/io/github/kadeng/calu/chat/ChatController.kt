@@ -2,7 +2,7 @@
  * The chat of one project, without any user interface: it owns the view state, applies the
  * bridge's events to it with the reducer, and turns the user's actions into bridge requests.
  * It is the part of the VSCode extension's host (`extension.ts`, `sessions.ts`, `chatView.ts`)
- * that a second front end needs as well, so it lives in `shared` and runs in the backend.
+ * that a second front end needs as well. So it lives in `shared` and runs in the backend.
  *
  *     BridgeSupervisor ──status──────────► bridge.status ─┐
  *                      ──session.event──► <event>        ├─► applyEvent ──► state ──► subscribers
@@ -80,7 +80,7 @@ import kotlinx.serialization.json.buildJsonObject
 /** Milliseconds after which a waiting `ide.start` is shown as slow (no server may be running). */
 const val SLOW_START_MS: Long = 3000
 
-/** Steps asked from `session.history` after an attach. */
+/** The number of steps asked from `session.history` after an attach. */
 const val HISTORY_STEPS: Int = 300
 
 /** Milliseconds between two requests for the running sessions while no session is attached. */
@@ -407,7 +407,8 @@ class ChatController(
     }
 
     /**
-     * Attach to a running session (`ide.attach`) and rebuild the chat from the result.
+     * Attach to a running session (`ide.attach`) and rebuild the chat from the result, with its
+     * recorded earlier turns, or continue the chat when `afterSeq` leaves no gap.
      *
      * @param session The session's id or a prefix; `null` for the session of the project directory.
      * @param interactive True if the user asked (a needed password is then asked).
@@ -443,7 +444,8 @@ class ChatController(
 
     /**
      * Take over the result of `ide.attach` / `ide.start`: remember the diffs of the recorded
-     * edits, rebuild (or continue) the chat, and load the usage and the recorded earlier turns.
+     * edits, rebuild (or continue) the chat, and load the usage. The recorded earlier turns are
+     * loaded only when the chat is rebuilt, not when it continues.
      *
      * @param result The result.
      * @param resumed True if `result.events` are only those after the ones the chat has.
@@ -692,7 +694,7 @@ class ChatController(
     /**
      * Change the model of the running session (`model.set`).
      *
-     * @param model A Claude Code alias or model id; `null` or "default" for Claude Code's default.
+     * @param model A Claude Code alias or model id; `null`, "" or "default" for Claude Code's default.
      */
     suspend fun setModel(model: String?) {
         val value = model?.takeIf { it.isNotEmpty() && it != "default" }

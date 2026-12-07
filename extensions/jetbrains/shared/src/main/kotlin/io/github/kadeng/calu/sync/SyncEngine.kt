@@ -34,8 +34,8 @@ package io.github.kadeng.calu.sync
  * (L and R stand for hashes that differ from B and from each other.) A path is *held* while the
  * agent edits it in a running turn: every decision that would send a local change to the remote
  * side or ask the user becomes `Hold(AGENT_EDITING)`; downloads and local deletions go on.
- * A path that breaks a path rule gets `Skip`, and so does a one-sided change of a file above
- * the per-file limit.
+ * A path that breaks a path rule gets `Skip`. [decide] and [plan] also skip a one-sided change
+ * of a file above the per-file limit; the other entry points do not check the size.
  */
 interface SyncEngine {
     /**
@@ -145,9 +145,11 @@ interface SyncEngine {
  * The [SyncEngine] of the plugin.
  *
  * @property paths the path rules; `paths.caseInsensitiveLocal` switches the collision check on.
- * @property maxFileBytes per-file limit: a file above it is not transferred (`Skip(TOO_LARGE)`).
- * @property maxMergeBytes merge limit: if both sides changed a file above it, the result is
- *   `Conflict(TOO_LARGE)` instead of `Merge`.
+ * @property maxFileBytes per-file limit: [decide] and [plan] skip a one-sided change of a file
+ *   above it (`Skip(TOO_LARGE)`). [onRemoteChanged] and [onLocalSaved] get no size and do not
+ *   apply it.
+ * @property maxMergeBytes merge limit: if both sides changed a file and the larger of the two
+ *   versions is above it, the result is `Conflict(TOO_LARGE)` instead of `Merge`.
  */
 class DefaultSyncEngine(
     val paths: PathMapper = PathMapper(),

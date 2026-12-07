@@ -337,7 +337,7 @@ async def test_the_search_tools_do_not_go_through_links(tmp_path: Path):
 async def test_a_path_swapped_for_a_link_after_the_check_is_still_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    # The race the open has to survive: `confine` saw a regular file, and before the open the
+    # The open has to survive a race: `confine` saw a regular file, and before the open the
     # agent replaced a directory of the path by a link that leads out of the project.
     from calu.checkers.tools import CodeTools, ReadRefused
 

@@ -3,10 +3,10 @@
 Sources, later ones override earlier ones:
 
     Config() defaults
-    config rows, scope "global"         key "settings", value: a partial `Config` as JSON
-    config rows, scope "project"        same, scope_id = project name
     checker_types rows                  model and limits of the command, edit and
                                         subagent-result checkers and the narrator model
+    config rows, scope "global"         key "settings", value: a partial `Config` as JSON
+    config rows, scope "project"        same, scope_id = project name
 
 Nested objects merge key by key (see `merge_settings`); lists and scalars are replaced. The
 checker instructions themselves are not part of `Config`; the session passes them to the
@@ -116,8 +116,8 @@ class CheckerConfig(ConfigModel):
     # The measurements behind `request_limit` and `max_tokens`: agent/records/PLAN.md D72.
     request_limit: int = 5
     """Maximum model requests for one check, including the tool calls a checker makes. Five
-    covers the request itself, two tool calls and one retry after an answer that was too long;
-    with less, a check that uses its tools and then retries fails instead of deciding."""
+    covers the request itself, two tool calls and one retry after an answer that was too long.
+    With fewer, a check that uses its tools and then retries fails instead of deciding."""
     output_tokens_limit: int = 36_000
     """Token budget for all answers of one check (thinking included on most providers).
     A check that hits it is retried once, then escalated. It holds three times `max_tokens`,
@@ -175,10 +175,10 @@ class ContextConfig(ConfigModel):
     """Model that narrates Claude's thinking and text in indirect speech, so that a checker
     does not read it as an instruction; blank uses the default (see a checker's `model`)."""
     escalate_on_cut: bool = True
-    """A step waits for a human when a checker could not see all of what it judges, because
-    a text was longer than calu's (generous) limits: Claude's thinking and text before the
-    step, or a subagent's task or result. The checker's verdict and the size of the cut are in
-    the escalation. A cut of the command or diff itself always escalates."""
+    """A step waits for a human when a checker could not see all of what it judges. That
+    happens when a text is longer than calu's (generous) limits: Claude's thinking and text
+    before the step, or a subagent's task or result. The checker's verdict and the size of the
+    cut are in the escalation. A cut of the command or diff itself always escalates."""
     max_recent_chars: int = Field(default=100_000, ge=1_000)
     """Upper bound in characters for the unfolded turns and the running turn in a checker's
     context. Above it the oldest turns are folded into the chat summary at once, as many as it
@@ -325,11 +325,11 @@ class SandboxConfig(ConfigModel):
     auto mode's classifier, which calu uses as a second opinion next to the checkers."""
     # The measurement: agent/records/PLAN.md D134.
     weaker_nested_sandbox: bool = False
-    """Claude Code's `enableWeakerNestedSandbox`. Measured in calu's own container: it does
-    **not** make the sandbox work under Docker's default
-    seccomp profile -- bubblewrap still cannot create a user namespace there, so the container needs
-    `seccomp:unconfined` either way -- and where the namespaces do work, calu's probe saw no
-    difference in isolation. There is no known reason to switch it on."""
+    """Claude Code's `enableWeakerNestedSandbox`. Measured in calu's own container, it does
+    **not** make the sandbox work under Docker's default seccomp profile. Bubblewrap still
+    cannot create a user namespace there, so the container needs `seccomp:unconfined` either
+    way. Where the namespaces do work, calu's probe saw no difference in isolation. There is
+    no known reason to switch it on."""
     excluded_commands: list[str] = Field(default_factory=list)
     """Commands that run outside the sandbox, covered only by the checkers and the deny
     lists."""
@@ -348,9 +348,9 @@ class SandboxConfig(ConfigModel):
     "everything except these" is written."""
     allow_unix_sockets: list[str] = Field(default_factory=list)
     """Unix sockets a sandboxed command may connect to. Claude Code applies this list on
-    macOS only: on Linux it ignores the list, and its sandbox refuses every Unix socket a
-    command creates (seen with Claude Code 2.1.329), so a database socket is not
-    reachable there; a session start warns about it."""
+    macOS only. On Linux it ignores the list, and its sandbox refuses every Unix socket a
+    command creates (seen with Claude Code 2.1.329). So a database socket is not reachable
+    there, and a session start warns about it."""
 
     def with_policy(self, policy: NetworkPolicy) -> SandboxConfig:
         """Return a copy whose network settings express `policy` (agent/records/PLAN.md D39).
@@ -392,8 +392,9 @@ class SandboxConfig(ConfigModel):
             disable_sandbox: Whether the call sets `dangerouslyDisableSandbox` to true.
 
         Returns:
-            One sentence for the step's "Sandbox:" line, or "" when the command stays in the
-            sandbox (also when the sandbox is off: then every command runs outside it).
+            One sentence for the step's "Sandbox:" line, or "" when neither case applies. With
+            `enabled` off the answer is always "", although then no command is inside the
+            sandbox.
 
         Example:
             With `excluded_commands=["scripts/db-tests.sh *"]`,
@@ -537,9 +538,9 @@ class ClaudeConfig(ConfigModel):
     (D5). Whatever the mode ends up being, the checkers work: the hook reads the effective mode
     from its input, defers a PASS to the classifier where the mode is "auto", and otherwise
     answers "allow" itself, so that the checkers decide alone (D21). Another mode is the user's
-    choice and gives no warning at the start; the runner reports the effective mode as a `log`
-    event at the start and whenever it changes (a warning only when Claude Code does not take
-    the "auto" calu passed, e.g. for a model without auto mode), and `calu doctor` states the
+    choice, and it gives no warning at the start. The runner reports the effective mode as a
+    `log` event at the start and whenever it changes. It warns only when Claude Code does not
+    take the "auto" calu passed, e.g. for a model without auto mode. `calu doctor` states the
     expected mode (`calu.preflight.permission_mode_line`).
 
     `require_auto_mode`: if true, a step the checkers PASS while the effective mode is not
@@ -604,15 +605,15 @@ class ClaudeConfig(ConfigModel):
     possible; the start-up warning then names what it leaves out. calu's `--settings`
     document has precedence over them for the sandbox either way; a sandbox entry of these
     files that goes beyond calu's own configuration keeps a session from starting
-    (`claude.sandbox.fail_if_unavailable`), or is named in a start-up warning when that
-    setting is off."""
+    (`claude.sandbox.fail_if_unavailable`). When that setting is off, a start-up warning
+    names it instead."""
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     """Isolation of Bash commands by Claude Code's own sandbox."""
     pass_env: list[str] = Field(default_factory=list)
     """Further environment variables, by name, that Claude Code gets from calu's own
     environment when it runs as another user (`--sudo`, `--user`), e.g. `CALU_TEST_DSN`. Such
     a Claude Code starts with an environment built from an empty one (PATH, locale, proxies,
-    `ANTHROPIC_*`, `CLAUDE_*` and a few more); every name listed here is added to it, with the
+    `ANTHROPIC_*`, `CLAUDE_*` and a few more). Every name listed here is added to it, with the
     value calu's process has at the session start. A name that is not set there is left out;
     sudo itself drops most variables before calu starts, so `--sudo` needs
     `sudo --preserve-env=NAME calu run --user "$USER"` instead. Without `--sudo` or `--user`
@@ -746,7 +747,7 @@ class ChangesConfig(ConfigModel):
     review: bool = False
     """Let a checker judge what a command wrote, once it has run, and undo the change if it
     refuses (needs `snapshot`). The agent waits for that review, so a refusal is not a comment
-    on something that already stands: the files go back to the state from before the command."""
+    on a change that already stands. The files go back to the state from before the command."""
     max_file_bytes: int = Field(default=1_000_000, ge=0)
     """Files above this size are reported by path and size, but their content is not shown."""
     max_patch_bytes: int = Field(default=800_000, ge=0)
@@ -1081,8 +1082,8 @@ def project_relative(directory: str, setting: str) -> str:
         The path with forward slashes, without a trailing slash and without `.` components.
 
     Raises:
-        ValueError: If the path is empty, absolute, starts with `~`, holds a `..` component
-            or a NUL character, or names the project directory itself.
+        ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+            holds a `..` component or a NUL character, or names the project directory itself.
     """
     text = directory.strip().replace("\\", "/")
     parts = [part for part in text.split("/") if part not in ("", ".")]
@@ -1149,13 +1150,13 @@ class TracesConfig(ConfigModel):
     turn`, so that the headings do not count the messages of a session. The tool calls stay
     numbered, because the checks and results refer to them by number."""
     redact: bool = True
-    """Let the redaction agent replace secrets and personal data (names of private persons,
-    e-mail addresses, phone numbers, postal addresses, account and card numbers) by typed
-    placeholders such as `[redacted: e-mail address]`, and leave out what its instructions
-    allow (`redactor_instructions`), before a block is written. The values
-    calu knows to be secret and the common shapes of keys and tokens are replaced in every
-    case, also with this setting off; the file's header says which of the two applied. A
-    block the agent could not redact is written as a line that says it was withheld."""
+    """With this on, the redaction agent replaces secrets and personal data (names of private
+    persons, e-mail addresses, phone numbers, postal addresses, account and card numbers) by
+    typed placeholders such as `[redacted: e-mail address]`. It also leaves out what its
+    instructions allow (`redactor_instructions`). This happens before a block is written. The
+    values calu knows to be secret and the common shapes of keys and tokens are replaced in
+    every case, also with this setting off; the file's header says which of the two applied.
+    A block the agent could not redact is written as a line that says it was withheld."""
     redactor_model: str = ""
     """Pydantic AI model string of the redaction agent; blank uses the default model (see
     `command_checker.model`). The agent reads every block of the trace, so a small, fast
@@ -1178,10 +1179,10 @@ class TracesConfig(ConfigModel):
     the part of the file that is not in `HEAD` yet, read by the redaction agent in one go
     (pieces of up to 24,000 characters), with `redactor_instructions` and a fixed part for
     this pass. The part already committed is never changed. A line in the file marks how far
-    the pass ran. It runs when Claude runs `git commit` in a session (the commit waits for it,
-    and is refused if the pass fails), in the pre-commit hook of `calu traces hook install`,
-    and with `calu traces finalize`. Off: trace files are committed as the per-block
-    redaction wrote them."""
+    the pass ran. It runs when Claude runs `git commit` in a session: the commit waits for it
+    and is refused if the pass fails. It also runs in the pre-commit hook of
+    `calu traces hook install`, and with `calu traces finalize`. Off: trace files are
+    committed as the per-block redaction wrote them."""
     final_timeout_s: float = Field(default=600.0, gt=0)
     """Seconds the final redaction pass may take for one trace file. A pass that takes longer
     fails, and the commit is refused."""
@@ -1203,8 +1204,8 @@ class TracesConfig(ConfigModel):
             components.
 
         Raises:
-            ValueError: If the path is empty, absolute, starts with `~`, holds a `..`
-                component or a NUL character, or names the project directory itself.
+            ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+                holds a `..` component or a NUL character, or names the project directory itself.
         """
         return project_relative(directory, "traces.directory")
 
@@ -1295,8 +1296,8 @@ class HumanDiffsConfig(ConfigModel):
             components.
 
         Raises:
-            ValueError: If the path is empty, absolute, starts with `~`, holds a `..`
-                component or a NUL character, or names the project directory itself.
+            ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+                holds a `..` component or a NUL character, or names the project directory itself.
         """
         return project_relative(directory, "human_diffs.directory")
 
@@ -1396,9 +1397,9 @@ class Config(ConfigModel):
     # The decision: agent/records/PLAN.md D26; the limits: `changeset_limits`.
     changeset_checker: CheckerConfig = Field(default_factory=lambda: changeset_limits())
     """The checker that reviews a whole change before a commit. Its limits are far above a
-    step checker's: judging a whole change means reading
-    the files around the diff, following callers and comparing the result with what was asked, which
-    takes many tool calls and a long answer."""
+    step checker's: judging a whole change means reading the files around the diff, following
+    callers and comparing the result with what was asked. That takes many tool calls and a
+    long answer."""
     check_subagent_results: bool = True
     """Review the final result of every subagent with the subagent checker."""
     check_subagent_tasks: bool = True
@@ -1445,8 +1446,8 @@ class Config(ConfigModel):
     and its escalations do not reach the database, and without its heartbeat the session list
     shows it as gone. Stopping at the first failure would make a network hiccup end an
     overnight run, so failures are tolerated and counted, and the count resets on the next
-    write that works. 0 never stops, which keeps a session running blind -- only sensible
-    when somebody is attached to it.
+    write that works. 0 never stops. That keeps a session running blind, which only makes
+    sense when somebody is attached to it.
     """
     hidden_env: list[str] = Field(default_factory=list)
     """Further environment variables (e.g. API keys of other checker providers) that Claude
@@ -1707,10 +1708,10 @@ def provider_key_variables(prefix: str) -> tuple[str, ...] | None:
     """Return the environment variables that hold the API key of a model provider.
 
     The names in `PROVIDER_KEYS_BY_PREFIX` are used where the prefix is listed. For every other
-    provider the names are taken from the installed Pydantic AI itself: the provider's module is
-    the code that reads the key, so the variables it reads with `os.getenv` and that are named
-    like a credential are the ones a key can be in. Nothing is guessed from the prefix: the
-    variable of `xai:` is `XAI_API_KEY` and that of `huggingface:` is `HF_TOKEN`.
+    provider the names are taken from the installed Pydantic AI itself. The provider's module
+    is the code that reads the key. So the key can be in any variable that the module reads
+    with `os.getenv` and that is named like a credential. Nothing is guessed from the prefix:
+    the variable of `xai:` is `XAI_API_KEY` and that of `huggingface:` is `HF_TOKEN`.
 
     Reads the module's source file; the provider's own SDK is not needed, and nothing of the
     provider is called. The result is cached per prefix.

@@ -320,8 +320,9 @@ class CheckersScreen(Screen[None]):
     def edit(self) -> None:
         """Open the selected checker's instructions in the editor.
 
-        Without the `user` login nothing opens and the message line says how the
-        instructions are changed instead. The version the text was read at is kept, so that
+        Where `admin.problem()` says nothing can be changed (no database login and no stored
+        `user` credential), nothing opens and the message line says how the instructions are
+        changed instead. The version the text was read at is kept, so that
         the save can tell whether somebody changed the checker meanwhile.
         """
         checker = self.current
@@ -418,8 +419,8 @@ class CheckersScreen(Screen[None]):
             self._draw()
             self.query_one("#checkers-scroll").focus()
             # The session re-reads its settings when the database announces the change, a
-            # moment after the save: it is asked until it shows the saved text, and the
-            # warning below is for a session that still does not after `CATCH_UP_S`.
+            # moment after the save. It is asked until it shows the saved text. The warning
+            # below is for a session that still does not show it after `CATCH_UP_S`.
             waited = 0.0
             while True:
                 await self.reload(keep_message=True)

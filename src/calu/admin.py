@@ -130,11 +130,11 @@ async def add_project(
     refers to.
 
     With the "proxy" policy, the new project is given `DEFAULT_ALLOWED_DOMAINS` as its starter
-    list in `claude.sandbox.allowed_domains` (agent/records/PLAN.md D45). That is written into
-    the project's settings rather than applied silently at load time, so `calu config get --project`
-    shows it and `calu config add|remove claude.sandbox.allowed_domains` edits it. Without it
-    "proxy" would mean the same as "none" -- an empty allow list reaches nothing -- and every
-    package install in a new project would fail.
+    list in `claude.sandbox.allowed_domains` (agent/records/PLAN.md D45). That list is written
+    into the project's settings, not applied silently at load time. So the setting shows in
+    `calu config get --project`. `calu config add|remove claude.sandbox.allowed_domains` edits it.
+    Without it, "proxy" would mean the same as "none": an empty allow list reaches nothing, and
+    every package install in a new project would fail.
 
     Args:
         db: A connection of the database owner.
@@ -605,7 +605,8 @@ async def unset_setting(db: Db, key: str, project: str | None = None) -> dict[st
         The stored settings of that scope after the change.
 
     Raises:
-        AdminError: If the key is malformed or the project is unknown.
+        AdminError: If the key is malformed, the project is unknown, or the remaining settings
+            do not fit `Config`.
         psycopg.Error: On database errors.
     """
     current = await settings(db, project)
@@ -838,8 +839,9 @@ def rule_list_text(rows: Sequence[RuleRow]) -> str:
 
     The format of `calu rules edit` (`render_rule_list`) without its explanatory header, which
     the page states once above all lists: one pattern per line, and a rule's comment as a
-    `# ...` line directly above it. A blank line goes before each comment so that the lists
-    stay readable; `calu.setup.parse_rule_file` reads it back to the same rules.
+    `# ...` line directly above it. A blank line goes before each comment except one at the
+    top of the text, so that the lists stay readable; `calu.setup.parse_rule_file` reads it
+    back to the same rules.
 
     Args:
         rows: The enabled rules of one list in one scope, in order.
@@ -995,7 +997,8 @@ async def add_rule_set(
         (the rules added, the patterns skipped because the list already had them).
 
     Raises:
-        AdminError: If the set or the project is unknown.
+        AdminError: If the set or the project is unknown, or a rule is refused or not stored
+            (see `add_rule`).
         psycopg.Error: On database errors.
     """
     rows = rule_set_rows(name)
@@ -1041,8 +1044,8 @@ async def add_rule(
         The new rule.
 
     Raises:
-        AdminError: If the list name is unknown, the pattern does not compile, or the project
-            is unknown.
+        AdminError: If the list name is unknown, the pattern is empty or does not compile, the
+            project is unknown, or the database returns no row for the new rule.
         psycopg.Error: On database errors.
     """
     if rule_list not in RULE_LISTS:
@@ -1156,7 +1159,8 @@ async def set_all_models(
         One line per change, for the report.
 
     Raises:
-        AdminError: If the project does not exist or a value is refused.
+        AdminError: If the project does not exist, a value is refused, or removing a
+            setting leaves settings that do not fit the configuration.
         psycopg.Error: On database errors.
     """
     changed: list[str] = []

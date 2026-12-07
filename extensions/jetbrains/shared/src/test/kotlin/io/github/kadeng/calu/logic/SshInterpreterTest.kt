@@ -116,6 +116,12 @@ class SshInterpreterTest {
         assertNull(cleared.interpreter)
     }
 
+    /**
+     * Run a command with `sh -c` and wait up to 10 seconds for it.
+     *
+     * @param command The shell command text.
+     * @return The standard output of the command; the error output is not read.
+     */
     private fun sh(command: String): String {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(false).start()
         val out = p.inputStream.bufferedReader().readText()

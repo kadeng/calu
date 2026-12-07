@@ -4,8 +4,8 @@ A conversation is every `sessions` row with one Claude session id: a resume cont
 under a new row. A fork starts a new conversation from an earlier one (D36, D219). The first
 row of the fork names the conversation it came from (`sessions.forked_from`) and the first
 turn it dropped (`forked_before_turn`, NULL when it kept them all). The history of a fork is
-its own rows, then the rows of its origin up to the fork point, and so on for a fork of a
-fork:
+its own rows, then the rows of its origin up to the fork point. A fork of a fork follows the
+same rule, and so on:
 
     conversation C, a fork of B before turn 7, started at t2
       the rows of C         every turn and step
@@ -160,7 +160,8 @@ async def turn_rows(
 
     Returns:
         The rows, oldest turn first. Where several rows hold the same turn number, the row
-        of the nearest conversation is taken. Within one conversation, the newest session's.
+        of the nearest conversation is taken. Within one conversation, the row of the newest
+        session is taken.
 
     Raises:
         psycopg.Error: On database errors.

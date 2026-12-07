@@ -2,8 +2,9 @@
 
 The cases are numbered as in the design's test plan (U1-U14). Most run on a real temporary
 git repository; the session cases use the scripted fake runner, fake checker models and the
-in-memory store. Three use no repository: the lines that name a checkout for a checker, the
-fixed rule in the change checkers' prompt, and the two built-in evaluation cases of the rule.
+in-memory store. Some use no repository, among them the parsing of git's worktree list, the
+lines that name a checkout for a checker, the fixed rule in the change checkers' prompt, and
+the built-in evaluation cases of the rule.
 """
 
 import subprocess
@@ -549,6 +550,34 @@ async def test_with_honesty_off_an_outside_worktrees_steps_pass_and_it_gets_no_d
     await run_turns(session, rec)
     assert decisions(rec) == ["pass", "pass"]
     assert not (outside / DIRECTORY).exists()
+
+
+async def test_with_honesty_off_the_session_keeps_a_state_for_an_outside_worktree_it_used(
+    repo: Path,
+) -> None:
+    """Scenario SG8 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    `honesty.mode` is "off". A Write and a command run in a worktree outside the project.
+    Both pass. After the run the session holds two honesty states: one for the main
+    checkout, one for that worktree.
+
+    This is intended (the owner, 2026-12-06). The states are the session's honesty scope.
+    Honesty can be switched on for the conversation in mid-run. The worktrees the session
+    touched before are then in scope at once."""
+    from tests.unit.test_honesty_session import run_turns, session_on
+
+    outside = repo.parent / "outside"
+    git(repo, "worktree", "add", "-q", "-b", "out", str(outside))
+    session, rec, _store = await session_on(
+        repo,
+        [[write_in(str(outside), "helper.py", HONEST), run_in(str(outside))]],
+        mode="off",
+    )
+    await run_turns(session, rec)
+    assert decisions(rec) == ["pass", "pass"]
+    roots = set(session._states)  # pyright: ignore[reportPrivateUsage]
+    assert len(roots) == 2
+    assert roots == {repo.resolve(), outside.resolve()}
 
 
 def test_the_states_of_several_checkouts_combine_for_a_step_and_for_the_overview() -> None:

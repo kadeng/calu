@@ -37,19 +37,20 @@ from calu.checkers.symbols import changed_definitions, contract_text, parsed_def
 from calu.markdown import fence
 
 MAX_CALLEES = 8
-"""How many newly called units of the project an edit's rendering shows with their contract."""
+"""A rendered edit shows at most this many newly called units of the project, with their
+contract."""
 
 MAX_CALLEE_FILE_BYTES = 2_000_000
 """Files larger than this are not read to find what an edited unit calls."""
 
 MAX_CONTRACTS = 20
-"""How many changed definitions a rendered edit lists with their contract."""
+"""A rendered edit lists at most this many changed definitions, with their contract."""
 
 MAX_DOCSTRING_CHARS = 8_000
-"""How much of one docstring a rendered edit shows beside the diff."""
+"""A rendered edit shows at most this many characters of one docstring beside the diff."""
 
 MAX_PATH_CHARS = 4096
-"""Characters of an edit's target path that are shown: the longest path Linux accepts
+"""An edit's target path is shown up to this many characters, the longest path Linux accepts
 (`PATH_MAX`). What a longer path has beyond that counts as cut (`render_step_cut`)."""
 
 MAX_CHARS = 200_000
@@ -164,7 +165,7 @@ def _cut_note(what: str, unseen: int) -> str:
 
 @dataclass(frozen=True)
 class RenderedStep:
-    """A step as a checker sees it, and how much of it the checker does not see."""
+    """A step as a checker sees it. The class also says how much of it the checker does not see."""
 
     text: str
     """The Markdown description of the step."""
@@ -382,9 +383,10 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     (`Step.sandbox`). A command that names generated files gets a "Generated:" line
     (`Step.generated`). The rule notes of the step (`Step.notes`) follow as a list. Then comes
     the narration of Claude's preceding thinking and text (`Step.narration`) as a block quote.
-    Bash steps show the command; Edit/Write/MultiEdit steps show a diff against the target file,
-    which is read from disk (relative paths resolve against `workspace`), followed for a Python
-    file by the definitions the edit changes with their contract after the edit (`_contracts`).
+    Bash steps show the command. Edit/Write/MultiEdit steps show a diff against the target file,
+    which is read from disk. Relative paths resolve against `workspace`. For a Python file, the
+    diff is followed by the definitions the edit changes, with their contract after the edit
+    (`_contracts`).
     If the file cannot be read or the edit does not apply, and for all other tools, the raw tool
     input is shown as JSON.
 

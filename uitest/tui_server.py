@@ -7,27 +7,27 @@ everything else are those of `fake_server.py`::
 
 The scenarios (first message `scenario: <name>`):
 
-    many-subagents  ten subagents at the same time. Two of them ("Deploy to staging", "Publish
-                    the package") escalate in the same moment after 4 s. "Migrate the database
-                    schema" reaches an escalating command after 8 s; calu holds that call while
-                    another escalation is open, so its card appears when the first two are
-                    decided. "Choose the colour scheme" asks a question after 10 s (a question
-                    is not held). The other six stream text slowly and run commands of 2 s;
-                    their commands wait as well while an escalation is open. The turn ends when
-                    every subagent has reported.
+    many-subagents  ten subagents run at the same time. Two of them ("Deploy to staging",
+                    "Publish the package") escalate at the same moment, after 4 s.
+                    "Migrate the database schema" reaches an escalating command after 8 s.
+                    calu holds that call while another escalation is open, so its card
+                    appears when the first two are decided. "Choose the colour scheme" asks
+                    a question after 10 s (a question is not held). The other six stream
+                    text slowly and run commands of 2 s; their commands wait as well while
+                    an escalation is open. The turn ends when every subagent has reported.
     long            sixty turns of eleven items each (thinking, streamed text, a Read, an
                     Edit, six commands, text with a code block); every tenth turn has a result
                     of 200 lines. Send the sixty messages yourself, or all at once: a message
                     sent during a turn starts the next one.
 
-    control         text, a command and a result that hold terminal control characters: an
-                    escape sequence that would colour, clear the screen or set the window
+    control         The text, the command and the result hold terminal control characters:
+                    an escape sequence that would colour, clear the screen or set the window
                     title, a carriage return that would overwrite the start of the line, a
                     backspace, and a bidirectional override. The command escalates. A client
                     must show each of them as a visible sign and obey none.
-    echo            no scripted turn: every message is answered with "Echo: <message>". For
-                    filling the list of stored conversations: the words after `echo` tell
-                    them apart, e.g. `scenario: echo payment refactoring`.
+    echo            There is no scripted turn: every message is answered with "Echo: <message>".
+                    It is for filling the list of stored conversations. The words after `echo`
+                    tell them apart, e.g. `scenario: echo payment refactoring`.
 
 `agent/records/notes/test-plan.md` section C says how the terminal clients were tested with these.
 """

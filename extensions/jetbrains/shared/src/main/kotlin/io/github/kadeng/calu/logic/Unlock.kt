@@ -22,8 +22,9 @@
  *
  *     a request that failed without a password ── notDoneText ──► the message its caller shows
  *
- * One `UnlockState` belongs to one bridge process. All functions return a new state and leave
- * their argument unchanged. No function receives or stores a password.
+ * One `UnlockState` belongs to one bridge process. The functions that take a state return a new
+ * state and leave their argument unchanged. No function keeps a password. `onStoredPassword` is
+ * the only one that receives a password, and it checks only that one is present.
  *
  * Ported from `extensions/vscode/src/shared/unlock.ts`.
  */
@@ -367,8 +368,8 @@ fun onStatusLocked(state: UnlockState, locked: Boolean): UnlockState =
     if (state.locked == locked) state else state.copy(locked = locked)
 
 /**
- * Choose the message of a request whose error -32010 no password resolved, so that the user
- * reads what did not happen and how to go on instead of the bridge's request for a password.
+ * Choose the message of a request that no password resolved (error -32010). The user then
+ * reads what did not happen and how to go on, not the bridge's request for a password.
  *
  * Rules, in this order:
  *

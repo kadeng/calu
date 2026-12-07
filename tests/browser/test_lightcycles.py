@@ -4,7 +4,7 @@ The mechanics are JavaScript (`src/calu/lightcycles/static/sim.js`), so they are
 they run: the page is loaded from the real server application, under its real
 Content-Security-Policy, and each test imports the simulation module in the page and steps it
 with scripted inputs and a seed. Nothing waits for real time: a round of several thousand
-frames is stepped in one call.
+frames is stepped in one call. Only the title screen tests wait for the page's own timer.
 
 They are marked `browser` only: the game needs no database.
 """
@@ -126,7 +126,7 @@ async def test_two_cycles_that_meet_head_on_both_crash_one_after_the_other(game_
     assert found["hole"] == [0, 0, 1]
     # Player 2 rides through the hole and crashes into the wall behind it a few frames later.
     assert found["n"] < 140 and found["alive"] == 0 and found["over"]
-    # Points for a crash: the number of cycles that crashed earlier.
+    # A crash scores the number of cycles that crashed earlier.
     assert found["points"] == [[0, 0, 1], [1, 1, 1]]
 
 
@@ -172,8 +172,8 @@ async def test_a_round_ends_after_the_countdown_and_scores_as_the_original(game_
     )
     # Players 1 and 2 crash head-on; player 3 rides on alone for the countdown of 230 frames.
     assert 230 <= found["frames"] <= 233
-    # At speed 1 player 2 is the one that finds the other's wall first: 0 points; player 1
-    # crashes second: 1 point; the survivor gets players + 5 = 8 and a victory.
+    # At speed 1 player 2 finds the other's wall first: 0 points. Player 1 crashes second: 1 point.
+    # The survivor gets players + 5 = 8 and a victory.
     assert found["rows"] == [[False, 1, 1, 0, 1], [False, 0, 0, 0, 1], [True, 8, 8, 1, 1]]
 
 
@@ -226,8 +226,8 @@ async def test_a_cycle_that_leaves_through_a_hole_in_the_frame_has_escaped(game_
           p => [p.escaped, p.alive, p.points, p.tescaped, p.tsurvived]);
         """,
     )
-    # Escaped first: 0 for the crash order, players + 20 = 22 for the escape. The other
-    # cycle crashes into the frame during the countdown: 1 point, no victory.
+    # The cycle that escapes first gets 0 for the crash order and players + 20 = 22 for the
+    # escape. The other cycle crashes into the frame during the countdown: 1 point, no victory.
     assert total == [[True, False, 22, 1, 0], [False, False, 1, 0, 0]]
 
 
@@ -273,8 +273,8 @@ async def test_wait_states_slow_the_cycles_down(game_page) -> None:
 async def test_a_computer_player_turns_to_the_open_side_before_a_wall(game_page) -> None:
     """With a wall right ahead and one side closed, the KI takes the open side.
 
-    The original's KI demands more of a turn the more often it has turned that way (against
-    riding in circles), so this holds for a computer player without such a history; that is
+    The original's KI demands more of a turn the more often it has turned that way, against
+    riding in circles. So this holds for a computer player without such a history. That is
     how every round's first turns are decided.
     """
     found = await js(
@@ -433,8 +433,8 @@ async def canvas_sum(page: Any) -> int:
 async def test_a_round_played_with_the_keyboard_from_the_menu_to_the_scores(game_page) -> None:
     """A round from the main menu to the score table, played with the keyboard.
 
-    Side effects: writes screenshots of the menus and the round to `SHOTS`
-    (`~/.cache/calu-uitest/share/lightcycles`, or `$CALU_LIGHTCYCLES_SHOTS`).
+    Side effects: creates `SHOTS` if it is missing and writes screenshots of the menus and the
+    round into it (`~/.cache/calu-uitest/share/lightcycles`, or `$CALU_LIGHTCYCLES_SHOTS`).
     """
     page = game_page
     SHOTS.mkdir(parents=True, exist_ok=True)

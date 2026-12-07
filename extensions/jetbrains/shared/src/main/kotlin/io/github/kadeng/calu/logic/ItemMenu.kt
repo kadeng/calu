@@ -323,10 +323,10 @@ fun fileClick(tool: ToolView): RowClick.OpenFile? {
  * Decide what a click on the row of a tool call does.
  *
  *     edit with a recorded diff   -> OpenDiff      "Open diff"
- *     edit without a diff         -> OpenFile      "Open file at line N (no diff was recorded)"
- *     Read                        -> OpenFile      "Open file at line N"
- *     Agent / Task                -> OpenTab       "Open the subagent's tab"
- *     Bash and every other tool   -> Expand        "Show the command and its output" / "Show details"
+ *     edit without a diff, with a file path   -> OpenFile  "Open file at line N (no diff was recorded)"
+ *     Read with a file path                   -> OpenFile  "Open file at line N"
+ *     Agent / Task                            -> OpenTab   "Open the subagent's tab"
+ *     Bash, and every tool without a file path -> Expand   "Show the command and its output" / "Show details"
  *
  * @param tool The tool view.
  * @return The action with its tooltip. The host may still find that it no longer holds the

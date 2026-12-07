@@ -50,9 +50,9 @@ here.
 """What the generated file starts with, before the tables."""
 
 SKIP: set[str] = set()
-"""Fields left out of the reference; none. Every setting a warning or a document tells a user
-to change has to be one the user can look up, and that includes `hidden_env`: it holds names
-of variables, never their values, and its description says so."""
+"""Fields left out of the reference. None is left out: every setting a warning or a document
+tells a user to change has to be one the user can look up. That includes `hidden_env`, which
+holds names of variables, never their values; its description says so."""
 
 
 def type_name(annotation: Any) -> str:

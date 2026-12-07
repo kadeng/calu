@@ -103,6 +103,18 @@ function storedPick(c: StoredConversation): SessionPick {
 }
 
 /**
+ * Drop VSCode's icon references (`$(name)`, codicons) from a row's text, for a picker that
+ * draws no icons, such as the browser pane's.
+ *
+ * @param text A row's label, description or detail.
+ * @returns The text without each `$(name)`. A name starts with a letter and holds letters,
+ *   digits and dashes. Runs of spaces become one, and the ends are trimmed.
+ */
+export function withoutCodicons(text: string): string {
+  return text.replace(/\$\([a-z][a-z0-9-]*\)/gi, '').replace(/ {2,}/g, ' ').trim();
+}
+
+/**
  * Build the rows of the session QuickPick.
  *
  * @param sessions The result of `ide.sessions` (members may be missing).

@@ -6,9 +6,10 @@
  *                                        ▲ password needed                               │
  *                                        └──── answerPassword ◄── passwordRequests ──────┘
  *
- * The password the user types travels frontend → backend → `ide.unlock` and is kept in a
- * `PasswordMemory` of the application (`CaluPasswords`), keyed by the calu that is reached, so
- * that one entry serves every project and every restart of a bridge until the IDE closes.
+ * The password the user types travels frontend → backend → `ide.unlock`. The backend keeps it in
+ * a `PasswordMemory` of the application (`CaluPasswords`), keyed by the calu that is reached.
+ * One entry serves every project and every restart of a bridge until the IDE closes or the
+ * bridge refuses it.
  *
  * Nothing runs before a person approved the project's settings (`.idea/calu.xml` can come with a
  * repository; D279, S4). Until then the wiring has a launcher that refuses, and an approval
@@ -108,9 +109,11 @@ class CaluProjectService(private val project: Project, private val scope: Corout
 
     /**
      * Return the wiring of the project; the first call creates it and starts the bridge in the
-     * background.
+     * background. Starting the file synchronisation may also post a Deployment warning in the
+     * chat and as a notification.
      *
-     * @return Launcher choice, supervisor and controller.
+     * @return The wiring: launcher choice, supervisor, controller, and the sync and interpreter
+     *   of the SSH mode if they apply.
      */
     fun wiring(): Wiring = synchronized(lock) {
         wiring ?: build().also { wiring = it; it.sync?.start(); it.interpreter?.start(); it.controller.start() }
@@ -144,7 +147,8 @@ class CaluProjectService(private val project: Project, private val scope: Corout
      *
      * The settings that the person saves count as approved for launching calu in this IDE: the
      * function records the approval in `calu-approvals.xml`, so calu starts with them without the
-     * approval dialog.
+     * approval dialog. The file keeps only the newest `MAX_APPROVALS` approvals: after that many
+     * later approvals, an older one asks again.
      *
      * @param dto The new settings.
      */

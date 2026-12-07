@@ -256,7 +256,7 @@ async def test_a_whole_rule_list_is_replaced_from_its_file_form(db_url: str, tmp
 
 
 async def test_a_projects_network_policy_shapes_the_sandbox(db_url: str) -> None:
-    """D39: the column was inert until now — a session must actually get the policy."""
+    """D39: until now the column had no effect. A session must actually get the policy."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")

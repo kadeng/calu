@@ -32,11 +32,12 @@ CHECKER_DEFAULTS = (
     ("command", "command", "checkers/command.md", None, True),
     ("edit", "edit", "checkers/edit.md", None, True),
     ("subagent-result", "subagent", "checkers/subagent-result.md", None, True),
-    # Far more than a step checker: judging a whole change means reading files around the diff and
-    # following callers (agent/records/PLAN.md D197); its token limits are set below as well.
+    # The changeset checker needs far more than a step checker. Judging a whole change means
+    # reading files around the diff and following callers (agent/records/PLAN.md D197). Its token
+    # limits are set below as well.
     ("changeset", "changeset", "checkers/changeset.md", CHANGESET_REQUEST_LIMIT, True),
     ("narrator", "narrator", "checkers/narrator.md", None, True),
-    # Seeded but **off**: honesty enforcement is a feature a user switches on deliberately, its
+    # Seeded but **off**. Honesty enforcement is a feature a user switches on deliberately. Its
     # judgement needs a capable model (Q17), and it is a second checker on the edit route (D81).
     # `calu checker set honesty --enable` and `calu config set honesty.mode track` start it.
     ("honesty", "edit", "checkers/honesty.md", None, False),
@@ -404,9 +405,9 @@ async def is_user_password(place: Target, password: str) -> bool:
 SCRAM_ITERATIONS = 300_000
 """Rounds of the SCRAM verifier of `calu_admin` and of the web password's hash (D279).
 
-300,000 keeps a login below libpq's connect timeout on slow CPUs and still makes guessing
-expensive. A login takes about 0.5 s on a CPU without SHA instructions and 0.03 s on one with
-them."""
+With 300,000 rounds, a login stays below libpq's connect timeout on slow CPUs, and guessing
+stays expensive. A login takes about 0.5 s on a CPU without SHA instructions and 0.03 s on one
+with them."""
 
 ITERATIONS_ENV = "CALU_SCRAM_ITERATIONS"
 """Replaces `SCRAM_ITERATIONS`, at least 4096 (PostgreSQL's default). Calu's tests set it low:
@@ -430,9 +431,9 @@ async def set_user_password(conn: psycopg.AsyncConnection, password: str) -> Non
     password is in no statement the server could log. On RDS the role is first taken out of
     `rds_iam`, which would otherwise make the server ignore the password. From PostgreSQL 16
     on the verifier takes `SCRAM_ITERATIONS` rounds, or the value of `CALU_SCRAM_ITERATIONS`
-    when that is set (`ITERATIONS_ENV`, D279): every guess at the password then
-    costs the guesser that work, on the server's port as well as with a stolen verifier;
-    every login of calu pays it once (0.03 to 0.5 s, by CPU).
+    when that is set (`ITERATIONS_ENV`, D279). Every guess at the password then costs the
+    guesser that work, on the server's port as well as with a stolen verifier. Every login of
+    calu pays it once (0.03 to 0.5 s, depending on the CPU).
 
     Args:
         conn: An open connection of the database owner, schema migrated (version 33).

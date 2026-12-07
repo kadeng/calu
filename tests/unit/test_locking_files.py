@@ -256,6 +256,7 @@ def test_entries_of_ended_processes_and_reused_ids_are_not_alive() -> None:
 def test_a_zombie_counts_as_ended_and_a_process_that_cannot_be_read_as_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Starts a `sleep 30` child process, kills it and reads its state from /proc."""
     child = subprocess.Popen(["sleep", "30"])
     try:
         found = filelocks._proc_stat(child.pid)
@@ -330,7 +331,7 @@ def test_the_owner_is_compared_with_the_file_system_uid(
 ) -> None:
     """The owner, 2026-11-26: every step of a root `calu serve --user` session was refused
     with "the lock directory ... belongs to another user". After `asuser.enter` the process
-    keeps euid 0 while its file access, and the directory it creates, are the user's."""
+    keeps euid 0. Its file access, and the directory it creates, are the user's."""
     status = tmp_path / "status"
     status.write_text("Name:\tpython\nUid:\t0\t0\t0\t1000\nGid:\t0\t0\t0\t1000\n")
     assert filelocks._file_uid(status) == 1000
@@ -394,6 +395,8 @@ def test_a_failed_write_leaves_no_hold_that_nobody_knows_of(
 def test_a_change_gives_up_when_another_process_keeps_the_flock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Holds the mutex file's flock through a second file descriptor of this process, as another
+    process would, and checks that a change gives up within the flock wait."""
     space = FileLockSpace(tmp_path / "locks")
     monkeypatch.setattr(filelocks, "FLOCK_WAIT_S", 0.2)
     fd = os.open(space.mutex_path, os.O_RDWR | os.O_CREAT, 0o600)

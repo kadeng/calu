@@ -143,9 +143,9 @@ class Recorder:
 
         A session that cannot write is one nobody can watch or unblock: its steps and its
         escalations do not reach the database, and the fleet shows it as gone (D56). A single
-        failure is tolerated, because a network hiccup must not end an overnight run; the
-        `config.store_failures_before_stop`-th in a row stops the session, which gives the
-        machine back and leaves the conversation resumable.
+        failure is tolerated, because a network hiccup must not end an overnight run. The
+        `config.store_failures_before_stop`-th failure in a row stops the session. That gives
+        the machine back and leaves the conversation resumable.
 
         Args:
             what: What was attempted, for the message.
@@ -188,7 +188,8 @@ class Recorder:
     async def add_step(self, step: Step) -> int | None:
         """Record a tool call in the database before it is checked.
 
-        When the row is stored, the step's start time is added to `step_times`, and the call's
+        The row holds the project's HEAD commit, which `git_head` reads. When the row is stored,
+        the step's start time is added to `step_times`, and the call's
         `PerCall` gets the row id and the step's sequence number. When the row cannot be
         stored, the failure is reported and counted (`failed`), and none of this happens: the
         step is still checked, but it has no history and does not appear in `step_times`.
@@ -248,7 +249,8 @@ class Recorder:
             checker: Checker type name.
 
         Returns:
-            The version from the database, or 0 if the definition is built in.
+            The version from the database, or 0 if the database has no definition under that
+            name.
         """
         definition = self._checker_types().get(checker)
         return definition.version if definition else 0
@@ -261,7 +263,9 @@ class Recorder:
         and `calu checker stats` and `calu checker misses` could not tell them apart.
 
         Args:
-            checker: The checker that ran; its name and version go into the row.
+            checker: The checker that ran; its name goes into the row, and its version too. The
+                version is 0 when the database has no definition under that name, so the row
+                then does not say which definition ran.
             route: Its route value. It is not used and does not go into the row.
             outcome: What the call returned and cost.
 
@@ -319,6 +323,9 @@ class Recorder:
     def finish_time(self, tool_use_id: str) -> None:
         """Note that a tool call ended, so its time window is closed.
 
+        Side effects: closes the step's window in `step_times` and drops the call's record once
+        nothing is left in it.
+
         Args:
             tool_use_id: Claude's id of the call; an unknown id is ignored (its step may have
                 fallen out of the kept window).
@@ -355,6 +362,6 @@ def model_name(model: object) -> str:
         model: A Pydantic AI model string or `Model` instance.
 
     Returns:
-        The string itself, or the instance's `model_name`.
+        The string itself, or the instance's `model_name` if it has one, else its text form.
     """
     return model if isinstance(model, str) else str(getattr(model, "model_name", model))

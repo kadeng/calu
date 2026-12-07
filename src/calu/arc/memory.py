@@ -285,6 +285,8 @@ class MemoryArcStore:
     ) -> Member:
         """Join a conversation or a person into a channel (`ArcStore.join`).
 
+        An archived channel is opened again by the join.
+
         Args:
             channel: The channel's name.
             nick: The member's nick.
@@ -500,6 +502,9 @@ class MemoryArcStore:
     async def unread(self, member: Member, limit: int) -> tuple[list[Message], int]:
         """Read the messages after a member's `read_through` (`ArcStore.unread`).
 
+        Messages the member posted itself are left out. Direct messages are included only
+        when the member sent or received them.
+
         Args:
             member: The member.
             limit: The most messages to return.
@@ -580,7 +585,7 @@ class MemoryArcStore:
         )
 
     async def archive(self, channel: str, *, by: str) -> Channel:
-        """Archive a channel (`ArcStore.archive`).
+        """Archive a channel (`ArcStore.archive`) and take every open member out of it.
 
         Args:
             channel: The channel's name.
@@ -603,7 +608,11 @@ class MemoryArcStore:
         return room
 
     async def prune(self, keep_days: int) -> int:
-        """Remove what is older than the time messages are kept (`ArcStore.prune`).
+        """Remove the messages older than `keep_days` (`ArcStore.prune`).
+
+        Also removes the memberships that ended before the cutoff, the archived channels
+        that ended before it and have no message left, and the memberships of the channels
+        that are removed.
 
         Args:
             keep_days: How many days messages are kept.

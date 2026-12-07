@@ -2,8 +2,8 @@
 
 A comment is injected as a user message, so this text is what Claude acts on: the path, which
 lines, the code as it was and as it is, and the person's words. The line labels are the part
-worth pinning -- "line 7" and "lines 7-9" read differently, and a selection that maps to
-nothing on the other side has no lines at all, which has to say so rather than claim line 0.
+worth pinning: "line 7" and "lines 7-9" read differently. A selection that maps to nothing on
+the other side has no lines at all. The text has to say so, not claim line 0.
 """
 
 from calu.comments.format import format_comment

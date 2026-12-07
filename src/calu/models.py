@@ -13,7 +13,8 @@ Every checker, the narrator, the summarizer and the honesty reviewer run through
 get the same code tools. The `claude` CLI runs only the main coding agent: the `claude:` model
 type that ran checks through it was removed (agent/records/PLAN.md D258).
 
-Models are created lazily by Pydantic AI only when called, so resolving needs no API key.
+Resolving a model does not fail without an API key: a provider that refuses to be built leaves the
+model string as it is (`resolve_model`).
 
 `run_bounded` runs an agent with a cap on the length of each answer and one retry, for all
 models: a model that repeats itself without end, or reasons at great length, would otherwise
@@ -21,8 +22,8 @@ cost time and tokens and end the run with `UsageLimitExceeded`. It also gives th
 `OUTPUT_RETRIES` chances to correct a structured answer that does not validate, and logs the
 rejected answers when it runs out of them, since nothing else keeps them. A request the
 provider refused (`ContentFilterError`, e.g. Anthropic's `stop_reason: "refusal"`) is written
-whole to the refusal file of `calu.logfile` (`record_refusal`), so that what triggered it can be
-studied later; the log gets one line that names the file.
+whole to the refusal file of `calu.logfile` (`record_refusal`). That keeps what triggered the
+refusal for a later study. The log gets one line that names the file.
 
 Importing this module sets `PYDANTIC_AI_NO_BANNER=1` unless the variable is set already:
 Pydantic AI otherwise prints an advertisement for its observability service into the terminal
@@ -69,10 +70,10 @@ MISTRAL_EU_BASE_URL = "https://api.eu.mistral.ai"
 MAX_ANSWER_TOKENS = 8_000
 """Default cap on the output tokens of one model answer (thinking included on most providers).
 
-Measured on a reasoning model: with 4000, a checker judging an obfuscated command reproducibly spent
-the whole cap on thinking and never wrote a decision, which escalates the step with "the checker
-failed" instead of deciding it (agent/records/PLAN.md D72). `CheckerConfig.max_tokens` overrides it
-per checker."""
+Measured on a reasoning model: with 4000, a checker judging an obfuscated command reproducibly
+spent the whole cap on thinking. It never wrote a decision, so the step escalated with "the
+checker failed" instead of being decided (agent/records/PLAN.md D72). `CheckerConfig.max_tokens`
+overrides it per checker."""
 
 OUTPUT_RETRIES = 2
 """How often one run asks the model again for an answer that failed validation (wrong shape,
@@ -124,8 +125,9 @@ async def run_bounded[T](
         The result of the first run that finished within the limits.
 
     Raises:
-        UnexpectedModelBehavior: If the answer of the second run was cut off as well
-            (`IncompleteToolCall` is one such error).
+        UnexpectedModelBehavior: At once, if the first run fails with it and the error is not a
+            cut-off answer; or, from the second run, whatever its cause (a cut-off answer,
+            `IncompleteToolCall` among them, or output retries that ran out).
         UsageLimitExceeded: If the second run exceeded `usage_limits` as well.
         Exception: Any other error of `agent.run`, raised at once (no retry).
     """
@@ -468,15 +470,18 @@ def cache_settings(model: str | Model, key: str) -> ModelSettings:
 def resolve_model(model: str | Model) -> str | Model:
     """Return the model to pass to Pydantic AI for a configured model.
 
-    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models.
+    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, and `AWS_REGION` and
+    `AWS_DEFAULT_REGION` for an EU Bedrock inference profile ("bedrock:eu.anthropic.claude..."),
+    which it calls from an EU region when neither is set. For Claude on Bedrock it turns thinking
+    off.
 
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.
 
-    A provider that refuses to be built — Mistral's, for example, raises when no API key is set
-    — leaves the string unchanged and logs a warning, so that resolving a model never stops a
-    session from starting. The failure then happens at the first check of that checker, where it
-    becomes an ESCALATE whose reason names the error and a human decides. `calu.preflight` warns
+    A provider that refuses to be built (Mistral's, for example, raises when no API key is set)
+    leaves the string unchanged and logs a warning. So resolving a model never stops a session
+    from starting. The failure then happens at the first check of that checker, where it
+    becomes an ESCALATE whose reason names the error, and a human decides. `calu.preflight` warns
     about the missing key at every start.
 
     Returns:

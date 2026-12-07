@@ -2,9 +2,9 @@
 // classes.hpp: a height field in two pages over a still picture.
 //
 // The original ran the field at the picture's size, one step per frame. Here the field has
-// half the picture's width and height (so a wave is twice as long on screen) and drops twice
-// as high, and it takes one step every STEP_FRAMES frames (so the waves travel more slowly);
-// the frames in between show the two newest pages blended, so the motion stays smooth at 60
+// half the picture's width and height, so a wave is twice as long on screen. A drop is twice
+// as high. A step takes place every STEP_FRAMES frames, so the waves travel more slowly. The
+// frames in between show the two newest pages blended, so the motion stays smooth at 60
 // frames per second.
 //
 //   each step:   rain    every 0 to 14 steps a disc of radius 25 field cells is set to

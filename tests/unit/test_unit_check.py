@@ -79,8 +79,8 @@ TOP_F_G = ("", "f", "g")
 
 def test_a_file_without_a_plan_is_one_task_and_a_file_with_one_a_task_per_unit():
     """A file with a plan gets an honesty task for each unit to judge, with the unit's own
-    text, and then a contract question for each unit to ask about, with both own texts. It
-    gets no task about the file as a whole, also when it is shown as a diff."""
+    text. It then gets a contract question for each unit to ask about, with both own texts.
+    It gets no task about the file as a whole, also when it is shown as a diff."""
     batch = [changed("a.py"), changed("b.py", "-a\n+b\n", whole=False)]
     plans = {"b.py": plan_of("b.py", ("f", ""), (("f", "old f", "new f"),))}
     tasks = tasks_of(batch, plans)
@@ -106,7 +106,8 @@ def test_a_plan_that_asks_nothing_makes_no_task():
 
 def test_a_file_shown_as_a_diff_gets_a_task_that_asks_for_changed_contracts():
     """After the honesty tasks, each file shown as a diff has one task that asks which of
-    its contracts changed. A file shown whole has none."""
+    its contracts changed. A file shown whole has none unless it has a known change (see
+    the next test)."""
     batch = [changed("new.py"), changed("old.py", "-a\n+b\n", whole=False)]
     tasks = tasks_of(batch)
     assert [(t.file.path, t.contracts) for t in tasks] == [
@@ -190,9 +191,9 @@ def test_the_answer_to_a_question_about_one_unit_is_kept_by_unit():
 
 
 async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(tmp_path: Path):
-    """A new file, and two files shown as diffs, one with a plan for two units: six
-    requests (four honesty tasks, a contract question about one unit, a contract task
-    about a file). All begin with the same text, which shows the three files, and each
+    """The batch has a new file and two files shown as diffs, one with a plan for two units.
+    It makes six requests (four honesty tasks, a contract question about one unit, a contract
+    task about a file). All begin with the same text, which shows the three files, and each
     ends with its own task. The result names the dishonest unit, the answer about the
     asked unit, and the changed contract of the file without a plan."""
     seen: list[str] = []

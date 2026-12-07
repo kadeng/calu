@@ -1,8 +1,8 @@
 """What the context builder drops when a checker's context grows too long.
 
 The unfolded turns and the running turn are capped at `ContextConfig.max_recent_chars`. What
-gets dropped decides what a checker judges a step on, so the two truncations say so in the text
-rather than leaving a shorter context that looks complete: the earlier steps of the running
+gets dropped decides what a checker judges a step on. So the two truncations say so in the
+text, and do not leave a shorter context that looks complete: the earlier steps of the running
 turn, and the oldest completed turns.
 """
 
@@ -118,9 +118,9 @@ def test_the_limit_is_100k_characters_by_default() -> None:
 @pytest.mark.anyio
 async def test_outgrowing_the_limit_folds_early_as_many_turns_as_it_takes(tmp_path: Path) -> None:
     """D272: when the unfolded turns and the running turn outgrow the limit, a fold is due
-    long before `fold_every` turns, and it takes the fewest oldest turns that bring the
-    context under the limit, so nothing has to be dropped; the folded users' words stay
-    verbatim in the chat summary."""
+    long before `fold_every` turns. It takes the fewest oldest turns that bring the context
+    under the limit, so nothing has to be dropped. The folded users' words stay verbatim in the
+    chat summary."""
     from pydantic_ai.models.test import TestModel
 
     context = ContextBuilder(

@@ -92,7 +92,8 @@ async def leave_foreign_worktree(root: Path) -> None:
 
     The worktree `old` branches off the first commit and commits `src/extra.py`, which no
     one reviewed. Then `main` gets a commit of its own. Only `main`'s HEAD is certified by
-    `session_on`, so the worktree's baseline would be the first commit, certified here.
+    `session_on`. The caller certifies the first commit, the worktree's baseline, with
+    `certify_first`.
 
     Side effects: creates the worktree and two commits.
 
@@ -216,7 +217,7 @@ async def test_a_foreign_worktree_stays_out_of_a_session_that_never_uses_it(repo
 
 async def test_a_foreign_worktree_enters_the_state_once_a_step_works_there(repo: Path) -> None:
     """The same worktree. A test run in the main checkout passes; a test run in the worktree
-    makes it part of the state. D251's rule then applies: the run waits for the review of
+    makes it part of the state. D251's rule then applies. The run waits for the review of
     the worktree, which finds the dishonest file."""
     await leave_foreign_worktree(repo)
     seen: list[str] = []
@@ -644,8 +645,8 @@ def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -
 
 
 def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path) -> None:
-    """Section 8 names a gap. A content this session verified, staged while the working file
-    holds the settled content, counted as reviewed. It no longer does."""
+    """Section 8 names a gap. A content this session verified counted as reviewed when it was
+    staged while the working file held the settled content. It no longer does."""
     state = staged_case(repo, "# staged\n", "# working\n")
     state.trusted_hashes = {sha("# working\n"): "check"}
     state.shared.verified_blobs[hash_bytes(b"# staged\n").blob] = "check"
@@ -678,9 +679,10 @@ def age(root: Path) -> None:
     """Make every file below a directory look unchanged for long enough.
 
     The honesty state remembers what it read from a file only when the file's last change
-    is `calu.honesty.SETTLE_NS` old. The function sets each file's access and modification
-    time 10 s into the past. The status change time cannot be set, so the function then
-    waits until that one is old enough, too.
+    is `calu.honesty.SETTLE_NS` old. The function sets the access and modification time of
+    each file below the directory 10 s into the past, except files below a `.git` entry.
+    The status change time cannot be set, so the function then waits until that one is old
+    enough, too.
 
     Args:
         root: The directory.

@@ -42,9 +42,9 @@ import org.junit.runner.RunWith
 private const val HOST_KEY = "SHA256:Zm9yIHRoZSB0ZXN0cyBvZiB0aGUgc2NyZWVucw"
 
 /**
- * The app's activity, its watch service and its Android notifications, against a scripted
- * server: the real [MainActivity] shows a controller the test put into [CaluApp], and the
- * notifications are read back from Android.
+ * The test runs the app's activity, its watch service and its Android notifications against a
+ * scripted server. The real [MainActivity] shows a controller that the test put into
+ * [CaluApp], and the notifications are read back from Android.
  */
 @RunWith(AndroidJUnit4::class)
 class NotificationsTest {
@@ -60,6 +60,10 @@ class NotificationsTest {
     private lateinit var controller: Controller
     private lateinit var activity: ActivityScenario<MainActivity>
 
+    /**
+     * Grants the notification permission, cancels the app's notifications, trusts the test
+     * host and starts the app connected to the scripted server.
+     */
     @Before
     fun startTheAppOnline() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -72,6 +76,7 @@ class NotificationsTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.TAB_WAITING).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Disconnects, closes the activity, stops the test's scope and cancels the app's notifications. */
     @After
     fun endTheApp() {
         instrumentation.runOnMainSync { controller.disconnect() }
@@ -90,7 +95,7 @@ class NotificationsTest {
         return null
     }
 
-    /** Wait until [condition] holds, at most 5 s. */
+    /** Wait until [condition] holds, at most 5 s; fail the test with [what] if it does not. */
     private fun eventually(what: String, condition: () -> Boolean) {
         repeat(50) {
             if (condition()) return

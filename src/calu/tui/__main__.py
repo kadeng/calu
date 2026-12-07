@@ -1,9 +1,9 @@
 """The full-screen client on a scripted session: `python -m calu.tui [scenario]`.
 
-No calu process, no Claude and no database are involved: the client is attached to
-`calu.tui.fake.FakeSession`, which first replays the scenario as history and then answers the
-requests the client sends (a message is queued, a decision resolves the escalation, a side
-question gets a scripted answer). For looking at the client and for work on it.
+No calu process, no Claude and no database are involved. The client is attached to
+`calu.tui.fake.FakeSession`. It first replays the scenario as history, then answers the
+requests the client sends: a message is queued, a decision resolves the escalation, a side
+question gets a scripted answer. It serves to look at the client and to work on it.
 """
 
 import sys

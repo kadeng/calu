@@ -606,8 +606,8 @@ def harden() -> None:
     See agent/records/PLAN.md D163.
 
     The official image trusts connections from inside the container, so `docker exec <container>
-    psql -U calu_owner` gets in without a password -- for any program of the user that may use
-    Docker, Claude's included, and with the owner's rights. New volumes are created without
+    psql -U calu_owner` gets in without a password. Any program of the user that may use Docker,
+    Claude's included, can do that, with the owner's rights. New volumes are created without
     trust (`POSTGRES_INITDB_ARGS` in the compose file); this converts a volume created before,
     in place, and is a no-op afterwards. calu's own connections come through the published port,
     which already uses `scram-sha-256`, so nothing of calu's changes. Measured on postgres:18:

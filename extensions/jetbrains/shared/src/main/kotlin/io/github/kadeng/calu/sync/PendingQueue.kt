@@ -111,7 +111,7 @@ class PendingQueue {
          *
          * @param text the stored text.
          * @return a queue with the same entries in the same order.
-         * @throws IllegalArgumentException if a line does not start with `S` or `D` and a tab.
+         * @throws IllegalArgumentException if a line is not `S` or `D`, a tab and a path.
          */
         fun decode(text: String): PendingQueue {
             val queue = PendingQueue()

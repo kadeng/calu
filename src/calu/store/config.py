@@ -2,9 +2,9 @@
 
 Everything that steers the checkers lives in the database, out of reach of Claude Code and of
 the commands it runs. A session loads it once at start and reloads it when the database
-announces a change. The announcement is a hint, not the only path: `reload_loop` also re-reads
-the rows every `RECONCILE_S` seconds and applies them if they differ from what it loaded last,
-and it retries a reload that failed:
+announces a change. The announcement is a hint, not the only path. `reload_loop` also re-reads
+the rows every `RECONCILE_S` seconds and applies them if they differ from what it loaded last.
+It retries a reload that failed:
 
     config rows  (scope "global", then "project", key "settings")  ─┐
     checker_types rows (enabled)                                   ─┼─► ProjectSettings
@@ -151,7 +151,7 @@ class ConfigStore:
 
     Every `load` reads the current rows; a session keeps the `ProjectSettings` it last loaded.
     Besides the connection, the workspace and the project name, the store remembers a
-    fingerprint of the rows of its last successful `load`, which `reload_loop` uses to tell
+    fingerprint of the rows of its last successful `load`. `reload_loop` compares it to tell
     whether a periodic re-read found a change.
     """
 

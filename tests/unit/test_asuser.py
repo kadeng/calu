@@ -3,8 +3,9 @@
 The switch itself needs root and is measured in a container (`scripts/manual/smoke_privileged.sh`,
 `spike_fs_identity.py` in the branch `archive/spikes`). These tests write only below
 `tmp_path` and print nothing.
-Two of them read outside it: one looks up the real user and home in the system's user database,
-and one stats `/usr/bin/env`.
+Three of them read outside it: one looks up the real user and home in the system's user database,
+one stats `/usr/bin/env`, and one stats the installation's calu command, Python and `asuser`
+module, which the sudo check reads.
 """
 
 import argparse
@@ -166,7 +167,7 @@ def test_as_root_the_user_must_be_named(monkeypatch):
 
 
 def test_root_uses_the_system_directories_and_keeps_only_one_it_chose_without_sudo():
-    """Three cases of `use_system_directories`:
+    """`use_system_directories` has three cases:
 
     - root through sudo: both directories become the system's, also one that was set (it
       may be the invoking user's);
@@ -276,7 +277,7 @@ def test_without_a_user_entry_settings_use_the_typed_user_password(tmp_path, mon
 
 
 def test_threads_that_are_just_ending_are_waited_for_before_the_switch():
-    """What the first `calu attach --sudo` hit: a worker thread of a closed event loop."""
+    """The first `calu attach --sudo` hit a worker thread of a closed event loop."""
     import threading
     import time
 

@@ -1105,8 +1105,8 @@
   // ------------------------------------------------------------------ the usage panel
 
   // One request (`usage.panel`) gives the limits calu stored from Claude Code's reports, each
-  // with when it came, and Claude Code's own /usage, which the session reads without a turn:
-  // nothing of it is recorded or shown to the checkers.
+  // with when it came. It also gives Claude Code's own /usage, which the session reads without
+  // a turn. Nothing of it is recorded or shown to the checkers.
   const LIMIT_WORDS = {
     five_hour: "5-hour", seven_day: "weekly", seven_day_opus: "weekly Opus",
     seven_day_sonnet: "weekly Sonnet", overage: "extra usage",
@@ -1278,8 +1278,8 @@
 
   // ------------------------------------------------------------------ the message form
 
-  // Images for the next message: chosen with the file input or pasted into the text. They
-  // are sent with the message as base64 and reach Claude with it; the limits are the ones
+  // The images of the next message are chosen with the file input or pasted into the text.
+  // They are sent with the message as base64 and reach Claude with it. The limits are the ones
   // the session enforces (protocol/messages.py).
   const MAX_IMAGES = 4;
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;

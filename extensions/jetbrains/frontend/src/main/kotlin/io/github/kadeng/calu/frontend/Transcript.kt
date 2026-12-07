@@ -12,7 +12,7 @@
  * The transcript of a session that ended (`transcriptEnded`: the server stopped) stays readable,
  * drawn faded under a line "Session ended"; its open cards are one line each.
  *
- * The reducer copies on write, so "unchanged" is an identity comparison per item: a session of
+ * The reducer copies on write, so "unchanged" is an identity comparison per item. A session of
  * a thousand items costs a thousand reference comparisons per event and one changed row.
  * Components are created once and changed in place; a streamed text changes one text pane.
  * All functions here must be called on the EDT.
@@ -71,7 +71,10 @@ import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.plaf.LayerUI
 
-/** Longest detail text a row shows when expanded; the rest is reachable through "Copy details". */
+/**
+ * A row shows at most this many characters of its detail when expanded. The rest is reachable
+ * through "Copy details".
+ */
 const val MAX_DETAIL_CHARS: Int = 20_000
 
 /** What rows ask their surroundings to do. */
@@ -293,8 +296,8 @@ class RowView(private val host: RowHost) : JPanel(BorderLayout()) {
     }
 
     /**
-     * Build the line of a checker's remark: the checker's name as a link to its instructions,
-     * its decision as a chip, and the wrapped text below.
+     * Build the line of a checker's remark: the checker's name, a link to its instructions when
+     * the checker has a route, its decision as a chip, and the wrapped text below.
      *
      * @param m The model of a "checker" row.
      * @return The component, indented below the step it belongs to.
@@ -321,6 +324,8 @@ class RowView(private val host: RowHost) : JPanel(BorderLayout()) {
      *
      * A left click runs the row's action, or expands the detail if there is none; the arrow
      * always expands. A right click opens the menu (expand, copy, the tool's own entries).
+     * Below the line, the honesty checker's status of each file the step changes is shown as
+     * small lines.
      *
      * @param m The model.
      * @return The line's component.
@@ -611,7 +616,8 @@ class TranscriptView(private val host: RowHost) {
 
     /**
      * Draw the rows of a tab (see the file comment for what is left alone). Keeps the scroll
-     * position, except that a view at its end stays at the end.
+     * position, except that a view at its end stays at the end. A row carries the held mark only
+     * while its session has not ended (`heldTools` is empty for an ended transcript).
      *
      * @param state The view state.
      * @param tab The tab's key.
@@ -641,7 +647,7 @@ class TranscriptView(private val host: RowHost) {
             val dropped = if (ids.isEmpty()) -1 else order.indexOf(ids[0])
             val kept = if (dropped >= 0) order.size - dropped else -1
             if (dropped >= 0 && kept <= ids.size && order.subList(dropped, order.size) == ids.subList(0, kept)) {
-                // Rows left at the start (the bound on items), rows were added at the end.
+                // Rows were dropped at the start (the bound on items), and new rows were added at the end.
                 repeat(dropped) { list.remove(0) }
                 for (id in order.subList(0, dropped)) { views.remove(id); drawn.remove(id) }
                 for (id in ids.subList(kept, ids.size)) list.add(view(id))

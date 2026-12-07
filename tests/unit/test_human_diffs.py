@@ -1,8 +1,8 @@
 """The user's own edits in the IDE, recorded as diffs (agent/records/PLAN.md D253).
 
-The module's parts (diff, file layout, `.gitignore`, cleanup), the session's request
-`human_diffs.add` (setting, git-tracked files only, calu's own output left out) and the
-guards (Claude's writes into the directory, write sets).
+The tests cover the module's parts (diff, file layout, `.gitignore`, cleanup), the session's
+request `human_diffs.add` (setting, git-tracked files only, calu's own output left out) and
+the guards (Claude's writes into the directory, write sets).
 """
 
 import os

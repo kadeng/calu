@@ -110,7 +110,9 @@ export class Pane implements vscode.Disposable {
 
   /**
    * Make the pane and start it: the host subscribes to the bridge, and the bridge starts in
-   * the background if the pane has a folder.
+   * the background if the pane has a folder. While the server is stopped, the host's timer
+   * asks `ide.status` for it, which starts a few programs (`claude --version`, a sandbox
+   * test).
    *
    * @param folder The root folder; `undefined` for the pane of a window without a folder.
    * @param ref The folder as the tabs name it (`NO_FOLDER` without a folder).
@@ -220,7 +222,8 @@ export class PaneGroup implements vscode.Disposable {
   /**
    * Make the panes of the workspace's folders now, and follow later changes of the folders
    * and of the active editor. Registers the provider of the view `calu.chat` and the
-   * listeners; all are disposed with the group.
+   * listeners; all are disposed with the group. An accepted password unlocks the other
+   * locked bridges (`unlockWaiting`).
    *
    * @param deps What the panes need from `extension.ts`.
    */
@@ -333,8 +336,9 @@ export class PaneGroup implements vscode.Disposable {
   // ---------------------------------------------------------------- the pane in view
 
   /**
-   * Take a new pane in view and pin, save them in the workspace state, and tell the shell, the
-   * chats whose visibility changed, and `deps.onStateChange` (with the pane in view).
+   * Take a new pane in view and pin. If either changed, save both in the workspace state. Then
+   * tell the shell, the chats whose visibility changed, and `deps.onStateChange` (with the pane
+   * in view).
    *
    * @param next The new state.
    * @returns Nothing.
@@ -586,9 +590,10 @@ export class PaneGroup implements vscode.Disposable {
   // ---------------------------------------------------------------- passwords
 
   /**
-   * After a password was accepted: unlock, with that password and without a prompt, every
-   * running bridge that is locked and has not tried it yet (design section 3: one prompt for
-   * all bridges). Each such pane then connects to its folder's session.
+   * After a password was accepted: call `ChatHost.unlock` for every running bridge that is
+   * locked and has not tried the held password yet (design section 3: one prompt for all
+   * bridges). Each such call joins the open prompt or opens one (`BridgeCore.unlock`), and the
+   * pane connects to its folder's session once it holds a login.
    *
    * @returns Nothing.
    */

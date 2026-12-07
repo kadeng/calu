@@ -131,6 +131,14 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def store(tmp_path: Path) -> CredentialStore:
+    """A credential store at `tmp_path/calu/credentials.json`, with `TEST_KDF`.
+
+    Args:
+        tmp_path: The test's directory.
+
+    Returns:
+        A store that writes only below the test's directory.
+    """
     return CredentialStore(tmp_path / "calu" / "credentials.json", kdf=TEST_KDF)
 
 
@@ -301,6 +309,15 @@ def _no_change_to_the_machines_containers(monkeypatch: pytest.MonkeyPatch) -> No
     real = local._run
 
     def guarded(args: list[str], env: dict[str, str] | None = None):  # type: ignore[no-untyped-def]
+        """Refuse a change to the machine's Docker, then run `calu.db.local._run`.
+
+        Args:
+            args: The command as a list of words.
+            env: The environment for the command, passed on unchanged.
+
+        Returns:
+            What `calu.db.local._run` returns.
+        """
         refuse(args)
         return real(args, env)
 

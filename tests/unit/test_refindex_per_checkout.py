@@ -62,7 +62,7 @@ def no_kept_folders() -> None:
 
 
 def names(found: Any) -> set[str]:
-    """Name the files of the places a search reported.
+    """Name the files of the unclear places a search reported.
 
     Args:
         found: The `Referrers` of a search.
@@ -187,10 +187,12 @@ async def test_the_users_of_a_changed_unit_come_from_its_own_checkout_only(
 async def test_the_word_search_of_a_checkout_asks_git_about_no_listed_file(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """B4 of `review-honesty-per-checkout.md`. The session's word search takes its files from
-    git's list of files git does not ignore. So with `honesty.exclude_ignored` on it asks
-    git about none of them and runs no `git check-ignore` per file. A hidden file of the list is
-    still left out, and an ignored file is not in the list at all."""
+    """The test covers B4 of `review-honesty-per-checkout.md`.
+
+    The session's word search takes its files from git's list of files git does not ignore.
+    So with `honesty.exclude_ignored` on, it asks git about none of them and runs no
+    `git check-ignore` per file. A hidden file of the list is still left out, and an ignored
+    file is not in the list at all."""
     from calu import honesty as honesty_module
 
     for number in range(5):
@@ -700,8 +702,8 @@ def resolved(index: NavigatorIndex, line: int) -> Resolution:
 
 @pytest.mark.anyio
 async def test_a_definition_in_another_checkout_rules_no_place_out(tmp_path: Path) -> None:
-    """Review finding B3. A worktree's server resolves an import to the main checkout's
-    copy of the unit's file. Such a place stays undecided: it is a use to be judged
+    """The test covers review finding B3. A worktree's server resolves an import to the main
+    checkout's copy of the unit's file. Such a place stays undecided: it is a use to be judged
     (rule 9). A definition in another unit of the index's own checkout rules a place out."""
     with among_checkouts(tmp_path) as index:
         assert resolved(index, IN_MAIN) is Resolution.UNKNOWN
@@ -752,8 +754,8 @@ def symbol(name: str, line: int) -> dict[str, Any]:
 
 
 def test_a_declaration_file_beside_the_units_file_declares_the_unit(tmp_path: Path) -> None:
-    """Review finding S7. A TypeScript server resolves a use of a JavaScript function to
-    the `.d.ts` beside the `.js` file. The declaration of the unit's name there is the
+    """The test covers review finding S7. A TypeScript server resolves a use of a JavaScript
+    function to the `.d.ts` beside the `.js` file. The declaration of the unit's name there is the
     unit. Another declaration of that file, and a declaration file elsewhere, decide
     nothing: the place stays a use to be judged."""
     files = {
@@ -794,9 +796,9 @@ export function run(repo: Repo): void {
 
 @pytest.mark.anyio
 async def test_a_failed_list_of_references_rules_no_place_out(tmp_path: Path) -> None:
-    """Review finding S8. `repo.save('a')` calls `FileRepo.save` through the interface
-    `Repo`, so the server resolves it to the interface's method: another definition. Only
-    the list of references, which follows base methods, shows the use. Here that list fails:
+    """The test covers review finding S8. `repo.save('a')` calls `FileRepo.save` through the
+    interface `Repo`, so the server resolves it to the interface's method: another definition.
+    Only the list of references, which follows base methods, shows the use. Here that list fails:
     `workspace/symbol` answers with an error. The index's own answer is then not complete,
     and the combined index rules out no place. The call stays a use to be judged."""
     files = {"repo.ts": REPO_TS, "user.ts": REPO_USER_TS}
@@ -1013,7 +1015,7 @@ def real_typescript(root: Path, other_roots: tuple[Path, ...] = ()) -> Navigator
 
 @pytest.fixture
 def typescript(tmp_path: Path) -> Any:
-    """A small TypeScript project with a real language server on it.
+    """Build a small TypeScript project with a real language server on it.
 
     Skips the test when no working TypeScript server is installed in `extensions/vscode`.
 
@@ -1043,8 +1045,8 @@ def typescript(tmp_path: Path) -> Any:
 async def test_a_real_typescript_server_sorts_out_what_only_shares_a_name(
     typescript: tuple[Path, NavigatorIndex],
 ) -> None:
-    """The scenario of the design's section 4, with a real server and no model. The word
-    search reports every occurrence of a name. The server is asked at once.
+    """The test runs the scenario of the design's section 4, with a real server and no model.
+    The word search reports every occurrence of a name. The server is asked at once.
 
     - `hidden` is not exported. The function of that name in `other.ts` and its call there
       are dismissed, because the server resolves them to another definition.
@@ -1151,8 +1153,8 @@ async def kept_use(index: NavigatorIndex, unit: Unit, use: Place) -> None:
 async def test_a_worktrees_typescript_server_keeps_a_use_it_resolves_in_the_main_checkout(
     tmp_path: Path,
 ) -> None:
-    """Review finding B3 with a real TypeScript server. The main checkout is a workspace
-    monorepo: `node_modules/@org/lib` links to `packages/lib`. A directory below it stands
+    """The test covers review finding B3 with a real TypeScript server. The main checkout is a
+    workspace monorepo: `node_modules/@org/lib` links to `packages/lib`. A directory below it stands
     for a worktree: it holds the same files and has no `node_modules`. The server of that
     directory resolves `@org/lib` to the main checkout's file. The use of the worktree's
     own `one` stays a use to be judged. No git repository is created."""
@@ -1189,9 +1191,11 @@ async def test_a_worktrees_typescript_server_keeps_a_use_it_resolves_in_the_main
 async def test_a_worktrees_basedpyright_keeps_a_use_it_resolves_in_the_main_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review finding B3 with basedpyright. The main checkout has a virtual environment
-    whose `.pth` file names the main checkout's `lib`, as an editable install does. A
-    directory below it stands for a worktree: it holds the same files and has no environment.
+    """The test covers review finding B3 with basedpyright.
+
+    The main checkout has a virtual environment whose `.pth` file names the main checkout's
+    `lib`, as an editable install does. A directory below it stands for a worktree: it holds
+    the same files and has no environment.
     Its server runs with the main checkout's interpreter first on the path and resolves
     `mypkg.core` to the main checkout's file. The use of the worktree's own `one` stays a
     use to be judged. Creates a virtual environment without pip; no git repository."""

@@ -18,6 +18,7 @@
 #   3. Runs `./gradlew runIdeSplitMode -PlocalIde=/opt/pycharm` in the tmux session `calu-split`
 #      (log: /tmp/gradle-split.log). The IDE's sandbox is ~/work/jb/.intellijPlatform/sandbox;
 #      the logs of the two halves are below it in log_runIdeBackend and log_runIdeFrontend.
+#   With --stop it ends the tmux session and stops the Gradle daemons of the copy.
 #
 # The thin client (JetBrains Client) shows the "JetBrains Team Tools User Agreement" at its
 # first start. This script answers no such dialog: a person reads and decides in the viewer.

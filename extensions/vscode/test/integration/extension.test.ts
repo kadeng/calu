@@ -1,5 +1,5 @@
-// Integration tests in a real VSCode (run by `vscode-test`, see .vscode-test.mjs): the main
-// wiring of the extension against a real `calu ide` and a real calu session.
+// The integration tests run in a real VSCode (`vscode-test`, see .vscode-test.mjs). They check
+// the main wiring of the extension against a real `calu ide` and a real calu session.
 //
 // scripts/prepare-test-workspace.mjs creates the workspace, a `calu` wrapper that sees nothing
 // of the tester's own calu, and test-config.json; the suite starts

@@ -168,8 +168,8 @@ def confined(command: tuple[str, ...], root: Path, own_bin: Path | None = None) 
         own_bin: For a server from the project's own tools (`calu.refindex.servers.locate`):
             the directory it lies in. That directory then comes first on the server's path,
             so that the server finds the project's own interpreter and tools. If it is the
-            `bin` of a Python environment (a `pyvenv.cfg` lies next to it), `VIRTUAL_ENV`
-            names that environment, as if it were activated.
+            `bin` of a Python environment (a `pyvenv.cfg` lies in its parent directory),
+            `VIRTUAL_ENV` names that environment, as if it were activated.
 
     Returns:
         The start as the user calu works for and with `clean_environment`. Inside bubblewrap

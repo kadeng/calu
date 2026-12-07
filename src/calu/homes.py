@@ -5,7 +5,7 @@
     /srv/shop             anything else               /srv/shop
 
 The session user's home is looked up in this machine's user database when the session runs
-on this machine; for a session of another host it is taken to be `/home/<user>` (`/root` for
+on this machine. For a session of another host it is taken to be `/home/<user>` (`/root` for
 root), the usual place, because that host's user database cannot be read from here. Another
 user's home is recognised on this machine only. A client that shows the short form keeps the
 full path where the user can see it (a tooltip, a detail page).

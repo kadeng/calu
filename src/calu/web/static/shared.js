@@ -37,9 +37,9 @@ window.caluShared = (() => {
   }
 
   // Builds the form for the questions of one `AskUserQuestion` call and returns its element.
-  // Each question shows its options as toggle buttons (one may be chosen, or several when the
-  // question allows it) and a field for an answer in the user's own words, which replaces the
-  // chosen options of that question. `onAnswer(text)` is called once with the composed answer:
+  // Each question shows its options as toggle buttons. One may be chosen, or several when the
+  // question allows it. A field takes an answer in the user's own words; it replaces the chosen
+  // options of that question. `onAnswer(text)` is called once with the composed answer:
   // at the click on an option when the call asks exactly one single-choice question, else at
   // "Send the answer" (or Enter in a field), which needs an answer to every question.
   function questionForm(questions, onAnswer) {

@@ -46,14 +46,16 @@ Runner = Callable[[list[str], str | None], subprocess.CompletedProcess[str]]
 exit code). Raises `ContainerError` if the program is missing."""
 
 ROOT_ENV_FILE = "/etc/calu/.env"
-"""calu's env file of root (`calu.asuser.SYSTEM_CONFIG`), where step 5 puts the copy."""
+"""calu's env file of root: calu's directory `calu` in `calu.asuser.SYSTEM_CONFIG`. Step 5
+puts the copy there."""
 
 CLAUDE_INSTALLER = "https://claude.ai/install.sh"
 """Claude Code's own installer, run in the container in step 3a."""
 
 PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl", "tmux": "tmux"}
-"""The distribution package of each program calu installs in a container (the same name in
-apt-get, dnf and apk): step 3a's, and tmux, which `calu container wizard` runs the server in."""
+"""The distribution package of each program that calu installs in a container. The names are
+the same in apt-get, dnf and apk. Step 3a installs them. tmux is there for `calu container
+serve`, which runs the server in it."""
 
 PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat"}
 """How step 3a names the programs of `missing_programs` to a person."""
@@ -470,8 +472,8 @@ class Plan:
 
     steps: tuple[Step, ...]
     notes: tuple[str, ...] = ()
-    """Lines to print: skipped steps, commands to run by hand, the arrangements and the
-    sandbox (sections 5.3 and 5.4)."""
+    """The lines to print cover skipped steps, commands to run by hand, the arrangements and
+    the sandbox (sections 5.3 and 5.4)."""
 
 
 @dataclass(frozen=True)
@@ -728,9 +730,9 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
 def carry_out(plan: Plan, run: Runner, say: Callable[[str], None]) -> None:
     """Run the steps of a plan in order.
 
-    Side effects: everything the steps do. Prints, through `say`, one line per step, the
-    output of the step `calu doctor` (and of any step that fails without stopping), never
-    the standard input of a step.
+    Side effects: everything the steps do. Prints, through `say`, one line per step, and the
+    output of each step that does not stop the join on failure (`calu doctor`), whether it
+    failed or not. It never prints the standard input of a step.
 
     Args:
         plan: `plan_join`.

@@ -383,8 +383,8 @@ def _file_uid(status: Path = Path("/proc/thread-self/status")) -> int:
     """Return the uid the calling thread's file access uses (its file-system uid).
 
     Usually the effective uid. A root `calu serve` that works for a user (`calu.asuser.enter`)
-    keeps the effective uid 0 and sets the file-system uid to the user's: the directories it
-    creates belong to the user, and the lock directory is to be compared with that uid.
+    keeps the effective uid 0 and sets the file-system uid to the user's. The directories it
+    creates belong to the user, so the lock directory is compared with that uid.
 
     Args:
         status: The thread's status file (Linux), whose `Uid:` line lists the real,
@@ -871,11 +871,10 @@ class FileLockSpace(LockSpace):
 
         The pruning removes the entries of processes that ended and the entries of this space
         that it no longer wants (`_mine`), and advances the generations that are due (`_prune`).
-        `change` may add to `_mine` and `_held`; when the change fails (it raises, or the state
+        `change` may add to `_mine` and `_held`. When the change fails (it raises, or the state
         cannot be written), `_mine`, `_held` and `_ended` are put back as they were, and
-        nothing is written. Afterwards the waiting requests of this process are
-        woken: those of `key`, or all of them when `key` is None or the pruning removed an
-        entry.
+        nothing is written. Afterwards the waiting requests of this process are woken. Those
+        of `key` are woken, or all of them when `key` is None or the pruning removed an entry.
 
         Args:
             change: Changes the state in place and returns a result.
@@ -934,7 +933,7 @@ class FileLockSpace(LockSpace):
         return wake
 
     def _prune(self, state: dict[str, Any]) -> bool:
-        """Remove the entries of ended processes and the unwanted ones of this space; grant then.
+        """Remove the entries of ended processes and the unwanted ones of this space, then grant.
 
         The generations advance here as well (see the module docstring):
 

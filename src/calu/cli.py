@@ -275,8 +275,9 @@ def read_password(prompt: str, confirm: bool = False) -> bytearray:
 
 
 _typed: dict[str, str] = {}
-"""`user`: the user password as it was typed in this command, kept until the command ends, so
-that a command that opens both entries (`calu setup`, `calu db migrate`) asks once."""
+"""The user password under the key `user`, as it was typed in this command. It is kept until
+the command ends, so that a command that opens both entries (`calu setup`, `calu db migrate`)
+asks once."""
 
 _admin_place: list[Target] = []
 """The database the last herd command of this process connected to: the login of `calu_admin`
@@ -287,11 +288,12 @@ settings in the database of the session it is attached to."""
 
 
 _held: list[Target] = []
-"""The database login a client that runs as root keeps in memory (`calu attach --sudo`): read
-once from root's store, then used for every later step (minting and revoking tokens,
-switching sessions, changing settings), because after the switch to the user's file identity
-the store cannot be read again, and so that nothing is asked twice (agent/records/PLAN.md D214).
-It is the user login (`calu_admin`, D249, D265). Never written to disk or passed on."""
+"""The database login a client that runs as root keeps in memory (`calu attach --sudo`). It is
+read once from root's store and used for every later step (minting and revoking tokens,
+switching sessions, changing settings). It is kept for two reasons: after the switch to the
+user's file identity the store cannot be read again, and nothing should be asked twice
+(agent/records/PLAN.md D214). It is the user
+login (`calu_admin`, D249, D265). Never written to disk or passed on."""
 
 _hold: list[bool] = []
 """Non-empty while the next credential a herd command loads is to be kept in `_held`."""
@@ -356,9 +358,9 @@ _READ_ONLY_ACTIONS: dict[str, frozenset[str]] = {
     "traces": frozenset({"show"}),
     "keys": frozenset({"list"}),
 }
-"""Per command that works with `_settings_login`: its actions that only read. Every other action
-of these commands, and every other command, counts as a change and is announced on stderr
-(`_announce_change`)."""
+"""Maps each command that works with `_settings_login` to its actions that only read. Every
+other action of these commands, and every other command, counts as a change and is announced
+on stderr (`_announce_change`)."""
 
 
 def _only_reads(args: argparse.Namespace | None) -> bool:
@@ -422,8 +424,8 @@ def _settings_login(store: CredentialStore, args: argparse.Namespace | None = No
 def _root_store_hint(store: CredentialStore) -> str:
     """Say how a calu that was started through sudo gets the invoking user's credentials.
 
-    A root calu keeps its credentials in `/etc/calu` (agent/records/PLAN.md D212), so what the user
-    set up in the own home directory is not seen after `--sudo`.
+    A root calu keeps its credentials in `/etc/calu` (agent/records/PLAN.md D212). What the user
+    set up in their own home directory is not seen after `--sudo`.
 
     Args:
         store: The credential store that lacks the credential.
@@ -893,7 +895,7 @@ def cmd_db_renumber_turns(args: argparse.Namespace, store: CredentialStore) -> N
 
 
 RESET_PHRASE = "yes delete the db"
-"""What `calu db reset` asks the user to type before it deletes anything."""
+"""`calu db reset` asks the user to type this phrase before it deletes anything."""
 
 RESET_MIN_SECONDS = 2.0
 """The least time typing `RESET_PHRASE` may take. A phrase that arrives faster was not typed
@@ -909,7 +911,8 @@ RESET_COUNTS = (
     ("trusted_commits", "trusted commit(s)"),
     ("trusted_files", "trusted file content(s)"),
 )
-"""The tables whose row counts `calu db reset` shows before it asks: (table, what a row is)."""
+"""`calu db reset` shows the row counts of these tables before it asks. Each entry is
+(table, what a row is)."""
 
 
 async def _reset_summary(url: bytearray) -> list[str]:
@@ -1055,7 +1058,7 @@ def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     Run as root (`sudo calu uninstall`) it removes the root installation, root's files and
     those of the user who ran sudo.
 
-    It refuses while `CALU_DB_PROJECT` (`local_db.PROJECT_ENV`) is set: the uninstaller knows
+    It refuses while `CALU_DB_PROJECT` (`local_db.PROJECT_ENV`) is set. The uninstaller knows
     only the default Docker names, so it would remove the real local database and not the
     throwaway one the variable selects.
 
@@ -1167,7 +1170,7 @@ async def _has_checker_types(db: Db) -> bool:
 
 
 VARIANTS = ("docker", "server", "rds-iam")
-"""The values of `calu setup --database`, in the order the question lists them."""
+"""`calu setup --database` takes these values, in the order the question lists them."""
 
 
 def _ask_variant(chosen: str | None) -> str:
@@ -1272,7 +1275,7 @@ def _setup_reader() -> tuple[int, int] | None:
 
     Returns:
         (uid, gid) of the user who ran `sudo calu setup` (`SUDO_UID`, `SUDO_GID`), or None
-        when root ran it without sudo: the file is then root's alone.
+        when root ran it without sudo or through sudo as root: the file is then root's alone.
     """
     uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
     if not uid.isdigit() or not gid.isdigit() or int(uid) == 0:
@@ -1287,7 +1290,8 @@ def _setup_server(args: argparse.Namespace, store: CredentialStore) -> Target:
 
     Side effects: asks on the terminal; copies a CA file given with `--sslrootcert` into the
     credential store's directory as `db-ca.pem` (`_keep_ca_file`); connects to the server
-    to check the login.
+    to check the login; if the server refuses calu's login method and the person agrees to
+    keep the server's own method (`_keep_server_auth`), the returned login uses that method.
 
     Args:
         args: Parsed arguments (`host`, `port`, `dbname`, `user`, `sslmode`, `sslrootcert`,
@@ -1338,7 +1342,8 @@ def _setup_server(args: argparse.Namespace, store: CredentialStore) -> Target:
 
 
 AUTH_REQUIREMENT_ERRORS = ("authentication method requirement", "channel binding")
-"""Parts of libpq's messages when a server does not offer the login method calu requires."""
+"""libpq's error message contains one of these parts when a server does not offer the login
+method calu requires."""
 
 
 def _auth_requirement_refused(message: str) -> bool:
@@ -1357,8 +1362,8 @@ def _keep_server_auth(args: argparse.Namespace, owner: Target, refused: CliError
     """Ask whether an existing server may keep its own login method (D279).
 
     calu's default for a server on another host is SCRAM with channel binding. A server that
-    exists already is configured by its administrator, and calu does not impose its own
-    default on it. calu also does not weaken the login without a person's agreement, because
+    exists already is configured by its administrator. calu does not impose its own default
+    on it, and it does not weaken the login without a person's agreement either, because
     a machine in the middle could cause the same refusal on purpose.
 
     Args:
@@ -1443,8 +1448,9 @@ _SETUP_OPTIONS = (
     ("region", "--region", ("rds-iam",)),
     ("aws_profile", "--aws-profile", ("rds-iam",)),
 )
-"""(attribute, option, variants it applies to) of the `calu setup` options that describe a new
-database. `--sslmode` is not for rds-iam: IAM authentication always uses `verify-full`."""
+"""Each entry is (attribute, option, variants it applies to) of a `calu setup` option that
+describes a new database. `--sslmode` is not for rds-iam: IAM authentication always uses
+`verify-full`."""
 
 
 def _check_setup_options(args: argparse.Namespace, variant: str | None) -> None:
@@ -1488,10 +1494,10 @@ def _check_setup_options(args: argparse.Namespace, variant: str | None) -> None:
 
 
 SANDBOX_KEY = "claude.sandbox.enabled"
-"""The setting `calu setup` asks about (requirement 42)."""
+"""`calu setup` asks about this setting (requirement 42)."""
 
 _TOOL_PACKAGES = {"bwrap": "bubblewrap (bwrap)", "socat": "socat"}
-"""How the setup question names a program of `calu.preflight.SANDBOX_TOOLS`."""
+"""The setup question names a program of `calu.preflight.SANDBOX_TOOLS` with this text."""
 
 
 def sandbox_intro(missing: Sequence[str]) -> str:
@@ -1806,7 +1812,9 @@ def _new_database(args: argparse.Namespace, store: CredentialStore) -> tuple[Tar
         (the owner login, the new user password, possibly empty; the caller wipes it).
 
     Side effects: asks the questions of the variant and the new user password; stores
-    `db-admin`; for the local database, starts its container.
+    `db-admin`; for the local database, starts its container. For an existing server that
+    refuses calu's login method, asks whether to keep the server's own method; the stored
+    login then uses that method instead of calu's.
 
     Raises:
         CliError: On an option that does not apply to the chosen variant
@@ -1908,13 +1916,14 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
         logins of before D265        ──► the old admin password opens `admin` (the owner);
                                          it may be kept as the user password
 
-    Then, on every run: the migrations, the default checkers, the password of the role
-    `calu_admin` (the user password; with an empty one a generated password, kept if the
-    stored `user` login has one already), for a new user password the checker keys of the
-    database encrypted again (`_reencrypt_keys`), the sandbox question (`_apply_sandbox_choice`),
-    the offer to update outdated shipped instructions, and the models. Last, `user` and
-    `db-admin` are stored under the user password (without one if it is empty), the entries
-    of before D265 are removed, and as root the place file is written (`_store_logins`).
+    Then, on every run, it applies the migrations, the default checkers and the password of
+    the role `calu_admin` (the user password; with an empty one a generated password, kept if
+    the stored `user` login has one already). For a new user password it encrypts the checker
+    keys of the database again (`_reencrypt_keys`). It asks the sandbox question
+    (`_apply_sandbox_choice`), offers to update outdated shipped instructions, and handles the
+    models. Last, it stores `user` and `db-admin` under the user password (without one if it
+    is empty), removes the entries of before D265, and as root writes the place file
+    (`_store_logins`).
 
     Without `--checker-model` no model is stored: every checker, the narrator and the
     summarizer then use the default model (`calu.config.default_model`), and a database that
@@ -2201,12 +2210,13 @@ def _store_logins(
     """Finish a setup: store `db-admin` and `user`, remove old entries, write the place file.
 
     Side effects: saves both entries under the user password (without encryption for an
-    empty one); removes the entries of before D265 that the setup started with; as root,
-    writes where the database is to `calu.db.place.PATH`, and, when the user password is
+    empty one) and removes the entries of before D265 that the setup started with. As root,
+    it writes where the database is to `calu.db.place.PATH`, and, when the user password is
     empty, the generated password of `calu_admin` to `calu.db.place.login_path()`. That file
     is readable only by the user who ran `sudo calu setup`, or only by root when root ran
-    the setup without sudo (`_setup_reader`; D279; an empty password is the owner's ruling
-    of 2026-11-18). A failure of the place file is reported and does not fail the setup.
+    the setup itself, without sudo or through sudo as root (`_setup_reader`; D279). The
+    owner's ruling of 2026-11-18 covers the empty password. A failure of the place file is
+    reported and does not fail the setup.
     Prints what was stored and, for an empty password, who can use the login.
 
     Args:
@@ -2347,14 +2357,14 @@ def cmd_credential(args: argparse.Namespace, store: CredentialStore) -> None:
 
 
 LOGIN_ENTRIES = (logins.USER, logins.DB_ADMIN)
-"""The credential entries that hold a database login (`calu.db.target.Target`)."""
+"""These credential entries hold a database login (`calu.db.target.Target`)."""
 
 
 def _set_entry(name: str, store: CredentialStore) -> None:
     """Store a credential entry that arrives as one JSON line on standard input.
 
-    The form `calu container join` uses to hand a dev container its `user` login
-    (`calu.containers.login_entry`): the entry is already encrypted with the user password
+    `calu container join` hands a dev container its `user` login in this form
+    (`calu.containers.login_entry`). The entry is already encrypted with the user password
     of the host, so neither the password nor the login travels in clear text, and nothing is
     asked here. An unprotected entry (a store without a user password) is checked to hold a
     database login when `name` is a login entry. An encrypted one is checked for its fields
@@ -2528,8 +2538,9 @@ def cmd_container(
 
     Raises:
         CliError: If `--yes` and `--no-install` are both given, the database is not calu's
-            local one or holds no database yet, or a step cannot be done
-            (`containers.ContainerError`).
+            local one or holds no database yet, an option that the action needs is missing or
+            contradicts another (`status`, `create`, `add-user`, `install`, `serve`), or a
+            step cannot be done (`containers.ContainerError`).
         CredentialError: On a wrong password.
         local_db.DockerError: If the database cannot be started.
         psycopg.Error: On database errors.
@@ -2621,7 +2632,7 @@ def _container_step(
         sleep: Waits while a server ends.
 
     Raises:
-        CliError: If the options contradict each other.
+        CliError: If an option is missing or the options contradict each other.
         containers.ContainerError: If Docker does not answer or a step cannot be done.
     """
     container_tools.check_docker(run)
@@ -3024,11 +3035,13 @@ def cmd_serve(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Asks for the user password once; every session that `calu start` asks for afterwards
     runs in this process without a further password. The checker keys of the database are
-    decrypted with that password once, at the start (`_database_keys`). With `--web` it also
-    runs `calu web`
-    as its child for as long as it runs (`_start_web_child`, PLAN.md D268): the same login,
-    no second password, the child's lines on the same terminal; it ends with the server. A
-    local database set up to stop with the server (`DockerBlock.stop_with_server`) is stopped
+    decrypted with that password once, at the start (`_database_keys`).
+
+    With `--web` it also runs `calu web` as its child, for as long as it runs
+    (`_start_web_child`, PLAN.md D268). The child gets the same login and asks for no second
+    password, and its lines go to the same terminal. It ends with the server.
+
+    A local database set up to stop with the server (`DockerBlock.stop_with_server`) is stopped
     when it ends, unless other calu processes use it (`_stop_db_after_serve`, D269).
 
     Args:
@@ -3132,10 +3145,12 @@ def _stop_db_after_serve() -> None:
 
 
 WEB_CHILD_READY_S = 60.0
-"""How long `calu serve --web` waits for its `calu web` to take its port and print its address."""
+"""`calu serve --web` waits this many seconds for its `calu web` to take its port and print
+its address."""
 
 WEB_CHILD_STOP_S = 10.0
-"""How long `calu serve --web` waits for its `calu web` to end after SIGTERM before SIGKILL."""
+"""`calu serve --web` waits this many seconds for its `calu web` to end after SIGTERM, and
+then sends SIGKILL."""
 
 
 def _start_web_child(
@@ -3497,8 +3512,9 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
     keys to `calu.run.run_session`, which wipes the login before Claude Code starts.
 
     Args:
-        args: Parsed arguments (`directory`, `project`, `prompt`, `resume`, `fork`,
-            `fork_before_turn`, `model`, `effort`, `batch`, `secure`, `insecure`).
+        args: Parsed arguments (`directory`, `project`, `prompt`, `prompt_file`, `resume`,
+            `fork`, `fork_before_turn`, `continue_last`, `model`, `effort`, `batch`,
+            `background_timeout`, `socket`, `user`, `sudo`, `secure`, `insecure`).
         store: The credential store.
 
     Raises:
@@ -3723,7 +3739,7 @@ def _pick_session(rows: list[herd.SessionRow], hint: str | None) -> herd.Session
         )
     # The nearest project directory wins: a session of a subproject is meant before the
     # session of the directory above it. Every candidate contains `here`, so of two candidate
-    # directories one contains the other and the deepest is unique -- what can be left over is
+    # directories one contains the other, and the deepest is unique. What can be left over is
     # several sessions of that one directory, which is a question for the user.
     deepest = max(len(Path(row.directory).parts) for row in matching)
     nearest = [row for row in matching if len(Path(row.directory).parts) == deepest]
@@ -3786,9 +3802,9 @@ def _local_socket_endpoint(hint: str | None) -> Endpoint | None:
         not root  ──► $XDG_RUNTIME_DIR/calu/sessions/*.sock: those of `--insecure`
                       sessions of this user (D227)
 
-    No database and no password: each socket that is its owner's alone
+    No database and no password are needed. Each socket that is its owner's alone
     (`calu.localsocket.listed`) is asked who it is (`calu.protocol.client.probe` without a
-    token; a session that wants one refuses and is skipped), and the session is picked as
+    token; a session that wants one refuses and is skipped). The session is picked as
     `_pick_session` picks one: by `hint`, else by the nearest project directory that holds
     the current directory.
 
@@ -4023,14 +4039,15 @@ SKIPPED_PASSWORD = (
     "no password was given, so /running, /switch, /new, /fork and saving settings are not "
     "available in this client; `calu attach --sudo` again asks it once"
 )
-"""Why a root client offers no database features after Ctrl-D at the user password."""
+"""A root client shows this text when Ctrl-D at the user password leaves it without database
+features."""
 
 REFUSED_PASSWORD = (
     f"the calu user password was not accepted {logins.MAX_ATTEMPTS} times, so /running, "
     "/switch, /new, /fork and saving settings are not available in this client; `calu attach "
     f"--sudo` again asks it once. {logins.FORGOT}"
 )
-"""Why a root client offers no database features after wrong user passwords."""
+"""A root client shows this text when wrong user passwords leave it without database features."""
 
 
 def _login_for_password(store: CredentialStore, password: bytearray) -> Target | None:
@@ -4232,7 +4249,7 @@ def _revoke(store: CredentialStore, token_id: int, may_ask: bool = True) -> None
         token_id: The token to revoke.
         may_ask: Whether a password may be asked for. False for `calu acp`, where a prompt
             would read from the editor's protocol stream (see `_herd_value`), and for a
-            client that ends: the password of a protected credential was asked once to find
+            client that ends. The password of a protected credential was asked once to find
             the session, and a command asks for no calu password twice. The token is then
             left as it is, with a line that says so: it was known to this process only and
             ends with its session.
@@ -4278,10 +4295,10 @@ def _herd_value[T](
         store: The credential store.
         work: Called with the connection.
         may_ask: Whether a password may be asked for. False for a process whose stdin carries
-            something else -- `calu acp` speaks the editor's protocol on it, and
-            `read_password` reads a line from stdin when it is not a terminal, so a prompt
-            there would eat the editor's first request and call it the password. A protected
-            `user` entry is then `NeedsPassword`, whose message says what to do instead.
+            something else. `calu acp` speaks the editor's protocol on it, and `read_password`
+            reads a line from stdin when it is not a terminal, so a prompt there would eat the
+            editor's first request and call it the password. A protected `user` entry is then
+            `NeedsPassword`, whose message says what to do instead.
 
     Returns:
         What `work` returned.
@@ -4351,9 +4368,10 @@ def cmd_attach(args: argparse.Namespace, store: CredentialStore) -> None:
     with the token it printed at its start. Without one it finds the session running in this
     directory and mints its own token, which it revokes when it ends (agent/records/PLAN.md D105).
 
-    On a terminal this is the full-screen client (`calu.tui`); with `--plain`,
-    through a pipe, or without Textual installed it is the line client (`calu.attach`). The
-    choice is made by `calu.tui.start.wants_full_screen`.
+    On a terminal this is the full-screen client (`calu.tui`). It is the line client
+    (`calu.attach`) with `--plain`, through a pipe, with `TERM=dumb` or `CALU_ATTACH=plain`
+    in the environment, or without a supported Textual installed. The choice is made by
+    `calu.tui.start.wants_full_screen`.
 
     Args:
         args: Parsed arguments (`address`, `token`, `session`, `after_seq`, `thinking`,
@@ -4553,8 +4571,8 @@ REMOTE_CLIENT = (
     "/fork, /rewind, /running, /switch, /rename and saving checker instructions work in a "
     "client on the session's machine (ssh -t <that host> calu attach)"
 )
-"""Why the full-screen client cannot reach the database, when it was given a session's
-address on a machine without a calu login: the remote way of attaching."""
+"""This text says why the full-screen client cannot reach the database when it was given a
+session's address on a machine without a calu login (the remote way of attaching)."""
 
 
 def _admin_here(store: CredentialStore | None) -> bool:
@@ -4582,9 +4600,9 @@ def _attach_failure(endpoint: Endpoint, exc: BaseException) -> str:
         exc: What the attempt raised.
 
     Returns:
-        The message: for a refused token, that a token belongs to one session and how to get
-        one; for an address nobody answers at, that a session on another machine needs its
-        port forwarded; else the error as it is.
+        The message. For a refused token: that a token belongs to one session, and how to get
+        one. For an address nobody answers at: that a session on another machine needs its
+        port forwarded. Otherwise: the error as it is.
     """
     address = endpoint.address
     if isinstance(exc, RequestFailed):
@@ -4869,9 +4887,9 @@ def _endpoint_of(
             f"attach to a session by its id, use --session {args.address}"
         )
     if args.address:
-        # Without `--token` the client tries `CALU_TOKEN`, then none: a session started with
-        # `--insecure` lets a local client in (D227); any other refuses, and on a terminal
-        # the token is asked for (`_reach`).
+        # Without `--token` the client tries `CALU_TOKEN`, then none. A session started with
+        # `--insecure` lets a local client in (D227). Any other session refuses, and on a
+        # terminal the token is asked for (`_reach`).
         return _reach(Endpoint(args.address, args.token or ""), getattr(args, "session", None))
     return _find_endpoint(store, args.session, label, may_ask)
 
@@ -5056,9 +5074,9 @@ def cmd_acp(args: argparse.Namespace, store: CredentialStore) -> None:
     Without an ADDRESS, the session running in the editor's project directory is looked up
     and a token is minted for this adapter (agent/records/PLAN.md D105). This is the normal
     case, because an editor has neither an address nor a token to put in the arguments it is
-    configured with. That lookup must not ask for a
-    password: an editor gives this process no terminal, so this works with an empty user password
-    (`calu setup --no-password`); otherwise give the address and the token.
+    configured with. That lookup must not ask for a password. An editor gives this process no
+    terminal, so this works with an empty user password (`calu setup --no-password`).
+    Otherwise give the address and the token.
 
     Args:
         args: Parsed arguments (`address`, `token`, `session`).
@@ -5113,9 +5131,9 @@ def _web_sockets(port: int) -> list[socket.socket]:
     """Take the port of `calu web` on both loopback addresses, `127.0.0.1` and `::1` (D279).
 
     Browsers open `calu.localhost` on either address, Chrome on `::1` first. A program that
-    listened on the address this server left free would be served under the same origin, with
-    the login cookie, the browser's key and the password field. So both are taken, or the
-    server does not start. A machine without IPv6 has no `::1` for anyone to take.
+    listened on the address this server left free would be served under the same origin. It
+    would then get the login cookie, the browser's key and the password field. So both are
+    taken, or the server does not start. A machine without IPv6 has no `::1` for anyone to take.
 
     Args:
         port: The port.
@@ -5390,11 +5408,12 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
     """Serve the web interface: every session of every host, their history, the checkers.
 
     It uses the user login (`_settings_login`), because it also changes what steers the
-    checkers, and it serves the loopback interface only: a browser signs in with the user
-    password (D216), or, with an empty user password, with the web password
-    (`calu.web.password`, D279), which may be empty, and then asks for none. Nothing secret is
-    printed. There are no accounts (agent/records/PLAN.md Q4), so reach it from another
-    machine through an SSH tunnel. `--set-password` only chooses the web password and ends.
+    checkers. It serves the loopback interface only. A browser signs in with the user password
+    (D216). With an empty user password it signs in with the web password (`calu.web.password`,
+    D279) instead, and that password may be empty, in which case the browser is asked for
+    none. Nothing secret is printed. There are no accounts (agent/records/PLAN.md Q4), so
+    reach it from another machine through an SSH tunnel. `--set-password` only chooses the
+    web password and ends.
 
     The address it prints names the host `calu.localhost` (`calu.web.app.WEB_HOST_NAME`), not
     the bound address: the server answers to no other name, so that the browser keeps the
@@ -5403,13 +5422,16 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
     opened again with it (`calu.web.database.ReopeningDb`).
 
     Args:
-        args: Parsed arguments (`host`, `port`, `user`, `sudo`, `tls_cert`, `tls_key`;
-            `login_fd` and `login_typed` from `calu serve --web`, whose child this then is).
+        args: Parsed arguments (`host`, `port`, `user`, `sudo`, `tls_cert`, `tls_key`,
+            `set_password`; `login_fd` and `login_typed` from `calu serve --web`, whose child
+            this then is). With `ready_fd` the server writes one byte to that descriptor once
+            it has its port and closes it.
         store: The credential store.
 
     Raises:
-        CliError: If the web dependencies are missing, the address is not local, the port is
-            not between 1 and 65535, there is no user login (`_user_target`),
+        CliError: If the web dependencies are missing, the address is not a loopback IP
+            address (a host name, even `localhost`, is refused too), the port is not between
+            1 and 65535, there is no user login (`_user_target`),
             `--tls-cert`/`--tls-key` cannot be used (`_tls_files`), or no web password was
             chosen where one is needed (or its file cannot be read).
         psycopg.Error: On database errors.
@@ -5456,7 +5478,11 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
     scheme = "https" if tls else "http"
 
     async def serve() -> None:
-        """Take the port, open the connection, build the app and serve until interrupted."""
+        """Take the port, open the connection, build the app and serve until interrupted.
+
+        Prints the address once the app is built. With `ready_fd` set, it writes one byte to
+        that file descriptor and closes it, so the parent process knows the server is up.
+        """
         import uvicorn
 
         # The port first, on both loopback addresses, and only then the address is printed.
@@ -5697,17 +5723,18 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     to its own provider's free model list, so an expired or revoked key is found before it
     escalates every step (D131). A login that cannot be read is reported, not raised.
 
-    With `--db` the user login is used to ask whether the database answers and whether
-    its schema is current, whether a stored checker text is an older shipped one or the
-    user's own (`doctor.instruction_findings`), and whether the global settings switch Claude
-    Code's sandbox off, in which case the recommendation of requirement 42 is a note unless it
-    is met (`doctor.sandbox_off_findings`). Nothing is changed.
+    With `--db` the user login is used to check the database. It asks whether the database
+    answers and whether its schema is current. It asks whether a stored checker text is an
+    older shipped one or the user's own (`doctor.instruction_findings`). It asks whether the
+    global settings switch Claude Code's sandbox off. If they do, the recommendation of
+    requirement 42 is a note unless it is met (`doctor.sandbox_off_findings`). If the stored
+    settings do not validate, the report says nothing about the sandbox. Nothing is changed.
 
     As root with `--user` (or as a user with `--sudo`, which runs calu again through sudo)
-    the report is about the arrangement of requirement 26: calu's own files are read as
-    root, then the process switches its file access and the programs it starts to that user
-    (`calu.asuser.enter`), so that Claude Code's version, its settings files, the sandbox and
-    the workspace are judged as that user finds them. No directory is created for the user.
+    the report is about the arrangement of requirement 26. calu's own files are read as root.
+    Then the process switches its file access and the programs it starts to that user
+    (`calu.asuser.enter`). So Claude Code's version, its settings files, the sandbox and the
+    workspace are judged as that user finds them. No directory is created for the user.
     As root without `--user` the report says that it looked at root's own account.
 
     Args:
@@ -5716,7 +5743,7 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Raises:
         CliError: If something a session cannot run without is missing, after the whole report
-            was printed — so the reader sees everything, not only the first problem; or if
+            was printed, so the reader sees everything, not only the first problem. Also if
             the user cannot be used or `--sudo` cannot run calu again (`_run_as`).
         CredentialError: On a wrong password (only with `--db`).
     """
@@ -5775,12 +5802,12 @@ def cmd_summary(args: argparse.Namespace, store: CredentialStore) -> None:
 
     The summary is the conversation the checkers see for everything older than the unfolded
     turns, written by the summarizer model. A wrong one misleads every later check, so it is
-    worth correcting by hand; a running session applies the change at its next check, because
+    worth correcting by hand. A running session applies the change at its next check, because
     the same `config_changed` notification that reloads the rules re-reads this.
 
     With `--edit` the password is asked once: the summary is read, the editor runs outside the
-    database connection, and the result is stored with a second one. If storing fails, the
-    temporary file stays and its path is printed, so no work is lost.
+    database connection, and the result is stored over a second connection. If storing fails,
+    the temporary file stays and its path is printed, so no work is lost.
 
     Args:
         args: Parsed arguments (`session`, `edit`).
@@ -5863,8 +5890,8 @@ def cmd_escalation(args: argparse.Namespace, store: CredentialStore) -> None:
 
     No session process is involved: an operator who can reach the database sees why the step
     was escalated, what each checker decided about it and why, what it would do, what Claude
-    asked if it was a question, and the conversation as the checkers saw it — also for a
-    session on another host, or one that has already ended. The live stream of a running
+    asked if it was a question, and the conversation as the checkers saw it. This also holds
+    for a session on another host, or one that has already ended. The live stream of a running
     session is **not** in the database (D3); `calu attach` shows that.
 
     Args:
@@ -6155,8 +6182,8 @@ def cmd_evals(args: argparse.Namespace, store: CredentialStore) -> None:
         CredentialError: On a wrong password.
         psycopg.Error: On database errors.
     """
-    # Imported here: the evaluation runs checkers, and their import (Pydantic AI) takes over a
-    # second that no other command should pay.
+    # Imported here: the evaluation runs checkers, and importing them (Pydantic AI) takes more
+    # than a second. No other command should pay that.
     from calu.evals.cli import collect_cases, run_evals
 
     workspace = Path(args.directory).resolve()
@@ -6295,6 +6322,9 @@ def edit_in_editor(text: str, name: str) -> tuple[str, Path]:
 
 def cmd_project(args: argparse.Namespace, store: CredentialStore) -> None:
     """Register a project or list the registered ones.
+
+    A new project with the "proxy" network policy also gets the starter allow list of domains
+    (`calu.admin.add_project`).
 
     Args:
         args: Parsed arguments (`action`, `directory`, `name`, `git_remote`, `network`).
@@ -6461,7 +6491,7 @@ def _node_at(values: dict[str, Any], key: str) -> Any:
 def _shown(value: Any) -> str:
     """Render a configuration value for one line of the table.
 
-    A reader compares these with the defaults in the same table, so the rendering has to be
+    A reader compares these with the defaults in the same table. The rendering therefore has
     the same shape for both: a plain string without JSON quotes, an empty one and an unset
     optional said in words rather than as `""` and `null`, everything else compact JSON.
 
@@ -6588,11 +6618,11 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
 def cmd_checker(args: argparse.Namespace, store: CredentialStore) -> None:
     """List, show or change the checker definitions, or report how they have decided.
 
-    `stats` reads what the checkers already decided and what humans did with it, so it costs nothing
-    and describes this project's real steps rather than the eval set (agent/records/PLAN.md D61).
-    `misses` lists the rows those counts point at -- a step a checker approved that a human then
-    denied -- with the escalation id, so `calu escalation <id>` shows the whole context and the
-    instructions can be fixed against a real case (D62).
+    `stats` reads what the checkers already decided and what humans did with it. It costs
+    nothing, and it describes this project's real steps rather than the eval set
+    (agent/records/PLAN.md D61). `misses` lists the rows those counts point at: a step a checker
+    approved that a human then denied. Each row has the escalation id, so `calu escalation <id>`
+    shows the whole context, and the instructions can be fixed against a real case (D62).
 
     `set --instructions-file` reads the new instructions from a file, or from stdin for "-";
     `edit` opens them in `$EDITOR` and stores them when the editor closes. `show` and `edit`
@@ -6643,7 +6673,7 @@ def cmd_checker(args: argparse.Namespace, store: CredentialStore) -> None:
             rows = await admin.checkers(db)
             return "\n".join(row.line() for row in rows) or "no checkers"
         if args.action == "misses":
-            # The rows D61's counts point at: what a checker approved and a human refused.
+            # The rows D61's counts point at. A checker approved each step; a human refused it.
             found = await herd.checker_misses(db, args.name, args.days)
             if not found:
                 scope = f" of {args.name}" if args.name else ""
@@ -6654,14 +6684,14 @@ def cmd_checker(args: argparse.Namespace, store: CredentialStore) -> None:
                 )
             return "\n\n".join(row.line() for row in found)
         if args.action == "stats":
-            # From the record, not by running anything: free, and about this project's real
-            # steps rather than the eval set (agent/records/PLAN.md D61).
+            # It reads the record and runs nothing. It is free, and it is about this project's
+            # real steps rather than the eval set (agent/records/PLAN.md D61).
             stats = await herd.checker_stats(db, args.days)
             if not stats:
                 return "no checker has run yet"
             window = f" in the last {args.days} day(s)" if args.days else ""
-            # How many steps reached a checker at all, and what the gate costs in time: the
-            # rules settle a step without a model call, so that share is the free one (D64).
+            # This counts the steps that reached a checker at all, and the time the gate costs.
+            # The rules settle a step without a model call, so that share is the free one (D64).
             steps = await herd.step_stats(db, args.days)
             return "\n".join(
                 [
@@ -6855,8 +6885,8 @@ def _edit_checker(args: argparse.Namespace, store: CredentialStore) -> None:
 def _edit_rule_list(args: argparse.Namespace, store: CredentialStore) -> None:
     """Open one allow or deny list in the editor and store what comes back.
 
-    The file has one regular expression per line, with a comment block above a pattern becoming
-    that pattern's comment — the format `calu setup` loads the built-in lists from. Disabled
+    The file has one regular expression per line. A comment block above a pattern becomes that
+    pattern's comment. This is the format `calu setup` loads the built-in lists from. Disabled
     rules are left untouched and are not in the file.
 
     Args:
@@ -7379,8 +7409,9 @@ def _traces_finalize(args: argparse.Namespace, store: CredentialStore) -> None:
     Without `--staged`: the trace files below `traces.directory` that differ from HEAD are
     finalized on disk (not staged). With `--staged` (the pre-commit hook): the trace files
     the index adds or changes are finalized in the index, and on disk where the file holds
-    the staged text. With `--staged`, settings and credentials are read only if a staged file
-    has something to redact, so a commit without a new trace part needs neither. Without
+    the staged text. With `--staged`, settings and credentials are read only if the index
+    adds or changes a trace part that is not committed yet, so a commit without a new trace
+    part needs neither. Without
     `--staged`, the settings are always read first, because `traces.directory` says where
     the trace files are. The settings are those of the project of the directory; in a git
     worktree outside the project, those of the project of its main checkout
@@ -7524,8 +7555,10 @@ def _traces_hook(args: argparse.Namespace) -> None:
 def cmd_rules(args: argparse.Namespace, store: CredentialStore) -> None:
     """List the allow and deny lists, add, remove, enable or disable a rule, or add a rule set.
 
-    `target` is the list name for `list` and `add`, the rule id for `remove`, `enable` and
-    `disable`, and the set name for `add-set` (`admin.RULE_SETS`, D143).
+    `edit` opens one list in the editor and stores the result (`_edit_rule_list`).
+
+    `target` is the list name for `list`, `add` and `edit`, the rule id for `remove`, `enable`
+    and `disable`, and the set name for `add-set` (`admin.RULE_SETS`, D143).
 
     Args:
         args: Parsed arguments (`action`, `target`, `pattern`, `comment`, `project`,
@@ -7536,7 +7569,7 @@ def cmd_rules(args: argparse.Namespace, store: CredentialStore) -> None:
         CliError: If an argument is missing or malformed, if no user login is stored
             (`calu setup` stores one), or if the rule does not exist.
         CredentialError: On a wrong password.
-        admin.AdminError: If the list name or the pattern is refused.
+        admin.AdminError: If the list name or the pattern is refused, or the rule is not stored.
         psycopg.Error: On database errors.
     """
     if args.action == "edit":
@@ -7709,6 +7742,8 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
         CredentialError: On a wrong password.
         psycopg.Error: On database errors, also when the listening connection of the
             full-screen client breaks (the client ends then).
+        OSError: When the network fails below psycopg while the full-screen client runs
+            (the client ends then).
         KeyboardInterrupt: On Ctrl-C during `tail --follow`.
     """
     user = _os_user()
@@ -7722,6 +7757,11 @@ def cmd_arc(args: argparse.Namespace, store: CredentialStore) -> None:
 
         Returns:
             "" (the client draws on the terminal).
+
+        Raises:
+            psycopg.Error: If the listening connection breaks or a database call fails;
+                the client ends then.
+            OSError: If the network fails below psycopg; the client ends then.
         """
         # Imported here: Textual is loaded only by the command that draws a screen.
         from calu.arc.tui.start import run_app
@@ -8992,8 +9032,9 @@ def _logged(
     - Loads the variables of calu's env file, among them the checker keys, into
       `os.environ` (`load_secrets`).
     - Runs the command's handler, with all of its side effects.
-    - Writes an error the command ends with to the log file with its traceback, and to
-      stderr as one line. Ctrl-C ends the command with one line, too.
+    - Writes an unexpected error to the log file with its traceback, and to stderr as one
+      line. A reported error (`CliError`, `CredentialError`) goes to the log file and to
+      stderr as one line, without a traceback. Ctrl-C ends the command with one line, too.
 
     Args:
         name: The command's name, which names the log file.

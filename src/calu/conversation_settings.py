@@ -12,7 +12,7 @@ The values live in the column `sessions.settings` (migration 0012) of the run's 
 resume and a fork read them from the conversation's newest run, as they read its model and
 effort. A new conversation starts without values of its own.
 
-The effort is the exception among the four: Claude Code fixes it when a run starts, so a
+The effort is the exception among the four. Claude Code fixes it when a run starts. So a
 changed effort applies from the next start of the conversation (a resume or a fork), not to
 the running one. `apply` therefore leaves the effort alone; the session reads it at `start`
 (`effort_of`).

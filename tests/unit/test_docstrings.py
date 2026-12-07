@@ -1,8 +1,11 @@
-"""Enforces the documentation rule of CLAUDE.md for `src/`: every function and method (also
-private and nested ones) has a Google-style docstring that documents every parameter in `Args:`,
-the return value in `Returns:` (or `Yields:` for generators) unless it returns None.
+"""Checks that every function and method of `src/` (also private and nested ones) has a
+Google-style docstring. The docstring documents every parameter in `Args:`, and the return
+value in `Returns:` (or `Yields:` for a generator) when the function has a return annotation
+other than None, NoReturn or Never. A function without a return annotation is not checked for
+the return value.
 
-Ruff's `D`/`DOC` rules check the format and `Raises:`; this test checks completeness.
+Ruff's `D`/`DOC` rules check the format and `Raises:`; this test checks completeness. The rule
+is in AGENTS.md.
 """
 
 import ast

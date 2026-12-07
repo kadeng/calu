@@ -38,8 +38,8 @@ fun connectionText(state: AppState): String = when (val link = state.link) {
 }
 
 /**
- * Keeps the app's process, and with it the connection of its controller, alive while the app
- * is not on screen, so that a new step that waits gets its notification.
+ * The service keeps the app's process alive while the app is not on screen, and with it the
+ * connection of its controller. A new step that waits then gets its notification.
  *
  * A foreground service with an ongoing notification that says what the connection does. It
  * holds no connection itself: the connection belongs to the app's [io.github.kadeng.calu.mobile.app.Controller].

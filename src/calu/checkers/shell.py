@@ -226,10 +226,10 @@ def command_variants(command: str, words: list[str] | None = None) -> list[str]:
     ordinary spellings put something else there: a variable assignment (`X=1 sudo ...`), a
     command that runs the next one (`env`, `nohup`, `timeout 5`, `xargs`, ...) and a path
     (`/usr/bin/sudo`). Without this, each of them would take a command past the deny list. It
-    strips them
-    one layer at a time and returns every stage, so a rule written for the plain command matches
-    all of them. It is used for the deny list only: an allow rule must match the command as
-    written, so the extra forms can only make a step wait for a person, never let one through.
+    strips them one layer at a time and returns every stage. So a rule written for the plain
+    command matches all of them. It is used for the deny list only. An allow rule must match
+    the command as written, so the extra forms can only make a step wait for a person, never
+    let one through.
 
     Args:
         command: One simple command as the splitter recorded it.
@@ -337,7 +337,7 @@ def parse_command(command: str, cwd: Path, home: Path | None = None) -> ParsedCo
 
     Reads the file system and writes nothing: `Path.resolve` follows existing symlinks, a glob
     is expanded by listing its directory, and an argument of `git checkout` is checked for
-    being an existing file. Never raises for any input text.
+    being an existing file.
 
     Args:
         command: The command line, possibly with several lines, pipes and substitutions.
@@ -346,7 +346,11 @@ def parse_command(command: str, cwd: Path, home: Path | None = None) -> ParsedCo
 
     Returns:
         The simple commands and paths. Example: `parse_command("ls && rm -rf b", Path("/w"))`
-        gives commands `["ls", "rm -rf b"]` and one write path with `paths == (/w/b,)`.
+        gives commands `["ls", "rm -rf b"]` and, among its paths, a write path for `b` with
+        `paths == (/w/b,)`.
+
+    Raises:
+        UnicodeEncodeError: `command` holds a lone surrogate, which has no UTF-8 encoding.
     """
     walker = _Walker(command.encode("utf-8"), cwd, home if home is not None else Path.home())
     tree = _PARSER.parse(walker.source)
@@ -443,6 +447,9 @@ class _Walker:
 
     def command(self, node: Node) -> None:
         """Record a simple command, its path arguments and the commands nested in its words.
+
+        For `git`, also record the files the subcommand writes without naming them (`git_writes`):
+        `.git/config`, the file of `git config -f`, `~/.gitconfig` or `/etc/gitconfig`.
 
         Args:
             node: A `command` node.
@@ -570,7 +577,8 @@ class _Walker:
     def git_writes(self, args: list[_Word]) -> None:
         """Record the files that git subcommands overwrite without naming them as writes (D148).
 
-        `git config KEY VALUE` writes `.git/config` (or `~/.gitconfig` with `--global`), which
+        `git config KEY VALUE` writes `.git/config` (or the file named by `-f`, `/etc/gitconfig`
+        with `--system`, `~/.gitconfig` with `--global`), which
         decides which hooks and programs git runs; `git checkout -- PATH` and `git restore PATH`
         overwrite PATH with another version; `git restore --staged PATH` without `--worktree`
         changes only the index and writes no file. All other arguments stay reads.

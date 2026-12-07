@@ -1,7 +1,7 @@
 /**
- * The usage panel that a click on the context chip opens (`usage.panel`, PLAN D248): what it
- * says, as sections of lines. The VSCode extension has the same rules in
- * `extensions/vscode/src/shared/usagePanel.ts`; the surface only draws the sections.
+ * The usage panel that a click on the context chip opens (`usage.panel`, PLAN D248). This file
+ * decides what the panel says, as sections of lines. The VSCode extension has the same rules in
+ * `extensions/vscode/src/shared/usagePanel.ts`. The surface only draws the sections.
  *
  *     Subscription limits   5-hour and weekly always (each with when Claude Code reported it,
  *                           or "not reported yet by Claude Code"), then any other reported limit
@@ -21,8 +21,8 @@ import java.util.Locale
  * One line of the usage panel.
  *
  * @property text The text (plain, never markup).
- * @property tone "plain", "muted" (missing or secondary) or "problem" (a limit that is not
- *   "allowed", a failed request).
+ * @property tone "plain", "muted" (missing or secondary) or "problem" (a limit whose status is
+ *   set and is not "allowed").
  */
 data class UsagePanelLine(val text: String, val tone: String = "plain")
 

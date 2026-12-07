@@ -1,6 +1,6 @@
 /**
- * Recording the user's own saves as diffs (agent/records/PLAN.md D253): the parts without the
- * IDE, shared with the tests. The backend's `HumanDiffSaveListener` uses them.
+ * Records the user's own saves as diffs (agent/records/PLAN.md D253). This file holds the parts
+ * that need no IDE; the tests share them. The backend's `HumanDiffSaveListener` uses them.
  *
  *     fileContentLoaded / fileContentReloaded / a save ──► SaveBases: base = the document's text
  *     beforeDocumentSaving ── gate.wanted()? ── before: the base (the text the buffer started
@@ -59,9 +59,10 @@ class HumanDiffGate {
 }
 
 /**
- * The text each loaded document started from: its text when the IDE last loaded it, reloaded it
- * from disk or saved it, without the user's unsaved edits since. Thread-safe; the keys are held
- * weakly (a document the IDE drops is forgotten, and loading it again sets a new base).
+ * Tracks the text each loaded document started from: its text when the IDE last loaded it,
+ * reloaded it from disk or saved it, without the user's unsaved edits since. Thread-safe; the
+ * keys are held weakly (a document the IDE drops is forgotten, and loading it again sets a new
+ * base).
  *
  * Example: `loaded(d, "v1")`; the user types; Claude writes "v2" on disk and the user keeps the
  * memory changes; `saving(d, "v1+mine")` returns "v1". Had the user loaded Claude's version
@@ -110,9 +111,9 @@ fun normaliseLineEnds(text: String): String = text.replace("\r\n", "\n").replace
  * @param file the saved file, absolute.
  * @param before the text before the save, or null if unknown.
  * @param after the saved text.
- * @return the params `{path, before, after}`; null if the file is not inside `root`, `before`
- *   is unknown, a text is longer than `HUMAN_DIFF_MAX_CHARS`, or the texts are equal after
- *   normalising the line ends. Example: ("/w", "/w/doc/a.md", "a\r\n", "b\n") ->
+ * @return the params `{path, before, after}`; null if the file is not inside `root`, its path
+ *   has an empty or ".." segment, `before` is unknown, a text is longer than
+ *   `HUMAN_DIFF_MAX_CHARS`, or the texts are equal after normalising the line ends. Example: ("/w", "/w/doc/a.md", "a\r\n", "b\n") ->
  *   {path: "doc/a.md", before: "a\n", after: "b\n"}.
  */
 fun humanDiffParams(root: String, file: String, before: String?, after: String): JsonObject? {
@@ -136,7 +137,8 @@ fun humanDiffParams(root: String, file: String, before: String?, after: String):
  * Read `enabled` from an answer of `human_diffs.add`.
  *
  * @param answer the answer.
- * @return its `enabled`; true if it is missing (an unknown answer does not pause the sending).
+ * @return its `enabled`; true unless it is the boolean false, so an unknown answer does not
+ *   pause the sending.
  */
 fun humanDiffEnabled(answer: JsonElement?): Boolean =
     ((answer as? JsonObject)?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: true

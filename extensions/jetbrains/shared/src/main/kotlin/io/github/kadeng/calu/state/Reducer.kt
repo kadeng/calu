@@ -35,8 +35,9 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Apply one event to the view state.
  *
- * Unknown methods and events with missing required fields leave the state unchanged. The input
- * state is not modified. For any JSON object as `event.params` the function returns a state and
+ * Unknown methods and events with missing required fields leave the content of the state
+ * unchanged; a session event's `seq` still raises `lastSeq` when it is larger. The input state is
+ * not modified. For any JSON object as `event.params` the function returns a state and
  * does not throw (malformed values are converted or ignored); it relies on the invariants of
  * `state` that the reducer creates itself.
  *

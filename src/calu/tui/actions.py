@@ -1,6 +1,6 @@
 """What the user can ask of the session, one coroutine per intention.
 
-No widget sends a request itself: every key, slash command and palette entry ends in a method
+No widget sends a request itself. Every key, slash command and palette entry ends in a method
 of `Actions`, which sends the request through the open connection and returns an `Outcome`. A
 request the session refuses, a missing connection and a connection that closes while the
 request waits all become an `Outcome` with `ok == False` and a message for the user; none of

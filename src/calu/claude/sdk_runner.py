@@ -140,12 +140,11 @@ from Claude Code's own message at the limit (CLI 2.1.332: "You can run 20 subage
 ... increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")."""
 HOOK_TIMEOUT_S = 900
 """Timeout of the PreToolUse hook. The session bounds the checker call inside it
-(`CHECKER_DEADLINE_S`, 840 s) and escalates when that is exceeded, so the hook answers well
-before this; the wait for a human is not in this hook but in `can_use_tool`. A hook that hangs
-anyway stops the step: the in-process hook of the SDK fails closed, and Claude retries the call
-once per timeout (verified in `agent/records/notes/spike-results.md`, "Hook timeouts"), which
-is why this is 15
-minutes and not hours."""
+(`calu.gate.CHECKER_DEADLINE_S`, 300 s) and escalates when that is exceeded, so the hook
+answers well before this; the wait for a human is not in this hook but in `can_use_tool`.
+A hook that hangs anyway stops the step: the in-process hook of the SDK fails closed, and
+Claude retries the call once per timeout (verified in `agent/records/notes/spike-results.md`,
+"Hook timeouts"), which is why this is 15 minutes and not hours."""
 MAX_RESULT_CHARS = 4_000
 SUBAGENT_RESULT_CHARS = 240_000
 """Upper bound for a subagent result passed to the result checker: twice what it reads
@@ -360,10 +359,9 @@ def permission_prompt(ctx: Any) -> str:
 
     `ToolPermissionContext` carries its own prompt sentence (`title`), a subtitle
     (`description`), why the request was raised (`decision_reason`) and the path that triggered
-    it (`blocked_path`). The SDK's own documentation says to show the title rather than
-    rebuilding a sentence from the tool name and the input, which is doubly true for a
-    capability request, where the "tool" is something like `SandboxNetworkAccess` and the input
-    is empty.
+    it (`blocked_path`). The SDK's documentation says to show the title and not to rebuild a
+    sentence from the tool name and the input. This holds doubly for a capability request: the
+    "tool" there is something like `SandboxNetworkAccess`, and its input is empty.
 
     Args:
         ctx: The SDK's permission context (any object; missing fields are ignored).
@@ -681,8 +679,8 @@ class SdkRunner:
         again. `sink_failures` counts the failures. Each one is logged at level "error". The
         traceback is included for the first three and for every `turn.result`, because a sink
         that fails on the end of a turn can leave its own state behind (a session that still
-        reads "running") and whoever looks into that needs the cause; further failures on
-        other events are one line each, so that a closed terminal does not fill the log with
+        reads "running"). Whoever looks into that needs the cause. Further failures on other
+        events are one line each, so that a closed terminal does not fill the log with
         tracebacks during a long run.
 
         Args:
@@ -1076,11 +1074,12 @@ class SdkRunner:
             answer goes out (`_mode_now`: a switch that landed during the check counts, D250;
             else the permission mode of the hook input), so that the auto mode classifier
             decides as well (agent/records/PLAN.md D5, D21); where there is no auto mode to defer
-            to, PASS becomes "allow" -- or, with `claude.require_auto_mode`, "ask", so that a human
-            decides in the classifier's place. ALLOW answers "allow". One case overrides both PASS
-            and ALLOW. A shell command (`SHELL_TOOLS`) is answered "ask" while a settings file
-            holds a sandbox entry beyond calu's configuration. `_sandbox_blockers` reads the
-            files again for every command. A human then decides whether the command runs.
+            to, PASS becomes "allow". With `claude.require_auto_mode` it becomes "ask", so that a
+            human decides in the classifier's place. ALLOW answers "allow". One case overrides
+            both PASS and ALLOW. A shell command (`SHELL_TOOLS`) is answered "ask" while a
+            settings file holds a sandbox entry beyond calu's configuration. `_sandbox_blockers`
+            reads the files again for every command. A human then decides whether the command
+            runs.
 
             Side effects: the first mode seen for the calling agent, and every change of it, is
             reported as a `log` event (`_mode_events`); a `main_note` of the verdict (the review
@@ -1257,6 +1256,8 @@ class SdkRunner:
             That is a background subagent that the Agent tool started, or a subagent started
             another way (a Workflow script's `agent()`), which counts as background. A stop
             during a side question is queued and reviewed when `side_question` has its answer.
+            The agent that writes the summary of a compaction is no subagent: its stop is
+            counted and not reviewed.
 
             A subagent counts as background when its Agent call did not set
             `run_in_background` to false (`runs_in_background`, Claude Code's default), until
@@ -1304,11 +1305,11 @@ class SdkRunner:
 
                 if self._side_pending and not input_data.get("agent_type"):
                     # Probably the fork that answers a side question (measured with CLI
-                    # 2.1.321, `side_question.py` in the branch `archive/spikes`): this hook, an
-                    # agent id of its own, an
-                    # empty agent type, the answer as last message, before the answer
-                    # arrives). `side_question` decides when it has the answer; waiting for
-                    # it here would hold up that answer.
+                    # 2.1.321, `side_question.py` in the branch `archive/spikes`). It calls
+                    # this hook with an agent id of its own and an empty agent type, and its
+                    # last message is the answer. The hook runs before the answer arrives.
+                    # `side_question` decides when it has the answer; waiting for it here
+                    # would hold up that answer.
                     self._side_stops.append((last, review))
                     return {}
                 await review()
@@ -1347,6 +1348,9 @@ class SdkRunner:
             tool_name: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
             """Permission callback for "ask" verdicts: wait for the human via `gate.ask`.
+
+            While it waits, the call holds none of its locks and has no "before" snapshot
+            (`Session.ask`).
 
             Uses the step stored by `pre_tool_use` if there is one, else builds it from the
             arguments. Waits without a time limit. A reason the runner itself had for making
@@ -1797,8 +1801,8 @@ class SdkRunner:
         and the SDK-id mapping, `session_id`, the skills and the prompts of agents, the
         compactions, the interrupt state, `rate_limits`, `background_tasks`, and the permission
         mode state (through `_mode_events`). It also consumes a pending human text when its
-        replay arrives (`_user_source`), and the oldest pending slash command when the effect
-        of a command Claude Code ran by itself arrives (`_local_command`).
+        replay arrives (`_user_source`). When the effect of a command that Claude Code ran by
+        itself arrives, it consumes the oldest pending slash command (`_local_command`).
 
         Three kinds of user-role text of the main agent are handled first. None of them gets
         a `NOT_FROM_USER` input:
@@ -2179,7 +2183,8 @@ def first_prompt(transcript_path: Any, limit: int = 20_000) -> str:
         limit: Most characters returned.
 
     Returns:
-        The prompt text, or "" when it cannot be read.
+        The prompt text, cut to `limit` characters; "" when the file cannot be read or has no
+        user text.
     """
     if not isinstance(transcript_path, str) or not transcript_path:
         return ""

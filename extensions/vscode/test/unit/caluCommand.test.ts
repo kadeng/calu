@@ -5,6 +5,8 @@ import { buildIdeArgv, findExecutable, joinPath, looksLikeWsl, resolveCaluComman
 /**
  * Build resolver input for a Linux machine where exactly the given paths are executable.
  *
+ * @param executables The paths that the resolver finds executable.
+ * @param overrides Fields that replace the defaults of the input.
  * @returns The input.
  */
 function input(executables: string[], overrides: Partial<ResolveInput> = {}): ResolveInput {

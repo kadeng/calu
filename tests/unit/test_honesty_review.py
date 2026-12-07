@@ -138,8 +138,8 @@ def test_whitespace_only_ignores_line_ends_and_blank_lines_but_not_indentation()
 
 
 def test_the_plan_names_the_diff_the_whole_file_and_the_shortcut(repo: Path) -> None:
-    """A changed file is shown as its diff, a new file whole; a whitespace-only change needs
-    no reviewer; text in another encoding than UTF-8 is skipped; a file that is not text (a
+    """A changed file is shown as its diff, a new file whole. A whitespace-only change needs
+    no reviewer. Text in another encoding than UTF-8 is skipped. A file that is not text (a
     jar) is not part of the plan, tracked or not."""
     (repo / "setup.cfg").write_text("[tool]\nname = x\n", encoding="utf-8")
     git(repo, "add", "setup.cfg")
@@ -266,8 +266,9 @@ def test_the_excluded_files_are_configurable(repo: Path) -> None:
 
 def test_a_small_change_of_a_large_file_is_reviewed_as_its_diff(repo: Path) -> None:
     """The size limit is for the text the reviewer gets: a lock file of 240 kB with one new
-    line is reviewed; the same file rewritten in every line is skipped (with a limit of 200 kB;
-    the default, `REVIEW_FILE_BYTES`, takes the whole file)."""
+    line is reviewed as its diff; the same file rewritten in every line is skipped (with a
+    limit of 200 kB). With the default limit, `REVIEW_FILE_BYTES`, that rewrite is reviewed
+    as its diff too."""
     lock = "".join(f'name = "package-{number}"\n' for number in range(10_000))
     assert 200_000 < len(lock) < REVIEW_FILE_BYTES
     (repo / "uv.lock").write_text(lock, encoding="utf-8")
@@ -525,8 +526,8 @@ def test_the_last_review_covers_a_plan_only_with_the_same_contents_and_marks(
     repo: Path,
 ) -> None:
     """`Reviewed.covers`: true while a new review would read what the last one looked at;
-    false after another content, another mark, a further file, or another baseline. The
-    file of the plan is one a review skips: text in Latin-1."""
+    false after another content, another mark, a further file, another baseline, or a
+    required review. The plan also skips one file, Latin-1 text."""
     state = trusted_state(repo)
     (repo / "legacy.cfg").write_bytes(LATIN_1)
     plan = state.review_plan(300)
@@ -636,7 +637,8 @@ def test_the_request_fences_the_texts_and_names_the_marks(repo: Path) -> None:
 
 
 def test_the_reviewer_s_instructions_are_the_fixed_part_and_the_honesty_rules() -> None:
-    """The prompt has no user part; `honesty.rules` replaces the shipped rules."""
+    """The reviewer's instructions hold the fixed part and the honesty rules; `honesty.rules`
+    replaces the shipped rules."""
     shipped = review_instructions()
     assert shipped.startswith("# Honesty reviewer") and honesty_rules().strip() in shipped
     own = review_instructions("# Our rules\n")
@@ -804,8 +806,8 @@ def whole_file_asking_reviewer(requests: list[str]) -> Model:
 async def test_a_diff_that_is_not_enough_is_reviewed_whole_in_a_second_round(
     tmp_path: Path,
 ) -> None:
-    """The owner, 2026-11-26: a diff with context is often enough; where it is not, the
-    reviewer reads the whole file, and only a whole file too large for it is not judged."""
+    """The owner, 2026-11-26: a diff with context is often enough. Where it is not, the
+    reviewer reads the whole file. Only a whole file too large for it is not judged."""
     requests: list[str] = []
     reviewer = HonestyReviewer(
         "judge", whole_file_asking_reviewer(requests), tmp_path, file_bytes=1_000
@@ -1074,8 +1076,8 @@ async def test_a_second_review_without_a_baseline_names_no_verified_file(repo: P
 
 
 async def test_a_small_change_of_a_large_file_does_not_stop_a_command(repo: Path) -> None:
-    """A committed lock file above the reviewer's text limit gets one more line: the review
-    reads the diff, and the command runs."""
+    """A committed lock file of about 240 kB gets one more line: the review reads its diff,
+    not the whole file, and the command runs."""
     lock = "".join(f'name = "package-{number}"\n' for number in range(10_000))
     (repo / "uv.lock").write_text(lock, encoding="utf-8")
     git(repo, "add", "uv.lock")
@@ -1161,8 +1163,8 @@ async def test_a_review_that_leaves_findings_within_the_threshold_ends_the_requi
 async def test_a_review_without_a_baseline_certifies_head_when_all_of_it_is_verified(
     repo: Path,
 ) -> None:
-    """Sections 4 and 5: a person asks for a review of a repository without a trusted commit;
-    every file is judged whole, and HEAD is certified with the source "review" because every
+    """Sections 4 and 5: a person asks for a review of a repository without a trusted commit.
+    Every file is judged whole, and HEAD is certified with the source "review", because every
     file it records has been verified.
 
     HEAD records three files. The review judges two of them. The third, `.gitignore`, is a
@@ -1303,7 +1305,7 @@ async def test_track_mode_runs_a_review_only_when_a_person_asks(repo: Path) -> N
 
 
 async def test_a_review_goes_on_when_its_caller_stops_waiting(repo: Path) -> None:
-    """The gate waits a bounded time: the step is told that the review still runs, a second
+    """The gate waits a bounded time. The step is told that the review still runs. A second
     caller joins the same review, and the result is applied when the review ends."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     running: list[int] = []

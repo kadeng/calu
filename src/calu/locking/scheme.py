@@ -39,7 +39,7 @@ Rules (the owner's decisions of 2026-11-25; the locks themselves are FIFO, `calu
   worktree locks sorted by id, the file lock, the global lock), and every wait, also the wait
   for the issue order, ends at the operation's timeout. An operation that runs out of time
   releases what it holds, gives up its turn if it had not entered yet, and raises
-  `LockTimeoutError`. The global lock comes last (the owner's choice of 2026-11-25): a command
+  `LockTimeoutError`. The global lock comes last (the owner's choice of 2026-11-25). A command
   that waits for a busy worktree then holds nothing, so an edit outside waits only for the
   commands that run, not for those queued behind them.
   This holds for exceptions the calls themselves raise; asynchronous exceptions such as
@@ -59,8 +59,8 @@ Rules (the owner's decisions of 2026-11-25; the locks themselves are FIFO, `calu
   that writes outside. A call that did not run releases with `changed=False`.
 
 `RWLockingScheme` locks through a `LockSpace` (the backend). `NoLockingScheme` takes the same
-calls, checks the same arguments and never waits: the drop-in when the feature is off. It has no
-generations.
+calls and checks the same arguments, and it never waits. It is the drop-in when the feature is
+off. It has no generations.
 """
 
 import enum
@@ -123,7 +123,7 @@ def lock_order(key: str) -> tuple[int, str]:
     """Return the sort key that defines the one order in which every operation takes its locks.
 
     The worktree locks come first (sorted by key), then the file locks, then the global lock.
-    A command therefore asks for the global lock only once it has its worktrees, and the call
+    A command therefore asks for the global lock only once it has its worktrees. The call
     enters its agent's issue order when that last request is queued.
 
     Args:
@@ -567,8 +567,8 @@ class LockTimeoutError(TimeoutError):
     """An operation did not get all its locks within its timeout.
 
     It holds none of them. If its ticket had not entered the queues yet, the ticket was
-    withdrawn; a call that timed out on its last lock had entered already, and the agent's
-    later calls went ahead of it.
+    withdrawn. A call that timed out on its last lock had entered already, and the agent's
+    later calls then went ahead of it.
 
     Attributes:
         operation: The operation that waited.
@@ -804,7 +804,7 @@ class LockingScheme(ABC):
 
     Each lock call blocks until the operation has its locks, then returns a `Lease`, or raises
     `LockTimeoutError` when its timeout runs out, or `LockCancelledError` when its ticket is
-    withdrawn meanwhile. Worktree ids and paths are opaque: equal strings mean the same worktree
+    withdrawn meanwhile. Worktree ids and paths are opaque. Equal strings mean the same worktree
     or file, so callers pass stable ids (e.g. the resolved git admin directory of a worktree).
     Whatever a lock call raises, its ticket ends ENTERED or WITHDRAWN. A typical caller:
 
@@ -1100,8 +1100,9 @@ class LockingScheme(ABC):
     def _lease(self, operation: Operation, timeout_s: float, ticket: Ticket | None) -> Lease:
         """Claim the ticket and the owner, take the locks (`_take`), and clean up on failure.
 
-        On any failure the owner is accepted again and a ticket that had not entered is
-        withdrawn, so the agent's later calls need not wait for this one.
+        When the call is refused, its ticket is withdrawn if it had not entered. When taking the
+        locks fails, the owner is accepted again and such a ticket is withdrawn too, so the
+        agent's later calls need not wait for this one.
 
         Args:
             operation: The checked operation.
@@ -1196,9 +1197,8 @@ class RWLockingScheme(LockingScheme):
     def generations(self, worktrees: Iterable[str | os.PathLike[str]]) -> dict[str, int]:
         """Return the generations of the locks a command in `worktrees` takes, as they are now.
 
-        Reads them from the space (`LockSpace.generations`), which every scheme on that space
-        shares: the sessions of one process, and with the file backend the processes of one
-        user.
+        Reads them from the space (`LockSpace.generations`). Every scheme on that space shares
+        it: the sessions of one process, and with the file backend the processes of one user.
 
         Args:
             worktrees: The worktree ids, as `run_command_in_worktrees` takes them.

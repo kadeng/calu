@@ -1,18 +1,18 @@
 /**
  * Supervision of the bridge process (`calu ide`) on the extension host's machine.
  *
- * The client itself -- JSON-RPC, `ide.initialize`, the password flow, the status -- is
+ * The client itself (JSON-RPC, `ide.initialize`, the password flow, the status) is
  * `host/bridgeCore.ts`, which the browser pane of `calu web` uses as well. This file adds what
- * only the extension host can do: find calu (`calu.command`, PATH), start `calu ide` as a child
- * process in the root folder it is given, pass its stderr to the "calu" output channel, and end
- * the process tree. A window with several root folders has one bridge per folder (requirement
- * 85, `paneGroup.ts`).
+ * only the extension host can do. It finds calu (`calu.command`, PATH), starts `calu ide` as a
+ * child process in the root folder it is given, passes its stderr to the "calu" output channel,
+ * and ends the process tree. A window with several root folders has one bridge per folder
+ * (requirement 85, `paneGroup.ts`).
  *
  *     Bridge = BridgeCore + ProcessLauncher (spawn `calu ide`, end it with SIGTERM/SIGKILL)
  *
  * The password store that `paneGroup.ts` passes in is shared by all bridges of the window
- * (`shared/sharedPassword.ts`, spec section 10): the password lives in the extension host until
- * the window closes, so a restarted or a new bridge is unlocked without asking. `calu ide` never
+ * (`shared/sharedPassword.ts`, spec section 10). The password lives in the extension host until
+ * the window closes, so a restarted or new bridge is unlocked without asking. `calu ide` never
  * starts sessions and never prompts; the extension asks for the password (`inputBoxPasswordDeps`).
  */
 
@@ -193,7 +193,7 @@ export class Bridge extends BridgeCore implements vscode.Disposable {
 }
 
 /**
- * Default `PasswordDeps`: a masked input box, and nothing is remembered.
+ * Default `PasswordDeps`: they ask with a masked input box and remember nothing.
  *
  * @returns `ask` shows `showInputBox` (masked, stays open on focus loss) with the text of
  *   `promptText`; `stored` resolves `undefined`; `store` and `forget` do nothing;

@@ -143,7 +143,7 @@ def question_options(
     - `setting_sources` empty: no settings file is read, so no hook, plugin, skill or MCP
       server of the user or the project is loaded.
 
-    Nobody can answer a permission question, so `allowed_tools` approves every tool the
+    Nobody can answer a permission question. So `allowed_tools` approves every tool the
     session has (the read tools and the lookups), and the mode is "dontAsk", in which
     Claude Code never asks. The read tools are approved for every path the user can read,
     as an editor opens any such file; the session can only show what it read to the user.

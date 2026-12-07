@@ -261,7 +261,8 @@ async def test_a_failed_update_is_logged_once_and_the_schedule_goes_on():
 async def test_a_time_interval_asks_only_with_something_to_report(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Idle with no interaction since the last update: the time slot passes unused."""
+    """With the session idle and no interaction since the last update, the time slot passes
+    unused."""
     monkeypatch.setattr(statusbar_module, "MIN_SECONDS", 1)
     h = Harness()
     done = anyio.Event()

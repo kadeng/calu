@@ -1,7 +1,7 @@
 """What the protocol client says when a connection ends before a response arrived.
 
 A session's answer above the client's frame limit made the client close the connection with
-1009; the error said only "the connection closed before the response arrived", and the close
+1009. The error said only "the connection closed before the response arrived", and the close
 code the client kept (1006) hid the cause. The error now names it.
 """
 

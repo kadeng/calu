@@ -212,8 +212,8 @@ export function commentLabel(comment: CommentMessage): string {
  *
  * @param a The text of a user message.
  * @param b The text of another one.
- * @returns True if both have the form of a comment and agree in kind, path, lines, ref and the
- *   user's text. The quoted lines are not compared.
+ * @returns True if both have the form of a comment and agree in kind, path, lines, lines before
+ *   the change, ref and the user's text. The quoted lines are not compared.
  */
 export function sameComment(a: string, b: string): boolean {
   const first = parseCommentMessage(a);

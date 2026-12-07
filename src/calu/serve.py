@@ -17,19 +17,19 @@ may start a session is decided by the database's logins, not by who can reach a 
 this process. The server prints one line per event of a session's life; the conversation is
 shown by the session's clients.
 
-The server also listens on one relay port for all its sessions (`calu.relay`, D242): it records
-itself in `servers` (`calu.servers`), and a client with a server token reaches every session it
-runs through that one port, and may ask it for a new session (a request row filed through the
-token, `calu.servers.file_request`).
+The server also listens on one relay port for all its sessions (`calu.relay`, D242). It records
+itself in `servers` (`calu.servers`). A client with a server token reaches every session it
+runs through that one port. The client may also ask the server for a new session (a request
+row filed through the token, `calu.servers.file_request`).
 
 One running session per directory (`serve.one_session_per_directory`, on by default): when a
 session of the server starts in a directory, the server stops its other running sessions in
 that directory (`Server._starting`). The setting of the starting session's project decides.
 
-The server stamps its row every `herd.HEARTBEAT_S` seconds and, before each look for
-requests, ends the rows of this user's other servers in its process table whose process is
-gone, so that a server that died without ending its row does not keep the requests of its
-directory (agent/records/PLAN.md D244).
+The server stamps its row every `herd.HEARTBEAT_S` seconds. Before each look for requests, it
+ends the rows of this user's other servers in its process table whose process is gone. A
+server that died without ending its row would otherwise keep the requests of its directory
+(agent/records/PLAN.md D244).
 """
 
 import getpass
@@ -136,7 +136,10 @@ class ServeOptions:
     """What `calu serve` was asked to do."""
 
     max_sessions: int = 10
-    """How many sessions run at once; a request beyond that is refused."""
+    """How many sessions run at once; a request beyond that is refused. Stopped sessions do
+    not count. The server also keeps at most this many sessions in total. A start beyond that
+    ends stopped sessions for good, the oldest latest start first (`Server._make_room`).
+    Their conversations stay resumable."""
     host: str = "127.0.0.1"
     """Interface the sessions' protocol servers bind; the default accepts only local clients."""
     run_as: RunAs | None = None
@@ -181,8 +184,9 @@ class Refused(Exception):
 class Server:
     """Answers the session requests of one host and one OS user.
 
-    `sessions` maps the id of each request whose session runs (or is starting) to the
-    request. The server changes it; a caller may read it.
+    `sessions` maps the id of each request whose session the server hosts to the request:
+    sessions that start or run, and stopped ones that a client may start again. The server
+    changes it; a caller may read it.
     """
 
     def __init__(
@@ -238,6 +242,9 @@ class Server:
         self._stops_open: set[anyio.CancelScope] = set()
         """The scopes of the stops `_supersede` waits for now. Cancellation from outside does
         not reach them; `_abandon_stops` cancels them when the server ends."""
+        self._session_scopes: dict[int, anyio.CancelScope] = {}
+        """Request id -> the scope its session runs in (`_host`); cancelling it ends the
+        session for good."""
 
     async def run(self) -> None:
         """Answer requests until the caller cancels; then stop every session.
@@ -249,6 +256,8 @@ class Server:
         Raises:
             psycopg.Error: If the database cannot be reached at the start or refuses the
                 user login (then or later: a refused login ends the server).
+            RelayPortTaken: If the relay cannot be bound at the start: the port named with
+                `--relay-port`, or every port of the derived range (`_start_up`).
         """
         db = Db(await self.source.open(), source=self.source)
         try:
@@ -278,6 +287,7 @@ class Server:
 
         Raises:
             LoginRefused: If the database refuses the user login for good.
+            RelayPortTaken: If the relay cannot be bound at the start (`_start_up`).
         """
         wake = Dirty()
         refused: list[LoginRefused] = []
@@ -533,8 +543,8 @@ class Server:
             --relay-port N  ──► N, or RelayPortTaken
             (none)          ──► the first free port of relay_ports(projects)
 
-        Without `--relay-port`, a taken first port is printed, and so is the port that is
-        taken instead. Later ports that are taken are skipped without a message.
+        Without `--relay-port`, a taken first port is printed, and so is the port the relay
+        takes instead. Later ports that are taken are skipped without a message.
 
         Returns:
             The bound relay (not yet running).
@@ -689,15 +699,16 @@ class Server:
             The options of a session that stays until a client shuts it down.
 
         Raises:
-            Refused: If the server's limit is reached, the directory is not in the projects
-                directory (D243) or does not exist, an id is
-                no UUID, the effort is unknown, or this server already runs the conversation
-                that is to be resumed.
+            Refused: If `max_sessions` other sessions run (stopped ones do not count), the
+                directory is not in the projects directory (D243) or does not exist, an id is
+                no UUID, the effort is unknown, or a running session of this server holds
+                the conversation that is to be resumed (`_holders`; a stopped or failed
+                one does not count, `_host` ends it).
         """
-        others = [other for key, other in self.sessions.items() if key != request.id]
-        if len(others) >= self.options.max_sessions:
+        running = [key for key in self.sessions if key != request.id and not self._stopped(key)]
+        if len(running) >= self.options.max_sessions:
             raise Refused(
-                f"this server already runs {len(others)} sessions, its limit (`calu serve "
+                f"this server already runs {len(running)} sessions, its limit (`calu serve "
                 "--max-sessions`); shut one down first"
             )
         try:
@@ -715,13 +726,7 @@ class Server:
                 ) from None
         if request.effort is not None and request.effort not in EFFORTS:
             raise Refused(f"unknown effort {request.effort!r}; one of {', '.join(EFFORTS)}")
-        continues = request.kind == "resume" and request.fork_before_turn is None
-        if continues and any(
-            other.kind == "resume"
-            and other.fork_before_turn is None
-            and other.claude_session_id == request.claude_session_id
-            for other in others
-        ):
+        if any(not self._stopped(key) for key in self._holders(request)):
             raise Refused(
                 f"this server already runs the conversation {request.claude_session_id}; "
                 "attach to it, or fork it"
@@ -746,14 +751,116 @@ class Server:
             login_protection=self.options.login_protection,
         )
 
+    def _stopped(self, key: int) -> bool:
+        """Say whether the session of a request is stopped or failed.
+
+        Args:
+            key: The request id.
+
+        Returns:
+            True if its session exists and is "stopped" or "failed". A session that is not
+            created yet starts, so it counts as running.
+        """
+        occupant = self.occupants.get(key)
+        return occupant is not None and occupant.session.state in ("stopped", "failed")
+
+    def _holders(self, request: SessionRequest) -> list[int]:
+        """Find the other sessions that continue the conversation a request resumes.
+
+        Args:
+            request: A request.
+
+        Returns:
+            The ids of the other requests in `sessions` that resume the same conversation
+            without a fork, running or stopped; [] unless `request` is such a resume.
+        """
+        if request.kind != "resume" or request.fork_before_turn is not None:
+            return []
+        return [
+            key
+            for key, other in self.sessions.items()
+            if key != request.id
+            and other.kind == "resume"
+            and other.fork_before_turn is None
+            and other.claude_session_id == request.claude_session_id
+        ]
+
+    def _end_stopped_holders(self, request: SessionRequest) -> None:
+        """End for good the stopped sessions that hold the conversation a request resumes.
+
+        So two sessions of the server never hold one conversation. Ending one works as in
+        `_make_room`: it cancels the scope the session runs in; the session's row stays,
+        closed as "stopped".
+
+        Side effects: removes the ended sessions from `sessions` and `occupants` at once.
+        Prints one line for each.
+
+        Args:
+            request: The request that is about to start; `_options` accepted it, so no
+                running session holds its conversation.
+        """
+        for key in self._holders(request):
+            if not self._stopped(key) or key not in self._session_scopes:
+                continue
+            occupant = self.occupants.pop(key)
+            self.sessions.pop(key, None)
+            say(
+                f"[serve] ended stopped session {occupant.session.store.session_id or '?'} in "
+                f"{occupant.directory} for good: the conversation {request.claude_session_id} "
+                "is resumed in a new session"
+            )
+            self._session_scopes[key].cancel()
+
+    def _make_room(self, request: SessionRequest) -> None:
+        """End stopped sessions for good until the server holds at most `max_sessions`.
+
+            others + request <= max_sessions   ──► nothing
+            otherwise                          ──► end stopped sessions, the oldest latest
+                                                   start first, until it fits or none is left
+
+        A running session is never ended. Ending one cancels the scope it runs in (`_host`).
+        `_host` does the same for a session whose start cannot be reported. `calu.run` then
+        calls `Session.stop`, which has nothing left to do, and closes the session's protocol
+        server and connections. The session's row stays, closed as "stopped". Its Claude Code
+        conversation is not touched, so a resume or a fork takes it up again.
+
+        Side effects: removes the ended sessions from `sessions` and `occupants` at once.
+        So they are not counted or stopped again while their tasks end. Prints one line for
+        each.
+
+        Args:
+            request: The request that is about to start; it is in `sessions` already.
+        """
+        others = [key for key in self.sessions if key != request.id]
+        excess = len(others) + 1 - self.options.max_sessions
+        if excess <= 0:
+            return
+        stopped = sorted(
+            (key for key in others if self._stopped(key) and key in self._session_scopes),
+            key=lambda key: self.occupants[key].start,
+        )
+        for key in stopped[:excess]:
+            occupant = self.occupants.pop(key)
+            self.sessions.pop(key, None)
+            say(
+                f"[serve] ended stopped session {occupant.session.store.session_id or '?'} in "
+                f"{occupant.directory} for good: the server keeps at most "
+                f"{self.options.max_sessions} sessions; its conversation can be resumed"
+            )
+            self._session_scopes[key].cancel()
+
     async def _host(self, db: Db, request: SessionRequest) -> None:
         """Run the session of one claimed request until it ends; never raises.
 
         Side effects: writes the request's outcome ("started" once a client can find the
         session, "failed" with the reason otherwise), prints the session's lines with a label
         of its own, and removes the request from `sessions` at the end. A session whose start
-        cannot be reported (no session row, or "started" not written) is stopped at once: its
-        requester would never learn of it, and no client would ever attach to it.
+        cannot be reported (no session row, or "started" not written) is stopped at once. Its
+        requester would never learn of it, and no client would ever attach to it. A start
+        that would exceed `max_sessions` sessions in total first ends stopped sessions for
+        good (`_make_room`); their conversations stay resumable. A resume first ends for
+        good a stopped session that holds the same conversation (`_end_stopped_holders`).
+        The scope the session runs in is kept in `_session_scopes` while the session lives.
 
         Args:
             db: The server's connection, for the request's outcome.
@@ -779,9 +886,10 @@ class Server:
         async def ready(session_id: str | None, address: str) -> None:
             """Tell the requester that the session can be attached to, or stop the session.
 
-            Side effects: writes "started" for the request; if there is no session row or
-            that write fails, prints the reason as an error (which collects it in `errors`)
-            and cancels the session, so that `_host` writes "failed" instead.
+            Side effects: if the session has its own token, adds it to `running` so that the
+            relay reaches it. Then writes "started" for the request. If there is no session
+            row or that write fails, prints the reason as an error (which collects it in
+            `errors`) and cancels the session, so that `_host` writes "failed" instead.
 
             Args:
                 session_id: The id of the session's row, or None if it could not be written.
@@ -832,10 +940,13 @@ class Server:
 
         what = request.kind + (f" {request.claude_session_id}" if request.claude_session_id else "")
         say(f"[serve] requested by {request.label or 'a client'}: {what}")
+        self._session_scopes[request.id] = session_scope
         try:
             options = self._options(request)
-            # `ready` cancels this scope only; a stop of the whole server still reaches the
-            # caller as a cancellation.
+            self._end_stopped_holders(request)
+            self._make_room(request)
+            # `ready`, `_end_stopped_holders` and `_make_room` cancel this scope only; a
+            # stop of the whole server still reaches the caller as a cancellation.
             with session_scope:
                 await run_from(
                     self.source,
@@ -864,6 +975,7 @@ class Server:
                     await self._finish(db, request.id, "failed", None, reason)
                 self.sessions.pop(request.id, None)
                 self.occupants.pop(request.id, None)
+                self._session_scopes.pop(request.id, None)
                 say("[serve] ended")
 
     async def _starting(self, key: int) -> None:
@@ -912,8 +1024,9 @@ class Server:
         - The warning to `old`'s clients names the new session and says how to take the
           conversation up again.
         - An `old` that is stopped or failed gets no warning and no line, only the call of
-          `Session.stop`. The call counts as calu's stop. The session may have had a resume
-          pending, because its Claude Code ended by itself (D282). That resume does not
+          `Session.stop`. The call counts as calu's stop. It also drops the pending reviews
+          of `old`, clears its write log and closes its navigators. The session may have had
+          a resume pending, because its Claude Code ended by itself (D282). That resume does not
           happen, so `old` cannot stop `new` that way.
         - A stop that takes longer than `STOP_WAIT_S` seconds is abandoned where it is, and
           a warning is logged. `old` may then still run.

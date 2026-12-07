@@ -22,13 +22,17 @@
 # `calu.config.SandboxConfig.settings`), so each pinned case also shows that the CLI accepts it.
 #
 # Measured 2026-11-12, CLI 2.1.319: see agent/records/notes/spike-results.md, "Can a settings file widen the pinned
-# sandbox?". calu does not rely on the measurement alone: while the sandbox must not be
-# unavailable (`claude.sandbox.fail_if_unavailable`), a session does not start, and a Bash step
-# waits for a human, as long as a loaded settings file holds such an entry
+# sandbox?". calu does not rely on the measurement alone. While
+# `claude.sandbox.fail_if_unavailable` is set and a loaded settings file holds such an entry,
+# a session does not start and a Bash step waits for a human
 # (`calu.preflight.settings_file_sandbox_findings`).
 #
 # Not covered: the user's own ~/.claude/settings.json. Measuring it means editing the file every
 # other Claude Code session of this user reads, or running the CLI with a copy of the login.
+#
+# Effects: the script puts /tmp/calu-spike-tools/bin first on PATH, so the `claude` and `curl`
+# it runs come from there when that directory holds them. Its scratch directory
+# /tmp/calu-spike-widen-* is left behind after the run.
 set -euo pipefail
 export PATH="/tmp/calu-spike-tools/bin:$PATH"
 model="${1:-haiku}"

@@ -125,8 +125,8 @@ def differing(
     Returns:
         (the names of `now` that `earlier` does not have or has with another own text, in
         the order of `now`; the names of `earlier` that `now` does not have, in the order
-        of `earlier`). Own texts are compared without the white space at the ends of their
-        lines and without empty lines.
+        of `earlier`). Own texts are compared without the trailing white space of their
+        lines and without empty lines; indentation counts.
     """
     changed = [
         name

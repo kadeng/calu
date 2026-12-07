@@ -18,9 +18,10 @@ import javax.swing.Icon
 
 /**
  * Creates the tool window "calu" (anchored right, see `calu.frontend.xml`): the chat surface
- * and the title actions New session, Checkers, Context, Side question, Models, calu settings and
- * Plugin settings. "Sync now" is a further title action that shows only in the SSH mode, while
- * file synchronisation is running.
+ * and the title actions New Session, Checker Instructions, Checker Context, Side Question, Models,
+ * calu Settings (All) and Plugin Settings. "Sync Now" is a further title action that shows only in
+ * the SSH mode, while file synchronisation is running. Creating the content starts the project's
+ * chat connection (`CaluFrontendService.start`) and draws each new state on the EDT.
  */
 class CaluToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun shouldBeAvailable(project: Project): Boolean = true

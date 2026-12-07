@@ -117,7 +117,8 @@ sealed interface ClaudeCheck {
      * Claude Code is installed.
      *
      * @property path Path of `claude`.
-     * @property version The first line of `claude --version`; "unknown version" if it printed none.
+     * @property version The first line of `claude --version`, trimmed; "unknown version" if that
+     *   line is blank.
      */
     data class Found(val path: String, val version: String) : ClaudeCheck
 

@@ -68,7 +68,8 @@ interface LocalFiles {
      * Tell why a path does not take part in the synchronisation although a file may be there.
      *
      * @param path relative path.
-     * @return "excluded" (`.git`, `.idea`, excluded directories, upload leftovers), "ignored"
+     * @return "excluded" (`.git`, `.idea`, excluded directories, upload leftovers, a path that is
+     *   not canonical), "ignored"
      *   (a `.gitignore` names it), "symlink" (the path or a directory on the way is a link),
      *   or null if the path takes part.
      */
@@ -89,8 +90,8 @@ interface LocalFiles {
      * @param path relative path.
      * @param bytes the new content.
      * @param mode POSIX permission bits to set, or null to keep the file's (default for a new one).
-     * @throws IOException if the file cannot be written, or the path leaves the root or leads
-     *   through a symbolic link.
+     * @throws IOException if the file cannot be written, the path leaves the root, a directory
+     *   on the way is a symbolic link, or the file itself is a symbolic link.
      */
     suspend fun write(path: String, bytes: ByteArray, mode: Int?)
 
@@ -226,10 +227,10 @@ open class DiskLocalFiles(val root: Path, private val paths: PathMapper = PathMa
     private fun relative(path: Path): String = root.relativize(path).joinToString("/") { it.toString() }
 
     /**
-     * Describe a regular file, hashing it unless its size and modification time are those of
-     * the last hash and the modification time is more than 2 seconds old. A write within the
-     * timestamp granularity can leave size and modification time unchanged, so a younger file
-     * is hashed again.
+     * Describe a regular file. It is hashed unless both hold: its size and modification time
+     * equal those of the last hash, and the modification time is more than 2 seconds old. A
+     * write within the timestamp granularity can leave size and modification time unchanged, so
+     * a younger file is hashed again.
      *
      * @param rel relative path.
      * @param file the absolute path.
@@ -463,7 +464,8 @@ class SyncStore(private val dir: Path) {
     /**
      * Read the stored queue.
      *
-     * @return the queue; empty if none was stored or the file cannot be read.
+     * @return the queue; empty if none was stored, the file cannot be read, or one of its lines
+     *   does not parse (then the whole stored queue is dropped, not only that line).
      */
     fun loadQueue(): PendingQueue = try {
         PendingQueue.decode(Files.readString(dir.resolve("queue.txt")))

@@ -125,9 +125,12 @@ class CaluFrontendService(private val project: Project, private val scope: Corou
     override val state: StateFlow<ViewState> get() = stateFlow
 
     /**
-     * Start collecting the chat's updates, the password and the approval requests. Later calls
-     * do nothing.
-     * Side effect in the backend: the bridge of the project is started.
+     * Start collecting the chat's updates, the password and the approval requests, and load the
+     * editor settings. Later calls do nothing.
+     * Side effects: the bridge of the project is started; an approval dialog asks before the
+     * project's settings run anything; each chat update refreshes the status bar and shows or
+     * expires notifications (`onStateChanged`); the watch for a stopped server
+     * (`watchStoppedServer`) runs until the service's scope ends.
      */
     @Synchronized
     fun start() {
@@ -205,6 +208,13 @@ class CaluFrontendService(private val project: Project, private val scope: Corou
         }
     }
 
+    /**
+     * Run the action in the backend in the background. The action `openTerminal` is not sent:
+     * it opens a terminal tab with the server command (`openServerTerminal`).
+     *
+     * @param action The action's name.
+     * @param args Its arguments.
+     */
     override fun act(action: String, args: JsonObject) {
         if (action == "openTerminal") {
             openServerTerminal()
@@ -255,14 +265,16 @@ class CaluFrontendService(private val project: Project, private val scope: Corou
     }
 
     /**
-     * Read the editor-side settings from the backend.
+     * Read the editor-side settings from the backend and keep them as the service's settings.
      *
      * @return The settings.
      */
     suspend fun loadSettings(): PluginSettingsDto = CaluRemoteApi.getInstance().getSettings(project.projectId()).also { settings = it }
 
     /**
-     * Store the editor-side settings in the backend (which restarts the bridge if needed).
+     * Store the editor-side settings in the backend, which restarts the bridge if needed. The
+     * backend also counts the stored settings as approved for launching calu in this IDE, so
+     * calu starts with them without the approval dialog.
      *
      * @param dto The new settings.
      */
@@ -272,8 +284,9 @@ class CaluFrontendService(private val project: Project, private val scope: Corou
     }
 
     /**
-     * React to a new state: refresh the status bar widget, and notify about escalations that
-     * opened while the tool window is hidden.
+     * React to a new state: refresh the status bar widget, show or expire the notification of a
+     * lost server, expire the notifications of escalations that are decided or cancelled (or of
+     * an ended session), and notify about escalations that opened while the tool window is hidden.
      *
      * @param before The state before the update.
      * @param next The state after it.

@@ -81,8 +81,8 @@ def mark(number: int, path: str, symbol: str, reason: str = "says sorted") -> Ho
 
 
 def test_only_the_units_that_changed_are_named(tmp_path: Path) -> None:
-    """A changed doc comment and body name the function; a new class is named once, without
-    its methods; an untouched function is not named. A file that is not Python, and a new
+    """A changed doc comment and body name the function. A new class is named once, without
+    its methods. An untouched function is not named. A file that is not Python, and a new
     file, are one node each."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
     assert changed_units(tmp_path, "parser.py", BEFORE) == [
@@ -95,9 +95,10 @@ def test_only_the_units_that_changed_are_named(tmp_path: Path) -> None:
 
 
 def test_the_graph_holds_what_is_not_clean_with_the_strongest_state(tmp_path: Path) -> None:
-    """A mark is red, a changed unit yellow, a unit to judge again orange with an edge to the
-    unit whose contract changed, which is shown as honest. A unit that is marked and changed
-    is dishonest. The files of a running review are flagged."""
+    """A marked unit is dishonest, whether or not it changed. A changed definition of an
+    unreviewed file is changed. A unit that uses a unit whose contract changed is recheck,
+    with an edge to that unit, which is shown as honest. A file that a running review reads
+    is flagged."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
     (tmp_path / "app.py").write_text(APP, "utf-8")
     snapshot = state(
@@ -134,8 +135,8 @@ def test_a_mark_on_a_unit_that_is_gone_is_shown_on_the_file(tmp_path: Path) -> N
 
 async def test_the_callers_of_a_dishonest_unit_are_added_for_the_view(tmp_path: Path) -> None:
     """The word search finds the places that hold the dishonest unit's name. The unit around
-    each becomes a `caller` node with an edge that is not certain; the import is left out; a
-    unit that is already in the graph keeps its stronger state."""
+    each becomes a `caller` node with an edge that is not certain. The import is left out.
+    A unit that is already in the graph keeps its stronger state."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
     (tmp_path / "app.py").write_text(APP, "utf-8")
     graph = build_graph(tmp_path, state(marks=(mark(1, "parser.py", "fields"),)), lambda _p: None)
@@ -199,7 +200,8 @@ async def test_a_changed_unit_is_shown_with_what_it_uses_and_what_uses_it(tmp_pa
 
     The units a changed unit uses come from its syntax, with a certain edge. The units that
     use it come from the word search, with an edge that is not certain. All of them are
-    `related`: unchanged, shown for the picture, blocking nothing.
+    `related`: unchanged, shown for the picture, blocking nothing; the changed unit keeps
+    its state.
     """
     snapshot = write_report_project(tmp_path)
     graph = build_graph(tmp_path, snapshot, {"report.py": REPORT_BEFORE}.get)

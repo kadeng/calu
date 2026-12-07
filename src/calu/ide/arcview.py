@@ -6,8 +6,8 @@ The editor's ARC view has no database access of its own; the bridge holds the lo
     view ── ide.arc.snapshot {channel?} ──► ArcIde ──► ArcClient ──► database
          ── ide.arc.line {channel, line} ──►        (the bridge's user login)
 
-Both go through `calu.arc.tui.client.ArcClient`, as the web tab and `calu arc` do, so the
-same line does the same everywhere. The person is the OS user `calu ide` runs as, recorded
+Both go through `calu.arc.tui.client.ArcClient`, as the web tab and `calu arc` do, so that
+a line takes effect the same way everywhere. The person is the OS user `calu ide` runs as, recorded
 as `client:<user>`. The view asks for a snapshot every few seconds.
 """
 

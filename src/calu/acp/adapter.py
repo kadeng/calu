@@ -31,9 +31,9 @@ for the same calu session:
     session/load    "abc"          ─┘   (also "abc~<anything>", an id of an earlier `calu acp`)
 
 `session/list` names the calu session id itself, which stays valid across restarts of
-`calu acp`. While several ACP sessions are live, each of them shows the whole conversation:
-every `session/update` is sent once per live id, and every open escalation is asked in each of
-them; the first answer decides and the later ones are dropped. A prompt's own text is not
+`calu acp`. While several ACP sessions are live, each of them shows the whole conversation.
+Every `session/update` is sent once per live id, and every open escalation is asked in each of
+them. The first answer decides; the later ones are dropped. A prompt's own text is not
 echoed to the ACP session that sent it, and it is to the others. `session/cancel` interrupts
 the one calu session, so the waiting prompts of every ACP session answer `cancelled`.
 `session/close` ends one id; Claude's turn is interrupted only if that ACP session has a prompt
@@ -306,8 +306,9 @@ class Adapter:
             The result of the request (None for a notification).
 
         Raises:
-            RpcError: If the method is unknown, the params do not fit, or the session id is not
-                the one this adapter serves.
+            RpcError: If the method is unknown, or the session id is not the one this adapter
+                serves. Params that do not fit the method, and a refused calu request, make the
+                peer answer with an internal error instead.
         """
         match method:
             case "initialize":
@@ -368,13 +369,11 @@ class Adapter:
 
         No Claude session is created here: the adapter serves the session that `calu run`
         started. The editor's `cwd` must be that session's project directory or a directory
-        inside it.
+        inside it. Every call answers with an ACP session id that was never handed out before
+        (see the module docstring); the ids of earlier calls stay live.
 
         Args:
             params: The `session/new` params.
-
-        Every call answers with an ACP session id that was never handed out before (see the
-        module docstring); the ids of earlier calls stay live.
 
         Returns:
             `{"sessionId": ...}` with the new id, and the mode fields.
@@ -568,8 +567,9 @@ class Adapter:
 
         Every pending prompt answers `cancelled`, as the protocol requires; that includes
         the prompts of the other live ACP session ids, because the interrupt ends the one
-        turn they all wait for. A cancel for an id that is not live is a notification and
-        gets no answer, so it is only logged.
+        turn they all wait for. A cancel for an id that is not live is only logged, and
+        nothing is interrupted, when some id is live. With no live id at all, the cancel
+        still interrupts Claude's turn.
 
         Args:
             params: The params holding the session id.
@@ -584,11 +584,11 @@ class Adapter:
     async def _close(self, params: dict[str, Any]) -> None:
         """Handle `session/close`: forget one ACP session id and end its prompts.
 
-        The prompts that named this id answer `cancelled`. Claude's turn is interrupted if
-        one of them was waiting, or if this was the last live id (then every pending prompt
-        answers `cancelled`); a spare ACP session that an editor closes does not stop the turn
-        another one started. The calu session itself keeps running (it belongs to `calu run`);
-        a later request with this id needs a `session/load` first.
+        Claude's turn is interrupted if one of this id's prompts was waiting, or if this was
+        the last live id. An interrupt makes every pending prompt answer `cancelled`, the
+        prompts of other ids included. A spare ACP session that an editor closes does not stop
+        the turn another one started. The calu session itself keeps running (it belongs to
+        `calu run`); a later request with this id needs a `session/load` first.
 
         Args:
             params: The params holding the session id.
@@ -702,7 +702,7 @@ class Adapter:
             auto: The categories the client asked for.
 
         Raises:
-            RpcError: If the session refuses the request.
+            RequestFailed: If the session refuses the request.
         """
         await self.calu.request("auto_escalate.set", auto.model_dump())
 
@@ -718,6 +718,8 @@ class Adapter:
         Raises:
             RpcError: If the session id is not the one this adapter serves, or the mode is not
                 one calu offers.
+            RequestFailed: If the session refuses the change. The peer then answers with an
+                internal error.
         """
         request = acp.SetModeParams.model_validate(params)
         self._require_session(request.session_id)
@@ -743,6 +745,8 @@ class Adapter:
         Raises:
             RpcError: If the session id is not the one this adapter serves, or the option or its
                 value is not one calu offers.
+            RequestFailed: If the session refuses the change of the auto-escalation categories.
+                The peer then answers with an internal error.
         """
         request = acp.SetConfigOptionParams.model_validate(params)
         self._require_session(request.session_id)
@@ -903,7 +907,7 @@ class Adapter:
         await self._update(acp.message_chunk("agent_message_chunk", f"{text}\n", None))
 
     async def _on_state(self, params: dict[str, Any]) -> None:
-        """Remember the session state and end the waiting prompts if the session ended.
+        """Remember the session state; on stop or failure, tell the editor and end the prompts.
 
         Args:
             params: The `session.state` event.
@@ -1058,9 +1062,9 @@ class Adapter:
     async def _on_turn_result(self, params: dict[str, Any]) -> None:
         """End the prompt turns the editor is waiting for, once no background task is left.
 
-        A prompt whose message is still in the session's queue (`chat.queue`) stays open: the
-        turn that just ended was started by an earlier message, of this editor or of another
-        client, and Claude has not read this one yet.
+        A prompt whose message is still in the session's queue (`chat.queue`) stays open. The
+        turn that just ended was started by an earlier message, from this editor or from another
+        client. Claude has not read this one yet.
 
         A Claude turn can end while background tasks still run (a background command, a
         Monitor, a Workflow); Claude Code then starts another turn by itself when they finish
@@ -1086,7 +1090,7 @@ class Adapter:
             )
             return
         waiting_texts = Counter(text.strip() for text in self._queued)
-        for turn in reversed(self._turns):  # of two equal texts, the newer one is the queued one
+        for turn in reversed(self._turns):  # with two equal texts, the newer one is the queued one
             if waiting_texts[turn.text.strip()] > 0:
                 waiting_texts[turn.text.strip()] -= 1
             else:
@@ -1200,8 +1204,8 @@ class Adapter:
             return
         if note:
             # "Always" was answered like "once" (see `DECISIONS`). The person clicked a button
-            # that says "remember", so they are told what really happened, in the editor, at
-            # the moment they chose -- otherwise they find out by being asked again.
+            # that says "remember", so they are told what really happened, in the editor, at the
+            # moment they chose; otherwise they find out by being asked again.
             await self._update(acp.message_chunk("agent_message_chunk", f"{ALWAYS_HINT}\n", None))
 
     def _question_content(self, call_id: str, question: str) -> list[dict[str, Any]]:
@@ -1230,7 +1234,8 @@ class Adapter:
 
         Args:
             call_id: The tool call the question is about.
-            content: What the checker said, as tool call content.
+            content: The escalation's question (its reason and the rendered step), as tool call
+                content.
             session_id: The ACP session id the dialog is opened in.
 
         Returns:
@@ -1242,8 +1247,8 @@ class Adapter:
         """
         if self._peer is None:
             raise ConnectionError("the adapter is not attached to a peer")
-        # The dialog shows what it is about: an editor that draws only this request (and
-        # not the tool call it announced before) had a question without a subject.
+        # The dialog must show what it is about. An editor that draws only this request, and
+        # not the tool call it announced before, shows a question without a subject.
         known = self._calls.get(call_id) or {}
         name = str(known.get("name") or "")
         tool_call: dict[str, Any] = {
@@ -1307,8 +1312,8 @@ class Adapter:
         """
         tool_name = str(step.get("tool_name", ""))
         tool_input = step.get("tool_input") or {}
-        # A step without an id: its `seq` alone repeats across the sessions of a conversation,
-        # so the time it was recorded is part of the id.
+        # The step has no id of its own: its `seq` alone repeats across the sessions of a
+        # conversation, so the time it was recorded is part of the id.
         call_id = str(step.get("tool_use_id") or f"step-{step.get('seq')}-{step.get('created_at')}")
         summary = str(step.get("summary") or "").strip()
         await self._update(

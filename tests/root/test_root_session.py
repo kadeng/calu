@@ -1,7 +1,8 @@
-"""A whole session of a root calu for another uid, as a process (D206, D211, D215, D225).
+"""The tests run a whole session of a root calu for another uid, as a process (D206, D211,
+D215, D225).
 
 `uitest/rootbox/fakecalu.py` is calu's own command line with a scripted runner and fake
-checker models, so everything but Claude Code and the model calls is the real path: the
+checker models. Everything except Claude Code and the model calls is the real path: the
 options, the credential store, `calu.asuser.prepare` and `enter`, the sockets, the log file.
 """
 
@@ -69,7 +70,8 @@ def project() -> Iterator[Path]:
 async def test_a_session_as_root_for_another_uid_writes_as_that_uid(
     db_url: str, project: Path, tmp_path: Path
 ) -> None:
-    """`calu run --user UID --batch`: status only on the terminal, the user's files, root's log.
+    """`calu run --user UID --batch` shows only the status on the terminal, writes the user's
+    files, and its log belongs to root.
 
     Side effects (root box only): creates and leaves `/var/lib/calu/state/<uid>` and
     `/var/lib/calu/claude/<uid>` (owned by the uid) and `/run/calu/sessions`; writes a

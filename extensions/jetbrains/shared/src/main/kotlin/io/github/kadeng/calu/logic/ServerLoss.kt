@@ -14,8 +14,8 @@
  *     (every 10 s while it is visible, every 30 s while it is hidden)
  *       serverCheck "running" -> attach as at the start (the same session, else the project's)
  *
- * In every unreachable case the transcript of the session stays visible, greyed, under
- * "Session ended" (`sessionEnded`), until another session is attached; its open cards are one
+ * In every unreachable case, the transcript of the session stays visible, greyed, under
+ * "Session ended" (`sessionEnded`), until another session is attached. Its open cards take one
  * line each and are not counted as waiting.
  *
  * Ported from `extensions/vscode/src/shared/serverLoss.ts`.

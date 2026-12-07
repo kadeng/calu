@@ -1,7 +1,7 @@
 """`calu setup` through the command line, against an empty database (D121, D265).
 
 The `setup` **function** is called by nearly every database test; the **command** was called by
-none, so its own wiring was untested -- the password prompts, the order of the steps (the user
+none, so its own wiring was untested: the password prompts, the order of the steps (the user
 login is stored only after the database accepted the setup), the report it prints, and
 `--checker-model` reaching the rows it writes. It is the second command a new user runs.
 
@@ -294,8 +294,8 @@ async def test_a_mismatched_new_password_leaves_the_database_alone(
 ) -> None:
     """The password is asked **before** the database is touched, so a typo changes nothing.
 
-    The order matters for a reason a user can feel: `calu setup` on a database that already
-    holds rules must not rewrite them and then fail on the credential.
+    The order matters to a user: `calu setup` on a database that already holds rules must not
+    rewrite them and then fail on the credential.
     """
     store = CredentialStore(tmp_path / "credentials.json")
     store.save(logins.DB_ADMIN, db_url, None)
@@ -366,10 +366,10 @@ async def test_as_root_an_empty_user_password_publishes_only_a_generated_one(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """D228 with D265 and D279, as root (`os.geteuid` returns 0 for the whole process during the
-    test, while the place file's reads use the real uid): `--no-password` writes
-    the generated password of `calu_admin` into the login file next to the place file, never
-    a typed one and never into the place file itself; a later `--set-password` takes it back:
-    the login file is gone and the published one stops working.
+    test, while the place file's reads use the real uid): `--no-password` writes the generated
+    password of `calu_admin` into the login file next to the place file. It never writes a
+    typed password, and never writes into the place file itself. A later `--set-password` takes
+    it back: the login file is gone, and the published password stops working.
 
     Writes the place file below `tmp_path` (`CALU_PLACE_FILE`)."""
     place_file = tmp_path / "state" / "database.json"

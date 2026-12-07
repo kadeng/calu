@@ -31,7 +31,12 @@ import {
 import { MAX_IMAGES } from '../../src/shared/messages';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
-/** Build a state from events. */
+/**
+ * Build a state from events.
+ *
+ * @param events The events to apply, in order, to the initial state.
+ * @returns The state after the events.
+ */
 function stateOf(...events: ViewEvent[]): ViewState {
   return applyEvents(initialViewState(), events);
 }

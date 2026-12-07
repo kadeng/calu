@@ -1,10 +1,10 @@
 """A client on another machine: `calu attach` through a forwarded port, and the tunnel breaking.
 
 A user with a headless server reaches a session through `ssh -L <port>:127.0.0.1:<port>`.
-`Tunnel` stands in for that forward: a TCP relay on a port of its own that can be cut (every
-connection ends without a WebSocket close frame, as when `ssh` dies or the network goes away)
-and opened again on the same port. Both terminal clients must then try again by themselves
-and continue after the last event they showed.
+`Tunnel` stands in for that forward. It is a TCP relay on a port of its own that can be cut:
+every connection ends without a WebSocket close frame, as when `ssh` dies or the network goes
+away. It can be opened again on the same port. Both terminal clients must then try again by
+themselves and continue after the last event they showed.
 """
 
 from collections.abc import AsyncGenerator
@@ -94,7 +94,15 @@ class Tunnel:
 
 @asynccontextmanager
 async def tunnelled(tmp_path, tg: anyio.abc.TaskGroup) -> AsyncGenerator[tuple[object, Tunnel]]:
-    """Run a session and a tunnel to it; yield both."""
+    """Run a session and a tunnel to it; yield both.
+
+    Args:
+        tmp_path: The test's directory, where the session keeps its state.
+        tg: The task group the tunnel's listener runs in.
+
+    Yields:
+        The served session and the tunnel to it. The tunnel is cut when the block ends.
+    """
     async with served(tmp_path) as run:
         tunnel = Tunnel(int(run.address.rsplit(":", 1)[1]))
         await tunnel.open(tg)
@@ -105,7 +113,15 @@ async def tunnelled(tmp_path, tg: anyio.abc.TaskGroup) -> AsyncGenerator[tuple[o
 
 
 async def wait_until(condition, timeout: float = 10) -> None:
-    """Wait until `condition()` is true."""
+    """Wait until `condition()` is true, polling every 20 ms.
+
+    Args:
+        condition: A function without arguments that returns whether the wait is over.
+        timeout: The seconds to wait before the wait fails.
+
+    Raises:
+        TimeoutError: The condition is still false after `timeout` seconds.
+    """
     with anyio.fail_after(timeout):
         while not condition():
             await anyio.sleep(0.02)

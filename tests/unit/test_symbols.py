@@ -1,4 +1,4 @@
-"""The definitions an edit changes, and how an edit step shows their contract."""
+"""The module tests which definitions an edit changes and how an edit step shows their contract."""
 
 from pathlib import Path
 
@@ -109,8 +109,8 @@ def test_an_edit_step_shows_the_contract_of_the_function_it_changes(tmp_path: Pa
 
 def test_an_edit_step_shows_the_contract_of_a_unit_it_newly_calls(tmp_path: Path) -> None:
     """A call that a changed or a new definition did not make before the edit comes with the
-    called unit's signature and docstring; a call it made before does not. Writes three
-    files into `tmp_path`."""
+    called unit's signature and docstring; a call it made before does not. Writes
+    `pkg/state.py` and `report.py` into `tmp_path`."""
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "state.py").write_text(
         'def sync_state(host):\n    """Send the state file to `host`."""\n    return host\n\n\n'
@@ -183,7 +183,8 @@ def test_a_new_file_and_a_text_file_get_no_contract_section(tmp_path: Path) -> N
 
 
 def test_definition_names_lists_what_a_python_file_defines() -> None:
-    """Dotted names for a file that parses; None where calu knows nothing."""
+    """`definition_names` gives the dotted names of a file that parses, and None where calu
+    knows nothing."""
     from calu.checkers.symbols import definition_names
 
     source = "class A:\n    def run(self):\n        pass\n\ndef run():\n    pass\n"

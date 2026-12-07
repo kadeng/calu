@@ -67,7 +67,8 @@ fun sshLocalPath(remotePath: String, remoteRoot: String, localRoot: String): Str
 }
 
 /**
- * Build the command for a terminal on the IDE's machine that starts the calu server where calu runs.
+ * Build the command for a terminal on the IDE's machine. The command starts the calu server
+ * where calu runs.
  *
  * @param serverCommand The POSIX shell command of `buildServerHelp` (tmux, screen or plain).
  * @param mode "local", "wsl" or "ssh".

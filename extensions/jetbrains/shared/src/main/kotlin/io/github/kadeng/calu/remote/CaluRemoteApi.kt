@@ -6,12 +6,12 @@
  *        ▼
  *     backend (next to the project: starts `calu ide`, owns the ChatController)
  *
- * In a local IDE both modules run in one process and each call is an in-process suspend call.
- * Rules this plugin follows (README, "Rules"): only `suspend` methods; arguments and results
- * are `@Serializable` types of this module made of strings, numbers and booleans, with JSON
- * carried as text, so that no module ever asks another module's class for its serializer;
- * calls are made from coroutines, never from the EDT; long-lived flows are collected inside
- * `durable {}` by the frontend.
+ * In a local IDE both modules run in one process, and each call is an in-process suspend call.
+ * Rules this plugin follows (README, "Rules"): only `suspend` methods. Arguments and results
+ * are `@Serializable` types of this module, made of strings, numbers and booleans, with JSON
+ * carried as text. So no module asks another module's class for its serializer. Calls are made
+ * from coroutines, never from the EDT. Long-lived flows are collected inside `durable {}` by the
+ * frontend.
  */
 @file:Suppress("UnstableApiUsage")
 
@@ -154,6 +154,10 @@ interface CaluRemoteApi : RemoteApi<Unit> {
      * @param projectId The project.
      * @param action The action's name.
      * @param argsJson Its arguments as JSON object text.
+     * `setupInterpreter` returns true once its setup has started, not when the setup has
+     * finished: the setup reports its result in the chat, and it returns early with a notice
+     * when the IDE has no Python support.
+     *
      * @return True if the action did what it names; false if it failed or is unknown.
      */
     suspend fun act(projectId: ProjectId, action: String, argsJson: String): Boolean

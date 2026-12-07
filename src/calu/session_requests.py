@@ -206,9 +206,9 @@ async def claim(db: Db, hostname: str, os_user: str, pid: int) -> SessionRequest
 async def claim_served(db: Db, server_id: str, pid: int) -> SessionRequest | None:
     """Take the oldest recent pending request meant for a recorded server (D243).
 
-    The server's `servers` row names its host, OS user and projects directory. It gets the
-    requests its own relay filed, and the operators' requests of its host and user whose
-    directory is inside its projects directory or inside no other running server's
+    The server's `servers` row names its host, OS user and projects directory. The server gets
+    the requests its own relay filed. It also gets the operators' requests of its host and user
+    whose directory is inside its projects directory, or inside no other running server's
     (migration 0039). The caller still checks the resolved directory and refuses what is
     outside. Each request is claimed at most once.
 
@@ -280,16 +280,16 @@ async def expire(db: Db, request_id: int) -> bool:
     """Mark a request failed whose server claimed it long ago and never answered.
 
     Side effects: in the database, a request in the state "claimed" whose claim is older than
-    `START_WAIT_S` seconds (the limit is fixed in migration 0035) becomes "failed" with a
-    message for the requester. A server that answers later finds the request finished and
-    stops the session it started (`calu.serve`).
+    180 seconds becomes "failed" with a message for the requester. The limit is set in the
+    function of migration 0035 and does not follow `START_WAIT_S`. A server that answers later
+    finds the request finished and stops the session it started (`calu.serve`).
 
     Args:
         db: A connection of the operator or the owner.
         request_id: The row's id.
 
     Returns:
-        False if the request is not "claimed" or its claim is younger than the limit.
+        False if the request is not "claimed" or its claim is younger than 180 seconds.
 
     Raises:
         psycopg.Error: On database errors, among them a schema older than migration 0035.
@@ -309,8 +309,9 @@ async def wait_for(
         claimed for start_wait_s ──► expire ──► TimeoutError
         started | failed         ──► returned
 
-    `expire` marks the request failed only if its claim is older than the database's limit
-    (`START_WAIT_S`); with a shorter `start_wait_s` the request may stay "claimed".
+    `expire` marks the request failed only if its claim is older than the database's fixed
+    180 seconds, which equals `START_WAIT_S` but does not follow it; with a shorter
+    `start_wait_s` the request may stay "claimed".
 
     Args:
         db: A connection of the operator or the owner.

@@ -1,6 +1,6 @@
 /**
- * The host side of the browser pane: what the VSCode extension host is for the chat webview,
- * running in the same browser tab as the webview script (PLAN.md D261).
+ * The host side of the browser pane. It does for the chat webview what the VSCode extension
+ * host does, in the same browser tab as the webview script (PLAN.md D261).
  *
  *     webview script (webview/main.ts)
  *        │ acquireVsCodeApi().postMessage ──► PaneView ──► ChatHost.handle (src/host/chatHost.ts)
@@ -17,9 +17,9 @@
  *     settings, checkers   the full web interface in another window (`/settings`)
  *     the server terminal  the command to copy (a browser has no terminal)
  *
- * The login: the key that a login to `calu web` left in this origin's local storage (with the
- * cookie the browser sends itself). A pane in a frame of another site has neither; it asks for
- * the password of `calu web` and keeps it in memory only (`SocketLauncher`, PLAN.md D279).
+ * The login is the key that a login to `calu web` left in this origin's local storage. The
+ * browser also sends the cookie itself. A pane in a frame of another site has neither. It asks
+ * for the password of `calu web` and keeps it in memory only (`SocketLauncher`, PLAN.md D279).
  */
 
 import { BridgeCore, LaunchError, STOP_TIMEOUT_MS, type Launched, type Launcher } from '../src/host/bridgeCore';
@@ -31,6 +31,7 @@ import { findingOk } from '../src/shared/hints';
 import { resolveItemAction, workspaceRelative } from '../src/shared/itemMenu';
 import { parseWebviewMessage, type ChatSettings, type HostMessage, type WebviewMessage } from '../src/shared/messages';
 import { buildServerHelp } from '../src/shared/serverCommand';
+import { withoutCodicons } from '../src/shared/sessionPick';
 import { isSourceRef, splitLine } from '../src/shared/sourceRefs';
 import { PROMPT_TITLE, promptText } from '../src/shared/unlock';
 import { applyEvent, initialViewState, isKnownFile, own, type ViewEvent, type ViewState } from '../src/shared/viewState';
@@ -42,19 +43,19 @@ import { unifiedDiff } from './diff';
 /** Version string sent in `ide.initialize`. */
 const CLIENT_VERSION = 'pane';
 
-/** Bytes of a file the file view reads at most. */
+/** The file view reads at most this many bytes of a file. */
 const FILE_VIEW_BYTES = 512 * 1024;
 
-/** Edit diffs kept for "show the edit" (the newest). */
+/** At most this many edit diffs, the newest, are kept for "show the edit". */
 const MAX_DIFFS = 300;
 
-/** Log lines kept for "Show log". */
+/** The log keeps this many lines for "Show log". */
 const MAX_LOG = 500;
 
-/** Where the pane's state for the webview is kept in the tab (`getState` / `setState`). */
+/** The tab keeps the pane's state for the webview here (`getState` / `setState`). */
 const UI_STATE_KEY = 'calu-pane-ui';
 
-/** The connection a `SocketLauncher` tried to open: open, or closed with or without a reason. */
+/** What one open attempt of a `SocketLauncher` gave: an open connection, or a closed one with or without a reason. */
 type Attempt = { link: Launched } | { reason: string };
 
 /**
@@ -71,7 +72,7 @@ type Attempt = { link: Launched } | { reason: string };
  *                 └─ typed: kept in memory, open again
  */
 export class SocketLauncher implements Launcher {
-  /** The password a person typed, kept for reconnects until the page closes; never stored. */
+  /** The password a person typed. It is kept for reconnects until the page closes, never stored. */
   private password: string | undefined;
 
   /**
@@ -173,8 +174,8 @@ async function caluWebAnswers(): Promise<boolean> {
 }
 
 /**
- * The chat view of the pane: the authoritative state, mirrored into the webview script of the
- * same page (what `ChatViewProvider` is in VSCode).
+ * The chat view of the pane. It keeps the authoritative state and mirrors it into the webview
+ * script of the same page. In VSCode, `ChatViewProvider` plays this part.
  */
 export class PaneView implements ChatView {
   private viewState: ViewState = initialViewState();
@@ -194,7 +195,8 @@ export class PaneView implements ChatView {
   }
 
   /**
-   * Apply an event and forward it to the webview script.
+   * Apply an event and forward it to the webview script. An escalation request rings the bell
+   * when the sound is on. Every event sets the tab's title.
    *
    * @param event The event.
    * @returns Nothing.
@@ -229,8 +231,10 @@ export class PaneView implements ChatView {
   /**
    * The object the webview script gets from `acquireVsCodeApi()`.
    *
-   * @returns `postMessage` (validated, then to the host), `getState` / `setState` (the tab's
-   *   session storage), and `onHostMessage`, through which this view delivers its messages.
+   * @returns `postMessage` (validates the message, answers `ready` with the state and the
+   *   settings, drops `stateReport`, and passes the rest to `onMessage`), `getState` /
+   *   `setState` (the tab's session storage), and `onHostMessage`, through which this view
+   *   delivers its messages.
    */
   api(): {
     postMessage(message: unknown): void;
@@ -273,7 +277,7 @@ export class PaneView implements ChatView {
 }
 
 /**
- * The tab's title: the open decisions first, then the session.
+ * The tab's title lists the open decisions first, then the session.
  *
  * @param state The view state.
  * @returns E.g. "(2) calu chat · my-project" or "calu chat".
@@ -296,7 +300,10 @@ export function openWeb(path: string): void {
 }
 
 /**
- * Start the pane: the bridge connection, the host and the view.
+ * Start the pane: connect the bridge, start the host and create the view. The session list is
+ * refreshed when the tab becomes visible, and the bridge is disposed when the page hides.
+ * While the server is stopped, the host's timer also asks `ide.status` for it, which starts
+ * a few programs (`claude --version`, a sandbox test).
  *
  * @param config What the pane was opened with (`readPaneConfig`).
  * @returns The view, whose `api()` the webview script gets, and the host (for tests).
@@ -315,7 +322,7 @@ export function startPane(config: PaneConfig): { view: PaneView; host: ChatHost 
     diffs.set(diff.tool_use_id, diff);
     while (diffs.size > MAX_DIFFS) diffs.delete(diffs.keys().next().value as string);
   };
-  // The calu user password, as in VSCode: kept in this page until it closes, never stored.
+  // The calu user password is kept in this page until it closes, never stored, as in VSCode.
   let heldPassword: string | undefined;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = config.dir ? `?${new URLSearchParams({ dir: config.dir }).toString()}` : '';
@@ -497,10 +504,17 @@ export function startPane(config: PaneConfig): { view: PaneView; host: ChatHost 
     info: (text) => void dialogs.notify('info', text),
     input: dialogs.input,
     pickSession: async (picks) => {
+      // The pane draws no codicons: "$(add) New session…" is shown as "New session…".
       const rows = picks.map((p) =>
         p.separator
-          ? { label: p.label }
-          : { label: p.label, description: p.description, detail: p.detail, value: p.choice, ...(p.choice.kind === 'stored' ? { secondary: 'Fork' } : {}) },
+          ? { label: withoutCodicons(p.label) }
+          : {
+              label: withoutCodicons(p.label),
+              description: p.description,
+              detail: p.detail,
+              value: p.choice,
+              ...(p.choice.kind === 'stored' ? { secondary: 'Fork' } : {}),
+            },
       );
       const chosen = await dialogs.choose('Sessions', rows);
       return chosen ? { choice: chosen.value, fork: chosen.secondary } : undefined;

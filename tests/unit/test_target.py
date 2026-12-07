@@ -120,7 +120,8 @@ def test_a_record_this_version_cannot_use_is_refused_with_a_reason(
 
 
 def test_another_role_takes_over_where_the_database_is_and_nothing_else() -> None:
-    """The session login was built by copying every parameter of the owner's string."""
+    """The session login takes the role and keeps where the database is and its TLS mode.
+    The owner's other parameters (password, options, application_name) are not copied."""
     owner = Target.parse(
         "host=db port=5432 dbname=calu user=boss password=pw sslmode=require "
         "options='-c role=postgres' application_name=mine"
@@ -240,7 +241,7 @@ def test_the_region_is_read_from_an_endpoint_name() -> None:
 def test_a_refused_iam_token_never_ends_a_session_for_good(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Three refused logins end a session, because a password that is wrong stays wrong. A
+    """A session ends after three refused logins, because a password that is wrong stays wrong. A
     refused IAM token is different: the AWS sign-in may have expired, and the next attempt
     signs a new token once the person has signed in again."""
     from calu.db import connection

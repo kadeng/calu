@@ -17,13 +17,13 @@ and the composer usable.
 
 Keys while the composer is empty and a decision is open: `a a` allows, `d d` denies, `n n`
 writes a note first, `w w` shows what the checker saw; for a question `1`-`9` choose, `o o`
-writes an own answer and Enter sends. Every letter needs a second press (for `n`, `w` and `o`
-Enter does as well) and any other key after the first one types both characters, so a reply
+writes an own answer and Enter sends. Every letter needs a second press. For `n`, `w` and `o`
+Enter does as well. Any other key after the first press types both characters, so a reply
 that begins with one of these letters is typed, not taken as a command. `alt+a`, `alt+d`,
 `alt+n`, `alt+w` act at once whatever the composer holds.
 
-Every decision is bound to the escalation it was begun for: the second press, the answer to
-a yes-or-no question and the keys of the detail screen name that escalation's id, and do
+Every decision is bound to the escalation it was begun for. The second press, the answer to
+a yes-or-no question and the keys of the detail screen name that escalation's id. They do
 nothing if it is no longer open. For `CARD_SETTLE_S` after the card began to show another
 item, the keys that decide are ignored.
 """
@@ -216,7 +216,7 @@ class TuiOptions:
 
 @dataclass
 class Ask:
-    """A yes-or-no question shown in the composer's header until `y`, `n` or Escape."""
+    """A yes-or-no question shown in the composer's header until `y`, `n`, Enter or Escape."""
 
     prompt: str
     yes: Callable[[], None]
@@ -466,7 +466,11 @@ class CaluApp(App[None]):
             self.flash(" · ".join(self.options.problems), error=True)
 
     async def _run_link(self) -> None:
-        """Keep the connection until the user detaches; leave the app if it never opened.
+        """Keep the connection until the link ends; leave the app if it never opened.
+
+        The link ends when the user detaches, when the session closes the connection for
+        another reason, when the connection breaks for good, or when this client falls behind
+        more often in a row than `MAX_RECONNECTS` allows, without an event in between.
 
         A connection the session closed because this client's minted token belonged to the
         session row that ended (`ENDED_WITH_SESSION`: the session was stopped and started
@@ -608,6 +612,10 @@ class CaluApp(App[None]):
         Side effect: the first change after the session said which one it is starts
         `_read_name`, if `TuiOptions.read_name` asks for it.
 
+        Side effect of the drawing it schedules: after a turn ends, it asks the session for
+        the usage once and rings the bell if the window lacks the focus; when the session has
+        just turned idle, it sends the oldest held draft.
+
         Args:
             change: What the event altered.
         """
@@ -630,6 +638,10 @@ class CaluApp(App[None]):
 
         Also drops what was begun for an escalation that has closed meanwhile: the first
         press of a decision key and a yes-or-no question about it.
+
+        Side effects: after a turn ends, asks the session for the usage once (a request) and
+        rings the bell if the window lacks the focus; sends the oldest held draft when the
+        session has just turned idle (`_send_held`); redraws the honesty page if one is open.
         """
         self._draw_pending_scheduled = False
         change, self._pending = self._pending, Change()
@@ -814,6 +826,8 @@ class CaluApp(App[None]):
     def current_decision(self) -> Decision | None:
         """Return the open item the card shows.
 
+        Side effect: clears `selected` when the selected item is no longer open.
+
         Returns:
             The selected one if it is still open, else the oldest open one, else None.
         """
@@ -879,6 +893,7 @@ class CaluApp(App[None]):
 
         Side effects: notes when the card begins to show another item (`_card_at`). A
         change the user made (`]`, a tab, the panel) does not start the settling time.
+        Clears `selected` when the item it names is no longer open (`current_decision`).
         """
         card = self.query_one("#card", Lines)
         decision = self.current_decision()
@@ -951,7 +966,11 @@ class CaluApp(App[None]):
         pending.show(lines)
 
     def _render_panel(self) -> None:
-        """Draw the supervision panel."""
+        """Draw the supervision panel.
+
+        Side effect: clears `selected` when the item it names is no longer open
+        (`current_decision`).
+        """
         selected = self.current_decision()
         panel = self.query_one("#panel-lines", PanelList)
         lines, targets = render.panel_lines(
@@ -1009,7 +1028,12 @@ class CaluApp(App[None]):
             self.flash(f"{name} takes no more messages: sending to main")
 
     def mode_hints(self) -> list[tuple[int, str]]:
-        """Say where the composer's text goes, as hints of which the important ones stay.
+        """Say where the composer's text goes, as hints.
+
+        When they do not all fit, the important ones stay.
+
+        Side effect: clears `selected` when the item it names is no longer open
+        (`current_decision`).
 
         Returns:
             `(priority, text)` in display order (`render.fit_hints`); the first says what
@@ -1194,7 +1218,11 @@ class CaluApp(App[None]):
         head.text = line.plain
 
     def _render_footer(self) -> None:
-        """Draw the line of keys: what works now, most useful first, cut to the width."""
+        """Draw the line of keys: what works now, most useful first, cut to the width.
+
+        Side effect: clears `selected` when the item it names is no longer open
+        (`current_decision`).
+        """
         palette = self.palette
         decision = self.current_decision()
         typed = bool(self.composer.text)
@@ -1461,7 +1489,7 @@ class CaluApp(App[None]):
         """Draw the buttons under the decision card, or hide them.
 
         A question gets one button per option, numbered from 1 (keys 1-9 choose the first
-        nine; options from 10 on are chosen with the mouse or the cursor). Every button's
+        nine; options from 10 on are chosen with the mouse only). Every button's
         key names the item and the question it belongs to (`card_button_key`).
 
         Args:
@@ -1615,11 +1643,11 @@ class CaluApp(App[None]):
         self.render_all()
 
     def on_app_blur(self) -> None:
-        """Note that the terminal window lost the focus (the bell then also marks a turn's end)."""
+        """Record that the terminal window lost the focus. The bell then also marks a turn's end."""
         self.terminal_focused = False
 
     def on_app_focus(self) -> None:
-        """Note that the terminal window has the focus again."""
+        """Record that the terminal window has the focus again."""
         self.terminal_focused = True
 
     def on_descendant_focus(self) -> None:
@@ -1649,10 +1677,11 @@ class CaluApp(App[None]):
     def on_key(self, event: events.Key) -> None:
         """Send a printable key pressed outside the composer into the composer.
 
-        Typing therefore never goes nowhere: a letter pressed while the transcript has the
-        focus (and that is no key of the transcript) moves the focus back and is typed. In the
-        transcript `t` toggles thinking, `c` copies the block under the cursor and `w` opens
-        the detail of the open decision.
+        Typing therefore never goes nowhere. A letter pressed while the transcript has the
+        focus moves the focus back and is typed, unless the transcript uses that letter. In the
+        transcript `t` toggles thinking, `c` copies the block under the cursor, `w` opens the
+        detail of the open decision, `D` shows the diff, `i` shows the agent's task and `/`
+        starts a search.
 
         Args:
             event: The key.
@@ -1688,7 +1717,8 @@ class CaluApp(App[None]):
             parameters: Its parameters.
 
         Returns:
-            False for an action of this app while another screen is on top; True otherwise.
+            False for an action of this app while another screen is on top, except `detail`
+            on the detail screen itself; True otherwise.
         """
         own = {
             "escape",
@@ -1919,6 +1949,9 @@ class CaluApp(App[None]):
     def _held_key(self, key: str) -> bool:
         """Recognise a decision letter that repeats because the key is held down.
 
+        Side effects: a repeat right after a confirmation takes the confirmation back, forgets
+        the pending first press, shows a message and redraws the screen.
+
         Args:
             key: The key that was pressed.
 
@@ -1958,8 +1991,10 @@ class CaluApp(App[None]):
     def begin_note(self, escalation_id: str) -> None:
         """Put the composer into note mode for one open step.
 
+        Nothing changes if the step is no longer open or is a question; a message says so.
+
         Args:
-            escalation_id: The escalation; nothing happens if it is no longer open.
+            escalation_id: The escalation of the step.
         """
         decision = self.model.decisions.get(escalation_id)
         self.disarm()
@@ -2032,6 +2067,10 @@ class CaluApp(App[None]):
         The first press is remembered and shown on the card; the second press of the same
         letter for the same item carries it out (`_second_press`).
 
+        A repeat of the letter from a key held down is ignored before anything else
+        (`_held_key`). When it follows a confirmation, it takes that confirmation back,
+        forgets the pending first press, shows a message and redraws the screen.
+
         An `a` for a step whose command or change the card does not show whole opens the
         detail screen instead: such a step is allowed from there, where all of it is shown.
 
@@ -2076,6 +2115,9 @@ class CaluApp(App[None]):
 
     def _open_whole(self, decision: Decision) -> None:
         """Open the detail screen for a step the card cannot show whole, and say why.
+
+        Side effects: the item becomes the card's selection, and a pending first key press
+        is forgotten.
 
         Args:
             decision: The open item.
@@ -2126,7 +2168,9 @@ class CaluApp(App[None]):
         self.render_all()
 
     def action_decide(self, wanted: str) -> None:
-        """Allow or deny with the chord key (`alt+a`, `alt+d`), whatever the composer holds.
+        """Allow or deny with the chord key (`alt+a`, `alt+d`).
+
+        What happens depends on the card and on the composer's text, as the table shows:
 
             the card began to show the item just now   nothing, with a message
             allow, and the card does not show all      the detail screen opens
@@ -2452,7 +2496,10 @@ class CaluApp(App[None]):
             self.select_tab(tabs[number - 1])
 
     def action_cycle_mode(self, step: int) -> None:
-        """Change the send mode, or complete a slash command that is being typed.
+        """Complete what is being typed, or else change the send mode.
+
+        What is completed is a slash command, its argument or a file path, in that order of
+        precedence. Only when nothing is completed does the send mode change.
 
         Args:
             step: +1 for the next mode, -1 for the previous one.
@@ -2655,6 +2702,9 @@ class CaluApp(App[None]):
     def _find_decision(self, rest: str) -> tuple[Decision | None, str]:
         """Read an optional escalation id from the start of a command's arguments.
 
+        Side effect: clears `selected` when the card's item is no longer open
+        (`current_decision`), if no id leads the arguments.
+
         Args:
             rest: The arguments.
 
@@ -2751,6 +2801,8 @@ class CaluApp(App[None]):
     def _cmd_note(self, rest: str) -> None:
         """Put the composer into note mode for the open step.
 
+        A question or a closed step shows a message and leaves the composer unchanged.
+
         Args:
             rest: Ignored.
         """
@@ -2776,6 +2828,9 @@ class CaluApp(App[None]):
     def _cmd_detail(self, rest: str) -> None:
         """Open the full-screen view of an open item, or close it if it is shown.
 
+        Side effects: when it opens, the item becomes the card's selection, and a pending
+        first key press is forgotten.
+
         Args:
             rest: An optional escalation id.
         """
@@ -2792,6 +2847,9 @@ class CaluApp(App[None]):
 
     def _show_detail(self, decision: Decision, notice: str = "") -> None:
         """Open the detail screen of one open item and fetch what the checker saw.
+
+        Side effects: the item becomes the one the card shows, and a pending first key press
+        is forgotten.
 
         Args:
             decision: The open item.
@@ -2900,7 +2958,10 @@ class CaluApp(App[None]):
         self.search_commands(entries, placeholder="agent…")
 
     def _cmd_cycle_mode(self, rest: str) -> None:
-        """Change the send mode.
+        """Change the send mode, unless the composer's text completes first.
+
+        A composer text that completes (a slash command, its argument or a file path) is
+        completed instead, and the send mode stays as it is. See `action_cycle_mode`.
 
         Args:
             rest: Ignored.
@@ -3055,8 +3116,11 @@ class CaluApp(App[None]):
         """Start the session, or resume a stored one (`/start [resume id | new]`).
 
         The start uses the model and the effort chosen with `/model` and `/effort` since the
-        session stopped. A running session is not started again: with an id it is stopped
-        and resumed with that conversation after a confirmation (`_resume`).
+        session stopped. A stopped session is started at once. A running session is stopped
+        and started again at once, without a confirmation, when no id is given or `new` is
+        given: its running turn ends and its background tasks and subagents are lost. A
+        running session with an id is resumed with that conversation after a confirmation
+        (`_resume`).
 
         Args:
             rest: A Claude session id to resume, or `new` for a new conversation; empty
@@ -3869,13 +3933,17 @@ class CaluApp(App[None]):
         screen = self._page(title, [Text("asking the session…", self.palette.muted)])
 
         def older(data: Any) -> list[Text]:
-            """Load a `usage.get` result into the model and render the SESSION figures.
+            """Load a `usage.get` result into the model and return the SESSION figures.
+
+            The whole supervision panel is drawn, and only the lines after its SESSION
+            heading are kept. The needs-you, agents, queue, held drafts and honesty
+            sections are built and then dropped.
 
             Args:
                 data: The result of `usage.get`.
 
             Returns:
-                The lines of the page.
+                The lines of the page, from below the SESSION heading.
             """
             if isinstance(data, dict):
                 self.model.set_usage(data)
@@ -4364,9 +4432,9 @@ class CaluApp(App[None]):
         program itself starts with the default handling.
 
         A client that runs as root for a user starts the program as that user (`asuser.child`),
-        with that user's home. In every case `gittool.local_bin()` (`~/.local/bin`, where
-        gitui is installed) is put first on the program's search path. Any other client
-        starts the program as itself.
+        with that user's home, and `gittool.local_bin()` (`~/.local/bin`, where gitui is
+        installed) is put first on the program's search path. Any other client starts the
+        program as itself, with its own search path.
 
         Args:
             argv: The command line.
@@ -5155,9 +5223,9 @@ def _question_index(decision: Decision) -> int:
 def switch_refusal(row: herd.SessionRow, current: str | None, host: str | None = None) -> str:
     """Say why `/switch` cannot attach to a session, by the rules `calu attach` applies.
 
-    `calu attach --session <id>` (`cli._pick_session`) only connects to a session of this
-    host that is not stale and publishes an address; the client checks the same before it
-    ends, so that a switch never leaves the user at the shell with an error. Through a relay
+    `calu attach --session <id>` (`cli._pick_session`) connects only to a session of this
+    host that is not stale and publishes an address. The client checks the same before it
+    ends, so that a switch never leaves the user at the shell with an error. Through a relay,
     the host is the relay's server (`AdminAccess.session_host`).
 
     Args:
@@ -5201,11 +5269,12 @@ def session_row_text(row: herd.SessionRow, width: int, state_width: int = 10) ->
             (the longest `session_state_text` of them), so that the rows line up.
 
     Returns:
-        The first 8 characters of the id (enough for `/switch`), the state with the number
-        of open decisions, the session's name in quotes if it has one, host and directory
-        with the session user's home as `~` (`calu.homes.short_path`; cut at its beginning
-        with `…` if the line would be too long), how long the state has lasted, and "SILENT"
-        with the minutes for a session whose process stopped reporting.
+        The line starts with the first 8 characters of the id (enough for `/switch`), then the
+        state with the number of open decisions, then the session's name in quotes if it has
+        one. Next come host and directory, with the session user's home as `~`
+        (`calu.homes.short_path`; cut at its beginning with `…` if the line would be too
+        long). Last come how long the state has lasted, and "SILENT" with the minutes for a
+        session whose process stopped reporting.
 
     Example:
         `4031fde1  escalated · 2 open  "payment refactoring"  box:~/shop  for 12 min`
