@@ -584,7 +584,7 @@ def test_serve_with_web_hands_its_child_the_login_through_a_pipe(
 def test_serve_with_web_refuses_to_start_when_its_child_ends_early(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D279: a child that could not take its port printed its address first and went
+    """D279: before, a child that could not take its port printed its address and went
     unnoticed until the server stopped. Now the server waits for it and refuses."""
     import subprocess
 

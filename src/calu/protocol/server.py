@@ -42,11 +42,11 @@ The server closes a connection itself in two cases, each with its own WebSocket 
                                 connects again and subscribes after the last sequence number
                                 it received.
 
-Token revocation (agent/records/PLAN.md D30) and open connections. A token is checked against the
-database at `initialize`, again before every request that is not in `READ_ONLY_METHODS`, every
-`REVALIDATE_S` seconds for every open connection (`SessionServer.sweep`), when the session ends,
-and when a new one has started. A connection whose token was revoked is closed. See
-`SessionServer.observe` for what counts as revoked.
+A token revocation (agent/records/PLAN.md D30) also reaches open connections. A token is checked
+against the database at `initialize`, again before every request that is not in
+`READ_ONLY_METHODS`, every `REVALIDATE_S` seconds for every open connection
+(`SessionServer.sweep`), when the session ends, and when a new one has started. A connection whose
+token was revoked is closed. See `SessionServer.observe` for what counts as revoked.
 
 While the database gives no answer (an error of any kind, or no answer within
 `TOKEN_CHECK_S`), the last known answer stands: an authenticated connection keeps working, the

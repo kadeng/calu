@@ -718,7 +718,7 @@ function buildHonestyMenu(): HTMLElement {
  * Build the selector of the honesty menu for the way of judging (`honesty.judging` of the
  * attached conversation): "Units" and "Edits", with a note that recommends "Units" when a
  * language server for the project's language is installed. Whether one is installed is not
- * checked here. The user checks it.
+ * checked here. The user knows it.
  *
  * @param attached True if a session is attached (the entries are disabled otherwise).
  * @param modeOff True if the honesty mode is "off" (nothing is judged then; disabled).

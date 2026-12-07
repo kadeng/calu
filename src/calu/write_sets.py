@@ -449,7 +449,7 @@ class WriteSets:
 
         For an approved command that is held behind an escalation after its snapshot was
         taken (`Session._checked`), or whose locks are given back while a person decides about
-        it (`Session.ask`, D276). The snapshot is taken again when the command may run. Then
+        it (`Session.ask`, D276). The snapshot is taken again when the command may run, so that
         what other calls write meanwhile is not counted as its write set, and its open window
         does not mark the windows of other commands as overlapping.
 

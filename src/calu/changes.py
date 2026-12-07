@@ -70,8 +70,8 @@ def default_root() -> Path:
     """Return the directory calu keeps its snapshot repositories in.
 
     It is `$XDG_STATE_HOME/calu/snapshots` (or `~/.local/state/calu/snapshots`). It is calu's
-    own state, outside every project and on the sandbox's read deny list. So a command cannot
-    read the pre-state of the project or the source of a revert.
+    own state, outside every project and on the sandbox's read deny list, so that a command
+    cannot read the pre-state of the project or the source of a revert.
 
     Returns:
         The directory; it is not created here (`SnapshotStore.prepare` does that).

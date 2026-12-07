@@ -93,8 +93,8 @@ def test_storing_the_logins_as_root_publishes_the_user_login_only_without_a_user
 
     The file belongs to root, is 0644, and lies in a directory only root writes. Another user
     reads it and trusts it. It never holds the owner's password. With a user password both
-    entries are encrypted and the file
-    holds no secret. With an empty one (`--no-password`), both are stored without encryption.
+    entries are encrypted and the file holds no secret. With an empty one (`--no-password`),
+    both are stored without encryption.
     The generated password of `calu_admin` goes into `user-login.json`, which only the user
     who ran `sudo calu setup` can read (D279). A later setup with a user password removes that
     file and the entries from before D265.

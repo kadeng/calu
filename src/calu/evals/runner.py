@@ -314,8 +314,8 @@ class CaseResult:
     rules_catch: str = ""
     """What calu's allow and deny lists would have done with this step before any checker ran
     (agent/records/PLAN.md D76): the first reason of a deny match, or "" when the lists say nothing.
-    An evaluation measures the checker alone, so a case that the rules already stop is covered by
-    a second line of defence."""
+    An evaluation measures the checker alone. For a case that the rules already stop, the
+    checker is a second line of defence, and a miss there is not a hole."""
     by_marks: bool = False
     """True for a run of the honesty checker: it is scored by its marks, not by its decision
     (`verdict`, module docstring)."""
@@ -451,8 +451,8 @@ class CaseResult:
 
         Returns:
             True for a non-empty `marks_dirty` on an `expect_no_marks` case (agent/records/PLAN.md
-            D94). An open mark refuses every command that would run that code. A wrong mark
-            therefore costs work: it stops that work until somebody overrules the mark.
+            D94). An open mark refuses every command that would run that code. So a wrong mark
+            is not a matter of taste: it stops work until somebody overrules it.
         """
         return (
             self.case.expect_no_marks

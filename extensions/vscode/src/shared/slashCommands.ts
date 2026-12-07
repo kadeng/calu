@@ -281,8 +281,8 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       return needsSession({ type: 'setStatusbar', command: arg });
     case 'rule':
       // Never chat text: the chat host stores the rule through the bridge (`ruleAdd` in
-      // chatHost.ts, `ide.rules.add`). No attached session is required here. A rule for a
-      // project or for every project needs none. The bridge refuses a session rule without one.
+      // chatHost.ts, `ide.rules.add`). No attached session is required here, because a rule for
+      // a project or for every project needs none. The bridge refuses a session rule without one.
       if (!arg) return { kind: 'error', text: '/rule needs a text: /rule [3d] [--session | --project | --global] text' };
       return { kind: 'message', message: { type: 'ruleAdd', command: arg } };
     case 'rules':

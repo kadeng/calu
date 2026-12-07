@@ -454,10 +454,10 @@ def question_env(environ: Mapping[str, str], home: Path) -> dict[str, str]:
 
     Returns:
         Variable name -> value. First the `env` block of the user's Claude Code settings
-        (`settings_env`). Then "" (unset for Claude Code) for the checkers' provider keys and
-        calu's own secrets, which overrides any value of that block. With a subscription
-        login (`has_subscription`), `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are ""
-        too, so that Claude Code uses the subscription and not a key.
+        (`settings_env`). Then the checkers' provider keys and calu's own secrets, each set
+        to "" (unset for Claude Code) over any value of that block. With a subscription login
+        (`has_subscription`), `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are set to "" in
+        the same way, so that Claude Code uses the subscription and not a key.
     """
     hidden = set(PROVIDER_KEYS) | set(CALU_SECRET_ENV)
     if has_subscription(environ, home):

@@ -58,8 +58,8 @@ class Transcript(ScrollView, can_focus=True):
     class Resized(Message):
         """The widget has its new size after a resize of the terminal or of the layout.
 
-        The app draws the parts whose text depends on the width when this arrives. The
-        widgets beside the transcript have their new sizes only from then on.
+        The app draws the parts whose text depends on the width when this arrives, because
+        only then do the widgets beside the transcript have their new sizes as well.
         """
 
     class Opened(Message):

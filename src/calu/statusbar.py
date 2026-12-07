@@ -88,9 +88,9 @@ DEFAULT_INSTRUCTIONS = (
     "For you: what needs the user's attention. If nothing does, write instead "
     "Next: your next step."
 )
-"""The status text used while the user gives no instructions of their own. The user's
-instructions replace it (requirement 84). It asks for the last completed task, the ongoing
-work, and what needs the user's attention, or else the next step."""
+"""The instructions for what a status says while the user gives none of their own. The
+user's instructions replace it (requirement 84). It asks for the last completed task, the
+ongoing work, and what needs the user's attention, or else the next step."""
 
 FEWER_LINES = 'Only {lines} line(s) fit: put the three parts on them, separated by " · ".'
 """Added to `DEFAULT_INSTRUCTIONS` when the status bar shows fewer than three lines."""
@@ -201,9 +201,10 @@ def status_prompt(instructions: str, lines: int) -> str:
         lines: How many lines the status bar shows; the question asks for at most that many.
 
     Returns:
-        It starts with `BASIC_INSTRUCTIONS`, filled in with `lines`. Then it says what the
-        status holds. With the user's instructions, they replace the default. Without them, it
-        is `DEFAULT_INSTRUCTIONS`, with `FEWER_LINES` when fewer than three lines fit.
+        The question. It starts with `BASIC_INSTRUCTIONS`, filled in with `lines`. Then it
+        says what the status holds: the user's instructions if there are any, since they
+        replace the default. Without them it is `DEFAULT_INSTRUCTIONS`, with `FEWER_LINES`
+        when fewer than three lines fit.
     """
     basic = BASIC_INSTRUCTIONS.format(lines=lines)
     if not instructions:

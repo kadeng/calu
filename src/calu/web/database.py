@@ -34,8 +34,8 @@ PROBE_AFTER_S = 1.0
 """Idle time after which a connection is tested before it is used again.
 
 The statements of one request follow each other within milliseconds. The pages poll every two
-to four seconds. In practice, the first statement of a request is preceded by a probe, and the
-others are not.
+to four seconds. Therefore, in practice, the first statement of a request is preceded by a
+probe, and the others are not.
 """
 
 Opener = Callable[[], Awaitable[psycopg.AsyncConnection]]

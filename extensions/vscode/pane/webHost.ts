@@ -46,7 +46,7 @@ const CLIENT_VERSION = 'pane';
 /** The file view reads at most this many bytes of a file. */
 const FILE_VIEW_BYTES = 512 * 1024;
 
-/** The newest edit diffs are kept for "show the edit". */
+/** At most this many edit diffs, the newest, are kept for "show the edit". */
 const MAX_DIFFS = 300;
 
 /** The log keeps this many lines for "Show log". */

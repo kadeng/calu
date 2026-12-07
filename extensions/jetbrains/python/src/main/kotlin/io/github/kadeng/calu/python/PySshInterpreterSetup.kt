@@ -10,8 +10,9 @@
  *     ProjectJdkTable           a Python SDK on that target; the project's and its modules' SDK
  *
  * This is the shape PyCharm 2026.3 itself creates in Add Interpreter | On SSH ("ssh/web-deployment"
- * target with a deployment server). Automatic upload stays off. calu's synchronisation, or the
- * user's own, keeps the two copies equal. A second writer could overwrite the agent's edits.
+ * target with a deployment server). Automatic upload stays off because calu's synchronisation,
+ * or the user's own, keeps the two copies equal, and a second writer could overwrite the
+ * agent's edits.
  *
  * API status (PyCharm 2026.3, javap and the Plugin Verifier): the Python plugin has no public
  * API that creates an SSH interpreter.

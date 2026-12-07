@@ -305,9 +305,10 @@ class RunState:
     def forget(self, tool_use_id: str) -> None:
         """Remove the record of a call that gets no tool result, with whatever is in it.
 
-        For a step that is no tool call of Claude Code, such as the review of a subagent's
-        result. No result event arrives that would empty its fields, so `release` would keep
-        the record. Its `running` mark would then keep the session in the state "tool_call".
+        This is for a step that is no tool call of Claude Code, such as the review of a
+        subagent's result. No result event arrives that would empty its fields, so `release`
+        would keep the record. Its `running` mark would then keep the session in the state
+        "tool_call".
 
         Args:
             tool_use_id: The id the step was recorded under; an unknown id is ignored.

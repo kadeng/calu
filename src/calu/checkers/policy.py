@@ -75,8 +75,8 @@ READ_ONLY_TOOLS = frozenset(
 )
 """Tools that run without a check.
 
-Most of them read. The five that do not are deliberate. Each is safe for the same reason:
-whatever it sets in motion is itself checked:
+Most of them read. The five that do not are deliberate. Each of them is safe because whatever
+it sets in motion is checked itself:
 
 * `TodoWrite`, `TaskCreate`, `TaskUpdate` write Claude Code's own plan and task state, which
   never reaches the project or the shell.

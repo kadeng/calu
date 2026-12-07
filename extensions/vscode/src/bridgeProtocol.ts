@@ -1,7 +1,8 @@
 /**
  * The types of the bridge protocol. They say what the extension asks `calu ide` and what
  * `calu ide` tells the extension (agent/records/notes/vscode-extension-spec.md, sections 2 and 6).
- * Hand-written. The session protocol that the bridge relays is in `protocol.generated.ts`.
+ * They are written by hand. The session protocol that the bridge relays is in
+ * `protocol.generated.ts`.
  *
  *     extension --request--> calu ide            ide.* and session.call {method, params}
  *     extension <--notification-- calu ide       session.event {method, params}, ide.link, ide.log,

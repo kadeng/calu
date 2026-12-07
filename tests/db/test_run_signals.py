@@ -101,7 +101,8 @@ async def test_sigterm_stops_calu_run_in_order(db_url: str, tmp_path: Path, runt
 async def test_a_root_session_whose_claude_code_is_root_binds_no_token_free_socket(
     db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
-    """D226: a socket without a token is bound only where the kernel tells clients apart.
+    """D226: a socket without a token is bound only where the kernel tells the client apart
+    from Claude Code.
 
     `calu run --user root` runs everything as root (`RunOptions.run_as` is None), so a
     command of Claude Code would be a root client of `/run/calu/sessions/<id>.sock`. The

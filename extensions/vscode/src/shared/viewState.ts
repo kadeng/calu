@@ -242,9 +242,9 @@ export type Item =
       /**
        * Number of the turn the message belongs to: `turnBase + turnCount + 1` when the message
        * arrived. After the recorded history was read, this is the conversation's own number
-       * (`ViewState.turnBase`). Before that, it counts the turns this view saw. For
-       * `rewindBefore` / `forkBefore`, the host prefers the turn it finds for `uuid` in the
-       * recorded history.
+       * (`ViewState.turnBase`). Before that, it counts the turns this view saw. It is
+       * sent with `rewindBefore` / `forkBefore`; the host prefers the turn it finds for `uuid`
+       * in the recorded history.
        */
       turn: number;
       /** Claude Code's id of the message (`user.input`.uuid); `null` if it gave none. */

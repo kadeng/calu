@@ -237,7 +237,7 @@ def enter(run_as: RunAs, state_root: Path = STATE_ROOT) -> None:
     (`fs_identity`), so call it in the main thread before any other thread exists. It sets
     `XDG_STATE_HOME` to `state_home(run_as)`, so that the user's git can write calu's
     snapshots there. It sets `CLAUDE_CONFIG_DIR` to `<home>/.claude`, so that calu reads the
-    conversations Claude Code keeps for that user; makes `child` return that user. Everything
+    conversations Claude Code keeps for that user. It makes `child` return that user. Everything
     that needs root's files (the credential store, the checker keys) must have been read first.
 
     Args:

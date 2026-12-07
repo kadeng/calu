@@ -71,7 +71,7 @@ async def test_a_session_as_root_for_another_uid_writes_as_that_uid(
     db_url: str, project: Path, tmp_path: Path
 ) -> None:
     """`calu run --user UID --batch` shows only the status on the terminal, writes the user's
-    files and keeps its log as root.
+    files, and its log belongs to root.
 
     Side effects (root box only): creates and leaves `/var/lib/calu/state/<uid>` and
     `/var/lib/calu/claude/<uid>` (owned by the uid) and `/run/calu/sessions`; writes a

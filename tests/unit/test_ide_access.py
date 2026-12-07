@@ -251,7 +251,7 @@ async def test_a_stored_login_the_database_refuses_is_called_outdated(
 async def test_a_typed_password_the_database_refuses_is_a_wrong_or_blank_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Only root's place file is used, so the database checks the typed password itself."""
+    """There is only root's place file, so the database checks the typed password itself."""
     root_place(monkeypatch)
     refusing_database(monkeypatch)
     access = Access(CredentialStore(tmp_path / "credentials.json", kdf=TEST_KDF))

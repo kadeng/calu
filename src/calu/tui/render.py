@@ -1411,7 +1411,8 @@ def tabs_line(
     When the tabs do not fit the width, the row shows the tabs around the selected one
     (`tabs_window`). A marker at each cut end counts the tabs that are not shown there, e.g.
     `◂3` and `5▸`. The marker has a `!` if one of the hidden tabs waits for the user. A click
-    on a marker selects the nearest hidden tab on that side. A waiting tab comes first.
+    on a marker selects the nearest hidden tab on that side that waits for the user, or the
+    nearest hidden tab if none waits.
 
     Args:
         model: The model.

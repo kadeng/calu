@@ -21,9 +21,9 @@ allowed, the fallback is a profile ID calu has used before.
 
 Effort "medium" is set for Haiku on the Anthropic API, where it was measured on 2026-11-11:
 three known cases answered correctly with the structured decision. It is **not** set on
-Bedrock. `calu.models.resolve_model` turns thinking off for Claude on Bedrock, for this reason.
-When last measured there, Pydantic AI could not force the structured answer with thinking on.
-A run's effort would override that. Re-measure with `calu evals` on an account that has Bedrock
+Bedrock. `calu.models.resolve_model` turns thinking off for Claude on Bedrock, because when
+last measured there, Pydantic AI could not force the structured answer with thinking on. A
+run's effort would override that. Re-measure with `calu evals` on an account that has Bedrock
 before changing it.
 """
 

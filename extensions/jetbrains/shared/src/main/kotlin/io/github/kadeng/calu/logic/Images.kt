@@ -49,7 +49,8 @@ const val MAX_IMAGES: Int = 4
 const val MAX_IMAGE_BYTES: Long = 5L * 1024 * 1024
 
 /**
- * Most characters a front end sends in one chat message, side question, note or answer.
+ * A front end sends at most this many characters in one chat message, side question, note or
+ * answer.
  */
 const val MAX_TEXT: Int = 200_000
 

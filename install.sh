@@ -21,13 +21,13 @@
 #                       written below before anything of it runs
 #   4. install_calu     `uv tool install --reinstall git+<source>@<ref>`: uv downloads calu's
 #                       source from that repository, its Python packages from PyPI and, if
-#                       needed, a Python build. It takes only files uploaded at least MIN_AGE
-#                       ago, which guards against a compromised fresh release. `uv tool install`
-#                       does not read calu's uv.lock. As root, everything goes into
-#                       /usr/local/lib/calu and the command into /usr/local/bin. Root owns it,
-#                       and only root can write to it; `calu ... --sudo` checks this before it
-#                       runs calu as root. As a user it goes where uv puts tools (the command
-#                       into ~/.local/bin).
+#                       needed, a Python build. From PyPI it takes only files uploaded at least
+#                       MIN_AGE ago, which guards against a compromised fresh release.
+#                       `uv tool install` does not read calu's uv.lock. As root, everything
+#                       goes into /usr/local/lib/calu and the command into /usr/local/bin.
+#                       Root owns it, and only root can write to it; `calu ... --sudo` checks
+#                       this before it runs calu as root. As a user it goes where uv puts tools
+#                       (the command into ~/.local/bin).
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands

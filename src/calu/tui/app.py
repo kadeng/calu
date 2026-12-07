@@ -1617,11 +1617,11 @@ class CaluApp(App[None]):
         self.render_all()
 
     def on_app_blur(self) -> None:
-        """The terminal window lost the focus. The bell then also marks a turn's end."""
+        """Record that the terminal window lost the focus. The bell then also marks a turn's end."""
         self.terminal_focused = False
 
     def on_app_focus(self) -> None:
-        """The terminal window has the focus again."""
+        """Record that the terminal window has the focus again."""
         self.terminal_focused = True
 
     def on_descendant_focus(self) -> None:
@@ -1651,8 +1651,8 @@ class CaluApp(App[None]):
     def on_key(self, event: events.Key) -> None:
         """Send a printable key pressed outside the composer into the composer.
 
-        So a typed letter is never lost. A letter pressed while the transcript has the focus
-        moves the focus back and is typed, unless the transcript uses that letter. In the
+        Typing therefore never goes nowhere. A letter pressed while the transcript has the
+        focus moves the focus back and is typed, unless the transcript uses that letter. In the
         transcript `t` toggles thinking, `c` copies the block under the cursor and `w` opens
         the detail of the open decision.
 
@@ -5159,8 +5159,8 @@ def switch_refusal(row: herd.SessionRow, current: str | None, host: str | None =
 
     `calu attach --session <id>` (`cli._pick_session`) connects only to a session of this
     host that is not stale and publishes an address. The client checks the same before it
-    ends. So a switch never leaves the user at the shell with an error. Through a relay, the
-    host is the relay's server (`AdminAccess.session_host`).
+    ends, so that a switch never leaves the user at the shell with an error. Through a relay,
+    the host is the relay's server (`AdminAccess.session_host`).
 
     Args:
         row: The session.

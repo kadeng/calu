@@ -1200,7 +1200,7 @@ class Adapter:
             return
         if note:
             # "Always" was answered like "once" (see `DECISIONS`). The person clicked a button
-            # that says "remember". They are told what really happened, in the editor, at the
+            # that says "remember", so they are told what really happened, in the editor, at the
             # moment they chose; otherwise they find out by being asked again.
             await self._update(acp.message_chunk("agent_message_chunk", f"{ALWAYS_HINT}\n", None))
 

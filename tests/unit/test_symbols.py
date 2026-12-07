@@ -183,7 +183,8 @@ def test_a_new_file_and_a_text_file_get_no_contract_section(tmp_path: Path) -> N
 
 
 def test_definition_names_lists_what_a_python_file_defines() -> None:
-    """Return the dotted names of a file that parses; None where calu knows nothing."""
+    """`definition_names` gives the dotted names of a file that parses, and None where calu
+    knows nothing."""
     from calu.checkers.symbols import definition_names
 
     source = "class A:\n    def run(self):\n        pass\n\ndef run():\n    pass\n"

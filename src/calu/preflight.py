@@ -352,7 +352,7 @@ def network_warnings(config: Config, platform: str | None = None) -> list[str]:
 
 
 def heartbeat_warnings(config: Config) -> list[str]:
-    """Return no warning: the heartbeat depends on no setting (agent/records/PLAN.md D56).
+    """Return no warning: the heartbeat no longer depends on a setting (agent/records/PLAN.md D56).
 
     `clock.check_interval_s` used to be the heartbeat interval as well. A long or switched-off
     clock watch then made a live session look stale after `herd.STALE_AFTER_S` seconds, and
@@ -651,8 +651,8 @@ class LoginProtection:
     """What keeps Claude Code's commands from calu's logins when the sandbox does not.
 
     Requirement 42: with the sandbox off, Claude's commands run with the rights of the OS user
-    Claude Code runs as. Two arrangements keep calu's logins out of their reach. The logins
-    are stored encrypted with a password, or calu runs as root and Claude Code as another
+    Claude Code runs as. Two arrangements keep calu's logins out of their reach. Either the
+    logins are stored encrypted with a password, or calu runs as root and Claude Code as another
     user (`--sudo`, `--user`), so that the commands can read neither calu's store nor its
     memory. A `calu_admin` password published with the place file (`calu setup --no-password`
     as root, D228) defeats both for the users who can read it (`published_admin_login`). Those

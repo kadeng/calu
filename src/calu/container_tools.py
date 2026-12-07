@@ -311,7 +311,7 @@ class Details:
     calu: str = ""
     """What `calu --version` prints there; "" without calu."""
     projects: str = PROJECTS
-    """`projects_default` proposes the projects directory."""
+    """It holds the projects directory that `projects_default` proposes."""
     server: str = "none"
     """The state of the tmux session `SESSION` is "none", "running" or "ended"."""
     logins: dict[str, bool] = field(default_factory=dict)

@@ -45,8 +45,8 @@ class AllowAll:
 
 
 def test_claude_code_authenticates_as_configured(tmp_path: Path):
-    """Claude Code authenticates as configured. The options' environment blanks the checker key
-    and sets calu's marker.
+    """calu adds no billing rule. The options' environment blanks the checker key and sets
+    calu's marker.
 
     Besides them it holds only the limit of concurrent subagents. So Claude Code's own
     authentication (Bedrock, Vertex, API keys) is inherited unchanged. The test checks the

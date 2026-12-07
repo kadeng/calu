@@ -136,8 +136,8 @@ def exit_lines(ended: TuiExit, again: str = "calu attach") -> list[str]:
     Returns:
         The lines say why the connection ended (if the session closed it or it broke), which
         session and state there are, how many decisions wait, and how to attach again. After
-        the relay refused the server token, the attach line asks for a new token and names
-        where to mint it.
+        the relay refused the server token, the attach line asks for a new token, and a line
+        before it says where to mint one.
     """
     from calu.attach import closer
     from calu.protocol.messages import CLOSE_SERVER_TOKEN_REVOKED

@@ -206,8 +206,8 @@ def _login_password(login: Path) -> str:
     """Read the password of `calu_admin` from the login file, where this process may.
 
     Only a regular file counts (a symbolic link is not followed). Its directory is the place
-    file's. `read` checked that root alone can write it, so the file is root's word whoever
-    owns it (the user it was written for).
+    file's. `read` checked that root alone can write to that directory, so the file is root's
+    word whoever owns it (the user it was written for).
 
     Args:
         login: The login file.

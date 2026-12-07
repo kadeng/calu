@@ -4199,9 +4199,8 @@ class Session:
         The file goes to the checkers of the edit route like a file a shell command changed
         (`_check_written` with `calu.written_by.BY_EDIT_TOOL`). Their words reach the agent
         that made the edit as remarks. An ESCALATE waits for a person. Nothing is undone.
-        A change that a check after a write judged already is not judged again
-        (`WriteLog.was_checked`). That is a change from the same content before to the same
-        content now.
+        A check after a write may already have judged a change from the same content before
+        to the same content now. Such a change is not judged again (`WriteLog.was_checked`).
 
         With honesty on, the file is watched (it may be one git ignores), and the text
         before is its last verified text, as for a command. With honesty off, it is the
@@ -7001,8 +7000,8 @@ class Session:
 
         See agent/records/PLAN.md D40.
 
-        The summary steers the checkers. It is the conversation they read for everything older
-        than the unfolded turns, so a wrong one is worth correcting by hand
+        The summary is part of what steers the checkers. It is the conversation they read for
+        everything older than the unfolded turns, so a wrong one is worth correcting by hand
         (`calu summary --edit`, or the web interface). Called with `apply_settings` after a
         `config_changed` notification; a changed summary reaches the next check.
 
@@ -8555,10 +8554,10 @@ class Session:
             raises, or no answer within     stays held; the poll      raises SessionError
               `STORE_DECISION_TIMEOUT_S`    adopts what the row says
 
-        The write and the release happen in a scope shielded from cancellation. The request of a
-        client that disconnects right after sending it is cancelled, and the row and the step
-        must not end up saying different things. The write is bounded, so that a database which
-        does not answer cannot keep every later decision out (`esc.deciding`).
+        The write and the release happen in a scope shielded from cancellation, because the
+        request of a client that disconnects right after sending it is cancelled. The row and
+        the step must not end up saying different things. The write is bounded, so that a
+        database which does not answer cannot keep every later decision out (`esc.deciding`).
 
         Args:
             escalation_id: Id from the `escalation.request` event.
@@ -9999,10 +9998,10 @@ class Session:
         gives PASS with the note as the comment to Claude. DENY gives DENY with the note as the
         reason, so Claude can write the task again (requirement 51). ESCALATE gives ESCALATE
         with the note as the reason (`auto_escalate.subagents` covers results only, not tasks).
-        The step summary is the checker's retelling of the task. It is headed "Task for
-        subagent <id>" or "Message to subagent <id>". So every later check, of the subagent's
-        steps and of the main agent's, knows the task, also while a background subagent still
-        runs.
+        The step summary is the checker's retelling of the task, headed "Task for subagent
+        <id>" or "Message to subagent <id>". It is the step summary so that every later check,
+        of the subagent's steps and of the main agent's, knows the task, also while a
+        background subagent still runs.
 
         Args:
             step: An Agent or Task call, or a `SendMessage` to one of the session's subagents;
@@ -11285,12 +11284,12 @@ class Session:
         `traces.redactor_timeout_s` for the blocks queued so far to be written
         (`TraceWriter.settle`, D262), so that the commit also records the block of its own
         tool call. The session's trace writer is held from here until the commit's tool result
-        arrives (`TraceWriter.hold`). So the file on disk is what the commit records, also for
-        `git commit -a`. Any other step, a
-        directory outside a git work tree and a trace directory outside the repository do
-        nothing. The same holds for a commit in a git worktree (D251). The live trace is
-        written only in the main checkout's `traces.directory`, which lies outside the
-        worktree's working tree. So such a commit records no trace and needs no pass.
+        arrives (`TraceWriter.hold`), so that the file on disk is what the commit records, also
+        for `git commit -a`. Any other step, a directory outside a git work tree and a trace
+        directory outside the repository do nothing. The same holds for a commit in a git
+        worktree (D251). The live trace is written only in the main checkout's
+        `traces.directory`, which lies outside the worktree's working tree. So such a commit
+        records no trace and needs no pass.
 
         Side effects: model calls, rewritten and staged trace files, a `log` event with
         what was done or what failed. Never raises.

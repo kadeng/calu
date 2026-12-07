@@ -3,8 +3,8 @@
 `CallLocks` connects a session to `calu.locking`. It decides which locks a tool call takes. It
 issues the call's ticket when its check begins. It takes the locks of an approved call in a
 worker thread, with a bounded wait that a cancellation ends. It gives them back when the call
-ends. With locking off (`LockingConfig.enabled` false) it makes the same calls on `NoLockingScheme`,
-which takes no lock and never waits.
+ends. With locking off (`LockingConfig.enabled` false) it makes the same calls on
+`NoLockingScheme`, which takes no lock and never waits.
 
     tool                                    locks
     Bash, Monitor (SHELL_TOOLS)             a command in the checkouts of its working
