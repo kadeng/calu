@@ -2580,7 +2580,8 @@ async def resolve_json(request: Request, state: _State) -> Response:
     never match more than the command a human just judged. The rule is added only when the
     `remember` text of the request equals the escalated Bash command that is stored with the
     escalation; any other text is refused with a warning in the log, and the decision itself is
-    still recorded. A broader pattern is a deliberate act and belongs in `calu rules add`.
+    still recorded. An answer to a question of the agent adds no rule; its `remember` text is
+    ignored. A broader pattern is a deliberate act and belongs in `calu rules add`.
 
     Side effects: records the decision; may add a rule to `command-allow` or `command-deny`.
 
@@ -2600,7 +2601,7 @@ async def resolve_json(request: Request, state: _State) -> Response:
     if decision not in ("allow", "deny", "answer"):
         return JSONResponse({"ok": False, "message": "neither allow nor deny"}, status_code=400)
     note = str(answer or body.get("note") or "")
-    command = str(body.get("remember") or "")
+    command = "" if decision == "answer" else str(body.get("remember") or "")
     escalated = ""
     if command:
         context = await herd.escalation_context(state.db, escalation_id)
