@@ -7,19 +7,19 @@ judge every step before it runs. Enable or disable these features during a sessi
 
 - Calu is a **coding harness that wraps and extends Claude Code**. It has what you expect from a
     coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app ( to unblock sessions while afk ).
-- **Checker agents** judge every command, edit, commit and subagent task against rules
-   that you write. They work in addition to Claude Code's auto mode.
-- **Code honesty enforcement** makes the code API documentation trustworthy. Calu ensures
+- **Checker agents** can judge every command, edit, commit and subagent task against rules
+   that you write. They can work in addition to Claude Code's auto mode.
+- **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
    that each function does what it says and says what it does, no surprises allowed.
-- Calu **improves security**. The checkers enforce your rules about data and destinations,
+- Calu can **improve security**. The checkers can enforce your rules about data and destinations,
    and Calu can refuse to run code that hides what it does.
-- Calu is a **multi-agent system**. A session continues when no client is attached, and
-   the agents of several sessions can talk to each other and to you in an agent chat if you allow them to.
-- The checkers **keep the agent on track**. They correct a wrong turn at the step, before
+- Calu can be a **multi-agent system**. A session continues when no client is attached, and
+   the agents of several sessions can talk to each other and to you in an agent chat if you allow them to. Watch them talk in the Agent-Relay-Chat (ARC) UI.
+- The checkers can **keep the agent on track**. They correct a wrong turn at the step, before
    later steps build on it.
-- The checkers **catch and stop a misaligned agent**. They read the agent's thinking, and a
-   **tripwire** raises an alarm when the agent tries to disable its own supervision.
-- Intended to **keep you in the loop** - pause agents anytime without stopping them, ask about or comment on code. Participate in the coding instead of babysitting.
+- The checkers can **catch and stop a misaligned agent**. They read the agent's thinking, and a
+   **tripwire** mechanism raises an alarm when the agent tries to disable its own supervision.
+- Intended to **keep you in the loop** in an IDE, even with multiple agents acting in parallel - pause agents anytime without stopping them, ask about or comment on code. Participate in the coding instead of babysitting.
 
 ## Quickstart
 
