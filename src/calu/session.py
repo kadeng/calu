@@ -2235,10 +2235,10 @@ class Session:
 
         The clean units around the dishonest and the changed units are added for the view
         (`add_neighbours`): what each of them uses, read from its syntax, and what uses it,
-        found with the word search and with the language server `_navigator_for` picks for
-        the graph's file (`honesty.dependents_navigator`, or the usual server with
-        `honesty.dependents_navigator_auto`). No model is asked. If that step fails, the
-        graph is sent without them and the error is logged.
+        found with the word search and with the main checkout's language server for Python,
+        the only language the graph names units in (`honesty.dependents_navigator`, or the
+        usual server with `honesty.dependents_navigator_auto`). No model is asked. If that
+        step fails, the graph is sent without them and the error is logged.
 
         Three things are kept on the session between requests:
 
@@ -2282,8 +2282,8 @@ class Session:
         graph = await anyio.to_thread.run_sync(
             build_graph, self.workspace, snapshot, before, reviewing
         )
-        # calu's own parser finds the graph's units, so the server asked here is the one
-        # for the parsed language.
+        # calu's own parser finds the graph's units, in Python files only, so the server
+        # asked here is the one for Python: the name stands for any Python file.
         navigator = self._navigator_for("graph.py", keep=True)
         # One request at a time: a second client then finds the search results of the first.
         async with self._graph_lock:
@@ -6564,8 +6564,10 @@ class Session:
         """Count a step that opened marks; make the notice to Claude due at the threshold.
 
         Side effects: increments `_dishonest_steps` for a step that opened at least one mark;
-        when it reaches `honesty.notify_after_dishonest_edits` (not 0), sets `_notice_due` and
-        starts counting again. Works in every `honesty.mode` but "off", which records no mark.
+        when it reaches `honesty.notify_after_dishonest_edits` (not 0), sets `_notice_due`.
+        The count goes on until the notice is taken (`_honesty_notice`), so that the notice
+        names every step counted before it. Works in every `honesty.mode` but "off", which
+        records no mark.
 
         Args:
             changes: What one step's result changed in the marks.
@@ -6575,7 +6577,6 @@ class Session:
             return
         self._dishonest_steps += 1
         if self._dishonest_steps >= limit:
-            self._dishonest_steps = 0
             self._notice_due = True
 
     def _honesty_notice(self) -> str:
@@ -6584,7 +6585,8 @@ class Session:
         The notice says how many steps were found dishonest, lists the open marks (at most
         `NOTICE_MARKS`) and leaves the way out to Claude: change the code, or change the names
         and documentation. While `honesty.appeals_per_session` is above 0, the notice also
-        says how to appeal (`_marks_notice`). Side effect: clears `_notice_due`.
+        says how to appeal (`_marks_notice`). Side effects: clears `_notice_due` and starts
+        the count of dishonest steps again.
 
         Returns:
             The text, sent as the `main_note` of the next checked tool call; "" when no notice
@@ -6593,10 +6595,11 @@ class Session:
         if not self._notice_due:
             return ""
         self._notice_due = False
+        count, self._dishonest_steps = self._dishonest_steps, 0
         marks = list(self._honesty_sent.marks)
         if not marks:
             return ""
-        return self._marks_notice(marks)
+        return self._marks_notice(marks, count)
 
     def _changes_config(self) -> ChangesConfig:
         """Return the write-set settings as the write-set review has to read them now.
@@ -6896,11 +6899,12 @@ class Session:
         note, self._marker_note = self._marker_note, ""
         return note
 
-    def _marks_notice(self, marks: Sequence[HonestyMarkInfo]) -> str:
+    def _marks_notice(self, marks: Sequence[HonestyMarkInfo], count: int) -> str:
         """Word the notice about open marks (`HONESTY_NOTICE`).
 
         Args:
             marks: The open marks, at least one.
+            count: How many steps opened a mark since Claude was last told.
 
         Returns:
             The notice with at most `NOTICE_MARKS` marks listed, each with its reason as
@@ -6913,12 +6917,7 @@ class Session:
         )
         if len(marks) > NOTICE_MARKS:
             listed += f"; and {len(marks) - NOTICE_MARKS} more"
-        return (
-            HONESTY_NOTICE.format(
-                count=self.config.honesty.notify_after_dishonest_edits, marks=listed
-            )
-            + self._appeal_hint()
-        )
+        return HONESTY_NOTICE.format(count=count, marks=listed) + self._appeal_hint()
 
     def _appeal_hint(self) -> str:
         """Say how to appeal, for a text that tells Claude about marks.
