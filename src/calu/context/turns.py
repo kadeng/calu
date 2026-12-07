@@ -104,8 +104,8 @@ class TurnRecord(BaseModel):
         The pieces are: the head (turn heading, user inputs, "**Steps:**"), one piece per step
         (its narration and summary line; every step after the first starts with the newline
         that separates it from the previous one) and the final answer. Appending a step only
-        appends a piece and leaves the earlier pieces byte-identical, so a checker prompt that
-        puts each piece in its own content block can reuse the provider's prompt cache of the
+        appends a piece; the earlier pieces stay byte-identical. So a checker prompt that puts
+        each piece in its own content block can reuse the provider's prompt cache of the
         previous check (see `calu.checkers.checker`).
 
         Returns:

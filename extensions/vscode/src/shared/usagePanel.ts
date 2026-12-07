@@ -42,7 +42,7 @@ export interface UsagePanelView {
   context: { tokens: number; maxTokens: number; percent: number; model: string } | null;
 }
 
-/** One line of the panel; `tone` "muted" for missing or secondary text, "problem" for a limit that is not "allowed". */
+/** One line of the panel; `tone` "muted" for missing or secondary text, "problem" for a limit whose status is set and is not "allowed". */
 export interface UsagePanelLine {
   text: string;
   tone: 'plain' | 'muted' | 'problem';

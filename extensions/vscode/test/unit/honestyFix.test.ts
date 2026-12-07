@@ -6,6 +6,7 @@ import { MAX_TEXT, parseWebviewMessage } from '../../src/shared/messages';
 /**
  * Make `count` marks with different files.
  *
+ * @param count How many marks to make.
  * @returns The marks.
  */
 function marks(count: number): FixMark[] {

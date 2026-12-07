@@ -170,7 +170,7 @@ What the webview shows:
   - the "no-session" and "reattach-failed" cards are left out;
   - card buttons whose message changes the session are disabled (`changesSession`: attach,
     newSession, switchSession, retryServer, reattach, unlock, rewindBefore, forkBefore,
-    forkConversation);
+    forkConversation, startConversation);
   - the session dropdown starts with the text and a spinner, and disables its session rows,
     "New session…", "Resume…" and "Fork";
   - the dot of the dropdown button pulses (`dot connecting`).
@@ -212,7 +212,7 @@ What the webview shows:
 | `editChecker` | `name?` or `route?` (`check.checkerRoute`) | opens the checker's instructions; a QuickPick if several match |
 | `showContext` | | opens the read-only checker context |
 | `setModel` | `model` (`CLAUDE_MODELS` or an id; "default") | `model.set` → `ui.model` |
-| `setEffort` | `effort` (`CLAUDE_EFFORTS`) | stores `claude.effort` in calu's settings (later sessions; a notice says so) |
+| `setEffort` | `effort` (`CLAUDE_EFFORTS`) | `conversation_settings.set claude.effort` for the attached conversation; it applies from the conversation's next resume or fork (a notice says so) |
 | `setLevel` | `level` (`LEVEL_IDS`) | `auto_escalate.set`; `auto_escalate.changed` follows |
 | `refreshUsage` | | `usage.get` → `ui.usage` (the host also asks after each turn) |
 | `usagePanel` | | `ui.usagePanel {phase: "asking"}`, then `usage.panel` → `ui.usagePanel {result}` or `{error}`; the webview draws the panel from `state.usagePanel` (`usagePanel.ts`) |
@@ -226,6 +226,7 @@ What the webview shows:
 | `rewindBefore` | `turn` (`UserItem.turn`), `uuid?` (`UserItem.uuid`) | undo: asks for a confirmation (files are not reverted), then `ide.start {kind: "resume", claude_session_id, fork_before_turn}` → `reset`, then `restoreInput` with the message's text. The host takes the turn number from `session.history` (the turn whose `prompt_uuid` is `uuid`) and falls back to `turn`; turn 1 is refused with a message |
 | `forkBefore` | `turn`, `uuid?` | the same start without confirmation and without `restoreInput` |
 | `forkConversation` | | `ide.start {kind: "fork", claude_session_id}` of the attached conversation. A session cut from another one is named "fork of <name>" / "rewind of <name>" (`derivedSessionName`) |
+| `startConversation` | `claudeSessionId?` (a UUID) | `/start [conversation id]`: `ide.start {kind: "resume", claude_session_id}` of the named conversation, else of this chat's, also after its session ended. While the attached session runs, a confirmation asks first. Without a conversation a notice says so |
 | `cancelStart` | | `ide.start.cancel`: the waiting session request is withdrawn; `state.starting` becomes `null` |
 | `setHonestyMode` | `mode` (`HONESTY_MODES`: off, track, enforce) | `ide.settings.set honesty.mode` in the scope the session reads it from (the project's settings if they name it, else global, as `calu attach` does); `ui.honestyStored`; then waits up to 4 s for the session's `honesty.update` and says whether the session uses the mode |
 | `honestyReview` | | `honesty.review` (can take minutes; `honesty.update` reports progress) |

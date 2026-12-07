@@ -76,27 +76,46 @@ first message `Reply ready.`. Start the real backend and run the Haiku check fir
 - **Kind:** UI scripted. **Priority:** P1. **Minutes:** 20.
 - **Why:** review finding S1 of `review-honesty-scope.md`: an automatic resume could stop
   the session a person had just started. The bridge now refuses that reattach
-  (`calu.ide.bridge`, `_directory_taken`), and the chat offers "Restart it".
-- **Setup:** scripted backend. VSCode on `~/work/demo`.
-  **To confirm by the executor:** how to get a second client on the same folder. First
-  choice: a second VSCode window on `~/work/demo` (the skill says this works). Second
-  choice: the web chat pane on `#dir=/home/cua/work/demo`.
+  (`calu.ide.bridge`, `_directory_taken`). When the reattach is refused, the editor
+  attaches the session that runs in the directory (`chatHost.connectWorkspace`). The chat
+  offers "Restart it" only when the reattach fails and nothing gets attached.
+- **Setup:** scripted backend. Window 1 is VSCode on `~/work/demo` (profile
+  `~/.vscode-uitest`). Window 2 is a second VSCode profile on the same folder:
+  1. `UITEST_VSCODE_DATA=$HOME/.vscode-w2 uitest-code --install-extension /share/calu.vsix`
+  2. `UITEST_VSCODE_DATA=$HOME/.vscode-w2 uitest-code --new-window ~/work/demo`
+
+  Observed in the run of 2026-12-06: a second window of the same profile cannot load the
+  calu webview here (`00-common.md`, section 2). The web chat pane on
+  `#dir=/home/cua/work/demo` is a working second client too.
 - **Steps:**
   1. Window 1: "New session", first message `scenario: levels`. Note the session id.
   2. Window 2: "New session", first message `scenario: levels`.
   3. Screenshot window 1. Run `calu sessions --all` three times, 20 seconds apart.
-  4. Window 1: click "Restart it". Screenshot both windows after 20 seconds. Run
-     `calu sessions --all` three times, 20 seconds apart.
+  4. Window 1: choose "Resume a stored conversation…" in the session menu and pick session
+     1's conversation. Screenshot both windows after 20 seconds. Run `calu sessions --all`
+     three times, 20 seconds apart.
   5. Run "Developer: Reload Window" in window 2. Wait 30 seconds. `calu sessions --all`.
+  6. Run "Developer: Reload Window" in window 1. Wait 30 seconds. `calu sessions --all`.
 - **Expect:**
-  - Step 3: window 1 shows the stop line with the new session's id. It shows the card with
-    "Restart it". The list has session 1 stopped and session 2 running, all three times.
-  - Step 4: session 1 runs again and session 2 is stopped. Window 2 shows the card. The
-    list does not flip back.
-  - Step 5: the reload does not resume session 2. The bridge's message says that the
-    directory has one session and that the person must restart it by hand.
+  - Step 3: window 1 shows the stop line with the new session's id and the state
+    "Stopped". The list has session 1 stopped and session 2 running, all three times.
+  - Step 4: session 1's conversation runs again and session 2 is stopped. Window 2 shows
+    the stop line. The list does not flip back.
+  - Step 5: the reload does not resume session 2. Window 2 attaches the session that runs
+    in the directory, which is window 1's conversation. Observed in the run of 2026-12-06:
+    no bridge message about restarting by hand shows, and the window does not say that it
+    now shows the other window's conversation.
+  - Step 6: the same for window 1: it attaches the running session and resumes nothing.
   - The number of session rows for the directory grows only by the person's own actions.
+  - Known from the run of 2026-12-06: D2, the stop line tells the person to type
+    `/start <id>` in a client; in VSCode that line is sent as a chat message and fails
+    ("no Claude session is running"). Do not count that against OS4; see
+    agent/ui-test/results-ui-scripted.md.
+  - Known from the run of 2026-12-06: D1, every start here keeps a stopped session's slot
+    in `calu serve`; after about ten starts no session starts until the scripted server is
+    restarted. See agent/ui-test/results-ui-scripted.md.
 - **Pass:** all of the above.
 - **Fail:** the two sessions stop each other in turns. A window resumes its session
-  without a click. "Restart it" does nothing.
-- **Clean up:** stop the sessions; close the second window.
+  without a click. A reload starts or resumes a session.
+- **Clean up:** stop the sessions (`00-common.md`, "Stopping a session"); close window 2.
+  Keep `~/.vscode-w2` for the next run.

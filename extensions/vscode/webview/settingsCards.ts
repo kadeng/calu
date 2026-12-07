@@ -291,8 +291,9 @@ function modelParts(presets: IdeModelsResult | null): {
  * @param host The dialog; "Apply" posts `setAllModels`.
  * @param efforts The effort levels to offer.
  * @returns The block. Selecting a card or typing a custom model opens the confirm bar, and
- *   nothing is sent until "Apply" is clicked or Enter is pressed in the custom field. Enter
- *   there posts `setAllModels` at once.
+ *   nothing is sent until "Apply" is clicked or Enter is pressed in the custom field. Either one
+ *   clears the models error and posts `setAllModels` when a model is chosen; Enter there does
+ *   so at once.
  */
 function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, host: CardHost, efforts: readonly string[]): HTMLElement {
   const block = el('div', 'use-one');
@@ -415,7 +416,7 @@ function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, ho
   }
 
   /**
-   * Send the draft as `setAllModels` and close the confirm bar.
+   * Send the draft as `setAllModels`, clear the models error and close the confirm bar.
    *
    * @returns Nothing.
    */

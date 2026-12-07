@@ -13,8 +13,8 @@ shape from each client:
 
 One line per question: the question's `header` (or `Question N` without one), a colon, and the
 chosen option labels joined with ", " or the user's own text. A set of exactly one question is
-answered with the bare text, without the header, which is what the web interface and the line
-client have always sent.
+answered with the bare text, without the header. The web interface and the line client have
+always sent it that way.
 
 The module is pure: it imports nothing from calu and performs no I/O.
 """

@@ -93,7 +93,7 @@ interface SecretBox {
  * A [SecretBox] on an AES-256-GCM key in the Android Keystore. The key cannot be exported
  * and only this app may use it; Android excludes it from backups.
  *
- * @param alias The Keystore alias of the key; it is created at the first [seal].
+ * @param alias The Keystore alias of the key; it is created at the first [seal] or [open].
  */
 class KeystoreSecretBox(private val alias: String = "calu-secrets") : SecretBox {
     private val store: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }

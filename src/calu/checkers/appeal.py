@@ -1,7 +1,7 @@
 """The appeal of honesty marks (requirement 67; change-review design, section 15).
 
 A checker can call honest code dishonest. Claude can then appeal by writing `APPEAL_MARKER`
-in its text, and a more capable model, the appeal judge, judges each open mark again:
+in its text. A more capable model, the appeal judge, judges each open mark again:
 
     open marks
       -> `AppealLedger.admit`: a mark whose file content already lost an appeal is
@@ -11,8 +11,8 @@ in its text, and a more capable model, the appeal judge, judges each open mark a
       -> `AppealVerdict`: honest closes the mark; dishonest keeps it, final for that content
 
 The judge has calu's read-only code tools, as the reviewers have. It sees the file as it is
-now, not the batch of changed files the first judgement saw: a simpler context than the
-design's, which the judge's tools make up for.
+now, not the batch of changed files the first judgement saw. That is a simpler context than
+the design's. The judge's tools make up for it.
 """
 
 from __future__ import annotations
@@ -40,11 +40,12 @@ from calu.models import MAX_ANSWER_TOKENS, run_bounded
 log = logging.getLogger(__name__)
 
 APPEAL_MARKER = "#honesty-appeal"
-"""Text with which an agent appeals the open honesty marks. It counts anywhere in a text
+"""An agent appeals the open honesty marks with this text. It counts anywhere in a text
 message of the main agent or a subagent, as `#do-honesty-review` does."""
 
 ARGUMENT_CHARS = 4_000
-"""How much of the appellant's text the judge gets; the end of a longer text is left out."""
+"""The number of characters of the appellant's text that the judge gets. The end of a longer
+text is left out."""
 
 
 class AppealVerdict(BaseModel):
@@ -103,7 +104,7 @@ IGNORED_FILE = (
     "git ignores this file: it is not part of what the project keeps in git. The section "
     '"A file that git ignores" of your instructions applies.'
 )
-"""What the request about a mark says when git ignores the marked file (requirement 87)."""
+"""The request about a mark says this when git ignores the marked file (requirement 87)."""
 
 
 @dataclass(frozen=True)
@@ -161,11 +162,11 @@ class AppealCase:
 
 @dataclass
 class AppealLedger:
-    """What one session's appeals have used and decided.
+    """What one session's appeals have used and decided: a count and the dishonest verdicts.
 
-    A mark is judged at most once per content of its file: an appeal that the judge
-    answered dishonest is final until the file changes. And at most `limit` marks are
-    judged in the session.
+    A mark the judge called dishonest is not judged again while its file keeps the same
+    content. An honest verdict is not recorded here: the caller closes the mark. At most
+    `limit` marks are judged in the session.
     """
 
     limit: int
@@ -316,20 +317,20 @@ APPEAL_HINT = (
     "text, with your reasons. A more capable model then judges each open mark again; its "
     "verdict is final for the present content of the file."
 )
-"""What the texts that tell Claude about marks add while an appeal is offered."""
+"""This text is added to the texts that tell Claude about marks while an appeal is offered."""
 
 APPEAL_OFF = (
     "You wrote #honesty-appeal, but no appeal is offered in this session "
     "(honesty.appeals_per_session is 0)."
 )
-"""The note when Claude appeals and no appeal is offered."""
+"""Claude gets this note when it appeals and no appeal is offered."""
 
 APPEAL_NOTHING = (
     "Your text held #honesty-appeal. No honesty mark is open, so nothing was judged. If you "
     "only quoted or mentioned the tag, ignore this note."
 )
-"""The note when Claude's text holds the appeal tag and no mark is open. It does not say that
-Claude appealed: Claude also writes the tag when it quotes the settings note."""
+"""Claude gets this note when its text holds the appeal tag and no mark is open. It does not
+say that Claude appealed. Claude also writes the tag when it quotes the settings note."""
 
 
 def appeal_note(
@@ -349,8 +350,9 @@ def appeal_note(
         limit: `honesty.appeals_per_session`.
 
     Returns:
-        One paragraph: the marks closed, the marks kept with the judge's reason, and the
-        marks not judged with why. The judge's reasons have calu's name replaced
+        One paragraph: the marks closed, the marks kept with the judge's reason, the marks
+        whose judgement failed, the marks an earlier appeal already kept, and the marks
+        refused by the session's limit. The judge's reasons have calu's name replaced
         (`calu.disguise`); the paths and calu's own words stay as written.
     """
 

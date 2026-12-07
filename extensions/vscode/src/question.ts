@@ -130,8 +130,8 @@ export class QuestionThreads implements vscode.Disposable {
 
   /**
    * The command `calu.askAboutCode`: ask about the selection or the cursor's line of the active
-   * editor. Opens an empty, expanded thread at the lines; its reply box takes the question
-   * (`reply`), as it takes each follow-up.
+   * editor. Starts the bridge of the file's folder if it is not running. Opens an empty, expanded
+   * thread at the lines; its reply box takes the question (`reply`), as it takes each follow-up.
    *
    * @returns Resolves when the thread is shown.
    * @throws Error if no editor is active, the file is no file of a root folder, or the

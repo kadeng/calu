@@ -198,10 +198,11 @@ def key_at(text: str, column: int) -> str | None:
 class KeyLine(Static):
     """A line of key hints: a click on a hint presses the key it names.
 
-    The line is drawn like any other text; what a click does is read from the hints last set
-    with `update` or `show` (`key_at`), so a screen only has to show its hints here to make
-    them work with the mouse. A message shown with `say` covers the hints until the next
-    `update`; a click on it presses nothing, so a message such as "a page ..." is no key.
+    The line is drawn like any other text. A click acts on the hints last set with `update`
+    or `show` (`key_at`). A screen therefore only has to show its hints here to make them
+    work with the mouse. A message shown with `say` covers the hints until the next
+    `update`. A click on the message presses no key, so a message such as "a page ..." names
+    no key.
     """
 
     def __init__(self, content: Text | str = "", id: str | None = None) -> None:
@@ -262,11 +263,11 @@ class KeyLine(Static):
 class Buttons(Static):
     """Rows of buttons for the mouse: each stands for what a key does.
 
-    The buttons are laid out left to right and wrap onto as many lines as the widget's width
-    needs (the stylesheet gives the widget `height: auto`), so that on a narrow terminal no
-    button is cut off. A button wider than the whole width gets a line of its own and is cut
-    by the terminal. A click posts `Picked(kind, key)` of the button under the pointer, found
-    by the clicked line (`event.y`) and column (`event.x`).
+    The buttons are laid out left to right. They wrap onto as many lines as the widget's width
+    needs, so that on a narrow terminal no button is cut off. The stylesheet gives the widget
+    `height: auto`. A button wider than the whole width gets a line of its own, and the
+    terminal cuts it. A click posts `Picked(kind, key)` of the button under the pointer. The
+    clicked line (`event.y`) and column (`event.x`) find the button.
     """
 
     GAP = 2
@@ -503,7 +504,9 @@ class PanelList(Lines, can_focus=True):
         )
 
     def move(self, delta: int) -> None:
-        """Move the cursor to another entry.
+        """Move the cursor to another entry and scroll its first line into view.
+
+        Posts `Moved` after the cursor has moved. Does nothing while the panel has no entry.
 
         Args:
             delta: +1 for the next entry, -1 for the previous one; the ends do not wrap.
@@ -549,6 +552,8 @@ class PanelList(Lines, can_focus=True):
 
     def on_key(self, event: events.Key) -> None:
         """Move the cursor, or post the key for the entry under it.
+
+        A move also scrolls the parent container and posts `Moved`, as `move` does.
 
         Args:
             event: The key.

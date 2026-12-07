@@ -3,6 +3,7 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -123,9 +124,9 @@ def test_a_user_of_roots_calu_needs_no_credential_of_their_own(
 
 
 def test_a_login_without_a_password_is_reported(store: CredentialStore) -> None:
-    """D104, D265 (2): an empty user password is a legitimate choice, but it is invisible in
-    the store, so `doctor` says it, with what it means: every program of the user can use the
-    login. Entries of before D265 are not part of it (they are reported as unused)."""
+    """D104, D265 (2): an empty user password is a legitimate choice. It is invisible in
+    the store, so `doctor` says so and says what it means: every program of the user can use
+    the login. Entries from before D265 are not part of it (they are reported as unused)."""
     store.save(logins.USER, "postgresql://calu_admin@localhost/calu", None)
     store.save(logins.DB_ADMIN, "postgresql://calu_owner@localhost/calu", None)
     store.save("operator", "postgresql://op@localhost/calu", None)
@@ -157,6 +158,7 @@ def test_a_workspace_is_checked_for_being_a_git_repository(tmp_path: Path) -> No
 def test_the_local_findings_cover_the_four_groups(
     store: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files."""
     no_root_place(monkeypatch)
     names = [finding.name for finding in doctor.local_findings(store)]
     assert names[:4] == ["claude", "bwrap", "socat", "git"]
@@ -174,13 +176,21 @@ async def test_a_database_that_does_not_answer_is_one_finding() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("failing", ["earlier_migrations", "applied_versions"])
 async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceback(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    """The connection succeeds, the query of the migrations fails: two findings, no raise.
+    """The connection succeeds, a query of the migrations fails: two findings, no raise.
 
-    No database: `connect` and `earlier_migrations` are replaced. The test also checks that the
-    connection is closed.
+    No database: `connect` is replaced. `failing` names the query that fails.
+
+    - "earlier_migrations": the check for an earlier calu's schema fails.
+      `applied_versions` is not reached.
+    - "applied_versions": the check for an earlier schema answers False. Then the list of
+      the applied migrations fails.
+
+    The schema finding says "cannot be read" with the database's error. Its advice names
+    `calu db migrate` and the rights of the `user` login. The connection is closed.
     """
     closed: list[bool] = []
 
@@ -202,7 +212,7 @@ async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceb
         """
         return Connection()
 
-    async def earlier_migrations(_conn: object) -> bool:
+    async def refused(_conn: object) -> NoReturn:
         """Fail as a query on a schema the login may not read.
 
         Args:
@@ -213,16 +223,36 @@ async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceb
         """
         raise RuntimeError("permission denied for table schema_migrations")
 
+    async def no_earlier(_conn: object) -> bool:
+        """Answer that no earlier calu set the schema up.
+
+        Args:
+            _conn: Ignored.
+
+        Returns:
+            False.
+        """
+        return False
+
     monkeypatch.setattr(doctor, "connect", connect)
-    monkeypatch.setattr(doctor, "earlier_migrations", earlier_migrations)
+    if failing == "earlier_migrations":
+        monkeypatch.setattr(doctor, "earlier_migrations", refused)
+    else:
+        monkeypatch.setattr(doctor, "earlier_migrations", no_earlier)
+        monkeypatch.setattr(doctor, "applied_versions", refused)
     found = await doctor.database_findings("postgresql://unused")
     assert [(f.name, f.ok) for f in found] == [("database", True), ("schema", False)]
-    assert "permission denied" in found[1].detail
+    assert found[1].detail == (
+        "cannot be read (RuntimeError: permission denied for table schema_migrations)"
+    )
+    assert found[1].advice == (
+        "`calu db migrate` sets the schema up; check the rights of the `user` login."
+    )
     assert closed == [True]
 
 
 def test_the_web_packages_are_reported_but_never_essential() -> None:
-    """An installation whose web packages are missing has every other command."""
+    """An installation without the web packages still has every other command."""
     findings = doctor.extra_findings()
     assert [f.name for f in findings] == ["web interface"]
     assert findings[0].essential is False
@@ -250,7 +280,7 @@ def test_the_sandbox_posture_is_only_reported_when_it_says_something(
     monkeypatch.setattr(doctor, "sandbox_posture", lambda _workspace: None)
     assert doctor.posture_findings(tmp_path) == []
 
-    # A reason against building one is worth saying, with only its first clause.
+    # A reason why no sandbox can be built is reported, with only its first clause.
     monkeypatch.setattr(
         doctor,
         "sandbox_posture",
@@ -264,7 +294,7 @@ def test_the_sandbox_posture_is_only_reported_when_it_says_something(
     assert found[0].detail == "socat not installed"
     assert found[0].ok is False
 
-    # A locked managed policy is the one thing nothing else sees.
+    # Only this check sees a locked managed policy.
     monkeypatch.setattr(
         doctor,
         "sandbox_posture",
@@ -298,7 +328,7 @@ def test_a_key_with_a_stray_carriage_return_is_named() -> None:
 
 
 def test_a_key_that_is_set_but_refused_is_found_before_it_escalates_every_step() -> None:
-    """D131: presence is not validity -- an expired Mistral key passed the old check."""
+    """D131: presence is not validity. An expired Mistral key passed the old check."""
     import httpx
 
     seen: list[tuple[str, dict[str, str]]] = []
@@ -374,7 +404,7 @@ def test_aws_credentials_are_shown_to_sts_when_boto3_finds_any() -> None:
 def test_a_password_free_credential_where_no_sandbox_can_run_is_a_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D164: doctor's view of D162 -- it cannot read the setting, only whether bwrap and socat
+    """D164: doctor's view of D162. It cannot read the setting, only whether bwrap and socat
     are there."""
     from calu import doctor
     from calu.credentials import CredentialStore, KdfParams
@@ -429,6 +459,7 @@ def test_doctor_states_the_permission_mode_as_information(tmp_path: Path) -> Non
 
 
 def test_the_local_findings_hold_the_permission_mode_line(store: CredentialStore) -> None:
+    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files."""
     assert "permission mode" in [finding.name for finding in doctor.local_findings(store)]
 
 
@@ -488,7 +519,10 @@ def test_doctor_finds_the_claude_a_session_would_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The check uses the session's lookup: the executable bundled with the Agent SDK counts,
-    also when no `claude` is on PATH (the bridge of an editor has no ~/.local/bin on PATH)."""
+    also when no `claude` is on PATH (the bridge of an editor has no ~/.local/bin on PATH).
+
+    The test writes a shell script as the bundled `claude` under `tmp_path` and runs it
+    to read its version."""
     from importlib.machinery import ModuleSpec
 
     from calu import doctor, launch

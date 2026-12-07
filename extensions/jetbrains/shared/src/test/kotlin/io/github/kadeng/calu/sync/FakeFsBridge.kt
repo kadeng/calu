@@ -38,7 +38,7 @@ class FakeFsBridge(
     /** Files the manifest leaves out without a word, as git does for an ignored file: not listed, not skipped, not missing. */
     val unlisted = HashSet<String>()
 
-    /** Paths a write, delete or rename refuses with -32035. */
+    /** Paths that a write, delete or rename refuses with -32035, unless the request says `during_turn`. */
     val held = HashSet<String>()
 
     /** Every request's method, in order. */

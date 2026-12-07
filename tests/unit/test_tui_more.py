@@ -1,8 +1,8 @@
 """The second part of the full-screen client, driven by keys against a scripted session.
 
-Starting and resuming, the stored history, the diff screen with comments, the side panel as a
-list, held drafts, search, export, path completion, pasted texts, the stored settings and the
-screen as text at both sizes. The helpers are those of `test_tui_app`.
+The tests cover starting and resuming, the stored history, the diff screen with comments, the
+side panel as a list, held drafts, search, export, path completion, pasted texts, the stored
+settings and the screen as text at both sizes. The helpers are those of `test_tui_app`.
 """
 
 import re
@@ -207,7 +207,7 @@ async def test_a_session_without_a_stored_history_attaches_as_before() -> None:
 
 
 async def open_diff(run: Running) -> DiffScreen:
-    """Put the transcript's cursor on the edit and press D."""
+    """Open the diff of the first edit: put the cursor on it, press D and return the screen."""
     edit = next(b for b in run.app.model.blocks if isinstance(b, StepBlock) and b.diffs)
     run.app.transcript.focus()
     run.app.transcript.set_cursor(edit.id)

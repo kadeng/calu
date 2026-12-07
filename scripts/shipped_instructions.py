@@ -4,12 +4,12 @@ Run from the repository root after changing a shipped text in `src/calu/defaults
 
     uv run python scripts/shipped_instructions.py
 
-It reads every version each editable text ever had in the git history (all branches and
-tags), the copies in `legacy/` and `legacy/v2/`, and the text in the working tree, and writes
-per text name the list of `[sha256 of the text, sha256 of the text without its test
+It reads every version that each editable text ever had: the git history (all branches and
+tags), the copies in `legacy/` and `legacy/v2/`, and the text in the working tree. It writes,
+per text name, the list of `[sha256 of the text, sha256 of the text without its test
 triggers]`, oldest first, without repeats (`calu.defaults.instructions.text_hash`).
 `tests/unit/test_shipped_instructions.py` fails while the present text is not in the file, so
-a changed default cannot be committed without it; the earlier versions stay in the file, which
+a changed default cannot be committed without it. The earlier versions stay in the file. That
 is how calu tells a stored text that is an older shipped one, unchanged, from one a user
 edited (agent/records/PLAN.md D248).
 """

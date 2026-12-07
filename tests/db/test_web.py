@@ -136,7 +136,7 @@ async def test_the_fleet_page_lists_the_sessions_and_their_escalations(db_url: s
 
 async def test_the_fleet_page_lists_the_ten_sessions_that_ended_last_greyed(db_url: str) -> None:
     """The owner, 2026-11-26: the stopped sessions are listed without a click, greyed, at
-    the bottom; the ones of this machine and user can be resumed from there."""
+    the bottom. The ones of this machine and user can be resumed from there."""
     from calu.web.app import RECENT_ENDED
     from calu.web.start import web_user
 
@@ -172,8 +172,8 @@ async def test_the_fleet_page_lists_the_ten_sessions_that_ended_last_greyed(db_u
 async def test_every_level_of_the_session_page_shows_an_answer_with_its_question(
     db_url: str,
 ) -> None:
-    """Requirement 86: the answers to Claude's questions flow into the requirements, so the
-    history keeps them whole, with the question they answer."""
+    """Requirement 86: the answers to Claude's questions flow into the requirements. The
+    history keeps each answer whole, with the question it answers."""
     from calu.session import QUESTION_ANSWER_TEMPLATE, question_lines
 
     conn = await connect(db_url)
@@ -291,9 +291,9 @@ async def test_an_escalation_can_be_resolved_from_the_page(db_url: str) -> None:
             # rather than showing an empty table.
             assert "What the checkers decided" not in detail
 
-            # Once a checker has judged the step -- which is the normal case, and the only
-            # source of truth when a category held an approved step back (D42, D53) -- the page
-            # shows what it decided and why.
+            # Once a checker has judged the step, the page shows what it decided and why. This
+            # is the normal case, and the only source of truth when a category held an approved
+            # step back (D42, D53).
             await db.execute(
                 "INSERT INTO checker_runs"
                 " (step_id, checker_name, checker_version, model, decision, reason)"
@@ -1298,7 +1298,7 @@ async def is_s3cret(typed: str) -> bool:
 
 
 async def test_without_a_login_nothing_is_served_and_nothing_decided(db_url: str) -> None:
-    """D161: `LocalOnly` stops other websites, not other local processes -- Claude's own
+    """D161: `LocalOnly` stops other websites but not other local processes, Claude's own
     `curl -X POST .../resolve` included. Only a browser that signed in with the password
     (the calu user password, or the password of calu web, D279) gets through."""
     conn = await connect(db_url)
@@ -1472,6 +1472,9 @@ async def test_a_settings_login_that_was_changed_is_said_so(db_url: str) -> None
 
     A running `calu web` then answered "The database cannot be reached" once its connection
     was replaced, and tried again every five seconds, which cannot help.
+
+    The test ends the other connections to the test database, so that the next request has
+    to open a new one, and that login is refused.
     """
     from calu.db import LoginRefused
     from calu.web.database import ReopeningDb
@@ -1520,6 +1523,9 @@ async def test_a_database_that_is_gone_is_said_so_and_found_again(db_url: str) -
     After a database restart every page answered 500 until `calu web` was restarted, and the
     triage page kept showing its last queue. Now the answer says what is wrong (503, as a page
     or as JSON), and the next request opens a new connection.
+
+    The test ends the other connections to the test database to simulate the restart, and
+    makes the reopening fail while the database is down.
     """
     from calu.web.database import ReopeningDb
 

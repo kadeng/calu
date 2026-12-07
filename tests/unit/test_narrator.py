@@ -16,7 +16,7 @@ pytestmark = pytest.mark.anyio
 
 
 def test_input_labels_thinking_and_text_alike_in_fences():
-    """The narrator is not told which block was thinking: a request to retell "thinking" was
+    """The narrator is not told which block was thinking. A request to retell "thinking" was
     refused as reasoning extraction (2026-11-26)."""
     prompt = render_input([ClaudeOutput("thinking", "plan it"), ClaudeOutput("text", "I will")])
     assert prompt.index("Claude:") < prompt.index("plan it") < prompt.rindex("Claude:")
@@ -62,7 +62,15 @@ def test_narrated_turn_never_shows_the_verbatim_answer():
 
 
 async def run_turn(tmp_path: Path, config: Config | None = None) -> TurnRecord:
-    """Run one turn with text before two steps and return the turn record."""
+    """Run one turn with text before two steps and return the turn record.
+
+    Args:
+        tmp_path: The directory the session's files go into.
+        config: The session's configuration; the defaults when it is None.
+
+    Returns:
+        The turn record of the session's first turn.
+    """
     session, rec, _ = make_session(
         tmp_path,
         [

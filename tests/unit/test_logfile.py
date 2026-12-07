@@ -13,7 +13,11 @@ from calu.credentials import WrongPassword
 
 @pytest.fixture
 def clean_root():
-    """Remove the handlers `logfile.setup` adds, after the test."""
+    """Remove the handlers `logfile.setup` adds, and restore the logging state it changes.
+
+    After the test, the refusals logger propagates again and warnings are no longer captured
+    into logging.
+    """
     yield
     for logger in (logging.getLogger(), logging.getLogger(logfile.REFUSALS_LOGGER)):
         for handler in [h for h in logger.handlers if getattr(h, logfile.CALU_HANDLER, False)]:

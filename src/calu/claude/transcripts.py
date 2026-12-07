@@ -2,7 +2,8 @@
 
 Claude Code stores every conversation of a directory as a transcript below its configuration
 directory, whether calu started it or `claude` was run directly. calu reads them through the
-Agent SDK (`list_sessions`, `get_session_messages`) for two purposes:
+Agent SDK (`list_sessions`, `get_session_messages`), and for `turn_texts` also from the
+transcript file itself, for three purposes:
 
 - `calu list-sessions` also lists the conversations of the directory that calu has no record
   of, so that one can be resumed or forked under calu;
@@ -75,7 +76,8 @@ class Transcript:
     last_activity: datetime
     """When the transcript was last written."""
     first_input: str
-    """The first message of the user, as Claude Code reports it; "" if it reports none."""
+    """The first message of the user, as Claude Code reports it, without calu's relay
+    wrapper; "" if it reports none."""
 
 
 def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
@@ -330,9 +332,9 @@ def _cut(text: str) -> str:
 def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
     """Describe an earlier conversation that ran without calu as one turn for the checkers.
 
-    The turn has no user input of its own: the messages are quoted inside a narration that
-    says where they come from, so a checker reads them as a report and not as the user's
-    words in this session.
+    The turn has no user input of its own. The messages are quoted inside a narration that
+    says where they come from, so a checker reads them as a report, not as the user's words
+    in this session.
 
     Args:
         inputs: What `user_inputs` returned.

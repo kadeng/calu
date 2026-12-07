@@ -439,7 +439,8 @@ async def ensure_person(store: ArcStore, channel: str, user_name: str, *, by: st
 
     A person who writes to a channel is a member of it, as on IRC. The nick of a new
     membership is made from the person's name (`calu.arc.model.nick_from`), with a number
-    if another member has it.
+    if another member has it. Joining the person in opens an archived channel again, so a
+    write to an archived channel reopens it.
 
     Args:
         store: The store.

@@ -240,6 +240,8 @@ def _login_answer(conninfo: str, timeout: float) -> str | None:
 async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
     """Open an async connection in autocommit mode, with the `LIVENESS` parameters.
 
+    The string's own parameters win over the `LIVENESS` values of the same name.
+
     Args:
         url: A libpq connection string or URL, e.g. "postgresql://user:pw@host:5432/calu".
 
@@ -247,8 +249,8 @@ async def connect(url: str | bytes | bytearray) -> psycopg.AsyncConnection:
         The open connection; the caller closes it.
 
     Raises:
-        psycopg.OperationalError: If the server cannot be reached within the connect timeout or
-            rejects the login.
+        psycopg.OperationalError: If the string cannot be parsed, the server cannot be reached
+            within the connect timeout, or it rejects the login.
     """
     conninfo = url if isinstance(url, str) else bytes(url).decode()
     try:
@@ -263,8 +265,8 @@ class ConnectionSource:
 
     This object is the one place where a session keeps what it needs to log in again (REQUIREMENTS
     16; this replaces agent/records/PLAN.md D19): the login lives in this process's memory only. It
-    is never written to the environment, to a command line or to a file, so the Claude Code process
-    that calu starts does not inherit it, and `repr` does not show it.
+    is never written to the environment, to a command line or to a file. So the Claude Code
+    process that calu starts does not inherit it, and `repr` does not show it.
     """
 
     def __init__(self, target: Target | str | bytes | bytearray) -> None:
@@ -296,7 +298,8 @@ class ConnectionSource:
         IAM authentication gets a fresh token each time.
 
         Side effects: after a failed attempt, one more login attempt that only reads the
-        server's answer (`refusal`), with the same connection string.
+        server's answer (`refusal`), with the same connection string. A string that cannot be
+        parsed gets no such attempt.
 
         Returns:
             The open connection in autocommit mode; the caller closes it.
@@ -306,8 +309,9 @@ class ConnectionSource:
                 waiting does not change (`refuses_for_good`). Never for a refused IAM token.
             psycopg.OperationalError: If the server cannot be reached, refuses for a reason
                 that may pass (a refused IAM token among them), or no IAM token could be
-                obtained (the server was not asked then). `LoginRefused` is a subclass, so a
-                caller that does not care about the difference catches this one.
+                obtained (the server was not asked then), or the connection string cannot be
+                parsed (the server was not asked then either). `LoginRefused` is a subclass,
+                so a caller that does not care about the difference catches this one.
         """
         conninfo = await self._target.conninfo_now()
         try:
@@ -586,8 +590,8 @@ class Db:
         """Wrap an open connection.
 
         Args:
-            conn: An open connection in autocommit mode (see `connect`). Without `source` the
-                wrapper does not close it; with `source` the wrapper owns it (`aclose`).
+            conn: An open connection in autocommit mode (see `connect`). The wrapper closes it
+                in `aclose`, and with `source` also when it replaces it.
             timeout: Upper bound in seconds for one statement (or one `exclusive` block).
             source: Opens the replacement of a lost connection, or None for no reconnecting.
         """

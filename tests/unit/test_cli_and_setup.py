@@ -99,8 +99,8 @@ def test_run_uses_a_user_login_stored_without_a_password_without_asking(
 ) -> None:
     """D265 (2): an empty user password means calu never asks, `calu run` included.
 
-    Nothing is left on stdin, so a prompt would end with `logins.NOT_ENTERED`; the session
-    (a stand-in that records its login) starting is the proof that nothing was asked.
+    Nothing is left on stdin, so a prompt would end with `logins.NOT_ENTERED`. The session
+    is a stand-in that records its login; its start proves that nothing was asked.
     """
     login = Target.parse(b"postgresql://calu_admin:gen@db.example.org/calu")
     store.save(logins.USER, bytearray(login.dump()), None)
@@ -211,7 +211,7 @@ def test_the_protocol_schema_is_written_without_a_credential(
 def test_resolve_takes_the_answer_as_one_argument(
     monkeypatch: pytest.MonkeyPatch, store: CredentialStore
 ) -> None:
-    """The hint `calu resolve <id> answer "..."` has to parse, or it is a lie."""
+    """The hint `calu resolve <id> answer "..."` has to parse, or it misleads the user."""
     parser = cli.build_parser()
     args = parser.parse_args(["resolve", "7", "answer", "Spaces, four of them"])
     assert (args.id, args.decision, args.text) == (7, "answer", "Spaces, four of them")
@@ -356,8 +356,8 @@ def test_a_credential_without_a_password_is_read_without_a_prompt(
     """D104: `--no-password` takes the prompt out of every command that uses the credential.
 
     The test does not mock the prompt. It leaves nothing on stdin after the connection string.
-    A command that still asked for a password would read the end of the input and fail, so a
-    credential that comes back shows that nothing was asked.
+    A command that still asked for a password would read the end of the input and fail. A
+    credential that comes back therefore shows that nothing was asked.
     """
     argv = ["credential", "set", logins.USER, "--no-password"]
     assert run_cli(monkeypatch, store, argv, f"{DSN}\n") == 0
@@ -399,8 +399,8 @@ def test_every_command_sees_the_keys_in_calu_s_own_env_file(
     """D131: `calu doctor` said "none of the known providers has a key" with one in the file.
 
     `~/.config/calu/.env` is where the guide tells a user to put the checker keys, and only
-    `calu run` read it -- so `calu doctor` contradicted itself (it listed the file as found two
-    lines below) and `calu evals` ran its checkers without the key. The CLI now loads the file
+    `calu run` read it. So `calu doctor` contradicted itself: it listed the file as found two
+    lines below. `calu evals` also ran its checkers without the key. The CLI now loads the file
     before any command.
 
     The test runs the real `calu doctor`, which probes this machine's tools and environment, and

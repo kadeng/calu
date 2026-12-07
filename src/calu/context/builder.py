@@ -336,10 +336,10 @@ class ContextBuilder:
             head, steps = current[0], current[1:]
             kept: list[str] = []
             for piece in reversed(steps):
-                # The newest piece is kept whatever it costs: it is the step the checker is
-                # about to judge, and a turn that shows none of its steps while saying that
-                # steps were omitted is worse than one that is too long. This matters when the
-                # head alone is over the limit, which a single long user input does.
+                # The newest piece is kept whatever it costs. It is the step the checker is
+                # about to judge. A turn that shows none of its steps, while it says that steps
+                # were omitted, is worse than one that is too long. This matters when the head
+                # alone is over the limit, which a single long user input does.
                 if kept and sum(map(len, kept)) + len(piece) > limit - len(head):
                     break
                 kept.insert(0, piece)

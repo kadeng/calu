@@ -171,9 +171,9 @@ def test_the_texts_of_a_turn_before_a_compaction_are_read_too(project: Path, tmp
 
 
 def test_a_turn_ends_at_its_last_entry_when_that_is_known(project: Path, tmp_path: Path):
-    """Without its last entry, a turn reaches to the next wanted prompt, so it takes the texts
-    of a turn that follows it in the transcript and is not asked for (a turn a fork
-    dropped). With `last_entries` it ends after its own last entry."""
+    """Without its last entry, a turn reaches to the next wanted prompt. It then takes the
+    texts of a turn that follows it in the transcript and is not asked for (a turn a fork
+    dropped). With `last_entries`, the turn ends after its own last entry."""
     write_transcript(
         tmp_path,
         [

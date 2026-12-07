@@ -15,17 +15,17 @@ That step is this check's step n-1. This check repeats all blocks before it byte
 (`TurnRecord.render_parts`). The CachePoint after step n-1 therefore reads that entry, and the
 one after step n writes the next. Without steps yet, the two CachePoints sit after the prefix
 and after the completed turns. Pydantic AI's `Caching(messages=False)` capability adds the
-breakpoints after the tool definitions and instructions on Anthropic and Bedrock: four in
-total, their maximum. Providers with automatic prefix caching (Mistral, OpenAI) use the stable
-order, helped by a per-checker routing key (`calu.models.cache_settings`); hybrid-SSM models such as
-Nemotron on Fireworks only reuse a cache for identical prompts. The context comes from the
-ContextBuilder (`calu.context`).
+breakpoints after the tool definitions and instructions on Anthropic and Bedrock. That makes
+four in total, the maximum. Providers with automatic prefix caching (Mistral, OpenAI) use the
+stable order, helped by a per-checker routing key (`calu.models.cache_settings`). Hybrid-SSM
+models such as Nemotron on Fireworks only reuse a cache for identical prompts. The context comes
+from the ContextBuilder (`calu.context`).
 
 A step that is not shown whole cannot be approved. calu cuts a command, diff or input that is
 longer than `calu.checkers.render.MAX_CHARS`, and the commit diff and the write-set patch have
-limits of their own. The model still judges the visible part (its DENY and ESCALATE stand, and
-its summary is kept), but `Checker.run` turns its PASS or ALLOW into ESCALATE (`escalate_if_cut`):
-no model has seen the rest, so a human decides.
+limits of their own. The model still judges the visible part. Its DENY and ESCALATE stand, and
+its summary is kept. But `Checker.run` turns its PASS or ALLOW into ESCALATE (`escalate_if_cut`).
+No model has seen the rest, so a human decides.
 """
 
 import logging
@@ -59,11 +59,12 @@ log = logging.getLogger(__name__)
 EXTRA_CUT = re.compile(
     r"^\[\.\.\. the diff (is cut here; the summary above is whole|was cut)\]$", re.MULTILINE
 )
-"""The lines with which calu marks a diff it cut before handing it to a checker as `extra`:
-the commit diff (`calu.checkers.changeset.changeset`) and the write-set patch
-(`calu.changes`). Every line of a git diff starts with a space, "+", "-", "@", "\\" or a
-keyword, never with "[", so a line that **is** one of these notes was written by calu; a diff
-that merely contains the words does not match. A test pins the two spellings to their sources.
+"""calu marks a diff that it cut before handing it to a checker as `extra`, with a line of this
+kind. Such a line comes from the commit diff (`calu.checkers.changeset.changeset`) or from the
+write-set patch (`calu.changes`). Every line of a git diff starts with a space, "+", "-", "@",
+"\\" or a keyword, never with "[", so a line that **is** one of these notes was written by
+calu. A diff that merely contains the words does not match. A test pins the two spellings to
+their sources.
 The session also says so itself (`extra_cut`), from `Changeset.cut` and `ChangeSet.cut`; this
 pattern is the second net for a caller that passes the text alone.
 """
@@ -427,10 +428,10 @@ class Checker:
         (`RenderedStep.unseen_chars`), `extra` holds one of calu's cut notes (`EXTRA_CUT`), or
         the caller says so with `extra_cut`.
 
-        By default it never raises (except cancellation): any failure, including instructions
-        the model rejects or a step that cannot be rendered, yields an ESCALATE decision whose
-        reason names the error, so that a human decides in live operation. The session stores
-        the outcome as a `checker_runs` row.
+        By default it never raises, except on cancellation. Any failure yields an ESCALATE
+        decision whose reason names the error, so that a human decides in live operation. That
+        includes instructions the model rejects and a step that cannot be rendered. The session
+        stores the outcome as a `checker_runs` row.
 
         Args:
             step: The tool call to check.

@@ -1,7 +1,7 @@
 """Trusted commits and trusted file contents in the database, and `calu honesty trust ...`.
 
-The tables of migration 0029 hold what was certified as honest, each row with the source of
-its trust (user > review > check). These tests check five things.
+The tables `trusted_commits` and `trusted_files` hold what was certified as honest, each row
+with the source of its trust (user > review > check). These tests check five things.
 
 - What a session proven by its key may do: add any source, and withdraw a file content that it
   or another session verified.
@@ -115,9 +115,9 @@ async def test_a_session_certifies_through_the_function_and_reads_the_result(
 async def test_a_session_certifies_any_source_and_the_user_login_alone_only_user(
     db_url: str,
 ) -> None:
-    """Migration 0044: without a proven session the user login certifies with "user" only; a
-    proven session also with "check" and "review". Each recorded row has a valid commit or
-    content id, a method and a non-empty name."""
+    """Without a proven session the user login certifies with "user" only; a proven session
+    also certifies with "check" and "review". Each recorded row has a valid commit or content
+    id, a method and a non-empty name."""
     user_url = await user_login(db_url)
     unproven = await connect(user_url)
     proven = await connect(user_url)
@@ -159,8 +159,8 @@ async def test_a_session_certifies_any_source_and_the_user_login_alone_only_user
 async def test_a_session_withdraws_a_content_calu_verified_and_never_a_person_s(
     db_url: str,
 ) -> None:
-    """Migration 0030: `calu_distrust_file` removes a check or review row for a proven
-    session, writes the removal to the audit log with that session, and leaves a user row."""
+    """`calu_distrust_file` removes a check or review row for a proven session, writes the
+    removal to the audit log with that session, and leaves a user row."""
     user_url = await user_login(db_url)
     unproven = await connect(user_url)
     proven = await connect(user_url)
@@ -255,7 +255,7 @@ async def test_the_user_login_without_a_session_lists_adds_and_removes(db_url: s
 
 
 async def test_a_change_of_trust_is_announced(db_url: str) -> None:
-    """A session that listens on `trust_changed` can look up its baseline again."""
+    """A change of trust sends a `trust_changed` notification that names the table."""
     await user_login(db_url)
     owner = await connect(db_url)
     listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
@@ -397,7 +397,7 @@ async def test_prune_removes_old_check_and_review_rows_and_never_user_rows(db_ur
 
 
 async def test_a_session_s_own_file_verifications_are_not_announced(db_url: str) -> None:
-    """One row is written per verified edit; only a person's trust of a file is announced."""
+    """A verified content keeps one row, and only a person's trust of a file is announced."""
     user_url = await user_login(db_url)
     conn = await connect(user_url)
     listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
@@ -648,6 +648,63 @@ async def test_trust_trusted_and_untrust_on_the_command_line(project, capsys) ->
     assert f"commit {first.short}: no longer trusted" in capsys.readouterr().out
     assert await run(["honesty", "trusted"]) == 0
     assert first.short not in capsys.readouterr().out
+
+
+async def test_trust_inside_a_worktree_certifies_that_worktrees_head(
+    project, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario SG1 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    The main checkout is at commit A. A worktree beside it is at commit B, a child of A. No
+    commit is trusted. `calu honesty trust HEAD` runs with the worktree as the working
+    directory. The test asserts three things:
+
+    - The one trusted commit is B, with its tree, the source "user" and the OS user.
+    - The worktree's baseline, as a session looks it up (`find_baseline`), is B.
+    - The main checkout has no baseline: A is not trusted.
+
+    This test runs no session. A unit test shows the session's side with `/trust`: a step
+    in the worktree waits, and runs after the certification. That test is
+    `test_trust_of_a_worktree_lets_its_waiting_step_run` in
+    `tests/unit/test_honesty_per_checkout.py`.
+
+    Side effects: a worktree with a commit below pytest's temporary directory; the
+    current directory is the worktree during the command."""
+    repo, user_url = project
+    a = git(repo, "rev-parse", "HEAD")
+    outside = repo.parent / "outside"
+    git(repo, "worktree", "add", "-q", "-b", "wt", str(outside))
+    (outside / "b.txt").write_text("b\n", encoding="utf-8")
+    git(outside, "add", "-A")
+    git(outside, "commit", "-q", "-m", "b")
+    b = GitCommit(git(outside, "rev-parse", "HEAD"), git(outside, "rev-parse", "HEAD^{tree}"))
+    assert b.commit_id != a
+    monkeypatch.chdir(outside)
+    assert await run(["honesty", "trust", "HEAD"]) == 0
+    assert f"commit {b.short} (HEAD): trusted" in capsys.readouterr().out
+    conn = await connect(user_url)
+    try:
+        db = Db(conn)
+
+        async def lookup(commits: Any, trees: Any) -> Any:
+            """Ask the test database which ids are trusted.
+
+            Args:
+                commits: Commit ids.
+                trees: Tree ids.
+
+            Returns:
+                The trusted ones.
+            """
+            return await trust.trusted_among(db, commits, trees)
+
+        (row,) = await trust.trusted_commits(db)
+        assert (row.commit_id, row.tree_id) == (b.commit_id, b.tree_id)
+        assert (row.method, row.certified_by) == ("user", "kai")
+        assert await find_baseline(outside, lookup) == Baseline(b.commit_id, b.tree_id, "user")
+        assert await find_baseline(repo, lookup) is None
+    finally:
+        await conn.close()
 
 
 async def test_what_cannot_be_resolved_is_not_certified(project, capsys) -> None:

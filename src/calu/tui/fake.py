@@ -396,10 +396,10 @@ class FakeAdmin:
     async def temporary_rules(
         self, session_id: str | None, password: str | None
     ) -> list[tuple[str, bool]]:
-        """List the rules `add_temporary_rule` recorded, newest first, all for this session.
+        """List the rules `add_temporary_rule` recorded, newest first, whatever the session.
 
         Args:
-            session_id: Ignored.
+            session_id: Ignored: every recorded rule is listed.
             password: The password the client passed.
 
         Returns:
@@ -645,8 +645,8 @@ class FakeSession:
     async def take(self) -> None:
         """Let Claude take in the oldest queued message: `user.input`, then the shorter queue.
 
-        A message for a subagent arrives as a request to relay it. Does nothing with an empty
-        queue.
+        A message for a subagent arrives as a request to relay it. It does nothing if the queue
+        is empty.
         """
         if not self.queue:
             return
@@ -662,8 +662,9 @@ class FakeSession:
     async def _honesty(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `honesty.trust` and `honesty.review` as a session with certification does.
 
-        A trust of a commit makes it the baseline; a trust of a file and a review take files
-        off the unreviewed list. Each sends `honesty.update` with the new state.
+        A trust of a commit makes it the baseline; a trust of a file takes that file off the
+        unreviewed list; a review empties the list and clears `review_required`. Each sends
+        `honesty.update` with the new state.
 
         Args:
             method: `honesty.trust` or `honesty.review`.
@@ -895,7 +896,11 @@ class FakeSession:
         return {}
 
     async def _decide(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Resolve an escalation.
+        """Resolve an escalation and send `escalation.resolved` with the decision.
+
+        An answer makes the decision "deny" and its note "The user answered: ..."; without
+        an answer the given decision (default "deny") and note are sent as they are.
+        If no escalation is left open in the state "escalated", the state becomes "running".
 
         Args:
             params: The `escalation.decide` params.

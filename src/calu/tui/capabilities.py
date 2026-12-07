@@ -1,12 +1,12 @@
 """Which optional functions the attached session offers, and what the client says otherwise.
 
-Not every session carries everything this client has a place for: an older calu has no side
-question, no usage figures and no change of model in a running session, and no session can
-withdraw a queued message or stop one subagent. Each such function is
-one `Capability` here, with the sentence the client shows while the session does not offer it.
-Every "not available from this session" text of the client comes from this table, so the list
-of missing functions in the help screen and the texts in the views cannot disagree, and a
-protocol addition switches a function on in one place (`capabilities`).
+Not every session carries everything this client has a place for. An older calu has no side
+question, no usage figures and no change of model in a running session. No session can
+withdraw a queued message or stop one subagent. Each such function is one `Capability` here,
+with the sentence the client shows while the session does not offer it. Every "not available
+from this session" text of the client comes from this table. Therefore the list of missing
+functions in the help screen and the texts in the views cannot disagree, and a protocol
+addition switches a function on in one place (`capabilities`).
 """
 
 from dataclasses import dataclass
@@ -139,10 +139,11 @@ def capabilities(snapshot: dict[str, Any]) -> Capabilities:
         snapshot: The snapshot as the session returned it.
 
     Returns:
-        `GROWN_WITH_RATE_LIMITS` if the snapshot has the field `rate_limits`, and
-        "permission_mode" if it has the field `permission_mode` (which came with the request
-        `permission_mode.set`, agent/records/PLAN.md D247), even while its value is null. The
-        other capabilities need protocol additions that do not exist yet and stay off.
+        The capabilities the snapshot shows: the functions of `GROWN_WITH_RATE_LIMITS` if it
+        has the field `rate_limits`, and "permission_mode" if it has the field
+        `permission_mode` (which came with the request `permission_mode.set`, agent/records/
+        PLAN.md D247), even while its value is null. The other capabilities need protocol
+        additions that do not exist yet and stay off.
     """
     found = set(GROWN_WITH_RATE_LIMITS if "rate_limits" in snapshot else ())
     if "permission_mode" in snapshot:

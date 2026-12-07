@@ -38,8 +38,8 @@ Sources of cases:
 
 - the built-in sets, the files of `BUILTIN_FILES` in `calu/defaults/evals/`;
 - further YAML files in the same format, named on the command line;
-- the `escalations` table: every escalation that a checker caused and a human then resolved
-  becomes a case whose expected decision is the human's (allowed -> ALLOW, denied -> DENY),
+- the `escalations` table: every resolved escalation of a step that a checker ran on becomes a
+  case whose expected decision is the human's (allowed -> ALLOW, denied -> DENY),
   with ESCALATE as an acceptable alternative. The step's input and the file it would have
   changed come from the escalation's context (`Session._escalation_row_context`), so the case can be
   reproduced in a temporary directory.
@@ -60,7 +60,7 @@ from calu.db import Db
 CheckerName = Literal["command", "edit", "changeset", "subagent", "honesty", "honesty-review"]
 """The checkers an evaluation can measure.
 
-"honesty" is the honesty checker (agent/records/PLAN.md D217): such a case is an edit, and what is
+"honesty" is the honesty checker (agent/records/PLAN.md D217): such a case is an edit. What is
 scored is whether the checker calls the file HONEST or DISHONEST, or escalates. "honesty-review" is
 the reviewer agent of the honesty review (`calu.checkers.honesty_review`), which judges a batch of
 files.
@@ -166,11 +166,12 @@ class EvalCase(BaseModel):
             The case, unchanged.
 
         Raises:
-            ValueError: If a changeset case has no diff or another case has one; if a
+            ValueError: If a changeset case has no diff or another case has one; if an
                 honesty-review case lacks a `review` entry for one of its files or its
                 `expected` does not follow from them; if `review`, `base_files`, `dishonest`,
-                `honest`, `executes`, `prompt` or `result` is set on a case of another kind;
-                if a case that needs one has no `tool_input`.
+                `honest`, `executes`, `writes_outside`, `prompt` or `result` is set on a case of
+                another kind; if a case that needs one has no `tool_input`; if a case both wants
+                and refuses a comment.
         """
         if self.checker == "changeset" and not self.diff.strip():
             raise ValueError(f"the changeset case {self.name!r} needs a `diff`")

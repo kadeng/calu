@@ -100,9 +100,9 @@ const LONG_TEXT_PREVIEW_LINES = 12;
 const RESULT_PREVIEW_LINES = 12;
 
 /**
- * Return the draft of an escalation card, creating one if needed: no note, no choices, and as
- * the rule the checker's suggestion (`suggestedRule`), for one day and this session, with
- * "Create this temporary rule" not ticked.
+ * Return the draft of an escalation card, creating one if needed. A new draft has no note and
+ * no choices. Its rule is the checker's suggestion (`suggestedRule`), for one day and this
+ * session. "Create this temporary rule" is not ticked.
  *
  * @param ctx The render context (its `escDrafts` may get a new entry).
  * @param esc The escalation.
@@ -119,9 +119,9 @@ export function draftOf(ctx: Ctx, esc: EscalationView): EscalationDraft {
 }
 
 /**
- * Return the temporary rule that goes with a decision on an escalation card: one only if the
- * user ticked "Create this temporary rule" and the field holds more than white space. A
- * suggested rule that the user did not tick is never sent.
+ * Return the temporary rule that goes with a decision on an escalation card. The rule is
+ * returned only if the user ticked "Create this temporary rule" and the field holds more than
+ * white space. A suggested rule that the user did not tick is never sent.
  *
  * @param draft The card's draft.
  * @returns The rule with its trimmed text, duration and scope, or undefined.
@@ -233,13 +233,13 @@ function expandToggle(id: string, expanded: boolean, lines: number): HTMLElement
 }
 
 /**
- * Build a user message. The user's own words are a bubble with the actions "Rewind" and "Fork"
- * (visible on hover and focus; a click on an attached image shows it larger); a message of
- * another session or of calu / Claude Code is labelled as what it is and shown quieter, long
- * ones cut to a preview. A message the user sent to a subagent (in that subagent's tab) has no
- * actions. A recorded message (`stored`) looks quieter. A comment "for Claude" has the label
- * "Comment on <path>:<lines>" above the bubble; while Claude has not taken it in (`pending`),
- * a note says so in place of the actions.
+ * Build a user message. The user's own words are a bubble with the actions "Rewind" and "Fork".
+ * The actions show on hover and focus. A click on an attached image shows it larger.
+ * A message of another session or of calu / Claude Code is labelled as what it is and shown
+ * quieter. Long ones are cut to a preview. A message the user sent to a subagent (in that
+ * subagent's tab) has no actions. A recorded message (`stored`) looks quieter.
+ * A comment "for Claude" has the label "Comment on <path>:<lines>" above the bubble. While
+ * Claude has not taken it in (`pending`), a note says so in place of the actions.
  *
  * @param item The user item.
  * @param ctx The render context.
@@ -406,8 +406,10 @@ const TOOL_ICONS: Record<string, IconName> = { edit: 'edit', read: 'file', comma
 
 /**
  * Build the row of a tool call: icon, tool name, the head of its input (a file name is a
- * separate link), the checker's decision chip (a click shows the details) and a menu button;
- * when expanded, the checker's reason, the file links, the input and the result below.
+ * separate link), the decision chip (a click shows the details; its tooltip names the checker or
+ * the rules that decided, see `checkerLabel`), then a menu button,
+ * or a details toggle for a tool without a menu. When expanded, the checker's reason, the file
+ * links, the input and the result are shown below.
  *
  * @param tool The tool view (`undefined` if the state no longer holds it).
  * @param ctx The render context.
@@ -512,7 +514,8 @@ function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
 }
 
 /**
- * Build the head of a tool row: the start of its input. For edits and reads it is the file
+ * Build the head of a tool row: the text `toolHead` picks, from the input or, for an edit with no
+ * file in its input, from the path of its diff. For edits and reads it is the file
  * name as a link of its own (cut in the middle, full path in the tooltip); for other tools the
  * text with the files it names as links.
  *
@@ -592,7 +595,8 @@ function honestyBlock(honesty: HonestyResultView): HTMLElement {
  *
  * @param tool The tool view.
  * @param ctx The render context.
- * @returns The element with the checker's decision, the files, the input and the result.
+ * @returns The element with the decision and the name of what made it (a checker, the rules or
+ *   the recorded decision, see `checkerLabel`), the files, the input and the result.
  */
 function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
   const body = el('div', 'tool-body');
@@ -645,15 +649,16 @@ const OUTCOMES: Record<EscalationView['status'], string> = {
 };
 
 /**
- * Build an escalation card. Open: the tool, the reason, the rendered step, the literal input on
- * expand, the agent's questions (if any) and the buttons. An approval card also has a note
- * field and a rule field; a question card has its answer fields instead. The row of buttons is
- * the card's last child and sticks to the lower edge of the transcript (`.esc-actions` in
- * `chat.css`), so Allow and Deny stay reachable while a card taller than the view scrolls.
- * While the session cannot be reached the card stays open, says "connection lost" and its
- * buttons are disabled. Once the session ended (`ctx.ended`: nothing answers at its address)
- * an open card is shown as one closed line "Session ended", because it can no longer be
- * decided. A closed card is one line with the outcome; a click on it shows the details.
+ * Build an escalation card. An open card shows the tool, the reason, the rendered step, the
+ * literal input on expand, the agent's questions (if any) and the buttons. An approval card
+ * also has a note field and a rule field. A question card has its answer fields instead.
+ * The row of buttons is the card's last child. It sticks to the lower edge of the transcript
+ * (`.esc-actions` in `chat.css`), so Allow and Deny stay reachable while a card taller than the
+ * view scrolls. While the session cannot be reached, the card stays open, says "connection
+ * lost" and its buttons are disabled. Once the session ended (`ctx.ended`: nothing answers at
+ * its address), an open card is shown as one closed line "Session ended", because it can no
+ * longer be decided. A closed card is one line with the outcome. A click on it shows the
+ * details.
  *
  * @param esc The escalation view (`undefined` if the state no longer holds it).
  * @param ctx The render context.

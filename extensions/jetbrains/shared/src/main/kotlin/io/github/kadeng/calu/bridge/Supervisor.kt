@@ -23,10 +23,11 @@
  *     start: ide.initialize ok ──► password in memory? ──► ide.unlock ── refused ──► forget it
  *
  * The one-password rule (spec sections 8 and 10): the calu user password the user typed is kept
- * in a `PasswordMemory`. It is a variable, never a file, a setting or a log, and it lasts until
- * the IDE closes. A restarted bridge is unlocked with it without a prompt. An empty entry is sent like any
- * other; nothing here refuses one (an empty user password itself means calu never asks). The
- * decisions are in `logic/Unlock.kt`.
+ * in a `PasswordMemory`. It is a variable, never a file, a setting or a log. It lasts until the
+ * IDE closes, or until the bridge refuses it. A restarted bridge is unlocked with it without a
+ * prompt. An empty entry is sent
+ * like any other. Nothing here refuses one; an empty user password itself means calu never asks.
+ * The decisions are in `logic/Unlock.kt`.
  *
  * Ported from `extensions/vscode/src/bridge.ts`; no IntelliJ Platform dependency.
  */
@@ -96,7 +97,7 @@ const val STDERR_TAIL_CHARS: Int = 4000
  */
 data class BridgeStatusInfo(val status: String, val message: String? = null, val version: String? = null)
 
-/** Holds the calu user password in memory for as long as the IDE runs. Thread-safe. */
+/** Holds the accepted calu user password in memory until the IDE closes or the bridge refuses it. Thread-safe. */
 class PasswordMemory {
     /** The password the bridge accepted last; `null` if none was typed yet or it was refused. */
     @Volatile
@@ -126,7 +127,7 @@ fun interface PasswordPrompt {
  * @param clientVersion Version string sent in `ide.initialize`.
  * @param prompt Asks for the password.
  * @param memory Where the accepted password is kept in memory; shared by the supervisors of one
- *   IDE process that reach the same calu.
+ *   IDE process that reach the same calu. A password the bridge refuses is removed from it.
  * @param log Receives the bridge's stderr and lifecycle messages (never a password).
  * @param delayMs The reconnect wait; replaced in tests.
  */
@@ -164,9 +165,9 @@ class BridgeSupervisor(
     @Volatile var onNotification: (RpcEvent) -> Unit = {}
 
     /**
-     * Further receivers of every notification, called on the reader thread after
-     * `onNotification` in the order they were added (the file synchronisation listens here for
-     * `ide.fs.changed`, after the chat has applied a session event).
+     * The further receivers of every notification. The reader thread calls them after
+     * `onNotification`, in the order they were added. The file synchronisation listens here for
+     * `ide.fs.changed`, after the chat has applied a session event.
      */
     val notificationListeners: MutableList<(RpcEvent) -> Unit> = java.util.concurrent.CopyOnWriteArrayList()
 
@@ -210,6 +211,8 @@ class BridgeSupervisor(
      *
      * @return The new `ide.initialize` result.
      * @throws LaunchException like `ensureStarted`.
+     * @throws CancellationException If the caller is cancelled while the bridge stops. Then the
+     *   bridge stays stopped and is not started again.
      */
     suspend fun restart(): JsonObject {
         stop()
@@ -306,7 +309,8 @@ class BridgeSupervisor(
     /**
      * Stop the bridge: send `ide.shutdown`, close stdin, wait for the end and kill the process
      * after `STOP_TIMEOUT_MS`. A pending reconnect is cancelled. Postcondition: status "stopped".
-     * Sessions keep running: they belong to `calu serve`, not to the bridge. Never throws.
+     * Sessions keep running: they belong to `calu serve`, not to the bridge. Throws nothing but
+     * the cancellation of the calling coroutine.
      */
     suspend fun stop() {
         synchronized(lock) { reconnectJob?.cancel(); reconnectJob = null; reconnectAttempt = 0 }
@@ -621,7 +625,8 @@ class BridgeSupervisor(
     /**
      * Send the password kept in memory with `ide.unlock`, right after `ide.initialize`. A
      * refused password is forgotten; the next interactive request that needs one asks. Other
-     * failures are logged and change nothing. Never throws.
+     * failures are logged and change nothing. Throws nothing but the cancellation of the calling
+     * coroutine.
      *
      * @param r The new process.
      */

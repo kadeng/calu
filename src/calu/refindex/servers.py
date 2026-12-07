@@ -80,7 +80,7 @@ NESTED_TTL_S = 60.0
 """How long the package folders found in a checkout are remembered."""
 
 GIT_TIMEOUT_S = 10.0
-"""Longest wait for git's answer to which package folders it ignores."""
+"""Longest wait for git's answer to which package folders it ignores, or which files it lists."""
 
 
 @dataclass(frozen=True)

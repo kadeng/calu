@@ -1,13 +1,13 @@
 """Every `calu ...` command in the documentation has to parse.
 
-Three bugs of this shape have already been found by hand: a hint that printed a command the
+Hand checks have already found three bugs of this shape: a hint that printed a command the
 parser refused, a documented `calu config set` that silently did nothing, and a `/help` line
 that left out the command an escalation is decided with. A command line in the documentation
-is a promise, so this test holds the parser to it: it takes every `calu ...` line out of the
+is a promise. This test holds the parser to it: it takes every `calu ...` line out of the
 Markdown code blocks and parses it with the real parser.
 
-It checks that the line **parses**, not that it works -- running it would need a database and
-credentials -- so it catches a renamed flag, a wrong order of positional arguments and a
+It checks that the line **parses**, not that it works. Running it would need a database and
+credentials. So it catches a renamed flag, a wrong order of positional arguments and a
 command that no longer exists, which is what goes stale in documentation.
 """
 
@@ -74,7 +74,7 @@ def commands_in(text: str) -> list[str]:
 def test_a_block_in_another_language_does_not_swallow_the_blocks_after_it() -> None:
     """The bug this collector had: ```json paired as a closing fence and inverted the rest.
 
-    The symptom was invisible -- 14 command lines silently left the suite -- so the scanner is
+    The symptom was invisible: 14 command lines silently left the suite. So the scanner is
     checked here against a document shaped like the one that broke it.
     """
     document = (
@@ -142,7 +142,7 @@ def test_a_documented_command_parses(document: str, command: str) -> None:
 
 
 def test_every_command_is_documented_somewhere() -> None:
-    """The other direction: a command nobody writes about is a command nobody finds."""
+    """The other direction: a reader cannot find a command that no document mentions."""
     parser = build_parser()
     subparsers = [
         action for action in parser._actions if isinstance(action, argparse._SubParsersAction)

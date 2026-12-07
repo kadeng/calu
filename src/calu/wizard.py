@@ -37,9 +37,9 @@ LOCKED = {
         "disableBypassPermissionsMode": "disable",
     }
 }
-"""Settings given with `--settings`: they apply even with no setting sources, and keep auto
-mode and the bypass of permission prompts off for the whole session (measured with Claude
-Code 2.1.319: a start in "auto" or "bypassPermissions" came up in "default")."""
+"""Settings given with `--settings`. They apply even with no setting sources. They keep auto
+mode and the bypass of permission prompts off for the whole session. Measured with Claude
+Code 2.1.319: a start in "auto" or "bypassPermissions" came up in "default"."""
 
 QUIET = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 """Variables added to Claude Code's environment: no CLAUDE.md, AGENTS.md or auto-memory of

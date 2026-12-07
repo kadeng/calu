@@ -232,7 +232,11 @@ export class ChatHost implements Disposable {
    *
    * Side effects: on "running" the setup is checked and the workspace's session attached; on
    * "missing" calu's installation is offered once; notifications go to the view; while an
-   * entered password is checked, the chat shows it (`ui.busy` "password").
+   * entered password is checked, the chat shows it (`ui.busy` "password"). The refresh timer
+   * reloads the session list every `SESSIONS_REFRESH_MS` while the chat is visible. While the
+   * chat shows "The calu server stopped", it also asks `ide.status` for the server (`lookForServer`)
+   * at every tick while the chat is visible, else at every third; `ide.status` starts a few
+   * programs (`claude --version`, a sandbox test).
    *
    * @returns Nothing.
    */
@@ -301,7 +305,10 @@ export class ChatHost implements Disposable {
 
   /**
    * Apply a view event to the chat view. A `ui.starting` with a string `title` and without
-   * `slow: true` also brings the chat into view.
+   * `slow: true` also brings the chat into view. The chat then updates the status bar item and
+   * the pane group: the badge, the tab strip, and the panes that wait for a server, which try
+   * their session again. An escalation request also rings the chime when the escalation sound
+   * is on.
    *
    * @param event The event.
    * @returns Nothing.
@@ -545,6 +552,9 @@ export class ChatHost implements Disposable {
         return;
       case 'forkConversation':
         await this.forkConversation();
+        return;
+      case 'startConversation':
+        await this.startConversation(message.claudeSessionId);
         return;
       case 'cancelStart':
         await this.sessions.cancelStart();
@@ -792,9 +802,13 @@ export class ChatHost implements Disposable {
    *
    * @param value True to check every save the user makes in an attached editor.
    * @returns A promise that resolves when the value was stored and a notice was shown.
-   * @throws (rejects) Error if the setting cannot be stored (a missing password is asked for).
+   * @throws (rejects) Error if no session is attached (nothing is stored: the project would
+   *   not be known), or if the setting cannot be stored (a missing password is asked for).
    */
   private async setCheckHumanEdits(value: boolean): Promise<void> {
+    if (!isAttached(this.chat.state)) {
+      throw new Error("Attach a session first; this changes the setting of its project. The defaults are in calu's Settings.");
+    }
     const project = this.chat.state.session.project ?? null;
     await this.bridge.request('ide.settings.set', { key: 'honesty.check_human_edits', value, project });
     this.dispatch({ method: 'ui.checkHumanEdits', params: { value } });
@@ -1065,6 +1079,40 @@ export class ChatHost implements Disposable {
   }
 
   /**
+   * Take a conversation up again in a new session in this folder (`/start`), as `/start` of the
+   * terminal clients does for a stopped session:
+   *
+   *     no conversation named, and this chat has none   ──► a notice, nothing starts
+   *     the attached session runs                        ──► asks first; it stops if confirmed
+   *     otherwise                                        ──► Sessions.resumeConversation
+   *
+   * A session of this server in the folder stops when the resumed one starts
+   * (`serve.one_session_per_directory`).
+   *
+   * @param claudeSessionId The conversation; default: the conversation of this chat (also of
+   *   a session that ended).
+   * @returns A promise that resolves when the session started, the failure was shown or the
+   *   person declined.
+   */
+  async startConversation(claudeSessionId?: string): Promise<void> {
+    const state = this.chat.state;
+    const conversation = claudeSessionId ?? state.session.claudeSessionId;
+    if (!conversation) {
+      void this.ui.notify('info', 'calu: this chat has no conversation to take up. /start <conversation id> names one.');
+      return;
+    }
+    if (isAttached(state) && state.session.state !== 'stopped' && state.session.state !== 'failed') {
+      const yes = await this.ui.confirm(
+        `calu: take up the conversation ${conversation}?`,
+        'A new session resumes it in this folder. The session attached now is running; it stops.',
+        'Take it up',
+      );
+      if (!yes) return;
+    }
+    await this.sessions.resumeConversation(conversation);
+  }
+
+  /**
    * Tell whether the user cannot see the chat right now.
    *
    * @returns True if the chat is hidden or the window does not have the focus.
@@ -1180,8 +1228,9 @@ export class ChatHost implements Disposable {
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. Any other loss: offer to attach again; "Attach again" tries the same
-   * session first and shows the session list only if that session is gone.
+   * The chat then shows the session list and no notification. Any other loss: offer to attach
+   * again; "Attach again" tries the same session first and shows the session list only if that
+   * session is gone.
    *
    * @param message The bridge's explanation.
    * @param cause The bridge's `cause` (untrusted; missing from an older calu).

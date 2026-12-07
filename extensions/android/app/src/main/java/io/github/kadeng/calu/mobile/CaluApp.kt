@@ -13,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * The app's process: it owns the one [Controller], which the activity shows and the watch
- * service keeps alive.
+ * The app's process owns the one [Controller]. The activity shows it, and the watch service
+ * keeps it alive.
  */
 class CaluApp : Application() {
     /**

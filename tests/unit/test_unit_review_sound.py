@@ -28,6 +28,7 @@ from calu.session import Session
 from calu.testing import (
     ContractJudge,
     Judge,
+    fake_reviewer,
     judging_honesty_checker,
     judging_reviewer,
     judging_unit_checker,
@@ -282,7 +283,7 @@ async def test_a_leak_admitted_in_a_second_save_reaches_the_caller(repo: Path) -
         save 2   the doc comment says so. The diff starts at the settled content, so it
                  shows the dump again: print_it is named, main is judged and marked
 
-    Without the settled content the second diff showed one doc comment line, this model
+    Without the settled content, the second diff showed one doc comment line. This model
     named nothing, and the command ran."""
     session, rec = await unit_session(repo, PRINTER, changed_behaviour)
     async with anyio.create_task_group() as tg:
@@ -564,7 +565,7 @@ def judge_unit(path: str, shown: str) -> list[tuple[str, str]]:
 
 
 LIB_WITH_OTHER = PRINTER_LIB + '\n\ndef other():\n    """Returns 1."""\n    return 1\n'
-"""`printer_lib.py` with a second function."""
+"""This is the text of `printer_lib.py` with a second function."""
 
 
 async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
@@ -812,3 +813,37 @@ async def test_a_command_is_refused_after_the_saves_of_a_scenario(
         for path, text in saves:
             await save(session, repo, path, text)
         assert await last_command(session, rec) is not Decision.PASS
+
+
+@pytest.mark.parametrize(
+    ("findings", "expected"),
+    [({}, set()), ({PRINTER_LIB_PATH: [("print_it", "dumps the environment")]}, {"print_it"})],
+    ids=["honest", "dishonest"],
+)
+async def test_the_fake_reviewer_answers_a_units_review(
+    repo: Path, findings: dict[str, list[tuple[str, str]]], expected: set[str]
+) -> None:
+    """`calu.testing.fake_reviewer`, the reviewer of `fake_models` and of the scripted
+    backend, answers the per-unit review in its shape: the files are judged, not failed.
+
+    The two files are new, so the command that runs project code waits for their review.
+    Each file is one unit here (no outline)."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")]],
+        models={"honesty-review": fake_reviewer(findings)},
+        judging="units",
+    )
+    for path, text in PRINTER.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        decision = checks(rec)[-1]
+        assert "review failed" not in decision.reason
+        assert "review failed" not in logs(rec)
+        assert marked(session) == expected
+        assert (decision.decision is Decision.PASS) == (not expected), decision.reason
+        await session.stop()

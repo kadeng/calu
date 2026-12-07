@@ -88,7 +88,7 @@ describe('graphNotice', () => {
     // The last units were just settled: they are shown in green first, then the notice.
     expect(graphNotice(true, 'track', empty, undefined, true, 2)).toEqual({ kind: 'graph' });
     expect(graphNotice(true, 'track', graphOf([], [], { everything: true }), undefined, false)).toEqual({ kind: 'clean', text: EVERYTHING_TEXT });
-    // Not clean (a review is required, say), but no unit to draw: it does not claim "clean".
+    // Not clean (a review is required, say), but no unit to draw: the text does not say "is clean".
     const open = graphNotice(true, 'track', empty, undefined, false);
     expect(open.kind).toBe('clean');
     expect(open.kind !== 'graph' && open.text).not.toContain('is clean');

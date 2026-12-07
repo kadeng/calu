@@ -1,8 +1,8 @@
 """Asks for the calu user password.
 
-Used before the client changes something in the database with the user login
-(`calu.tui.adminaccess`): saving a checker's instructions, setting `honesty.mode`, the
-session list of `/running` and `/switch`, a new session. The typed
+Asked before the client uses the user login at the database (`calu.tui.adminaccess`): to save
+a checker's instructions, to set `honesty.mode`, to list the sessions of `/running` and
+`/switch`, or to start a new session. The typed
 password is shown as dots, is passed to the caller once and is not kept by the screen.
 """
 
@@ -36,7 +36,8 @@ class PasswordScreen(ModalScreen[str | None]):
         """Build the box: the purpose, the input, the keys.
 
         Yields:
-            One container with the three parts.
+            One container with the title, the purpose, any problem with an earlier answer, the
+            input and the keys.
         """
         palette = self.palette
         with Vertical(id="password-box"):

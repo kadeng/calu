@@ -930,8 +930,8 @@ async def test_the_connection_state_is_shown_and_sending_is_off_while_detached()
 
 
 async def test_fifty_steps_after_two_thousand_stay_under_five_seconds() -> None:
-    """After 2,000 steps the client draws no widget per block, follows the end, and takes 50
-    more steps in under 5 s. The cost of a short session is not measured."""
+    """After 2,000 steps the client draws no widget per block and follows the end. It takes
+    50 more steps in under 5 s. The cost of a short session is not measured."""
     session = FakeSession()
     scenarios.preload(session, scenarios.long_session(2000))
     async with running(session=session, size=(120, 36)) as run:

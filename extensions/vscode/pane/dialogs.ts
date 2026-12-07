@@ -1,8 +1,8 @@
 /**
- * Dialogs of the browser pane: what VSCode's input boxes, modal messages, notifications and
- * QuickPick are in the extension. Plain DOM, styled by `pane.css` with the theme variables of
- * `theme.css`. Every text is put in as a text node; only `showText` with `html` takes markup,
- * and its callers pass the output of the chat's Markdown renderer (raw HTML disabled).
+ * The browser pane's dialogs do what VSCode's input boxes, modal messages, notifications and
+ * QuickPick do in the extension. They are plain DOM, styled by `pane.css` with the theme
+ * variables of `theme.css`. Every text is put in as a text node. Only `showText` with `html`
+ * takes markup; its callers pass the output of the chat's Markdown renderer (raw HTML disabled).
  *
  *     confirm(question, detail, button)  modal; resolves true for the button
  *     input(options)                      modal with one field; resolves the text or undefined
@@ -318,7 +318,8 @@ function row(...buttons: HTMLElement[]): HTMLElement {
 }
 
 /**
- * Call `cancel` when Escape is pressed inside a dialog.
+ * Call `cancel` when Escape is pressed inside a dialog, and stop that event from reaching the
+ * page around the dialog.
  *
  * @param box The dialog.
  * @param cancel What Escape does.

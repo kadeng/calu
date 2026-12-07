@@ -364,7 +364,7 @@ def place_covered(
         written: When the summary was last written (`chat_summaries.updated_at`).
 
     Returns:
-        The new number; None if no turn fits.
+        The new number; `covered` itself if it is 0 or less (no turn); None if no turn fits.
     """
     if covered <= 0:
         return covered
@@ -385,7 +385,8 @@ async def plan(db: Db) -> RepairPlan:
         db: A connection of the user login.
 
     Returns:
-        The repairs, with the steps and comments counted and the chat summaries placed.
+        The repairs that change something, with the steps and comments counted and the chat
+        summaries placed.
 
     Raises:
         psycopg.Error: On database errors.

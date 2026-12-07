@@ -88,8 +88,8 @@ def claude_executable() -> str | None:
 
     The same lookup as the session's (`calu.launch.claude_path`): the executable bundled with
     the Agent SDK, else the `claude` on `PATH`. A check that looked at `PATH` alone called
-    Claude Code missing on a machine whose sessions run the bundled one, for example in the
-    bridge an editor starts, whose `PATH` has no `~/.local/bin`.
+    Claude Code missing on a machine whose sessions run the bundled one. The bridge an editor
+    starts is one example: its `PATH` has no `~/.local/bin`.
 
     Returns:
         The path, or None when neither exists.
@@ -176,10 +176,10 @@ def tool_findings() -> list[Finding]:
 def namespace_findings() -> list[Finding]:
     """Check that bubblewrap can actually create a sandbox here, as the session's user.
 
-    `bwrap` on `PATH` says nothing about the kernel: in a Docker container without extra
+    `bwrap` on `PATH` says nothing about the kernel. In a Docker container without extra
     rights, and on a distribution that keeps user namespaces from unprivileged programs,
-    every sandboxed command fails although the program is installed (run in the root box,
-    2026-11-18; `claude sandbox status` does not notice it either). This starts the smallest
+    every sandboxed command fails although the program is installed. (Run in the root box,
+    2026-11-18; `claude sandbox status` does not notice it either.) This starts the smallest
     sandbox, `bwrap --ro-bind / / true`.
 
     Returns:
@@ -415,8 +415,8 @@ def key_value_findings(environ: Mapping[str, str] | None = None) -> list[Finding
 
     Returns:
         One finding per provider key whose value is not stripped, or an empty list when every
-        key is clean (nothing is reported when all is well, because this is a trap and not a
-        setting). The findings are not marked essential: a session with such a key starts and
+        key is clean (nothing is reported when all is well, since the check only reports a
+        trap). The findings are not marked essential: a session with such a key starts and
         runs, but every check of that provider's checkers fails and escalates.
     """
     values = os.environ if environ is None else environ
@@ -511,7 +511,8 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
 
     Returns:
         Findings for the user and its home directory, for calu's installation (only root may
-        be able to change what runs as root) and for the launcher `calu-claude`.
+        be able to change what runs as root) and for the launcher `calu-claude`. The state
+        directory of the user is named, not created.
     """
     who = run_as.user or f"uid {run_as.uid}"
     home = Path(run_as.home)
@@ -607,7 +608,7 @@ def directory_findings() -> list[Finding]:
 
 
 def extra_findings() -> list[Finding]:
-    """Check that the packages of the web interface can be imported.
+    """Check that the packages of the web interface are installed, without importing them.
 
     They are ordinary dependencies of calu (no optional extra since 2026-11-13), so a missing
     one means a damaged installation. Every other command works without them, which is worth
@@ -739,7 +740,8 @@ async def stored_sandbox(url: str) -> bool | None:
 
     Returns:
         The stored value; True (the default) if the settings hold none; None if the database
-        cannot be reached or read (`database_findings` reports that).
+        cannot be reached or read (`database_findings` reports that), or if the stored
+        settings do not validate as a `Config`.
     """
     try:
         conn = await connect(url)
@@ -854,7 +856,8 @@ def permission_mode_findings(
 
     Returns:
         One finding named "permission mode", always ok, whose detail is the line of
-        `calu.preflight.permission_mode_line`.
+        `calu.preflight.permission_mode_line`, with a note that it is judged with
+        `claude.permission_mode` unset when `config` is None.
     """
     _, line = preflight.permission_mode_line(config or Config(), home, workspace)
     return [
@@ -946,10 +949,9 @@ def sandbox_posture(workspace: Path) -> dict[str, Any] | None:
     workspace.
 
     What it does **not** tell (measured, `agent/records/notes/spike-results.md`): whether the
-    kernel will actually
-    let bubblewrap create the namespaces. Inside a default Docker container, where
-    `bwrap --unshare-user` fails, it still reports the sandbox as enabled with no reason
-    against it.
+    kernel will actually let bubblewrap create the namespaces. Inside a default Docker
+    container, where `bwrap --unshare-user` fails, it still reports the sandbox as enabled
+    with no reason against it.
 
     Args:
         workspace: The project directory whose settings should be taken into account.
@@ -992,11 +994,11 @@ def posture_findings(workspace: Path) -> list[Finding]:
 
     The posture is about the **project's** settings, not calu's: calu asks for the sandbox with
     its own `--settings` when it starts a session. Measured consequences
-    (`agent/records/notes/spike-results.md`):
-    the CLI names a missing dependency only when the project's settings switch the sandbox on,
-    so silence there means nothing, and `calu doctor`'s own `bwrap`/`socat` checks are the
-    honest answer to "are the tools here". What the posture adds that nothing else sees is a
-    **managed settings policy that locks it**, which would override what calu asks for.
+    (`agent/records/notes/spike-results.md`): the CLI names a missing dependency only when the
+    project's settings switch the sandbox on. So silence there means nothing. `calu doctor`'s
+    own `bwrap`/`socat` checks are the honest answer to "are the tools here". What the posture
+    adds that nothing else sees is a **managed settings policy that locks it**, which would
+    override what calu asks for.
 
     So this reports two things and stays quiet otherwise: a locked policy, and a reason the CLI
     itself gives against building a sandbox.
@@ -1152,13 +1154,12 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         workspace: The directory a session would run in.
 
     Returns:
-        Findings for the directory itself, for whether it is a git repository (which the
-        changeset checker and the commit links need), for the sandbox the CLI would build
-        here (`posture_findings`), for sandbox entries of the settings files that would keep a
-        session from starting (`settings_file_findings`), for the language servers of the
-        project's languages (`language_server_findings`), and, when a settings file of the
-        project sets the permission mode, the permission-mode finding with that file taken into
-        account.
+        Findings for the directory itself and for whether it is a git repository. The
+        changeset checker and the commit links need git. The rest covers the sandbox the CLI
+        would build here (`posture_findings`), the sandbox entries of the settings files that
+        would keep a session from starting (`settings_file_findings`), the language servers of
+        the project's languages (`language_server_findings`), and the permission mode when a
+        settings file of the project sets it, with that file taken into account.
     """
     mode: list[Finding] = []
     if workspace.is_dir() and preflight.expected_permission_mode(Config(), workspace=workspace)[
@@ -1304,10 +1305,10 @@ def key_validity_findings(
 ) -> list[Finding]:
     """Ask each provider whether the key calu holds for it is accepted (agent/records/PLAN.md D131).
 
-    `key_findings` only sees that a key is **set**. A key that is set and expired passes it,
-    and every check on that provider then fails and escalates the step -- which is how an
-    expired Mistral key went unnoticed on the development machine. This makes one request per
-    key that is set, to the provider it belongs to.
+    `key_findings` only sees that a key is **set**. A key that is set and expired passes it.
+    Every check on that provider then fails and escalates the step. That is how an expired
+    Mistral key went unnoticed on the development machine. This makes one request per key that
+    is set, to the provider it belongs to.
 
     Args:
         environ: The environment to read the keys from; None uses `os.environ`, into which the

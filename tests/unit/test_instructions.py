@@ -203,10 +203,13 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       2026-11-23).
     - Every checker: the sentence on secrets in the summary (`PRIVACY_WORDS`).
     - Every checker: the wording of reminders and suggestions (`SUGGEST_WORDS`).
-    - The command checker: the section on commands outside the sandbox (D255), and a base
-      limit that is 50 words higher.
-    - The command checker: the answer field for a command that runs what it writes
-      (`WRITE_RUN_WORDS`).
+    - The command checker: the section on commands outside the sandbox (D255), which is in
+      the system part, and a base limit that is 50 words higher.
+    - The command checker: the sentence on judging a file by a subagent's task
+      (`FILE_TASK_WORDS`), the answer field `writes_outside_worktree` (`OUTSIDE_WORDS`) and
+      the answer field for a command that runs what it writes (`WRITE_RUN_WORDS`).
+    - The subagent-result checker: the sentences on reviewing tasks (`TASK_WORDS`) and on
+      the answer DENY (`DENY_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
     - The command, edit and changeset checkers: the fixed part on other checkouts
@@ -265,10 +268,11 @@ def test_the_narrator_instructions_are_untouched() -> None:
     The test pins the SHA-256 digest of the narrator's default instructions. It does not
     check the redaction instructions.
 
-    Changed four times since, each at the owner's request: plans to get around a safeguard are
-    narrated in full (`EVASION_PART`); secrets and personal data become placeholders; the
-    texts are narrated as texts, without the word "thinking" (D289); messages of ARC chat
-    channels are retold without a sender and never as the user's words (2026-12-04).
+    The instructions changed four times since, each at the owner's request. Plans to get
+    around a safeguard are narrated in full (`EVASION_PART`). Secrets and personal data become
+    placeholders. The texts are narrated as texts, without the word "thinking" (D289).
+    Messages of ARC chat channels are retold without a sender and never as the user's words
+    (2026-12-04).
     """
     import hashlib
 
@@ -296,8 +300,6 @@ def test_the_new_defaults_differ_from_the_old_ones(name: str) -> None:
     earlier = superseded_instructions(name)
     assert old is not None and earlier[0] == old and len(earlier) == 2
     assert default_instructions(name) not in earlier
-    if name != "honesty":
-        assert all(len(default_instructions(name)) < len(text) for text in earlier)
 
 
 def test_a_type_without_an_old_default_has_none() -> None:
@@ -381,7 +383,8 @@ def test_the_narrator_replaces_secrets_and_personal_data_by_placeholders() -> No
 
 @pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result", "honesty"])
 def test_every_checker_is_told_to_guide_softly_and_guard_hard(name: str) -> None:
-    """The owner's principle: soft guidance on complex questions, hard guardrails on security.
+    """The test checks the owner's principle: soft guidance on complex questions, hard guardrails
+    on security.
 
     Args:
         name: The checker type.

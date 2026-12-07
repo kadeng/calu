@@ -8,7 +8,7 @@
 #   $D shell 'bash /workspace/calu/uitest/setup-demo.sh'
 #   $D shell 'bash /workspace/calu/uitest/setup-demo.sh --no-vscode'   # everything but VSCode
 #   $D shell 'bash /workspace/calu/uitest/setup-demo.sh --stop-server' # stop the fake server
-#   $D shell 'bash /workspace/calu/uitest/setup-demo.sh --no-server'   # steps 1 to 5 only
+#   $D shell 'bash /workspace/calu/uitest/setup-demo.sh --no-server'   # steps 1 to 5 only; stops the fake server
 #
 # What it does:
 #   1. Installs PostgreSQL (apt) if missing and starts the cluster without systemd.
@@ -16,15 +16,17 @@
 #   3. Copies the checkout from /workspace/calu (the host's working tree, uncommitted
 #      changes included; without .git, .venv, node_modules and .env) to ~/work/calu and
 #      installs calu from the copy with `uv tool install` (command `calu` in ~/.local/bin).
-#   4. Runs `calu setup --database server --no-password` once: the calu user password is
-#      empty, so the logins `user` and `db-admin` are stored without encryption and no calu
+#   4. Runs `calu setup --database server --no-password` once. The calu user password is
+#      empty, so the logins `user` and `db-admin` are stored without encryption. No calu
 #      command, `calu ide` included, asks for a password (DOCUMENTATION.md, "The calu login
 #      and the user password"). A store of a calu from before the one user login (`admin`,
 #      `session`, ...) is converted by the same setup; a later run only migrates. Switches
 #      the sandbox off (the container has no sandbox tools).
-#   5. Creates the demo project ~/work/demo (a git repository with two Python files).
+#   5. Creates the demo project ~/work/demo (a git repository with two Python files) and
+#      registers it with calu (`calu project add`).
 #   6. Starts uitest/fake_server.py in the tmux session `calu-fake` (restarted on every run).
-#   7. Installs /share/calu.vsix into the `uitest-code` profile and opens ~/work/demo.
+#   7. Installs /share/calu.vsix into the `uitest-code` profile if that file exists, and opens
+#      ~/work/demo.
 #
 # Environment:
 #   CALU_UITEST_VSIX     the extension package (default /share/calu.vsix)

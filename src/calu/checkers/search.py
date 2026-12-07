@@ -13,8 +13,8 @@ deny list to each of them.
         otherwise             ->  every file below D, hidden ones included, except `.git`
         then                  ->  keep the files that G matches (all of them without G)
 
-The listing errs towards too many files: a file listed that the search would skip only makes
-the step ask, while a file missed would be read unchecked.
+The listing errs towards too many files. A file listed that the search would skip only makes
+the step ask; a file missed would be read unchecked.
 """
 
 import fnmatch
@@ -53,10 +53,10 @@ def searched_files(
     (`git_ignore=False`); `rg` and `ag` skip hidden ones unless told otherwise
     (`hidden=False`), D149.
 
-    Side effects: when `git_ignore` is True, runs `git check-ignore` and `git ls-files` in
-    `directory`. Each git call is bounded by what is left of the listing's time limit
-    (`TIME_LIMIT_S`). Otherwise, outside a git work tree, or when git fails, it walks the
-    directory without following symbolic links.
+    Side effects: when `git_ignore` is True, runs `git check-ignore` in the parent of
+    `directory` and `git ls-files` in `directory`. Each git call is bounded by what is left of
+    the listing's time limit (`TIME_LIMIT_S`). Otherwise, outside a git work tree, or when git
+    fails, it walks the directory without following symbolic links.
 
     Args:
         directory: An absolute directory. A path that is not a directory lists nothing.

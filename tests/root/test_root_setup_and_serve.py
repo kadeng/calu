@@ -1,7 +1,8 @@
 """`calu setup` and `calu serve` as real root (D206, D208, D215, D228, D239, D265).
 
 The place file is the machine's own `/var/lib/calu/database.json` here, as root's calu writes
-it; the tests keep a file that was there before and put it back afterwards. `calu serve`
+it; the tests keep a file that was there before and put it back afterwards. The login file
+`user-login.json` next to it is removed and not restored. `calu serve`
 starts Claude Code through calu's launcher; a stand-in program answers the Agent SDK's
 start-up requests and records who it runs as.
 """
@@ -91,9 +92,10 @@ def test_storing_the_logins_as_root_publishes_the_user_login_only_without_a_user
 ) -> None:
     """D228 (2), (4b), D265 (2): `cli._store_logins` as root writes `/var/lib/calu/database.json`.
 
-    Root's file, 0644, in a directory only root writes, read and trusted by another user;
-    never the owner's password. With a user password both entries are encrypted and the file
-    holds no secret. With an empty one (`--no-password`), both are stored without encryption.
+    The file belongs to root, is 0644, and lies in a directory only root writes. Another user
+    reads it and trusts it. It never holds the owner's password. With a user password both
+    entries are encrypted and the file holds no secret. With an empty one (`--no-password`),
+    both are stored without encryption.
     The generated password of `calu_admin` goes into `user-login.json`, which only the user
     who ran `sudo calu setup` can read (D279). A later setup with a user password removes that
     file and the entries from before D265.

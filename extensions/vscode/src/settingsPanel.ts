@@ -14,6 +14,9 @@
  *     fix {action}              ──► the `fix` callback (install, update, terminal, clipboard, browser)
  *     ruleAdd / ruleRemove      ──► ide.rules.add / ide.rules.remove ──► data | error {key: "rules"}
  *
+ * A `set` may also ask whether to switch a related setting on (`offerRelated`); nothing changes
+ * without a yes.
+ *
  * Requests may need the calu user password; `Bridge.request` asks for it once per bridge and
  * does not log it.
  */
@@ -100,7 +103,8 @@ export class SettingsPanel implements vscode.Disposable {
 
   /**
    * Load everything again and send it to the webview (after a change made elsewhere, e.g. a
-   * saved checker or a finished installation). Does nothing if the panel is closed.
+   * saved checker or a finished installation). The loaded status also goes to the host
+   * (`statusLoaded`). Does nothing if the panel is closed.
    *
    * @returns A promise that resolves when the data was sent (never rejects).
    */
@@ -235,8 +239,8 @@ export class SettingsPanel implements vscode.Disposable {
 
   /**
    * Load settings, model presets, status and the temporary rules, and post one `data`
-   * message. A request that fails leaves its part `null` and adds a line to `problems`; the
-   * others are still shown.
+   * message. The status is also passed to the host (`statusLoaded`). A request that fails
+   * leaves its part `null` and adds a line to `problems`; the others are still shown.
    *
    * @param project The scope (`null` = global).
    * @returns A promise that resolves when the message was posted (never rejects).

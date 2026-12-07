@@ -10,16 +10,17 @@ returns the same kind of result, so either can run an honesty review:
       -> tasks (`tasks_of`). For a file with a plan (`calu.unit_ledger.UnitPlan`, made
          from the outline of a code navigator): one per unit to judge, with the unit's own
          text, and one per unit whose contract may have changed, with its own text before
-         and now. For a file without a plan: one for the file, and if it is shown as a
-         diff, one more: which units changed their contract
+         and now. For a file without a plan: one for the file, and if an earlier content of
+         it is known (shown as a diff, or whole with `ReviewFile.change`), one more: which
+         units changed their contract
       -> one model request per task: the shared text, a cache point, the task
       -> per file one `FileReview`: a finding for each task answered dishonest or unsure;
          the answers about single units also by unit, for the caller's ledger
 
 Every request of a batch begins with the same bytes: the instructions, then the shared text.
 A provider that caches prompts charges them once. Requests that run at the same time do not
-share a cache entry before the first one has answered, so the first task of a batch runs
-alone and the others follow at the same time, at most `concurrency` over all batches.
+share a cache entry before the first one has answered. So the first task of a batch runs
+alone, and the others follow at the same time, at most `concurrency` over all batches.
 
 A review counts only as a whole, as the honesty reviewer's: if one task fails or the review
 takes longer than `timeout_s`, it returns a problem and no result for any file.
@@ -207,7 +208,7 @@ class ContractOfUnit:
 
 @dataclass(frozen=True)
 class UnitOutcome(ReviewOutcome):
-    """The result of a review by `UnitReviewer`: the honesty reviewer's, and the contracts."""
+    """A review by `UnitReviewer` gives the honesty reviewer's result and the changed contracts."""
 
     contracts: tuple[ContractOfUnit, ...] = ()
     """The units whose contract changed. Empty if `problem` is set."""

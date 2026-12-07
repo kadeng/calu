@@ -1,15 +1,16 @@
 /**
- * Source references in chat text: a relative path with a known file extension and an optional
- * line, such as `src/app.py:12`, `src/app.py#L12`, `src/app.py#12` or `README.md` (no
- * `vscode` import). The chat turns them into links that open the file at that line.
+ * A source reference in chat text is a relative path with a known file extension and an
+ * optional line, such as `src/app.py:12`, `src/app.py#L12`, `src/app.py#12` or `README.md`.
+ * This module has no `vscode` import. The chat turns the references into links that open the
+ * file at that line.
  *
  *     "see src/app.py:12 and docs/x.md"  ──findSourceRefs()──►  [{path: "src/app.py", line: 12},
  *                                                                {path: "docs/x.md"}]
  *
- * A reference must end in one of `SOURCE_EXTENSIONS`, must not be part of a URL or of a longer
- * word, and must not be absolute (`/etc/x.conf` and `C:\x.py` are left alone). Whether the
- * file exists is decided when the link is clicked: the host opens only files inside the
- * workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`).
+ * A reference must end in one of `SOURCE_EXTENSIONS`. It must not be part of a URL or of a
+ * longer word, and it must not be absolute (`/etc/x.conf` and `C:\x.py` are left alone).
+ * Whether the file exists is decided when the link is clicked. The host opens only files
+ * inside the workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`).
  */
 
 /** File extensions that make a path a source reference (code, configuration and text files). */
@@ -23,10 +24,10 @@ export const SOURCE_EXTENSIONS = [
 ];
 
 /**
- * The pattern of one reference. Group 1 is the path, group 2 the line (or undefined).
- * Before the path there is no word character, `.`, `/`, `\`, `:`, `@` or `-` (so no URL, no
- * absolute path and no e-mail address matches); after the reference there is no word
- * character, `/` or `\`.
+ * The pattern matches one reference. Group 1 is the path, group 2 the line (or undefined).
+ * The path is not preceded by a word character, `.`, `/`, `\`, `:`, `@` or `-`. That rules
+ * out URLs, absolute paths and e-mail addresses. After the reference, no word character, `/`
+ * or `\` may follow.
  */
 export const SOURCE_REF = new RegExp(
   String.raw`(?<![\w./\\:@-])((?:\.{1,2}/)?(?:[\w.-]+/)*[\w-][\w.-]*\.(?:` +
@@ -82,7 +83,8 @@ export function sourceRefHref(ref: SourceRef): string {
  * Parse a link target into a path and a line: "src/a.py:12", "src/a.py#L12", "src/a.py#12".
  *
  * @param target A relative link target as written in Markdown (already URL-decoded).
- * @returns The path without the line part, and the 1-based line if one is given.
+ * @returns The path without the line part, and the 1-based line if one is given. A line below 1
+ *   is not returned.
  */
 export function splitLine(target: string): { path: string; line?: number } {
   const m = /^(.*?)(?::(\d+)(?::\d+)?|#L?(\d+)(?:-L?\d+)?)$/.exec(target);

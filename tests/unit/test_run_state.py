@@ -14,7 +14,11 @@ CARRIED_OVER = {
     "queue",
     "clock_alarm",
 }
-"""The fields that `RunState.following` keeps; every other field starts from its default."""
+"""The fields that the test checks `RunState.following` keeps by identity.
+
+`following` also keeps `held` and `send_now`. The test leaves them empty, so it checks them as
+defaults. Every other field starts from its default.
+"""
 
 
 async def test_no_run_is_running_before_the_first_start():

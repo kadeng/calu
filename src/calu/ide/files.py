@@ -643,7 +643,10 @@ class ChangeLog:
         self._skipped[path] = reason
 
     def add(self, change: Change) -> None:
-        """Collect one change. Side effect: merges it with a waiting change of the same path.
+        """Collect one change.
+
+        Side effect: merges it with a waiting change of the same path and drops a waiting
+        skip of that path.
 
         Merged, the earlier `before`, the later `after` and the later `origin` stay. A file
         that is back at a known earlier content (`before == after`) is dropped.
@@ -771,6 +774,9 @@ class TurnFiles:
     def attach(self, session_id: str, state: object, events: Iterable[Mapping[str, Any]]) -> None:
         """Start following a session. Side effect: forgets the session followed before.
 
+        The replayed events also set the hints for the next scan and the open tool calls;
+        their return values are not used, so the replay wakes no scan.
+
         Args:
             session_id: The session's id.
             state: The `state` of its snapshot.
@@ -813,14 +819,18 @@ class TurnFiles:
         return None if str(relative) == "." else str(relative)
 
     def event(self, method: str, params: Mapping[str, Any]) -> bool:
-        """Take one event of the attached session. Side effect: updates the held files.
+        """Take one event of the attached session.
+
+        Side effect: updates the held files, the files of the open tool calls and the hints
+        for the next scan.
 
         Args:
             method: The event's method, e.g. "edit.diff".
             params: Its params.
 
         Returns:
-            True if the files should be looked at now (a tool call or the turn ended).
+            True if the files should be looked at now: a tool result arrived, or the state
+            left the active ones or the turn ended.
         """
         if method == "session.state":
             self.state = str(params.get("state") or "")
@@ -854,7 +864,7 @@ class TurnFiles:
         return False
 
     def _touch(self, call_id: str, paths: Iterable[object]) -> None:
-        """Add files to the turn's files and to those of one tool call.
+        """Add files to the turn's files, to the hints for the next scan and to one tool call.
 
         Args:
             call_id: The tool call's id; "" if the event names none.

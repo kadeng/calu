@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LineSplitter, RpcClient, RpcClosedError, RpcRequestError, type RpcEvent } from '../../src/rpc';
 
 /**
- * Create a client whose written lines and received events are recorded.
+ * Create a client whose written lines, received events and errors are recorded.
  *
  * @returns The client and the recording arrays.
  */

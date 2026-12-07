@@ -1,6 +1,7 @@
 /**
  * The backend's implementation of `CaluRemoteApi`: each call finds the project and delegates
- * to `CaluProjectService`, `ChatController` or `EditorActions`.
+ * to `CaluProjectService`, `ChatController`, `EditorActions`, `Installer`, or the sync and the
+ * interpreter of the project's wiring.
  */
 @file:Suppress("UnstableApiUsage")
 
@@ -145,6 +146,13 @@ class BackendCaluRemoteApi : CaluRemoteApi {
     override suspend fun getSettings(projectId: ProjectId): PluginSettingsDto =
         projectId.findProjectOrNull()?.let { CaluSettings.of(it).toDto() } ?: PluginSettingsDto()
 
+    /**
+     * Store the settings and count them as approved for launching calu in this IDE (see
+     * `CaluProjectService.applySettings`); a change of how calu is reached restarts the bridge.
+     *
+     * @param projectId The project; nothing is stored if it is not open.
+     * @param settings The new settings.
+     */
     override suspend fun setSettings(projectId: ProjectId, settings: PluginSettingsDto) {
         projectId.findProjectOrNull()?.let { CaluProjectService.of(it).applySettings(settings) }
     }

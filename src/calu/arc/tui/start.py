@@ -41,6 +41,8 @@ async def run_app(
     Raises:
         psycopg.Error: If `LISTEN` fails or the listening connection breaks while the app
             runs: the notifier has no source to reconnect with, so the app ends then.
+        OSError: If the network fails below psycopg while the app runs; the app ends then
+            too.
     """
     config = await settings()
     client = ArcClient(

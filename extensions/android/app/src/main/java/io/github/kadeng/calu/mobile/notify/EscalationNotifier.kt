@@ -48,7 +48,7 @@ fun createChannels(context: Context) {
 }
 
 /**
- * An intent that brings the app's screen to the front.
+ * A pending intent that starts the app's main activity, or brings it to the front if it runs.
  *
  * @param context Any context of the app.
  */

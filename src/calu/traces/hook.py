@@ -66,9 +66,9 @@ def hook_script(calu: str) -> str:
             runs, the `calu` found on `PATH` is used.
 
     Returns:
-        A POSIX shell script: it runs `calu traces finalize --staged`, refuses the commit
-        when that fails (or when no calu is found), and then runs a chained hook if there
-        is one.
+        A POSIX shell script. It runs `calu traces finalize --staged` and refuses the
+        commit when that fails or when no calu is found. Then it runs a chained hook, if
+        there is one.
     """
     return f"""#!/bin/sh
 {HOOK_TAG}: the final redaction of the session traces before a commit.

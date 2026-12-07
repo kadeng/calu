@@ -40,7 +40,7 @@ def joined(
 
 
 async def until(condition: Any, what: str, timeout: float = 5) -> None:
-    """Wait until `condition()` holds; fail with `what` after `timeout` seconds."""
+    """Wait until `condition()` holds; raise TimeoutError if it is still false after `timeout` s."""
     with anyio.fail_after(timeout):
         while not condition():
             await anyio.sleep(0.01)

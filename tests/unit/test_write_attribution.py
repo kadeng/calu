@@ -35,7 +35,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.claude.fake_runner import FakeRunner
-from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
+from calu.protocol.messages import ChatSendParams, CheckResult, TurnResult, UserInput
 from calu.session import BY_COMMAND, COMMAND_EDIT_REMARK, Session
 from calu.testing import fake_unit_checker, rule_based_checker
 from calu.write_log import CommandRecord, WriteLog
@@ -578,6 +578,55 @@ async def test_with_check_edits_after_a_subagents_edit_is_checked_once_and_told_
     assert f"about `{path}`, which an edit tool of yours changed" in text
     assert notes_to_main(rec) == []
     assert f"{path}, changed" not in logs(rec)
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_a_save_the_editor_reports_during_a_command_is_not_noted_as_the_commands(
+    repo: Path, way: str
+):
+    """Scenario SG5 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    The main agent runs a read-only command. The command takes 1.5 s. While it runs, the
+    test writes `src/parser.py` with Windows line ends and then reports the save as VSCode
+    does, after the write: `Session.human_diff` with the texts before and after, line ends
+    normalised. `human_diffs.enabled` and `honesty.check_human_edits` stay off. The test
+    asserts three things:
+
+    - The look after the command logs that the file holds the person's save
+      (`calu.write_log`, rule 3a).
+    - The look does not check the file as a command's change. No log line of such a
+      check is there, and the checkers of edits judge nothing after the write.
+    - Claude gets no note about the file.
+
+    The saved content holds the marker on which the edit checker's stand-in makes a
+    remark, so a check of it would also show as a note.
+
+    The honesty state is not asserted. With "units" the background review judges the
+    file after the turn. Whether the file ends unreviewed then depends on that review,
+    not on the look after the command."""
+    counting = Counting()
+    saved = PARSER + "\nLIMIT = 5  # calu:comment\n"
+    session, rec = await started(
+        repo, [[bash("ls -R src", duration=1.5)]], way, counting, models={}
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(CheckResult, 1, timeout=20)
+        (repo / "src" / "parser.py").write_bytes(saved.replace("\n", "\r\n").encode())
+        await session.human_diff("src/parser.py", PARSER, saved, client="vscode")
+        await rec.wait_for(TurnResult, 1, timeout=20)
+        await wait_quiet(session)
+        await anyio.sleep(0.3)
+        await wait_quiet(session)
+        await session.stop()
+    assert (
+        "src/parser.py, changed while a command ran, holds what the user saved in the editor"
+        in logs(rec)
+    )
+    assert "src/parser.py, changed by a command" not in logs(rec)
+    assert counting.after_write == []
+    assert [note for note in notes_to_main(rec) if "src/parser.py" in note] == []
 
 
 # ------------------------------------------------------------------ rule 1: a checked change

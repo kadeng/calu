@@ -9,10 +9,10 @@ to **judge** it, from `escalation.context`:
 - The conversation as it was when the step was checked.
 - The chat summary as it was when the step was checked.
 
-The key that opens it (`w`) closes it
-again; the step can be allowed or denied from here with the same keys as on the card. The
-keys act on the escalation this screen was opened for and on no other. A printable key that
-is no key of this screen returns to the session and is typed into the input.
+The key that opens it (`w`) closes it again. The step can be allowed or denied from here with
+the same keys as on the card. The keys act on the escalation this screen was opened for and
+on no other. A printable key that is no key of this screen returns to the session and is
+typed into the input.
 """
 
 from typing import Any
@@ -98,8 +98,8 @@ def detail_lines(
         error: Why the context is missing, if the request failed.
 
     Returns:
-        The lines: what waits and why, the step, the diff, the checker runs, the conversation
-        as the checker saw it and the chat summary.
+        The lines show what waits and why, the step, the diff, the checker runs, the
+        conversation as the checker saw it and the chat summary.
     """
     palette = view.palette
     kind = "Question of the agent" if decision.is_question else "Step waiting for your decision"
@@ -286,7 +286,8 @@ class DetailScreen(Screen[None]):
         """Handle the keys of the detail view.
 
         `w`, `q` and Escape return. `a` and `d` act on this screen's escalation as on the
-        card (two presses), `n` begins a note for it. Any other printable key (but space,
+        card (two presses), `n` returns and begins a note for it; for a question or a closed
+        step, `n` returns and shows a message instead. Any other printable key (but space,
         which scrolls) returns to the session and is typed into the input, so a reply begun
         here is not lost.
 

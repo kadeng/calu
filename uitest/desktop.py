@@ -1,11 +1,10 @@
 """Command-line helper for the calu UI-testing desktop (container `calu-uitest`).
 
 The container runs the Cua Linux desktop image. Its daemon `cua-spacesd`
-listens on 127.0.0.1:56211 (host side, unless `CALU_UITEST_PORT` names another port) and
-executes screenshots, pointer and
-keyboard input and shell commands inside the XFCE desktop session of the user
-`cua`. This helper talks to that daemon through the Cua Python SDK (package
-`cua` on PyPI).
+listens on 127.0.0.1:56211 (host side, unless `CALU_UITEST_PORT` names another port).
+The daemon executes screenshots, pointer and keyboard input and shell commands inside
+the XFCE desktop session of the user `cua`. This helper talks to that daemon through the
+Cua Python SDK (package `cua` on PyPI).
 
 Run it on the host, from the repository root::
 
@@ -293,7 +292,8 @@ async def windows() -> str:
 
     Returns:
         One line per window: "<window id>  <desktop>  <host>  <title>"
-        (the output of `wmctrl -l`), or the tool's error text.
+        (the output of `wmctrl -l`). If wmctrl fails, the text of xdotool
+        instead: one window title per line, or the error text of both tools.
 
     Raises:
         DesktopError: The desktop is not reachable.

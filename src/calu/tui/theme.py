@@ -35,7 +35,8 @@ CALU_DARK = Theme(
     panel="#1d222c",
     dark=True,
 )
-"""calu's dark theme: one accent colour (blue), orange for what waits for the user."""
+"""calu's dark theme. It has one accent colour (blue), and orange marks what waits for the
+user."""
 
 CALU_LIGHT = Theme(
     name=LIGHT,

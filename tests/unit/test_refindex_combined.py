@@ -47,9 +47,10 @@ def project(tmp_path: Path) -> Path:
 def judging(requests: list[str]) -> FunctionModel:
     """Build a judge model that answers by what the request shows.
 
-    A place whose marked line holds `#[pyo3` is answered yes. A marked `thing.save` is yes if
-    the request also shows `thing = Store()`, and otherwise unsure with `needs_file`. Any
-    other place is unsure.
+    A place whose shown lines hold `#[pyo3` is answered yes. A place whose shown lines hold
+    `thing.save`, or whose marked line does when its file is shown above it, is yes if the
+    request also shows `thing = Store()`, and otherwise unsure with `needs_file`. Any other
+    place is unsure.
 
     Args:
         requests: Gets the text of every request.

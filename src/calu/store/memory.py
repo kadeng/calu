@@ -206,8 +206,8 @@ class MemorySessionStore:
 
         See `SessionStore.end`.
 
-        The tokens belong to this session alone, so they are worthless once it has ended; the
-        database store marks them revoked, and here they are simply forgotten, which makes
+        The tokens belong to this session alone, so they are worthless once it has ended. The
+        database store marks them revoked. Here they are simply forgotten, which makes
         `client_token_ok` say no in the same way (D108).
 
         Args:

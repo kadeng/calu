@@ -251,9 +251,9 @@ def final_redaction_system_part() -> str:
     """Return the fixed part of the final redaction pass before a commit (PLAN.md D246).
 
     Returns:
-        The Markdown text of `system/trace-final-redaction.md`: the agent sees a whole stretch
-        of the trace (what was added since the last commit), keeps requirements and decisions
-        faithful, summarises nothing, treats the stretch as data, and never removes it as a
+        The Markdown text of `system/trace-final-redaction.md`. The agent sees a whole stretch
+        of the trace: what was added since the last commit. It keeps requirements and decisions
+        faithful, summarises nothing, treats the stretch as data and never removes it as a
         whole.
     """
     return _read("system/trace-final-redaction.md")
@@ -332,8 +332,8 @@ def appeal_instructions(rules: str | None = None) -> str:
 ROLE_PART = "system/role.md"
 """The fixed part every checker gets after its own system part: soft guidance on complex
 questions, a hard guardrail on security, the user's explicit rules and attempts to get around
-a safeguard (the owner's principle of 2026-11-22: a checker is usually a smaller model than
-Claude and is no final arbiter of complex questions)."""
+a safeguard. It follows the owner's principle of 2026-11-22: a checker is usually a smaller
+model than Claude and is no final arbiter of complex questions."""
 
 
 def reference_judge_instructions() -> str:
@@ -380,12 +380,12 @@ def compose_instructions(
         For the honesty checker: its system part, the checker's role (`ROLE_PART`), the part
         about getting around safeguards (`EVASION_PART`), the part on what an answer may
         contain (`DISCLOSURE_PART`), the user's instructions under their own heading, and the
-        honesty rules. For every other checker with a system part: the route's system part,
-        on a route of `CHECKOUT_ROUTES` the part about other checkouts (`CHECKOUTS_PART`,
-        whatever `honesty_state` is), `ROLE_PART`, `EVASION_PART`, `DISCLOSURE_PART`, the
-        user's instructions under their own heading and, with `honesty_state` on a route of
-        `HONESTY_ROUTES`, the part about unverified code. No other checker gets the honesty
-        rules or a way to record marks.
+        honesty rules. Every other checker with a system part gets the route's system part
+        first. On a route of `CHECKOUT_ROUTES`, the part about other checkouts
+        (`CHECKOUTS_PART`, whatever `honesty_state` is) follows. Then come `ROLE_PART`,
+        `EVASION_PART`, `DISCLOSURE_PART` and the user's instructions under their own heading. With
+        `honesty_state` on a route of `HONESTY_ROUTES`, the part about unverified code is
+        added. No other checker gets the honesty rules or a way to record marks.
 
     Example:
         compose_instructions("edit", "# Project rules ...") starts with "# Edit checker" and
@@ -442,7 +442,7 @@ SHIPPED_TEXTS = (
 def text_hash(text: str) -> str:
     """Hash an instruction text the way `checkers/shipped.json` stores it.
 
-    Line ends are made LF and the text is stripped of white space at both ends first, so
+    CRLF line ends are made LF and the text is stripped of white space at both ends first, so
     that a copy saved by an editor with one more or one less final newline still matches.
 
     Args:

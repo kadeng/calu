@@ -328,7 +328,8 @@ async def test_the_changeset_shows_the_content_of_a_file_an_attribute_calls_bina
 async def test_a_binary_data_file_is_named_and_not_shown_but_source_with_a_nul_is(
     tmp_path: Path,
 ):
-    """An image is not checked like a source file; a NUL character alone hides no source."""
+    """The content of a binary data file is not shown, only its name and size. A NUL character
+    alone does not hide the text of a source file."""
     root = repository(tmp_path)
     png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(range(256)) * 20
     (root / "docs").mkdir()
@@ -396,7 +397,8 @@ async def test_an_all_commit_of_a_filtered_file_is_not_read_and_says_to_stage_fi
 
 
 async def test_an_all_commit_follows_the_line_ending_setting_of_the_repository(tmp_path: Path):
-    """With `core.autocrlf` git commits LF for a CRLF file; the changeset shows the same."""
+    """With `core.autocrlf` git commits LF for a CRLF file. The changeset of `-am` is empty when
+    that LF content equals HEAD."""
     root = repository(tmp_path)
     git(root, "reset", "-q", "--hard")
     git(root, "config", "core.autocrlf", "input")

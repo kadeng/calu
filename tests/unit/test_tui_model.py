@@ -119,7 +119,7 @@ def test_several_checks_of_one_step_give_the_strictest_verdict() -> None:
 
 
 def test_a_pass_that_nobody_judged_shows_unjudged() -> None:
-    """The level without checkers: `judged` false turns the badge PASS into UNJUDGED; an
+    """At the level without checkers, `judged` false turns the badge PASS into UNJUDGED. An
     event without the field (an older server) keeps PASS."""
     model = SessionModel()
     for call in ("t1", "t2"):
@@ -169,7 +169,7 @@ def test_an_escalation_opens_a_decision_and_its_resolution_closes_it() -> None:
 
 
 def test_a_replayed_decision_of_another_client_is_not_announced_again() -> None:
-    """On attach the replay holds decisions made before: the step lines show them, a toast
+    """On attach, the replay holds decisions made before. The step lines show them. A toast
     "decided elsewhere" per decision would only repeat old news."""
     model = SessionModel()
     feed(model, scenarios.escalation_scenario(), start=None)

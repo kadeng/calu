@@ -65,7 +65,7 @@ class TestPolicy:
         assert policy.route("WebFetch") is Route.ESCALATE
 
     def test_a_tool_calu_does_not_know_is_checked_rather_than_allowed(self):
-        """The gate must fail towards a check: a new Claude Code tool is not a free pass."""
+        """The gate must fail towards a check. A new Claude Code tool is not allowed through."""
         policy = ToolPolicy()
         for tool in (
             "WebFetch",  # leaves the machine

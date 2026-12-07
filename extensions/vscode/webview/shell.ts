@@ -1,7 +1,7 @@
 /**
- * The shell of the view `calu.chat` (requirement 85, agent/records/notes/vscode-multi-root-design.md,
- * sections 2b and 3): one frame per root folder, each running its own copy of the chat script
- * (`webview/main.ts`), and the tab strip below them.
+ * This module is the shell of the view `calu.chat` (requirement 85,
+ * agent/records/notes/vscode-multi-root-design.md, sections 2b and 3). The shell has one frame per root folder, each running its own copy of the chat
+ * script (`webview/main.ts`), and the tab strip below them.
  *
  *     start:  fetch dist/webview.js and media/chat.css once; post shellReady
  *     host:   panes {tabs, inView, pinned} -> make the frame of the pane in view (first time
@@ -13,11 +13,14 @@
  *     focus:  the shell's window gets the focus on its body -> into the frame shown
  *
  * A frame is same-origin with the shell (`srcdoc`). Before its script runs, the shell gives it
- * `acquireVsCodeApi`, which returns an API object for that pane: `postMessage`, `getState` and
- * `setState` (one saved state per pane inside the shell's), `onHostMessage`, `isShown` and
+ * `acquireVsCodeApi`. The function returns an API object for that pane: `postMessage`,
+ * `getState` and `setState` (one saved state per pane inside the shell's), `onHostMessage`, `isShown` and
  * `onShown`. The theme (VSCode's `--vscode-*` properties, the body's classes and data
  * attributes, VSCode's default stylesheet) is copied into each frame and copied again when it
  * changes. The decisions are in `src/shared/shellModel.ts`.
+ *
+ * When the module loads, it also replaces the shell document's `execCommand` with
+ * `frameExecCommand`, so that the Edit menu's commands reach the frame that has the focus.
  */
 
 import type { FolderTab } from '../src/shared/folderTabs';
@@ -331,8 +334,9 @@ function renderStrip(): void {
 }
 
 /**
- * Take over the host's `panes` message: drop the frames of removed panes, make the frame of
- * the pane in view if it has none, show it and hide the others, and draw the strip.
+ * Take over the host's `panes` message: drop the frames and the saved states of removed
+ * panes, make the frame of the pane in view if it has none, show it and hide the others, and
+ * draw the strip.
  *
  * @param message The message.
  * @returns Nothing.

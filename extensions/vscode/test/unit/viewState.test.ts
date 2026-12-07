@@ -79,8 +79,8 @@ describe('applyEvent', () => {
     expect(turns[3]).toMatchObject({ costUsd: 0.001, costDelta: null });
     expect(s.usage).toMatchObject({ costUsd: 0.001, numTurns: 1 });
 
-    // Another session starts without the cost and the context of the one shown before: the
-    // first turn of a fork showed the difference to the old session's total as its own cost.
+    // Another session starts without the cost and the context of the one shown before.
+    // The first turn of a fork showed the difference to the old session's total as its own cost.
     const withContext = applyEvent(s, ev('ui.usage', { context: { tokens: 20000, max_tokens: 1000000 }, rate_limits: [], cost_usd: 0.0041, num_turns: 1 }));
     expect(withContext.usage.context).toMatchObject({ tokens: 20000 });
     const other = applyEvent(withContext, ev('ui.attached', { session_id: 's2', snapshot: { state: 'idle', workspace: '/w' }, events: [] }));
@@ -370,6 +370,50 @@ describe('link and files', () => {
     expect(applyEvent(attached, ev('bridge.status', { status: 'exited', message: 'gone' })).link.status).toBe('detached');
   });
 
+  it('shows the settings of a fresh window once the attached session ended or was left', () => {
+    const fresh = initialViewState();
+    const attached = applyEvents(fresh, [
+      ev('bridge.status', { status: 'running' }),
+      ev('ui.attached', {
+        session_id: 's1',
+        snapshot: {
+          state: 'idle',
+          workspace: '/w',
+          project: 'demo',
+          claude_session_id: 'C1',
+          model: 'sonnet',
+          effort: 'high',
+          report_verbosity: 'technical',
+          honesty: { mode: 'enforce', marks: 1 },
+          conversation_settings: { own: { 'honesty.mode': 'enforce', 'claude.effort': 'high' }, honesty_judging: 'edits' },
+        },
+        events: [],
+      }),
+      ev('ui.honestyStored', { mode: 'track' }),
+      ev('ui.checkHumanEdits', { value: false }),
+      ev('ui.reviewAsked', { asked: true }),
+    ]);
+    expect(attached.honesty).not.toBeNull();
+    const settings = (s: typeof fresh) => ({
+      honesty: s.honesty,
+      honestyStored: s.honestyStored,
+      conversation: s.conversation,
+      checkHumanEdits: s.checkHumanEdits,
+      reviewAsked: s.reviewAsked,
+      model: s.session.model,
+      effort: s.session.effort,
+      reportVerbosity: s.session.reportVerbosity,
+      project: s.session.project,
+    });
+    const ended = applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'unreachable', message: 'the session ended' }));
+    expect(settings(ended)).toEqual(settings(fresh));
+    // The conversation stays known: `/start` takes it up again.
+    expect(ended.session).toMatchObject({ sessionId: 's1', claudeSessionId: 'C1', workspace: '/w' });
+    expect(settings(applyEvent(attached, ev('ui.detached')))).toEqual(settings(fresh));
+    // A link that is given up for another reason keeps them: the same session may come back.
+    expect(settings(applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'closed', message: 'gone' })))).toEqual(settings(attached));
+  });
+
   it('shows a message for a subagent in its tab, and in Main only that it was sent', () => {
     const s = applyEvents(initialViewState(), [
       ev('agents.update', { agents: [{ agent_id: 'a1', description: 'sleeper', background: true, status: 'running' }] }),
@@ -503,6 +547,24 @@ describe('the settings a conversation holds itself (conversation_settings.*)', (
     // Without the field (an older calu) nothing is the conversation's own, and "units" is in force.
     const older = applyEvent(initialViewState(), ev('ui.attached', { session_id: 's2', snapshot: { state: 'idle', workspace: '/w' }, events: [] }));
     expect(older.conversation).toEqual({ own: {}, honestyJudging: 'units' });
+  });
+
+  // Scenario SG6 of agent/ui-test/scenarios/11-scripted-gaps.md.
+  it('hide the "stored" note of the honesty menu while the conversation holds its own mode', () => {
+    // The stored mode is "track"; the session runs "enforce" because the conversation chose it.
+    const enforcing = applyEvents(initialViewState(), [
+      ev('ui.honestyStored', { mode: 'track' }),
+      ev('honesty.update', { mode: 'enforce' }),
+    ]);
+    const own = (mode: string) => applyEvent(enforcing, ev('conversation_settings.changed', { settings: { own: { 'honesty.mode': mode }, honesty_judging: 'units' } }));
+    const held = own('enforce');
+    expect(honestyStoredNote(held.honesty, held.honestyStored, held.conversation)).toBe('');
+    // Without an own value the session's mode differs from the stored one: the note shows.
+    expect(honestyStoredNote(enforcing.honesty, enforcing.honestyStored, enforcing.conversation)).toBe('stored: track');
+    // Stored, own and session mode all "track": no note.
+    const tracking = applyEvent(own('track'), ev('honesty.update', { mode: 'track' }));
+    expect(tracking.conversation.own).toEqual({ 'honesty.mode': 'track' });
+    expect(honestyStoredNote(tracking.honesty, tracking.honestyStored, tracking.conversation)).toBe('');
   });
 });
 

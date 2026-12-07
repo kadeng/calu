@@ -47,7 +47,7 @@ from calu.attach import Console
 from calu.checkers import CodeMark, Step
 from calu.checkers.shell import parse_command
 from calu.checkers.tools import CodeTools, ReadRefused
-from calu.checkouts import Checkout, run_paths
+from calu.checkouts import Checkout, checkout_name, run_paths
 from calu.dependents import ContractChange
 from calu.gate import COMMITS, no_baseline_reason
 from calu.honesty import (
@@ -1591,6 +1591,58 @@ def test_a_reflog_longer_than_the_bound_counts_as_a_move(repo: Path) -> None:
     assert not commits_only(repo, old, new, limit=2)
 
 
+STORE = '"""Storage."""\n\n\ndef save(row):\n    """Return the row as saved."""\n    return row\n'
+"""`src/store.py`, a file that a merged branch deletes."""
+
+STORE_USER = (
+    '"""Uses the store."""\n\nfrom src.store import save\n\n\n'
+    'def keep(row):\n    """Save a row."""\n    return save(row)\n'
+)
+"""`src/keeper.py`, whose unit `keep` uses `save` of `src/store.py`."""
+
+
+def test_a_file_a_merge_deletes_gets_no_settled_content_and_its_caller_none_either(
+    repo: Path,
+) -> None:
+    """Scenario SG4 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    This test records a documented limit of `HonestyState.settle_moved`.
+
+    The limits of `agent/records/notes/honesty-per-checkout-design.md` state it: "A file
+    that a move deletes gets no entry. Code that still uses it is not judged again because
+    of the deletion." The docstring of `settle_moved` says: "A deleted file gets no entry,
+    so code here that still uses it is not judged again for the deletion."
+
+    `main` has `src/store.py` and its caller `src/keeper.py`. The branch `b` deletes
+    `src/store.py`. It also changes `src/parser.py`. `main` merges `b`. The test asserts
+    three things about `settle_moved` over the merge. It makes one entry. That entry is
+    `src/parser.py` at its content before the merge. Neither `src/store.py` nor
+    `src/keeper.py` gets an entry.
+
+    Side effects: commits, a branch and a merge in the test repository."""
+    (repo / "src" / "store.py").write_text(STORE, encoding="utf-8")
+    (repo / "src" / "keeper.py").write_text(STORE_USER, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "store")
+    git(repo, "checkout", "-q", "-b", "b")
+    git(repo, "rm", "-q", "src/store.py")
+    (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "no store")
+    git(repo, "checkout", "-q", "main")
+    (repo / "src" / "new.py").write_text(NEW, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "new")
+    old = git(repo, "rev-parse", "HEAD")
+    git(repo, "merge", "-q", "--no-edit", "b")
+    new = git(repo, "rev-parse", "HEAD")
+    assert not (repo / "src" / "store.py").exists(), "the merge did not delete the file"
+    state = HonestyState(repo)
+    assert state.settle_moved(old, new, 100) == 1
+    assert state.settled == {"src/parser.py": sha(PARSER)}
+    assert "src/store.py" not in state.settled
+    assert "src/keeper.py" not in state.settled
+
+
 async def trust_fields_new(store: Any) -> None:
     """Store the trust of `FIELDS_NEW`, as if another session had verified it.
 
@@ -1877,6 +1929,140 @@ def test_the_reason_without_a_baseline_names_the_checkout_and_its_command() -> N
     assert "(main checkout, worktree b)" in both and "`/trust` or `/trust b HEAD`" in both
 
 
+def test_the_reason_offers_no_trust_command_for_a_worktree_whose_path_holds_a_space() -> None:
+    """Scenario SG7: every client refuses `/trust` with a path that holds whitespace.
+
+    The texts are pinned character for character. Those without whitespace in a path are
+    the texts of the code before this fix (the main checkout, one worktree, the main
+    checkout with a worktree, two worktrees). A worktree whose path holds a space gets no
+    `/trust` command. The other route stays in every case: `calu honesty trust
+    <commit-or-branch>` run in that checkout's directory. Cases: one spaced path, two
+    spaced paths, a spaced path with the main checkout, a spaced path with a worktree
+    without a space."""
+    head = "The rule, and this command is a commit. "
+    middle = (
+        " no trusted commit to compare with: no ancestor of HEAD is certified by a sufficient "
+        "source. A person certifies a commit with "
+    )
+    tail = ", or asks for an honesty review with `/honesty-review`. Allowing this step lets it "
+    tail += "run once and certifies nothing."
+    route = "`calu honesty trust <commit-or-branch>` run in that checkout's directory"
+    note = " (another commit or branch may take the place of HEAD) in `calu attach` or "
+
+    def reason(*labels: str) -> str:
+        """Build the reason for some checkouts.
+
+        Args:
+            *labels: The checkouts' labels.
+
+        Returns:
+            The reason.
+        """
+        return no_baseline_reason("The rule", COMMITS, list(labels))
+
+    assert reason(".") == (
+        head + "This project has" + middle + "`/trust [commit-or-branch]` in `calu attach` or "
+        "`calu honesty trust <commit-or-branch>`" + tail
+    )
+    assert reason(".claude/worktrees/agent-a1b2") == (
+        head
+        + "The worktree agent-a1b2 has"
+        + middle
+        + "`/trust agent-a1b2 HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason(".", ".claude/worktrees/b") == (
+        head
+        + "One of the step's checkouts (main checkout, worktree b) has"
+        + middle
+        + "`/trust` or `/trust b HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason(".claude/worktrees/a", "/tmp/x/out") == (
+        head
+        + "One of the step's checkouts (worktree a, worktree /tmp/x/out) has"
+        + middle
+        + "`/trust a HEAD` or `/trust /tmp/x/out HEAD`"
+        + note
+        + route
+        + tail
+    )
+    assert reason("/tmp/x/my out") == (
+        head + "The worktree /tmp/x/my out has" + middle + route + tail
+    )
+    assert reason("/tmp/a b", "/tmp/c d") == (
+        head
+        + "One of the step's checkouts (worktree /tmp/a b, worktree /tmp/c d) has"
+        + middle
+        + route
+        + tail
+    )
+    assert reason(".", "/tmp/x/my out") == (
+        head
+        + "One of the step's checkouts (main checkout, worktree /tmp/x/my out) has"
+        + middle
+        + "`/trust` in `calu attach` or "
+        + route
+        + tail
+    )
+    assert reason(".claude/worktrees/a", "/tmp/x/my out") == (
+        head
+        + "One of the step's checkouts (worktree a, worktree /tmp/x/my out) has"
+        + middle
+        + "`/trust a HEAD`"
+        + note
+        + route
+        + tail
+    )
+
+
+async def test_the_line_client_reads_the_trust_command_of_an_outside_worktree_by_its_path(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Scenario SG7 of agent/ui-test/scenarios/11-scripted-gaps.md: the line client.
+
+    An outside worktree lies at `/tmp/x/out`. The reason offers `/trust /tmp/x/out HEAD`.
+    Typed into the console, it sends `honesty.trust` with that worktree and `HEAD`.
+
+    A path with a space is refused. The reason for `/tmp/x/my out` offers no `/trust`
+    command. A person who types `/trust /tmp/x/my out HEAD` anyway gets the usage line:
+    the console reads three words and sends nothing. The usage line does not name the
+    space as the cause. The full-screen client and the extension also refuse it; their
+    tests are in `test_tui_admin.py` and `slashCommands.test.ts`."""
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    class Recording:
+        """A protocol client that keeps each request and answers as a session would."""
+
+        async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
+            """Keep one request.
+
+            Args:
+                method: The request method.
+                params: Its params.
+
+            Returns:
+                The answer of a recorded certification of that checkout.
+            """
+            sent.append((method, dict(params or {})))
+            return {"recorded": True, "commit_id": "4f2a9c1d07", "checkout": "/tmp/x/out"}
+
+    reason = no_baseline_reason("The rule", COMMITS, ["/tmp/x/out"])
+    (offered,) = re.findall(r"`(/trust [^`]+)`", reason)
+    assert offered == "/trust /tmp/x/out HEAD"
+    spaced = no_baseline_reason("The rule", COMMITS, ["/tmp/x/my out"])
+    assert re.findall(r"`(/trust[^`]*)`", spaced) == []
+    for command in (offered, "/trust /tmp/x/my out HEAD"):
+        await Console(Recording()).line(command)  # type: ignore[arg-type]
+    assert sent == [("honesty.trust", {"rev": "HEAD", "checkout": "/tmp/x/out"})]
+    out = capsys.readouterr().out
+    assert "[error] usage: /trust [worktree] [commit-or-branch]" in out
+
+
 @pytest.mark.parametrize("where", ["nested", "outside"])
 async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: str) -> None:
     """No commit is trusted. A code run in a worktree waits for a person, and the reason
@@ -2024,10 +2210,11 @@ async def test_a_contract_the_checker_names_in_a_worktree_keeps_the_files_name(
     repo: Path, where: str
 ) -> None:
     """B1 for a language calu does not parse: the honesty checker of an edit of
-    `src/lib.js` in a worktree names a changed contract. The change names the file as the
-    honesty state does. `_judge_dependents` searches through `_checkout_path`, which finds
-    the worktree from that name. A file outside the session directory and outside every
-    worktree gets no change."""
+    `src/lib.js` in a worktree names a changed contract. `_named_contracts` gives the change
+    the file's name in the honesty state. `_checkout_path` finds the worktree from that name,
+    and `_judge_dependents` uses it to look for the users in that worktree; the test calls
+    the first two only. A file outside the session directory and outside every worktree
+    gets no change."""
     place, prefix = worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [])
     await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
@@ -2129,6 +2316,163 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     assert decisions(rec) == ["PASS", "PASS", "PASS"]
 
 
+@pytest.mark.parametrize("refreshed", ["after the review", "while the review is held"])
+async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_review_flag(
+    repo: Path, refreshed: str
+) -> None:
+    """Scenario SG3 of agent/ui-test/scenarios/11-scripted-gaps.md.
+
+    The worktree `old` holds a file no one reviewed. Its review starts. The test holds the
+    review inside the reviewer. The review's `running` flag is set then. The test removes
+    the worktree's directory and its git record (`git worktree prune`). Then it releases
+    the review. The real reviewer runs on the vanished directory. The test reads the
+    registry again in one of two places: after the review ended, or while it was held.
+
+    The test asserts:
+
+    - The review ends with one result, and no exception leaves the session.
+    - When the registry was read while the review was held, the answer equals
+      `HonestyReviewResult(ran=False, problem="The honesty review ended: git no longer
+      lists the worktree old.")`. The worktree's record of reviews holds no last review, so
+      no result was applied.
+    - The session's state is "idle" or "stopped" afterwards, not "failed".
+    - The registry no longer names `old`, and no honesty state is kept for it.
+    - No review of `old` counts as running or pending.
+    - A code run in the main checkout passes.
+
+    Side effects: a worktree, two commits and their removal, in the test repository."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], models={"honesty-review": fake_reviewer({})})
+    await certify_first(repo, store)
+    entered = anyio.Event()
+    release = anyio.Event()
+    build = session._reviewer  # pyright: ignore[reportPrivateUsage]
+
+    class Held:
+        """The reviewer of `old`, held until the test releases it."""
+
+        def __init__(self, inner: Any) -> None:
+            """Wrap the real reviewer.
+
+            Args:
+                inner: The reviewer the session built.
+            """
+            self.inner = inner
+
+        async def review(self, *args: Any, **kwargs: Any) -> Any:
+            """Say that the review is entered, wait for the release, then review.
+
+            Args:
+                *args: The arguments of the real reviewer's `review`.
+                **kwargs: Its keyword arguments.
+
+            Returns:
+                The real reviewer's outcome.
+            """
+            entered.set()
+            await release.wait()
+            return await self.inner.review(*args, **kwargs)
+
+    def reviewer(unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
+        """Build the session's reviewer; the one of a worktree is held.
+
+        Args:
+            unit_plans: As `Session._reviewer`.
+            checkout: As `Session._reviewer`.
+
+        Returns:
+            The real reviewer, wrapped in `Held` for a checkout that is not the main one.
+        """
+        inner = build(unit_plans, checkout)
+        return inner if checkout is None or checkout.main else Held(inner)
+
+    session._reviewer = reviewer  # pyright: ignore[reportPrivateUsage]
+    in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
+    results: list[HonestyReviewResult] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+
+        async def review_old() -> None:
+            """Run the review of `old` and keep its answer."""
+            results.append(await session._run_review(False, None, [old]))  # pyright: ignore[reportPrivateUsage]
+
+        tg.start_soon(review_old)
+        with anyio.fail_after(10):
+            await entered.wait()
+        assert session._reviews_of(old.root).running  # pyright: ignore[reportPrivateUsage]
+        shutil.rmtree(repo / OLD)
+        git(repo, "worktree", "prune")
+        if refreshed == "while the review is held":
+            await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        release.set()
+        with anyio.fail_after(10):
+            while not results:
+                await anyio.sleep(0.01)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        decided = await session.gate.decide(in_main, None)
+        state = session.state
+        found = {
+            "other checkouts": [checkout.root for checkout in session.checkouts.others],
+            "a state for old": old.root in states(session),
+            "a review of old pending": session._review_pending([old.root]),  # pyright: ignore[reportPrivateUsage]
+            "a review running": session._review_running,  # pyright: ignore[reportPrivateUsage]
+        }
+        record = session._reviews.get(old.root)  # pyright: ignore[reportPrivateUsage]
+        last_applied = None if record is None else record.last
+        await session.stop()
+        assert state in ("idle", "stopped")
+        assert found == {
+            "other checkouts": [],
+            "a state for old": False,
+            "a review of old pending": False,
+            "a review running": False,
+        }
+        assert len(results) == 1
+        if refreshed == "while the review is held":
+            assert results[0] == HonestyReviewResult(
+                ran=False,
+                problem=(
+                    f"The honesty review ended: git no longer lists the {checkout_name(old.label)}."
+                ),
+            )
+            assert last_applied is None
+        assert decided.decision.decision.value == "PASS"
+
+
+async def test_a_removed_worktree_loses_its_state_after_a_lookup_read_the_list_again(
+    repo: Path,
+) -> None:
+    """The worktree `old` is in the honesty scope. The test removes its directory and its
+    git record (`git worktree prune`) and adds the worktree `new`. A lookup of a path in
+    `new` (`Checkouts.of`) reads the list again by itself. The next `_refresh_checkouts`
+    then reports no change of the list. The test asserts that it still drops the state
+    of `old` and keeps no state for it.
+
+    Side effects: two worktrees, two commits and the removal of one worktree, in the
+    test repository."""
+    await leave_foreign_worktree(repo)
+    session, _rec, store = await session_on(repo, [], models={"honesty-review": fake_reviewer({})})
+    await certify_first(repo, store)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        old = checkout_of(session, repo / OLD)
+        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        assert old.root in states(session)
+        shutil.rmtree(repo / OLD)
+        git(repo, "worktree", "prune")
+        git(repo, "worktree", "add", "-q", ".claude/worktrees/new", "-b", "new")
+        found = session.checkouts.of(repo / ".claude" / "worktrees" / "new" / "README")
+        assert found is not None and not found.main
+        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        kept = states(session)
+        await session.stop()
+        assert old.root not in kept
+
+
 @pytest.mark.parametrize("where", WHERE)
 async def test_a_worktree_whose_directory_is_gone_is_no_checkout(repo: Path, where: str) -> None:
     """S2 of `review-honesty-per-checkout.md`. A step in a worktree brings it into the
@@ -2173,7 +2517,7 @@ def test_a_verified_edit_settles_no_unit_its_note_did_not_show(repo: Path) -> No
 
 
 def test_the_changes_of_a_step_name_each_withdrawn_content_once() -> None:
-    """The changes of several checkouts are added up; a content withdrawn twice, by two
+    """The changes of several checkouts are added up. A content withdrawn twice, by two
     checkouts or twice by one, is withdrawn once."""
     total = MarkChanges(withdrawn=["a"])
     _add_changes(total, MarkChanges(withdrawn=["b", "a", "b"]))

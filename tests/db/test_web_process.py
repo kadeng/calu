@@ -91,8 +91,8 @@ async def test_calu_web_serves_the_fleet_and_refuses_a_public_address(
     assert "ssh -L" in refusal
 
     # On loopback it serves the fleet page.
-    # A free port, not a fixed one: with 8897 the test once read the answers of another
-    # `calu web` that happened to hold that port, and failed on content it never served.
+    # A free port, not a fixed one. With 8897, the test once read the answers of another
+    # `calu web` that happened to hold that port, and it failed on content it never served.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -159,8 +159,8 @@ async def test_calu_web_serves_the_fleet_and_refuses_a_public_address(
 async def test_calu_serve_with_web_runs_the_web_interface_as_its_child(
     db_url: str, tmp_path: Path
 ) -> None:
-    """D268: `calu serve --web` asks the user password once, starts `calu web` as its child
-    with the same login (a browser signs in with that password), and the child ends with the
+    """D268: `calu serve --web` asks the user password once and starts `calu web` as its child
+    with the same login. A browser signs in with that password. The child ends with the
     server: after SIGTERM to the server, and after SIGKILL, which only the kernel's
     parent-death signal can pass on.
 

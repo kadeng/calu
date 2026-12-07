@@ -1,10 +1,10 @@
 """Every link between calu's own Markdown files points at something that exists.
 
-A link to a file that was renamed, or to a heading that was rewritten, is documentation that
-lies about itself -- and nothing says so: Markdown renders a dead anchor as an ordinary link
-that quietly scrolls nowhere. One was found by hand on 2026-11-10 (the guide's own table of
-contents still pointed at a section that had been renamed), which is one too many to keep
-checking by hand.
+A link to a file that was renamed, or to a heading that was rewritten, makes the documentation
+lie about itself, and nothing says so. Markdown renders a dead anchor as an ordinary link that
+quietly scrolls nowhere. A hand check on 2026-11-10 found one: the guide's own table of
+contents still pointed at a section that had been renamed. One such link is too many to leave
+to hand checks.
 
 Only relative links are checked. An `http(s)` link needs the network and would make the suite
 depend on other people's servers.
@@ -90,8 +90,8 @@ def test_the_check_would_notice_a_dead_anchor() -> None:
 def test_every_module_is_in_the_contributors_table() -> None:
     """AGENTS.md lists what each module of `src/calu` is for.
 
-    A module it omits is hard to find, so the test fails when one is missing. Five were missing
-    when this was first checked on 2026-11-11, among them `honesty.py`.
+    A module it omits is hard to find, so the test fails when one is missing. The first check,
+    on 2026-11-11, found five missing modules, among them `honesty.py`.
     """
     table = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     package = ROOT / "src" / "calu"

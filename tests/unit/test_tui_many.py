@@ -124,8 +124,8 @@ def test_the_hold_ends_with_the_decision_and_the_held_lines_are_drawn_again() ->
 
 
 def test_a_step_held_after_its_approval_was_recorded_shows_held_until_the_session_says_so() -> None:
-    """The client derived the hold from a missing check, so a step whose approval was
-    recorded while another escalation came up showed ALLOW while calu held it back."""
+    """The client derived the hold from a missing check. A step whose approval was
+    recorded while another escalation came up showed ALLOW, although calu held it back."""
     model, _ = swarm()
     feed(model, deploy("7", "a1"))
     feed(model, [tool_use("t2", "a2", "make test")])
@@ -417,7 +417,8 @@ async def test_running_lists_one_line_per_session_waiting_first_and_filters() ->
 
 
 async def test_running_names_the_projects_directory_of_each_server() -> None:
-    """D243, D244: `/new` and `/fork` start sessions only inside a server's directory."""
+    """D243, D244: `/running` names the projects directory of the `calu serve` that serves
+    the sessions, and leaves the line out when no server is known."""
     from calu.tui.adminaccess import Served
 
     session = FakeSession()
@@ -496,8 +497,8 @@ async def test_sessions_lists_only_conversations_in_which_something_was_said() -
 
 
 def test_a_stored_user_login_without_a_password_is_used_instead_of_asking(tmp_path) -> None:
-    """After `calu setup --no-password` the client of `calu start` asked for a password
-    nobody had chosen: it was handed the login of `calu_admin` without its password. The
+    """After `calu setup --no-password`, the client of `calu start` asked for a password
+    nobody had chosen. It was handed the login of `calu_admin` without its password. The
     `user` entry without a password (an empty user password, D265) completes it."""
     from calu.credentials import CredentialStore
     from calu.db.target import Target
@@ -533,10 +534,10 @@ async def test_a_client_that_lost_its_session_says_what_leads_to_another_one() -
 
 
 async def test_a_client_whose_token_ended_with_the_stopped_row_follows_the_restarted_one() -> None:
-    # `/stop`, then Enter on the card: the session runs a new row, and the session closes the
-    # connection of a minted token of the old row. The client attaches to the new row, with a
-    # token of its own (`calu attach` mints it, as after `/switch`), instead of staying
-    # detached with "attach again" and refusing `/switch` to "the session this client shows".
+    # `/stop`, then Enter on the card: the session runs a new row and closes the connection
+    # of a minted token of the old row. The client attaches to the new row with a token of
+    # its own (`calu attach` mints it, as after `/switch`). Otherwise it would stay detached
+    # with "attach again" and refuse `/switch` to "the session this client shows".
     session = FakeSession()
     async with running("simple_turn", session=session) as run:
         await session.emit("session.state", {"state": "stopped"})

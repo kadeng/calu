@@ -1,6 +1,6 @@
-// Closing finished subagent tabs (requirement 90): which tabs can be closed, the bar and the
-// fold with closed tabs, a closed tab that comes back, "Close all finished", the restore menu's
-// entries, and the bounds of the remembered lists.
+// Closing finished subagent tabs (requirement 90). The tests cover which tabs can be closed,
+// the bar and the fold with closed tabs, a closed tab that comes back, "Close all finished", the
+// restore menu's entries and the bounds of the remembered lists.
 import { describe, expect, it } from 'vitest';
 import {
   MAX_CLOSED_SESSIONS,

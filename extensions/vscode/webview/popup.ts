@@ -9,8 +9,8 @@
  *     refreshPopup(id, content)       replace the content of the open popup (state changed),
  *                                     keeping the focused item's position
  *
- * Items are the enabled buttons and links inside the content. The content's `role` ("menu",
- * "dialog") and labels are set by the caller.
+ * Items are the enabled buttons and links inside the content, and its selects and inputs,
+ * disabled or not. The content's `role` ("menu", "dialog") and labels are set by the caller.
  */
 
 import { el } from './dom';
@@ -37,7 +37,7 @@ export function openPopupId(): string | undefined {
  * List the focusable items of a popup.
  *
  * @param box The popup element.
- * @returns Its enabled buttons, links and form controls, in document order; a button marked
+ * @returns Its enabled buttons and links, and its selects and inputs, in document order; a button marked
  *   `data-nofocus` (a tab's close button) is left out, so the arrow keys and the first focus
  *   never land on it.
  */
@@ -73,7 +73,9 @@ function position(box: HTMLElement, place: PopupPlace): void {
 }
 
 /**
- * Open a popup. An open popup is closed first (without giving the focus back).
+ * Open a popup. An open popup is closed first (without giving the focus back). With `focusFirst`,
+ * the focus goes to the checked item or the first item; a disabled select or input there leaves
+ * the focus where it was.
  *
  * @param id Name of the popup, e.g. "sessions" (see `openPopupId`).
  * @param content The panel's content: an element with a `role` and an accessible name.
@@ -139,7 +141,8 @@ export function closePopup(restoreFocus = true): void {
 }
 
 /**
- * Close the popup if a pointer event happened outside it (document listener).
+ * Close the popup if a pointer event happened outside it (document listener). A pointer event
+ * on the anchor does not close it: the anchor's own action toggles it.
  *
  * @param target The event's target.
  * @returns Nothing.
@@ -153,7 +156,9 @@ export function closePopupIfOutside(target: EventTarget | null): void {
 }
 
 /**
- * Keyboard handling inside the popup (see the module comment).
+ * Keyboard handling inside the popup (see the module comment). A disabled select or input can be
+ * the next item. The browser does not focus it, so the focus stays where it was and the arrow
+ * keys cannot pass it.
  *
  * @param event The keydown event.
  * @returns Nothing.

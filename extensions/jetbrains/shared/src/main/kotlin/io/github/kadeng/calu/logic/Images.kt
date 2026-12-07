@@ -1,6 +1,6 @@
 /**
- * Images attached to a chat message (pure): the limits, the checks before an image is attached
- * and before a message is sent, and the shape a session takes.
+ * Images attached to a chat message (pure). The file holds the limits, the checks before an
+ * image is attached and before a message is sent, and the shape a session takes.
  *
  *     a file, a pasted or a dropped image
  *        ──sniffImageType(bytes) / the file's type──► media type
@@ -48,7 +48,10 @@ const val MAX_IMAGES: Int = 4
 /** Largest attached image in bytes: 5 MiB (`MAX_IMAGE_BYTES` in `calu.protocol.messages`). */
 const val MAX_IMAGE_BYTES: Long = 5L * 1024 * 1024
 
-/** Longest chat message, side question, note or answer a front end sends, in characters. */
+/**
+ * A front end sends at most this many characters in one chat message, side question, note or
+ * answer.
+ */
 const val MAX_TEXT: Int = 200_000
 
 /**

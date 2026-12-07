@@ -14,7 +14,7 @@ const val WAIT_MS: Long = 15_000
  *
  * @param what What is waited for, for the failure message.
  * @param condition Checked every 10 ms.
- * @throws kotlinx.coroutines.TimeoutCancellationException after `WAIT_MS`.
+ * @throws AssertionError if the condition does not hold after `WAIT_MS`.
  */
 suspend fun waitUntil(what: String, condition: () -> Boolean) {
     try {

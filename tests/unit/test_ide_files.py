@@ -316,7 +316,7 @@ def test_a_file_back_at_its_known_content_is_not_reported():
     log.add(Change("a", "h0", "h1", "other"))
     log.add(Change("a", "h1", "h0", "other"))
     assert log.cut() == []
-    # Created and deleted again: the content before is unknown, so it is reported.
+    # The file is created and deleted again: its content before is unknown, so it is reported.
     log.add(Change("b", None, "h1", "other"))
     log.add(Change("b", "h1", None, "other"))
     assert [c["path"] for c in log.cut()[0]["changes"]] == ["b"]

@@ -55,8 +55,8 @@ export const inputBoxProvider: CommentTextProvider = (description) =>
  * @param uri The document URI.
  * @param folderPath Absolute file system path of the workspace folder the bridge runs in.
  * @returns The relative path.
- * @throws Error for other schemes (e.g. `untitled:`), files outside `folder` (including other
- *   workspace folders) and paths with "..".
+ * @throws Error for other schemes (e.g. `untitled:`), a `git:` URI whose query names no file
+ *   path, files outside `folder` (including other workspace folders) and paths with "..".
  */
 export function relativePathOf(uri: vscode.Uri, folderPath: string): string {
   const diff = parseDiffUri(uri);
@@ -83,7 +83,8 @@ export function relativePathOf(uri: vscode.Uri, folderPath: string): string {
  * Return the ref stored with a diff comment for the original (left) side of a diff.
  *
  * @param original URI of the original document.
- * @returns "HEAD", "index", ... for `git:` URIs; "edit:<tool_use_id>" for Claude's edits;
+ * @returns "HEAD", "index", ... for `git:` URIs (a missing ref reads as "index"; a `git:` URI
+ *   whose query names no file path gives `undefined`); "edit:<tool_use_id>" for Claude's edits;
  *   `undefined` otherwise.
  */
 export function refOf(original: vscode.Uri): string | undefined {
@@ -96,7 +97,8 @@ export function refOf(original: vscode.Uri): string | undefined {
 }
 
 /**
- * Collect the data for a comment from the active editor (no user interaction).
+ * Collect the data for a comment from the active editor. It shows nothing to the user; for a
+ * diff it reads the text of the other side too (VSCode loads that document if needed).
  *
  * @param editor The focused text editor.
  * @param tabInput Input of the active tab (`window.tabGroups.activeTabGroup.activeTab?.input`).
@@ -170,8 +172,9 @@ export interface CommentCommandResult {
 /**
  * Run the comment command: collect the selection, ask for the text, send `comment.add`.
  *
- * Side effects: shows an input box (via `askText`), sends one request to the attached session,
- * shows a status bar message on success and an error message on failure.
+ * Side effects: loads the other side of a diff with `openTextDocument` (VSCode may start the git
+ * extension for a `git:` side), shows an input box (via `askText`), sends one request to the
+ * attached session, shows a status bar message on success and an error message on failure.
  *
  * @param bridge The bridge of the pane the comment goes to; a session must be attached. Paths
  *   are made relative to its root folder (`Bridge.folder`).

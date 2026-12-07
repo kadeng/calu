@@ -1,8 +1,9 @@
 /**
- * The decisions of the shell of the view `calu.chat` (`webview/shell.ts`, requirement 85,
- * agent/records/notes/vscode-multi-root-design.md, sections 2b and 3): what each frame keeps
- * of the shell's saved state, how a key event is copied to the shell's document, what the tab
- * strip shows, and which of VSCode's theme properties are copied into a frame.
+ * This module holds the decisions of the shell of the view `calu.chat` (`webview/shell.ts`,
+ * requirement 85, agent/records/notes/vscode-multi-root-design.md, sections 2b and 3). They say
+ * what each frame keeps of the shell's saved state, how a key event is copied to the shell's
+ * document, what the tab strip shows, and which of VSCode's theme properties are copied into a
+ * frame.
  *
  *     frame setState(s)  ── withPaneState ──► shell's vscode.setState({panes: {key: s, ...}})
  *     frame getState()   ── paneState     ──► s
@@ -145,7 +146,8 @@ export function keyEventInit(event: KeyLike): KeyCopyInit | undefined {
  *
  * @param event A keydown or keyup event.
  * @returns "frame" for ctrl or cmd, without alt, with a, c, x, v, z or y in either case, and
- *   for shift+insert, ctrl+insert and shift+delete; "host" for ctrl or cmd, without alt,
+ *   for shift+insert, ctrl+insert or cmd+insert, and for shift+delete without ctrl or cmd;
+ *   "host" for ctrl or cmd, without alt,
  *   with f, s or p, with or without shift (so also ctrl+shift+p); "both" otherwise.
  */
 export function keyRoute(event: Pick<KeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): 'frame' | 'host' | 'both' {

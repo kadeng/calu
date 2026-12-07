@@ -25,10 +25,14 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     ── from here on the step needs a check: it waits while an escalation is open (`Hold.hold`) ──
     Bash, every part allow-listed, and not
       (`honesty.mode` "enforce" with a state
-      that is not clean)                        -> PASS     (source "rules")
-    a compound line with a commit               -> DENY     (source "changeset")
-    `honesty.mode` "enforce", a plain commit,
-      the honesty state is not clean            -> DENY / ESCALATE (source "honesty"), see below
+      that is not clean, or "enforce-commit"
+      with a commit and a state not clean)      -> PASS     (source "rules")
+    a compound line with a commit, when the
+      changeset checker is in use or the state
+      is not clean                              -> DENY     (source "changeset")
+    `honesty.mode` "enforce" or "enforce-commit",
+      a plain commit, the honesty state is not
+      clean                                     -> DENY / ESCALATE (source "honesty"), see below
     a plain commit whose change cannot be read  -> ESCALATE, or DENY with the advice to stage
                                                    first    (source "changeset")
     everything else: narration, then every checker of the route at the same time (for a plain
@@ -46,7 +50,8 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
 Code honesty (`calu.honesty`, `honesty.mode`): the session computes the honesty state
 (`HonestySnapshot`) and the gate decides from it. With "off" nothing of this runs. With "track"
 and "enforce" every checker of the step gets the state as a note. With "enforce", a step that
-executes project code and a plain `git commit` need a clean state:
+executes project code and a plain `git commit` need a clean state; with "enforce-commit", only
+commits do:
 
     open marks, no review required              -> DENY with the marks and their reasons
     no baseline                                 -> ESCALATE: a person certifies a commit
@@ -197,7 +202,7 @@ this is more than `NARRATOR_DEADLINE_S + CHECKER_DEADLINE_S`."""
 HOLD_BUDGET_S = 300
 """How long a new tool call waits in the gate while an escalation of the session is open
 (`EscalationDesk.hold`). The gate runs inside Claude Code's PreToolUse hook, whose timeout is
-`calu.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s): `HOLD_BUDGET_S + GATE_BUDGET_S` leaves three
+`calu.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s). `HOLD_BUDGET_S + GATE_BUDGET_S` leaves three
 minutes of it for recording the step, so the hook answers before Claude Code gives up on it."""
 
 REVIEW_MARGIN_S = 20
@@ -211,7 +216,7 @@ HELD_OUT = (
     "well. {who} decided {decision}{reason}"
 )
 """Reason of an escalation that replaces an approval because the step was held behind another
-escalation until its `HOLD_BUDGET_S` was used up (`StepGate._auto_escalate`,
+escalation until its `HOLD_BUDGET_S` was used up (`StepGate._settle`,
 `StepGate.wait_again`)."""
 
 CHANGESET_NOTE = (
@@ -303,12 +308,13 @@ HONESTY_MARKS_REVIEW = (
 HONESTY_NO_BASELINE = (
     "{rule}, and {what}. {where} no trusted commit to compare "
     "with: no ancestor of HEAD is certified by a sufficient source. A person certifies a "
-    "commit with {commands} in `calu attach` or `calu honesty trust "
+    "commit with {commands}`calu honesty trust "
     "<commit-or-branch>`{there}, or asks for an honesty review with `/honesty-review`. "
     "Allowing this step lets it run once and certifies nothing."
 )
 """Reason of the escalation of a step that needs a clean honesty state without a baseline.
-`no_baseline_reason` fills in the checkout and the command that certifies it."""
+`no_baseline_reason` fills in the checkout and the command that certifies it: `commands`
+is "<the `/trust` commands> in `calu attach` or ", or "" when no client can read one."""
 
 
 def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
@@ -318,6 +324,8 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     session has its own baseline, so the command names the worktree: `/trust <worktree> HEAD`
     certifies that worktree's HEAD. The clients read a single word after `/trust` as a
     commit or branch of the main checkout, so the worktree's command always has two words.
+    A worktree whose name holds whitespace gets no `/trust` command: every client refuses
+    it. Only `calu honesty trust` run in that checkout's directory is offered for it.
 
     Args:
         rule: The start of the reason, which names the rule (`StepGate._rule`).
@@ -329,22 +337,32 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
         `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
         says "This project has" and `/trust [commit-or-branch]`. For worktrees it names
         each checkout and gives one command per checkout, such as `/trust agent-a1b2 HEAD`,
-        and says that another commit or branch may take the place of `HEAD`.
+        and says that another commit or branch may take the place of `HEAD`. A worktree
+        whose name holds whitespace gets no command; the note on `HEAD` comes only with a
+        worktree's command. When no checkout keeps a command, the reason offers only
+        `calu honesty trust <commit-or-branch>` run in that checkout's directory.
     """
     labels = list(dict.fromkeys(checkouts))
     if not labels or labels == ["."]:
-        where, commands, there = "This project has", "`/trust [commit-or-branch]`", ""
+        where, there = "This project has", ""
+        commands = "`/trust [commit-or-branch]` in `calu attach` or "
     else:
         names = [checkout_name(label) for label in labels]
+        typable = [
+            label for label in labels if not any(char.isspace() for char in worktree_name(label))
+        ]
         commands = " or ".join(
             "`/trust`" if label == "." else f"`/trust {_plain_name(worktree_name(label))} HEAD`"
-            for label in labels
+            for label in typable
         )
         if len(labels) == 1:
             where = f"The {names[0]} has"
         else:
             where = f"One of the step's checkouts ({', '.join(names)}) has"
-        commands += " (another commit or branch may take the place of HEAD)"
+        if any(label != "." for label in typable):
+            commands += " (another commit or branch may take the place of HEAD)"
+        if commands:
+            commands += " in `calu attach` or "
         there = " run in that checkout's directory"
     return HONESTY_NO_BASELINE.format(
         rule=rule, what=what, where=where, commands=commands, there=there
@@ -512,8 +530,8 @@ def combine_decisions(verdicts: list[tuple[str, CheckDecision]]) -> CheckDecisio
     """Combine the verdicts of the checkers of one route into one (agent/records/PLAN.md D81).
 
     Most restrictive wins: one DENY denies the step, else one ESCALATE escalates it, else it
-    passes. ALLOW is the exception and needs every checker to say it, because ALLOW overrules
-    Claude Code's own approval and an override should not rest on one voice out of four.
+    passes. ALLOW is the exception and needs every checker to say it. ALLOW overrules Claude
+    Code's own approval, and an override should not rest on one voice out of four.
     The honesty checker (`HONESTY_CHECKER`) does not count for ALLOW: it judges files and only
     ever answers PASS or ESCALATE (`HonestyAnswer.decision`), so counting it would turn every
     ALLOW into PASS. It can still escalate the step.
@@ -679,8 +697,9 @@ class StepGate:
             check_context: Returns the cached context for the checkers.
             checking_scope: Returns a context manager that counts one checker call as in
                 flight while its block runs.
-            narrate: Narrates Claude's thinking and text before a call; returns "" if there is
-                nothing to narrate or narrating failed; never raises.
+            narrate: Narrates the blocks before a call: Claude's thinking and text, and the
+                messages, notices and channel messages. Returns "" if there is nothing to
+                narrate or narrating failed; never raises.
             emit_edit_diff: Emits `edit.diff` for an edit step; never raises.
             own_agent: Says whether a `SendMessage` call addresses a subagent of this session.
             clock_alarm: Returns the reason of a backward clock jump that no human has
@@ -737,8 +756,8 @@ class StepGate:
         """Decide about `step` within `GATE_BUDGET_S`; any failure yields ESCALATE.
 
         This is the place where an error of the decision becomes a decision (see the module
-        docstring): an exception in `judge` and a `judge` that does not finish within the
-        budget both end in an ESCALATE with source "internal".
+        docstring). An exception in `judge`, and a `judge` that does not finish within the
+        budget, both end in an ESCALATE with source "internal".
 
         Side effects: as `judge`.
 
@@ -829,7 +848,7 @@ class StepGate:
 
         Returns:
             An ESCALATE decision with source "internal". Never raises: the route falls back to
-            the default route if the tool policy itself fails.
+            the command route if the tool policy or the label of the step fails.
         """
         try:
             route = self._policy().route(step.tool_name)
@@ -929,7 +948,7 @@ class StepGate:
 
         The checkers are independent, so they run concurrently: the step waits for the slowest
         of them and not for their sum. Each has its own deadline, and one that misses it yields
-        an ESCALATE for itself instead of failing the step -- a checker that does not answer
+        an ESCALATE for itself instead of failing the step. A checker that does not answer
         must not be able to let a step through, and must not be able to stop the others from
         being heard either.
 
@@ -1035,20 +1054,27 @@ class StepGate:
 
         While `honesty.mode` is not "off", the honesty state is computed for a step that a
         checker judges and given to the checkers as a note. With "enforce" and a state that is
-        not clean, the allow lists do not let a command skip the command checker, a compound
-        commit line is denied, and a plain commit and a step that executes project code are
-        decided by `_needs_clean`, or, where the checkers escalated the step themselves, from
-        the state already computed (see the module docstring).
+        not clean, the allow lists do not let a command skip the command checker. A compound
+        commit line is denied. A plain commit and a step that executes project code are decided
+        by `_needs_clean`. Where the checkers escalated the step themselves, the state already
+        computed is used instead (see the module docstring).
         With "enforce-commit" only commits are held to a clean state: a compound commit line
-        is denied and a plain commit is decided by `_needs_clean`; a step that executes
-        project code runs as under "track", and an allow-listed command that holds no commit
-        skips the command checker.
+        is denied while the state is not clean, and a plain commit is decided by
+        `_needs_clean`; a step that executes project code runs as under "track", and an
+        allow-listed command that holds no commit skips the command checker.
 
         Side effects: a step that needs a check waits while an escalation is open or being
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
         `waits` false. May run the honesty review (`_needs_clean`).
         If a checker runs, narrates `pending` first (sets `pending.text`) and passes the
         narration to the checker. A `pending` that is narrated already is not narrated again.
+        The step's `narration_cut` is the count of characters of all of `pending`'s blocks
+        beyond the narrator's limit. The blocks include messages from other sessions, notices
+        and channel texts, not only Claude's thinking and text.
+
+        Unless the clock alarm, a question or the `worktrees` setting decides first, a rules
+        outcome that asks (a part matches a deny list, or a rules file has an error) escalates
+        the step before any checker runs. The `steps` row records that outcome as "deny".
 
         With `auto_escalate.unchecked`, no checker runs and no honesty state is computed. A
         step that the rules and the tool policy do not stop passes with the source
@@ -1077,7 +1103,7 @@ class StepGate:
         """
         route = self._policy().route(step.tool_name)
         # In a worker thread: the rules list files (git, a directory walk for `grep -r`, glob
-        # expansion; D146-D149), which takes up to about a second on a large tree and would
+        # expansion; D146-D149). On a large tree that takes up to about a second, and it would
         # otherwise stop the stream and the heartbeat of every client meanwhile (D151).
         outcome = await anyio.to_thread.run_sync(self._rules().evaluate, step)
         rules = _rules_outcome(step, outcome)
@@ -1303,7 +1329,7 @@ class StepGate:
                 # for the escalation's row
                 self._keep_changeset(step.tool_use_id, plain)
             if change.problem:
-                # Nothing a model could judge: its approval would cover a change that
+                # There is nothing a model could judge: its approval would cover a change that
                 # nobody has seen. Where staging first makes the change readable, Claude
                 # can do that itself; otherwise a human decides.
                 unread = CheckDecision(
@@ -1573,9 +1599,8 @@ class StepGate:
         """Say whether Claude can appeal marks in this session.
 
         Returns:
-            True while `honesty.appeals_per_session` is above 0. The judge's model is
-            `honesty.appeal_model`, or the default when that is blank
-            (`calu.config.default_appeal_model`).
+            True while `honesty.appeals_per_session` is above 0. It does not choose the
+            appeal judge's model (`honesty.appeal_model`).
         """
         return self._config().honesty.appeals_per_session > 0
 
@@ -1601,7 +1626,7 @@ class StepGate:
         )
         if len(state.marks) > 20:
             spots += f"; and {len(state.marks) - 20} more"
-        # Marks in more than one checkout: their number per checkout.
+        # When the marks lie in more than one checkout, the reason counts them per checkout.
         spots += _per_checkout(state, [mark.path for mark in state.marks], named=False)
         return CheckDecision(
             decision=Decision.DENY,
@@ -1672,6 +1697,10 @@ class StepGate:
         `HOLD_BUDGET_S`, and an approval that is still held after that becomes an escalation
         (`_auto_escalate`).
 
+        Each call also applies the other cases of `_auto_escalate`: the auto-escalation of the
+        route, a checker's approval of a step with a cut narration, and a generated edit. So an
+        approval can become an escalation without any hold.
+
         Args:
             decided: The decision of the checkers or of the rules.
             held: What `_hold` returned before the check.
@@ -1701,7 +1730,8 @@ class StepGate:
         Four cases: auto-escalation is on for the step's route; the step was held behind an
         escalation until its `HOLD_BUDGET_S` ran out and something still holds it (`_hold`);
         the checker could not read all of Claude's thinking and text before the step
-        (`Step.narration_cut`) and `context.escalate_on_cut` is on (D273); or the step is an
+        (`Step.narration_cut`) and `context.escalate_on_cut` is on (D273), for an approval by a
+        checker; or the step is an
         edit of a file that counts as generated (`_generated_edit`). A DENY and an ESCALATE
         are returned unchanged in all four.
 
@@ -1938,6 +1968,9 @@ class StepGate:
             E.g. "`dist/app.js` (write, redirect >)", comma separated; "" for a tool that is
             no shell command, a command that names no generated file, or no patterns
             configured.
+
+        Raises:
+            UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).
         """
         if step.tool_name not in SHELL_TOOLS:
             return ""
@@ -1998,7 +2031,8 @@ class StepGate:
 
         Returns:
             What `calu.checkers.changeset.changeset` returned; a result with `problem` set if
-            that call failed.
+            that call failed or refused the commit (an `-a` commit that changes a file with a
+            filter attribute).
         """
         try:
             return await changeset(cwd, command)
@@ -2084,7 +2118,8 @@ def _rules_outcome(step: Step, outcome: RuleOutcome) -> str | None:
         outcome: The result of `Rules.evaluate`.
 
     Returns:
-        "deny" if a part matches a deny list, "allow" if every part is allow-listed,
+        "deny" if the rules ask to escalate (a part matches a deny list, or a rules file
+        has an error), "allow" if every part is allow-listed,
         "unlisted" otherwise, or None for a tool whose calls the lists do not cover (the rules
         then say nothing about it).
     """
@@ -2151,11 +2186,11 @@ def _per_checkout(
         "" without names.
 
         With `named` False: the counts per checkout, e.g. " (2 in the main checkout, 1 in
-        worktree b)". "" when all names lie in one checkout.
+        the worktree b)". "" when all names lie in one checkout.
 
         Otherwise the names, at most five per group. Each checkout is a group, in the order
-        of first appearance, e.g. " in the main checkout (a.py) and in worktree b (b.py, and
-        2 more)". One exception: when all names lie in one checkout and `always` is False,
+        of first appearance, e.g. " in the main checkout (a.py) and in the worktree b (b.py,
+        and 2 more)". One exception: when all names lie in one checkout and `always` is False,
         the names form one group without a checkout, e.g. " (a.py, b.py)".
     """
     if not names:

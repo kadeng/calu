@@ -22,7 +22,7 @@ ALL_KEYS = {"ANTHROPIC_API_KEY": "a", "FIREWORKS_API_KEY": "f", "MISTRAL_API_KEY
 
 
 def test_the_owners_order_of_providers_is_kept() -> None:
-    """Bedrock, then Anthropic, then Fireworks, then Mistral: the first one found wins."""
+    """The first provider found wins, in the order Bedrock, Anthropic, Fireworks, Mistral."""
     bedrock = ModelChoice("AWS Bedrock", "bedrock:eu.x", None, "sts")
     assert detect_model(ALL_KEYS, bedrock=lambda: bedrock) is bedrock
 
@@ -83,7 +83,7 @@ class FakeSession:
 
 
 def test_bedrock_picks_the_newest_eu_haiku_profile_the_account_lists() -> None:
-    """Discovered, not hard-coded: AWS adds profile IDs as models are released."""
+    """The profile IDs are discovered, not hard-coded: AWS adds them as models are released."""
     session = FakeSession(
         True,
         FakeClient(

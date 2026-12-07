@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IdeSessionsResult, IdeStatusResult } from '../../src/bridgeProtocol';
 import { buildHints, findingOk } from '../../src/shared/hints';
-import { buildSessionPicks, formatAge, oneLine, validateSessionName } from '../../src/shared/sessionPick';
+import { buildSessionPicks, formatAge, oneLine, validateSessionName, withoutCodicons } from '../../src/shared/sessionPick';
 
 const sessions: IdeSessionsResult = {
   running: [
@@ -14,6 +14,14 @@ const sessions: IdeSessionsResult = {
     { claude_session_id: 'c2', last_input: 'Fix the\n  flaky test', turns: 1, age_s: 7200, running: false, outside: true },
   ],
 };
+
+describe('withoutCodicons', () => {
+  it('drops the VSCode icons of a row for a picker that has none (the browser pane)', () => {
+    expect(buildSessionPicks(sessions, null).map((p) => withoutCodicons(p.label))[0]).toBe('New session…');
+    expect(withoutCodicons('$(add) New session… $(x)')).toBe('New session…');
+    expect(withoutCodicons('cost $(5) and $ (x)')).toBe('cost $(5) and $ (x)');
+  });
+});
 
 describe('buildSessionPicks', () => {
   it('lists new, workspace sessions, other sessions, then stored conversations', () => {

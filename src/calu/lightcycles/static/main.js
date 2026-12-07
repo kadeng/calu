@@ -1,6 +1,8 @@
 // The page: keyboard and gamepads in, 60 frames per second of `flow.frame`, the canvas out.
 //
 //   keydown (not a repeat) --> flow.keyDown --> session
+//                              (in the main menu: F asks the browser for full screen and locks
+//                              the keyboard, W switches the water on and off, not passed on)
 //   requestAnimationFrame --> as many flow.frame calls as 1/60 s steps have passed
 //                         --> Renderer.draw (main menu: the water first)
 
@@ -80,7 +82,8 @@ let owed = 0;
 /**
  * Draw the main menu's background: the water, or the still title where the user asked for
  * reduced motion or switched the water off.
- * @param {number} frames Frames of water to compute, 0 or more.
+ * @param {number} frames Frames of water that have passed since the last draw, 0 or more. The
+ *   water advances at least one frame and at most two.
  */
 function background(frames) {
   const ctx = renderer.ctx;
@@ -112,7 +115,8 @@ function pollGamepads() {
 
 /**
  * One animation frame: advance the session by the 1/60 s steps that have passed (at most
- * five, so a tab that was in the background does not race), then draw.
+ * five, so a tab that was in the background does not race), then draw. The session does not
+ * advance while the test hook has switched the clock off.
  * @param {number} now The time of the frame in milliseconds.
  */
 function animate(now) {
@@ -132,8 +136,10 @@ function animate(now) {
 }
 
 /**
- * Draw the session and update the status line.
- * @param {number} [frames] Frames of water to compute behind the main menu.
+ * Draw the session and update the status line. In the main menu and on the bye screen it also
+ * draws the background, and the water moves even when `frames` is 0.
+ * @param {number} [frames] Frames of water that have passed since the last draw. The water
+ *   advances at least one frame and at most two, unless it is off or reduced motion is on.
  */
 function redraw(frames = 0) {
   if (session.phase === "menu" || session.phase === "bye") background(frames);

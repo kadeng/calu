@@ -5,8 +5,8 @@ See agent/records/PLAN.md D105.
 The pieces are tested apart: `_pick_session` chooses (tests/unit/test_endpoint.py), the lookup
 and the minting work against the database (tests/db/test_herd.py) and the client speaks the
 protocol (tests/unit/test_attach_process.py, with an address and a token). What is only tested
-here is the composition a user actually runs -- `calu attach` and nothing else, in the project
-directory -- because a wiring mistake between those pieces would pass every one of them.
+here is the composition a user actually runs: `calu attach` and nothing else, in the project
+directory. A wiring mistake between those pieces would pass every other test.
 
 Side effects beyond the test database and `tmp_path`: the child process looks for the
 tester's own `--insecure` session sockets (`$XDG_RUNTIME_DIR/calu/sessions` and

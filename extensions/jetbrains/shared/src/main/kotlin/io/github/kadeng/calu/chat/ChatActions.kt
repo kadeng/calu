@@ -41,7 +41,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 
-/** Turns asked from `session.history` to find the conversation's number of a message's turn. */
+/**
+ * The most turns that `conversationTurn` asks from `session.history`, to find the conversation's
+ * number of a message's turn.
+ */
 const val TURN_LOOKUP_LIMIT: Int = 1000
 
 /**
@@ -204,7 +207,7 @@ suspend fun ChatController.honestyReview(): Boolean = run("The honesty review") 
  * confirmation first.
  *
  * @param target `{}` for git HEAD, `{rev, checkout?}` for a commit (id, branch or tag; `checkout`
- *   a worktree name), `{path}` for a file relative to the workspace (`rev` is then ignored).
+ *   a worktree name), `{path}` for a file relative to the workspace (`rev` and `checkout` are then ignored).
  * @return True if the session accepted the request; a rev that names no commit or an unreadable
  *   file is an error notice in the chat.
  */

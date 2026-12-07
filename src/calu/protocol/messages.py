@@ -138,7 +138,10 @@ class ChatImage(BaseModel):
     @field_validator("data")
     @classmethod
     def _decodable_and_small(cls, value: str) -> str:
-        """Refuse what is no base64 or decodes to more than `MAX_IMAGE_BYTES`.
+        """Refuse text that is no base64, or an image larger than `MAX_IMAGE_BYTES`.
+
+        The size is estimated from the text's length, so an image of up to three bytes more
+        than `MAX_IMAGE_BYTES` passes.
 
         Args:
             value: The base64 text.
@@ -365,16 +368,14 @@ class HonestyClearParams(BaseModel):
 class HonestyTrustParams(BaseModel):
     """`honesty.trust`: certify a commit, or one file's present content, as honest.
 
-    Without `path`: `rev` is resolved to the commit it names now in the main checkout, or with
-    `checkout` in that worktree (a branch is resolved to its present head; the branch itself is
-    not remembered), and that commit is recorded as trusted with the source "user" and the
-    client's name. With `path`:
-    the SHA-256 of that file's present content is recorded the same way, and `rev` is ignored.
-    The file is watched from then on, and its worktree enters the session's honesty scope, so
-    that worktree is reviewed and counted from then on.
-    The session then looks up its baseline again and sends `honesty.update`. Result:
-    `HonestyTrustResult`; a `rev` that names no commit and a file that cannot be read are
-    errors.
+    Without `path`, `rev` is resolved to the commit it names now in the main checkout, or with
+    `checkout` in that worktree. A branch is resolved to its present head; the branch itself is
+    not remembered. That commit is recorded as trusted with the source "user" and the client's
+    name. With `path`, the SHA-256 of that file's present content is recorded the same way, and
+    `rev` is ignored. The file is watched from then on, and its worktree enters the session's
+    honesty scope, so that worktree is reviewed and counted from then on. The session then looks
+    up its baseline again and sends `honesty.update`. Result: `HonestyTrustResult`; a `rev` that
+    names no commit and a file that cannot be read are errors.
     """
 
     rev: str = "HEAD"
@@ -484,12 +485,12 @@ class HonestyGraphResult(BaseModel):
 class FilesUserEditParams(BaseModel):
     """`files.user_edit`: the user is about to write these files through an editor.
 
-    `calu ide` sends it immediately before it replaces, deletes or renames a file for the editor's
-    file synchronisation (`agent/records/notes/jetbrains-sync-spec.md`). Such a write is the user's
-    own edit, not a step of Claude: no checker judges it. The session leaves the paths out of the
-    write set of a command that runs at that moment and watches the files for the code honesty
-    state, where they count as unreviewed like any change made outside calu. With an empty list
-    nothing is recorded and only the result is of use.
+    `calu ide` sends it immediately before it replaces, deletes or renames a file for the
+    editor's file synchronisation (`agent/records/notes/jetbrains-sync-spec.md`). Such a write is
+    the user's own edit, not a step of Claude: no checker judges it. The session leaves the paths
+    out of the write set of a command that runs at that moment. It watches the files for the code
+    honesty state, where they count as unreviewed like any change made outside calu. With an empty
+    list nothing is recorded and only the result is of use.
     """
 
     paths: list[str] = Field(default_factory=list, max_length=1000)
@@ -812,8 +813,8 @@ class StoredStep(BaseModel):
 
     `decision` is "pass", "allow", "deny" or "escalate"; `summary` is what the checker said the
     step does, `result_summary` the beginning of what the tool returned. `judged` is False for
-    a "pass" that nobody judged (`CheckResult.judged`); a step recorded before calu stored that
-    counts as judged.
+    a "pass" that nobody judged (`CheckResult.judged`). A step recorded before calu stored this
+    flag counts as judged.
     """
 
     seq: int
@@ -1620,11 +1621,11 @@ class StepHeld(Event):
     """A tool call starts or stops waiting because a decision about another step is open.
 
     While a human decides about one step, calu approves no other step of the session (the hold,
-    agent/records/PLAN.md D235). A step is held either before its check or after its approval was
-    recorded, when an escalation came up meanwhile; in the second case its `check.result` has
-    already been sent, so a client cannot tell from the other events that the step waits. Every hold
-    sends one event with `held` true when it begins and one with `held` false when it ends (the step
-    then runs, or is escalated itself). A `log` line says the same in words.
+    agent/records/PLAN.md D235). A step is held either before its check, or after its approval
+    was recorded, when an escalation came up meanwhile. In the second case its `check.result`
+    has already been sent, so a client cannot tell from the other events that the step waits.
+    Every hold sends one event with `held` true when it begins and one with `held` false when it
+    ends. The step then runs, or is escalated itself. A `log` line says the same in words.
     """
 
     method: ClassVar[str] = "step.held"
@@ -1684,8 +1685,8 @@ class AutoEscalateChanged(Event):
 
     Sent when a client calls `auto_escalate.set` and when a reloaded configuration carries other
     categories than the running session had (`config_changed`, after `calu config set` or the web
-    interface). Several clients may be attached at once, so a client that offers the setting --
-    the ACP adapter maps it to ACP's session modes -- learns from this event that somebody else
+    interface). Several clients may be attached at once. A client that offers the setting (the
+    ACP adapter maps it to ACP's session modes) learns from this event that somebody else
     changed it. Not recorded in the history.
     """
 

@@ -48,6 +48,10 @@ async def serving(
 
     Yields:
         The server, subscribed to new requests.
+
+    Raises:
+        RelayPortTaken: Inside the task group, if `options` names a `relay_port` that is
+            taken. The relay port defaults to 0, so a test that names none never gets it.
     """
     options.setdefault("relay_port", 0)
     # The tests' directories are below the temporary directory (D243).
@@ -178,16 +182,21 @@ async def test_without_a_server_the_request_is_withdrawn(db_url: str, tmp_path: 
 async def test_requests_the_server_refuses_say_why(db_url: str, tmp_path: Path):
     session_url = await prepare(db_url, tmp_path)
     conversation = "11111111-2222-4333-8444-555555555555"
+    # The limit counts running sessions; in one directory a start stops the session there
+    # (`serve.one_session_per_directory`), so the two that fill the server run apart.
+    first, second = tmp_path / "one", tmp_path / "two"
+    first.mkdir()
+    second.mkdir()
     async with owner_db(db_url) as db, serving(session_url, max_sessions=2) as server:
         missing = await ask(db, request(tmp_path / "nowhere"))
         assert missing.state == "failed" and "is not a directory" in missing.message
         bad = await ask(db, request(tmp_path, kind="fork", claude_session_id="abc"))
         assert bad.state == "failed" and "no Claude session id" in bad.message
-        one = await ask(db, request(tmp_path, kind="resume", claude_session_id=conversation))
+        one = await ask(db, request(first, kind="resume", claude_session_id=conversation))
         assert one.state == "started"
-        twice = await ask(db, request(tmp_path, kind="resume", claude_session_id=conversation))
+        twice = await ask(db, request(first, kind="resume", claude_session_id=conversation))
         assert twice.state == "failed" and "already runs the conversation" in twice.message
-        fork = await ask(db, request(tmp_path, kind="fork", claude_session_id=conversation))
+        fork = await ask(db, request(second, kind="fork", claude_session_id=conversation))
         assert fork.state == "started"
         full = await ask(db, request(tmp_path))
         assert full.state == "failed" and "its limit" in full.message
@@ -218,7 +227,7 @@ async def test_only_recent_requests_for_this_host_and_user_are_claimed(db_url: s
 
 
 async def test_calu_start_as_a_process_gets_a_session_and_attaches(db_url: str, tmp_path: Path):
-    """The command a user runs: no address, no token, no password; then `/shutdown`."""
+    """The test runs the command as a user does: no address, token or password, then `/shutdown`."""
     session_url = await prepare(db_url, tmp_path)
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -369,8 +378,8 @@ async def test_calu_serve_as_a_process_answers_and_stops_on_sigterm(db_url: str,
 
     Starts `calu serve` with a credential store, its log file and its runtime directory in
     `tmp_path`; no Claude Code is started,
-    because the one request names a directory that does not exist. On a failure it prints
-    what the child wrote to stdout and stderr (the server's own lines, no secrets).
+    because the one request names a directory that does not exist. On a failure the assertion
+    message shows what the child wrote to stderr.
     """
     session_url = await prepare(db_url, tmp_path)
     config = tmp_path / "config"

@@ -35,7 +35,8 @@ class CaluApprovals : SimplePersistentStateComponent<CaluApprovalsState>(CaluApp
     fun isApproved(content: String): Boolean = synchronized(this) { approvalDigest(content) in state.digests }
 
     /**
-     * Store the approval of these settings. Side effect: the IDE writes the file at its next save.
+     * Store the approval of these settings. When more than `MAX_APPROVALS` are stored, the oldest
+     * is dropped. Side effect: the IDE writes the file at its next save.
      *
      * @param content The text of `launchContent`.
      */

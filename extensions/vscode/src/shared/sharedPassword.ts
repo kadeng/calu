@@ -17,8 +17,8 @@
  *
  * So bridges that need the password at the same time cause one prompt, and each unlocks with
  * what the user entered. A cancel (`undefined`) is the answer of every client that waited.
- * When the entered password is refused, every bridge asks again: the first opens the next
- * prompt and the others join it, or take its answer if it already came.
+ * When the entered password is refused, every bridge asks again. The first one opens the next
+ * prompt. The others join it, or take its answer if it already came.
  *
  * Every password is numbered (its generation). A client remembers the generation it saw last,
  * so it never gets the same password twice from `ask` without a prompt in between.

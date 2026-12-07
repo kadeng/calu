@@ -79,8 +79,8 @@ def test_a_duration_outside_one_minute_to_seven_days_is_refused(text: str, why: 
 def test_the_rule_command_takes_duration_and_scope_before_the_text(
     arguments: str, expected: tuple[str | None, str | None, str]
 ) -> None:
-    """`/rule [duration] [--session | --project | --global] <text>`, in either order; a second
-    duration is part of the text."""
+    """The slash command takes `/rule [duration] [--session | --project | --global] <text>`,
+    in either order; a second duration is part of the text."""
     assert split_command(arguments) == expected
 
 
@@ -140,8 +140,8 @@ def read(path: str) -> Step:
 
 
 def test_each_built_in_rule_asks_until_its_setting_is_switched_off() -> None:
-    """With a built-in rule switched off (`built_in_rules.*`), its steps go to the lists and
-    the checkers like any other step."""
+    """Each built-in rule asks for its steps, and only while its setting (`built_in_rules.*`)
+    is on: switched off, its steps no longer ask, and the other rules still ask."""
     steps = {
         "calu_commands": [bash("calu resolve 4 allow"), bash("uv run calu doctor")],
         "calu_container": [bash("docker exec calu-db-postgres-1 psql")],

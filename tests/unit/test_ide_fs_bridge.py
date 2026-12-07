@@ -41,7 +41,7 @@ def own_runtime_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    """An empty project directory (the credential store lies beside it, not in it)."""
+    """Return an empty project directory (the credential store lies beside it, not in it)."""
     root = tmp_path / "project"
     root.mkdir()
     return root
@@ -705,8 +705,9 @@ def skips(editor: Editor) -> list[dict[str, Any]]:
 async def test_a_path_the_bridge_would_skip_is_reported_as_skipped_at_once(
     project: Path, store: CredentialStore
 ):
-    """The watcher said nothing about a file it would not list, so an editor listed a file
-    above the size limit only at its next full comparison."""
+    """A path the bridge would not list (above the size limit, or not a regular file) is
+    reported once as skipped with its reason, in the change notifications, without waiting
+    for a full comparison."""
     (project / "grows.bin").write_bytes(b"small")
     async with bridged(project, store, **FAST) as editor:
         await editor.request("ide.fs.subscribe")

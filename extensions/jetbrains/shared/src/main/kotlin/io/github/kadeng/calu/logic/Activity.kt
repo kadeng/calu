@@ -8,7 +8,7 @@
  *     | ✻    | Combobulating…               | 12s     |   busy (spinner and verb change)
  *     | ‖    | Waiting for you…             | 40s     |   waiting (an approval is open)
  *     | ✓    | Done                         | 52s     |   idle after a turn
- *     |      | Idle / Starting… / Stopped / Not connected |
+ *     |      | Idle / Starting… / Stopped / Failed / Not connected |
  *
  * Port of `extensions/vscode/src/shared/activity.ts`.
  */

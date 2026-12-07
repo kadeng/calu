@@ -21,7 +21,8 @@ pytestmark = [pytest.mark.browser, pytest.mark.db, pytest.mark.anyio]
 
 
 async def test_an_operator_can_work_through_a_session_in_the_browser(db_url: str, page) -> None:
-    """One pass through what the UI is for: find the session, read it, answer, change a prompt."""
+    """The test goes through what the UI is for: it finds the session, reads it, answers,
+    and changes a prompt."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -139,7 +140,7 @@ async def test_the_escalation_detail_page_shows_what_the_checker_saw(db_url: str
 
 
 async def test_triage_answers_one_escalation_after_another_by_keyboard(db_url: str, page) -> None:
-    """The mode the owner asked for: sit in it and answer what comes, without reloading."""
+    """The owner asked for this mode: sit in it and answer what comes, without reloading."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -194,7 +195,8 @@ async def test_triage_answers_one_escalation_after_another_by_keyboard(db_url: s
 
 
 async def test_the_badge_and_the_jump_palette_work_on_every_page(db_url: str, page) -> None:
-    """Managing many sessions: see what needs you anywhere, and jump to one in two keystrokes."""
+    """Managing many sessions means seeing what needs you anywhere and jumping to one in two
+    keystrokes."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -232,10 +234,11 @@ async def test_the_badge_and_the_jump_palette_work_on_every_page(db_url: str, pa
 
 
 async def test_the_theme_switch_cycles_and_survives_a_reload(db_url: str, page) -> None:
-    """The header switch: the system's theme, light, dark, and back -- remembered per browser.
+    """The header switch: the system's theme, light, dark, and back. The choice is remembered
+    per browser.
 
-    A dark interface that forgets the choice on every reload is one nobody keeps using, and a
-    switch that flashes the other theme before the page settles is the usual way it fails, so
+    A dark interface that forgets the choice on every reload is one nobody keeps using. A
+    switch that flashes the other theme before the page settles is the usual way it fails. So
     the choice is applied by an inline script before the stylesheet loads.
     """
     conn = await connect(db_url)
@@ -256,12 +259,13 @@ async def test_the_theme_switch_cycles_and_survives_a_reload(db_url: str, page) 
             background = await page.evaluate("getComputedStyle(document.body).backgroundColor")
             assert background == "rgb(11, 13, 18)", "the dark tokens apply"
 
-            # Remembered: a reload comes back dark, already set before the first paint.
+            # The choice is remembered. A reload comes back dark, already set before the first
+            # paint.
             await page.reload()
             assert await page.evaluate(theme) == "dark"
             assert await switch.inner_text() == "Theme: dark"
 
-            # And the cycle closes: back to following the system.
+            # Then the cycle closes and the page follows the system again.
             await switch.click()
             assert await page.evaluate(theme) == "system"
             await page.reload()
@@ -279,7 +283,8 @@ async def test_the_theme_switch_cycles_and_survives_a_reload(db_url: str, page) 
 async def test_the_settings_page_shows_one_pane_searches_all_and_says_what_is_unsaved(
     db_url: str, page
 ) -> None:
-    """One page for values, instructions and rules: a pane at a time, a search across all."""
+    """The page has one pane at a time for values, instructions and rules. A search covers
+    all of them."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")

@@ -61,7 +61,7 @@ async def test_subagents_are_told_apart_and_two_open_cards_are_answered_on_their
         await page.fill("#text", "go")
         await page.get_by_role("button", name="Send (queued)").click()
 
-        # Two cards, each saying whose it is and which of the two it is.
+        # The page shows two cards. Each says whose it is and which of the two it is.
         await page.wait_for_function("document.querySelectorAll('.escalation').length === 2")
         heads = " | ".join(await page.locator(".escalation-head").all_inner_texts())
         assert "1 of 2" in heads and "2 of 2" in heads
@@ -100,10 +100,10 @@ async def test_subagents_are_told_apart_and_two_open_cards_are_answered_on_their
         )
         assert not (await page.title()).startswith("(")
         # Nothing runs any more: only the controls that can act are enabled.
-        # One look at the page for the state and its controls: after the turn the session can
-        # leave "idle" once more for a moment (work that ends after the turn's result), so
-        # a state read in one call and a button read in the next may not belong together
-        # (seen once in CI, on the line that read the buttons).
+        # Read the state and its controls in one look at the page. After the turn, the session
+        # can leave "idle" again for a moment, because work that ends after the turn's result
+        # still runs. So a state read in one call and a button read in the next may not belong
+        # together. This was seen once in CI, on the line that read the buttons.
         await page.wait_for_function(
             "document.getElementById('state').textContent === 'idle'"
             " && document.getElementById('interrupt').disabled"

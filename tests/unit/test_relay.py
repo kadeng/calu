@@ -1,7 +1,8 @@
 """The relay of `calu serve` with a scripted session behind it (agent/records/PLAN.md D242).
 
 No database: the server's token check is a dictionary the tests change, and the server's
-sessions are the `served` session of the protocol tests.
+sessions are the `served` session of the protocol tests. The last test of the real
+`calu serve` gives its server a placeholder for the database and stubs the request filing.
 """
 
 from collections.abc import AsyncGenerator
@@ -42,7 +43,7 @@ class FakeServer:
     details: dict[str, tuple[str, datetime]] = field(default_factory=dict)
     """What the database would say about the sessions' names and state times."""
     asked: list[str | None] = field(default_factory=list)
-    """The token hashes `session_details` was called with."""
+    """The token hashes `session_details` was called with; None for a client without one."""
 
     def hosted(self) -> list[Hosted]:
         """Return the sessions."""

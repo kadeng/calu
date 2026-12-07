@@ -1,8 +1,8 @@
 """The changeset a commit would create, and how to recognise a commit (agent/records/PLAN.md D26).
 
-A step checker judges one edit with limited context, which is the right altitude for style,
-documentation and local design, and the wrong one for "is this change correct and complete?".
-That question has an answer only once the change exists. The commit is the moment it does:
+A step checker judges one edit with limited context. That suits style, documentation and local
+design. It does not suit "is this change correct and complete?". That question has an answer
+only once the change exists. The commit is the moment it does:
 
     Claude runs a shell line (Bash, Monitor) that contains `git commit`
         rules (deny lists)        a force push or a deletion still asks the human first
@@ -49,19 +49,18 @@ taken **without the repository's configuration**:
 git reads `config` from the common directory, so no setting of the repository reaches the diff.
 No program a setting names is run. That covers a file system monitor, content filters, an
 external diff, a text conversion and the fetch of missing objects. No setting can leave a file
-out of the diff or change how it is shown. `DIFF_OPTIONS` states the same on the command line,
-and `--text` shows the content of a file that an attribute declares binary. calu itself then
-leaves out the content of binary data files (`without_binary_content`): a file that is named
-like an image or a font and holds a NUL character is shown as its name and the size of its
-change. The rule
-goes by the name and the content, both of which the agent chooses. Code hidden in a file named
-`x.png` is not read at the commit. It is not run by that name either: running it takes a
+out of the diff or change how it is shown. `DIFF_OPTIONS` states the same on the command line.
+`--text` shows the content of a file that an attribute declares binary. calu itself then leaves
+out the content of binary data files (`without_binary_content`): a file that is named like an
+image or a font and holds a NUL character is shown as its name and the size of its change. The
+rule goes by the name and the content, both of which the agent chooses. Code hidden in a file
+named `x.png` is not read at the commit. It is not run by that name either: running it takes a
 command, which the command checker judges.
 
 `-a` makes git read the files of the working tree while it commits. calu's diff reads them the
-same way, with the settings that decide how a file's content becomes a blob copied from the
+same way. It uses the settings that decide how a file's content becomes a blob, copied from the
 repository as plain values (`MIRRORED_CORE`). A content filter is a program, so calu does not
-run it: if a changed file has a `filter` attribute, the changeset of an `-a` commit counts as
+run it. If a changed file has a `filter` attribute, the changeset of an `-a` commit counts as
 unreadable, and Claude is told to stage the change first (the staged content is already what
 the commit records).
 
@@ -127,8 +126,8 @@ GIT_ENVIRONMENT = {
     "GIT_NO_LAZY_FETCH": "1",
     "GIT_TERMINAL_PROMPT": "0",
 }
-"""Environment of calu's diff calls, next to the directories of `_diff_environment`: no user or
-system configuration, and no fetch of an object that is missing."""
+"""Environment of calu's diff calls, next to the directories that `_read_changeset` adds: no user
+or system configuration, and no fetch of an object that is missing."""
 
 MIRRORED_CORE = (
     "filemode",
@@ -544,7 +543,9 @@ def _shell_runs_more(command: str) -> bool:
 def classify_commit(command: str, cwd: Path) -> CommitLine:
     """Tell whether a Bash line creates a git commit and whether calu can review its content.
 
-    Pure apart from what `parse_command` does (it resolves paths); never raises.
+    Pure apart from what `parse_command` does (it resolves paths). Raises
+    UnicodeEncodeError when the command holds a lone surrogate, which `parse_command` cannot
+    encode.
 
     Args:
         command: The command line as Claude sent it.
@@ -562,6 +563,9 @@ def classify_commit(command: str, cwd: Path) -> CommitLine:
         - shell syntax calu does not resolve (`_shell_runs_more`);
         - a line the parser cannot split. It is then also searched line by line, so a commit
           inside an unparsable command is still found.
+
+    Raises:
+        UnicodeEncodeError: `command` holds a lone surrogate.
 
     Example:
         classify_commit("git commit -m x", cwd).kind is CommitKind.PLAIN
@@ -660,7 +664,7 @@ def is_commit(command: str, cwd: Path) -> bool:
 
 @dataclass(frozen=True)
 class Changeset:
-    """What calu read of the change a plain commit would record.
+    """The change a plain commit would record, as far as calu read it.
 
     Exactly one of three holds: `problem` is set and `text` is "" (the change could not be
     read); `text` is "" and `problem` is "" (the commit would record nothing); `text` holds
@@ -707,7 +711,9 @@ async def changeset(cwd: Path, command: str) -> Changeset:
     """Read the change that a plain commit command would record.
 
     Runs `git rev-parse`, then `git diff --stat` and `git diff` with a configuration of calu's
-    own (module docstring), in the repository of `cwd`. Never raises: a missing git, a directory
+    own (module docstring), in the repository of `cwd`. For `-a` it also runs `git config`
+    (`_mirrored_core`), then `git diff --name-only` and `git check-attr` (`_refuse_filtered`).
+    Never raises: a missing git, a directory
     that is no repository, a timeout and a line that is no plain commit come back as a result
     with `problem` set, which the caller must not hand to a model as if it were the change.
 
@@ -752,6 +758,9 @@ async def changeset(cwd: Path, command: str) -> Changeset:
 
 async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> Changeset:
     """Implement `changeset` for a plain commit, with a temporary directory to work in.
+
+    Its git calls run as `_git_raw` describes: under root, as the session user. The `GIT_*`
+    variables that point git at the repository and at the scratch configuration are kept.
 
     Args:
         cwd: The directory the command runs in.
@@ -948,7 +957,8 @@ async def _refuse_filtered(top: Path, names: list[str], environment: Mapping[str
 
     Args:
         top: The top directory of the working tree.
-        names: The `git diff --name-only -z` call that lists the changed paths.
+        names: The git arguments that list the changed paths, NUL-terminated
+            (`diff --name-only -z ...`).
         environment: The environment of calu's diff calls.
 
     Raises:
@@ -979,10 +989,14 @@ async def _git(
 ) -> str:
     """Run one git command with `GIT_OPTIONS` and return its output as text.
 
+    When calu runs as root, git runs as the user calu works for, with the environment filtered
+    by `asuser.child`.
+
     Args:
         cwd: The directory to run in.
         arguments: The git arguments, e.g. `["diff", "--cached"]`.
-        environment: The environment of the call; None for calu's own.
+        environment: The environment of the call; None for calu's own, filtered the same way
+            under root.
         accept: The exit codes that are no error.
 
     Returns:
@@ -1004,6 +1018,9 @@ async def _git_raw(
     accept: tuple[int, ...] = (0,),
 ) -> bytes:
     """Run one git command with `GIT_OPTIONS` and return its output as bytes.
+
+    When calu runs as root, git runs as the user calu works for, with the environment filtered
+    by `asuser.child`.
 
     Args:
         cwd: The directory to run in.

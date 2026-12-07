@@ -1,6 +1,6 @@
 /**
- * The status bar of the attached session (no DOM, no `vscode`): what the chat shows of it and
- * what its toggle button sends.
+ * The status bar of the attached session, without DOM or `vscode`. It says what the chat shows
+ * and what the toggle button sends.
  *
  *     /statusbar <text> or the toggle ──► setStatusbar {command} ──► host: statusbar.set
  *     session ──► statusbar.update (each new setting, each new status text) ──► ViewState.statusbar
@@ -38,7 +38,8 @@ export const STATUSBAR_OFF: StatusbarView = { enabled: false, every: 10, everySe
  * Read the status bar from `statusbar.update` params or the snapshot's `statusbar`.
  *
  * @param p The params as the session sends them (untrusted shape).
- * @returns The status bar. A field of the wrong type takes its value from `STATUSBAR_OFF`.
+ * @returns The status bar. A field of the wrong type takes its value from `STATUSBAR_OFF`. `lines`
+ *   is kept between 1 and 20.
  */
 export function statusbarOf(p: Record<string, unknown>): StatusbarView {
   const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);

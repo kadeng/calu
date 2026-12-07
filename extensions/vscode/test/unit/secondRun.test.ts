@@ -1,6 +1,7 @@
-// This file tests what the extension gained after its first run in VSCode. That is the waiting
-// session request, the hints as one line while a session is attached, the context meter's
-// tooltip, the names of forked sessions, and the summary of the settings dialog's saves.
+// This file tests what the extension gained after its first run in VSCode. It covers the
+// waiting session request, the hints as one line while a session is attached, the context
+// meter's tooltip, the names of forked sessions, the summary of the settings dialog's saves and
+// the image size limits.
 import { describe, expect, it } from 'vitest';
 import { STARTING_CARD, checkImage, setupCards, startingCard, usageMeter } from '../../src/shared/chatModel';
 import { buildHints } from '../../src/shared/hints';

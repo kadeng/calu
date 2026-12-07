@@ -19,7 +19,8 @@ Each user message starts the next scripted turn; when the script is exhausted, t
                                                       (a PASS runs it or not by the permission
                                                       mode; see `FakeScript.permission_mode`)
     {"tool": "Bash", "writes": {"a.txt": "text"}}     ... and the call really writes those files
-                                                      (relative to the workspace; "" deletes),
+                                                      (relative to its working directory, see
+                                                      "cwd" below; "" deletes),
                                                       so that features which watch the file
                                                       system have something to see; the call is
                                                       then reviewed like a command of the real
@@ -204,9 +205,9 @@ class FakeRunner:
         self.session_id: str | None = "fake-session"
         self._turns = iter(script.turns)
         self._ids = itertools.count(1)
-        # Tool and message ids are unique across runners, as Claude Code's are: ids that
+        # Tool and message ids are unique across runners, as Claude Code's are. Ids that
         # started again at `fake-tool-1` in every session made a fork's or a second session's
-        # call look like an earlier one to a client that matches calls by their id.
+        # call look like an earlier one to a client that matches calls by id.
         self._id_prefix = uuid.uuid4().hex[:8]
         self._ready = anyio.Event()
         # Each queued message travels with its own images, so two sends of the same text keep
@@ -532,7 +533,9 @@ class FakeRunner:
     async def _turn(self, text: str, gate: ToolGate, sink: EventSink) -> None:
         """Run the next scripted turn (or an echo turn) and report a `TurnResult`.
 
-        The result text is the last "text" action of the turn.
+        The result text is the last "text" action of the turn. Side effect: a turn with
+        `background_tasks` that ends without an interrupt sets `_follow_up`, so that `run`
+        starts a follow-up turn.
 
         Args:
             text: The user message that started the turn.
@@ -810,10 +813,12 @@ class FakeRunner:
         takes that many seconds; if it is interrupted meanwhile it reports
         `INTERRUPTED_TOOL_RESULT` as an error result instead.
 
-        Side effect: an action with "writes" writes (or deletes) those files in the call's
-        working directory, and an action with "run" runs that program there, after the gate
-        approved the call, which is how a scripted command stands in for one that
-        edits files (`sed -i`, a formatter, a script). After an allowed call that neither
+        Side effect: an approved action with "writes" writes (or deletes) those files in the
+        call's working directory, and an approved action with "run" runs that program there,
+        after the gate approved the call. Neither happens for a call that "fails" (except
+        "after-writes", which writes only), nor when an interrupt ends a "duration" call first.
+        A scripted command stands in this way for one that edits files
+        (`sed -i`, a formatter, a script). After an allowed call that neither
         fails nor is interrupted, it calls `gate.tool_succeeded` and `gate.review_write_set`,
         as the PostToolUse hook does. That review may undo a change. A note the review
         returns is sent as `UserInput` with the source `NOT_FROM_USER`.
@@ -866,7 +871,9 @@ class FakeRunner:
         """Ask the gate about one call, as the SDK runner's hook and `can_use_tool` do.
 
         Side effects: may send the gate's note for the main agent; records the hook's answer
-        in `hook_answers`; waits for `gate.ask` on an ASK verdict (an interrupt cancels it).
+        in `hook_answers` and the gate's context in `hook_contexts`; waits for `gate.ask` on
+        an ASK verdict (an interrupt cancels it). While it waits, the call holds none of its
+        locks and has no "before" snapshot (`Session.ask`).
 
         Args:
             step: The call.

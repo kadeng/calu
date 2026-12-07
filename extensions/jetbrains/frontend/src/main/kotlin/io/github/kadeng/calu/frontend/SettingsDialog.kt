@@ -12,11 +12,12 @@
  *     │ Honesty ●1        │                                                 │
  *     └ what was saved, or calu's refusal ──────────────────────── [Close] ─┘
  *
- * A change is stored at once (a switch or a choice when it is made, a text when Enter is
- * pressed or the field loses the focus, a long text with its "Save" button); calu validates
- * and its refusal is shown under the control. A marker shows what differs from the default,
- * "Reset" removes the stored value. The page "Models" has the presets and "one model for
- * everything"; the page "Checkers" opens a checker's instructions in an editor tab.
+ * A change is stored at once. A switch or a choice is stored when it is made. A text is stored
+ * when Enter is pressed or the field loses the focus. A long text is stored with its "Save"
+ * button. calu validates each change, and its refusal is shown under the control. A marker
+ * shows what differs from the default. "Reset" removes the stored value. The page "Models" has
+ * the presets and "one model for everything". The page "Checkers" opens a checker's
+ * instructions in an editor tab.
  */
 package io.github.kadeng.calu.frontend
 
@@ -267,7 +268,11 @@ class CaluSettingsDialog(private val project: Project, private val host: ChatHos
         drawContent()
     }
 
-    /** Draw the selected page. While a search is active every matching section is shown. */
+    /**
+     * Draw the selected page. While a search is active every matching section is shown.
+     * On the Setup page, drawing sends `ide.status` when its findings are not loaded yet;
+     * the page is drawn again when the answer arrives.
+     */
     private fun drawContent() {
         val position = contentScroll.verticalScrollBar.value
         content.removeAll()
@@ -306,6 +311,8 @@ class CaluSettingsDialog(private val project: Project, private val host: ChatHos
     /**
      * Build the block of one setting: label with the "modified" marker and "Reset", the
      * description, the control of its kind, the default, and calu's refusal if there was one.
+     * A change goes through [store]. When calu's answer offers a related setting, the user is
+     * asked in a yes/no dialog whether to switch it on.
      *
      * @param row The setting.
      * @return The component.
@@ -367,7 +374,9 @@ class CaluSettingsDialog(private val project: Project, private val host: ChatHos
     }
 
     /**
-     * Send a change, show calu's answer, and load everything again.
+     * Send a change and show calu's answer. A refusal is kept under the setting's control, and
+     * nothing is loaded again. After a success, a related setting that the answer offers is
+     * switched on only if the user says yes in a dialog, and then the settings are loaded again.
      *
      * @param key The setting's key (for the place of an error); "" for a request that belongs to no row.
      * @param request The request.
@@ -401,7 +410,16 @@ class CaluSettingsDialog(private val project: Project, private val host: ChatHos
         }
     }
 
-    /** Draw the page "Models": the roles, "one model for everything" with the presets, and a custom model. */
+    /**
+     * Draw the page "Models": the roles, "one model for everything" with the presets, and a
+     * custom model.
+     *
+     * An edit of a role that `modelsSetRequest` refuses (a blank or over-long value, or a blank
+     * project) is not sent, and the dialog shows no message for it. A preset that
+     * `presetRequest` refuses is not sent either, and shows no message. A custom model that
+     * `modelsSetAllRequest` refuses (a blank or over-long model, or a blank project) is not sent,
+     * and the dialog asks for a model string, which is also what it says for an over-long one.
+     */
     private fun drawModels() {
         content.add(heading("Models", "Which model each of calu's agents uses. A preset sets every role at once."))
         if (modelsProblem.isNotEmpty()) content.add(textArea(modelsProblem).apply { foreground = UiStyle.chipColor("error") })
@@ -486,7 +504,9 @@ class CaluSettingsDialog(private val project: Project, private val host: ChatHos
 
     /**
      * Draw the page "Setup": what is missing, each with the button that fixes it (the chat's
-     * setup hints), then every finding of `ide.status` with its advice.
+     * setup hints), then every finding of `ide.status` with its advice. While the findings are
+     * not loaded, it asks `ide.status` for them. The "Check Again" button clears them, asks
+     * `ide.status` again and sends the `refreshSessions` action.
      */
     private fun drawSetup() {
         content.add(heading("Setup", "What calu found on the machine it runs on (the checks of `calu doctor`)."))

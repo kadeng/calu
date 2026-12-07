@@ -75,7 +75,7 @@ def git(root: Path, *arguments: str) -> None:
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    """An empty project directory beside a directory that is outside of it."""
+    """Return an empty project directory beside a directory that is outside of it."""
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "secret.txt").write_text("secret")
     project = tmp_path / "project"
@@ -259,7 +259,7 @@ def test_a_read_returns_a_range_with_the_hash_of_the_whole_file(root: Path, tree
 
 
 def test_a_file_above_the_limit_is_refused_without_being_read(root: Path, tree: Tree):
-    """A sparse file of 33 MiB: the size is checked from the status, nothing is allocated."""
+    """The size of a sparse file of 33 MiB is checked from the status; nothing is allocated."""
     with open(root / "huge.bin", "wb") as sparse:
         sparse.truncate(33 * 1024 * 1024)
     state = tree.state("huge.bin")
@@ -395,7 +395,7 @@ def test_a_rename_never_replaces_an_existing_target(root: Path, tree: Tree):
 def test_without_hard_links_a_rename_checks_the_target_and_then_renames(
     root: Path, tree: Tree, monkeypatch: pytest.MonkeyPatch
 ):
-    """A file system without hard links: a target that exists is still never replaced."""
+    """On a file system without hard links, a target that exists is still never replaced."""
 
     def no_links(*_args: Any, **_kwargs: Any) -> None:
         raise PermissionError(1, "Operation not permitted")
@@ -452,7 +452,7 @@ def test_a_git_tree_is_listed_without_ignored_files_and_without_dot_git(root: Pa
     dirty = tree.listing("dirty")
     assert dirty.paths == ["link", "src/a.py", "untracked.txt"]
     assert dirty.missing == ["src/run.sh"]
-    # A selection: a directory, a file and a path at which nothing is.
+    # The selection names a directory, a file and a path at which nothing is.
     chosen = tree.listing("all", ["src", "untracked.txt", "nothing/here.txt"])
     assert chosen.paths == ["src/a.py", "src/run.sh", "untracked.txt"]
     assert chosen.missing == ["nothing/here.txt"]

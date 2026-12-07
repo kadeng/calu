@@ -1,11 +1,11 @@
 """A client as real root asks the user password once and keeps the login in memory (D249, D265).
 
 `calu attach --sudo` holds its database login (the user login, the role `calu_admin`) before
-it switches to the user's file identity; afterwards root's credential store is closed to it,
-and every database feature of the full-screen client runs with the held login, without a
-dialog. The test runs that part of the client in a process of its own (the switch lasts for
-the rest of a process), against the box's test server, whose owner is not a superuser (the
-case of a managed database).
+it switches to the user's file identity. Afterwards root's credential store is closed to it.
+Every database feature of the full-screen client runs with the held login, without a dialog.
+The test runs that part of the client in a process of its own, because the switch lasts for
+the rest of a process. It runs against the box's test server, whose owner is not a superuser
+(the case of a managed database).
 """
 
 import json
@@ -100,12 +100,13 @@ async def test_one_user_password_serves_every_database_feature_after_the_switch(
     """D249, D265: the user password is asked once, and the client holds `calu_admin`.
 
     `store`: the password opens root's `user` entry. `place-file`: root's store holds no
-    login, the place file names the database without a secret (root's calu set up with a
-    user password), and the database accepts the typed password for `calu_admin`. Either
-    way the client asks nothing again.
+    login. The place file names the database without a secret (root's calu was set up with a
+    user password), and the database accepts the typed password for `calu_admin`. Either way
+    the client asks nothing again.
 
-    Side effects (root box only): the test database's roles; a store and a place file
-    below `tmp_path`; a process that switches to the unprivileged uid.
+    Side effects (root box only): the test database's schema, roles and user password; a
+    saved instruction of the command checker and the honesty mode `track` in that database;
+    a store and a place file below `tmp_path`; a process that switches to the unprivileged uid.
     """
     owner = await connect(db_url)
     try:

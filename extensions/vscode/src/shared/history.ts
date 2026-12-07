@@ -18,9 +18,9 @@
  *
  * The first recorded turn that has an input or a step among the replayed ones is the boundary
  * (the same rule as `SessionModel.load_history` of calu's terminal client). An input is found
- * by Claude Code's id of the prompt if the turn has one and the replay has ids at all, else by
- * its text: by text alone, the same words in two turns ("continue") made the earlier turn the
- * boundary and dropped every turn between them. Of the boundary turn
+ * by Claude Code's id of the prompt when the turn has one and the replay has ids at all.
+ * Otherwise it is found by its text. By text alone, the same words in two turns ("continue")
+ * made the earlier turn the boundary and dropped every turn between them. Of the boundary turn,
  * only what the replay lacks is added: its inputs if none of them was replayed, and its steps
  * that were not replayed if no input was replayed.
  *
@@ -33,8 +33,9 @@
 import { shownDecision } from './decisions';
 
 /**
- * Most entries taken from the record; older turns are left out (see `History.omittedTurns`).
- * Claude's texts and thinking count too, so a long conversation needs thousands.
+ * At most this many entries are taken from the record; older turns are left out (see
+ * `History.omittedTurns`). Claude's texts and thinking count too, so a long conversation needs
+ * thousands.
  */
 export const MAX_HISTORY_ENTRIES = 4000;
 

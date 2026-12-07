@@ -227,7 +227,8 @@ async def test_calu_arc_runs_through_the_real_command_line(
 
 
 async def test_the_command_line_from_join_to_archive(db_url: str) -> None:
-    """Every action of `calu arc`, parsed by the real parser and carried out on the database."""
+    """The actions of `calu arc` from join to archive, parsed by the real parser and carried out
+    on the database. `msg` and `info` are tested in the next test."""
     owner = await connect(db_url)
     try:
         await setup(owner, db_url, "test:model")

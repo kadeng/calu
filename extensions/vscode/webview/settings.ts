@@ -156,7 +156,9 @@ const sectionsEl = el('div', 'sections');
 const emptyEl = el('div', 'empty', '', { testid: 'settings-empty' });
 
 /**
- * Build the page frame inside `#app` and wire the header controls.
+ * Build the page frame inside `#app` and wire the header controls. Also adds the window
+ * listeners for the find shortcut and the scroll, and a resize observer that sets the
+ * `--top-height` property of the document.
  *
  * @returns Nothing.
  */
@@ -452,7 +454,9 @@ function isModelKey(key: string): boolean {
 }
 
 /**
- * Show a failed request.
+ * Show a failed request. For a setting, the row rolls back to its last confirmed state when no
+ * other edit of the key is still open. A text field shows the refused text only in that case
+ * (see `failRow`).
  *
  * @param key A setting's key (roll the row back and show the message there), or "models",
  *   "rules", "status", "fix" or "load" (show it at the card or on top).

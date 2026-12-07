@@ -189,6 +189,14 @@ describe('questions of the agent', () => {
     cancelled = applyEvent(cancelled, ev('escalation.resolved', { escalation_id: 'q', decision: 'cancelled' }));
     expect(cancelled.escalations.q.status).toBe('cancelled');
   });
+
+  it('shows a declined question as denied, not as answered', () => {
+    let s = applyEvent(initialViewState(), request('q', { tool_name: 'AskUserQuestion', questions }));
+    s = applyEvent(s, ev('ui.decisionPending', { escalation_key: 'q' }));
+    s = applyEvent(s, ev('escalation.resolved', { escalation_id: 'q', decision: 'deny', note: 'The user denied this step.' }));
+    expect(s.escalations.q).toMatchObject({ status: 'deny', pending: false, note: null });
+    expect(s.escalations.q.answer).toBeUndefined();
+  });
 });
 
 describe('subagents', () => {
@@ -329,7 +337,7 @@ describe('attaching', () => {
     expect(t.items[MAIN].map((i) => (i.kind === 'assistant' ? i.text : ''))).toEqual(['Built.']);
   });
 
-  it('survives a result without members and ignores one without a session id', () => {
+  it('survives a snapshot and events of the wrong type, and ignores a result without a session id', () => {
     const s0 = initialViewState();
     expect(applyAttach(s0, {})).toBe(s0);
     const s = applyAttach(s0, { session_id: 'S', snapshot: 'x', events: 5 });

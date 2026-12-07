@@ -15,9 +15,9 @@
 
 The requests exist for an editor that works on a copy of the project and reaches the server over SSH
 only (`agent/records/notes/jetbrains-sync-spec.md`). A write of the editor is the user's own
-edit: no checker judges it. One lock serialises the writes and the scans of one bridge, so
-that the comparison with the base and the replacement have no other write of the bridge
-between them, and a scan never reports the bridge's own write a second time.
+edit: no checker judges it. One lock serialises the writes and the scans of one bridge.
+Between the comparison with the base and the replacement, no other write of the bridge
+runs, and a scan never reports the bridge's own write a second time.
 
 The watcher polls: every `poll_s` seconds (longer if a scan is slow, see
 `calu.ide.files.poll_interval`) it lists the files as a manifest would and compares size,
@@ -244,7 +244,10 @@ class FileSync:
             self._tree.session_excluded = self._session_excluded
 
     def session_event(self, method: str, params: Mapping[str, Any]) -> None:
-        """Take one event of the attached session. Side effect: may wake the watcher.
+        """Take one event of the attached session.
+
+        Side effect: updates the turn's held files, open tool calls and hints for the next
+        scan; wakes the watcher when `TurnFiles.event` says the files should be looked at.
 
         Args:
             method: The event's method.
@@ -345,6 +348,9 @@ class FileSync:
     def _emit(self, change: Change) -> None:
         """Queue one change for the subscriber; without a subscription nothing is kept.
 
+        Side effect: a skip of the same path that still waits to be reported is dropped,
+        because the change replaces it.
+
         Args:
             change: The change.
         """
@@ -405,9 +411,9 @@ class FileSync:
     async def _manifest(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.fs.manifest`: one page of the files with their hashes.
 
-        Side effects: the first page lists the files (git, or a walk); every page hashes
-        its files in a worker thread unless the hash cache knows them; a listing with
-        further pages is kept (`KEPT_LISTINGS` at most).
+        Side effects: the first page lists the files (git, with up to three git calls, or
+        a walk); every page hashes its files in a worker thread unless the hash cache
+        knows them; a listing with further pages is kept (`KEPT_LISTINGS` at most).
 
         Args:
             params: `scope` ("all" or "dirty"), `paths` (files or directories; an empty
@@ -415,7 +421,8 @@ class FileSync:
 
         Returns:
             `{head, files, skipped, missing, next_cursor}`; `missing` is filled on the
-            first page only.
+            first page only. A tracked file deleted from the working tree is listed by the
+            "all" scope but is in neither `files` nor `skipped`.
 
         Raises:
             RpcError: `INVALID_PARAMS`; `PATH_REFUSED` for an entry of `paths`;
@@ -560,8 +567,8 @@ class FileSync:
     async def _begin(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.fs.write.begin`: open a chunked upload; no file is changed.
 
-        Side effects: discards uploads that were idle too long; registers the upload and
-        starts the clean-up task.
+        Side effects: discards uploads that were idle too long and that no request holds;
+        registers the upload and starts the clean-up task.
 
         Args:
             params: `path`, `base_sha256`, `size` and `sha256` of the whole content,
@@ -767,7 +774,10 @@ class FileSync:
                 await anyio.to_thread.run_sync(temp.discard)
 
     async def _expire(self) -> None:
-        """Discard the uploads without a request for `upload_idle_s` seconds."""
+        """Discard the uploads that had no request for `upload_idle_s` seconds.
+
+        An upload that a request is working on now is kept, whatever its last request was.
+        """
         now = time.monotonic()
         for upload in list(self._uploads.values()):
             if now - upload.touched > self.upload_idle_s and not upload.lock.locked():
@@ -775,7 +785,7 @@ class FileSync:
                 await self._discard(upload)
 
     async def _clean_up(self, scope: anyio.CancelScope) -> None:
-        """Discard idle uploads until none is open; runs as a task.
+        """Discard idle uploads that no request holds, until none is open; runs as a task.
 
         Args:
             scope: The scope `close` cancels.
@@ -958,9 +968,10 @@ class FileSync:
 
         Side effects: holds the write lock; one listing, one `lstat` per file, and a read
         of every file whose signature changed. A changed file whose content is the known
-        one is not reported. A file that left the listing is reported as deleted only if
-        nothing is at its path any more. A listed path that is skipped now, and was not
-        skipped for the same reason at the scan before, is reported in `skipped`. The editor
+        one is not reported. A file that the scan no longer finds, whether it is deleted or
+        still listed, is reported as deleted only if nothing is at its path any more. A
+        listed path that is skipped now, and was not skipped for the same reason at the scan
+        before, is reported in `skipped`. The editor
         can then list it at once, without waiting for its next full comparison. Examples:
 
         - a new file above the size limit

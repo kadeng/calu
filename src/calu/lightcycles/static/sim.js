@@ -329,9 +329,9 @@ function safeTurn(game, p, range, toRight) {
 /**
  * Let a computer player decide for this frame: ride on, or turn (the original's
  * PlayerKI::React). It rates straight, left and right by the empty pixels within 19 pixels
- * plus a random bonus, turns where that is clearly better, turns at random now and then, and
- * looks 34 pixels far when nothing is clearly better. A turn must be better by half the net
- * number of turns already made that way, which works against riding in circles.
+ * plus a random bonus. It turns where that is clearly better, turns at random now and then,
+ * and looks 34 pixels far when nothing is clearly better. A turn must be better by half the
+ * net number of turns already made that way. This works against riding in circles.
  * @param {object} game The game; its random generator is used.
  * @param {object} p The computer player; its direction and counters may change.
  */
@@ -365,7 +365,7 @@ export function react(game, p) {
 
 /**
  * Change a player's KI values a little after its crash (the original's PlayerKI::die): the
- * size of the random bonus by -1, 0 or +1 and the chance of a random turn by up to 127.
+ * size of the random bonus by -1, 0 or +1 and the chance of a random turn by up to 128 either way.
  * @param {object} game The game; its random generator is used.
  * @param {object} p The player.
  */
@@ -451,7 +451,8 @@ export function drawFrame(game, value = FRAME_VALUE) {
 
 /**
  * Start a round (the original's StartGame and PreparePlayers): count the active players,
- * put every player on its start position, empty the field and draw the frame. Players with
+ * add one to each active player's number of games, reset the round's points, put every
+ * player on its start position, empty the field and draw the frame. Players with
  * an even index start at x 150 heading right, the others at x 650 heading left; players 1
  * and 2 face each other on one row, 3 and 4 on the next, 90 pixels lower, and so on.
  * @param {object} game The game.

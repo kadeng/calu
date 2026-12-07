@@ -62,7 +62,7 @@ export function joinPath(dir: string, name: string): string {
  * @param name The program's file name, e.g. "uv".
  * @param facts Facts about the machine.
  * @param homeDirs Directories below the home directory to try after PATH, each as path
- *   segments; default: `[".local", "bin"]`.
+ *   segments; default: `[[".local", "bin"]]`, i.e. `~/.local/bin`.
  * @returns The path of the first match and where it was found, or `undefined`.
  */
 export function findExecutable(

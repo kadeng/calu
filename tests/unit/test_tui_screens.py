@@ -1,15 +1,16 @@
 """The whole screen of the full-screen client as text, compared with stored pictures.
 
-Six scripted sessions at 120x36 and at 80x24: what every line of the terminal shows after the
-scenario has played. The stored pictures are the files `tests/unit/tui_screens/*.txt`; they
-are text, so a change of the layout shows up as a readable diff in review.
+The tests play six scripted sessions at 120x36 and at 80x24. Each picture is every line of the
+terminal after the scenario has played. The stored pictures are the files
+`tests/unit/tui_screens/*.txt`; they are text, so a change of the layout shows up as a readable
+diff in review.
 
-A deliberate change of the layout: run the tests once with `CALU_UPDATE_TUI_SCREENS=1`, which
-rewrites the files, and look at the diff (and at the pictures of
-`scripts/tui_screenshots.py`) before committing it.
+To change the layout on purpose, run the tests once with `CALU_UPDATE_TUI_SCREENS=1`, which
+rewrites the files. Then look at the diff (and at the pictures of `scripts/tui_screenshots.py`)
+before committing it.
 
-The colours are not in these files. `test_tui_more` checks that `NO_COLOR` draws greys only;
-here one test checks that the screen without colours holds the same text, which is what makes
+The colours are not in these files. `test_tui_more` checks that `NO_COLOR` draws greys only.
+Here one test checks that the screen without colours holds the same text. That is what makes
 it readable: every meaning is also a word or a sign.
 """
 
@@ -51,7 +52,7 @@ async def screen_text(scenario: str, size: tuple[int, int]) -> str:
         size: Terminal width and height.
 
     Returns:
-        The lines of the screen without trailing spaces, joined with newlines.
+        The lines of the screen without trailing spaces, each followed by a newline.
     """
     clock = Clock()
     session = FakeSession()

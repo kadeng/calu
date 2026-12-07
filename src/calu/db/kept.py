@@ -2,8 +2,8 @@
 
 Opening a connection is slow on purpose: calu's logins are stored with 300,000 SCRAM rounds
 (agent/records/PLAN.md D279), so that guessing a password at the database's port is slow.
-Measured on 2026-12-03, a login took about a second and a statement on an open connection a
-millisecond. A client that opens a connection for every request pays that second each time.
+Measured on 2026-12-03, a login took about a second and a statement on an open connection took
+a millisecond. A client that opens a connection for every request pays that second each time.
 
 `KeptConnection` holds the last connection and gives it to the next request:
 
@@ -18,7 +18,7 @@ One request uses the connection at a time; the others wait. A statement that was
 its connection is not sent again, because the caller cannot know whether it ran.
 
 The connection stays open until a request finds it dead or for another login, until
-`drop`, or until the process ends. `calu serve` and `calu web` hold theirs for as long.
+`drop`, or until the process ends. `calu serve` and `calu web` hold theirs as long as they run.
 """
 
 import logging
@@ -74,8 +74,9 @@ class KeptConnection:
             psycopg.OperationalError: What `work` raised when the connection failed; the
                 connection is dropped first.
             psycopg.InterfaceError: The same, for a connection that was closed under it.
-            Exception: Whatever else `open_connection` or `work` raise, unchanged; the
-                connection is then kept.
+            Exception: Whatever else `open_connection` or `work` raise, unchanged. When
+                `work` raises it, the connection stays kept; when `open_connection` raises
+                it, no connection is kept.
         """
         async with self._lock:
             conn = self._conn

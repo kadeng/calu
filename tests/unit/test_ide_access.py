@@ -36,7 +36,11 @@ OLD = {
 
 @pytest.fixture(autouse=True)
 def no_place_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the machine's place file (`/var/lib/calu/database.json`) out of every choice."""
+    """Keep the machine's place file (`/var/lib/calu/database.json`) out of every choice.
+
+    Args:
+        monkeypatch: Replaces `shared_login` and `db_place.read`.
+    """
     monkeypatch.setattr(access_module, "shared_login", lambda: None)
 
     def no_file(path: Path | None = None, owner: int = 0) -> Target:
@@ -47,7 +51,11 @@ def no_place_file(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def root_place(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let root's place file name db.example without a secret (`sudo calu setup` with a user
-    password)."""
+    password).
+
+    Args:
+        monkeypatch: Replaces `db_place.read`.
+    """
     place = Target.parse("postgresql://calu_admin@db.example:5432/calu")
     monkeypatch.setattr(access_module.db_place, "read", lambda path=None, owner=0: place)
 
@@ -68,7 +76,14 @@ def store_with(tmp_path: Path, **entries: str | None) -> CredentialStore:
 
 
 def text(login: Target | bytearray) -> str:
-    """Return a chosen login as its URL text, wiping a secret read from the store."""
+    """Return a chosen login as its URL text, wiping a secret read from the store.
+
+    Args:
+        login: A login object, or the secret bytes read from the store (wiped here).
+
+    Returns:
+        The login's URL text.
+    """
     if isinstance(login, bytearray):
         value = login.decode()
         wipe(login)
@@ -77,7 +92,14 @@ def text(login: Target | bytearray) -> str:
 
 
 def needs(error: NeedsPassword) -> str:
-    """Return the login a `NeedsPassword` error asks the password of."""
+    """Return the login a `NeedsPassword` error asks the password of.
+
+    Args:
+        error: The error, whose data holds the login under "needs".
+
+    Returns:
+        The name of the login.
+    """
     assert isinstance(error.data, dict)
     return error.data["needs"]
 
@@ -94,8 +116,8 @@ async def test_a_held_login_comes_first(tmp_path: Path):
 async def test_a_place_file_with_a_password_comes_before_the_user_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """An empty user password as root (`sudo calu setup --no-password`): the place file
-    publishes the user login, and nothing is asked."""
+    """As root, an empty user password (`sudo calu setup --no-password`) makes the place file
+    publish the user login, and nothing is asked."""
     shared = Target.parse("postgresql://calu_admin:published@db.example:5432/calu")
     monkeypatch.setattr(access_module, "shared_login", lambda: shared)
     access = Access(store_with(tmp_path, user="pw"))
@@ -168,7 +190,7 @@ async def test_the_logins_of_an_earlier_calu_give_the_no_database_message(
 async def test_with_only_roots_place_file_the_password_logs_in_as_calu_admin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """A user of root's calu: no entry of their own, so the editor asks; the typed password
+    """A user of root's calu has no entry of their own, so the editor asks. The typed password
     is the password of `calu_admin` at the place file's database, and nothing is stored."""
     root_place(monkeypatch)
     store = CredentialStore(tmp_path / "credentials.json", kdf=TEST_KDF)
@@ -184,7 +206,15 @@ async def test_with_only_roots_place_file_the_password_logs_in_as_calu_admin(
     assert logins.USER not in store
 
     async def is_user_password(place: Target, password: str) -> bool:
-        """Accept "the user password" only."""
+        """Accept "the user password" only.
+
+        Args:
+            place: The database the password is checked at; not used.
+            password: The typed password.
+
+        Returns:
+            Whether the password is "the user password".
+        """
         return password == "the user password"
 
     monkeypatch.setattr(access_module, "is_user_password", is_user_password)
@@ -213,11 +243,26 @@ async def test_no_login_at_all_is_no_database_with_the_setup_command(tmp_path: P
 
 
 def refusing_database(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """Make every connection fail as PostgreSQL refuses a password; return the logins tried."""
+    """Make every connection fail as PostgreSQL refuses a password; return the logins tried.
+
+    Args:
+        monkeypatch: Replaces `open_stored`.
+
+    Returns:
+        The list that the stand-in fills with each login it is asked to connect with.
+    """
     tried: list[Any] = []
 
     async def refuse(login: Any, start_local: bool = True) -> Any:
-        """Refuse the login as PostgreSQL does after its password was changed."""
+        """Refuse the login as PostgreSQL does after its password was changed.
+
+        Args:
+            login: The login to connect with; it is recorded in `tried`.
+            start_local: Ignored; it is only there to match `open_stored`.
+
+        Raises:
+            psycopg.OperationalError: Always.
+        """
         tried.append(login)
         raise psycopg.OperationalError('password authentication failed for user "calu_admin"')
 
@@ -226,7 +271,14 @@ def refusing_database(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 async def nothing(db: Any) -> None:
-    """The work of a request that never runs here."""
+    """The work of a request that never runs here.
+
+    Args:
+        db: The database the work would get.
+
+    Raises:
+        AssertionError: Always.
+    """
     raise AssertionError("the work ran although the connection was refused")
 
 
@@ -251,7 +303,7 @@ async def test_a_stored_login_the_database_refuses_is_called_outdated(
 async def test_a_typed_password_the_database_refuses_is_a_wrong_or_blank_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Only root's place file: the database checks the typed password itself."""
+    """There is only root's place file, so the database checks the typed password itself."""
     root_place(monkeypatch)
     refusing_database(monkeypatch)
     access = Access(CredentialStore(tmp_path / "credentials.json", kdf=TEST_KDF))

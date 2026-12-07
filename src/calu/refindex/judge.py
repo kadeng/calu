@@ -186,7 +186,7 @@ class MatchJudge:
         """Decide for each place whether it refers to `unit`.
 
         Side effects: model calls for the places without a kept answer; reads the files of
-        the places; keeps every yes and no in `cache`.
+        the places and of the unit; keeps every yes and no in `cache`.
 
         Args:
             unit: The unit.

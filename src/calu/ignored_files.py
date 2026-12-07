@@ -5,7 +5,7 @@ git ignores (`build/tool.py` with `build/` in `.gitignore`), and a later command
 the state would not see it. By default the honesty checks leave ignored files out
 (`honesty.exclude_ignored`, `calu.honesty.ExcludedFiles`), and nothing of this module's
 watching happens. With that setting off and `honesty.mode` "enforce", the session watches
-such a file (`HonestyState.watch`), so that it counts as unreviewed until it is judged
+such a file (`HonestyState.watch`). The file then counts as unreviewed until it is judged
 (`Session._watches_ignored`).
 
 This module gives the session three answers: whether git ignores a file (`is_ignored`; the
@@ -41,7 +41,7 @@ def written_paths(command: str, cwd: Path) -> set[Path]:
     """Return the paths that the shell parser says a command writes.
 
     Reads the file system as `calu.checkers.shell.parse_command` does (it resolves links and
-    expands globs); writes nothing. Never raises for any input text.
+    expands globs); writes nothing.
 
     Args:
         command: The command line.
@@ -51,6 +51,9 @@ def written_paths(command: str, cwd: Path) -> set[Path]:
         Every resolved candidate of each path of kind "write" (`ShellPath.kind`): a redirect
         target, an argument of a writing command such as `sed -i`, `tee` or `cp` (sources
         included), an option value. A path the parser cannot resolve is left out.
+
+    Raises:
+        UnicodeEncodeError: If the command holds a lone surrogate, which has no UTF-8 encoding.
     """
     return {
         path

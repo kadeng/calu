@@ -2,11 +2,12 @@
 
 Every scenario file refers to this one. Read `README.md` first: it holds the safety rules.
 
-The shell functions `sc_*` and the fixtures below are new and untested: their author ran
-none of them. Only their pattern is taken from existing scripts
-(`scripts/manual/worktrees_l.sh`, `uitest/setup-real.sh`): the project setup, the `psql`
-queries, tmux for a session. Expect to correct some lines in the first scenario. Fix a line
-that fails and say so in the run's record.
+The shell functions `sc_*` and the fixtures below were written before any run. The run of
+the "UI scripted" scenarios on 2026-12-06 corrected some of them. The corrections are in
+`agent/ui-test/results-ui-scripted.md`. The live helpers
+`sc_start` to `sc_end` are still unrun with a real backend. Their pattern is taken from
+existing scripts (`scripts/manual/worktrees_l.sh`, `uitest/setup-real.sh`). Fix a line that
+fails and say so in the run's record.
 
 ## 1. Where things run
 
@@ -27,6 +28,11 @@ X() { docker exec -u cua -e HOME=/home/cua calu-uitest-3 bash -lc "$1"; }   # no
 line is cut off after 120 seconds. Keep each call short, and let long work run in tmux
 inside the desktop.
 
+Observed in the run of 2026-12-06: a `pkill -f PATTERN` inside `X '…'` or `$D shell '…'`
+killed its own shell (exit 143). The pattern is on the command line of the `bash -lc` that
+carries it, so `pkill -f` and `pgrep -f` match that shell too. Write the pattern so that it does not match itself: put
+one letter in brackets, for example `pkill -f 'chromium-pan[e]'` or `pgrep -af 'calu we[b]'`.
+
 ## 2. The two backends
 
 **Scripted (default, no model, no key):**
@@ -38,9 +44,58 @@ $D shell 'bash /workspace/calu/uitest/setup-demo.sh --no-vscode'
 
 The first message of a session picks the script: `scenario: tour`, `subagents`, `swarm`,
 `stop`, `queue`, `levels`, `edge`, `many`, `escalations`, `bidi`, `tall`, `nousage`,
-`honesty`, `graph`, `rule`, `tasks`. The fake checkers decide by the markers
+`honesty`, `graph`, `rule`, `tasks`. A fork's first message picks the script too. The
+scripted runner is new for every run. The fake checkers decide by the markers
 `# calu:allow`, `# calu:deny`, `# calu:escalate` in a scripted command. No scripted
-scenario plays a git worktree (to confirm by the executor in `uitest/fake_server.py`).
+scenario of `uitest/fake_server.py` plays a git worktree (confirmed on 2026-12-06).
+
+Known from the run of 2026-12-06: D4, the fake reviewer answers a "units" honesty review in
+the old file-batch shape, so every scripted review fails while `honesty.judging` is "units";
+see agent/ui-test/results-ui-scripted.md.
+
+Known from the run of 2026-12-06: D1, a session that calu stopped keeps its slot in
+`calu serve`, so after about ten starts in one directory no session starts until the server
+is restarted; see agent/ui-test/results-ui-scripted.md. Restart the scripted server when
+that refusal shows: `bash /workspace/calu/uitest/setup-demo.sh --no-vscode`.
+
+**Stored settings.** Observed in the run of 2026-12-06: `calu config get KEY` printed `{}`
+for a key that is not set. It does not show the default. Read the values in force with:
+
+```bash
+calu config list | grep -E '^(honesty\.(mode|judging)|claude\.(report_verbosity|effort|model)) '
+```
+
+**Stopping a session.** Observed in the run of 2026-12-06: the VSCode session menu, the
+pane's session menu and the command palette had no stop entry. Stop the session that runs
+in a directory from a shell:
+
+1. `cd` into the directory.
+2. Run `calu attach --plain`.
+3. Type `/shutdown`.
+
+In tmux: `tmux new-session -d -s stopper -c ~/work/demo 'calu attach --plain'`, then
+`tmux send-keys -t stopper -l /shutdown; tmux send-keys -t stopper Enter`.
+
+**A second VSCode client on one folder.** Observed in the run of 2026-12-06: a second
+window of the same VSCode profile could not load the calu webview in the desktop ("Could not register service worker:
+InvalidStateError"). Use a second profile:
+
+```bash
+UITEST_VSCODE_DATA=$HOME/.vscode-w2 uitest-code --install-extension /share/calu.vsix
+UITEST_VSCODE_DATA=$HOME/.vscode-w2 uitest-code --new-window ~/work/demo
+```
+
+The web chat pane is a working second client too.
+
+**The web chat pane.** The desktop has `/usr/bin/chromium` and `/usr/bin/firefox`.
+
+1. Set the web password once: `calu web --set-password`. Observed in the run of
+   2026-12-06: `calu web` refused to start before that. An empty password needs a typed
+   `yes`.
+2. Start `calu web` in a tmux session of the desktop.
+3. Start the browser:
+   `chromium --no-first-run --user-data-dir=/tmp/chromium-pane "http://calu.localhost:8800/pane#dir=/home/cua/work/demo"`.
+4. Stop both afterwards. The password file `~/.config/calu/web-password.json` stays.
 
 **Real (Claude Code and checkers on Haiku; costs money on every step):**
 
@@ -96,11 +151,11 @@ sc_start() {
     local dir="$1" name="$2" prompt="${3:-}"; shift 3 2>/dev/null || shift $#
     tmux new-session -d -s "$name" -x 220 -y 50 -c "$dir" \
         "calu start --plain ${prompt:+--prompt-file $prompt} $* ."
-    tmux pipe-pane -o -t "=$name" "cat >> $SC/$name.log"
+    tmux pipe-pane -o -t "$name" "cat >> $SC/$name.log"
 }
 
 # Type one line into the line client: a message for Claude or a slash command.
-sc_say() { tmux send-keys -t "=$1" -l "$2"; tmux send-keys -t "=$1" Enter; }
+sc_say() { tmux send-keys -t "$1" -l "$2"; tmux send-keys -t "$1" Enter; }
 
 # Wait until the session's log matches a regular expression. $1 name, $2 regex, $3 seconds.
 sc_wait() { local i; for i in $(seq "$3"); do grep -Eq "$2" "$SC/$1.log" && return 0; sleep 1; done; return 1; }
@@ -125,15 +180,22 @@ sc_steps() {
 }
 
 # End a session and its tmux window.
-sc_end() { sc_say "$1" "/shutdown"; sleep 3; tmux kill-session -t "=$1" 2>/dev/null; true; }
+sc_end() { sc_say "$1" "/shutdown"; sleep 3; tmux kill-session -t "$1" 2>/dev/null; true; }
 
 # Count tracebacks in the server's logs; compare before and after a scenario.
 sc_tracebacks() { cat /tmp/calu-real-server.log ~/.local/state/calu/log/serve.log 2>/dev/null | grep -c Traceback; }
 ```
 
-The column names in `sc_steps` are those `worktrees_l.sh collect` reads. To confirm by the
-executor: that `calu start --plain` in a tmux window keeps reading lines after its first
-turn (test-plan AB and AD used the line client in tmux).
+The column names in `sc_steps` are those `worktrees_l.sh collect` reads. Observed in the
+run of 2026-12-06: `calu start --plain` in a tmux window kept reading lines after its first
+turn (`/honesty` and `/shutdown` worked).
+
+The tmux targets have no `=` prefix. Observed in the run of 2026-12-06: `-t "=name"` failed
+for `pipe-pane` and `capture-pane` ("can't find pane"); a plain `-t name` worked. The tmux
+manual says that a plain name matches by prefix when no session has that exact name. No run
+has shown it. No session name of a
+scenario may be the beginning of another one's name. End each scenario's sessions with
+`sc_end` before the next scenario, so that a line for an ended `pc1` cannot reach `pc11b`.
 
 Decide an escalation from a shell, not by a click:
 `calu escalations`, `calu escalation N`, `calu resolve N allow`, `calu resolve N deny --note "text"`.
@@ -297,7 +359,7 @@ with the path filled in):
 
 | Where | How | What it shows |
 |---|---|---|
-| the chat | `tail -n 60 /tmp/sc/NAME.log`, `tmux capture-pane -p -t =NAME -S -200` | Claude's text, each tool call with its decision and reason, `log` lines of calu |
+| the chat | `tail -n 60 /tmp/sc/NAME.log`, `tmux capture-pane -p -t NAME -S -200` | Claude's text, each tool call with its decision and reason, `log` lines of calu |
 | the honesty state | `sc_say NAME /honesty` | baseline, marks, unreviewed files, code to judge again, the worktrees of the state |
 | the database | `sc_steps DIR` | steps with decision and reason, checker runs, escalations, the session row with `settings` |
 | the herd | `calu sessions`, `calu sessions --all`, `calu escalations` | state of every session |

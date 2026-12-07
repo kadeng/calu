@@ -10,8 +10,9 @@ is twice that; default 0.5), CALU_FUZZ_REPETITIONS (runs per scheme in the compa
 default 3), CALU_FUZZ_TIMELINE (a CSV path for the timeline of the first test).
 
 The tests run threads of this process only and print their reports (counts and timings) to
-stdout; `tests/fuzz/locking_harness.py` explains the numbers. They write the timeline CSV when
-CALU_FUZZ_TIMELINE names one, and the file backend's state below pytest's `tmp_path`.
+stdout; `tests/fuzz/locking_harness.py` explains the numbers. The first test writes the timeline
+CSV when CALU_FUZZ_TIMELINE names one. The file-backend test keeps the lock state below pytest's
+`tmp_path`.
 """
 
 import os
@@ -63,11 +64,12 @@ def load(base: LoadConfig) -> LoadConfig:
 
 
 def test_random_load_breaks_no_rule() -> None:
-    """All operation types, batches of parallel calls whose checks finish out of order, the
-    owner's edit/command/edit batches, withdrawn and cancelled calls, invalid arguments, probes
-    of owners and tickets, releases from another thread, short timeouts: no cycle in the
-    wait-for graph, no stall that only a timeout ended, no overlap, no break of an agent's issue
-    order, every probe refused, no lock, owner or ticket left after the run."""
+    """The run covers every operation type, batches of parallel calls whose checks finish out of
+    order, the owner's edit/command/edit batches, withdrawn and cancelled calls, invalid
+    arguments, probes of owners and tickets, releases from another thread and short timeouts.
+    It checks that no cycle forms in the wait-for graph, that no stall ends only by a timeout,
+    that no two calls overlap, that no agent's calls break their issue order, that every probe
+    is refused, and that no lock, owner or ticket is left after the run."""
     report = fuzz(RWLockingScheme, load(FUZZ), SEED, SECONDS, os.environ.get("CALU_FUZZ_TIMELINE"))
     print(f"\n{report.text()}")
     assert report.problems() == []
@@ -92,10 +94,10 @@ def test_random_load_on_the_file_backend_breaks_no_rule(tmp_path: Path) -> None:
 
 
 def test_a_load_of_commands_in_several_worktrees_never_deadlocks() -> None:
-    """Commands only, many in two worktrees or writing outside: the load on which the wrong
-    lock orders below deadlock at once. A few timeouts from waiting in line can occur in this
-    extreme mix (a command that writes outside holds its worktree while it waits for every
-    running command); none of them may end a deadlock."""
+    """The load has commands only, many in two worktrees or writing outside. The wrong lock
+    orders below deadlock at once under this load. A few timeouts from waiting in line can occur
+    in this extreme mix (a command that writes outside holds its worktree while it waits for
+    every running command); none of them may end a deadlock."""
     report = fuzz(RWLockingScheme, load(DEADLOCK_PRONE), SEED, SECONDS)
     print(f"\n{report.text()}")
     assert report.problems() == []
@@ -117,8 +119,8 @@ def test_the_fuzzer_finds_the_deadlocks_of_a_wrong_lock_order(
 
 @pytest.mark.parametrize("wrong", [NoEditLocksScheme, SharedCommandsScheme, NoIssueOrderScheme])
 def test_the_fuzzer_finds_the_violations_of_a_wrong_scheme(wrong: type[RWLockingScheme]) -> None:
-    """A scheme that leaves out a lock or weakens one to shared lets calls overlap, and one
-    that ignores the issue order lets a call overtake an earlier call of its agent; the run
+    """A scheme that leaves out a lock, or weakens one to shared, lets calls overlap. A scheme
+    that ignores the issue order lets a call overtake an earlier call of its agent. The run
     must count them."""
     report = fuzz(wrong, load(FUZZ), SEED, min(SECONDS, 5))
     print(f"\n{report.text()}")

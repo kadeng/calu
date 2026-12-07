@@ -10,9 +10,11 @@
     ide.sessions          ──► sessions_view        ──► calu.herd, Claude Code's transcripts
     ide.attach            ──► pick_session         ──► calu.herd.sessions
 
-Every function takes an open connection (`calu.ide.access.Access` opens it with the login
-the request may use) and knows nothing about JSON-RPC framing; the errors an editor has to
-tell apart are raised as `RpcError` with the codes below.
+The functions that read or write the database take an open connection (`calu.ide.access.Access`
+opens it with the login the request may use). `pick_session` and `session_json` work on rows
+already read, and `_json`, `_field_of`, `_kind` and `_within` need no connection. None of them
+knows JSON-RPC framing; the errors an editor has to tell apart are raised as `RpcError` with
+the codes below.
 """
 
 import getpass
@@ -257,7 +259,8 @@ async def set_all_models(db: Db, model: str, effort: str | None, project: str | 
         for every definition row whose model was changed.
 
     Raises:
-        admin.AdminError: If the project does not exist or a value is refused.
+        admin.AdminError: If the project does not exist, a value is refused, or removing a
+            setting leaves settings that do not fit the configuration.
         psycopg.Error: On database errors.
     """
     before = {row.name: row.model for row in await admin.checkers(db)}
@@ -286,8 +289,8 @@ async def set_role_model(db: Db, role: str, model: str, project: str | None) -> 
 
     Raises:
         RpcError: `INVALID_PARAMS` if the role is unknown.
-        admin.AdminError: If the project or the checker does not exist or the value is
-            refused.
+        admin.AdminError: If the project or the checker does not exist, the value is refused,
+            or removing the role's setting leaves settings that do not fit the configuration.
         psycopg.Error: On database errors.
     """
     if role.startswith(CHECKER_ROLE):

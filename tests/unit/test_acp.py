@@ -41,8 +41,8 @@ class FakeCalu:
 class Editor:
     """The ACP client side of the pipe.
 
-    One pump task reads every line, so that a test may wait for a response and for an inbound
-    request at the same time; without it two readers would race for the same line.
+    One pump task reads every line. A test may then wait for a response and for an inbound
+    request at the same time. Without the pump, two readers would race for the same line.
     """
 
     def __init__(self, to_agent: Any, from_agent: Any) -> None:
@@ -257,8 +257,8 @@ async def test_a_prompt_becomes_a_chat_message_and_ends_with_the_turn() -> None:
 
 
 async def test_a_prompt_stays_open_while_background_tasks_run() -> None:
-    """D159: ACP streams updates only during a prompt turn, and Claude Code continues by itself
-    when background tasks finish (D158), so the prompt is answered after that follow-up turn."""
+    """D159: ACP streams updates only during a prompt turn. Claude Code continues by itself
+    when background tasks finish (D158). So the prompt is answered after that follow-up turn."""
     calu = FakeCalu({"state.get": {"state": "idle", "calu_session_id": "s1"}})
     answers: list[dict] = []
 
@@ -631,11 +631,12 @@ async def test_a_line_that_is_not_json_does_not_end_the_connection() -> None:
 
 
 async def test_the_adapter_serves_a_real_session_over_the_real_protocol(tmp_path: Path) -> None:
-    """End to end except for stdio: a real session, a real WebSocket, a scripted Claude.
+    """The test runs end to end except for stdio: a real session, a real WebSocket and a
+    scripted Claude.
 
-    The step carries the fake checker's escalate marker, so the whole chain runs: Claude asks
-    for a tool call, the checker escalates, the editor is asked for permission, its answer
-    becomes a calu decision, the step runs and the prompt turn ends.
+    The step carries the fake checker's escalate marker. So the whole chain runs: Claude asks
+    for a tool call, the checker escalates, and the editor is asked for permission. Its answer
+    becomes a calu decision, the step runs, and the prompt turn ends.
     """
     turns = [
         [
@@ -966,12 +967,13 @@ async def test_a_mode_change_by_another_client_reaches_the_editor_in_both_apis()
 async def test_a_mode_set_in_the_editor_reaches_a_real_session_and_comes_back(
     tmp_path: Path,
 ) -> None:
-    """End to end except for stdio: the mode travels ACP -> calu -> session -> event -> ACP.
+    """The test runs end to end except for stdio: the mode travels ACP -> calu -> session ->
+    event -> ACP.
 
     The editor sets a boolean config option. The adapter turns it into `auto_escalate.set` on
-    the real WebSocket protocol, the session applies it and announces `auto_escalate.changed` to
-    all its clients, and the adapter turns that back into both ACP notifications -- so what the
-    editor shows comes from the session, not from the adapter's own hope.
+    the real WebSocket protocol. The session applies it and announces `auto_escalate.changed`
+    to all its clients. The adapter turns that back into both ACP notifications. So what the
+    editor shows comes from the session, not from what the adapter assumed.
     """
     async with served(tmp_path) as run:
         to_agent_send, to_agent_receive = anyio.create_memory_object_stream[str](100)

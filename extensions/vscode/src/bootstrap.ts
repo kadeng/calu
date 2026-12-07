@@ -15,7 +15,7 @@
  *
  * Process output goes to the "calu" output channel; a progress notification shows the running
  * step. The root installation that `calu serve --sudo` needs is only shown as a command
- * (`showRootInstall`): it needs sudo and is never run by the extension.
+ * (`showRootInstall`). It needs sudo, and the extension never runs it.
  */
 
 import { execFile, spawn } from 'node:child_process';

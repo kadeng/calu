@@ -6,6 +6,8 @@ import { HISTORY_START_TEXT, MAIN, applyEvent, applyEvents, initialViewState, ow
 /**
  * Shorthand for a reducer event.
  *
+ * @param method The event's method.
+ * @param params The event's parameters; none by default.
  * @returns The event.
  */
 function ev(method: string, params: Record<string, unknown> = {}): ViewEvent {
@@ -15,6 +17,9 @@ function ev(method: string, params: Record<string, unknown> = {}): ViewEvent {
 /**
  * Build what a replay covers.
  *
+ * @param uuids The prompt ids the replay holds.
+ * @param inputs The texts of the inputs the replay holds.
+ * @param toolUseIds The ids of the tool calls the replay holds.
  * @returns The sets of `Covered`.
  */
 function covered(uuids: string[] = [], inputs: string[] = [], toolUseIds: string[] = []): Covered {
@@ -180,6 +185,7 @@ describe('ui.history', () => {
   /**
    * Build the state of a forked session: attached, with the events of its own turn 3.
    *
+   * @param events The events the session sent after the attach.
    * @returns The state.
    */
   function forked(events: ViewEvent[]): ViewState {
@@ -201,8 +207,8 @@ describe('ui.history', () => {
     expect(main[1]).toMatchObject({ kind: 'user', text: 'read the greeter', turn: 1, uuid: 'u1', stored: true, source: 'user' });
     expect(main[4]).toMatchObject({ kind: 'assistant', text: 'It greets.', stored: true });
     expect(main[5]).toMatchObject({ kind: 'turn', stored: true, costUsd: null });
-    // The session's own items follow, numbered as the conversation numbers its turns: the
-    // view counted "and commit" as its turn 1, the conversation has it as turn 3.
+    // The session's own items follow. They are numbered as the conversation numbers its turns:
+    // the view counted "and commit" as its turn 1, the conversation has it as turn 3.
     expect(live.items[MAIN][0]).toMatchObject({ kind: 'user', turn: 1 });
     expect(main[9]).toMatchObject({ kind: 'user', text: 'and commit', uuid: 'u3', turn: 3 });
     expect(main[10]).toBe(live.items[MAIN][1]);

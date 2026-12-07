@@ -15,12 +15,12 @@ import org.junit.jupiter.api.Test
  * @param uuids Ids of the replayed user messages.
  * @param inputs Trimmed texts of the replayed user messages.
  * @param toolUseIds Ids of the replayed tool calls.
- * @return The sets of `Covered`.
+ * @return A `Covered` that holds these three sets.
  */
 private fun covered(uuids: List<String> = emptyList(), inputs: List<String> = emptyList(), toolUseIds: List<String> = emptyList()): Covered =
     Covered(uuids = uuids.toSet(), inputs = inputs.toSet(), toolUseIds = toolUseIds.toSet())
 
-/** Three recorded turns: two inherited by a fork (their steps are in the turn records only), one of the session itself. */
+/** The history of session s2 has three recorded turns. Two are inherited by a fork (their steps are only in the turn records); one belongs to s2 itself. */
 private val HISTORY: JsonObject = jo(
     "calu_session_id" to "s2",
     "claude_session_id" to "c2",

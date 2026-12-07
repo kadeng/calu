@@ -201,6 +201,12 @@ export type WebviewMessage =
   | { type: 'forkBefore'; turn: number; uuid?: string }
   /** Start a new session from a copy of the whole attached conversation. */
   | { type: 'forkConversation' }
+  /**
+   * `/start [conversation id]`: take a conversation up again in a new session in this folder
+   * (`ide.start {kind: "resume"}`), as `/start` of the terminal clients does. Without
+   * `claudeSessionId` it is the conversation of this chat.
+   */
+  | { type: 'startConversation'; claudeSessionId?: string }
   /** Take back the session request that waits for the server (`state.starting`). */
   | { type: 'cancelStart' }
   /** Change `honesty.mode` of the attached conversation (`conversation_settings.set`). */
@@ -348,6 +354,17 @@ const BARE_TYPES = [
 ] as const;
 
 /**
+ * Tell whether a value is a Claude Code conversation id, a UUID, as `calu serve` accepts it
+ * for a resume.
+ *
+ * @param value Any value.
+ * @returns True for a string of the form 8-4-4-4-12 hexadecimal digits.
+ */
+export function isConversationId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value);
+}
+
+/**
  * Validate the `images` member of a `send` message.
  *
  * @param raw Any JSON value.
@@ -445,6 +462,9 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
     case 'switchSession':
     case 'renameSession':
       return text(m.sessionId) ? { type: m.type, sessionId: m.sessionId } : undefined;
+    case 'startConversation':
+      if (m.claudeSessionId === undefined) return { type: 'startConversation' };
+      return isConversationId(m.claudeSessionId) ? { type: 'startConversation', claudeSessionId: m.claudeSessionId } : undefined;
     case 'editChecker': {
       const name = optional(m.name);
       const route = optional(m.route);

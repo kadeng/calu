@@ -444,3 +444,13 @@ checker still judges, as a whole, a file that edit calls explain. So the honesty
 not depend on the attribution. Tests: `tests/unit/test_write_log.py`,
 `tests/unit/test_write_attribution.py`. Not measured: whether a real Claude Code subagent
 reads `additionalContext` of its PreToolUse.
+
+Added 2026-12-06 (scenario SG5): rule 3a, between rules 3 and 4a. `Session.human_diff`
+(`human_diffs.add`, sent after a save by VSCode and by the chat pane's host) enters the hash
+of the saved file in the write log (`WriteLog.user_saved`) when the file holds the reported
+text, whatever the settings. A change whose content equals a save reported after the
+command's check began is the person's (`Cause.USER_SAVE`). Rule 3a needs the command's
+record. It is checked by nobody, no agent gets a remark, and one `log` line names it. Not
+covered: a save through the file sync of `calu ide` (`files.user_edit` comes before the
+write), and a save reported only after the look has attributed the change: that change was
+checked by the rule that decided then.

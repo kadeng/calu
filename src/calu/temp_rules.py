@@ -17,8 +17,8 @@ to allow such a step only where that setting is off.
 
 The table `temporary_rules` (migrations 0002 and 0003) enforces the limits too, so a client
 that skips this module cannot store a rule of eight days. Adding and removing go through the
-user login (`calu_admin`), which Claude does not have; the audit trigger records each change
-and announces it as `config_changed`, so a running session reads its rules again.
+user login (`calu_admin`), which Claude does not have. The audit trigger records each change and
+announces it as `config_changed`. A running session then reads its rules again.
 
 Nothing here tells Claude which rules are active (the owner's decision, 2026-11-26).
 """
@@ -110,7 +110,8 @@ class TemporaryRule:
                 None for a rule known to count (one just added, or a list of active ones).
 
         Returns:
-            "#<id>  <scope>  until <local time>  <text>". A removed rule has
+            "#<id>  <where>  until <local time>  <text>", where `where` names the scope as
+            `where` does. A removed rule has
             "removed, was until <local time>" in place of "until"; a rule that expired
             before `now` has "expired <local time>".
         """
@@ -354,9 +355,9 @@ async def active(
 async def for_project(conn: psycopg.AsyncConnection, project_id: int | None) -> list[TemporaryRule]:
     """Read the rules that may apply to a session of one project, for `ConfigStore.load`.
 
-    The session itself leaves out the rules of other conversations (`applies_to`) and those
-    that expire later (`prompt_part`): it reads this list when the settings change, not before
-    every check.
+    The session itself leaves out the rules of other conversations (`applies_to`) and the rules
+    that have expired since they were read (`prompt_part`): it reads this list when the settings
+    change, not before every check.
 
     Args:
         conn: A connection the caller holds; it is used as it is (no lock, no transaction).

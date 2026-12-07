@@ -311,7 +311,8 @@ class Target(_Model):
         """Where the database is, for messages.
 
         Returns:
-            `host:port/dbname` with what the record names; never a secret.
+            `host:port/dbname` with what the record names, and libpq's defaults for what it
+            does not name (localhost, 5432, the user as database); never a secret.
         """
         host = self.conninfo.get("host", "localhost")
         port = self.conninfo.get("port", "5432")
@@ -382,7 +383,7 @@ class Target(_Model):
         """Return a representation without the password.
 
         Returns:
-            The variant, the role and the place.
+            The variant, the role, the place and the login method (`password` or `rds-iam`).
         """
         return f"Target({self.variant}, {self.user}@{self.place}, {self.auth.method})"
 
@@ -405,7 +406,7 @@ def from_fields(
     IAM authentication always gets `verify-full`, because the token is sent as a password.
 
     A password login to a host other than this machine also gets `require_auth=scram-sha-256`
-    and, where TLS is used, `channel_binding=require` (D279): without them a machine in the
+    and, where TLS is used, `channel_binding=require` (D279). Without them, a machine in the
     middle that presents any certificate could ask for the password in clear text and read
     it, or relay a SCRAM login. Where an existing server's configuration refuses them, `calu
     setup` keeps the server's own method only after a person agreed (`Target.with_server_auth`).

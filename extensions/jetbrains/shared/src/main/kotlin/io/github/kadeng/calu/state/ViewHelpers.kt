@@ -214,8 +214,8 @@ data class AnswerChoice(val labels: List<String>, val text: String)
  * @param choices Per question (same index) the chosen option labels and/or a free text; a
  *   `null` or missing entry counts as no answer.
  * @return For one question the answer alone; for several, one line "<header or question>:
- *   <answer>" per question. Chosen labels are joined with ", "; a free text is appended after
- *   them. "" if nothing was chosen or written.
+ *   <answer>" per question, with "(no answer)" for a question without one. Chosen labels and
+ *   the trimmed free text are joined with ", ". "" if nothing was chosen or written.
  */
 fun formatAnswer(questions: List<QuestionView>, choices: List<AnswerChoice?>): String {
     val answers = questions.indices.map { i ->
@@ -267,7 +267,7 @@ fun parseHonesty(raw: JsonElement?): HonestyInfo? {
 /**
  * The summary of a code honesty state for a header chip (result of `honestyChip`).
  *
- * @property kind "off" (mode off or unknown), "clean", "review" (a review runs) or "open"
+ * @property kind "off" (mode "off", empty, or no state), "clean", "review" (a review runs) or "open"
  *   (marks, unreviewed files or a required review).
  * @property label A short text such as "Honesty: 2 marks, 3 unreviewed"; "" for "off".
  */

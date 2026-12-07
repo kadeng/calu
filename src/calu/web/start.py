@@ -11,9 +11,9 @@ See agent/records/PLAN.md D270 (the owner's request of 2026-11-24).
 
 What may happen on disk is bounded twice. Every folder is checked against the server's projects
 directory with the server's own rule (`calu.projects_dir.served_path`: below it, no hidden
-part), before and after it is made. And the web interface does its file access as the user it
-works for (`calu web --sudo`, `calu serve --web`: `calu.asuser.enter`), so a folder or a clone
-belongs to that user and goes only where that user may write; `git` runs as that user too
+part), before and after it is made. The web interface does its file access as the user it
+works for (`calu web --sudo`, `calu serve --web`: `calu.asuser.enter`). So a folder or a clone
+belongs to that user and goes only where that user may write. `git` runs as that user too
 (`calu.asuser.child`).
 
 A clone takes `https://`, `ssh://` and `user@host:path` addresses only: git's other transports

@@ -286,10 +286,11 @@ export type ParsedValue = { ok: true; value: unknown } | { ok: false; message: s
  * @param row The row's view (`control`, `choices`, `integer`, `nullable`).
  * @param input The control's content: a boolean for "toggle", else its text.
  * @returns `{ok: true, value}`: a boolean ("toggle"), a number ("number"), a list of the
- *   non-empty trimmed lines ("list"), the parsed JSON ("json"), else the text; `null` for an
- *   empty input of a nullable setting. `{ok: false, message}` for a number that is not one, a
- *   decimal where a whole number is needed, a value outside `choices`, invalid JSON, or an
- *   empty input of a "number" setting that cannot be empty.
+ *   non-empty trimmed lines ("list"), the parsed JSON ("json"), the text as it was entered
+ *   ("markdown"), else the trimmed text; `null` for an empty input of a nullable setting, except
+ *   a list. `{ok: false, message}` for a number that is not one, a decimal where a whole number
+ *   is needed, a value outside `choices`, invalid JSON, or an empty input of a "number" or
+ *   "json" setting that cannot be empty.
  */
 export function parseControlValue(
   row: Pick<SettingsRowView, 'control' | 'choices' | 'integer' | 'nullable'>,
@@ -354,9 +355,9 @@ export interface SetupItem {
  * Turn the findings of `ide.status` into the rows of the Setup card.
  *
  * @param findings The findings (untrusted shape: entries without a string `name` are dropped).
- * @returns One item per finding in the given order. A missing `claude` gets the fix "How to
- *   install Claude Code" (the extension never installs it); a finding named `calu` that is not
- *   ok gets "Update calu"; other findings get no button.
+ * @returns One item per finding, in the given order. A finding named `claude` that is not ok
+ *   gets the fix "How to install Claude Code", because the extension never installs it. A
+ *   finding named `calu` that is not ok gets "Update calu". Other findings get no button.
  */
 export function setupItems(findings: readonly Finding[] | undefined | null): SetupItem[] {
   if (!Array.isArray(findings)) return [];

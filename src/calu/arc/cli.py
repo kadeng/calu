@@ -213,7 +213,10 @@ async def report(db: Db, args: argparse.Namespace, user: str) -> str:
 
     Side effects: the writing actions change ARC's tables as the user login, recorded as
     `cli:<user>`; `say`, `msg`, `join` and `topic` may join the person into the channel.
-    `info --set` replaces a member's information; `info` without it only reads.
+    A join opens an archived channel again, so `say`, `msg`, `join` and `topic` on an
+    archived channel reopen it first. `info --set` replaces a member's information; `info`
+    without it only reads.
+    `archive` takes every open member out of the channel as well as archiving it.
 
     Args:
         db: The connection, with the user login.

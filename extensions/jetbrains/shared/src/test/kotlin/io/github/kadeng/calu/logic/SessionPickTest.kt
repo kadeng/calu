@@ -22,7 +22,7 @@ class SessionPickTest {
      */
     private fun obj(text: String): JsonObject = CaluJson.parseToJsonElement(text) as JsonObject
 
-    /** An `ide.sessions` result: one session elsewhere, one in the workspace, two stored conversations. */
+    /** The `ide.sessions` result: one session elsewhere, one in the workspace, two stored conversations. */
     private val sessions = obj(
         """
         {

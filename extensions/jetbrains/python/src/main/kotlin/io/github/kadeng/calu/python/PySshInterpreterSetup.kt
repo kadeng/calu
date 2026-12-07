@@ -10,8 +10,9 @@
  *     ProjectJdkTable           a Python SDK on that target; the project's and its modules' SDK
  *
  * This is the shape PyCharm 2026.3 itself creates in Add Interpreter | On SSH ("ssh/web-deployment"
- * target with a deployment server). Automatic upload stays off: calu's synchronisation (or the
- * user's own) keeps the two copies equal, and a second writer could overwrite the agent's edits.
+ * target with a deployment server). Automatic upload stays off because calu's synchronisation,
+ * or the user's own, keeps the two copies equal, and a second writer could overwrite the
+ * agent's edits.
  *
  * API status (PyCharm 2026.3, javap and the Plugin Verifier): the Python plugin has no public
  * API that creates an SSH interpreter.
@@ -182,9 +183,9 @@ class PySshInterpreterSetup : SshInterpreterSetup {
                 if (version != null) versionString = "Python $version"
             }.commitChanges()
         }
-        // The data's class is internal API: PythonSdkType's public loader builds it from the target
-        // configuration as the platform saves it; a second round trip carries the interpreter path
-        // (set through the public RemoteSdkProperties) into the target's Python runtime.
+        // The data's class is internal API. PythonSdkType's public loader builds it from the target
+        // configuration, as the platform saves it. A second round trip carries the interpreter path
+        // into the target's Python runtime. The path is set through the public RemoteSdkProperties.
         val type = PythonSdkType.getInstance()
         val first = Element("additional").also { saveTargetConfiguration(it, configuration) }
         val draft = type.loadAdditionalData(sdk, first) as? RemoteSdkProperties ?: error("PyCharm could not read the SSH target.")

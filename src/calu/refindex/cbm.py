@@ -16,11 +16,12 @@ How it works:
 
 Which edges it believes:
 
-- Imports, inheritance, overrides, decorators, and a function passed as a value: all of them.
+- Imports, inheritance, overrides, decorators, and a function passed as a value: the index
+  believes every edge of these kinds.
 - Calls: yes, when the program says how it found the target and that way is not a match by
   name. Examples are an import, the type of the receiver, or a function in the same file.
 - Calls where the program only matched the name (the ways listed in `UNPROVEN`), or names no
-  way at all: the index believes none of these edges and reports no referrer for them. For a
+  way at all: the index believes none of these edges. It reports no referrer for them. For a
   name match the program picks one function of that name, and it picks the wrong one about
   as often as the right one.
 - The program's edge kind USAGE: the index believes none of these edges either, for the same
@@ -102,7 +103,8 @@ class CbmIndex:
         """Note that files were written; the next question indexes the project again.
 
         Args:
-            paths: The files, unused: the tool reads the whole project.
+            paths: The files written. The tool reads the whole project, so only whether
+                the list is empty matters.
         """
         if paths:
             self._fresh = False
@@ -131,9 +133,9 @@ class CbmIndex:
             unit: The unit.
 
         Returns:
-            One place for each edge this index believes, and no unclear places. It believes
-            every edge of a kind in `EDGES`, except a call edge whose way of finding the
-            target is in `UNPROVEN` or not given.
+            One place for each believed edge, each place once and never the unit's own line,
+            and no unclear places. It believes every edge of a kind in `EDGES`, except a call
+            edge whose way of finding the target is in `UNPROVEN` or not given.
 
             If the program is not installed, fails, or has no node for the unit, the answer
             is marked as not complete and says why.
