@@ -111,6 +111,8 @@ async def serve_acp(address: str, token: str, name: str = "calu") -> int:
     Runs until the client closes its end of the pipe (end of input on stdin) or the session
     closes the WebSocket (see `bridge`). Side effects: sends the session's events to the client
     as `session/update` notifications, and the client's prompts and decisions to the session.
+    On the root logger, if it has no handler yet, adds a stderr handler and sets its level to
+    INFO (see `_log_to_stderr`).
 
     Args:
         address: WebSocket address of the session, as `calu run` printed it.
@@ -227,7 +229,8 @@ async def bridge(address: str, token: str, link: Link, adapter: Adapter, peer: P
 def _log_to_stderr() -> None:
     """Send log records to stderr, so that stdout stays a clean protocol stream.
 
-    Side effect: adds a handler to the root logger if it has none.
+    Side effect: if the root logger has no handler, adds one that writes to stderr and sets the
+    root logger's level to INFO.
     """
     if not logging.getLogger().handlers:
         logging.basicConfig(

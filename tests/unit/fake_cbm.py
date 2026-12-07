@@ -1,7 +1,8 @@
 """A scripted stand-in for the command line of codebase-memory-mcp, for `calu.refindex.cbm`.
 
 Called as `fake_cbm.py SCRIPT.json cli --quiet TOOL` with JSON arguments on stdin. It appends
-the tool's name to `SCRIPT.json.calls` and answers from the script:
+the tool's name to `SCRIPT.json.calls`. `index_repository` answers "indexed" without the
+script; every other tool answers from the script:
 
     {"nodes": ["proj.store.Store.save"],
      "edges": {"proj.store.Store.save": [["CALLS", "typed.py", "1", "2", "lsp_method"], ...]}}

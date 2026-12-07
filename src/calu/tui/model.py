@@ -966,7 +966,7 @@ class SessionModel:
         self.reset()
 
     def reset(self) -> None:
-        """Forget all session data; keep the connection state, the selected tab and the log.
+        """Forget the session data; keep the connection, tab, log, side questions and name.
 
         Called before the model is rebuilt from a new snapshot, when the session could not
         replay the events this client missed.
@@ -1026,7 +1026,8 @@ class SessionModel:
             tab: `MAIN`, `ALL` or the `agent_id` of a subagent.
 
         Returns:
-            The blocks of that agent (all blocks for `ALL`); an empty list for an unknown tab.
+            The blocks of that agent (for `ALL` every block except the echoes of relayed
+            messages); an empty list for an unknown tab.
         """
         if tab == ALL:
             return [
@@ -1152,7 +1153,7 @@ class SessionModel:
             agent_id: The agent id, None or `MAIN` for the main agent.
 
         Returns:
-            The agent's label, or `subagent <first 6 characters of the id>` for an agent the
+            The agent's label, or `subagent <last 6 characters of the id>` for an agent the
             session has not described.
         """
         key = agent_id or MAIN
@@ -1292,8 +1293,9 @@ class SessionModel:
     def load_snapshot(self, raw: dict[str, Any], time: float | None = None) -> Change:
         """Take over the result of `state.get`.
 
-        The snapshot replaces every value it carries: state, ids, model, effort, agents, queue,
-        switches, honesty marks and the status bar. An open escalation the model does not know
+        The snapshot replaces every value it carries: state, ids, workspace, project, model,
+        effort, permission mode, agents, queue, switches, honesty marks, usage limits and the
+        status bar. An open escalation the model does not know
         yet becomes a decision (with a step block if its tool call was never seen). A decision
         the snapshot no longer lists ended while this client was away; it is closed as
         "resolved".
@@ -1465,7 +1467,9 @@ class SessionModel:
         """Apply one protocol event.
 
         Never raises for an event of the session: params that do not fit the event's model and
-        methods this client does not know become a line of the log view.
+        methods this client does not know become a line of the log view. When the model holds
+        more blocks than its limit, the oldest are folded into one line and the change is
+        marked `trimmed`.
 
         Args:
             method: The notification method, e.g. "tool.use".
@@ -1611,7 +1615,8 @@ class SessionModel:
 
         Keeps the newest `BLOCK_LIMIT` blocks. The oldest of them is replaced by a line of
         the client that names `/history`; everything before it is dropped together with its
-        entries in the indexes (`_steps`, `_by_agent`, `_streams`). Block ids do not change.
+        entries in the indexes (`_steps`, `_by_agent`, `_streams`, `_with_diffs`). Block ids do
+        not change.
         A step that still waits for a decision keeps its entry in `decisions`; only its line
         in the transcript goes.
 
@@ -1823,7 +1828,10 @@ class SessionModel:
             agent.label = base if taken[base] == 1 else f"{base} #{taken[base]}"
 
     def _session_state(self, event: m.SessionState, time: float | None, change: Change) -> None:
-        """Apply `session.state`.
+        """Apply `session.state`: set the state and, if the event carries it, the session id.
+
+        Side effects: records when the state last changed and when a running turn started,
+        and clears the main agent's activity once the session is no longer working.
 
         Args:
             event: The event.
@@ -1862,6 +1870,8 @@ class SessionModel:
 
     def _delta(self, event: m.AssistantDelta, time: float | None, change: Change) -> None:
         """Apply `assistant.delta`: append the fragment to its streaming block.
+
+        The first fragment of a message starts that block and sets the agent's activity.
 
         Args:
             event: The event.
@@ -1938,7 +1948,9 @@ class SessionModel:
         time: float | None,
         change: Change,
     ) -> StepBlock:
-        """Create the block of a tool call and attach diffs that arrived before it.
+        """Create the block of a tool call, attach diffs that arrived before it, and index it.
+
+        Side effects: the step is indexed by its `tool_use_id` and counted for its agent.
 
         Args:
             tool_use_id: The id of the call; None for a check that belongs to no call.
@@ -2036,10 +2048,11 @@ class SessionModel:
                 del self._pending_diffs[next(iter(self._pending_diffs))]
 
     def _check(self, event: m.CheckResult, time: float | None, change: Change) -> None:
-        """Apply `check.result`: add the check to its step.
+        """Apply `check.result`: add the check to its step, and set the agent's activity.
 
-        A check without a tool call (the review of a subagent's result, for instance) gets a
-        step block of its own.
+        A check whose call the model has not seen gets a step block of its own. That is the
+        case for the review of a subagent's result, which has no tool call of its own. The
+        new step is indexed by the call's id and counted for the check's agent.
 
         Args:
             event: The event.
@@ -2074,6 +2087,9 @@ class SessionModel:
 
     def _open(self, request: m.EscalationRequest, time: float | None, change: Change) -> Decision:
         """Add an open escalation or question and mark its step as waiting.
+
+        A step the model has not seen yet is created first. It is indexed by the call's id
+        and counted for the request's agent.
 
         Args:
             request: The request, from an event or from the snapshot.
@@ -2134,7 +2150,7 @@ class SessionModel:
 
         Args:
             escalation_id: The escalation.
-            outcome: allowed, denied, cancelled, answered or resolved.
+            outcome: allowed, denied, cancelled, answered, declined or resolved.
             note: The note that went to Claude, if any.
             change: The change to mark.
 
@@ -2264,7 +2280,11 @@ class SessionModel:
             self.turn_started = time
 
     def _turn_result(self, event: m.TurnResult, time: float | None, change: Change) -> None:
-        """Apply `turn.result`: end the turn, close streaming blocks, record cost and turns.
+        """Apply `turn.result`: end the turn and record its cost, turns and background tasks.
+
+        Side effects: closes the streaming blocks, resets the main agent's activity, the
+        interrupt flag and the turn's start, updates the session id if the event carries one,
+        and forgets the diff texts of steps older than `DIFF_TURNS` turns.
 
         Args:
             event: The event.

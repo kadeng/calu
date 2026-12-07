@@ -1472,6 +1472,9 @@ async def test_a_settings_login_that_was_changed_is_said_so(db_url: str) -> None
 
     A running `calu web` then answered "The database cannot be reached" once its connection
     was replaced, and tried again every five seconds, which cannot help.
+
+    The test ends the other connections to the test database, so that the next request has
+    to open a new one, and that login is refused.
     """
     from calu.db import LoginRefused
     from calu.web.database import ReopeningDb
@@ -1520,6 +1523,9 @@ async def test_a_database_that_is_gone_is_said_so_and_found_again(db_url: str) -
     After a database restart every page answered 500 until `calu web` was restarted, and the
     triage page kept showing its last queue. Now the answer says what is wrong (503, as a page
     or as JSON), and the next request opens a new connection.
+
+    The test ends the other connections to the test database to simulate the restart, and
+    makes the reopening fail while the database is down.
     """
     from calu.web.database import ReopeningDb
 

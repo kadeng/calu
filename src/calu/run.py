@@ -1069,7 +1069,9 @@ async def run_from(
         pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
-        psycopg.Error: If the database cannot be reached at the start or rejects the login.
+        psycopg.Error: If the database cannot be reached at the start or rejects the login,
+            and also on database errors while choosing the project, reading the conversation
+            to continue or reading its fork point.
     """
     db = Db(await source.open(), source=source)
     try:
@@ -1181,7 +1183,8 @@ async def _run(
         pickup timeout ended the run while a message was still waiting for Claude.
 
     Raises:
-        psycopg.Error: On database errors while loading the settings.
+        psycopg.Error: On database errors while choosing the project, loading the settings,
+            reading the fork point or the conversation to continue.
     """
     resolved = await _project(db, options)
     if resolved is None:
@@ -1656,9 +1659,9 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
 
 
 async def _serve_root_clients(server: SessionServer, listener: socket.socket, path: Path) -> None:
-    """Serve a local socket (root's, or an `--insecure` session's); never raises.
+    """Serve a local socket (root's, or an `--insecure` session's).
 
-    A failure costs that socket, not the session.
+    An `OSError` is printed and not raised. Such a failure costs that socket, not the session.
 
     Args:
         server: The protocol server.
@@ -1709,7 +1712,8 @@ async def _listen(
 
     Args:
         server: The protocol server.
-        options: Host and port to bind.
+        options: Where to bind (host and port, or the socket path) and which local sockets
+            to open (`insecure`, `secure`, `run_as`, `quiet`).
         token: The client token to print.
         store: The session store, for the address and the token's hash.
         on_serving: Awaited with the address and the token as well, or None.

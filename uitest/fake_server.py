@@ -192,8 +192,8 @@ def swap_greeting(text: str) -> tuple[str, str]:
 
     Returns:
         `(old, new)`: the word of `GREETINGS` that occurs in `text` and the other one. If
-        neither occurs, the first word is `old` (the scripted Edit then fails like an edit
-        whose `old_string` is not in the file).
+        neither occurs, the first word is `old`. The scripted Edit then replaces nothing and
+        still reports success: `tour` writes the file back unchanged.
     """
     first, second = GREETINGS
     if second in text and first not in text:

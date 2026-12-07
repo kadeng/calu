@@ -106,9 +106,10 @@ class Escalation:
     reason: str = ""
     source: str = "checker"
     """Who escalated: the `source` of the step's `calu.gate.Decided` ("checker", "policy", "rules",
-    "auto", "held", "changeset", "clock", "question", "internal"), or "harness" (Claude Code
-    asked by itself, D38), "write_set" or "subagent_result" (the reviews after a step). A
-    "question" is the only source that does not hold other steps (`EscalationDesk.holding`)."""
+    "auto", "held", "changeset", "clock", "honesty", "unchecked", "question", "internal"), or
+    "harness" (Claude Code asked by itself, D38), "write_set" or "subagent_result" (the reviews
+    after a step). A "question" is the only source that does not hold other steps
+    (`EscalationDesk.holding`)."""
     db_id: int | None = None
     """Id of the `escalations` row, or None if it could not be stored."""
     request: EscalationRequest | None = None
@@ -428,9 +429,9 @@ class EscalationDesk:
         Returns:
             The answer and the outcome (see `Outcome`). The outcome is what the reviews after a
             step act on: only "denied" is a refusal by a human. An escalation that ended without
-            a human decision (stop, timeout, interrupt) counts as a denial and has `cancelled`
-            set. If the escalation cannot be stored, the step is denied with `DB_UNREACHABLE`,
-            because no human could see it.
+            a human decision (stop, timeout, interrupt) counts as a denial and has
+            `answer.cancelled` set. If the escalation cannot be stored, the step is denied with
+            `DB_UNREACHABLE`, because no human could see it.
         """
         # Until the escalation is in `escalations`, this call is what holds other steps:
         # the count goes up before the entry of `expect_ask` goes, and down only after the

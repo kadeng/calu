@@ -6,9 +6,10 @@
                                         check.result ESCALATE, escalation.request   (notifications)
            ──session.call escalation.decide──► escalation.resolved, tool.result, turn.result
 
-Options: `--cwd DIR` (reported as the workspace), `--locked` (requests that read the database
-answer -32010 until `ide.unlock {password: "secret"}`), `--no-session` (`ide.attach` answers
--32011 and `ide.start` -32013), `--exit-after N` (exit with code 3 after N answered requests).
+Options: `--cwd DIR` (reported as the workspace), `--locked` (`ide.sessions`, `ide.attach`,
+`ide.start` and `ide.settings.get` answer -32010 until `ide.unlock {password: "secret"}`),
+`--no-session` (`ide.sessions` lists no session, `ide.attach` answers -32011),
+`--exit-after N` (exit with code 3 after N answered requests). `ide.start` always answers -32013.
 Two requests play the calu server: `fake.serverStops` (the link is lost as "unreachable",
 `ide.status` counts no server, `ide.attach` answers -32011) and `fake.serverStarts` (as before).
 Not part of calu: it implements only what the tests ask.
@@ -21,7 +22,11 @@ import sys
 
 
 def main() -> None:
-    """Read requests from stdin until it closes and answer each on stdout."""
+    """Answer each request read from stdin on stdout.
+
+    Return when stdin closes or after `ide.shutdown`. With --exit-after, exit with code 3 instead
+    once that many requests are answered.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("command", nargs="?", default="ide")
     parser.add_argument("--cwd", default=os.getcwd())

@@ -292,7 +292,8 @@ async def windows() -> str:
 
     Returns:
         One line per window: "<window id>  <desktop>  <host>  <title>"
-        (the output of `wmctrl -l`), or the tool's error text.
+        (the output of `wmctrl -l`). If wmctrl fails, the text of xdotool
+        instead: one window title per line, or the error text of both tools.
 
     Raises:
         DesktopError: The desktop is not reachable.

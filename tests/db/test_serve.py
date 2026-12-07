@@ -48,6 +48,10 @@ async def serving(
 
     Yields:
         The server, subscribed to new requests.
+
+    Raises:
+        RelayPortTaken: Inside the task group, if `options` names a `relay_port` that is
+            taken. The relay port defaults to 0, so a test that names none never gets it.
     """
     options.setdefault("relay_port", 0)
     # The tests' directories are below the temporary directory (D243).
@@ -374,8 +378,8 @@ async def test_calu_serve_as_a_process_answers_and_stops_on_sigterm(db_url: str,
 
     Starts `calu serve` with a credential store, its log file and its runtime directory in
     `tmp_path`; no Claude Code is started,
-    because the one request names a directory that does not exist. On a failure it prints
-    what the child wrote to stdout and stderr (the server's own lines, no secrets).
+    because the one request names a directory that does not exist. On a failure the assertion
+    message shows what the child wrote to stderr.
     """
     session_url = await prepare(db_url, tmp_path)
     config = tmp_path / "config"

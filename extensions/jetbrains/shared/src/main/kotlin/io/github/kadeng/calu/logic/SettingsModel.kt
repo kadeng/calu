@@ -472,7 +472,7 @@ fun parseControlValue(row: SettingsRowView, input: String): ParsedValue {
 /**
  * Convert the state of a checkbox into the JSON value for `ide.settings.set`.
  *
- * @param row The row's view (unused beyond its kind; present so both overloads read alike).
+ * @param row Not used. It keeps the parameters of both overloads alike.
  * @param input The checkbox's state.
  * @return `Ok` with the boolean.
  */
@@ -620,8 +620,8 @@ data class SetupItem(val name: String, val level: String, val message: String, v
  *
  * @param findings The `findings` of `ide.status` (untrusted: entries without a string `name`
  *   are dropped).
- * @return One item per finding in the given order. A `claude` finding that is not ok (missing
- *   or a note) gets the fix "How to install Claude Code" (the plugin never installs it); a
+ * @return One item per finding that has a string name, in the given order. A `claude` finding
+ *   that is not ok (missing or a note) gets the fix "How to install Claude Code" (the plugin never installs it); a
  *   finding named `calu` that is not ok gets "Update calu"; other findings get no button.
  */
 fun setupItems(findings: List<JsonElement>?): List<SetupItem> = findings.orEmpty().mapNotNull { entry ->

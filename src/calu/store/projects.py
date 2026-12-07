@@ -45,7 +45,7 @@ async def register_directory(db: Db, name: str, directory: Path, hostname: str) 
     Side effects: updates `projects.directory` and `projects.hostname` of the named row.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection with write access to `projects`.
         name: Name of an existing project.
         directory: The project directory; stored as given, so pass a resolved absolute path.
         hostname: The host the directory is on (`socket.gethostname()`).

@@ -150,13 +150,15 @@ OUTER = """<!DOCTYPE html>
 
 
 def settings(workspace: Path) -> ProjectSettings:
-    """The settings of a fresh `calu setup`, for a session without a database.
+    """Build in memory the settings a fresh `calu setup` would store, for a session without a
+    database. Nothing is written.
 
     Args:
         workspace: The project directory.
 
     Returns:
-        The enabled built-in checkers with the fake model, the recommended rules, defaults.
+        The enabled built-in checkers with the fake model, the recommended rules, and the
+        default configuration.
     """
     checkers = {
         name: CheckerDefinition(
@@ -272,6 +274,11 @@ async def browser_context() -> AsyncIterator[Any]:
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Path:
     """A project with a file, its own runtime directory and no database of this machine.
 
+    Args:
+        tmp_path: Temporary directory of the test; the project is created inside it.
+        monkeypatch: Used to point the root place file away and to set `XDG_RUNTIME_DIR`.
+        request: Used to remove the runtime directory after the test.
+
     Returns:
         The project directory.
     """
@@ -316,7 +323,8 @@ class Shots:
 
 
 async def fits(frame: Any, selector: str) -> None:
-    """Check that an element is inside the pane's visible area (nothing cut off).
+    """Check that an element is inside the visible area (nothing cut off), and that the
+    document does not scroll sideways.
 
     Args:
         frame: The pane's frame.
@@ -340,6 +348,11 @@ async def fits(frame: Any, selector: str) -> None:
 async def test_the_pane_works_in_each_layout(
     browser_context: Any, world: Path, layout: str
 ) -> None:
+    """Runs the pane in one window layout with a scripted session, in a headless browser.
+
+    Writes a screenshot per state into the directory that `CALU_PANE_SCREENSHOTS` names, when
+    that variable is set. Starts a Chromium process and a local socket in the runtime directory.
+    """
     width, height, scale, where = LAYOUTS[layout]
     context = await browser_context(
         viewport={"width": width, "height": height}, device_scale_factor=scale

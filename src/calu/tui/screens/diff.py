@@ -7,7 +7,8 @@ columns on (the old content left, the new content right), unified below that; `s
 A cursor moves by rows, `]` and `[` jump to the next and the previous block of changes, `v`
 starts a selection, and Enter asks for a comment on the selected lines (or on the line under
 the cursor). The comment goes to Claude with the selected lines of the old and of the new
-content, as `calu.comments` builds it. Nothing else on this screen sends anything.
+content, as `calu.comments` builds it. Nothing else on this screen sends anything to Claude;
+`c` copies the diff to the terminal's clipboard.
 """
 
 from typing import Any
@@ -158,7 +159,7 @@ class DiffScreen(Screen[None]):
         return min(self.mark_row, self.cursor), max(self.mark_row, self.cursor)
 
     def redraw(self) -> None:
-        """Render title, rows and keys again and keep the cursor's row visible."""
+        """Render title, rows, the comment input and keys again; keep the cursor's row visible."""
         if not self.is_mounted:
             return
         app: Any = self.app

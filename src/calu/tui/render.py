@@ -491,8 +491,8 @@ def step_title(step: StepBlock) -> str:
         step: The step.
 
     Returns:
-        The checker's summary; without one the command, the file path, the description or the
-        pattern of the tool input, or "".
+        The checker's summary; without one the first non-empty of the tool input's command,
+        file path, description, pattern, URL, query or skill, or "".
     """
     if step.summary:
         return step.summary
@@ -515,9 +515,10 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
 
     Returns:
         The verdict word, `BADGE_WIDTH` columns wide: PASS muted, ALLOW green, DENY red,
-        ESCALATE orange; `check…` while no check was reported for a running step.
-        `held` for a held step. This includes a step whose approval is recorded and that waits
-        before it runs. Blank for an Agent call whose subagent was started.
+        ESCALATE orange; QUESTION orange for an open question to the user; `check…` while no
+        check was reported for a running step. `held` for a held step. This includes a step
+        whose approval is recorded and that waits before it runs. Blank for an Agent call
+        whose subagent was started.
     """
     word = step.verdict
     if step.result is None and held:
@@ -843,7 +844,7 @@ def diff_row(
 
 
 def input_lines(step: StepBlock, view: View, limit: int | None = INPUT_LINES) -> list[Text]:
-    """Render the input of a tool call in full, wrapped to the width.
+    """Render the input of a tool call, wrapped to the width, up to `limit` lines.
 
     Args:
         step: The step.
@@ -889,10 +890,10 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         view: Width and colours.
 
     Returns:
-        The lines of the input, of each check with its reason and comment, of the honesty
-        checker's status for each file with its dishonest units and its request for a person,
-        of the result (the first `RESULT_LINES` lines), of the files and of the diffs. Each
-        line is behind a `│` guide.
+        The lines of the input (at most `INPUT_LINES`, then one line that counts the rest), of
+        each check with its reason and comment, of the honesty checker's status for each file
+        with its dishonest units and its request for a person, of the result (the first
+        `RESULT_LINES` lines), of the files and of the diffs. Each line is behind a `│` guide.
     """
     palette = view.palette
     inner = View(**{**view.__dict__, "width": view.width - 6})
@@ -1182,9 +1183,9 @@ def state_style(state: str, palette: Palette) -> str:
         palette: The colours.
 
     Returns:
-        Idle, stopped and completed muted; running and tool call in the accent colour;
-        checking cyan; escalated or "waits for you" bold orange; held orange; failed bold
-        red.
+        Idle, stopped and completed muted; running, tool call, thinking and starting in the
+        accent colour; checking cyan; escalated or "waits for you" bold orange; held orange;
+        failed bold red.
     """
     word = state.lower()
     if word.startswith(("escalated", "waits")):
@@ -1243,9 +1244,10 @@ def usage_cell(cell: Text) -> Text:
 def status_line(model: SessionModel, view: View, spinner: str = "") -> Text:
     """Render the status bar.
 
-    Cells that do not fit are left out from the least important one: connection, usage
-    limits, context fill, cost, supervision level and permission mode, model. The state and
-    the number of open decisions always stay.
+    Cells that do not fit are left out from the least important one: the connection's
+    "attached" or "connecting" cell and usage limits, context fill, cost, supervision level and
+    permission mode, model. The project name, the state, the number of open decisions and a
+    lost or detached connection always stay.
 
     Args:
         model: The model.
@@ -1528,8 +1530,10 @@ def card_step(
     """Render what an escalated step would do, for the card: the command or the change.
 
     Nothing is cut silently. A command is wrapped; of an edit the path and the changed lines
-    are shown, wrapped as well. When `room` lines are not enough, the last line says in the
-    warning colour how many lines are missing and that `w` shows all.
+    are shown, wrapped as well. A decision with neither shows its file path, or else its
+    title from `step_title` (for a web or search tool a URL, a query or a skill name), or else
+    its tool name. When `room` lines are not enough, the last line says in the warning colour
+    how many lines are missing and that `w` shows all.
 
     Args:
         decision: The open item (not a question).
@@ -1953,7 +1957,7 @@ def panel_lines(
     held: Sequence[str] = (),
     focused: bool = False,
 ) -> tuple[list[Text], dict[int, tuple[str, str]]]:
-    """Render the supervision panel: what needs the user, the agents, the queue, the session.
+    """Render the supervision panel: decisions, agents, queue, held drafts, honesty, session.
 
     Args:
         model: The model.
@@ -2199,7 +2203,7 @@ def honesty_clean(model: SessionModel) -> bool | None:
 
 
 def honesty_page(model: SessionModel, view: View) -> list[Text]:
-    """Render the honesty page: mode, baseline, the files that are not clean, the commands.
+    """Render the honesty page: mode, state, baseline, marks, unreviewed files, review, commands.
 
     Args:
         model: The session model.

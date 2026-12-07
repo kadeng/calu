@@ -294,7 +294,7 @@ class Decoys:
         Side effects: writes each decoy that is not kept with `place` (which removes what
         stands at its path or its directory's), and sets the repository's `info/exclude` to
         hold `EXCLUDE_LINE` and not `OLD_EXCLUDE_LINE`, if the project is in a git
-        repository.
+        repository. That creates the `info` directory of the repository when it is missing.
 
         Returns:
             One sentence per file that could not be written; empty if both are in place. The
@@ -408,7 +408,8 @@ class Decoys:
         Never raises.
 
         Side effects: may rewrite `info/exclude` of the project's repository: it then holds
-        `EXCLUDE_LINE` once and no `OLD_EXCLUDE_LINE`, and its other lines as they were.
+        `EXCLUDE_LINE` once and no `OLD_EXCLUDE_LINE`, and its other lines as they were. It
+        creates the file's directory if that is missing.
         """
         try:
             raw = run_git(self.project, ["rev-parse", "--git-path", "info/exclude"]).strip()

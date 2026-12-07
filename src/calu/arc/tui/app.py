@@ -59,9 +59,9 @@ def message_text(message: Message) -> Text:
     Returns:
         The local time, then "<nick> text" for a line, "<nick → recipient> text" for a
         direct message, "* nick text" for a line in the third person and for an event.
-        Events are dim. The nick of every person (sender "user", not only the one at this
-        client) is bold. The text of a direct message is bold. Of a line in the third
-        person, the text after the nick is italic.
+        An event is dim as a whole. In the other lines, the nick of every person (sender
+        "user", not only the one at this client) is bold. The text of a direct message is
+        bold. Of a line in the third person, the text after the nick is italic.
     """
     time = message.created_at.astimezone().strftime("%H:%M")
     line = Text(f"{time} ", style="dim")
@@ -121,9 +121,10 @@ class ArcApp(App[None]):
         yield Static(id="arc-note")
 
     async def on_mount(self) -> None:
-        """Choose calu's dark theme, read the screen's content and start watching for changes.
+        """Register calu's two themes, choose the dark one and start watching for changes.
 
-        Side effects: as `refresh_view`; starts `_watch` as a worker.
+        Side effects: registers both themes with the app; focuses the input line; as
+        `refresh_view`; starts `_watch` as a worker.
         """
         self.register_theme(CALU_DARK)
         self.register_theme(CALU_LIGHT)

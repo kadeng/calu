@@ -320,7 +320,8 @@ class Synchronizer(
      * Start synchronising over a bridge that just started. The steps run in this order:
      * 1. Check the bridge's capability.
      * 2. Ask its paths and subscribe.
-     * 3. Replay the queue.
+     * 3. Replay the queue. A queued path the server does not list is dropped from the queue,
+     *    with a note.
      * 4. Compare both sides, unless the subscription continued without a gap.
      *
      * A cancellation is passed on. A lost connection or a failed request is reported in
@@ -361,8 +362,10 @@ class Synchronizer(
     }
 
     /**
-     * Compare both sides completely and carry out what needs no user ("Sync now"). Never throws
-     * but for a cancellation; a failure is in [status].
+     * Replay the queue, then compare both sides completely and carry out what needs no user
+     * ("Sync now"). A queued path the server does not list is dropped from the queue, with a
+     * note. Passes on a cancellation and every exception that [guarded] does not handle; a
+     * request or local file failure is in [status].
      */
     suspend fun syncNow() = mutex.withLock {
         if (!online) return@withLock
@@ -376,7 +379,11 @@ class Synchronizer(
      * Handle an `ide.fs.changed` notification. A gap in the sequence numbers or another epoch
      * leads to a full comparison (the resync rule of the spec). A path the bridge reports as
      * skipped is added to the list of paths that are not synchronised at once; its local copy
-     * is left as it is.
+     * is left as it is. While the synchronisation is offline or waits for the user, the
+     * notification is ignored; the sequence number then shows a gap at the next one.
+     *
+     * The changed paths are decided one after the other. Then the bases and the queue are saved,
+     * and the status moves to IDLE if it was SYNCING, CONNECTING or FAILED.
      *
      * @param n the notification.
      */
@@ -409,7 +416,9 @@ class Synchronizer(
     }
 
     /**
-     * Handle local saves, creations and deletions. While offline the paths are queued.
+     * Handle local saves, creations and deletions. While offline the paths are queued. Online, the
+     * paths are decided one after the other; then the bases and the queue are saved, and the
+     * status moves to IDLE if it was SYNCING, CONNECTING or FAILED.
      *
      * @param paths relative paths that changed on disk (a path may no longer exist).
      */
@@ -468,7 +477,10 @@ class Synchronizer(
         if (!renamed) localChanged(listOf(from, to))
     }
 
-    /** Decide the queued changes again: a turn ended, or a hold was lifted. */
+    /**
+     * Decide the queued changes again: a turn ended, or a hold was lifted. A queued path the
+     * server does not list is dropped from the queue, with a note.
+     */
     suspend fun holdsChanged() = mutex.withLock {
         if (!online || queue.isEmpty() || phase == SyncPhase.WAITING) {
             publish(phase, message)
@@ -498,8 +510,9 @@ class Synchronizer(
      * Read the three contents of a conflict for the merge dialog.
      *
      * @param path relative path of a conflict.
-     * @return the contents; null if the path has no conflict any more.
-     * @throws FsException if the remote content cannot be read.
+     * @return the contents; null if the path has no conflict any more. The remote content is
+     *   null if the remote file does not exist.
+     * @throws FsException if the remote content cannot be read, other than by a missing file.
      */
     suspend fun conflictContents(path: String): ConflictContents? = mutex.withLock {
         val c = conflictOf(path) ?: return@withLock null
@@ -513,8 +526,9 @@ class Synchronizer(
     }
 
     /**
-     * Resolve a conflict with the content the user chose: it is written to both sides and
-     * becomes the base. Never throws but for a cancellation; a failure is noted and the conflict stays.
+     * Resolve a conflict with the content the user chose: it is written to both sides, or deleted
+     * on both sides if [result] is null, and becomes the base. Never throws but for a cancellation;
+     * a failure is noted and the conflict stays.
      *
      * @param path relative path of a conflict.
      * @param result the content both sides get; null deletes the file on both sides.
@@ -588,7 +602,9 @@ class Synchronizer(
     }
 
     /**
-     * Decide a set of paths one after the other, with the counters of the status.
+     * Decide a set of paths one after the other, with the counters of the status. Then it saves
+     * the bases and the queue and publishes the status: SYNCING, CONNECTING and FAILED become
+     * IDLE, any other phase stays.
      *
      * @param paths the paths.
      * @param each decides and carries out one path.
@@ -636,7 +652,9 @@ class Synchronizer(
     }
 
     /**
-     * Decide the queued paths that are not held, with a manifest of exactly those paths.
+     * Decide the queued paths that are not held, with a manifest of exactly those paths. A path
+     * the server does not list at all is dropped from the queue with a note. The bases and the
+     * queue are saved afterwards, if any path was queued.
      *
      * @throws FsException if the manifest cannot be read.
      */
@@ -662,7 +680,9 @@ class Synchronizer(
 
     /**
      * Compare both sides completely and carry out the plan. The first plan of a copy, and a
-     * plan that deletes many files, is confirmed by the user first.
+     * plan that deletes many files, is confirmed by the user first. Afterwards it deletes the
+     * stored base contents that no base refers to any more. It warns once when the local copy
+     * has a git repository of its own.
      *
      * @throws FsException if the manifest cannot be read.
      */
@@ -871,7 +891,7 @@ class Synchronizer(
 
     /**
      * Merge a file both sides changed. A clean result goes to both sides; otherwise the path
-     * becomes a conflict.
+     * becomes a conflict and leaves the queue.
      *
      * @param path relative path.
      * @param action the decision with the three hashes.
@@ -879,7 +899,7 @@ class Synchronizer(
      *   the file vanished meanwhile.
      * @param duringTurn true to write although the agent edits the file.
      * @param depth see [reconcile].
-     * @throws FsException `Offline`.
+     * @throws FsException `Offline` and `NoManifest`.
      * @throws IOException if the local file cannot be written.
      */
     private suspend fun merge(path: String, action: SyncAction.Merge, mineBytes: ByteArray?, duringTurn: Boolean, depth: Int) {
@@ -930,7 +950,8 @@ class Synchronizer(
     }
 
     /**
-     * Register a conflict and tell the user interface about a new one.
+     * Register a conflict, take its path out of the queue, and tell the user interface about a
+     * new one.
      *
      * @param c the conflict.
      */
@@ -950,7 +971,8 @@ class Synchronizer(
      * - Noted: every other case handled here (too large, not regular, refused, target exists,
      *   I/O error, failed upload, other error). The path is shown in the list of paths that are
      *   not synchronised and is not queued. The next full comparison or "Sync now" decides it
-     *   again.
+     *   again. An I/O error also shows a warning to the user, and another error also goes to the
+     *   log.
      *
      * @param path relative path.
      * @param error the failure.

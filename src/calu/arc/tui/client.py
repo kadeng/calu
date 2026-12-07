@@ -73,7 +73,8 @@ class ChannelRow:
     topic: str
     members: int
     unread: int
-    """Messages after the person's last look; 0 where the person is no member."""
+    """Messages after the person's last look. 0 where the person is no member, and for the
+    channel in view, which `ArcClient.snapshot` marks as read."""
 
 
 @dataclass(frozen=True)
@@ -201,7 +202,8 @@ class ArcClient:
         Returns:
             The channels with their unread counts, and for the channel in view its topic,
             its newest `SCROLLBACK` messages and its members. A direct message is among
-            the messages only if the person sent or received it.
+            the messages only if the person sent or received it. An unread count leaves
+            out the person's own messages and other members' direct messages.
         """
         rooms = await self.store.channels()
         mine = await self._mine()
@@ -275,7 +277,8 @@ class ArcClient:
     async def run(self, line: str) -> str:
         """Carry out a line the person typed (the module's table).
 
-        Side effects: as the command; `/join` brings the channel into view.
+        Side effects: as the command; `/join` brings the channel into view. A join, an
+        invite or a write to an archived channel reopens that channel.
 
         Args:
             line: The line.

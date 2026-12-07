@@ -1100,8 +1100,9 @@ class LockingScheme(ABC):
     def _lease(self, operation: Operation, timeout_s: float, ticket: Ticket | None) -> Lease:
         """Claim the ticket and the owner, take the locks (`_take`), and clean up on failure.
 
-        On any failure the owner is accepted again and a ticket that had not entered is
-        withdrawn, so the agent's later calls need not wait for this one.
+        When the call is refused, its ticket is withdrawn if it had not entered. When taking the
+        locks fails, the owner is accepted again and such a ticket is withdrawn too, so the
+        agent's later calls need not wait for this one.
 
         Args:
             operation: The checked operation.

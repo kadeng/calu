@@ -1,11 +1,11 @@
 """`calu uninstall` (D267): what it plans, what it refuses, what it removes.
 
 Every test works in a temporary directory with a fake docker (`FakeDocker`) and, where
-processes matter, a fake /proc; nothing of the machine running the tests is removed. Almost
-nothing of the machine is looked at either. The one exception is the test of
-`calu uninstall --dry-run`, which also reads the real root installation directory and the
-running checkout, and removes nothing. Nothing is printed except by `cli.main`, whose output
-is captured.
+processes matter, a fake /proc; nothing of the machine running the tests is removed. The first
+two tests call `uninstall.plan` without a root installation directory, so they also look at the
+real one (`uninstall.ROOT_HOME`). The test of `calu uninstall --dry-run` reads that directory
+and the running checkout, and removes nothing. Nothing is printed except by `cli.main`, whose
+output is captured.
 """
 
 import os

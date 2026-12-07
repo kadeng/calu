@@ -94,7 +94,15 @@ class Tunnel:
 
 @asynccontextmanager
 async def tunnelled(tmp_path, tg: anyio.abc.TaskGroup) -> AsyncGenerator[tuple[object, Tunnel]]:
-    """Run a session and a tunnel to it; yield both."""
+    """Run a session and a tunnel to it; yield both.
+
+    Args:
+        tmp_path: The test's directory, where the session keeps its state.
+        tg: The task group the tunnel's listener runs in.
+
+    Yields:
+        The served session and the tunnel to it. The tunnel is cut when the block ends.
+    """
     async with served(tmp_path) as run:
         tunnel = Tunnel(int(run.address.rsplit(":", 1)[1]))
         await tunnel.open(tg)
@@ -105,7 +113,15 @@ async def tunnelled(tmp_path, tg: anyio.abc.TaskGroup) -> AsyncGenerator[tuple[o
 
 
 async def wait_until(condition, timeout: float = 10) -> None:
-    """Wait until `condition()` is true."""
+    """Wait until `condition()` is true, polling every 20 ms.
+
+    Args:
+        condition: A function without arguments that returns whether the wait is over.
+        timeout: The seconds to wait before the wait fails.
+
+    Raises:
+        TimeoutError: The condition is still false after `timeout` seconds.
+    """
     with anyio.fail_after(timeout):
         while not condition():
             await anyio.sleep(0.02)

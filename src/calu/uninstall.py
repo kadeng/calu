@@ -391,8 +391,8 @@ def confirm(
         clock: A monotonic clock in seconds.
 
     Raises:
-        NotConfirmed: If the line is not exactly `CONFIRM_PHRASE`, arrived in less than
-            `MIN_SECONDS` after the prompt, or the input ended.
+        NotConfirmed: If the line is not `CONFIRM_PHRASE` (white space at its ends aside),
+            arrived in less than `MIN_SECONDS` after the prompt, or the input ended.
     """
     started = clock()
     try:
@@ -555,7 +555,7 @@ def compose_image(compose_file: Path) -> str:
         compose_file: The compose file.
 
     Returns:
-        Its `image:` value, or "postgres:18" if none is found.
+        Its `image:` value, or "postgres:18" if none is found or the file cannot be read.
     """
     try:
         found = re.search(r"^\s*image:\s*(\S+)", compose_file.read_text(), re.MULTILINE)

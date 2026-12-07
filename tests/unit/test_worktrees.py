@@ -2,8 +2,9 @@
 
 The cases are numbered as in the design's test plan (U1-U14). Most run on a real temporary
 git repository; the session cases use the scripted fake runner, fake checker models and the
-in-memory store. Three use no repository: the lines that name a checkout for a checker, the
-fixed rule in the change checkers' prompt, and the two built-in evaluation cases of the rule.
+in-memory store. Some use no repository, among them the parsing of git's worktree list, the
+lines that name a checkout for a checker, the fixed rule in the change checkers' prompt, and
+the built-in evaluation cases of the rule.
 """
 
 import subprocess

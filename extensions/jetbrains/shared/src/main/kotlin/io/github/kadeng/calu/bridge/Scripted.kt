@@ -150,7 +150,10 @@ class ScriptedBridge(private val handler: ScriptedHandler) : BridgeProcess {
         }
     }
 
-    /** The bridge's loop: read a line, call the handler, write the answer. */
+    /**
+     * The bridge's loop: read a line, call the handler, write the answer. After the answer to
+     * `ide.shutdown` the process ends.
+     */
     private fun run() {
         try {
             bridgeIn.bufferedReader().forEachLine { line ->

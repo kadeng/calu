@@ -39,7 +39,7 @@ val SOURCE_EXTENSIONS: List<String> = listOf(
 /**
  * One source reference: a relative path with a known extension and an optional line, e.g.
  * `src/app.py:12`, `src/app.py#L12`, `docs/x.md`. Group 1 is the path, group 2 the line. No word
- * character, `.`, `/`, `\`, `:` or `@` before it (no URL, absolute path or e-mail address);
+ * character, `.`, `/`, `\`, `:`, `@` or `-` before it (no URL, absolute path or e-mail address);
  * no word character, `/` or `\` after it.
  */
 val SOURCE_REF: Regex = Regex(

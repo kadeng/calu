@@ -205,6 +205,7 @@ class SnapshotStore:
         """Create the git directory and its configuration.
 
         Side effects: creates `root` (with its parents) and initializes a bare repository in it.
+        Git runs as the user calu works for, so that user owns the repository.
         Safe to call twice.
 
         Raises:
@@ -225,8 +226,9 @@ class SnapshotStore:
         snapshot. It rewrites `<root>/info/exclude` when `exclude` changed since the last
         snapshot, and removes the excluded directories from the snapshot's index
         (`git rm --cached`). Both go through `_write_excludes`. In-tree `.gitignore` files are
-        honoured; `always_capture` is added regardless. Two snapshots of the same store are
-        taken one after the other.
+        honoured; `always_capture` is added regardless. Git reads the project directory with
+        the access of the user calu works for, not with calu's own. Two snapshots of the same
+        store are taken one after the other.
 
         Returns:
             The tree id (a hexadecimal object name).
@@ -354,7 +356,8 @@ class SnapshotStore:
         Nothing is lost: both trees stay in `root`, so the reverted state can be read back with
         `git show <after>:<path>` if the revert turns out to be wrong.
 
-        Side effect: changes files in the project directory.
+        Side effect: changes files in the project directory, as the user calu works for (git
+        apply runs as that user).
 
         Args:
             before: Tree id of the state to go back to.
@@ -416,7 +419,8 @@ class SnapshotStore:
         """Run one git command against the snapshot repository.
 
         Git reads neither the user's nor the system's configuration, and every path argument
-        is a literal file name (`GIT_LITERAL_PATHSPECS`).
+        is a literal file name (`GIT_LITERAL_PATHSPECS`). The process runs as the user that
+        calu works for (`asuser.child`).
 
         Args:
             arguments: The git arguments, e.g. `["write-tree"]`.

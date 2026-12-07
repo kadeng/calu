@@ -56,8 +56,9 @@ def visible(text: str) -> str:
         text: Any text.
 
     Returns:
-        The text with every control character except line feed and tab replaced; a text
-        without such a character is returned as it is (the same object).
+        The text with every control character except line feed and tab replaced, and each
+        carriage return before a line feed removed. A text without such a character is
+        returned as it is (the same object).
 
     Example:
         A text of "ok", the escape character, "[2Jrm" and a right-to-left override becomes

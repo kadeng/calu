@@ -296,8 +296,8 @@ class RowView(private val host: RowHost) : JPanel(BorderLayout()) {
     }
 
     /**
-     * Build the line of a checker's remark: the checker's name as a link to its instructions,
-     * its decision as a chip, and the wrapped text below.
+     * Build the line of a checker's remark: the checker's name, a link to its instructions when
+     * the checker has a route, its decision as a chip, and the wrapped text below.
      *
      * @param m The model of a "checker" row.
      * @return The component, indented below the step it belongs to.
@@ -324,6 +324,8 @@ class RowView(private val host: RowHost) : JPanel(BorderLayout()) {
      *
      * A left click runs the row's action, or expands the detail if there is none; the arrow
      * always expands. A right click opens the menu (expand, copy, the tool's own entries).
+     * Below the line, the honesty checker's status of each file the step changes is shown as
+     * small lines.
      *
      * @param m The model.
      * @return The line's component.
@@ -614,7 +616,8 @@ class TranscriptView(private val host: RowHost) {
 
     /**
      * Draw the rows of a tab (see the file comment for what is left alone). Keeps the scroll
-     * position, except that a view at its end stays at the end.
+     * position, except that a view at its end stays at the end. A row carries the held mark only
+     * while its session has not ended (`heldTools` is empty for an ended transcript).
      *
      * @param state The view state.
      * @param tab The tab's key.

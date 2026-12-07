@@ -154,7 +154,10 @@ class CaluSync(
     /** The open conflict notification of each path; expired when the path's conflict is gone. */
     private val conflictNotes = HashMap<String, Notification>()
 
-    /** Start: listen to the bridge and to local file changes, and publish the status. */
+    /**
+     * Start: listen to the bridge and to local file changes, publish the status, and check the
+     * Deployment settings once (`checkDeployment` may post a warning).
+     */
     fun start() {
         scope.launch { sync.status.collect { controller.dispatch("ui.sync", syncEvent(it)) } }
         // A conflict resolved in the dialog, by "Sync now" or on the other side, closes its
@@ -350,7 +353,11 @@ class CaluSync(
         }
     }
 
-    /** Compare both sides now ("Sync now"), with a progress indicator that can cancel it. */
+    /**
+     * Compare both sides now ("Sync now"), with a progress indicator that can cancel it. The
+     * comparison runs later on the driver's coroutine. An exception that the synchroniser passes
+     * on is logged there and does not reach the caller; the status is not updated for it.
+     */
     fun syncNow() {
         driver.post { withProgress("calu: synchronising with $host") { sync.syncNow() } }
     }
@@ -458,7 +465,8 @@ class CaluSync(
 
     /**
      * Let the user resolve a conflict: the IDE's three-way merge dialog for two texts, otherwise
-     * a choice between the two sides. The result goes to both sides.
+     * a choice between the two sides. The result goes to both sides; a null result deletes the
+     * file on both sides, which the side choice gives when the chosen side has no file.
      *
      * @param path relative path of the conflict; null for the first open one.
      */

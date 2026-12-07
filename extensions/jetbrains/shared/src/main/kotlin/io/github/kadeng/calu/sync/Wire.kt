@@ -336,10 +336,10 @@ data class FsChanged(val epoch: String, val seq: Long, val changes: List<RemoteC
  * Read an `ide.fs.changed` notification defensively.
  *
  * @param params the notification's params (untrusted).
- * @return the notification; an entry without a canonical string `path` is dropped. A change
- *   without `after_sha256` counts as deleted only if `deleted` is true. `origin` is one of
- *   "ide", "agent", "other" ("other" for a missing or unknown value). `skipped` is read as
- *   a manifest's `skipped`.
+ * @return the notification; an entry without a canonical string `path` is dropped. Each change
+ *   keeps its `before_sha256`, `after_sha256` and `deleted` as sent; the caller decides what a
+ *   missing `after_sha256` means. `origin` is "ide", "agent" or "other" ("other" for a missing
+ *   or unknown value). `skipped` is read as a manifest's `skipped`.
  */
 fun parseFsChanged(params: JsonObject): FsChanged = FsChanged(
     epoch = params.str("epoch").orEmpty(),

@@ -221,8 +221,8 @@ function noteText(view: SettingsRowView, project: string | null): string {
  * Build the hint line of a row.
  *
  * @param view The row's view.
- * @returns "Default: <text>" (or "Default: (empty)"), followed by the save key for multi-line
- *   fields.
+ * @returns "Default: <text>" (or "Default: (empty)"), cut after 160 characters with "…". A list
+ *   or JSON field adds a note on its form, and a multi-line field adds the save key Ctrl+Enter.
  */
 function hintText(view: SettingsRowView): string {
   const shown = view.defaultText.trim() === '' || view.defaultText === '""' ? '(empty)' : view.defaultText.replace(/\s+/g, ' ');
@@ -236,8 +236,9 @@ function hintText(view: SettingsRowView): string {
  *
  * @param handle The row.
  * @param message The message, shown verbatim; "" removes the error.
- * @returns Nothing. Side effects: sets `aria-invalid` on the control and opens or closes the
- *   error line (its height is animated in CSS, so the rows below do not jump).
+ * @returns Nothing. Side effects: sets `aria-invalid` on the control, toggles the row's
+ *   `invalid` class, and opens or closes the error line (its height is animated in CSS, so the
+ *   rows below do not jump).
  */
 export function setRowError(handle: RowHandle, message: string): void {
   handle.error.textContent = message;
@@ -274,7 +275,8 @@ export function paintRow(handle: RowHandle, search: string): void {
  * @param host The dialog.
  * @returns Nothing. Side effects: an input that `parseControlValue` refuses is reported in the
  *   error line and not sent; a value equal to the stored one only clears the error; any other
- *   value goes to `host.commit`.
+ *   value goes to `host.commit`. Every accepted input clears the error and the refused-text mark
+ *   `holdsRefused`.
  */
 function commitRow(handle: RowHandle, host: RowHost): void {
   const parsed = parseControlValue(handle.view, handle.control.read());
@@ -293,7 +295,8 @@ function commitRow(handle: RowHandle, host: RowHost): void {
 }
 
 /**
- * Put the stored value back into a row's control and remove the error (Escape).
+ * Put the stored value back into a row's control and remove the error and the refused-text mark
+ * (Escape).
  *
  * @param handle The row.
  * @returns Nothing.
@@ -411,8 +414,10 @@ export function updateRow(handle: RowHandle, view: SettingsRowView, host: RowHos
  * @param attempted The text of the value that was refused, as `formatControlValue` gives it;
  *   `undefined` if unknown.
  * @param host The dialog.
- * @returns Nothing. A text field shows the refused text again (so that it can be corrected;
- *   Escape restores the stored value); a toggle or select goes back to the stored value.
+ * @returns Nothing. A text field with a known `attempted` text shows that text again (so that
+ *   it can be corrected; Escape restores the stored value). Otherwise, including for a toggle or
+ *   a select, the control shows the stored value. The message goes to the error line, and the
+ *   row is marked invalid (see `setRowError`).
  */
 export function failRow(handle: RowHandle, message: string, attempted: string | undefined, host: RowHost): void {
   if (handle.control.keepsText && attempted !== undefined) {

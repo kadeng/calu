@@ -295,8 +295,8 @@ export interface SetupInput {
  *   "ok" with the number of running sessions. With none running, it has level "note" and the
  *   fix "startServer" if a server command is known. Without a status there is one row "calu" of
  *   level "missing" with the fixes "installCalu" and "restartBridge". Its message is the
- *   host's "calu:" problem line if there is one. A missing `claude` never gets an install
- *   fix.
+ *   host's "calu:" problem line if there is one. A `claude` row that is not ok gets the
+ *   install fix, as `setupItems` gives it.
  */
 export function setupRows(input: SetupInput): SetupRow[] {
   const { status } = input;

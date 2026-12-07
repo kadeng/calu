@@ -504,7 +504,9 @@ class PanelList(Lines, can_focus=True):
         )
 
     def move(self, delta: int) -> None:
-        """Move the cursor to another entry.
+        """Move the cursor to another entry and scroll its first line into view.
+
+        Posts `Moved` after the cursor has moved. Does nothing while the panel has no entry.
 
         Args:
             delta: +1 for the next entry, -1 for the previous one; the ends do not wrap.
@@ -550,6 +552,8 @@ class PanelList(Lines, can_focus=True):
 
     def on_key(self, event: events.Key) -> None:
         """Move the cursor, or post the key for the entry under it.
+
+        A move also scrolls the parent container and posts `Moved`, as `move` does.
 
         Args:
             event: The key.

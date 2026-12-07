@@ -98,7 +98,7 @@ def load(path: Path) -> Settings:
     Returns:
         The settings. Every value the file does not name, and every value of the wrong type,
         keeps its default; the latter is named in `problems`, as is a file that is no valid
-        TOML.
+        TOML. A `panel_width` outside `PANEL_WIDTHS` is moved to the nearer limit.
     """
     settings = Settings()
     try:

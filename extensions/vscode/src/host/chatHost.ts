@@ -232,7 +232,11 @@ export class ChatHost implements Disposable {
    *
    * Side effects: on "running" the setup is checked and the workspace's session attached; on
    * "missing" calu's installation is offered once; notifications go to the view; while an
-   * entered password is checked, the chat shows it (`ui.busy` "password").
+   * entered password is checked, the chat shows it (`ui.busy` "password"). The refresh timer
+   * reloads the session list every `SESSIONS_REFRESH_MS` while the chat is visible. While the
+   * chat shows "The calu server stopped", it also asks `ide.status` for the server (`lookForServer`)
+   * at every tick while the chat is visible, else at every third; `ide.status` starts a few
+   * programs (`claude --version`, a sandbox test).
    *
    * @returns Nothing.
    */
@@ -301,7 +305,10 @@ export class ChatHost implements Disposable {
 
   /**
    * Apply a view event to the chat view. A `ui.starting` with a string `title` and without
-   * `slow: true` also brings the chat into view.
+   * `slow: true` also brings the chat into view. The chat then updates the status bar item and
+   * the pane group: the badge, the tab strip, and the panes that wait for a server, which try
+   * their session again. An escalation request also rings the chime when the escalation sound
+   * is on.
    *
    * @param event The event.
    * @returns Nothing.

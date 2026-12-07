@@ -320,8 +320,9 @@ class CheckersScreen(Screen[None]):
     def edit(self) -> None:
         """Open the selected checker's instructions in the editor.
 
-        Without the `user` login nothing opens and the message line says how the
-        instructions are changed instead. The version the text was read at is kept, so that
+        Where `admin.problem()` says nothing can be changed (no database login and no stored
+        `user` credential), nothing opens and the message line says how the instructions are
+        changed instead. The version the text was read at is kept, so that
         the save can tell whether somebody changed the checker meanwhile.
         """
         checker = self.current

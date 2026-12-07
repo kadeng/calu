@@ -29,7 +29,8 @@ md.linkify.set({ fuzzyLink: false });
  *
  * @param tokens The token stream; `tokens[idx]` is the image token.
  * @param idx Index of the image token.
- * @returns HTML of a link whose text is the image's alt text (escaped).
+ * @returns HTML of a link to the image's source. Its text is "[image: <alt>]", escaped; the
+ *   source stands in for the alt text when there is none.
  */
 md.renderer.rules.image = (tokens, idx) => {
   const token = tokens[idx];
@@ -57,7 +58,8 @@ export type FileResolver = (text: string) => { path: string; line?: number } | u
  * Side effects on the new element only: every code block gets a "Copy" button
  * (`data-action="copyCode"`); every link gets its target as tooltip; with `resolveFile`, an
  * inline `code` span that names a known file becomes a link with `data-action="openFile"`,
- * `data-path` and `data-line`.
+ * `data-path` and `data-line`. Source references (`src/app.py:12`) become file links
+ * (`linkSourceRefs`).
  *
  * @param text Markdown source (untrusted).
  * @param cls Class attribute of the div.

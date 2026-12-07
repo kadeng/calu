@@ -92,7 +92,8 @@ async def leave_foreign_worktree(root: Path) -> None:
 
     The worktree `old` branches off the first commit and commits `src/extra.py`, which no
     one reviewed. Then `main` gets a commit of its own. Only `main`'s HEAD is certified by
-    `session_on`, so the worktree's baseline would be the first commit, certified here.
+    `session_on`. The caller certifies the first commit, the worktree's baseline, with
+    `certify_first`.
 
     Side effects: creates the worktree and two commits.
 
@@ -678,9 +679,10 @@ def age(root: Path) -> None:
     """Make every file below a directory look unchanged for long enough.
 
     The honesty state remembers what it read from a file only when the file's last change
-    is `calu.honesty.SETTLE_NS` old. The function sets each file's access and modification
-    time 10 s into the past. The status change time cannot be set, so the function then
-    waits until that one is old enough, too.
+    is `calu.honesty.SETTLE_NS` old. The function sets the access and modification time of
+    each file below the directory 10 s into the past, except files below a `.git` entry.
+    The status change time cannot be set, so the function then waits until that one is old
+    enough, too.
 
     Args:
         root: The directory.

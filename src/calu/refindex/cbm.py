@@ -103,7 +103,8 @@ class CbmIndex:
         """Note that files were written; the next question indexes the project again.
 
         Args:
-            paths: The files, unused: the tool reads the whole project.
+            paths: The files written. The tool reads the whole project, so only whether
+                the list is empty matters.
         """
         if paths:
             self._fresh = False
@@ -132,9 +133,9 @@ class CbmIndex:
             unit: The unit.
 
         Returns:
-            One place for each edge this index believes, and no unclear places. It believes
-            every edge of a kind in `EDGES`, except a call edge whose way of finding the
-            target is in `UNPROVEN` or not given.
+            One place for each believed edge, each place once and never the unit's own line,
+            and no unclear places. It believes every edge of a kind in `EDGES`, except a call
+            edge whose way of finding the target is in `UNPROVEN` or not given.
 
             If the program is not installed, fails, or has no node for the unit, the answer
             is marked as not complete and says why.

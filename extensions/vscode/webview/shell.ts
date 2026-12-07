@@ -18,6 +18,9 @@
  * `onShown`. The theme (VSCode's `--vscode-*` properties, the body's classes and data
  * attributes, VSCode's default stylesheet) is copied into each frame and copied again when it
  * changes. The decisions are in `src/shared/shellModel.ts`.
+ *
+ * When the module loads, it also replaces the shell document's `execCommand` with
+ * `frameExecCommand`, so that the Edit menu's commands reach the frame that has the focus.
  */
 
 import type { FolderTab } from '../src/shared/folderTabs';
@@ -331,8 +334,9 @@ function renderStrip(): void {
 }
 
 /**
- * Take over the host's `panes` message: drop the frames of removed panes, make the frame of
- * the pane in view if it has none, show it and hide the others, and draw the strip.
+ * Take over the host's `panes` message: drop the frames and the saved states of removed
+ * panes, make the frame of the pane in view if it has none, show it and hide the others, and
+ * draw the strip.
  *
  * @param message The message.
  * @returns Nothing.

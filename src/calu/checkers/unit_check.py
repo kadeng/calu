@@ -10,8 +10,9 @@ returns the same kind of result, so either can run an honesty review:
       -> tasks (`tasks_of`). For a file with a plan (`calu.unit_ledger.UnitPlan`, made
          from the outline of a code navigator): one per unit to judge, with the unit's own
          text, and one per unit whose contract may have changed, with its own text before
-         and now. For a file without a plan: one for the file, and if it is shown as a
-         diff, one more: which units changed their contract
+         and now. For a file without a plan: one for the file, and if an earlier content of
+         it is known (shown as a diff, or whole with `ReviewFile.change`), one more: which
+         units changed their contract
       -> one model request per task: the shared text, a cache point, the task
       -> per file one `FileReview`: a finding for each task answered dishonest or unsure;
          the answers about single units also by unit, for the caller's ledger

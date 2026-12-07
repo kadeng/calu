@@ -34,9 +34,9 @@ class Pause:
     """Whether the session is paused, until when, and the waits of the calls it holds.
 
     Time is measured with `anyio.current_time` (monotonic); the end is shown to clients as a
-    wall-clock time (`PauseInfo.until`). A pause that ran out is reported as ended by the
-    next call that looks (`info`, `wait`), and every holding call ends its wait at that time
-    by itself.
+    wall-clock time (`PauseInfo.until`). `info` reports a pause that ran out as not paused.
+    The next `wait` ends it and tells the clients, and every holding call ends its wait at
+    that time by itself.
     """
 
     def __init__(self, emit: Callable[[Event], Awaitable[None]]) -> None:

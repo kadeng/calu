@@ -96,7 +96,7 @@ class CaluConfigurable(private val project: Project) : Configurable {
         .panel
 
     /**
-     * Build an explanation that wraps to the page's width.
+     * Build a dimmed explanation that wraps, with a preferred width of 40 columns.
      *
      * @param text The explanation.
      * @return The component.

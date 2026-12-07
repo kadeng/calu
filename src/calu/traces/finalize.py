@@ -140,7 +140,7 @@ def with_blank_line(text: str) -> str:
         text: Any text.
 
     Returns:
-        "" for "", else the text followed by as many newlines as make it end in "\n\n".
+        "" for "", else the text without its trailing newlines, followed by "\n\n".
     """
     if not text:
         return text
@@ -541,7 +541,8 @@ async def finalized_text(
 
     Returns:
         (the new text: kept segments as they are, redacted segments, a marker after the last
-        redacted segment's text; the characters redacted; the pieces withheld).
+        redacted segment's text; the characters redacted; the pieces withheld). The trailing
+        newlines before the marker are replaced by one blank line (`with_blank_line`).
 
     Raises:
         FinalizeError: If the redaction agent could not be reached or took too long

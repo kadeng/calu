@@ -802,7 +802,7 @@ function toggleHonestyMenu(): void {
 /**
  * Build the banner below the header: the state of a connection that is not healthy.
  *
- * @returns One line, or nothing while the session is attached and reachable.
+ * @returns One line while the bridge runs and the link reconnects; nothing otherwise.
  */
 function buildBanner(): HTMLElement[] {
   if (view.bridge.status !== 'running' || view.link.status !== 'reconnecting') return [];
@@ -1752,7 +1752,8 @@ function renderPauseButton(attached: boolean): void {
 
 /**
  * Update the composer: placeholder, enabled state, buttons, the footer controls, the image
- * thumbnails and the delivery hint.
+ * thumbnails and the delivery hint. A new placeholder changes the height of an empty field,
+ * because `growInput` measures the placeholder.
  *
  * @returns Nothing.
  */
@@ -1825,10 +1826,11 @@ function renderComposer(): void {
 }
 
 /**
- * Fit the height of the composer's text field to its content (up to 40 % of the view's
- * height, and at least 80 px).
+ * Fit the height of the composer's text field to its content, up to a limit of 40 % of the
+ * view's height (the limit is never below 80 px).
  *
- * @returns Nothing. Side effect: sets the field's height through the CSSOM.
+ * @returns Nothing. Side effects: sets the field's height through the CSSOM; measures an empty
+ *   field with its placeholder.
  */
 function growInput(): void {
   input.style.height = 'auto';
@@ -1859,7 +1861,7 @@ function setInput(text: string): void {
 /**
  * Return the key under which the composer text is kept: the attached session's id.
  *
- * @returns The session id, or "_" while no session is attached.
+ * @returns The attached session's id; else the id of the session in view; else "_".
  */
 function currentDraftKey(): string {
   return view.sessions.attachedId ?? view.session.sessionId ?? '_';
@@ -1879,9 +1881,10 @@ function storeDraft(): void {
 }
 
 /**
- * After the state changed: if another session is attached now, keep the text written for the
- * previous one, show the draft of the new one and drop the images attached to the previous
- * session's message.
+ * After the state changed: if the draft key changed, keep the text written for the previous key,
+ * show the draft of the new key and drop the images attached to the previous key's message.
+ * The key changes when another session is attached and also when the session in view changes
+ * while none is attached (see `currentDraftKey`).
  *
  * @returns Nothing.
  */
@@ -2248,7 +2251,8 @@ function unlockAudio(): void {
  * Play the escalation chime: two short sine tones (880 Hz, then 1320 Hz), quiet, about 0.4 s.
  * Generated with Web Audio, so no sound file and no extra content-security rule are needed.
  *
- * @returns Nothing. Side effect: appends the outcome to `bellLog`.
+ * @returns Nothing. Side effects: appends the outcome to `bellLog`; when the audio context is not
+ *   running, it asks the browser to resume it and plays nothing.
  */
 function playBell(): void {
   try {
@@ -2688,9 +2692,10 @@ function closeLightbox(): void {
 }
 
 /**
- * Keyboard handling for the whole page: Enter or Space on a focused row acts like a click;
- * Shift+F10 or the ContextMenu key on a tool row opens its menu; the arrow keys move between
- * tabs.
+ * Keyboard handling for the whole page: Escape closes the image lightbox; Enter or Space on a
+ * focused row acts like a click; Shift+F10 or the ContextMenu key on a tool row opens its menu;
+ * the arrow keys, Home and End move between tabs; Delete closes a closable tab or a closable
+ * entry of the "N finished" menu.
  *
  * @param event The keydown event.
  * @returns Nothing.
@@ -2750,7 +2755,10 @@ function onContextMenu(event: MouseEvent): void {
 }
 
 /**
- * Handle a changed selector: model, effort, reporting level, supervision level or permission mode.
+ * Handle a change: a file picked in the image dialog is added as an image; a changed selector
+ * (model, effort, reporting level, supervision level or permission mode) is sent to the host.
+ * A permission mode selection sets the selector back to the mode the session reports at once;
+ * the selector moves when the session confirms the change.
  *
  * @param event A `change` event anywhere in the document.
  * @returns Nothing.
@@ -2850,9 +2858,12 @@ function applyFocus(): void {
 }
 
 /**
- * Handle a message from the extension host. The message `reportState` (used by tests) sends
- * the view state, the UI state, the bell log, the composer text and up to 20000 characters of
- * the visible transcript back to the host.
+ * Handle a message from the extension host: `reset` and `event` change the view state, `settings`
+ * changes the settings, `bell` plays the chime when the setting allows it (and plays nothing while
+ * the audio context is not running), `restoreInput` and `retracted` put text into the
+ * composer, `honestyGraph` goes to the graph, and `reportState` (used by tests) renders a pending
+ * update and then sends the view state, the UI state, the bell log, the composer text and up to
+ * 20000 characters of the transcript back to the host.
  *
  * @param message The message (the host is trusted; the state inside is data from calu).
  * @returns Nothing.
@@ -2924,6 +2935,8 @@ function onHostMessage(message: HostMessage): void {
   }
 }
 
+// Start of the page: build the skeleton, register the listeners, restore the composer draft,
+// render the state so far and tell the host that the page is ready (`ready`).
 buildSkeleton();
 draftKey = currentDraftKey();
 input.value = Object.hasOwn(ui.drafts, draftKey) ? ui.drafts[draftKey] : '';

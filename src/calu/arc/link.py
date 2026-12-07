@@ -657,8 +657,8 @@ class ArcLink:
         message as the person) and "#channel text" (a line as the person).
 
         Side effects: changes the conversation's memberships or its member's information,
-        or posts a line as the person (who is joined into the channel if needed); reads the
-        channels again.
+        or posts a line as the person (who is joined into the channel if needed); a join
+        reopens an archived channel; reads the channels again.
 
         Args:
             arguments: What follows "/arc" on the line.

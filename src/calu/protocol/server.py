@@ -432,9 +432,10 @@ class SessionServer:
         await anyio.sleep(GRACE_S)
 
     async def _revalidate(self) -> None:
-        """Run `sweep` after `FIRST_CHECK_S` and then every `revalidate_s` seconds. Never raises.
+        """Run `sweep` on a schedule. Never raises.
 
-        Runs until it is cancelled.
+        The first run comes after the shorter of `FIRST_CHECK_S` and `revalidate_s`, then one
+        every `revalidate_s` seconds. Runs until it is cancelled.
         """
         await anyio.sleep(min(FIRST_CHECK_S, self.revalidate_s))
         while True:
@@ -459,10 +460,11 @@ class SessionServer:
         """React to the end and to the start of a session; the bus awaits this for every event.
 
         - `session.state` "stopped" or "failed": `session_ended` checks the tokens, before the
-          session revokes them itself (D108).
+          session revokes them itself (D108). A token the check refuses is revoked there.
         - `session.state` "idle" under a session row that was not checked yet: a `sweep`
           starts as a task, so every connection that stayed open from the session before is
-          checked against the new session row at once and not only on the next schedule.
+          checked against the new session row at once and not only on the next schedule. The
+          printed token is checked against it too, so the new row records it soon.
 
         Args:
             event: The event the session just emitted.
@@ -496,7 +498,8 @@ class SessionServer:
 
         Side effects: one or two database calls per token, at most `END_CHECK_S` seconds in
         all; `_last_ended` names the row afterwards. A token that could not be asked about is
-        not noted, so it does not outlive the row. Never raises.
+        not noted, so it does not outlive the row. A token that fails the rule of `_judge` is
+        revoked (`_revoke`, logged as a warning). Never raises.
         """
         row = self.session.store.session_id
         if row is None:
@@ -529,6 +532,9 @@ class SessionServer:
 
     async def _note_valid_at_end(self, sha: str, row: str) -> None:
         """Ask about one token at the end of session row `row` and note a yes.
+
+        Side effects: one database call for the token, and for the printed token without a
+        row for this session one more, which records it (`_record_printed`).
 
         Args:
             sha: SHA-256 of a client token.
@@ -696,7 +702,9 @@ class SessionServer:
         self._revoked[sha] = why
 
     def recorded(self, sha: str | None) -> str | None:
-        """Return a token hash if the database holds it as a valid token of the current session.
+        """Return a token hash if the last `observe` confirmed it for the current session row.
+
+        No database call is made here.
 
         A decision is recorded in the database under the deciding client's own token
         (`Session.decide_escalation`). A client that was accepted without such a row (the
@@ -851,7 +859,7 @@ class SessionServer:
     async def sweep(self) -> None:
         """Check the token of every open connection once and close the revoked ones.
 
-        The printed token is checked as well when no client uses it, so that it is recorded
+        The printed token is checked as well, also when no client uses it, so that it is recorded
         for a new session row soon and its revocation is noticed.
 
         Side effects: one database call per distinct token, each waited for at most `check_s`
@@ -1097,8 +1105,9 @@ class Client:
     async def _read(self, requests: TaskGroup, queue: MemoryObjectSendStream[str]) -> None:
         """Read the client's messages until it disconnects and hand each one on.
 
-        A message of more than `MAX_PRE_AUTH_CHARS` characters before a successful
-        `initialize` closes the connection with `CLOSE_TOO_BIG` and is not answered.
+        A message of more than `MAX_PRE_AUTH_CHARS` characters while the client is not
+        authenticated (before a successful `initialize`, or after a revocation) closes the
+        connection with `CLOSE_TOO_BIG` and is not answered.
 
         Args:
             requests: The task group that control requests are started in. It is not cancelled
@@ -1249,6 +1258,9 @@ class Client:
 
     async def _dispatch(self, method: str, raw: Any) -> Any:
         """Validate the params of a request and serve it.
+
+        Side effects: before any request that is not in `READ_ONLY_METHODS`, checks the client's
+        token against the database (`_token_still_valid`); a revoked token is refused with -32001.
 
         Args:
             method: The request method.
@@ -1446,6 +1458,9 @@ class Client:
 
     async def _initialize(self, params: InitializeParams) -> Any:
         """Check the client's token and answer `initialize`.
+
+        A trusted client (`Client.trusted`) is accepted without a token and is named with a
+        "root:" or "local:" prefix. Any other client's token is checked against the database.
 
         Args:
             params: The client's name, version and token.

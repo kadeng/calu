@@ -10,8 +10,9 @@ is twice that; default 0.5), CALU_FUZZ_REPETITIONS (runs per scheme in the compa
 default 3), CALU_FUZZ_TIMELINE (a CSV path for the timeline of the first test).
 
 The tests run threads of this process only and print their reports (counts and timings) to
-stdout; `tests/fuzz/locking_harness.py` explains the numbers. They write the timeline CSV when
-CALU_FUZZ_TIMELINE names one, and the file backend's state below pytest's `tmp_path`.
+stdout; `tests/fuzz/locking_harness.py` explains the numbers. The first test writes the timeline
+CSV when CALU_FUZZ_TIMELINE names one. The file-backend test keeps the lock state below pytest's
+`tmp_path`.
 """
 
 import os

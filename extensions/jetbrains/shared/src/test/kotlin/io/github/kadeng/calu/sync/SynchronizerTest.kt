@@ -79,7 +79,7 @@ class SynchronizerTest {
         Synchronizer(RemoteFileStore(bridge.call), local, SyncStore(storeDir), { held }, ui, "box:/srv/project", maxFileBytes = 500)
 
     /**
-     * Write a local file.
+     * Write a local file, creating its parent directories.
      *
      * @param path relative path.
      * @param text its text.

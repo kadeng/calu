@@ -653,8 +653,8 @@ def _comparable(item: Field) -> Any:
         item: A configuration field.
 
     Returns:
-        The value as `parse(item.kind, item.text)` would return it; the value itself if its
-        text cannot be parsed.
+        The value as `parse` returns it for the control's text (`_text` of the value); the value
+        itself if that text cannot be parsed.
     """
     if item.kind == "bool":
         return bool(item.value)
@@ -672,10 +672,10 @@ def parse(kind: Kind, raw: str) -> Any:
         raw: What the browser sent.
 
     Returns:
-        The parsed value. An empty text field becomes None, so that a field can be cleared back
-        to what it inherits; an empty JSON field becomes `{}` and an empty list field `[]`. A
-        document ends with exactly one newline; a checker's instructions
-        have none at their end.
+        The parsed value. An empty text, int, number, model, choice or Markdown field becomes
+        None, so that a field can be cleared back to what it inherits; an empty JSON field
+        becomes `{}`, an empty list field `[]`, and an empty prompt or rule list "". A Markdown
+        document ends with exactly one newline; a checker's instructions have none at their end.
 
     Raises:
         ValueError: If a number is not a number or a JSON field is not valid JSON.

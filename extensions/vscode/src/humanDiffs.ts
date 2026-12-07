@@ -33,8 +33,8 @@ export interface SaveTarget {
  *
  * Side effects: keeps the base text of each open `file` document in memory (see `SaveBases`);
  * before a save of a document without a known base, the file's text on disk is read (the save
- * waits for it, at most `READ_WAIT_MS`); after the save, one `session.call` goes to that pane's
- * bridge. Every save is sent while the pane's session is attached, whatever earlier answers
+ * waits for it, at most `READ_WAIT_MS`); after the save, one `human_diffs.add` goes to that
+ * pane's bridge as `session.call`. Every save is sent while the pane's session is attached, whatever earlier answers
  * said. A failed request is logged, and so is each change in the outcome of a bridge's
  * answers (`SaveReports`). Nothing is shown: a save never fails because of this.
  *

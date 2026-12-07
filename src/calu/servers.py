@@ -483,8 +483,9 @@ async def mint(db: Db, server_id: str, label: str = "") -> tuple[int, str]:
         The id of the new row and the token.
 
     Raises:
-        ValueError: If no server that still runs has that id: its row has ended or is stale
-            (the caller checks `ServerRow.gone`, which needs a look at the process table).
+        ValueError: If the server's row has ended, or its last heartbeat is older than
+            `herd.STALE_AFTER_S`. The process table is not checked here; the caller checks
+            `ServerRow.gone` first.
         psycopg.Error: On database errors.
     """
     token = new_token()

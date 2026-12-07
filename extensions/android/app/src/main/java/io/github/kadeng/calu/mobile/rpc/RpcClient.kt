@@ -60,6 +60,7 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
      * @return The `result` of the answer.
      * @throws RpcError if the bridge answers with an error.
      * @throws RpcClosed if the connection is closed, or closes before the answer arrives.
+     * @throws Exception whatever [writeLine] throws when it sends the request.
      */
     suspend fun request(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
         closedBecause?.let { throw RpcClosed(it) }

@@ -56,7 +56,8 @@ private enum class Tab(val label: String, val icon: Int, val tag: String) {
 
 /**
  * The whole app: the connection screen until the first connection is online, then the three
- * tabs; above both, the questions of the connection (host key, password).
+ * tabs. After a failure that needs the user, the connection screen comes back. Above both, the
+ * questions of the connection (host key, password).
  *
  * @param controller The app's state and actions.
  * @param notificationsAllowed False if Android does not let the app post notifications.
@@ -101,7 +102,11 @@ private fun tickingNow(): Long {
     return now
 }
 
-/** The three tabs with their bar, the line about a connection that is not online, and the one-off messages. */
+/**
+ * The three tabs with their bar, the line about a connection that is not online, and the one-off
+ * messages. Opening the Waiting or Sessions tab while online asks the server for fresh data
+ * (`controller.refresh`).
+ */
 @Composable
 private fun MainScreen(
     state: AppState,
@@ -167,7 +172,7 @@ private fun MainScreen(
     }
 }
 
-/** The line above the tabs while the connection is not online: what it does, and "Connect now". */
+/** The line above the tabs while the connection is not online: its state, and a "Connect now" button that connects again. */
 @Composable
 private fun OfflineLine(link: Link, controller: Controller) {
     val text = when (link) {
@@ -243,7 +248,12 @@ private fun LinkQuestions(link: Link, controller: Controller) {
     }
 }
 
-/** The dialog that asks for the calu user password, with "Remember on this phone". */
+/**
+ * The dialog that asks for the calu user password, with "Remember on this phone". Unlock
+ * sends the password on the open connection. Without one, the controller connects again and
+ * the typed password is dropped, so the person has to enter it again after that connection
+ * asks for it.
+ */
 @Composable
 private fun PasswordQuestion(link: Link.Password, controller: Controller) {
     // Not saved with the screen's state: the password is kept nowhere but in this field.

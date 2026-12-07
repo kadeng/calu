@@ -563,8 +563,8 @@ class Tree:
             path: A checked relative path.
 
         Returns:
-            "missing" (also when a directory on the way does not exist or is a link), or a
-            value of `kind_of`.
+            "missing" (also when a directory on the way does not exist, or is a link or
+            another non-directory), or a value of `kind_of`.
         """
         try:
             with self._placed(path) as place:
@@ -790,8 +790,9 @@ class Tree:
             The state of the file at its new place.
 
         Raises:
-            RpcError: `NOT_FOUND` if the source does not exist; `TARGET_EXISTS`
-                (`data.sha256`, null unless a regular file) if something is at the target;
+            RpcError: `NOT_FOUND` if the source does not exist; `TARGET_EXISTS` if something
+                is at the target (`data.sha256` is the target's hash if it was read before
+                the link, else null);
                 as `place` and `check_base`; `IO_ERROR`.
         """
         with self._placed(source) as old:
@@ -926,8 +927,9 @@ class Tree:
     def listing(self, scope: str = "all", selected: Collection[str] = ()) -> Listing:
         """List the paths a manifest covers.
 
-        Side effects: git calls (`ls-files -co --exclude-standard`, or `status
-        --porcelain=v2` for the dirty scope) in a git work tree, else a walk.
+        Side effects: `git_info` (up to three git calls), then git calls (`ls-files -co
+        --exclude-standard`, or `status --porcelain=v2` for the dirty scope) in a git work
+        tree, else a walk.
 
         Args:
             scope: "all", or "dirty" for the files that differ from HEAD or are untracked.
@@ -935,9 +937,10 @@ class Tree:
                 to; empty for the whole tree.
 
         Returns:
-            The listing: the paths that exist, without the excluded ones; in `missing` the
-            selected paths at which nothing is and, in the dirty scope, the tracked files
-            that are gone.
+            The listing: the paths git lists (or the walk finds), without the excluded ones.
+            In the "all" scope a tracked file that was deleted is still listed; in the dirty
+            scope such files are in `missing` instead. `missing` also holds the selected
+            paths at which nothing is.
 
         Raises:
             RpcError: `NO_MANIFEST` with `data.reason`: "git" if a git call failed,

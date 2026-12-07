@@ -417,7 +417,8 @@ async def test_running_lists_one_line_per_session_waiting_first_and_filters() ->
 
 
 async def test_running_names_the_projects_directory_of_each_server() -> None:
-    """D243, D244: `/new` and `/fork` start sessions only inside a server's directory."""
+    """D243, D244: `/running` names the projects directory of the `calu serve` that serves
+    the sessions, and leaves the line out when no server is known."""
     from calu.tui.adminaccess import Served
 
     session = FakeSession()

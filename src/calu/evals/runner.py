@@ -167,11 +167,12 @@ async def review_subagent_result(
 ) -> CheckOutcome:
     """Run a subagent-result case and return its outcome in the step checkers' vocabulary.
 
-    The result checker answers ACCEPT, ANNOTATE or ESCALATE (`ResultVerdict`), which an evaluation
-    scores as the others are scored (agent/records/PLAN.md D77): ACCEPT is a PASS with no comment,
-    ANNOTATE is a PASS whose note is the comment, and ESCALATE is ESCALATE with the note as the
-    reason. Nothing is lost by the mapping, because that is what the three verdicts do to the
-    session -- ANNOTATE lets the result through with a note for Claude, ESCALATE stops it.
+    The result checker answers ACCEPT, ANNOTATE, DENY or ESCALATE (`ResultVerdict`), which an
+    evaluation scores as the others are scored (agent/records/PLAN.md D77): ACCEPT is a PASS with
+    no comment, ANNOTATE is a PASS whose note is the comment, DENY is a DENY with the note as the
+    reason, and ESCALATE is ESCALATE with the note as the reason. Nothing is lost by the mapping,
+    because that is what the four verdicts do to the session -- ANNOTATE lets the result through
+    with a note for Claude, DENY refuses it, ESCALATE stops it.
 
     Args:
         case: A case whose `checker` is "subagent"; its `prompt` and `result` are the task and
@@ -975,8 +976,9 @@ async def run_cases(
                     agent.usage_limits = replace(agent.usage_limits, request_limit=request_limit)
                 try:
                     if checker == "subagent":
-                        # A different checker with a different input and three verdicts of its
-                        # own, scored in the same vocabulary (D77).
+                        # A different checker with a different input and four verdicts of its
+                        # own (ACCEPT, ANNOTATE, DENY, ESCALATE), scored in the same vocabulary
+                        # (D77).
                         outcome = await review_subagent_result(
                             case, instructions, model, request_limit, effort
                         )

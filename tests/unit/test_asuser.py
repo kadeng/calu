@@ -3,8 +3,9 @@
 The switch itself needs root and is measured in a container (`scripts/manual/smoke_privileged.sh`,
 `spike_fs_identity.py` in the branch `archive/spikes`). These tests write only below
 `tmp_path` and print nothing.
-Two of them read outside it: one looks up the real user and home in the system's user database,
-and one stats `/usr/bin/env`.
+Three of them read outside it: one looks up the real user and home in the system's user database,
+one stats `/usr/bin/env`, and one stats the installation's calu command, Python and `asuser`
+module, which the sudo check reads.
 """
 
 import argparse

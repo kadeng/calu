@@ -53,8 +53,10 @@ def make_runner(workspace: Path, config: Any, hidden: set[str]) -> FakeRunner:
 
     Args:
         workspace: The project directory of the session.
-        config: Claude Code's settings for the session; passed on, unused by the runners.
-        hidden: Names of environment variables hidden from Claude Code; passed on, unused.
+        config: Claude Code's settings for the session. Passed to the scenario runner only,
+            which does not use them; the script runner ignores them.
+        hidden: Names of environment variables hidden from Claude Code. Passed to the
+            scenario runner only, which does not use them; the script runner ignores them.
 
     Returns:
         A runner for the script file `SCRIPT_ENV` names, else the scenario runner of

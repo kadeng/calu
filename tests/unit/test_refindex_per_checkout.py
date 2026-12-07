@@ -62,7 +62,7 @@ def no_kept_folders() -> None:
 
 
 def names(found: Any) -> set[str]:
-    """Name the files of the places a search reported.
+    """Name the files of the unclear places a search reported.
 
     Args:
         found: The `Referrers` of a search.

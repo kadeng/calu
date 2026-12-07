@@ -111,9 +111,9 @@ fun normaliseLineEnds(text: String): String = text.replace("\r\n", "\n").replace
  * @param file the saved file, absolute.
  * @param before the text before the save, or null if unknown.
  * @param after the saved text.
- * @return the params `{path, before, after}`; null if the file is not inside `root`, `before`
- *   is unknown, a text is longer than `HUMAN_DIFF_MAX_CHARS`, or the texts are equal after
- *   normalising the line ends. Example: ("/w", "/w/doc/a.md", "a\r\n", "b\n") ->
+ * @return the params `{path, before, after}`; null if the file is not inside `root`, its path
+ *   has an empty or ".." segment, `before` is unknown, a text is longer than
+ *   `HUMAN_DIFF_MAX_CHARS`, or the texts are equal after normalising the line ends. Example: ("/w", "/w/doc/a.md", "a\r\n", "b\n") ->
  *   {path: "doc/a.md", before: "a\n", after: "b\n"}.
  */
 fun humanDiffParams(root: String, file: String, before: String?, after: String): JsonObject? {
@@ -137,7 +137,8 @@ fun humanDiffParams(root: String, file: String, before: String?, after: String):
  * Read `enabled` from an answer of `human_diffs.add`.
  *
  * @param answer the answer.
- * @return its `enabled`; true if it is missing (an unknown answer does not pause the sending).
+ * @return its `enabled`; true unless it is the boolean false, so an unknown answer does not
+ *   pause the sending.
  */
 fun humanDiffEnabled(answer: JsonElement?): Boolean =
     ((answer as? JsonObject)?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: true

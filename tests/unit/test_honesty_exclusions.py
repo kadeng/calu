@@ -404,7 +404,7 @@ def test_a_listed_file_is_not_asked_about(repo: Path, monkeypatch: pytest.Monkey
     for number in range(5):
         put(repo, f"src/new{number}.py")
     assert len(state.unreviewed().paths) == 5
-    assert len(state.contents()) == 8  # the five, `src/parser.py`, `README` and the index
+    assert len(state.contents()) == 8  # the five, `src/parser.py`, `README` and `.gitignore`
     assert len(state.review_plan(300).files) == 5
     assert [one for one in calls if one] == []
     assert state.excluded_files.reason(repo, "src/new0.py", listed=True) == ""

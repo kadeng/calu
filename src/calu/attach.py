@@ -124,8 +124,9 @@ def say(text: str, flush: bool = True) -> None:
 
     Text of the session (Claude's words, commands, tool results, file content) may hold
     characters that a terminal obeys instead of showing them. Each is replaced by a visible
-    sign (`calu.controls.visible`), so that no output can clear the screen, overwrite a line
-    or draw a command in another order than it would run.
+    sign, and a carriage return before a line feed is removed (`calu.controls.visible`), so
+    that no output can clear the screen, overwrite a line or draw a command in another order
+    than it would run.
 
     Args:
         text: What to print, followed by a line break.
@@ -428,8 +429,10 @@ class Console:
             text: The line without its line end.
 
         Raises:
-            RequestFailed: If the session refused the request.
-            ConnectionError: If the connection is gone.
+            RequestFailed: If the session refused the request, or the relay refused a
+                `/running`, `/switch`, `/new` or `/fork` request.
+            ConnectionError: If the connection is gone, or the relay closed it before it
+                answered a relayed command.
             OSError: If `/comment` cannot read the file.
         """
         if not text.startswith("/"):
@@ -635,8 +638,9 @@ class Console:
             rest: Its argument.
 
         Raises:
-            RequestFailed: If the session refused `state.get`.
-            ConnectionError: If the connection to the session is gone.
+            RequestFailed: If the session refused `state.get`, or the relay refused the request.
+            ConnectionError: If the connection to the session is gone, or the relay closed the
+                connection before it answered.
         """
         relay = self.relay
         if relay is None:

@@ -159,10 +159,11 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   }
 
   /**
-   * Open a checker's instructions in an editor.
+   * Open a checker's instructions in an editor. An editor that already has unsaved changes to
+   * them keeps its text, so the editor can show text other than the stored one.
    *
    * @param name The checker's name; if missing, the user chooses among the checkers of
-   *   `route`, or among all checkers without a route.
+   *   `route` (among all checkers if `route` is missing or no checker has it).
    * @param route A checker route ("command", "edit", "changeset", "subagent").
    * @returns A promise that resolves when the editor is open or the user cancelled. Failures
    *   are shown to the user.
@@ -247,7 +248,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   }
 
   /**
-   * Install calu after a confirmation, then start the bridges.
+   * Install calu after a confirmation, then restart the bridges and reload the settings panel.
    *
    * @returns A promise that resolves when the installation ended (in either way).
    */
@@ -274,7 +275,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   /**
    * Run the environment check with the bridge of the pane in front and show its result:
    * missing parts as a warning (with the address of Claude Code's instructions if `claude` is
-   * missing), else a short confirmation.
+   * missing), else a short confirmation. If calu is not installed, it offers the installation;
+   * if the bridge cannot start, it checks only `claude`.
    *
    * @returns A promise that resolves when the result was shown.
    */
@@ -374,7 +376,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   /**
    * Open a link from rendered Markdown. http(s) links open in the browser. Relative links open
    * as files of the pane's root folder (a trailing ":<line>", "#L<line>" or "#<line>" puts the
-   * cursor there, `splitLine`). Other schemes and paths outside the folder are ignored.
+   * cursor there, `splitLine`; a line below 1 leaves the cursor where it is). Other schemes and
+   * paths outside the folder are ignored.
    *
    * @param pane The pane whose chat shows the link.
    * @param href The link target (untrusted).

@@ -383,7 +383,7 @@ class CredentialStore:
             name: The credential name, e.g. "user" or "db-admin". Must not be empty.
             secret: The secret, e.g. a connection URL.
             password: The password that will be needed to decrypt it; a blank one is a
-                password like any other (the entry is encrypted, and `load` asks for it).
+                password like any other (the entry is encrypted, and `load` needs it).
                 `None` writes the secret **unprotected** (base64, no encryption), so that
                 `load` returns it without asking anything. Only the file's mode (0600) and the
                 directory's (0700) then stand between the secret and another process of the

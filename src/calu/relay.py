@@ -7,8 +7,8 @@
                                                         client "<name> via relay (<label>)")
            ◄─────────── every later message copied unchanged, in both directions ───────────►
 
-A client on another machine therefore needs one SSH forward and one server token for every
-session of that server, and can follow `/new`, `/fork` and `/switch`. The relay checks the
+A client on another machine therefore needs one SSH forward and one server token for all the
+sessions of that server, and can follow `/new`, `/fork` and `/switch`. The relay checks the
 server token itself (`initialize`, again before every request that is not in
 `calu.protocol.server.READ_ONLY_METHODS`, and every `REVALIDATE_S` seconds). The session checks
 its own token on the relay's connection exactly as on any other: the relay adds a check, it

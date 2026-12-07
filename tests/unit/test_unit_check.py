@@ -106,7 +106,8 @@ def test_a_plan_that_asks_nothing_makes_no_task():
 
 def test_a_file_shown_as_a_diff_gets_a_task_that_asks_for_changed_contracts():
     """After the honesty tasks, each file shown as a diff has one task that asks which of
-    its contracts changed. A file shown whole has none."""
+    its contracts changed. A file shown whole has none unless it has a known change (see
+    the next test)."""
     batch = [changed("new.py"), changed("old.py", "-a\n+b\n", whole=False)]
     tasks = tasks_of(batch)
     assert [(t.file.path, t.contracts) for t in tasks] == [

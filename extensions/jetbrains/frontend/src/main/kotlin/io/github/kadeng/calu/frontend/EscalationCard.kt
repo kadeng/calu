@@ -140,6 +140,10 @@ class EscalationCard(private val actions: CardActions, private val attached: () 
     /**
      * Create the card's components.
      *
+     * The Answer button of an open question sends the answer text from `formatAnswer` through
+     * `actions.answer`. With several questions, an unanswered one is sent as "(no answer)". It
+     * sends nothing when no question has an answer.
+     *
      * @param e The escalation; `null` empties the card.
      * @param nowAttached Whether a session is attached.
      * @param keepChoices True to keep the option buttons of the questions (the same open card).

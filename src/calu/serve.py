@@ -256,6 +256,8 @@ class Server:
         Raises:
             psycopg.Error: If the database cannot be reached at the start or refuses the
                 user login (then or later: a refused login ends the server).
+            RelayPortTaken: If the relay cannot be bound at the start: the port named with
+                `--relay-port`, or every port of the derived range (`_start_up`).
         """
         db = Db(await self.source.open(), source=self.source)
         try:
@@ -285,6 +287,7 @@ class Server:
 
         Raises:
             LoginRefused: If the database refuses the user login for good.
+            RelayPortTaken: If the relay cannot be bound at the start (`_start_up`).
         """
         wake = Dirty()
         refused: list[LoginRefused] = []
@@ -883,9 +886,10 @@ class Server:
         async def ready(session_id: str | None, address: str) -> None:
             """Tell the requester that the session can be attached to, or stop the session.
 
-            Side effects: writes "started" for the request; if there is no session row or
-            that write fails, prints the reason as an error (which collects it in `errors`)
-            and cancels the session, so that `_host` writes "failed" instead.
+            Side effects: if the session has its own token, adds it to `running` so that the
+            relay reaches it. Then writes "started" for the request. If there is no session
+            row or that write fails, prints the reason as an error (which collects it in
+            `errors`) and cancels the session, so that `_host` writes "failed" instead.
 
             Args:
                 session_id: The id of the session's row, or None if it could not be written.
@@ -1020,8 +1024,9 @@ class Server:
         - The warning to `old`'s clients names the new session and says how to take the
           conversation up again.
         - An `old` that is stopped or failed gets no warning and no line, only the call of
-          `Session.stop`. The call counts as calu's stop. The session may have had a resume
-          pending, because its Claude Code ended by itself (D282). That resume does not
+          `Session.stop`. The call counts as calu's stop. It also drops the pending reviews
+          of `old`, clears its write log and closes its navigators. The session may have had
+          a resume pending, because its Claude Code ended by itself (D282). That resume does not
           happen, so `old` cannot stop `new` that way.
         - A stop that takes longer than `STOP_WAIT_S` seconds is abandoned where it is, and
           a warning is logged. `old` may then still run.

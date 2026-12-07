@@ -511,7 +511,8 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
 
     Returns:
         Findings for the user and its home directory, for calu's installation (only root may
-        be able to change what runs as root) and for the launcher `calu-claude`.
+        be able to change what runs as root) and for the launcher `calu-claude`. The state
+        directory of the user is named, not created.
     """
     who = run_as.user or f"uid {run_as.uid}"
     home = Path(run_as.home)
@@ -607,7 +608,7 @@ def directory_findings() -> list[Finding]:
 
 
 def extra_findings() -> list[Finding]:
-    """Check that the packages of the web interface can be imported.
+    """Check that the packages of the web interface are installed, without importing them.
 
     They are ordinary dependencies of calu (no optional extra since 2026-11-13), so a missing
     one means a damaged installation. Every other command works without them, which is worth
@@ -739,7 +740,8 @@ async def stored_sandbox(url: str) -> bool | None:
 
     Returns:
         The stored value; True (the default) if the settings hold none; None if the database
-        cannot be reached or read (`database_findings` reports that).
+        cannot be reached or read (`database_findings` reports that), or if the stored
+        settings do not validate as a `Config`.
     """
     try:
         conn = await connect(url)
@@ -854,7 +856,8 @@ def permission_mode_findings(
 
     Returns:
         One finding named "permission mode", always ok, whose detail is the line of
-        `calu.preflight.permission_mode_line`.
+        `calu.preflight.permission_mode_line`, with a note that it is judged with
+        `claude.permission_mode` unset when `config` is None.
     """
     _, line = preflight.permission_mode_line(config or Config(), home, workspace)
     return [

@@ -65,7 +65,7 @@ RUNNER_QUESTIONS: list[dict[str, Any]] = [
         ],
     },
 ]
-"""A set of one question with one choice."""
+"""A set of one question with two options."""
 
 SETUP_QUESTIONS: list[dict[str, Any]] = [
     *RUNNER_QUESTIONS,
@@ -191,7 +191,8 @@ def step(
         is_error: Whether the result is an error.
 
     Returns:
-        `tool.use`, an `edit.diff` if given, `check.result` and `tool.result`.
+        `tool.use`, an `edit.diff` if given, `check.result`, and `tool.result` unless the
+        result is None.
     """
     items = [
         Item(

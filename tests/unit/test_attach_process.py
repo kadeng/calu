@@ -35,7 +35,7 @@ async def _wait_until_connectable(address: str) -> None:
         address: The `ws://host:port` address the session recorded.
 
     Raises:
-        AssertionError: If the port does not accept within ten seconds.
+        Failed: If the port does not accept within ten seconds (`pytest.fail`).
     """
     host, _, port = address.removeprefix("ws://").partition(":")
     with anyio.move_on_after(10):
@@ -66,7 +66,7 @@ async def _read_until(
         Everything read so far.
 
     Raises:
-        AssertionError: If stdout ends first.
+        Failed: If stdout ends first (`pytest.fail`).
     """
     stdout = process.stdout  # type: ignore[attr-defined]
     text = "".join(collected)

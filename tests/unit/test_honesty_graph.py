@@ -95,9 +95,10 @@ def test_only_the_units_that_changed_are_named(tmp_path: Path) -> None:
 
 
 def test_the_graph_holds_what_is_not_clean_with_the_strongest_state(tmp_path: Path) -> None:
-    """A mark is red. A changed unit is yellow. A unit to judge again is orange and has an edge
-    to the unit whose contract changed, which is shown as honest. A unit that is marked and
-    changed is dishonest. The files of a running review are flagged."""
+    """A marked unit is dishonest, whether or not it changed. A changed definition of an
+    unreviewed file is changed. A unit that uses a unit whose contract changed is recheck,
+    with an edge to that unit, which is shown as honest. A file that a running review reads
+    is flagged."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
     (tmp_path / "app.py").write_text(APP, "utf-8")
     snapshot = state(
@@ -199,7 +200,8 @@ async def test_a_changed_unit_is_shown_with_what_it_uses_and_what_uses_it(tmp_pa
 
     The units a changed unit uses come from its syntax, with a certain edge. The units that
     use it come from the word search, with an edge that is not certain. All of them are
-    `related`: unchanged, shown for the picture, blocking nothing.
+    `related`: unchanged, shown for the picture, blocking nothing; the changed unit keeps
+    its state.
     """
     snapshot = write_report_project(tmp_path)
     graph = build_graph(tmp_path, snapshot, {"report.py": REPORT_BEFORE}.get)

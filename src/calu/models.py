@@ -13,7 +13,8 @@ Every checker, the narrator, the summarizer and the honesty reviewer run through
 get the same code tools. The `claude` CLI runs only the main coding agent: the `claude:` model
 type that ran checks through it was removed (agent/records/PLAN.md D258).
 
-Models are created lazily by Pydantic AI only when called, so resolving needs no API key.
+Resolving a model does not fail without an API key: a provider that refuses to be built leaves the
+model string as it is (`resolve_model`).
 
 `run_bounded` runs an agent with a cap on the length of each answer and one retry, for all
 models: a model that repeats itself without end, or reasons at great length, would otherwise
@@ -124,8 +125,9 @@ async def run_bounded[T](
         The result of the first run that finished within the limits.
 
     Raises:
-        UnexpectedModelBehavior: If the answer of the second run was cut off as well
-            (`IncompleteToolCall` is one such error).
+        UnexpectedModelBehavior: At once, if the first run fails with it and the error is not a
+            cut-off answer; or, from the second run, whatever its cause (a cut-off answer,
+            `IncompleteToolCall` among them, or output retries that ran out).
         UsageLimitExceeded: If the second run exceeded `usage_limits` as well.
         Exception: Any other error of `agent.run`, raised at once (no retry).
     """
@@ -468,7 +470,10 @@ def cache_settings(model: str | Model, key: str) -> ModelSettings:
 def resolve_model(model: str | Model) -> str | Model:
     """Return the model to pass to Pydantic AI for a configured model.
 
-    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models.
+    Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, and `AWS_REGION` and
+    `AWS_DEFAULT_REGION` for an EU Bedrock inference profile ("bedrock:eu.anthropic.claude..."),
+    which it calls from an EU region when neither is set. For Claude on Bedrock it turns thinking
+    off.
 
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.

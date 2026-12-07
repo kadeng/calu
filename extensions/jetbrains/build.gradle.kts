@@ -1,4 +1,8 @@
 // Structure taken from JetBrains' intellij-platform-modular-plugin-template (Apache-2.0), see NOTICE.
+// Builds the plugin against PyCharm: the version in gradle.properties, downloaded, or the
+// installation that -PlocalIde names. Every subproject gets the same Kotlin, serialization and
+// JUnit settings. The plugin is split into a frontend and a backend. Plugin verification runs
+// against that PyCharm and against each version that -PverifyIdeVersions names, downloading each.
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.aware.SplitModeAware

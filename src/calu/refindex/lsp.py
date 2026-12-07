@@ -576,7 +576,8 @@ class LspNavigator:
         A server that is not ready then keeps running. Later calls do not wait for it again.
         Once it was seen ready, a call waits again while the server reports new work. A
         server without a rule is not waited for. Also waits until `SETTLE_S` after the last
-        `changed`.
+        `changed`. Inside a sandbox the `initialize` request names no process, so the server
+        does not end when calu's process ends.
 
         Raises:
             LspError: If the server is not installed, cannot be started, does not answer
@@ -859,10 +860,10 @@ class LspNavigator:
         """Build the parameters of the `initialize` request.
 
         Returns:
-            The process id, the project directory and `init_options` if there are any. The
-            client's capabilities name the requests the navigator uses. They also ask for
-            work-done progress and for rust-analyzer's status notification, which `ready`
-            reads.
+            The process id (none inside a sandbox), the project directory and `init_options`
+            if there are any. The client's capabilities name the requests the navigator uses.
+            They also ask for work-done progress and for rust-analyzer's status notification,
+            which `ready` reads.
         """
         options = {"initializationOptions": dict(self.init_options)} if self.init_options else {}
         return {

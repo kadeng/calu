@@ -101,7 +101,7 @@ def frame_ancestors(sources: list[str] | tuple[str, ...] | None) -> str:
     Args:
         sources: `web.pane_frame_ancestors`; None or empty uses `DEFAULT_FRAME_ANCESTORS`.
             Each entry is a CSP source expression such as "'self'" or "https://lab.example.org";
-            entries with a space, ";" or "," are dropped (they would add directives).
+            entries with whitespace, ";" or "," are dropped (they would add directives).
 
     Returns:
         The sources joined by spaces, e.g. "'self' http://localhost:*". "'none'" if every
@@ -125,8 +125,8 @@ def pane_workspace(given: str | None) -> Path:
         given: The `dir` query parameter of the WebSocket address; None or "" for none.
 
     Returns:
-        The resolved directory: `given` if it is an absolute path of an existing directory,
-        else this process's working directory.
+        The directory `given` resolves to, if it is an absolute path of an existing directory;
+        this process's working directory if `given` is empty.
 
     Raises:
         ValueError: If `given` is set but not an absolute path of an existing directory.
@@ -263,6 +263,9 @@ async def pane_socket(websocket: WebSocket, store: CredentialStore | None, panes
     The WebSocket carries one JSON-RPC message per text frame in both directions, the lines of
     `calu ide` without their newline. At the end the bridge detaches its session (which keeps
     running) and revokes a minted token, as `calu ide` does when its editor goes away.
+
+    When the `dir` query parameter is set but is not an existing absolute directory, the socket
+    is closed with code 1008 before any bridge starts.
 
     Args:
         websocket: The browser's connection; `TokenGate` has checked its login.

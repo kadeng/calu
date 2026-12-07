@@ -15,13 +15,13 @@ PACKAGE = Path(calu.__file__).parent
 
 
 def _strings(value: object) -> Iterator[str]:
-    """Yield every string among the constants of compiled code, nested code included.
+    """Yield every name and every string constant of compiled code, nested code included.
 
     Args:
         value: A code object or one of its constants.
 
     Yields:
-        Each string constant; byte strings decoded as Latin-1.
+        Each name the code uses and each string constant; byte strings decoded as Latin-1.
     """
     if isinstance(value, str):
         yield value

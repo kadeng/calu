@@ -6,7 +6,12 @@ import { BUSY_LIMIT_MS, BusyTracker, busyText, busyTimeoutText, changesSession, 
 import { BUSY_CARD, sessionLabel, sessionMenu, setupCards } from '../../src/shared/chatModel';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
-/** Build a state from events. */
+/**
+ * Build a state from events.
+ *
+ * @param events The events to apply, in order, to the initial state.
+ * @returns The state after the events.
+ */
 function stateOf(...events: ViewEvent[]): ViewState {
   return applyEvents(initialViewState(), events);
 }

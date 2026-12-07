@@ -73,6 +73,11 @@ def no_machine_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
     The bridge finds a database through the root place file (`calu.db.place.PATH`) too, so a
     developer machine with a root installation would be asked; the tests want none.
+
+    Args:
+        tmp_path: Temporary directory of the test; the place file is set to a missing file in it.
+        monkeypatch: Used to point `calu.db.place.PATH` there and to unset its environment
+            variable for the test.
     """
     from calu.db import place
 

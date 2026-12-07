@@ -158,6 +158,7 @@ def test_a_workspace_is_checked_for_being_a_git_repository(tmp_path: Path) -> No
 def test_the_local_findings_cover_the_four_groups(
     store: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files."""
     no_root_place(monkeypatch)
     names = [finding.name for finding in doctor.local_findings(store)]
     assert names[:4] == ["claude", "bwrap", "socat", "git"]
@@ -458,6 +459,7 @@ def test_doctor_states_the_permission_mode_as_information(tmp_path: Path) -> Non
 
 
 def test_the_local_findings_hold_the_permission_mode_line(store: CredentialStore) -> None:
+    """Runs the machine's tools (`claude --version` and the others) and reads calu's own files."""
     assert "permission mode" in [finding.name for finding in doctor.local_findings(store)]
 
 
@@ -517,7 +519,10 @@ def test_doctor_finds_the_claude_a_session_would_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The check uses the session's lookup: the executable bundled with the Agent SDK counts,
-    also when no `claude` is on PATH (the bridge of an editor has no ~/.local/bin on PATH)."""
+    also when no `claude` is on PATH (the bridge of an editor has no ~/.local/bin on PATH).
+
+    The test writes a shell script as the bundled `claude` under `tmp_path` and runs it
+    to read its version."""
     from importlib.machinery import ModuleSpec
 
     from calu import doctor, launch

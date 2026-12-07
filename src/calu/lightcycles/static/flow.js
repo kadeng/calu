@@ -64,7 +64,8 @@ function startGame(session) {
 }
 
 /**
- * Write or read a save game: the ten players with their setup and statistics.
+ * Write or read a save game: the ten players with their setup and statistics. A missing
+ * slot on read changes nothing; a storage error or damaged data only sets the notice.
  * @param {object} session The session.
  * @param {number} slot 1 to 9.
  * @param {boolean} save True writes, false reads.
@@ -87,7 +88,9 @@ function saveGame(session, slot, save) {
 }
 
 /**
- * Handle a key in the setup menu.
+ * Handle a key in the setup menu. Left Ctrl with F1 to F9 saves the players to a save slot,
+ * left Shift with F1 to F9 loads one. Both Alt keys held together reset every player's
+ * scores. Escape and Enter return to the main menu.
  * @param {object} session The session.
  * @param {string} code The key.
  * @param {Set<string>} held The keys that are down, this one included.

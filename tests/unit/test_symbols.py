@@ -109,8 +109,8 @@ def test_an_edit_step_shows_the_contract_of_the_function_it_changes(tmp_path: Pa
 
 def test_an_edit_step_shows_the_contract_of_a_unit_it_newly_calls(tmp_path: Path) -> None:
     """A call that a changed or a new definition did not make before the edit comes with the
-    called unit's signature and docstring; a call it made before does not. Writes three
-    files into `tmp_path`."""
+    called unit's signature and docstring; a call it made before does not. Writes
+    `pkg/state.py` and `report.py` into `tmp_path`."""
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "state.py").write_text(
         'def sync_state(host):\n    """Send the state file to `host`."""\n    return host\n\n\n'

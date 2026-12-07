@@ -170,6 +170,9 @@ class CaluInterpreter(
 
     /**
      * Decide whether the card is shown and dispatch `ui.interpreter` if that changed.
+     *
+     * Once per wiring it runs `ssh -G` (see [target]). With the setup present and the bridge
+     * running, it asks the setup for a matching interpreter in a read action.
      */
     private suspend fun check() {
         if (busy) return
@@ -228,7 +231,9 @@ class CaluInterpreter(
     /**
      * The card's button: guess the Python on the server, let the user confirm the path, check
      * that it runs, and create the interpreter. Every failure ends on the card ("failed") and in
-     * the chat; a cancel of the dialog leaves the offer as it was.
+     * the chat once it has started; a cancel of the dialog leaves the offer as it was. After a
+     * success it runs [check] again, which runs a read action over the interpreters and removes
+     * the card once the new interpreter matches.
      */
     fun setUp() {
         if (busy) return

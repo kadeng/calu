@@ -80,8 +80,9 @@ data class ModelsInfo(
  * Read the result of `ide.models.presets` defensively.
  *
  * @param result The result (untrusted), or `null`.
- * @return The models; presets without a non-empty string `id` and roles without a string `key`
- *   are dropped, missing texts are "".
+ * @return The models; presets without a non-empty string `id` and roles without a non-empty
+ *   string `key` are dropped. A missing `label` is the `id` (or the `key`); a missing `group`,
+ *   `model` or `note` is "".
  */
 fun parseModels(result: JsonObject?): ModelsInfo {
     if (result == null) return ModelsInfo()
@@ -212,8 +213,8 @@ fun modelsPresetsRequest(project: String?): BridgeRequest = BridgeRequest("ide.m
  *   none; white space at its ends is dropped.
  * @param effort Effort of Claude Code's own model; `null` to leave it as it is.
  * @param project The scope; `null` for the global settings.
- * @return `ide.models.set_all {model, effort?, project}`; `null` if `model` is blank or a
- *   text is longer than `MAX_SETTING_NAME`.
+ * @return `ide.models.set_all {model, effort?, project}`; `null` if `model` is blank, or if
+ *   `effort` or `project` is blank or any text is longer than `MAX_SETTING_NAME`.
  */
 fun modelsSetAllRequest(model: String, effort: String?, project: String?): BridgeRequest? {
     val name = model.trim()
@@ -237,7 +238,8 @@ fun modelsSetAllRequest(model: String, effort: String?, project: String?): Bridg
  * @param effort Effort of Claude Code's own model; `null` to leave it as it is.
  * @param project The scope; `null` for the global settings.
  * @return `ide.models.set_all` with the preset's model, or with "default" for the preset that
- *   stores none.
+ *   stores none; `null` if `modelsSetAllRequest` refuses the values: a blank `effort`, a
+ *   `project` of white space only, or a text longer than `MAX_SETTING_NAME`.
  */
 fun presetRequest(preset: ModelPreset, effort: String?, project: String?): BridgeRequest? =
     modelsSetAllRequest(preset.model.ifEmpty { "default" }, effort, project)
@@ -249,8 +251,8 @@ fun presetRequest(preset: ModelPreset, effort: String?, project: String?): Bridg
  * @param role A `ModelRole.key`.
  * @param model The model string; "" stores none (the role then uses the default model).
  * @param project The scope; `null` for the global settings.
- * @return `ide.models.set {role, model, project}`; `null` if `role` is blank or a text is
- *   longer than `MAX_SETTING_NAME`.
+ * @return `ide.models.set {role, model, project}`; `null` if `role` is blank, if `project` is
+ *   blank, or if a text is longer than `MAX_SETTING_NAME`.
  */
 fun modelsSetRequest(role: String, model: String, project: String?): BridgeRequest? {
     if (role.isBlank() || role.length > MAX_SETTING_NAME || model.length > MAX_SETTING_NAME) return null
@@ -409,8 +411,8 @@ private val CALU_PROBLEM = Regex("^calu:\\s*", RegexOption.IGNORE_CASE)
  *   reachable: level "missing" with the problem as message) and "server" (no running session
  *   and no finding named "server": level "note" with the fix "startServer" if a server
  *   command is known). Without a status: one row "calu" of level "missing" with the fixes
- *   "installCalu" and "restartBridge", whose message is the host's "calu:" problem line if
- *   there is one. A missing `claude` never gets an install fix.
+ *   "installCalu" and "restartBridge", whose message is the host's "calu:" problem line without
+ *   its prefix, if there is one. A missing `claude` never gets an install fix.
  */
 fun setupRows(status: JsonObject?, serverHelp: ServerHelp?, problems: List<String> = emptyList()): List<SetupRow> {
     if (status == null) {

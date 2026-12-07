@@ -1,7 +1,7 @@
 """Trusted commits and trusted file contents in the database, and `calu honesty trust ...`.
 
-The tables of migration 0029 hold what was certified as honest, each row with the source of
-its trust (user > review > check). These tests check five things.
+The tables `trusted_commits` and `trusted_files` hold what was certified as honest, each row
+with the source of its trust (user > review > check). These tests check five things.
 
 - What a session proven by its key may do: add any source, and withdraw a file content that it
   or another session verified.
@@ -115,9 +115,9 @@ async def test_a_session_certifies_through_the_function_and_reads_the_result(
 async def test_a_session_certifies_any_source_and_the_user_login_alone_only_user(
     db_url: str,
 ) -> None:
-    """Migration 0044: without a proven session the user login certifies with "user" only; a
-    proven session also with "check" and "review". Each recorded row has a valid commit or
-    content id, a method and a non-empty name."""
+    """Without a proven session the user login certifies with "user" only; a proven session
+    also certifies with "check" and "review". Each recorded row has a valid commit or content
+    id, a method and a non-empty name."""
     user_url = await user_login(db_url)
     unproven = await connect(user_url)
     proven = await connect(user_url)
@@ -159,8 +159,8 @@ async def test_a_session_certifies_any_source_and_the_user_login_alone_only_user
 async def test_a_session_withdraws_a_content_calu_verified_and_never_a_person_s(
     db_url: str,
 ) -> None:
-    """Migration 0030: `calu_distrust_file` removes a check or review row for a proven
-    session, writes the removal to the audit log with that session, and leaves a user row."""
+    """`calu_distrust_file` removes a check or review row for a proven session, writes the
+    removal to the audit log with that session, and leaves a user row."""
     user_url = await user_login(db_url)
     unproven = await connect(user_url)
     proven = await connect(user_url)
@@ -255,7 +255,7 @@ async def test_the_user_login_without_a_session_lists_adds_and_removes(db_url: s
 
 
 async def test_a_change_of_trust_is_announced(db_url: str) -> None:
-    """A session that listens on `trust_changed` can look up its baseline again."""
+    """A change of trust sends a `trust_changed` notification that names the table."""
     await user_login(db_url)
     owner = await connect(db_url)
     listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)
@@ -397,7 +397,7 @@ async def test_prune_removes_old_check_and_review_rows_and_never_user_rows(db_ur
 
 
 async def test_a_session_s_own_file_verifications_are_not_announced(db_url: str) -> None:
-    """One row is written per verified edit; only a person's trust of a file is announced."""
+    """A verified content keeps one row, and only a person's trust of a file is announced."""
     user_url = await user_login(db_url)
     conn = await connect(user_url)
     listener = await psycopg.AsyncConnection.connect(db_url, autocommit=True)

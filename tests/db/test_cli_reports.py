@@ -660,7 +660,8 @@ async def test_temporary_rules_are_added_listed_and_removed(prepared, capsys) ->
 
 
 async def test_config_set_of_human_diffs_hints_at_the_traces(prepared, capsys) -> None:
-    """D253: the command line names the command that switches the traces on, and sets nothing."""
+    """D253: `calu config set human_diffs.enabled` stores that switch and names the command that
+    switches the traces on. It never switches the traces on itself."""
     assert await run(["config", "set", "human_diffs.enabled", "true"]) == 0
     said = capsys.readouterr().out
     assert "hint: Session traces are off." in said

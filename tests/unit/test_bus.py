@@ -145,7 +145,7 @@ async def test_the_bus_reports_when_the_last_client_detaches():
 async def test_a_waiter_is_woken_even_when_a_client_joined_while_it_waited():
     """`calu run` awaits the event object it captured, which a later subscribe must not orphan.
 
-    It ends a finished run when the last client detaches (`run._wait_for_clients`), and it awaits
+    It ends an idle run when the last client detaches (`run._until_done`), and it awaits
     `bus.no_clients`, the object as it was when the wait began. A second client joining after
     that must not leave the waiter behind, or the session process never exits.
     """

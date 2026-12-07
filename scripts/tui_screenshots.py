@@ -352,6 +352,9 @@ HONESTY_STATE: dict[str, Any] = {
 def honesty(*parts: str) -> Drive:
     """Build a state that reports an honesty state and then presses and types.
 
+    Its drive function sets the session to answer honesty requests, replaces the app's
+    description of HEAD with a fixed line, and then sends the honesty state.
+
     Args:
         *parts: As for `typed`.
 
@@ -572,6 +575,11 @@ async def shoot(name: str, scenario: str, drive: Drive, theme: str, size: tuple[
 
 async def to_png(svgs: list[Path]) -> bool:
     """Render SVG files to PNG files beside them with a headless Chromium.
+
+    The folder that `CALU_BROWSER_LIBS` names (default `~/.cache/calu-browser-libs`) may hold
+    the browser's libraries. When its `root/usr/lib/x86_64-linux-gnu` exists, that path comes
+    first on `LD_LIBRARY_PATH` for the browser. A browser that does not start prints a notice
+    on stderr.
 
     Args:
         svgs: The SVG files.

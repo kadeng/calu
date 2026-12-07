@@ -34,8 +34,9 @@
 # --user USER also creates the unprivileged user USER in the image, with your uid and gid,
 # so that Claude Code can run as USER and calu as root. Without it everything runs as root.
 #
-# It changes nothing on the host beyond the checkout, the image, the container and its
-# volume. Remove them with: docker rm -f NAME; docker volume rm NAME-home
+# It changes nothing on the host beyond the checkout, the parent directories it creates for
+# the checkout, the image, the container and its volume. Remove them with:
+# docker rm -f NAME; docker volume rm NAME-home
 
 set -euo pipefail
 

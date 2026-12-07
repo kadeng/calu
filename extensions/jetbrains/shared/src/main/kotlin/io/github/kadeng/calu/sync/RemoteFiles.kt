@@ -141,8 +141,7 @@ class FsException(val failure: FsFailure, message: String) : Exception(message)
  * @param error the exception of a request.
  * @return the failure: one of the codes -32030 to -32039 by the table of [FsFailure];
  *   `Offline` for a closed connection (`RpcClosedException`) or for an `IllegalStateException`.
- *   The supervisor throws the latter when the bridge does not run. Any other code that throws
- *   this type counts as offline too. `Other` for the rest.
+ *   The supervisor throws the latter when the bridge does not run. `Other` for the rest.
  */
 fun fsFailureOf(error: Throwable): FsFailure {
     if (error is FsException) return error.failure
@@ -489,7 +488,7 @@ class RemoteFileStore(private val call: BridgeCall, limits: RemoteLimits = Remot
      *   first subscription.
      * @param epoch the change log that number belongs to; null for a first subscription.
      * @return epoch, last sequence number and whether the later notifications are replayed.
-     * @throws FsException `Offline` or `Other`.
+     * @throws FsException if the request fails, with the failure that [fsFailureOf] gives.
      */
     suspend fun subscribe(afterSeq: Long? = null, epoch: String? = null): FsSubscription {
         val r = send("ide.fs.subscribe", buildJsonObject {

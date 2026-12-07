@@ -110,7 +110,8 @@ class TemporaryRule:
                 None for a rule known to count (one just added, or a list of active ones).
 
         Returns:
-            "#<id>  <scope>  until <local time>  <text>". A removed rule has
+            "#<id>  <where>  until <local time>  <text>", where `where` names the scope as
+            `where` does. A removed rule has
             "removed, was until <local time>" in place of "until"; a rule that expired
             before `now` has "expired <local time>".
         """
@@ -354,9 +355,9 @@ async def active(
 async def for_project(conn: psycopg.AsyncConnection, project_id: int | None) -> list[TemporaryRule]:
     """Read the rules that may apply to a session of one project, for `ConfigStore.load`.
 
-    The session itself leaves out the rules of other conversations (`applies_to`) and those
-    that expire later (`prompt_part`): it reads this list when the settings change, not before
-    every check.
+    The session itself leaves out the rules of other conversations (`applies_to`) and the rules
+    that have expired since they were read (`prompt_part`): it reads this list when the settings
+    change, not before every check.
 
     Args:
         conn: A connection the caller holds; it is used as it is (no lock, no transaction).

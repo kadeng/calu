@@ -83,7 +83,8 @@ export function sourceRefHref(ref: SourceRef): string {
  * Parse a link target into a path and a line: "src/a.py:12", "src/a.py#L12", "src/a.py#12".
  *
  * @param target A relative link target as written in Markdown (already URL-decoded).
- * @returns The path without the line part, and the 1-based line if one is given.
+ * @returns The path without the line part, and the 1-based line if one is given. A line below 1
+ *   is not returned.
  */
 export function splitLine(target: string): { path: string; line?: number } {
   const m = /^(.*?)(?::(\d+)(?::\d+)?|#L?(\d+)(?:-L?\d+)?)$/.exec(target);

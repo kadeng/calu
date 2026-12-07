@@ -35,14 +35,16 @@ class TuiExit:
     """
 
     code: int
-    """0 after a detach by the user; 1 if the session closed the connection for good."""
+    """0 after a detach by the user; 1 if the connection ended for good, closed by the session
+    or lost (`lost`)."""
     state: str
     """The last known state of the session."""
     claude_session_id: str | None
     open_decisions: int
     """How many steps or questions waited for a decision."""
     message: str = ""
-    """Why the connection ended, if the session closed it."""
+    """Why the connection ended for good, if it did: the session's reason, or the last
+    connection error when it broke (`lost`)."""
     switch_to: str | None = None
     """The id of a session the user started from the client (`/new`, `/fork`): the caller
     attaches to that one next."""
@@ -177,7 +179,9 @@ def options_from(config: Path, history: Path, environ: Mapping[str, str]) -> Tui
         environ: The environment; `CALU_TUI_THEME` overrides the theme of the file.
 
     Returns:
-        The options hold the theme, bell, toasts, thinking, panel width and keys from the file.
+        The options hold the theme, bell, toasts, thinking, panel width, git tool and keys from
+        the file. A panel width outside `PANEL_WIDTHS` is moved to the nearer limit silently:
+        no problem is reported for it.
         Its problems are kept for the client to show. Both paths are included as well, so that
         the client stores later choices and the sent texts.
     """
@@ -210,7 +214,10 @@ def run_tui(
     relay: RelayTarget | None = None,
     gone: Callable[[], bool] | None = None,
 ) -> TuiExit:
-    """Run the full-screen client until the user detaches or the session closes the connection.
+    """Run the full-screen client until the user detaches or the connection ends for good.
+
+    The connection ends for good when the session closes it or when it breaks and cannot be
+    opened again; `TuiExit.lost` tells the two apart.
 
     Blocks, and takes over the terminal while it runs. The session keeps running when the
     client ends. The settings come from `tui.toml` (`calu.tui.settings`); the environment

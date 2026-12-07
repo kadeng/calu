@@ -226,8 +226,9 @@ async def test_a_protected_user_login_needs_the_right_password(tmp_path: Path) -
 async def test_a_stored_login_the_database_refuses_is_called_outdated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The entry opened, so the password is right; the database's refusal means the stored
-    login is outdated (`calu.logins.outdated`), not that the user typed a wrong password."""
+    """The entry is stored without a password, so it opens without asking; the database's
+    refusal means the stored login is outdated (`calu.logins.outdated`), not that the user
+    typed a wrong password."""
     import psycopg
 
     url = "postgresql://calu_admin@db/calu"

@@ -63,7 +63,7 @@ class Transcript(ScrollView, can_focus=True):
         """
 
     class Opened(Message):
-        """The user asked for the block under the cursor (enter on an Agent call or a step).
+        """The user asked to open a subagent: enter on a step whose tool starts an agent.
 
         Attributes:
             block_id: The id of the block.
@@ -181,6 +181,8 @@ class Transcript(ScrollView, can_focus=True):
     def _layout(self, first: int = 0) -> None:
         """Recompute where the blocks start, from one entry on, and the scrollable size.
 
+        Runs the search again when one is on, so that its matches keep their lines.
+
         Args:
             first: Index of the first entry whose position may have changed.
         """
@@ -197,8 +199,9 @@ class Transcript(ScrollView, can_focus=True):
         """Lay out every block of the tab again: after a tab change, a resize or a reset.
 
         Blocks whose lines are cached for the same width and view are not rendered again.
+        In the tab `ALL` the echoes of relayed messages get no lines.
         Keeps the view at the end if it was following; otherwise keeps the first visible
-        block where it was.
+        block where it was. Runs the search again when one is on.
 
         Args:
             fresh: True forgets every cached line first: after the model was reset (block
@@ -240,6 +243,8 @@ class Transcript(ScrollView, can_focus=True):
 
     def apply(self, added: list[int], updated: set[int]) -> None:
         """Take over new and changed blocks of the model.
+
+        Runs the search again when one is on and a block of the tab was added or changed.
 
         Args:
             added: Ids of new blocks, in order; those of other tabs are ignored.
@@ -403,7 +408,7 @@ class Transcript(ScrollView, can_focus=True):
             self.match = len(self.matches) - 1
 
     def search(self, query: str) -> int:
-        """Search the lines of the tab for a text, ignoring case, and show the newest match.
+        """Search the lines of the tab for a text, ignoring case, and show one of its matches.
 
         The lines that contain the text get their own background. The search stands on the
         last match at or above the bottom of the view and scrolls it into view. If no match is
@@ -473,6 +478,9 @@ class Transcript(ScrollView, can_focus=True):
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         """Note whether the view is at the end after a scroll.
 
+        Sets `following` to that. Reaching the end clears `new_below`. Posts `Moved` when either
+        changed.
+
         Args:
             old_value: The previous offset.
             new_value: The new offset.
@@ -519,9 +527,10 @@ class Transcript(ScrollView, can_focus=True):
     def on_resize(self, event: events.Resize) -> None:
         """Render again when the width changed, once per burst of resizes.
 
-        A window that is dragged sends many resizes. With `resize_delay` above 0 the blocks
-        are rendered `resize_delay` seconds after the last of them; until then the lines of
-        the old width are drawn, cut or padded to the new one.
+        Posts `Resized` on every resize. A window that is dragged sends many resizes. With
+        `resize_delay` above 0 the blocks are rendered `resize_delay` seconds after the last
+        of them; until then the lines of the old width are drawn, cut or padded to the new one.
+        Without a width change, a view that follows the end is kept at the end.
 
         Args:
             event: The resize event.
@@ -545,7 +554,7 @@ class Transcript(ScrollView, can_focus=True):
             self.rebuild()
 
     def on_focus(self) -> None:
-        """Give the transcript a cursor on the last visible block when it gets the focus."""
+        """Give the transcript a cursor on the last visible block when it has none, and draw it."""
         if self.cursor is None and self._entries:
             bottom = round(self.scroll_y) + self.scrollable_content_region.height - 1
             index = min(len(self._entries) - 1, max(0, bisect_right(self._tops, bottom) - 1))
@@ -676,8 +685,9 @@ class Transcript(ScrollView, can_focus=True):
         """Handle the keys of the focused transcript.
 
         `j`/`k` and the arrows move the cursor by blocks, `J`/`K` by steps, enter and space
-        expand, `e` jumps to the next waiting step, `g`/`G` to the start and the end. Other
-        keys are left to the app, which sends printable ones to the composer.
+        expand or collapse the block under the cursor, and enter on a step whose tool starts an
+        agent also posts `Opened`. `e` jumps to the next waiting step, `g`/`G` to the start and
+        the end. Other keys are left to the app, which sends printable ones to the composer.
 
         Args:
             event: The key.

@@ -203,10 +203,13 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       2026-11-23).
     - Every checker: the sentence on secrets in the summary (`PRIVACY_WORDS`).
     - Every checker: the wording of reminders and suggestions (`SUGGEST_WORDS`).
-    - The command checker: the section on commands outside the sandbox (D255), and a base
-      limit that is 50 words higher.
-    - The command checker: the answer field for a command that runs what it writes
-      (`WRITE_RUN_WORDS`).
+    - The command checker: the section on commands outside the sandbox (D255), which is in
+      the system part, and a base limit that is 50 words higher.
+    - The command checker: the sentence on judging a file by a subagent's task
+      (`FILE_TASK_WORDS`), the answer field `writes_outside_worktree` (`OUTSIDE_WORDS`) and
+      the answer field for a command that runs what it writes (`WRITE_RUN_WORDS`).
+    - The subagent-result checker: the sentences on reviewing tasks (`TASK_WORDS`) and on
+      the answer DENY (`DENY_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`).
     - The command, edit and changeset checkers: the fixed part on other checkouts

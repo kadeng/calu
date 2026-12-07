@@ -1,7 +1,8 @@
 """`calu setup` and `calu serve` as real root (D206, D208, D215, D228, D239, D265).
 
 The place file is the machine's own `/var/lib/calu/database.json` here, as root's calu writes
-it; the tests keep a file that was there before and put it back afterwards. `calu serve`
+it; the tests keep a file that was there before and put it back afterwards. The login file
+`user-login.json` next to it is removed and not restored. `calu serve`
 starts Claude Code through calu's launcher; a stand-in program answers the Agent SDK's
 start-up requests and records who it runs as.
 """

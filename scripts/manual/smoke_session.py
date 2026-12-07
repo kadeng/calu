@@ -78,6 +78,11 @@ async def operator(url: str, decision: str, wait_s: float) -> None:
     """Wait for the first escalation and resolve it, as `calu resolve` would.
 
     It returns without resolving anything when no escalation is opened within `wait_s`.
+
+    Args:
+        url: The connection URL of the throwaway database.
+        decision: "allow" or "deny", the decision for the first escalation.
+        wait_s: The number of seconds to wait for an escalation.
     """
     owner = await connect(url)
     db = Db(owner)
@@ -111,7 +116,11 @@ async def trust_head(db: Db, directory: Path) -> None:
 
 
 async def report(url: str) -> None:
-    """Print the rows the session wrote."""
+    """Print the rows the session wrote.
+
+    Args:
+        url: The connection URL of the throwaway database.
+    """
     owner = await connect(url)
     try:
         for query in REPORT:

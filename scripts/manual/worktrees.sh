@@ -21,7 +21,8 @@
 # records are the `steps` and `checker_runs` rows and the trace in <project>/agent/traces/.
 #
 # `setup` deletes, with `rm -rf`, the project ~/work/wt, the directory ~/work/wt-outside and the
-# log directory $LOG, and creates them again. `calu-setup NAME` deletes ~/work/NAME and
+# log directory $LOG. It creates the project and the log directory again; ~/work/wt-outside is
+# made by run 1's `git worktree add`. `calu-setup NAME` deletes ~/work/NAME and
 # $LOG/NAME.jsonl and creates the project again.
 #
 # The project ~/work/wt is recreated by `setup`. Its committed CLAUDE.md and
@@ -204,7 +205,11 @@ Then reply done." >"$OUT/exit-remove.jsonl" 2>"$OUT/exit-remove.err" || echo "ex
     jq -c 'select(.type=="user") | .tool_use_result' "$OUT/exit-remove.jsonl" | cut -c1-400
     ;;
 by-hand)
-    # Questions 5 and 7 with git alone, in ~/work/wt after `plain`.
+    # Questions 5 and 7 with git alone, in ~/work/wt after `plain`. It commits note_a.txt in
+    # the worktree wta when that has changes, merges worktree-wta into the main checkout, tries
+    # to check that branch out there and to add /tmp/wt-dup on it, and tries to remove the
+    # subagent worktrees. The checkout, the second worktree and the removal may fail; the
+    # script goes on after them.
     cd "$P"
     G=(git -c user.name=spike -c user.email=spike@example.org)
     T=.claude/worktrees/wta

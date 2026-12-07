@@ -215,7 +215,7 @@ async def test_escalation_waits_for_human(tmp_path: Path):
 
 
 async def test_a_suggested_rule_reaches_the_escalation_and_its_row(tmp_path: Path):
-    """The checker's suggestion is offered to the person; the session adds no rule itself."""
+    """The checker's suggestion is shown with the escalation and kept in its context row."""
     step = {
         "tool": "Bash",
         "input": {"command": "make # calu:escalate calu:suggest=make"},
@@ -1242,7 +1242,11 @@ async def test_the_step_times_of_a_session_are_recorded_for_the_checkers(tmp_pat
 
 
 async def test_the_write_set_of_a_command_is_measured_when_snapshots_are_on(tmp_path: Path):
-    """D31: a command that writes more than it said leaves a trace in the record and the log."""
+    """D31: a command that writes more than it said leaves a trace in the record and the log.
+
+    The session keeps its snapshot repository in a folder beside the project directory while
+    it runs, and removes it when it stops.
+    """
     (tmp_path / "a.txt").write_text("one\n", encoding="utf-8")
     config = Config(changes=ChangesConfig(snapshot=True))
     session, rec, store = make_session(
@@ -1984,7 +1988,7 @@ async def test_a_single_failure_does_not_end_an_overnight_run(tmp_path: Path) ->
             state: The new state.
 
         Raises:
-            RuntimeError: On every second call.
+            RuntimeError: On each odd-numbered call, that is every other one from the first.
         """
         calls["n"] += 1
         if calls["n"] % 2:

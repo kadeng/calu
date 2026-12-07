@@ -111,10 +111,10 @@ def render_input(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) 
 
 
 def unread_chars(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) -> int:
-    """Count the characters of Claude's thinking and text that the narrator does not read.
+    """Count the characters of the blocks that the narrator does not read.
 
     Args:
-        outputs: The blocks `render_input` gets.
+        outputs: The blocks `render_input` gets, of every kind.
         max_chars: Its limit.
 
     Returns:
@@ -156,7 +156,9 @@ class Narrator:
         """Retell `outputs` in indirect speech.
 
         Args:
-            outputs: Claude's thinking and text blocks since its last tool call (one agent).
+            outputs: The blocks since the agent's last tool call, in the order they were
+                written: Claude's thinking and text, and messages, notices and channel
+                messages of other senders (see `ClaudeOutput.kind`).
 
         Returns:
             The narration, or "" if `outputs` holds no text.

@@ -1,4 +1,5 @@
-// The command that starts `calu serve` so that it survives the editor.
+// Tests the command that starts `calu serve` so that it survives the editor: its shell quoting,
+// its flags and its help text.
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { buildServerHelp, rootInstallCommand, serveArgv, shellJoin, shellQuote, type ServerCommandInput } from '../../src/shared/serverCommand';

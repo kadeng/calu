@@ -39,12 +39,26 @@ PASSWORD = "pane-test-pässword"
 
 
 async def is_password(typed: str) -> bool:
-    """The password check of the gate: `PASSWORD` is the password."""
+    """The password check of the gate: `PASSWORD` is the password.
+
+    Args:
+        typed: The password the person typed.
+
+    Returns:
+        Whether `typed` equals `PASSWORD`.
+    """
     return typed == PASSWORD
 
 
 def encoded(password: str) -> str:
-    """The password as the pane sends it: base64url of UTF-8, without padding."""
+    """The password as the pane sends it: base64url of UTF-8, without padding.
+
+    Args:
+        password: The password the person typed.
+
+    Returns:
+        The password in the form of the subprotocol `calu.password.<value>`.
+    """
     return base64.urlsafe_b64encode(password.encode("utf-8")).decode().rstrip("=")
 
 
@@ -52,7 +66,13 @@ class Recorder:
     """An ASGI application that answers 200 and accepts every WebSocket."""
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        """Answer the request."""
+        """Answer the request.
+
+        Args:
+            scope: The ASGI connection scope.
+            receive: The ASGI receive callable; not used.
+            send: The ASGI send callable for the answer.
+        """
         if scope["type"] == "websocket":
             await send({"type": "websocket.accept"})
             return
@@ -87,7 +107,11 @@ async def test_the_password_opens_the_pane_websocket_and_no_other(
     slept: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
-        """Record the wait instead of waiting."""
+        """Record the wait instead of waiting.
+
+        Args:
+            seconds: The length of the wait the gate asks for.
+        """
         slept.append(seconds)
 
     monkeypatch.setattr(web_app.anyio, "sleep", fake_sleep)
@@ -95,11 +119,23 @@ async def test_the_password_opens_the_pane_websocket_and_no_other(
     gate._clock = lambda: 1000.0
 
     async def outcome(path: str, subprotocols: list[str]) -> str:
-        """Open a WebSocket; return the first ASGI message the gate or the app sent."""
+        """Open a WebSocket; return the first ASGI message the gate or the app sent.
+
+        Args:
+            path: The request path.
+            subprotocols: The WebSocket subprotocols the request offers.
+
+        Returns:
+            The type of the first message the gate or the application sent.
+        """
         sent: list[dict[str, Any]] = []
 
         async def send(message: dict[str, Any]) -> None:
-            """Collect what was sent."""
+            """Collect what was sent.
+
+            Args:
+                message: The ASGI message.
+            """
             sent.append(message)
 
         scope = {
@@ -198,7 +234,15 @@ async def test_the_pane_may_not_write_files_end_the_session_or_attach_by_address
     asked: list[str] = []
 
     async def bridge(method: str, params: dict[str, Any]) -> Any:
-        """Record what reached the bridge."""
+        """Record what reached the bridge.
+
+        Args:
+            method: The JSON-RPC method the pane asked for.
+            params: The parameters of the request.
+
+        Returns:
+            An empty result.
+        """
         asked.append(method)
         return {}
 
@@ -222,7 +266,15 @@ async def test_the_pane_may_add_list_and_remove_temporary_rules() -> None:
     asked: list[str] = []
 
     async def bridge(method: str, params: dict[str, Any]) -> Any:
-        """Record what reached the bridge."""
+        """Record what reached the bridge.
+
+        Args:
+            method: The JSON-RPC method the pane asked for.
+            params: The parameters of the request.
+
+        Returns:
+            An empty result.
+        """
         asked.append(method)
         return {}
 

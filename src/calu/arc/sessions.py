@@ -27,7 +27,7 @@ _NEWEST = (
 )
 
 NOT_RUNNING = "not running"
-"""What `Run.state_text` says of a conversation whose newest run has ended."""
+"""What `Run.state_text` says of a conversation whose newest run has ended, stopped or failed."""
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ class Run:
         Returns:
             "active" while a turn runs (the states "running", "checking", "tool_call" and
             "starting"), "idle", "waiting for a decision" (the state "escalated"), or
-            `NOT_RUNNING` for a run that has ended or stopped.
+            `NOT_RUNNING` for a run that has ended, stopped or failed.
         """
         text = self.state_text()
         return "active" if text in ("running", "checking", "tool_call", "starting") else text
@@ -68,8 +68,8 @@ class Run:
         """Say what the conversation is doing, for a member list.
 
         Returns:
-            `NOT_RUNNING` for a run that has ended, and for one in the state "stopped" or
-            "failed" whose end is not recorded yet. Otherwise the state, with "waiting for
+            `NOT_RUNNING` when the run has ended, and when its state is "stopped" or
+            "failed", even if its end is not recorded. Otherwise the state, with "waiting for
             a decision" for "escalated".
         """
         if not self.live or self.state in ("stopped", "failed"):

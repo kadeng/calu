@@ -25,10 +25,14 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     ── from here on the step needs a check: it waits while an escalation is open (`Hold.hold`) ──
     Bash, every part allow-listed, and not
       (`honesty.mode` "enforce" with a state
-      that is not clean)                        -> PASS     (source "rules")
-    a compound line with a commit               -> DENY     (source "changeset")
-    `honesty.mode` "enforce", a plain commit,
-      the honesty state is not clean            -> DENY / ESCALATE (source "honesty"), see below
+      that is not clean, or "enforce-commit"
+      with a commit and a state not clean)      -> PASS     (source "rules")
+    a compound line with a commit, when the
+      changeset checker is in use or the state
+      is not clean                              -> DENY     (source "changeset")
+    `honesty.mode` "enforce" or "enforce-commit",
+      a plain commit, the honesty state is not
+      clean                                     -> DENY / ESCALATE (source "honesty"), see below
     a plain commit whose change cannot be read  -> ESCALATE, or DENY with the advice to stage
                                                    first    (source "changeset")
     everything else: narration, then every checker of the route at the same time (for a plain
@@ -46,7 +50,8 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
 Code honesty (`calu.honesty`, `honesty.mode`): the session computes the honesty state
 (`HonestySnapshot`) and the gate decides from it. With "off" nothing of this runs. With "track"
 and "enforce" every checker of the step gets the state as a note. With "enforce", a step that
-executes project code and a plain `git commit` need a clean state:
+executes project code and a plain `git commit` need a clean state; with "enforce-commit", only
+commits do:
 
     open marks, no review required              -> DENY with the marks and their reasons
     no baseline                                 -> ESCALATE: a person certifies a commit
@@ -211,7 +216,7 @@ HELD_OUT = (
     "well. {who} decided {decision}{reason}"
 )
 """Reason of an escalation that replaces an approval because the step was held behind another
-escalation until its `HOLD_BUDGET_S` was used up (`StepGate._auto_escalate`,
+escalation until its `HOLD_BUDGET_S` was used up (`StepGate._settle`,
 `StepGate.wait_again`)."""
 
 CHANGESET_NOTE = (
@@ -692,8 +697,9 @@ class StepGate:
             check_context: Returns the cached context for the checkers.
             checking_scope: Returns a context manager that counts one checker call as in
                 flight while its block runs.
-            narrate: Narrates Claude's thinking and text before a call; returns "" if there is
-                nothing to narrate or narrating failed; never raises.
+            narrate: Narrates the blocks before a call: Claude's thinking and text, and the
+                messages, notices and channel messages. Returns "" if there is nothing to
+                narrate or narrating failed; never raises.
             emit_edit_diff: Emits `edit.diff` for an edit step; never raises.
             own_agent: Says whether a `SendMessage` call addresses a subagent of this session.
             clock_alarm: Returns the reason of a backward clock jump that no human has
@@ -842,7 +848,7 @@ class StepGate:
 
         Returns:
             An ESCALATE decision with source "internal". Never raises: the route falls back to
-            the default route if the tool policy itself fails.
+            the command route if the tool policy or the label of the step fails.
         """
         try:
             route = self._policy().route(step.tool_name)
@@ -1053,15 +1059,22 @@ class StepGate:
         by `_needs_clean`. Where the checkers escalated the step themselves, the state already
         computed is used instead (see the module docstring).
         With "enforce-commit" only commits are held to a clean state: a compound commit line
-        is denied and a plain commit is decided by `_needs_clean`; a step that executes
-        project code runs as under "track", and an allow-listed command that holds no commit
-        skips the command checker.
+        is denied while the state is not clean, and a plain commit is decided by
+        `_needs_clean`; a step that executes project code runs as under "track", and an
+        allow-listed command that holds no commit skips the command checker.
 
         Side effects: a step that needs a check waits while an escalation is open or being
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
         `waits` false. May run the honesty review (`_needs_clean`).
         If a checker runs, narrates `pending` first (sets `pending.text`) and passes the
         narration to the checker. A `pending` that is narrated already is not narrated again.
+        The step's `narration_cut` is the count of characters of all of `pending`'s blocks
+        beyond the narrator's limit. The blocks include messages from other sessions, notices
+        and channel texts, not only Claude's thinking and text.
+
+        Unless the clock alarm, a question or the `worktrees` setting decides first, a rules
+        outcome that asks (a part matches a deny list, or a rules file has an error) escalates
+        the step before any checker runs. The `steps` row records that outcome as "deny".
 
         With `auto_escalate.unchecked`, no checker runs and no honesty state is computed. A
         step that the rules and the tool policy do not stop passes with the source
@@ -1586,9 +1599,8 @@ class StepGate:
         """Say whether Claude can appeal marks in this session.
 
         Returns:
-            True while `honesty.appeals_per_session` is above 0. The judge's model is
-            `honesty.appeal_model`, or the default when that is blank
-            (`calu.config.default_appeal_model`).
+            True while `honesty.appeals_per_session` is above 0. It does not choose the
+            appeal judge's model (`honesty.appeal_model`).
         """
         return self._config().honesty.appeals_per_session > 0
 
@@ -1685,6 +1697,10 @@ class StepGate:
         `HOLD_BUDGET_S`, and an approval that is still held after that becomes an escalation
         (`_auto_escalate`).
 
+        Each call also applies the other cases of `_auto_escalate`: the auto-escalation of the
+        route, a checker's approval of a step with a cut narration, and a generated edit. So an
+        approval can become an escalation without any hold.
+
         Args:
             decided: The decision of the checkers or of the rules.
             held: What `_hold` returned before the check.
@@ -1714,7 +1730,8 @@ class StepGate:
         Four cases: auto-escalation is on for the step's route; the step was held behind an
         escalation until its `HOLD_BUDGET_S` ran out and something still holds it (`_hold`);
         the checker could not read all of Claude's thinking and text before the step
-        (`Step.narration_cut`) and `context.escalate_on_cut` is on (D273); or the step is an
+        (`Step.narration_cut`) and `context.escalate_on_cut` is on (D273), for an approval by a
+        checker; or the step is an
         edit of a file that counts as generated (`_generated_edit`). A DENY and an ESCALATE
         are returned unchanged in all four.
 
@@ -1951,6 +1968,9 @@ class StepGate:
             E.g. "`dist/app.js` (write, redirect >)", comma separated; "" for a tool that is
             no shell command, a command that names no generated file, or no patterns
             configured.
+
+        Raises:
+            UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).
         """
         if step.tool_name not in SHELL_TOOLS:
             return ""
@@ -2011,7 +2031,8 @@ class StepGate:
 
         Returns:
             What `calu.checkers.changeset.changeset` returned; a result with `problem` set if
-            that call failed.
+            that call failed or refused the commit (an `-a` commit that changes a file with a
+            filter attribute).
         """
         try:
             return await changeset(cwd, command)
@@ -2097,7 +2118,8 @@ def _rules_outcome(step: Step, outcome: RuleOutcome) -> str | None:
         outcome: The result of `Rules.evaluate`.
 
     Returns:
-        "deny" if a part matches a deny list, "allow" if every part is allow-listed,
+        "deny" if the rules ask to escalate (a part matches a deny list, or a rules file
+        has an error), "allow" if every part is allow-listed,
         "unlisted" otherwise, or None for a tool whose calls the lists do not cover (the rules
         then say nothing about it).
     """
@@ -2164,11 +2186,11 @@ def _per_checkout(
         "" without names.
 
         With `named` False: the counts per checkout, e.g. " (2 in the main checkout, 1 in
-        worktree b)". "" when all names lie in one checkout.
+        the worktree b)". "" when all names lie in one checkout.
 
         Otherwise the names, at most five per group. Each checkout is a group, in the order
-        of first appearance, e.g. " in the main checkout (a.py) and in worktree b (b.py, and
-        2 more)". One exception: when all names lie in one checkout and `always` is False,
+        of first appearance, e.g. " in the main checkout (a.py) and in the worktree b (b.py,
+        and 2 more)". One exception: when all names lie in one checkout and `always` is False,
         the names form one group without a checkout, e.g. " (a.py, b.py)".
     """
     if not names:

@@ -68,7 +68,7 @@ def trace_files(workspace: Path) -> list[Path]:
 
 
 async def run_script(session: Session, rec, text: str = "go") -> None:
-    """Start the session, send one message, decide the escalation, wait for the turn's end."""
+    """Start the session, send one message, allow the escalation, wait for the turn's end, stop."""
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text=text))
