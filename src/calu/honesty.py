@@ -56,7 +56,7 @@ from typing import Any, Concatenate, Literal
 
 import anyio.to_thread
 
-from calu import asuser
+from calu import asuser, debuglog
 from calu.checkers import CodeMark
 from calu.checkers.changeset import GIT_OPTIONS, HEAD_ID
 from calu.checkers.model import ALL_SYMBOLS
@@ -876,7 +876,8 @@ def run_git(
     file are switched off, so the tree git names for a commit id is the tree of that commit.
     The honesty state uses commands that list names and ids (`rev-parse`, `rev-list`,
     `ls-tree`, `ls-files`) and reads the baseline's content of a file for an honesty review
-    (`cat-file`); calu reads and hashes the working files itself.
+    (`cat-file`); calu reads and hashes the working files itself. At level DEBUG the current
+    debug log names the command and its duration (`calu.debuglog.run`).
 
     Args:
         cwd: The directory to run in.
@@ -900,7 +901,7 @@ def run_git(
         "GIT_GRAFT_FILE": os.devnull,
     }
     try:
-        done = subprocess.run(
+        done = debuglog.run(
             ["git", *GIT_OPTIONS, *arguments],
             cwd=cwd,
             input=stdin,

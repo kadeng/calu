@@ -198,7 +198,11 @@ async def test_resolving_from_the_command_line_reports_what_it_did(prepared, cap
 
 
 async def test_the_configuration_commands_print_what_is_stored(prepared, capsys) -> None:
-    """`config get`, `checker list`, `rules list` and `project list` are read by a person."""
+    """`config get`, `checker list`, `rules list` and `project list` are read by a person.
+
+    The test also writes to the test database, so that the lists have something to show:
+    `rules add-set recommended` stores the recommended rules, and `project add . --name demo`
+    registers the working directory as a project. Both lists are read again afterwards."""
     assert await run(["config", "get"]) == 0
     capsys.readouterr()
 

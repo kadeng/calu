@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,7 @@ from pydantic_ai import Agent, CachePoint, ModelRetry, UsageLimits
 from pydantic_ai.capabilities import Caching, Toolset
 from pydantic_ai.models import Model
 
+from calu import debuglog
 from calu.checkers.honesty_review import BATCH_BYTES, ReviewOutcome, batch_prompt, batches
 from calu.checkers.rules import Rules
 from calu.checkers.tools import CodeTools
@@ -453,7 +455,9 @@ class UnitReviewer:
     ) -> UnitOutcome:
         """Judge the files: per batch the first task alone, then its other tasks together.
 
-        Side effects: model calls; the model's tool calls read files of the workspace.
+        Side effects: model calls; the model's tool calls read files of the workspace. Each
+        task's start and answer go to the current debug log at level INFO, and its wait for
+        a free slot (`concurrency`) at level DEBUG (`calu.debuglog`).
 
         Args:
             files: The files that need the model. Empty returns at once.
@@ -491,13 +495,26 @@ class UnitReviewer:
         ) -> None:
             """Send one task and keep its answer.
 
+            Side effects: writes to the current debug log. At level DEBUG it writes how long
+            the task waited for a free slot. At level INFO it writes when the model call
+            started and when it answered, with the tokens; the duration follows at DEBUG.
+
             Args:
                 shared: The batch's shared text.
                 task: The task.
                 answers: Where the answer is added.
             """
             nonlocal done
+            dlog = debuglog.current()
+            kind = "contract question" if task.question is not None else "task"
+            name = f"{task.file.path}" + (f" {task.symbol}" if task.symbol else " (file)")
+            queued = time.monotonic()
             async with limiter:
+                dlog.debug(
+                    f"honesty reviewer: {kind} {name}: got a free slot", time.monotonic() - queued
+                )
+                dlog.info(f"honesty reviewer: {kind} {name}: model call started")
+                started = time.monotonic()
                 result = await run_bounded(
                     naming if task.contracts else judging,
                     [shared, CachePoint(), task.text()],
@@ -505,6 +522,12 @@ class UnitReviewer:
                     usage_limits=self.usage_limits,
                     model_settings=settings,
                     max_tokens=self.max_tokens,
+                )
+                dlog.info(
+                    f"honesty reviewer: {kind} {name}: answered "
+                    f"({result.usage.input_tokens} input, {result.usage.output_tokens} output "
+                    "tokens)",
+                    time.monotonic() - started,
                 )
             answers.append((task, result.output))
             tokens[0] += result.usage.input_tokens

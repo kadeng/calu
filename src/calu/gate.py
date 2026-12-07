@@ -133,6 +133,7 @@ that return the current one, and the hold on other steps as the narrow interface
 import logging
 import os
 import shlex
+import time
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -142,6 +143,7 @@ from typing import Any, Protocol
 import anyio
 import anyio.to_thread
 
+from calu import debuglog
 from calu.checkers import (
     CheckContext,
     CheckDecision,
@@ -956,7 +958,8 @@ class StepGate:
         constructor).
 
         Side effects: raises and lowers the "checking" count (`_checking_scope`), which the
-        session state and the clients show.
+        session state and the clients show. Writes each checker's start and answer to the
+        current debug log at level INFO (`calu.debuglog`), and a missed deadline at WARNING.
 
         Args:
             route: The step route whose checkers run.
@@ -1002,12 +1005,27 @@ class StepGate:
                 block: The further prompt block this checker gets.
                 cut: Whether `block` leaves out a part of what it describes.
             """
+            dlog = debuglog.current()
+            dlog.info(f"checker {checker.name}: started for {step.tool_name}")
+            started = time.monotonic()
             try:
                 with anyio.fail_after(CHECKER_DEADLINE_S):
                     outcomes[index] = await checker.run(
                         step, context, extra=block, extra_cut=cut, root=root
                     )
+                answer = outcomes[index]
+                if answer is not None:
+                    dlog.info(
+                        f"checker {checker.name}: answered {answer.decision.decision.value} "
+                        f"for {step.tool_name} ({answer.input_tokens} input, "
+                        f"{answer.output_tokens} output tokens)",
+                        time.monotonic() - started,
+                    )
             except TimeoutError:
+                dlog.warning(
+                    f"checker {checker.name}: no answer within {CHECKER_DEADLINE_S} s",
+                    time.monotonic() - started,
+                )
                 outcomes[index] = CheckOutcome(
                     decision=CheckDecision(
                         decision=Decision.ESCALATE,

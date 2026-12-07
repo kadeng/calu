@@ -37,6 +37,7 @@ step and without this machinery, is D32 (`calu.clock`, `calu.checkers.tools.chan
 import logging
 import os
 import re
+import time
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -44,7 +45,7 @@ from pathlib import Path
 import anyio
 import anyio.to_thread
 
-from calu import asuser
+from calu import asuser, debuglog
 
 log = logging.getLogger(__name__)
 
@@ -420,7 +421,8 @@ class SnapshotStore:
 
         Git reads neither the user's nor the system's configuration, and every path argument
         is a literal file name (`GIT_LITERAL_PATHSPECS`). The process runs as the user that
-        calu works for (`asuser.child`).
+        calu works for (`asuser.child`). At level DEBUG the current debug log names a command
+        that succeeded, with its duration (`calu.debuglog`).
 
         Args:
             arguments: The git arguments, e.g. `["write-tree"]`.
@@ -447,6 +449,7 @@ class SnapshotStore:
                 "core.untrackedCache=true",
             ]
         command += arguments
+        started = time.monotonic()
         try:
             with anyio.fail_after(GIT_TIMEOUT_S):
                 done = await anyio.run_process(
@@ -473,6 +476,11 @@ class SnapshotStore:
             raise SnapshotError(
                 message[0] if message else f"git {arguments[0]} exited {done.returncode}"
             )
+        debuglog.current().debug(
+            f"program: git {debuglog.cut(' '.join(arguments))} (snapshot of {self.workspace}): "
+            f"exit code {done.returncode}",
+            time.monotonic() - started,
+        )
         return done.stdout.decode(errors="replace")
 
 

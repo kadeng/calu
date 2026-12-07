@@ -34,6 +34,7 @@ import dataclasses
 import json
 import logging
 import os
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -59,7 +60,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
-from calu import logfile
+from calu import debuglog, logfile
 
 BEDROCK_EU_REGION = "eu-central-1"
 """The AWS region an EU inference profile is called in when the environment names none."""
@@ -182,6 +183,10 @@ async def _run_logged[T](
     agent's name, the error and `describe_messages` of the run's answers and of the reasons
     they were sent back.
 
+    The current debug log (`calu.debuglog`) gets a line per run. A run that answered is
+    written at level DEBUG, with the agent, the model, the tokens and the duration. A run
+    that raised is written at level WARNING, with the error's type.
+
     Args:
         agent: The agent to run.
         prompt: The user prompt.
@@ -195,18 +200,33 @@ async def _run_logged[T](
     Raises:
         ContentFilterError: After it was kept and logged, unchanged.
         UnexpectedModelBehavior: After it was logged, unchanged.
-        Exception: Any other error of `agent.run`, unchanged and not logged here.
+        Exception: Any other error of `agent.run`, unchanged; only the debug log names it.
     """
+    dlog = debuglog.current()
+    started = time.monotonic()
     with capture_run_messages() as messages:
         try:
-            return await agent.run(
+            result = await agent.run(
                 prompt,
                 model=model,
                 usage_limits=usage_limits,
                 model_settings=settings,
                 retries={"output": OUTPUT_RETRIES},
             )
+            if dlog.debug_on:
+                usage = result.usage
+                dlog.debug(
+                    f"model call: {agent.name} on {_model_name(model)}: "
+                    f"{usage.input_tokens} input ({usage.cache_read_tokens} from the cache), "
+                    f"{usage.output_tokens} output tokens, {usage.requests} request(s)",
+                    time.monotonic() - started,
+                )
+            return result
         except ContentFilterError as exc:
+            dlog.warning(
+                f"model call: {agent.name} on {_model_name(model)}: refused by the provider",
+                time.monotonic() - started,
+            )
             where = record_refusal(agent, prompt, model, usage_limits, settings, messages, exc)
             response = _last_response(messages)
             details = (response.provider_details or {}) if response is not None else {}
@@ -219,11 +239,21 @@ async def _run_logged[T](
             )
             raise
         except UnexpectedModelBehavior as exc:
+            dlog.warning(
+                f"model call: {agent.name} on {_model_name(model)}: no valid answer",
+                time.monotonic() - started,
+            )
             log.warning(
                 "%s: no valid answer (%s); the model's answers and why they were refused:\n%s",
                 agent.name,
                 exc,
                 describe_messages(messages),
+            )
+            raise
+        except Exception as exc:
+            dlog.warning(
+                f"model call: {agent.name} on {_model_name(model)}: {type(exc).__name__}",
+                time.monotonic() - started,
             )
             raise
 

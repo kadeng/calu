@@ -160,7 +160,13 @@ async def test_root_without_a_named_user_starts_no_session(
 async def test_a_session_whose_claude_code_is_root_has_no_token_free_socket(
     db_url: str, tmp_path: Path
 ) -> None:
-    """`--user root`: a command of Claude Code would be a root client of the root socket."""
+    """`--user root`: a command of Claude Code would be a root client of the root socket.
+    The session therefore opens no socket for root clients without a token.
+
+    Side effects (root box only): writes a session row and the project to the test database
+    (`prepare`); writes a credential store and the fake runner's script below `tmp_path`;
+    runs the fake calu as a child process that starts a session with its sockets on
+    127.0.0.1 and writes `made.txt` into the project as root."""
     workspace = tmp_path / "project"
     workspace.mkdir()
     user_url = await prepare(db_url, workspace)

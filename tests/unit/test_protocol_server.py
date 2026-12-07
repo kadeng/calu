@@ -994,7 +994,7 @@ async def test_an_answer_that_arrives_late_is_still_applied(tmp_path: Path):
 async def test_a_minted_token_is_checked_against_the_session_that_runs_now(tmp_path: Path):
     """A token is minted for one session row. A connection that stays open while the session
     is stopped and started again holds a token of the row before, so it is closed once the
-    new session runs; the client mints a token for the new session."""
+    new session runs, and a new connection with that token is refused."""
     store = RowPerStart()
     async with served(tmp_path, [[{"text": "one"}], [{"text": "two"}]], store=store) as run:
         await store.add_client_token(token_hash(run.token), run.address)
@@ -1052,8 +1052,9 @@ async def test_a_token_revoked_shortly_before_its_session_ends_stays_revoked(
 
 
 async def test_the_printed_token_survives_a_session_that_never_recorded_it(tmp_path: Path):
-    """A start that fails leaves a session row without a row for the printed token. That is
-    not a revocation: the token keeps working and is recorded for the next session."""
+    """A session that is stopped and started again gets a new session row, and that row has
+    no record of the printed token. That is not a revocation: the token keeps working and is
+    recorded for the new session."""
     store = RowPerStart()
     async with served(tmp_path, [[{"text": "one"}], [{"text": "two"}]], store=store) as run:
         async with client(run, Events()) as printed:

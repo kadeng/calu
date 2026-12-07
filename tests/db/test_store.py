@@ -295,7 +295,9 @@ async def test_a_change_without_a_notification_is_found_by_the_periodic_reload(
 async def test_a_change_made_before_the_subscription_is_found_once_listening(
     db_url: str,
 ) -> None:
-    """sd2: the window between the first load and LISTEN, and every reconnect of the listener."""
+    """sd2: a change made in the window between the first load and LISTEN is found once the
+    listener listens. The test makes one such change before the notifier starts; it does not
+    drop or reconnect the listener."""
     from calu.db import CONFIG_CHANGED, Dirty, Notifier
 
     conn = await prepared(db_url)

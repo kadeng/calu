@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from calu import asuser
+from calu import asuser, debuglog
 
 if TYPE_CHECKING:
     from calu.checkers.shell import ParsedCommand
@@ -387,13 +387,15 @@ class Checkouts:
 
         Side effects: replaces `others` and the top directory of the main checkout's repository
         (`_top`), which `of` uses for paths outside the session directory. When git cannot be
-        asked (no repository, no git, a timeout), the registry keeps what it had.
+        asked (no repository, no git, a timeout), the registry keeps what it had. At level
+        DEBUG the current debug log names the git command and its duration
+        (`calu.debuglog.run`).
 
         Returns:
             True if the list of other checkouts changed.
         """
         try:
-            done = subprocess.run(
+            done = debuglog.run(
                 ["git", "worktree", "list", "--porcelain", "-z"],
                 cwd=self.workspace,
                 capture_output=True,

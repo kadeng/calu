@@ -95,18 +95,25 @@ def sandbox_prefix(root: Path) -> list[str]:
         `bwrap` with: the whole file system read-only, fresh `/dev` and `/proc`, an empty
         writable `/tmp`, the project directory read-only once more (it may lie below
         `/tmp`), an empty directory over each of calu's own directories that exists
-        (`calu.config.calu_private_paths`), no network, own process and IPC namespaces, a
-        new terminal session, and `root` as the working directory. The list ends with "--".
+        (`calu.config.calu_private_paths`; a leading "~" there is the home of the user the
+        program runs as, `RunAs.home` after `calu.asuser.enter`, else calu's own home), no
+        network, own process and IPC namespaces, a new terminal session, and `root` as the
+        working directory. The list ends with "--".
 
         Not used: `--die-with-parent`. The kernel ties that to the thread that started the
         program, and a session starts the server from a worker thread that ends after a few
         idle seconds, which would end the server too. The server ends when its client closes
         it or its input closes.
     """
+    # `calu_private_paths` writes "~" for the home of the user the program runs as; bubblewrap
+    # does not expand it, so the absolute path is built here.
+    run_as = asuser.active()
+    home = Path.home() if run_as is None else Path(run_as.home)
     hidden: list[str] = []
     for path in calu_private_paths():
-        if Path(path).is_dir():
-            hidden += ["--tmpfs", path]
+        directory = home / path[2:] if path.startswith("~/") else Path(path)
+        if directory.is_dir() and str(directory) not in hidden:
+            hidden += ["--tmpfs", str(directory)]
     return [
         "bwrap",
         "--ro-bind", "/", "/",

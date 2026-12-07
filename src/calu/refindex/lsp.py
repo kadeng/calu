@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
+from calu import debuglog
 from calu.refindex.launch import Launch, Launcher, plain
 from calu.refindex.navigator import (
     NavigatorError,
@@ -213,6 +214,9 @@ class LspClient:
     ) -> Any:
         """Send one request and wait for its answer.
 
+        At level DEBUG the current debug log names the method and how long the answer took,
+        or that it failed (`calu.debuglog`).
+
         Args:
             method: The protocol method.
             params: Its parameters.
@@ -238,15 +242,20 @@ class LspClient:
             # refuses `shutdown` with `"params": null` (measured 2026-12-05).
             message["params"] = params
         self._send(message, process)
-        end = time.monotonic() + timeout
+        dlog = debuglog.current()
+        started = time.monotonic()
+        end = started + timeout
         with self._changed:
             while number not in self._answers:
                 left = end - time.monotonic()
                 if self._ended or left <= 0:
                     why = "ended" if self._ended else "did not answer in time"
+                    dlog.debug(f"language server: {method}: {why}", time.monotonic() - started)
                     raise LspError(f"The language server {why} ({method}).")
                 self._changed.wait(left)
             answer = self._answers.pop(number)
+        failed = " failed" if "error" in answer else ""
+        dlog.debug(f"language server: {method}{failed}", time.monotonic() - started)
         if "error" in answer:
             raise LspError(f"{method}: {json.dumps(answer['error'])[:300]}")
         return answer.get("result")
@@ -577,7 +586,9 @@ class LspNavigator:
         Once it was seen ready, a call waits again while the server reports new work. A
         server without a rule is not waited for. Also waits until `SETTLE_S` after the last
         `changed`. Inside a sandbox the `initialize` request names no process, so the server
-        does not end when calu's process ends.
+        does not end when calu's process ends. The current debug log (`calu.debuglog`) gets
+        the start of the process at level INFO. At level DEBUG it gets the wait for the
+        server's readiness with its duration, and the settling time.
 
         Raises:
             LspError: If the server is not installed, cannot be started, does not answer
@@ -585,9 +596,12 @@ class LspNavigator:
         """
         if self._retired:
             raise LspError(f"The language server {self.command[0]} was stopped for good.")
+        dlog = debuglog.current()
+        name = f"language server {self.command[0]} in {self.root}"
         if self._client is None:
             if shutil.which(self.command[0]) is None:
                 raise LspError(f"The language server {self.command[0]} is not installed.")
+            dlog.info(f"{name}: starts")
             self.launched = self.launcher(self.command, self.root)
             client = LspClient(self.command, self.root, self.launched)
             client.start()
@@ -601,9 +615,11 @@ class LspNavigator:
             self._declares = isinstance(able, dict) and bool(able.get("declarationProvider"))
             self._client = client
             self._gave_up = False
-        self._await_ready(self._client)
+        with dlog.timed(f"{name}: waiting until it is ready"):
+            self._await_ready(self._client)
         wait = self._quiet_until - time.monotonic()
         if wait > 0:
+            dlog.debug(f"{name}: waiting {wait:.3f} s after the last change")
             time.sleep(wait)
 
     def _await_ready(self, client: LspClient) -> None:

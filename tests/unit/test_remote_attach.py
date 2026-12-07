@@ -210,8 +210,11 @@ async def test_the_full_screen_client_comes_back_after_the_tunnel_was_cut(
     ]
 
 
-async def test_both_clients_follow_a_cut_tunnel_to_the_relay(tmp_path, monkeypatch) -> None:
-    """One forward of the relay port (D242): the client comes back after the tunnel is cut."""
+async def test_the_full_screen_client_follows_a_cut_tunnel_to_the_relay(
+    tmp_path, monkeypatch
+) -> None:
+    """One forward of the relay port (D242): the full-screen client's connection comes back
+    after the tunnel is cut. The line client is not run here."""
     from tests.unit.test_relay import SESSION_ID, TOKEN, relayed
 
     monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.1,))

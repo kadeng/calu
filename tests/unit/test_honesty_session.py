@@ -916,8 +916,8 @@ async def test_track_mode_blocks_nothing(repo: Path):
 
 async def test_enforce_commit_lets_code_run_and_holds_only_the_commit(repo: Path):
     """`honesty.mode` "enforce-commit": with an open mark a command that runs project code
-    passes and starts no review, an allow-listed command skips the checker, and a commit is
-    denied with the marks. The denial names this mode's rule."""
+    (`make test`) passes and starts no review, and a commit is denied with the marks. The
+    denial names this mode's rule."""
     seen: list[str] = []
     session, rec, store = await session_on(
         repo,

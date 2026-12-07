@@ -33,7 +33,11 @@ class FakeDocker:
         self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str]) -> subprocess.CompletedProcess[str]:
-        """Answer one command.
+        """Answer one command, and act out what a `docker run` of the uninstaller does.
+
+        Side effects: records the command in `calls`. For `docker run`, deletes every file
+        in the directory that `-v` mounts, as the uninstaller's container deletes the
+        database files there.
 
         Args:
             args: The command.
