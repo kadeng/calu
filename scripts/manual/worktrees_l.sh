@@ -32,8 +32,7 @@
 # The project's .claude/settings.json adds command hooks that append each hook input to
 # /tmp/wtl-hooks/<project>.jsonl and decide nothing.
 # While the test-only probe is installed (probe-on), it logs to /tmp/wtl-probe the checkout
-# lines a checker reads. It also logs the checkout that calu assigns to each step and to each
-# honesty snapshot.
+# lines a checker reads, the checkouts calu assigned each step to, and each honesty snapshot.
 # calu is installed from a commit as uitest/README.md says (CALU_UITEST_SOURCE); a reinstall
 # removes the probe.
 set -euo pipefail

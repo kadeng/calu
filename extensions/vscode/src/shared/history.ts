@@ -20,8 +20,8 @@
  * (the same rule as `SessionModel.load_history` of calu's terminal client). An input is found
  * by Claude Code's id of the prompt when the turn has one and the replay has ids at all.
  * Otherwise it is found by its text. By text alone, the same words in two turns ("continue")
- * made the earlier turn the boundary and dropped every turn between them. The boundary turn
- * adds only what the replay lacks: its inputs if none of them was replayed, and its steps
+ * made the earlier turn the boundary and dropped every turn between them. Of the boundary turn,
+ * only what the replay lacks is added: its inputs if none of them was replayed, and its steps
  * that were not replayed if no input was replayed.
  *
  * Nothing is invented: a step of an inherited turn has only the tool's name, the decision and

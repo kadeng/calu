@@ -4,9 +4,9 @@ Not every session carries everything this client has a place for. An older calu 
 question, no usage figures and no change of model in a running session. No session can
 withdraw a queued message or stop one subagent. Each such function is one `Capability` here,
 with the sentence the client shows while the session does not offer it. Every "not available
-from this session" text of the client comes from this table. So the list of missing functions
-in the help screen and the texts in the views cannot disagree. A protocol addition switches a
-function on in one place (`capabilities`).
+from this session" text of the client comes from this table. Therefore the list of missing
+functions in the help screen and the texts in the views cannot disagree, and a protocol
+addition switches a function on in one place (`capabilities`).
 """
 
 from dataclasses import dataclass

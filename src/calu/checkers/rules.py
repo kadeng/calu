@@ -1173,9 +1173,10 @@ def runs_calu(command: str) -> bool:
       a known option (`launch_value_options`) is skipped as a value. After the verb, a word
       counts when it is `calu` (version suffix such as `@latest` ignored), a path to a program
       named calu (`.venv/bin/calu`, `./calu`, `~/...`, `$VAR/...`), or a `-m`/`--module`
-      naming calu. It does not count as the value of a known option (`launch_value_options`)
-      or as a source path (`src/calu`). A `-m` naming another module, an ordinary program
-      (`ORDINARY_PROGRAMS`) or a hatch `env:script` ends the check, except that a `-m calu`
+      naming calu. It does not count when it is the value of a known option
+      (`launch_value_options`) or a source path (`src/calu`). A `-m` naming another module,
+      an ordinary program (`ORDINARY_PROGRAMS`) or a hatch `env:script` ends the check,
+      except that a `-m calu`
       among its arguments still counts (`uv run coverage run -m calu`).
 
     Args:

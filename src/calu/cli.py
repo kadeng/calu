@@ -290,8 +290,9 @@ settings in the database of the session it is attached to."""
 _held: list[Target] = []
 """The database login a client that runs as root keeps in memory (`calu attach --sudo`). It is
 read once from root's store and used for every later step (minting and revoking tokens,
-switching sessions, changing settings). After the switch to the user's file identity the store
-cannot be read again, so nothing is asked twice (agent/records/PLAN.md D214). It is the user
+switching sessions, changing settings). It is kept for two reasons: after the switch to the
+user's file identity the store cannot be read again, and nothing should be asked twice
+(agent/records/PLAN.md D214). It is the user
 login (`calu_admin`, D249, D265). Never written to disk or passed on."""
 
 _hold: list[bool] = []
@@ -1340,8 +1341,8 @@ def _setup_server(args: argparse.Namespace, store: CredentialStore) -> Target:
 
 
 AUTH_REQUIREMENT_ERRORS = ("authentication method requirement", "channel binding")
-"""The parts of libpq's error messages that this tuple holds. The messages name the case where
-a server does not offer the login method calu requires."""
+"""libpq's error message contains one of these parts when a server does not offer the login
+method calu requires."""
 
 
 def _auth_requirement_refused(message: str) -> bool:
@@ -1495,7 +1496,7 @@ SANDBOX_KEY = "claude.sandbox.enabled"
 """`calu setup` asks about this setting (requirement 42)."""
 
 _TOOL_PACKAGES = {"bwrap": "bubblewrap (bwrap)", "socat": "socat"}
-"""The name the setup question gives a program of `calu.preflight.SANDBOX_TOOLS`."""
+"""The setup question names a program of `calu.preflight.SANDBOX_TOOLS` with this text."""
 
 
 def sandbox_intro(missing: Sequence[str]) -> str:
@@ -4563,8 +4564,8 @@ REMOTE_CLIENT = (
     "/fork, /rewind, /running, /switch, /rename and saving checker instructions work in a "
     "client on the session's machine (ssh -t <that host> calu attach)"
 )
-"""Why the full-screen client cannot reach the database. It was given a session's address on
-a machine without a calu login: the remote way of attaching."""
+"""This text says why the full-screen client cannot reach the database when it was given a
+session's address on a machine without a calu login (the remote way of attaching)."""
 
 
 def _admin_here(store: CredentialStore | None) -> bool:
@@ -5711,8 +5712,8 @@ def cmd_doctor(args: argparse.Namespace, store: CredentialStore) -> None:
     With `--db` the user login is used to check the database. It asks whether the database
     answers and whether its schema is current. It asks whether a stored checker text is an
     older shipped one or the user's own (`doctor.instruction_findings`). It asks whether the
-    global settings switch Claude Code's sandbox off. Then the recommendation of requirement
-    42 is a note, unless it is met (`doctor.sandbox_off_findings`). Nothing is changed.
+    global settings switch Claude Code's sandbox off. If they do, the recommendation of
+    requirement 42 is a note unless it is met (`doctor.sandbox_off_findings`). Nothing is changed.
 
     As root with `--user` (or as a user with `--sudo`, which runs calu again through sudo)
     the report is about the arrangement of requirement 26. calu's own files are read as root.
@@ -5786,8 +5787,8 @@ def cmd_summary(args: argparse.Namespace, store: CredentialStore) -> None:
 
     The summary is the conversation the checkers see for everything older than the unfolded
     turns, written by the summarizer model. A wrong one misleads every later check, so it is
-    worth correcting by hand. A running session applies the change at its next check. The same
-    `config_changed` notification that reloads the rules re-reads this.
+    worth correcting by hand. A running session applies the change at its next check, because
+    the same `config_changed` notification that reloads the rules re-reads this.
 
     With `--edit` the password is asked once: the summary is read, the editor runs outside the
     database connection, and the result is stored over a second connection. If storing fails,
@@ -6166,8 +6167,8 @@ def cmd_evals(args: argparse.Namespace, store: CredentialStore) -> None:
         CredentialError: On a wrong password.
         psycopg.Error: On database errors.
     """
-    # Imported here: the evaluation runs checkers, and importing them (Pydantic AI) takes a
-    # second. No other command should pay that.
+    # Imported here: the evaluation runs checkers, and importing them (Pydantic AI) takes more
+    # than a second. No other command should pay that.
     from calu.evals.cli import collect_cases, run_evals
 
     workspace = Path(args.directory).resolve()

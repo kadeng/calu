@@ -941,7 +941,7 @@ async def resolve(
     run.
 
     "cancel" is **not** a decision and is recorded as such. It clears an escalation that nobody
-    can act on any more, because the session's process is gone (D56). The queue a human works
+    can act on any more, such as one whose session's process is gone (D56). The queue a human works
     through then holds only entries that still mean something, and the history does not claim
     that somebody allowed or denied a step that never ran (D57).
 

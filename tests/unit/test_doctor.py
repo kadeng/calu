@@ -279,7 +279,7 @@ def test_the_sandbox_posture_is_only_reported_when_it_says_something(
     monkeypatch.setattr(doctor, "sandbox_posture", lambda _workspace: None)
     assert doctor.posture_findings(tmp_path) == []
 
-    # The finding shows only the first clause of the reason.
+    # A reason why no sandbox can be built is reported, with only its first clause.
     monkeypatch.setattr(
         doctor,
         "sandbox_posture",

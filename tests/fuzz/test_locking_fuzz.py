@@ -63,7 +63,7 @@ def load(base: LoadConfig) -> LoadConfig:
 
 
 def test_random_load_breaks_no_rule() -> None:
-    """The run covers every operation type: batches of parallel calls whose checks finish out of
+    """The run covers every operation type, batches of parallel calls whose checks finish out of
     order, the owner's edit/command/edit batches, withdrawn and cancelled calls, invalid
     arguments, probes of owners and tickets, releases from another thread and short timeouts.
     It checks that no cycle forms in the wait-for graph, that no stall ends only by a timeout,

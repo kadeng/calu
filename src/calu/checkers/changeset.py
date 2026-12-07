@@ -659,7 +659,7 @@ def is_commit(command: str, cwd: Path) -> bool:
 
 @dataclass(frozen=True)
 class Changeset:
-    """calu reads the change that a plain commit would record.
+    """The change a plain commit would record, as far as calu read it.
 
     Exactly one of three holds: `problem` is set and `text` is "" (the change could not be
     read); `text` is "" and `problem` is "" (the commit would record nothing); `text` holds

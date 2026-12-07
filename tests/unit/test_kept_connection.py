@@ -87,8 +87,8 @@ async def test_the_connection_of_the_last_request_is_used_again() -> None:
 
 
 async def test_another_login_a_dead_connection_and_fresh_each_open_a_new_one() -> None:
-    """Three requests each close the kept connection and open another: one for another key,
-    one that finds the connection dead, and one with `fresh`."""
+    """The kept connection is closed and replaced by a new one for each of three requests: one
+    for another key, one that finds the connection dead, and one with `fresh`."""
     kept, opener = KeptConnection(), Opener()
     await kept.use("a", opener, same)
     await kept.use("b", opener, same)

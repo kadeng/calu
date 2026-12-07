@@ -226,10 +226,10 @@ open class DiskLocalFiles(val root: Path, private val paths: PathMapper = PathMa
     private fun relative(path: Path): String = root.relativize(path).joinToString("/") { it.toString() }
 
     /**
-     * Describe a regular file. It is hashed unless its size and modification time equal those of
-     * the last hash, and the modification time is more than 2 seconds old. A write within the
-     * timestamp granularity can leave size and modification time unchanged, so a younger file
-     * is hashed again.
+     * Describe a regular file. It is hashed unless both hold: its size and modification time
+     * equal those of the last hash, and the modification time is more than 2 seconds old. A
+     * write within the timestamp granularity can leave size and modification time unchanged, so
+     * a younger file is hashed again.
      *
      * @param rel relative path.
      * @param file the absolute path.

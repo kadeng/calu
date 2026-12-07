@@ -183,7 +183,7 @@ const sectionSignatures = new WeakMap<HTMLElement, string>();
 
 /**
  * Replace the content of a slot if its signature changed since the last call. Unchanged
- * sections keep their elements. An open `<select>`, the focus and the scroll position in
+ * sections keep their elements, so an open `<select>`, the focus and the scroll position in
  * them survive the frequent renders while Claude streams text.
  *
  * @param slot The container.

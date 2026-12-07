@@ -287,7 +287,7 @@ async def test_claudes_text_is_shown_as_markdown_and_a_read_image_as_a_thumbnail
         # What looks like markup in Claude's text stays text.
         assert await page.locator("#planted").count() == 0
         assert "<b id='planted'>x</b>" in await page.inner_text("#stream .md")
-        # The thumbnail is for the image, not for the text file, and it really loaded.
+        # There is one thumbnail, for the image, not for the text file, and it really loaded.
         await page.wait_for_function(
             "[...document.querySelectorAll('#stream .thumb img')]"
             ".some((image) => image.complete && image.naturalWidth === 1)"

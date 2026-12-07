@@ -256,7 +256,7 @@ def test_a_session_behind_a_symbolic_link_is_still_found(
 
     `calu run` resolves the workspace before it writes the row and `Path.cwd()` is resolved,
     which is what makes the plain string comparison of the two sound. The test enters the
-    project through a link to show that the invariant holds in the case where it could break.
+    project through a link to show that the invariant holds in the only case where it could break.
     """
     project = tmp_path / "project"
     project.mkdir()

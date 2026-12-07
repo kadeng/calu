@@ -323,9 +323,9 @@ class Synchronizer(
      * 3. Replay the queue.
      * 4. Compare both sides, unless the subscription continued without a gap.
      *
-     * A cancellation is passed on. A lost connection or a failed request is shown in [status]. Other
-     * exceptions are not caught here, for example the `IllegalArgumentException` of a path or
-     * root that the bridge's wire form refuses.
+     * A cancellation is passed on. A lost connection or a failed request is reported in
+     * [status]. Other exceptions are not caught here, for example the `IllegalArgumentException`
+     * of a path or root that the bridge's wire form refuses.
      *
      * @param capabilities the `capabilities` of `ide.initialize`.
      * @return true if the synchronisation is running afterwards.

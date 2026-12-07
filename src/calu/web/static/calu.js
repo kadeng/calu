@@ -1,7 +1,7 @@
 // What every page of the web interface carries: the attention badge and the jump palette.
 //
-// The badge answers "does anything need me?" without opening a page. The point of the
-// interface is many sessions at once. The palette answers "take me to that session" in two
+// The badge answers "does anything need me?" without opening a page, because the point of
+// the interface is many sessions at once. The palette answers "take me to that session" in two
 // keystrokes (Ctrl/Cmd+K). Both read /api/sessions, which also counts the waiting escalations,
 // so one poll serves both. No framework, no build step.
 (() => {
@@ -165,8 +165,9 @@
 })();
 
 // The theme switch in the header cycles through the system's theme, then light, then dark, then
-// the system's theme again. The choice lives in this browser only (localStorage); the inline script in base.html
-// applies it before the stylesheet, so a reload never flashes the other theme.
+// the system's theme again. The choice lives in this browser only (localStorage). The inline
+// script in base.html applies it before the stylesheet, so a reload never flashes the other
+// theme.
 (() => {
   const button = document.getElementById("theme-switch");
   if (!button) return;

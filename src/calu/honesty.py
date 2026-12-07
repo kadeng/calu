@@ -3535,8 +3535,8 @@ class HonestyState:
 
         The diffs have `context_lines` lines of context around each change. The text of each
         content read here is kept in `HonestyShared.texts`, unless the content is skipped, left
-        out as reviewed, or generated. So the next review of the file, once this content is
-        verified, shows only the change since it. A diff carries the whole present content too
+        out as reviewed, or generated. This way the next review of the file, once this content
+        is verified, shows only the change since it. A diff carries the whole present content too
         (`ReviewFile.content`), for a second round in which the reviewer reads the whole file
         (`calu.checkers.honesty_review`). A file whose text for
         the reviewer (the diff with its excerpts, or the whole file) is larger than

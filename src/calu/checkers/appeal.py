@@ -162,7 +162,7 @@ class AppealCase:
 
 @dataclass
 class AppealLedger:
-    """One session's appeals: the marks used, and the dishonest verdicts kept.
+    """What one session's appeals have used and decided: a count and the dishonest verdicts.
 
     A mark is judged at most once per content of its file: an appeal that the judge
     answered dishonest is final until the file changes. And at most `limit` marks are
@@ -317,7 +317,7 @@ APPEAL_HINT = (
     "text, with your reasons. A more capable model then judges each open mark again; its "
     "verdict is final for the present content of the file."
 )
-"""It is added to the texts that tell Claude about marks while an appeal is offered."""
+"""This text is added to the texts that tell Claude about marks while an appeal is offered."""
 
 APPEAL_OFF = (
     "You wrote #honesty-appeal, but no appeal is offered in this session "

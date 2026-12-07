@@ -199,9 +199,10 @@ class KeyLine(Static):
     """A line of key hints: a click on a hint presses the key it names.
 
     The line is drawn like any other text. A click acts on the hints last set with `update`
-    or `show` (`key_at`). A screen therefore makes its hints work with the mouse by showing
-    them here. A message shown with `say` covers the hints until the next `update`. A click
-    on the message presses no key, so a message such as "a page ..." names no key.
+    or `show` (`key_at`). A screen therefore only has to show its hints here to make them
+    work with the mouse. A message shown with `say` covers the hints until the next
+    `update`. A click on the message presses no key, so a message such as "a page ..." names
+    no key.
     """
 
     def __init__(self, content: Text | str = "", id: str | None = None) -> None:
@@ -263,10 +264,10 @@ class Buttons(Static):
     """Rows of buttons for the mouse: each stands for what a key does.
 
     The buttons are laid out left to right. They wrap onto as many lines as the widget's width
-    needs; the stylesheet gives the widget `height: auto`. On a narrow terminal no button is
-    cut off. A button wider than the whole width gets a line of its own, and the terminal cuts
-    it. A click posts `Picked(kind, key)` of the button under the pointer. The clicked line
-    (`event.y`) and column (`event.x`) find the button.
+    needs, so that on a narrow terminal no button is cut off. The stylesheet gives the widget
+    `height: auto`. A button wider than the whole width gets a line of its own, and the
+    terminal cuts it. A click posts `Picked(kind, key)` of the button under the pointer. The
+    clicked line (`event.y`) and column (`event.x`) find the button.
     """
 
     GAP = 2

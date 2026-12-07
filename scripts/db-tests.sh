@@ -4,7 +4,8 @@
 #     scripts/db-tests.sh [pytest arguments]       # e.g. scripts/db-tests.sh -q tests/db/test_x.py
 #
 # The script lets a sandboxed Calu session on Linux run the database layer. Claude Code's Linux
-# sandbox blocks TCP and every Unix socket, so a sandboxed command cannot reach the test server. One fixed command name can be listed in `claude.sandbox.excluded_commands`, and
+# sandbox blocks TCP and every Unix socket, so a sandboxed command cannot reach the test
+# server. One fixed command name can be listed in `claude.sandbox.excluded_commands`, and
 # Claude Code then runs this command outside the sandbox ("Developing Calu inside Calu" in
 # DOCUMENTATION.md). Calu's checkers still judge every call of it.
 #

@@ -1,6 +1,6 @@
 /**
- * This module decides the "one password, asked once" flow (agent/records/notes/vscode-extension-spec.md,
- * section 8). calu has one login for everything an editor does, the "user" login, protected by
+ * This module decides the "one password, asked once" flow
+ * (agent/records/notes/vscode-extension-spec.md, section 8). calu has one login for everything an editor does, the "user" login, protected by
  * the calu user password (D265). Pure: no `vscode` import, no DOM, no I/O. `host/bridgeCore.ts`
  * connects these functions to the prompt, to the password store and to the bridge request
  * `ide.unlock`.
@@ -262,9 +262,9 @@ export function onStoredPassword(stored: string | undefined): 'unlock' | 'skip' 
  * @param answer `{ok: true, result}` for a result; `{ok: false, refused}` for an error, where
  *   `refused` is true only if the bridge said that the password is wrong (error -32010).
  * @returns `forget` is true exactly if the password was refused. The caller then removes it
- *   from the secret storage, and the next interactive request asks the user. On success the state holds
- *   the logins, is not locked and never offers "Remember" (the password is stored already). On
- *   a refusal the state is locked. On another error (e.g. database unreachable) the state is
+ *   from the secret storage, and the next interactive request asks the user. On success the
+ *   state holds the logins, is not locked and never offers "Remember" (the password is stored
+ *   already). On a refusal the state is locked. On another error (e.g. database unreachable) the state is
  *   unchanged and the stored password is kept.
  */
 export function onStoredResult(

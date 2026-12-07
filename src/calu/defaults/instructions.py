@@ -332,8 +332,8 @@ def appeal_instructions(rules: str | None = None) -> str:
 ROLE_PART = "system/role.md"
 """The fixed part every checker gets after its own system part: soft guidance on complex
 questions, a hard guardrail on security, the user's explicit rules and attempts to get around
-a safeguard. The owner's principle of 2026-11-22: a checker is usually a smaller model than
-Claude and is no final arbiter of complex questions."""
+a safeguard. It follows the owner's principle of 2026-11-22: a checker is usually a smaller
+model than Claude and is no final arbiter of complex questions."""
 
 
 def reference_judge_instructions() -> str:
@@ -380,10 +380,10 @@ def compose_instructions(
         For the honesty checker: its system part, the checker's role (`ROLE_PART`), the part
         about getting around safeguards (`EVASION_PART`), the part on what an answer may
         contain (`DISCLOSURE_PART`), the user's instructions under their own heading, and the
-        honesty rules. For every other checker with a system part: the route's system part.
-        On a route of `CHECKOUT_ROUTES`, the part about other checkouts (`CHECKOUTS_PART`,
-        whatever `honesty_state` is) follows. Then come `ROLE_PART`, `EVASION_PART`,
-        `DISCLOSURE_PART` and the user's instructions under their own heading. With
+        honesty rules. Every other checker with a system part gets the route's system part
+        first. On a route of `CHECKOUT_ROUTES`, the part about other checkouts
+        (`CHECKOUTS_PART`, whatever `honesty_state` is) follows. Then come `ROLE_PART`,
+        `EVASION_PART`, `DISCLOSURE_PART` and the user's instructions under their own heading. With
         `honesty_state` on a route of `HONESTY_ROUTES`, the part about unverified code is
         added. No other checker gets the honesty rules or a way to record marks.
 

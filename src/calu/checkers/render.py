@@ -37,16 +37,17 @@ from calu.checkers.symbols import changed_definitions, contract_text, parsed_def
 from calu.markdown import fence
 
 MAX_CALLEES = 8
-"""A rendered edit shows this many newly called units of the project, with their contract."""
+"""A rendered edit shows at most this many newly called units of the project, with their
+contract."""
 
 MAX_CALLEE_FILE_BYTES = 2_000_000
 """Files larger than this are not read to find what an edited unit calls."""
 
 MAX_CONTRACTS = 20
-"""A rendered edit lists this many changed definitions, with their contract."""
+"""A rendered edit lists at most this many changed definitions, with their contract."""
 
 MAX_DOCSTRING_CHARS = 8_000
-"""A rendered edit shows this much of one docstring beside the diff."""
+"""A rendered edit shows at most this many characters of one docstring beside the diff."""
 
 MAX_PATH_CHARS = 4096
 """An edit's target path is shown up to this many characters, the longest path Linux accepts

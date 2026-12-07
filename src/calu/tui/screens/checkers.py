@@ -39,7 +39,7 @@ from calu.tui.theme import Palette
 from calu.tui.widgets.chrome import KeyLine, Lines, Picked
 
 CATCH_UP_S = 6.0
-"""How long, after a save, the session is asked for the saved instructions. Then the screen
+"""How long, after a save, the session is asked for the saved instructions before the screen
 says that the session does not show them. The session re-reads its settings when the database
 announces the change, usually within a second."""
 

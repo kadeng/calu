@@ -2,7 +2,7 @@
 
 The per-block pass (`calu.traces.writer`) keeps the live file safe on disk at any time. Before
 a commit, the part of each trace file that the commit would add is redacted once more, as a
-whole. So the redaction model sees a whole stretch of the session (REQUIREMENTS 45). The
+whole, so that the redaction model sees a whole stretch of the session (REQUIREMENTS 45). The
 part that is committed already is never read by the redaction model and never changed:
 
     HEAD:path       ┌───────────── committed ─────────────┐

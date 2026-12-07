@@ -644,9 +644,8 @@ def test_a_staged_content_other_than_the_settled_one_is_unreviewed(repo: Path) -
 
 
 def test_a_staged_content_verified_here_but_not_settled_is_unreviewed(repo: Path) -> None:
-    """Section 8 names a gap. This session verified a content and staged it while the working
-    file held the settled content, and the content still counted as reviewed. It no longer
-    does."""
+    """Section 8 names a gap. A content this session verified counted as reviewed when it was
+    staged while the working file held the settled content. It no longer does."""
     state = staged_case(repo, "# staged\n", "# working\n")
     state.trusted_hashes = {sha("# working\n"): "check"}
     state.shared.verified_blobs[hash_bytes(b"# staged\n").blob] = "check"

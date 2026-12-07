@@ -25,9 +25,9 @@ The scenarios (first message `scenario: <name>`):
                     title, a carriage return that would overwrite the start of the line, a
                     backspace, and a bidirectional override. The command escalates. A client
                     must show each of them as a visible sign and obey none.
-    echo            Has no scripted turn: every message is answered with "Echo: <message>".
-                    It fills the list of stored conversations: the words after `echo` tell
-                    them apart, e.g. `scenario: echo payment refactoring`.
+    echo            There is no scripted turn: every message is answered with "Echo: <message>".
+                    It is for filling the list of stored conversations. The words after `echo`
+                    tell them apart, e.g. `scenario: echo payment refactoring`.
 
 `agent/records/notes/test-plan.md` section C says how the terminal clients were tested with these.
 """
