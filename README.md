@@ -329,6 +329,14 @@ pages of documentation. It is easy to answer from the messages that you typed.
 A session is a task of the server process `calu serve`. It continues when no client is
 attached. You can close the IDE, and the work goes on until a step needs you.
 
+The typical way to run several sessions is a VSCode workspace with several project
+folders. Calu opens a separate chat tab for each folder, for up to eight folders, and each
+chat has its own session. VSCode shows the git changes of each folder separately, so you
+can review the work of each session by itself.
+
+Calu supports git worktrees. Each worktree has its own code honesty state, so an agent in
+a worktree does not block the agents in the others.
+
 The web interface, `calu sessions` and `calu escalations` list the sessions of every
 machine that uses the database. Sessions that wait for you come first.
 
