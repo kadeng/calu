@@ -784,6 +784,26 @@ async def test_triage_serves_the_queue_and_answers_it(db_url: str) -> None:
         await conn.close()
 
 
+async def test_an_answer_adds_no_rule_even_with_a_remember_text(db_url: str) -> None:
+    """An answer is no allow and no deny, so it remembers nothing; it used to add a deny rule
+    when the request also carried the escalated command as `remember`."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        _session_id, first = await populate(db)
+        async with await client_for(db) as client:
+            answered = await client.post(
+                f"/api/escalations/{first}/resolve",
+                json={"answer": "Spaces", "remember": "sudo ls"},
+            )
+            assert answered.json() == {"ok": True, "remembered": ""}
+        patterns = [row.pattern for row in await admin.rules(db, rule_list="command-deny")]
+        assert "^sudo\\ ls$" not in patterns
+    finally:
+        await conn.close()
+
+
 async def test_a_question_of_the_agent_is_answered_from_the_triage_queue(db_url: str) -> None:
     """D35: the options reach the page, and the answer is recorded as an answer."""
     conn = await connect(db_url)
