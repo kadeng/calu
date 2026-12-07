@@ -1495,7 +1495,7 @@ def render_escalation(
         parts.append(section("Claude asks", "\n".join(asked)))
     elif tool_name:
         command = str(tool_input.get("command") or "")
-        shown = command or json.dumps(tool_input, indent=2, sort_keys=True)[:MAX_SECTION_CHARS]
+        shown = command or json.dumps(tool_input, indent=2, sort_keys=True)
         parts.append(section(f"The tool call ({tool_name})", shown))
     if runs:
         parts.append(section("What the checkers decided", "\n".join(run.line() for run in runs)))

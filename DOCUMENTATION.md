@@ -4470,6 +4470,50 @@ installation); delete it when you no longer need it. calu never truncates it.
 | A trace block says "withheld: redaction failed" | the redaction agent failed or timed out | check the redactor model and key; Calu deliberately did not write the text of that block |
 | A commit outside Calu is refused by the trace hook | the hook could not read the settings or reach the redaction agent | `calu traces finalize --staged` in a terminal, then commit again |
 
+### The debug log: where a session spends its time
+
+The debug log shows what a session did and how long each part took: when Calu found a file
+modified, when an honesty review became due, started and ended, which checker or reviewer it
+started and when that answered. Use it when a session seems slow, for example when a
+honesty review takes a minute after a one-line edit.
+
+```bash
+calu config set debug_log.level DEBUG     # OFF (the default), WARNING, INFO or DEBUG
+calu config set debug_log.path ""         # blank: trace.log next to Calu's own log
+```
+
+The VSCode settings dialog and the web settings show the same two settings in the section
+"Debug log".
+
+- A session reads the settings when it starts and keeps them until it ends. A change
+  applies to the next start, not to a running session.
+- By default the file is `trace.log` next to `run.log` and `serve.log`:
+  `~/.local/state/calu/log/trace.log`, as root `/var/lib/calu/log/trace.log`. That
+  directory is one of Calu's own, which the sandbox hides from Claude's commands. The file
+  has mode 0600. It holds Claude's commands and the project's paths; Claude never gets a
+  line of it.
+- The log is written by Calu itself, not through Python's `logging` package, so libraries'
+  messages never reach it.
+
+| Level | What it writes |
+|---|---|
+| `OFF` | The log writes nothing and opens no file. |
+| `WARNING` | The log writes failures. A line appears when an honesty review fails, a model call raises, a program cannot start, or a checker misses its deadline. |
+| `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision and each start of a language server. |
+| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens, every language server request, and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. |
+
+An example at level DEBUG, a one-line edit and its honesty review (abridged):
+
+```
+2026-12-07 14:03:12.345 INFO    shop  tool call: Edit file_path=src/app.py: allow (took 2.104 s)
+2026-12-07 14:03:12.402 INFO    shop  honesty: a write changed the project: review due in 2 s
+2026-12-07 14:03:14.410 INFO    shop  honesty: background review begins in the project
+2026-12-07 14:03:14.611 INFO    shop  honesty: review plan: for the reviewer: src/app.py; ...
+2026-12-07 14:03:14.612 DEBUG   shop  honesty: review: units of the changed files (outline): start
+2026-12-07 14:03:21.930 DEBUG   shop  honesty: review: units of the changed files (outline): done (took 7.318 s)
+2026-12-07 14:03:21.931 INFO    shop  honesty reviewer: task src/app.py main: model call started
+```
+
 ---
 
 # Part 3: Reference

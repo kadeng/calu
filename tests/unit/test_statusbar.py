@@ -300,10 +300,12 @@ async def test_switching_it_off_stops_the_updates_and_tells_every_client():
 # ------------------------------------------------------------------ in a session
 
 
-async def test_a_session_sends_status_texts_to_every_client_and_not_to_the_checkers(
+async def test_a_session_asks_for_status_texts_as_side_questions_hidden_from_the_checkers(
     tmp_path: Path,
 ):
-    """The status question goes through the side question: no turn, no record, no checker."""
+    """The status question goes through the side question: no turn, no record, no checker.
+    The answers are sent as `statusbar.update` events, and the checkers' context holds none
+    of them."""
     session, rec, _store = make_session(tmp_path, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)

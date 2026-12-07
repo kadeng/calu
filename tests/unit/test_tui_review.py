@@ -323,7 +323,9 @@ async def test_enter_on_the_note_question_decides_nothing() -> None:
         assert "esc-B" in run.app.model.decisions
 
 
-async def test_y_sends_the_note_and_n_decides_without_it() -> None:
+async def test_y_sends_the_typed_note_with_the_decision() -> None:
+    """A note typed in the composer before alt+d goes with the decision when y confirms it,
+    and the composer is empty afterwards."""
     async with running("simple_turn") as run:
         await run.play(second("esc-A", "git push"))
         await run.type("use a branch")

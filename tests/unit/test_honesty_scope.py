@@ -432,7 +432,9 @@ async def run_with(session: Session, rec: Recorder, during: Callable[[], Awaitab
     `during` runs after the pre-check of the turn's first tool call (`pre_tool_use`),
     whatever its verdict, and before the call runs, if it runs. Then the turn goes on. The
     helper waits for the session's background tasks (the check of the files the command
-    changed) before it stops the session.
+    changed). Then it reads the honesty state once (`Session.honesty_snapshot`), which can
+    close marks in the store and sends `honesty.update` to the clients, and stops the
+    session.
 
     Args:
         session: The session.

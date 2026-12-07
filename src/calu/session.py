@@ -114,6 +114,7 @@ steps of the main agent and of subagents overlap, so the most important one wins
     > tool_call (an approved call runs) > running (Claude works) > idle
 """
 
+import contextlib
 import functools
 import getpass
 import hashlib
@@ -146,7 +147,15 @@ from anyio.abc import TaskGroup
 from pydantic_ai import UsageLimits
 from pydantic_ai.models import Model
 
-from calu import __version__, asuser, conversation_settings, dirty_files, human_diffs, machine
+from calu import (
+    __version__,
+    asuser,
+    conversation_settings,
+    debuglog,
+    dirty_files,
+    human_diffs,
+    machine,
+)
 from calu.arc.commands import PREFIX as ARC_PREFIX
 from calu.arc.link import ArcLink, Delivery
 from calu.arc.model import ArcError
@@ -1526,6 +1535,13 @@ class Session:
         background (`honesty.judging` "units"; `_note_change`, `_changes_of`). Each
         checkout has its own queue, so a review that is due or runs in one checkout holds
         back no other (requirement 109)."""
+        self._debug: debuglog.DebugLog = debuglog.OFF
+        """The debug log of the current run (`calu.debuglog`), opened by `start` from the
+        `debug_log` settings of that moment and kept until the next start."""
+        self._calls_approved: dict[str, tuple[float, str]] = {}
+        """Tool use id -> `time.monotonic()` when the gate's check of the call ended, and the
+        tool's name; only while the debug log writes events (`_note_decision`). When the
+        call's result arrives, `_note_call_result` writes how long the call ran."""
         self._unit_ledger = UnitLedger()
         """What the per-unit review knows about the units of the files that differ from
         their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
@@ -1901,6 +1917,48 @@ class Session:
             The record, which the caller changes in place.
         """
         return self._reviews.setdefault(root, CheckoutReviews())
+
+    def _debug_place(self, path: Path) -> str:
+        """Name a file or checkout for the debug log.
+
+        Args:
+            path: An absolute path.
+
+        Returns:
+            The path relative to the session's directory, "the project" for the directory
+            itself, and the absolute path for a place outside it.
+        """
+        try:
+            relative = path.relative_to(self.workspace).as_posix()
+        except ValueError:
+            return str(path)
+        return relative if relative != "." else "the project"
+
+    def _open_debug_log(self) -> debuglog.DebugLog:
+        """Open the debug log of a run from the `debug_log` settings of now.
+
+        Side effects: unless `debug_log.level` is "OFF", opens the file for appending, and
+        creates it and its directory if needed (`debuglog.open_log`). Writes a first line at
+        level INFO that names the session's directory, the model and the honesty settings.
+        A file that cannot be opened is logged as a warning in calu's own log, and the run
+        goes on without a debug log.
+
+        Returns:
+            The run's debug log; `debuglog.OFF` when the file could not be opened.
+        """
+        cfg = self.config.debug_log
+        try:
+            opened = debuglog.open_log(cfg.level, cfg.path, self.workspace.name)
+        except (OSError, ValueError) as exc:
+            log.warning("the debug log could not be opened (%s); this run has none", exc)
+            return debuglog.OFF
+        honesty = self.config.honesty
+        opened.info(
+            f"session: run starts in {self.workspace}: debug_log.level {cfg.level}, "
+            f"model {self.config.claude.model or 'default'}, honesty.mode {honesty.mode}, "
+            f"honesty.judging {honesty.judging}, honesty.settle_s {honesty.settle_s}"
+        )
+        return opened
 
     def _changes_of(self, root: Path) -> ChangeQueue[Path]:
         """Return the queue of background reviews of one checkout's changed files.
@@ -3105,7 +3163,8 @@ class Session:
 
         Side effects: for each checkout, starts `ChangeQueue.work` as a background task of
         the run if none runs for it. The review of a checkout then starts
-        `honesty.settle_s` after the last such call for it.
+        `honesty.settle_s` after the last such call for it. Writes a line per checkout to
+        the debug log at level INFO.
 
         Args:
             roots: The roots of the checkouts the write changed.
@@ -3121,8 +3180,14 @@ class Session:
                         await queue.empty()
         for root, queue in zip(dict.fromkeys(roots), queues, strict=True):
             queue.settle_s = cfg.settle_s
+            was_busy = queue.busy
             if queue.note([root]):
                 self._spawn(queue.work)
+            self._debug.info(
+                f"honesty: a write changed {self._debug_place(root)}: review due in "
+                f"{cfg.settle_s:g} s"
+                + ("; a review was due or running already, its due time moved" if was_busy else "")
+            )
 
     async def changes_judged(self) -> None:
         """Wait until no background review of changed files is due or running.
@@ -3157,66 +3222,90 @@ class Session:
         notes, and after a failure, the waiting notes start a turn if the session is idle
         (`_tell_late`). When no checkout of `roots` is in the scope, when the review reports
         a problem, or when no new mark is open, it adds no note; `_tell_late` still runs and
-        starts a turn only if notes wait. Never raises: a failure is logged.
+        starts a turn only if notes wait. The review and the notes are done by
+        `_review_and_note`, which writes to the debug log. Never raises: a failure is
+        logged.
 
         Args:
             roots: The roots of the checkouts to review. A root that is no longer in the
                 honesty scope (`_used_checkouts`) is left out.
         """
         try:
-            chosen = [checkout for checkout in self._used_checkouts() if checkout.root in roots]
-            if not chosen:
-                return
-            result = await self._run_review(asked=False, checkouts=chosen)
-            if result.problem:
-                return
-            snapshot = await self.honesty_snapshot()
-            new = [
-                mark
-                for mark in snapshot.marks
-                if (mark.path, mark.symbol, mark.reason) not in self._marks_told
-            ]
-            if not new:
-                return
-            self._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
-
-            def recipients() -> dict[str | None, list[HonestyMark]]:
-                """Sort the new marks by the agent that is told (for a worker thread).
-
-                Returns:
-                    Agent id -> its marks: the last agent of the worktree of each marked
-                    file (`WriteLog.last_agent`), None (the main agent) where none is known.
-                """
-                sorted_marks: dict[str | None, list[HonestyMark]] = {}
-                for mark in new:
-                    checkout = self.checkouts.of(self.workspace / mark.path)
-                    worker = self._run_state.writes.last_agent(
-                        checkout.root if checkout is not None else None
-                    )
-                    agent = worker.agent if worker is not None else None
-                    sorted_marks.setdefault(agent, []).append(mark)
-                return sorted_marks
-
-            try:
-                told = await anyio.to_thread.run_sync(recipients)
-            except Exception:
-                log.exception("finding the agents for a review's marks failed")
-                told = {None: list(new)}
-            for agent, marks in told.items():
-                self._add_remark(
-                    agent,
-                    CHANGE_REVIEW_FOUND.format(
-                        marks="; ".join(
-                            f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
-                            for mark in marks
-                        )
-                    )
-                    + (CHANGE_REVIEW_WHY if agent is not None else "")
-                    + self._appeal_hint(),
-                )
+            await self._review_and_note(roots)
         except Exception:
             log.exception("the background review of changed files failed")
         await self._tell_late()
+
+    async def _review_and_note(self, roots: frozenset[Path]) -> None:
+        """Review the changed files of some checkouts and add a note per agent for new marks.
+
+        `_review_changes` calls it before `_tell_late`, and its docstring has the rules. It
+        returns without a note when no checkout of `roots` is in the scope, when the review
+        reports a problem, or when no new mark is open.
+
+        Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. Writes to the
+        debug log at level INFO when the review begins, and when no written checkout is in
+        the scope.
+
+        Args:
+            roots: The roots of the checkouts to review.
+
+        Raises:
+            Exception: Whatever the review or the honesty state raised.
+        """
+        chosen = [checkout for checkout in self._used_checkouts() if checkout.root in roots]
+        if not chosen:
+            self._debug.info("honesty: background review: no written checkout in the scope")
+            return
+        places = ", ".join(self._debug_place(checkout.root) for checkout in chosen)
+        self._debug.info(f"honesty: background review begins in {places}")
+        result = await self._run_review(asked=False, checkouts=chosen)
+        if result.problem:
+            return
+        snapshot = await self.honesty_snapshot()
+        new = [
+            mark
+            for mark in snapshot.marks
+            if (mark.path, mark.symbol, mark.reason) not in self._marks_told
+        ]
+        if not new:
+            return
+        self._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
+
+        def recipients() -> dict[str | None, list[HonestyMark]]:
+            """Sort the new marks by the agent that is told (for a worker thread).
+
+            Returns:
+                Agent id -> its marks: the last agent of the worktree of each marked
+                file (`WriteLog.last_agent`), None (the main agent) where none is known.
+            """
+            sorted_marks: dict[str | None, list[HonestyMark]] = {}
+            for mark in new:
+                checkout = self.checkouts.of(self.workspace / mark.path)
+                worker = self._run_state.writes.last_agent(
+                    checkout.root if checkout is not None else None
+                )
+                agent = worker.agent if worker is not None else None
+                sorted_marks.setdefault(agent, []).append(mark)
+            return sorted_marks
+
+        try:
+            told = await anyio.to_thread.run_sync(recipients)
+        except Exception:
+            log.exception("finding the agents for a review's marks failed")
+            told = {None: list(new)}
+        for agent, marks in told.items():
+            self._add_remark(
+                agent,
+                CHANGE_REVIEW_FOUND.format(
+                    marks="; ".join(
+                        f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
+                        for mark in marks
+                    )
+                )
+                + (CHANGE_REVIEW_WHY if agent is not None else "")
+                + self._appeal_hint(),
+            )
 
     def _reachable(self, agent: str) -> bool:
         """Say whether a subagent can still be told something with a tool call of its own.
@@ -4641,14 +4730,15 @@ class Session:
         still to judge again after the last round stays so, and the state is not clean.
 
         Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
-        `run.done`, and frees the checkout for its next review. Never raises, except for
-        cancellation from outside.
+        `run.done`, and frees the checkout for its next review. The review runs with the
+        run's debug log as the current one (`debuglog.use`), also when a client's request
+        started it. Never raises, except for cancellation from outside.
 
         Args:
             run: The record of this review; `run.fresh` says whether a person asked for it.
         """
         try:
-            with run.scope:
+            with debuglog.use(self._debug), run.scope:
                 run.followed = False
                 run.result = await self._review_once(run)
                 for _round in range(REVIEW_ROUNDS - 1):
@@ -4690,7 +4780,9 @@ class Session:
 
         Side effects: as `_run_review`, for the checkout of `run`; sets `run.dropped` when
         results were dropped because files changed while the review ran, and
-        `run.followed` when the round recorded new units to judge again.
+        `run.followed` when the round recorded new units to judge again. It writes to the
+        current debug log: at level INFO the files of the plan and the reviewer's start and
+        end, at level DEBUG each phase with its duration (`DebugLog.timed`).
 
         Args:
             run: The record of this review. `run.fresh` (a person asked) runs the review also
@@ -4735,12 +4827,21 @@ class Session:
                 )
         if not self._listed(checkout):
             return _gone_review(checkout)
-        await self._follow_command_changes([checkout])
-        async with self._honesty_lock:
-            await self._refresh_trust()
-            plan = await anyio.to_thread.run_sync(
-                self._review_plan, self._take_written(), cfg.review_max_files, checkout
-            )
+        dlog = self._debug
+        with dlog.timed("honesty: review: changes of shell commands"):
+            await self._follow_command_changes([checkout])
+        with dlog.timed("honesty: review: waiting for the honesty state, trust and plan"):
+            async with self._honesty_lock:
+                await self._refresh_trust()
+                plan = await anyio.to_thread.run_sync(
+                    self._review_plan, self._take_written(), cfg.review_max_files, checkout
+                )
+        dlog.info(
+            f"honesty: review plan{where}: for the reviewer: "
+            f"{', '.join(file.path for file in plan.files) or 'none'}; whitespace-only or "
+            f"generated: {len(plan.shortcuts)}; not judgeable: {len(plan.skipped)}; "
+            f"verified already: {plan.verified_already}"
+        )
         if not self._listed(checkout):
             return _gone_review(checkout)
         base = plan.baseline
@@ -4803,10 +4904,14 @@ class Session:
         try:
             await self.announce_honesty()
             async with self._checking_scope():
-                unit_plans = await self._unit_plans(plan.files) if self._judges_units() else {}
-                outcome = await self._reviewer(unit_plans, checkout).review(
-                    plan.files, base.short if base else "", self._review_progress
-                )
+                with dlog.timed("honesty: review: units of the changed files (outline)"):
+                    unit_plans = await self._unit_plans(plan.files) if self._judges_units() else {}
+                with dlog.timed(
+                    f"honesty: reviewer for {len(plan.files)} file(s)", debuglog.Level.INFO
+                ):
+                    outcome = await self._reviewer(unit_plans, checkout).review(
+                        plan.files, base.short if base else "", self._review_progress
+                    )
         finally:
             reviews.running = False
             reviews.files = ()
@@ -4823,8 +4928,10 @@ class Session:
         # The code that uses a unit whose contract changed is recorded before the verdicts
         # are, so the state is never clean in between. A file whose users could not be
         # looked up keeps its result back: it stays unreviewed and the next review asks.
-        by_file, waiting = await self._follow_unit_contracts(outcome)
-        by_unit, more, of_units = await self._follow_units(unit_plans, plan.files, outcome)
+        with dlog.timed("honesty: review: users of changed contracts (file verdicts)"):
+            by_file, waiting = await self._follow_unit_contracts(outcome)
+        with dlog.timed("honesty: review: users of changed units (unit verdicts)"):
+            by_unit, more, of_units = await self._follow_units(unit_plans, plan.files, outcome)
         run.followed = by_file or by_unit
         judged = {
             path: of_units.get(path, review)
@@ -4836,9 +4943,10 @@ class Session:
                 # git removed the checkout while the reviewer ran: its results judge files
                 # that are gone, and `_apply_review` would give them to another state.
                 return _gone_review(checkout)
-            changes, store, seen = await anyio.to_thread.run_sync(
-                self._apply_review, {**plan.shortcuts, **judged}
-            )
+            with dlog.timed("honesty: review: applying the verdicts"):
+                changes, store, seen = await anyio.to_thread.run_sync(
+                    self._apply_review, {**plan.shortcuts, **judged}
+                )
             for sha256 in changes.withdrawn:
                 await self.recorder.attempt(
                     "withdrawing the stored trust of a file content",
@@ -7624,6 +7732,11 @@ class Session:
         the decoy folder of the project, excluded from git, and one in the decoy folder in the
         home of Claude's user.
 
+        Opens the debug log of the run from the `debug_log` settings of now
+        (`_open_debug_log`): with a level other than "OFF" it appends to its file. The run's
+        task starts with that log as the current one, and so do the tasks `_spawn` starts.
+        The log stays as it is until the next start.
+
         Starts the trace file of the run if `traces.enabled` is on (`_start_traces`). That
         creates a file in the trace directory of the project and collects the environment's
         secret values, which the trace must not hold. With `traces.redact` on, a redactor
@@ -7704,6 +7817,9 @@ class Session:
             overrides["effort"] = None if effort == "default" else effort
         self.config.claude = self.config.claude.model_copy(update=overrides)
         self.config.honesty = laid.honesty
+        # The debug log of this run, from the settings of now; it is kept until the next start.
+        self._debug = self._open_debug_log()
+        self._calls_approved.clear()
         # A run begins: everything that describes one run starts from its default, except
         # what `RunState.following` carries over. That includes Claude's output that was not
         # narrated: text of an earlier session must not reach this one.
@@ -7746,7 +7862,10 @@ class Session:
         self._start_traces(tg, resume_id, fork is not None, chosen)
         if self.config.human_diffs.enabled:
             tg.start_soon(self._clean_human_diffs)
-        tg.start_soon(self._run, runner, resume_id, fork, chosen)
+        # The run's task, and with it the runner, its hooks and its events, keeps the debug
+        # log as the current one (`debuglog.use`): a task takes the context of its start.
+        with debuglog.use(self._debug):
+            tg.start_soon(self._run, runner, resume_id, fork, chosen)
         tg.start_soon(self.statusbar.run, self._run_state.run_done)
         if self.decoys is not None:
             tg.start_soon(self._watch_decoys, self._run_state.run_done)
@@ -8810,7 +8929,8 @@ class Session:
         """Decide about a tool call before it runs (ToolGate).
 
         Side effects: records the step in the database and in the context, emits `edit.diff`
-        (edits) and `check.result`, and remembers the reason of an escalation for `ask`. A due
+        (edits) and `check.result`, and remembers the reason of an escalation for `ask`.
+        Writes the decision to the run's debug log (`_note_decision`). A due
         notice about dishonest steps goes out as the result's `main_note` (`_honesty_notice`).
         While an escalation of the session is open or being opened, a call that needs a check
         waits in the gate first (`StepGate.judge`). A verdict ASK makes this step count as an
@@ -8865,7 +8985,9 @@ class Session:
         started = time.monotonic()
         self.locks.issue(step)  # its place in its agent's order, before its check (D276)
         try:
-            return await self._checked(step, started)
+            result = await self._checked(step, started)
+            self._note_decision(step, result, started)
+            return result
         except BaseException as exc:
             # A cancelled hook or an unexpected error: the call gives up its turn, so that its
             # agent's later calls need not wait for it. It did not run, so it also gives back
@@ -8882,6 +9004,56 @@ class Session:
                 decided.source,
             )
             return GateResult(verdict=Verdict.ASK, reason=decided.decision.reason)
+
+    def _note_decision(self, step: Step, result: GateResult, started: float) -> None:
+        """Write a tool call's decision to the run's debug log.
+
+        At level INFO the line names the tool and the verdict; at level DEBUG it also names
+        the call's input (`debuglog.describe_input`) and how long the check took. A call
+        that was not denied is remembered in `_calls_approved`, so that `_note_call_result`
+        can write how long it ran.
+
+        Never raises: a failure of the debug log must not change a verdict.
+
+        Args:
+            step: The tool call.
+            result: The gate's verdict.
+            started: `time.monotonic()` when the check began.
+        """
+        dlog = self._debug
+        if not dlog.info_on:
+            return
+        try:
+            what = (
+                debuglog.describe_input(step.tool_name, step.tool_input)
+                if dlog.debug_on
+                else step.tool_name
+            )
+            who = f" of subagent {step.agent_id}" if step.agent_id else ""
+            dlog.info(f"tool call{who}: {what}: {result.verdict.value}", time.monotonic() - started)
+            if result.verdict is not Verdict.DENY and step.tool_use_id:
+                self._calls_approved[step.tool_use_id] = (time.monotonic(), step.tool_name)
+        except Exception:
+            log.debug("writing a decision to the debug log failed", exc_info=True)
+
+    def _note_call_result(self, tool_use_id: str, failed: bool) -> None:
+        """Write to the run's debug log that a tool call's result arrived, and how long it ran.
+
+        Writes a line at level DEBUG for a call that `_note_decision` remembered. The time
+        runs from the end of the call's check to its result. For a call that waited for a
+        person (ASK), it includes that wait. Never raises.
+
+        Args:
+            tool_use_id: Claude's id of the call.
+            failed: Whether the result is an error.
+        """
+        approved = self._calls_approved.pop(tool_use_id, None)
+        if approved is None or not self._debug.debug_on:
+            return
+        with contextlib.suppress(Exception):
+            since, tool = approved
+            outcome = "error" if failed else "done"
+            self._debug.debug(f"tool result: {tool}: {outcome}", time.monotonic() - since)
 
     async def _checked(self, step: Step, started: float) -> GateResult:
         """Implement `pre_tool_use` after the call's ticket was issued.
@@ -10247,7 +10419,8 @@ class Session:
         After every tool result, the decoy files are compared in the background
         (`_check_decoys`). With `changes.check_edits` "after", an edit of the edit tools is
         then checked as well (`_check_tool_edit`). The status bar counts the interactions
-        among the events (`Statusbar.note`).
+        among the events (`Statusbar.note`). At level DEBUG the debug log gets a line with
+        how long the call ran (`_note_call_result`).
 
         Args:
             event: The event from the runner.
@@ -10348,6 +10521,7 @@ class Session:
                         # The call is over whatever the measurement did: it must not stay
                         # "running" in the state.
                         self.recorder.finish_time(event.tool_use_id)
+                        self._note_call_result(event.tool_use_id, event.is_error)
                         call = self._run_state.peek(event.tool_use_id)
                         call.pending_reason = None
                         call.running = False
@@ -11051,12 +11225,16 @@ class Session:
     async def _tracked(self, func: Callable[..., Awaitable[None]], *args: Any) -> None:
         """Run a background task and report when the last one has finished.
 
+        The task runs with the run's debug log as the current one (`debuglog.use`), also
+        when a client's request started it.
+
         Args:
             func: The coroutine function to run.
             *args: Its arguments.
         """
         try:
-            await func(*args)
+            with debuglog.use(self._debug):
+                await func(*args)
         finally:
             self._pending -= 1
             if self._pending <= 0:

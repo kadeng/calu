@@ -848,7 +848,8 @@ async def test_a_failed_install_is_reported_and_nothing_else_starts(tmp_path: Pa
         assert "ended with exit code 1" in run.line("composer-head")
 
 
-async def test_help_and_palette_name_the_new_commands() -> None:
+async def test_the_help_page_names_the_new_commands() -> None:
+    """f1 opens the help page, and its text names the honesty commands."""
     async with running("simple_turn") as run:
         await run.press("f1")
         page = run.app.screen

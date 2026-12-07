@@ -54,6 +54,31 @@ def test_the_sandbox_hides_calus_directories_and_the_network(
     assert f"--chdir {tmp_path}" in text and "--die-with-parent" not in prefix
 
 
+def test_the_sandbox_hides_calus_directories_written_with_a_tilde(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`calu_private_paths` writes the directories below the home with "~", which bubblewrap
+    does not expand. The prefix names them as absolute paths below the home of the user the
+    program runs as: calu's own home, or the home `asuser.enter` switched to."""
+    from calu import asuser
+    from calu.launch import RunAs
+
+    own = tmp_path / "own"
+    other = tmp_path / "ada"
+    for home in (own, other):
+        (home / ".local" / "state" / "calu").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: own))
+    monkeypatch.setattr(launch, "calu_private_paths", lambda: ["~/.local/state/calu", "~/none"])
+
+    text = " ".join(sandbox_prefix(tmp_path))
+    assert f"--tmpfs {own}/.local/state/calu" in text
+    assert "~" not in text and "none" not in text
+
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(other)))
+    text = " ".join(sandbox_prefix(tmp_path))
+    assert f"--tmpfs {other}/.local/state/calu" in text and str(own) not in text
+
+
 def test_without_bubblewrap_the_server_starts_bare_and_says_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

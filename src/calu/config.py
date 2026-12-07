@@ -1323,6 +1323,40 @@ class ClockConfig(ConfigModel):
     forward legitimately, so it is not an escalation)."""
 
 
+DebugLogLevel = Literal["OFF", "WARNING", "INFO", "DEBUG"]
+"""How much the debug log writes (`calu.debuglog.Level`)."""
+
+
+class DebugLogConfig(ConfigModel):
+    """calu's debug log: chosen events of a session with their times (`calu.debuglog`).
+
+    A session reads these settings when it starts and keeps them until it ends. A change
+    applies to the next start of a session, not to one that runs.
+
+    The log writes neither through Python's `logging` package nor into calu's own log of
+    `calu run` and `calu serve`. Libraries' records therefore never reach it.
+    """
+
+    level: DebugLogLevel = "OFF"
+    """What the debug log writes. "OFF" writes nothing and opens no file. "WARNING" writes
+    failures, for example when an honesty review fails or a model call raises. "INFO" also
+    writes the events. It notes when a write makes an honesty review due, and when the review
+    starts and finishes. It notes when a checker or a reviewer starts and when it answers.
+    It also notes each tool call's decision. "DEBUG" also writes the details and the durations. It notes
+    each phase of an honesty review, every model call and the input of each tool call. It
+    also notes the programs calu runs for the honesty state, with their arguments, working
+    directory, exit code and duration."""
+    path: str = ""
+    """The file the debug log appends to. A blank value puts the log into `trace.log` next to
+    the log of `calu run` and `calu serve`, in `$XDG_STATE_HOME/calu/log/` (by default
+    `~/.local/state/calu/log/`). That directory is one of calu's own, which the sandbox
+    hides from Claude's commands. `~` is the home of the user calu runs as: for
+    `calu serve --sudo` that is root's home. calu creates the file with mode 0600 and its
+    directory with mode 0700. The file holds Claude's commands and the project's paths. A
+    file outside calu's own directories is not hidden from Claude unless
+    `claude.sandbox.deny_read` names it."""
+
+
 class ServeConfig(ConfigModel):
     """How `calu serve` treats the sessions it runs.
 
@@ -1488,6 +1522,9 @@ class Config(ConfigModel):
     """ARC, agent relay chat: the limits of channel messages and of the turns they start."""
     serve: ServeConfig = Field(default_factory=ServeConfig)
     """How `calu serve` treats its sessions. By default it runs one session per directory."""
+    debug_log: DebugLogConfig = Field(default_factory=DebugLogConfig)
+    """calu's debug log records a session's events and their times. It is off by default. A
+    session reads these settings when it starts."""
 
     @field_validator("hidden_env")
     @classmethod

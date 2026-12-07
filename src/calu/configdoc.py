@@ -154,7 +154,8 @@ def setting_rows() -> list[tuple[str, str, str, str]]:
 
     Returns:
         One (dotted key, type, default, description) tuple per field, nested models included
-        and in declaration order. A row for a nested model itself has the type "object".
+        and in declaration order. A row for a nested model itself has the model's class name
+        as its type (`type_name`), for example "CheckerConfig".
     """
     return _rows(Config, "")
 

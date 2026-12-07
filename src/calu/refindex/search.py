@@ -60,6 +60,7 @@ from pathlib import Path
 
 import anyio
 
+from calu import debuglog
 from calu.refindex.model import PLACE_TEXT_CHARS, Place, Referrers, Unit
 
 MAX_FILES = 50_000
@@ -343,14 +344,15 @@ class SearchIndex:
         In a git repository git lists them. Elsewhere the directory is walked, without
         directories named `.git` and without directories that hold a `.git` of their own
         (another repository or a git worktree). Either way the files below `nested` and the
-        files `left_out` names are dropped.
+        files `left_out` names are dropped. At level DEBUG the current debug log names the git
+        command and its duration (`calu.debuglog.run`).
 
         Returns:
             (the paths, sorted; "" or the reason the list is not complete).
         """
         nested = tuple(name.rstrip("/") + "/" for name in self.nested if name.strip("/."))
         try:
-            done = subprocess.run(
+            done = debuglog.run(
                 ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                 cwd=self.root,
                 capture_output=True,

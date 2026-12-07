@@ -68,7 +68,13 @@ async def test_sessions_escalations_and_resolution(db_url: str) -> None:
 async def test_a_decision_from_the_database_names_who_made_it(
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`calu resolve` recorded the database role alone, the same for everyone who holds it."""
+    """A decision records the database role and the person who made it ("admin:kai@buildbox").
+
+    The role alone is the same for everyone who holds it, so `herd.resolve` adds the caller.
+    `herd.caller` names the user who called sudo, not root. The stored name has no control
+    characters and is cut to 200 characters. A call without a caller records the role alone.
+    A database from before version 37 records the role alone as well; the test imitates such
+    a database by dropping the function `calu_resolve_escalation` that takes the caller."""
     from tests.db.test_trust import user_login
 
     owner = await connect(db_url)
@@ -377,7 +383,8 @@ async def test_the_conversations_of_a_directory_are_listed_freshest_first(db_url
             host: str = "box",
             user: str = "u",
         ) -> str:
-            """Store one `calu run`: a session row with a Claude id and finished turns."""
+            """Store one `calu run`: a session row with a Claude id, and turns with their
+            inputs only. The turns are not ended; `age` ends them."""
             store = DatabaseSessionStore(db)
             session_id = await store.start(
                 SessionIdentity(hostname=host, os_user=user, directory=directory, pid=7)
