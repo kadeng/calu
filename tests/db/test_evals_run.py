@@ -2,7 +2,8 @@
 
 The model calls themselves are covered by `tests/unit/test_evals.py` with a rule-based fake;
 what is only reachable here is `run_evals`, which reads the checker definitions and the models
-out of the database, and whose second return value is the exit code a scheduled run depends on.
+out of the database, and whose second return value is the number of critical misses, which a
+scheduled run turns into its exit code.
 """
 
 from pathlib import Path
@@ -94,7 +95,7 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
                 row_name: Name of the checker definition being measured (D93).
                 instructions: Its instructions from the database.
                 model: The model string it should use.
-                repeat: How often each case runs.
+                repeat: How often each case runs. The fake ignores it.
                 request_limit: The configured request budget of this checker (D75).
                 rules: The project's allow and deny lists, for the guarded misses (D76).
                 effort: The configured thinking effort of this checker (D135).

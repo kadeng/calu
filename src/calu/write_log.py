@@ -257,7 +257,8 @@ class WriteLog:
             root: The checkout's root; None for a file outside every checkout.
 
         Returns:
-            The agent; None if nothing is known about the checkout.
+            The `Worker` whose `agent` is None for the main agent; None if nothing is known
+            about the checkout or the file is outside every checkout.
         """
         return None if root is None else self.last.get(root)
 

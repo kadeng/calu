@@ -69,6 +69,8 @@ class Tree:
     def step_checkouts(self, step: Step) -> list[Checkout]:
         """The checkouts of a command: its working directory's, then the worktree's for `cd wt`.
 
+        A working directory outside both checkouts counts as the main checkout.
+
         Args:
             step: The tool call.
 

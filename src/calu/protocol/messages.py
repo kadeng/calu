@@ -138,7 +138,10 @@ class ChatImage(BaseModel):
     @field_validator("data")
     @classmethod
     def _decodable_and_small(cls, value: str) -> str:
-        """Refuse what is no base64 or decodes to more than `MAX_IMAGE_BYTES`.
+        """Refuse text that is no base64, or an image larger than `MAX_IMAGE_BYTES`.
+
+        The size is estimated from the text's length, so an image of up to three bytes more
+        than `MAX_IMAGE_BYTES` passes.
 
         Args:
             value: The base64 text.

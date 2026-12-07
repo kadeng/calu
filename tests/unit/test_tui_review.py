@@ -63,7 +63,7 @@ LONG = (
     "python - <<'PY'\nimport shutil\nshutil.rmtree('/srv/app/logs')\nprint('cleaned')\nPY\n"
     "systemctl --user restart app.service\njournalctl --user -u app.service -n 50"
 )
-"""The command has nine lines. The first is longer than the card is wide."""
+"""The command has eight lines. The first is longer than the card is wide."""
 
 
 @pytest.fixture
@@ -694,7 +694,7 @@ async def test_running_a_program_keeps_the_interrupt_handler(tmp_path: Path) -> 
         seen: list[object] = []
 
         class Suspended:
-            """Stands for `App.suspend` and notes the handler in force during the stay."""
+            """Stands for `App.suspend` without a handover: entering and leaving do nothing."""
 
             def __enter__(self) -> None:
                 """Enter the stay."""

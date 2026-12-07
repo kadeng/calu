@@ -401,7 +401,7 @@ export interface SideExchangeView {
  * Something the user should do before the chat can work, with the button that does it.
  *
  * `action` names a webview message type without fields ("install", "startServer",
- * "newSession", "attach", "openSettings", "restartBridge", "unlock"), or is "openLink" with `href`, or ""
+ * "newSession", "attach", "reattach", "openSettings", "restartBridge", "unlock"), or is "openLink" with `href`, or ""
  * for a hint without a button.
  */
 export interface SetupHint {
@@ -627,8 +627,9 @@ export interface ViewState {
  *   `ide.link` (`cause` only with "lost"). For a session that ended (cause "unreachable") the
  *   honesty settings, model, effort, reporting level and project become a fresh window's;
  * - `ui.attached` `{session_id, initialize, snapshot, events, complete, resumed?}`: the result
- *   of `ide.attach` / `ide.start`; replaces the transcript, or with `resumed` continues it
- *   (see `applyAttach`);
+ *   of `ide.attach` / `ide.start`; replaces the transcript and resets the sequence number, the
+ *   cost, the context and the honesty settings the host sends again, or with `resumed` continues
+ *   the transcript (see `applyAttach`);
  * - `ui.history` `{session_id, history}`: the result of `session.history` for the attached
  *   session; the recorded turns that the replay does not cover are put above the transcript
  *   (see `applyHistory`);
@@ -650,8 +651,8 @@ export interface ViewState {
  *   refused;
  * - `ui.notice` `{level: "info" | "warning" | "error", text}`: a message for the user (e.g. a
  *   failed request) shown in the main list;
- * - `ui.clear` `{}`: drop messages, tool calls, escalations, subagent tabs, queued messages and
- *   side questions;
+ * - `ui.clear` `{}`: drop messages, tool calls, escalations, subagent tabs, the agents' tabs,
+ *   queued messages and side questions;
  * - `ui.decisionPending` `{escalation_key, answer?}` / `ui.decisionFailed` `{escalation_key}`:
  *   the user's decision was sent / could not be sent;
  * - `ui.sideAsk` `{id, question}` / `ui.sideAnswer` `{id, answer}` or `{id, error}`: a side
@@ -832,7 +833,7 @@ export function truncate(text: string, limit = MAX_STORED_TEXT): string {
 
 /**
  * Bound the size of a tool input for storage: every string value (also nested) is cut with
- * `truncate`. Non-object inputs become `{}`.
+ * `truncate`. Inputs that are not objects, arrays included, become `{}`.
  *
  * @param input The tool input from calu.
  * @returns A new object of the same shape with bounded strings.
@@ -922,7 +923,7 @@ const NOTE_PREFIX = 'Note from the user:';
  * client, `calu.tui.model.own_words`).
  *
  * @param note The event's note.
- * @returns "" for a denial without a note, the note of a denial; any other text unchanged.
+ * @returns "" for a denial without a note, the note of a denial; any other text, trimmed.
  *
  * @example deniedNote('The user denied this step. Note from the user: not yet') === 'not yet'
  */
@@ -1211,8 +1212,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * @param state The current state (not modified).
  * @param message The user's message of a `user.input` event for the main agent.
  * @returns The state in which the oldest pending entry of the same comment (`sameComment`) is
- *   no longer pending. The entry takes the event's text, id and turn and keeps its place in
- *   the list. `undefined` if the message is no comment or no pending entry matches it; the
+ *   no longer pending. The entry takes the event's text, turn and uuid and keeps its id and its
+ *   place in the list. `undefined` if the message is no comment or no pending entry matches it; the
  *   caller then appends the message.
  */
 function confirmComment(state: ViewState, message: { text: string; turn: number; uuid: string | null }): ViewState | undefined {
@@ -1548,7 +1549,8 @@ function findOpenEscalation(state: ViewState, escalationId: string): EscalationV
 }
 
 /**
- * Set or clear the `pending` flag of an open escalation.
+ * Set or clear the `pending` flag of an open escalation. Clearing the flag also drops the stored
+ * answer.
  *
  * @param state The current state (not modified).
  * @param key The escalation's state key.
@@ -1566,8 +1568,8 @@ function setPending(state: ViewState, key: string, pending: boolean, answer?: st
 }
 
 /**
- * Drop the transcript: messages, tool calls, escalations, subagents, queue and side questions,
- * and also the held marks, the focus request and the turn count.
+ * Drop the transcript: messages, tool calls, escalations, subagents, the agents' tabs, queue and
+ * side questions, and also the held marks, the focus request and the turn count.
  *
  * @param state The current state (not modified).
  * @returns The state with empty lists; bridge, link, session, sessions, hints and settings-like
@@ -1650,8 +1652,8 @@ function addEscalation(state: ViewState, e: EscalationRequest, focus: boolean): 
  * Apply one event to the view state.
  *
  * Unknown methods and events with missing required fields leave the state unchanged. The input
- * state is not modified. For any JSON value as `event.params` the function returns a state;
- * it is designed not to throw (malformed values are converted or ignored), and unit tests cover
+ * state is not modified. A session event with a higher `seq` than `lastSeq` sets `lastSeq` to it.
+ * For any JSON value as `event.params` the function returns a state; it is designed not to throw (malformed values are converted or ignored), and unit tests cover
  * malformed input, but it relies on the invariants of `state` that it creates itself.
  *
  * @param state The current state.
@@ -2144,7 +2146,8 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
  *
  * @param route The `route` of a `check.result`.
  * @returns The route itself for the routes a checker judges ("command", "edit", "changeset",
- *   "subagent"); "" for the rules' routes ("allow", "deny", "escalate") and for "question".
+ *   "subagent"); "" for the rules' routes ("allow", "deny", "escalate"), for "question" and for
+ *   any other route.
  */
 export function checkerRouteOf(route: string): string {
   return route === 'command' || route === 'edit' || route === 'changeset' || route === 'subagent' ? route : '';
@@ -2156,7 +2159,8 @@ export function checkerRouteOf(route: string): string {
  * @param route The event's `route`.
  * @returns "Command checker", "Edit checker", "Changeset checker", "Subagent checker",
  *   "Question" (a question of the agent), "Recorded decision" for "stored" (a step taken from
- *   calu's record, which does not say who decided), or "Rules" for "allow", "deny" and "escalate".
+ *   calu's record, which does not say who decided), or "Rules" for "allow", "deny" and "escalate"
+ *   and for any other route.
  */
 export function checkerLabel(route: string): string {
   if (route === 'command') return 'Command checker';
@@ -2184,7 +2188,8 @@ export function checkerMessage(e: Partial<CheckResult>): string | undefined {
 }
 
 /**
- * Apply a sequence of events.
+ * Apply a sequence of events. Each session event raises `lastSeq` as `applyEvent` does, so the
+ * result's `lastSeq` is the highest sequence number among the events and the start state's.
  *
  * @param state The start state (not modified).
  * @param events Events in arrival order.
@@ -2240,7 +2245,9 @@ function pauseOf(p: Record<string, unknown>): ViewState['pause'] {
 /**
  * Rebuild the state from the result of `ide.attach` / `ide.start` (reducer case `ui.attached`).
  *
- *     1. drop the transcript of the session shown before, unless `resumed` is true.
+ *     1. drop the transcript of the session shown before, with its agents' tabs, unless
+ *        `resumed` is true; then also reset `lastSeq`, `turnBase`, the cost and context
+ *        figures, `honestyStored` and `checkHumanEdits`. Step 3 sets the agents again.
  *        `resumed` means that the host attached again to the session this state shows, asked
  *        only for the events after `lastSeq` and got them without a gap. This happens after
  *        a restart of the bridge. The transcript then stays and the events continue it
@@ -2353,7 +2360,7 @@ export const HISTORY_END_TEXT = 'From calu\'s record: messages, steps and answer
  *
  *     Main before:  [events of this session ...]
  *     Main after:   divider "Earlier in this conversation"
- *                   user · tool · tool · assistant · turn      (per recorded turn, `stored`)
+ *                   user · tool · tool · assistant · turn      (per recorded turn; `stored` except thinking)
  *                   divider "From calu's record ..."
  *                   [events of this session ...]
  *
@@ -2361,7 +2368,8 @@ export const HISTORY_END_TEXT = 'From calu\'s record: messages, steps and answer
  * cover). A recorded user message keeps the conversation's turn number and the prompt's uuid,
  * so "Rewind" and "Fork from here" work on it. A recorded step is a tool row with the decision
  * and the checker's summary; its input and the start of its result are shown if the record
- * holds them. Steps of subagents are rows of Main (the record names no tab).
+ * holds them. An input that is not an object, an array included, is shown as `{}`.
+ * Steps of subagents are rows of Main (the record names no tab).
  *
  * Side effect on the numbering: `turnBase` becomes the number of turns before the first
  * replayed one, and the user messages of the replayed events are renumbered to the
@@ -2445,7 +2453,8 @@ function historyToolId(entry: Extract<HistoryEntry, { kind: 'step' }>, id: numbe
  *
  * @param entry The entry.
  * @param id The item's id.
- * @returns The item, marked `stored` (a tool item refers to the `ToolView` of `historyToolId`).
+ * @returns The item. A user message, an answer and a turn end are marked `stored`; a tool item
+ *   refers to the `ToolView` of `historyToolId`, which carries the `stored` mark.
  */
 function historyItem(entry: HistoryEntry, id: number): Item {
   switch (entry.kind) {

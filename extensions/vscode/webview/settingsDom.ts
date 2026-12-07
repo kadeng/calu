@@ -290,7 +290,7 @@ const CUSTOM = '\u0001custom';
  *
  * @param options See `PickerOptions`.
  * @returns The picker. `onCommit` is called when a known model is selected, and when the
- *   custom field loses the focus or Enter is pressed in it; selecting "Custom…" alone commits
+ *   custom field changes and then loses the focus, and when Enter is pressed in it; selecting "Custom…" alone commits
  *   nothing. Escape in the custom field restores the last written value.
  */
 export function modelPicker(options: PickerOptions): Picker {

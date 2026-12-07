@@ -12,7 +12,7 @@
  *       .hg-bar      notes (review running, one node per file, …) | − + Fit
  *       .hg-notice   the text of a state without a graph (off, clean, error with "Try again")
  *       .hg-canvas   the scrolling area with the <svg>: drag pans, Ctrl + wheel zooms
- *       .hg-legend   the five states and what they mean
+ *       .hg-legend   the six states, the settled node and what the marks mean
  *       .hg-tip      the tooltip of the node under the pointer or with the focus
  *
  * A click on a node opens its source; a right click, the context-menu key or Shift+F10 opens
@@ -390,8 +390,9 @@ export class HonestyGraphView {
   }
 
   /**
-   * Build the legend: the five states with glyph, word and meaning, and what a dashed edge and
-   * square corners mean. Closed, it shows the glyphs and words; opened, the meanings too.
+   * Build the legend: the six states with glyph, word and meaning, and what the pulsing ring,
+   * square corners, dashed edge and the green "settled" mark mean. Closed, it shows the glyphs
+   * and words; opened, the meanings too.
    *
    * @returns A `<details>` element.
    */

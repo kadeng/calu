@@ -683,8 +683,9 @@ class LoginProtection:
 def published_admin_login(path: Path | None = None) -> bool:
     """Tell whether a user other than root can read the password of `calu_admin` (D228, D279).
 
-    It is in the login file next to the place file (`calu.db.place.login_path`, the user who
-    ran `sudo calu setup`), or in a place file of before D279 (every user).
+    It is in a place file of before D279 (every user) if that file holds one, else in the
+    login file next to the place file (`calu.db.place.login_path`, the user who ran
+    `sudo calu setup`).
 
     Args:
         path: The place file; None is `calu.db.place.default_path()`.
@@ -1274,8 +1275,9 @@ def warnings(
         checkers: Names of the enabled checker definitions, for the checks that depend on
             which checkers exist rather than only on the configuration (a mapping name ->
             definition, `ProjectSettings.checkers`, is read for its names).
-        workspace: The project directory, for `setting_source_warnings` and
-            `settings_file_sandbox_warnings`; None skips the project's files.
+        workspace: The project directory, for `setting_source_warnings`,
+            `settings_file_sandbox_warnings` and `language_server_warnings` (which runs
+            `git ls-files` there); None skips the project's files and the language check.
         protection: What keeps Claude's commands from calu's logins, for
             `sandbox_off_warnings`; None if unknown (the recommendation is then shown
             whenever the sandbox is off).

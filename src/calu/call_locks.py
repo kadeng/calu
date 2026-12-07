@@ -443,7 +443,8 @@ class CallLocks:
 
         Returns:
             "" when the call holds its locks or needs none; else the reason to deny it with: it
-            did not get its locks in time, its ticket was withdrawn, or locking does not work.
+            did not get its locks in time, its ticket was withdrawn, locking does not work, or
+            the locking backend refused the call.
         """
         key = step.tool_use_id or ""
         if not needs_locks(step) or not key:

@@ -7,9 +7,9 @@
 #   $D shell 'bash /workspace/calu/uitest/setup-real.sh'              # everything
 #   $D shell 'bash /workspace/calu/uitest/setup-real.sh --no-deploy'  # keep the installed calu
 #   $D shell 'bash /workspace/calu/uitest/setup-real.sh --stop-server'
-#   $D shell 'bash /workspace/calu/uitest/setup-real.sh --remove-key' # delete the key files
-#                         # (the whole of ~/.config/calu/.env and ~/.claude/settings.json, not only
-#                         # the key entries, and /share/anthropic.env)
+#   $D shell 'bash /workspace/calu/uitest/setup-real.sh --remove-key' # stop the real server and
+#                         # delete the key files (the whole of ~/.config/calu/.env and
+#                         # ~/.claude/settings.json, not only the key entries, and /share/anthropic.env)
 #
 # The API key: the owner puts a file with the lines `ANTHROPIC_API_KEY=...` and, optionally,
 # `ANTHROPIC_BASE_URL=...` at ~/.cache/calu-uitest/share/anthropic.env on the host (mode 600;
@@ -27,14 +27,14 @@
 #
 # What it does:
 #   1. `setup-demo.sh --no-server` (database, calu from the host's working tree, the demo
-#      project) and stops the fake server if it runs.
+#      project), and stops the fake server and the real server if they run.
 #   2. Installs bubblewrap and socat (apt, with sudo) and Claude Code, no login. Claude Code
 #      comes from the installer script, which it downloads from https://claude.ai/install.sh
 #      to /tmp/claude-install.sh and runs with bash.
 #   3. Puts the key in place (see above).
 #   4. Sets every model role to Claude Haiku (`calu config models`), Claude Code's model to
-#      `haiku`, and switches Claude Code's sandbox off if this container cannot create user
-#      namespaces (Docker without privileges cannot).
+#      `haiku`, and sets Claude Code's sandbox on if this container can create user namespaces
+#      and off if it cannot (Docker without privileges cannot).
 #   5. Runs `calu doctor --keys`.
 #   6. Starts `calu serve --insecure` in the tmux session `calu-real` (log:
 #      /tmp/calu-real-server.log).

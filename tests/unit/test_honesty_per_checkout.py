@@ -2210,10 +2210,11 @@ async def test_a_contract_the_checker_names_in_a_worktree_keeps_the_files_name(
     repo: Path, where: str
 ) -> None:
     """B1 for a language calu does not parse: the honesty checker of an edit of
-    `src/lib.js` in a worktree names a changed contract. The change names the file as the
-    honesty state does. `_judge_dependents` searches through `_checkout_path`, which finds
-    the worktree from that name. A file outside the session directory and outside every
-    worktree gets no change."""
+    `src/lib.js` in a worktree names a changed contract. `_named_contracts` gives the change
+    the file's name in the honesty state. `_checkout_path` finds the worktree from that name,
+    and `_judge_dependents` uses it to look for the users in that worktree; the test calls
+    the first two only. A file outside the session directory and outside every worktree
+    gets no change."""
     place, prefix = worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [])
     await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]

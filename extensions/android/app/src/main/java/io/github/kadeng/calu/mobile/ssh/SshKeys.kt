@@ -76,6 +76,8 @@ fun sshSignature(der: ByteArray): ByteArray {
 /**
  * Read the two INTEGERs of a DER-encoded ECDSA signature.
  *
+ * @param der The signature in DER form.
+ * @return The values r and s.
  * @throws IllegalArgumentException if [der] is not a SEQUENCE of exactly two INTEGERs.
  */
 internal fun derIntegers(der: ByteArray): Pair<BigInteger, BigInteger> {

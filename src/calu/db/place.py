@@ -236,10 +236,10 @@ def read(path: Path | None = None, owner: int = 0) -> Target:
         owner: The uid that must own it (root; a test passes its own).
 
     Returns:
-        The login of the role `calu_admin`: with the password of `login_path(path)` where
-        this process may read it, or of a place file of before D279 (`calu setup
-        --no-password`), else with an empty one, which a client replaces by the password a
-        person types (`calu.tui.adminaccess.StoreAdmin`).
+        The login of the role `calu_admin`. Its password is the one a place file of before
+        D279 holds (`calu setup --no-password`), else the one of `login_path(path)` where
+        this process may read it, else empty: a client replaces an empty one by the password
+        a person types (`calu.tui.adminaccess.StoreAdmin`).
 
     Raises:
         PlaceError: If the file is missing, is not `owner`'s alone to write (`problems`), or

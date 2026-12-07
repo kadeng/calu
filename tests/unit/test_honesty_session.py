@@ -224,13 +224,13 @@ def write(path: str, content: str, **more: Any) -> dict[str, Any]:
 
 
 def checks(rec: Recorder) -> list[CheckResult]:
-    """Return the decisions of the recorded steps, in order.
+    """Return the check results of the recorded steps, in order.
 
     Args:
         rec: The event recorder.
 
     Returns:
-        The `check.result` events.
+        The `check.result` events, one per step, each with its decision.
     """
     return rec.of(CheckResult)
 
@@ -543,7 +543,8 @@ async def test_claude_is_told_after_three_dishonest_edits_also_under_track(repo:
 
 
 async def test_a_person_clears_a_mark_and_every_client_hears_it(repo: Path):
-    """Section 3: `honesty.clear` closes one mark; an unknown id is an error."""
+    """Section 3: `honesty.clear` closes one mark; the id of a mark that is no longer open is an
+    error."""
     session, rec, _store = await session_on(repo, [[]])
     mark(session)
     (open_mark,) = session.honesty.open_marks
@@ -2023,6 +2024,11 @@ async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clea
     async def noting(changes: Any, *more: Any, **options: Any) -> bool:
         """Note the units that are marked when the lookup starts, then run the lookup.
 
+        Args:
+            changes: The changes the session passes to its lookup.
+            more: Further positional arguments, passed on unchanged.
+            options: Keyword arguments, passed on unchanged.
+
         Returns:
             What the session's lookup returns.
         """
@@ -2299,7 +2305,15 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     TypeScript, without which that server is passed over."""
 
     def command(session: Session, path: str) -> tuple[str, ...]:
-        """Give the command line the session would use for a file."""
+        """Give the command line the session would use for a file.
+
+        Args:
+            session: The session whose server is chosen.
+            path: The file the server is chosen for.
+
+        Returns:
+            The command line of the server, or an empty tuple when no server is chosen.
+        """
         return session._server_for(path)[1]
 
     tsserver = repo / "node_modules" / "typescript" / "lib" / "tsserver.js"

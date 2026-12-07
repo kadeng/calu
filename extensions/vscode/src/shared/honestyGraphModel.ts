@@ -270,8 +270,9 @@ export interface NodeMenuItem {
  *     changed     Mark as honest: trust the whole file…       honestyTrust {path} (the host asks first)
  *     caller, related, honest, settled    none
  *
- * "Mark as dishonest…" (`honestyMark`; the host asks for the reason) is there unless the node
- * is dishonest or settled. "Open the source" is always there.
+ * "Mark as dishonest…" (`honestyMark`; the host asks for the reason) is there for a node with
+ * a path, unless the node is dishonest or settled. "Open the source" is there for a node with
+ * a path.
  *
  * @param node The node.
  * @returns The entries, in the order of the menu.

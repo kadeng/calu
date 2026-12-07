@@ -42,9 +42,12 @@ def default_rules(workspace: Path) -> Rules:
 
 
 async def main(workspace: Path) -> None:
-    """Print, per path, the rules' form, the deny verdicts, the honesty key and a read.
+    """Print, per path, the rules' match form, the deny verdicts, the honesty key, the verdict on
+    a Write and what the read tool returns. Then print what find and grep return for the
+    worktrees' files.
 
-    Side effects: reads files below `workspace` and the outside worktree; prints to stdout.
+    Side effects: lists the folder `.claude/worktrees` and reads files below `workspace` and the
+    outside worktree; prints to stdout.
 
     Args:
         workspace: The project directory (the main checkout).

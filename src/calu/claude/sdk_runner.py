@@ -140,12 +140,11 @@ from Claude Code's own message at the limit (CLI 2.1.332: "You can run 20 subage
 ... increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")."""
 HOOK_TIMEOUT_S = 900
 """Timeout of the PreToolUse hook. The session bounds the checker call inside it
-(`CHECKER_DEADLINE_S`, 840 s) and escalates when that is exceeded, so the hook answers well
-before this; the wait for a human is not in this hook but in `can_use_tool`. A hook that hangs
-anyway stops the step: the in-process hook of the SDK fails closed, and Claude retries the call
-once per timeout (verified in `agent/records/notes/spike-results.md`, "Hook timeouts"), which
-is why this is 15
-minutes and not hours."""
+(`calu.gate.CHECKER_DEADLINE_S`, 300 s) and escalates when that is exceeded, so the hook
+answers well before this; the wait for a human is not in this hook but in `can_use_tool`.
+A hook that hangs anyway stops the step: the in-process hook of the SDK fails closed, and
+Claude retries the call once per timeout (verified in `agent/records/notes/spike-results.md`,
+"Hook timeouts"), which is why this is 15 minutes and not hours."""
 MAX_RESULT_CHARS = 4_000
 SUBAGENT_RESULT_CHARS = 240_000
 """Upper bound for a subagent result passed to the result checker: twice what it reads
@@ -1257,6 +1256,8 @@ class SdkRunner:
             That is a background subagent that the Agent tool started, or a subagent started
             another way (a Workflow script's `agent()`), which counts as background. A stop
             during a side question is queued and reviewed when `side_question` has its answer.
+            The agent that writes the summary of a compaction is no subagent: its stop is
+            counted and not reviewed.
 
             A subagent counts as background when its Agent call did not set
             `run_in_background` to false (`runs_in_background`, Claude Code's default), until
@@ -1347,6 +1348,9 @@ class SdkRunner:
             tool_name: str, tool_input: dict[str, Any], ctx: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
             """Permission callback for "ask" verdicts: wait for the human via `gate.ask`.
+
+            While it waits, the call holds none of its locks and has no "before" snapshot
+            (`Session.ask`).
 
             Uses the step stored by `pre_tool_use` if there is one, else builds it from the
             arguments. Waits without a time limit. A reason the runner itself had for making
@@ -2179,7 +2183,8 @@ def first_prompt(transcript_path: Any, limit: int = 20_000) -> str:
         limit: Most characters returned.
 
     Returns:
-        The prompt text, or "" when it cannot be read.
+        The prompt text, cut to `limit` characters; "" when the file cannot be read or has no
+        user text.
     """
     if not isinstance(transcript_path, str) or not transcript_path:
         return ""

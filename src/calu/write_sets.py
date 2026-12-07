@@ -318,10 +318,10 @@ class WriteSets:
     async def prepare(self) -> None:
         """Create this session's snapshot repository if the write-set snapshot is on (D31).
 
-        Side effects: sets `RunState.snapshots`, creates a git directory under the snapshot root
-        named after the process, and takes no snapshot yet. A failure is reported as a warning
-        and leaves the session without snapshots, because a missing write set must not stop a
-        run.
+        Side effects: sets `RunState.snapshots`, creates a git directory under the snapshot
+        root named after the process id and the start time, and takes no snapshot yet. A
+        failure is reported as a warning and leaves the session without snapshots, because a
+        missing write set must not stop a run.
         """
         self._run().snapshots = None
         if not self._changes().snapshot:
@@ -367,9 +367,11 @@ class WriteSets:
     async def snapshot_before(self, step: Step, step_id: int | None, summary: str) -> None:
         """Snapshot every checkout the command belongs to (`_stores`) before it runs (D31).
 
-        Side effect: remembers the trees for `snapshot_after`. It marks the open commands that
-        share a checkout with this one, and this one, as overlapping, because their writes
-        cannot be told apart. Commands in different checkouts do not overlap.
+        Side effects: `_stores` sets the exclude paths of the main and the worktree snapshot
+        repositories before the trees are taken. The call remembers the trees for
+        `snapshot_after`. It marks the open commands that share a checkout with this one, and
+        this one, as overlapping, because their writes cannot be told apart. Commands in
+        different checkouts do not overlap.
 
         Args:
             step: The tool call that is about to run.
@@ -403,6 +405,9 @@ class WriteSets:
         The main checkout's repository is `RunState.snapshots`; it leaves out the worktrees
         nested in the project directory. A worktree's repository is created on first use under
         the same snapshot root and kept in `RunState.worktree_snapshots`.
+
+        Side effects: sets the `exclude` paths of the main repository (`excluded` and the nested
+        worktrees) and of each worktree's repository (`excluded`) before it returns them.
 
         Args:
             step: The command.
@@ -710,8 +715,11 @@ class WriteSets:
             of the checker yields ESCALATE with calu's own reason and no checker texts, so a
             human decides instead of the change standing unreviewed. So does an approval of a
             write set whose patch is not whole (`ChangeSet.cut`: binary or oversized files are
-            left out, or the patch was cut): no model has seen the rest. The texts tell
-            `review` which words of the decision to disguise for Claude (`calu.disguise`).
+            left out, or the patch was cut): no model has seen the rest. In the modes "enforce"
+            and "enforce-commit" the honesty state is computed before the checkers run
+            (`Session._review_checkers`); a failure there also yields ESCALATE, and the checkers
+            do not run. The texts tell `review` which words of the decision to disguise for
+            Claude (`calu.disguise`).
         """
         extra = WRITE_SET_PROMPT.format(
             summary=inline(change.summary(), None), patch=fence(change.patch, "diff")

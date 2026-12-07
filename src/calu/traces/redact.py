@@ -138,6 +138,8 @@ class Secrets:
     def add(self, value: str, kind: str) -> None:
         """Add one secret value.
 
+        A value the set holds already keeps the type it was added with.
+
         Args:
             value: The secret. A value shorter than `MIN_SECRET_CHARS` characters (after
                 stripping white space) is ignored.
@@ -187,9 +189,9 @@ class Secrets:
 
         It collects the values of the variables in `names` (the variables calu hides from
         Claude Code: provider keys, the names of calu's env file, `hidden_env`). It also
-        collects the values of every variable whose name says that it holds a credential (a
-        KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL word in its name), and the password of
-        every variable whose value is a URL with `user:password@`.
+        collects the values of every variable whose name has a KEY, TOKEN, SECRET, PASSWORD,
+        PASSWD, PASSPHRASE or CREDENTIAL word in it, and the password of every variable whose
+        value is a URL with `user:password@`.
 
         Args:
             names: Names of variables whose values are secret whatever they are called.
@@ -197,7 +199,9 @@ class Secrets:
 
         Returns:
             The set. A variable that is not set, or whose value is shorter than
-            `MIN_SECRET_CHARS`, contributes nothing.
+            `MIN_SECRET_CHARS`, contributes nothing. A value that several variables hold
+            keeps the type of the first of them: the variables in `names` come before the
+            rest of the environment.
         """
         env = os.environ if environ is None else environ
         secrets = cls()
@@ -221,8 +225,8 @@ def _conninfo_line(match: re.Match[str]) -> str:
         match: A match of `_CONNINFO_PASSWORD`: group 1 is `password=`, group 2 the value.
 
     Returns:
-        The matched text with the value replaced, if the line also names a host, a database
-        or a user as a connection string does; otherwise the matched text unchanged.
+        The matched text with the value replaced, if the line also names a host, a port, a
+        database or a user as a connection string does; otherwise the matched text unchanged.
     """
     line_start = match.string.rfind("\n", 0, match.start()) + 1
     line_end = match.string.find("\n", match.end())

@@ -6,6 +6,8 @@ import { HISTORY_START_TEXT, MAIN, applyEvent, applyEvents, initialViewState, ow
 /**
  * Shorthand for a reducer event.
  *
+ * @param method The event's method.
+ * @param params The event's parameters; none by default.
  * @returns The event.
  */
 function ev(method: string, params: Record<string, unknown> = {}): ViewEvent {
@@ -15,6 +17,9 @@ function ev(method: string, params: Record<string, unknown> = {}): ViewEvent {
 /**
  * Build what a replay covers.
  *
+ * @param uuids The prompt ids the replay holds.
+ * @param inputs The texts of the inputs the replay holds.
+ * @param toolUseIds The ids of the tool calls the replay holds.
  * @returns The sets of `Covered`.
  */
 function covered(uuids: string[] = [], inputs: string[] = [], toolUseIds: string[] = []): Covered {
@@ -180,6 +185,7 @@ describe('ui.history', () => {
   /**
    * Build the state of a forked session: attached, with the events of its own turn 3.
    *
+   * @param events The events the session sent after the attach.
    * @returns The state.
    */
   function forked(events: ViewEvent[]): ViewState {

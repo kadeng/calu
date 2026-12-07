@@ -41,7 +41,13 @@ import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
 
-/** Put the app's public key line on the clipboard. */
+/**
+ * Put a line on the system clipboard as plain text, labelled "calu public key". The app passes
+ * its public key line.
+ *
+ * @param context The context whose clipboard service is used.
+ * @param line The text to copy.
+ */
 fun copyKey(context: Context, line: String) {
     context.getSystemService(ClipboardManager::class.java)
         .setPrimaryClip(ClipData.newPlainText("calu public key", line))

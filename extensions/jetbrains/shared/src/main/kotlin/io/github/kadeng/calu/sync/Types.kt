@@ -337,7 +337,7 @@ class SyncState(val head: String? = null, bases: Map<String, String> = emptyMap(
         /**
          * Parses the text of [encode]. No side effects.
          *
-         * @param text the stored text; a trailing empty line and "\r\n" line ends are accepted.
+         * @param text the stored text; empty lines are skipped, and "\r\n" line ends are accepted.
          * @return the state.
          * @throws IllegalArgumentException if the first line is not the header of version 1, a
          *   line has no tab, a hash is malformed or a path occurs twice. The caller then starts

@@ -11,7 +11,7 @@
                        at once after 4002 (the bridge fell behind), else with a growing wait;
                        connected ─► `ide.link attached`
                        not connected within `reconnect_wait_s` ─► `ide.link lost`
-                       `MAX_RECONNECTS` connections in a row without a new event ─► lost
+                       more than `MAX_RECONNECTS` connections in a row without a new event ─► lost
 
 `ide.link lost` carries a `cause` (`LostCause`) besides the sentence, so that an editor can
 tell a stopped session or server from a revoked token without reading the sentence.
@@ -60,8 +60,8 @@ LOST_REFUSED = "refused"
 
 LOST_CLOSED = "closed"
 """`cause` of `ide.link lost`: connections were made but the session closed each of them
-(`MAX_RECONNECTS` in a row without a new event), or the reconnect time ran out right after
-such a close."""
+(more than `MAX_RECONNECTS` in a row without a new event), or the reconnect time ran out
+right after such a close."""
 
 
 @dataclass(frozen=True)

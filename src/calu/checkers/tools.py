@@ -340,7 +340,8 @@ class CodeTools:
 
         Returns:
             "path:line: text" per match, or a message saying that nothing matched or why the
-            search could not be done.
+            search could not be done. A search that a limit cut short (more files than
+            `MAX_SCAN` visited, the size or time budget) ends with a bracketed note that says so.
         """
         if len(pattern) > MAX_PATTERN_CHARS or len(path_glob) > MAX_PATTERN_CHARS:
             return f"the pattern is longer than {MAX_PATTERN_CHARS} characters"
@@ -593,8 +594,8 @@ class CodeTools:
         Raises:
             TooLarge: If the file is larger than `MAX_FILE_BYTES` (a `ReadRefused`).
             ReadRefused: If `confine` refuses the path, or the target is not a regular file,
-                cannot be opened, cannot be located after opening (no `/proc`), or is not UTF-8
-                text.
+                cannot be opened, cannot be located after opening (no `/proc`), is not UTF-8
+                text, or holds a NUL byte.
         """
         return self._read(self.confine(path))
 
@@ -611,7 +612,7 @@ class CodeTools:
             TooLarge: If the file is larger than `MAX_FILE_BYTES` (a `ReadRefused`).
             ReadRefused: If the target is not a regular file, cannot be opened, cannot be
                 located after opening (no `/proc`), lies outside the bounds of `confine`
-                once opened, or is not UTF-8 text.
+                once opened, is not UTF-8 text, or holds a NUL byte.
         """
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         try:
@@ -756,8 +757,9 @@ class CodeTools:
         Returns:
             `(names, payload, notes)`: the paths of the files read (the child refers to them by
             index), the bytes for the child's standard input (`GREP_CHILD`), and notes for the
-            checker about what was left out (files over `MAX_FILE_BYTES`, the `MAX_GREP_BYTES`
-            or `WALK_BUDGET_S` limit reached). A file that `_confine_own` or `_read` refuses
+            checker about what was left out (files over `MAX_FILE_BYTES`, and the `MAX_SCAN`,
+            `MAX_GREP_BYTES` or `WALK_BUDGET_S` limit reached). A file that `_confine_own` or
+            `_read` refuses
             is left out without a note. Such a file is binary, denied or gone.
         """
         deadline = time.monotonic() + WALK_BUDGET_S

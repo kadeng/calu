@@ -21,8 +21,8 @@ import java.util.Locale
  * One line of the usage panel.
  *
  * @property text The text (plain, never markup).
- * @property tone "plain", "muted" (missing or secondary) or "problem" (a limit that is not
- *   "allowed", a failed request).
+ * @property tone "plain", "muted" (missing or secondary) or "problem" (a limit whose status is
+ *   set and is not "allowed").
  */
 data class UsagePanelLine(val text: String, val tone: String = "plain")
 

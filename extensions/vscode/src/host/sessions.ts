@@ -582,7 +582,7 @@ export class Sessions {
    * chat view shows it (`ui.starting`: at once, and after `SLOW_START_MS` with the hint that no
    * server may be running) and the platform shows progress. On error -32013 (no server
    * answered) the server help is shown; a request the user took back (`cancelStart`) ends
-   * without a message.
+   * without an error message (a log line only).
    *
    * @param params The params of `ide.start`.
    * @param title What is being done, e.g. "Starting a session" (shown while waiting).
@@ -618,7 +618,8 @@ export class Sessions {
   }
 
   /**
-   * Record a successful attach and report it.
+   * Record a successful attach and report it. Then it asks for the list of running sessions
+   * (`refresh`, which reports it with `ui.sessions`).
    *
    * @param result The result of `ide.attach` / `ide.start`.
    * @param resumed True if the result holds only the events after those the chat view has

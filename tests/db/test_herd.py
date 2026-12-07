@@ -280,7 +280,9 @@ async def test_a_session_of_this_machine_whose_process_is_gone_is_stale_at_once(
 ) -> None:
     """After a `calu serve` was restarted, its dead sessions were listed as running until
     their silence passed the threshold. A process that this machine's process table no longer
-    holds is evidence enough. For a process of another process table, the silence decides."""
+    holds is evidence enough. For a process of another process table, the silence decides.
+
+    The test starts one short `sh` process to learn a pid that is gone."""
     owner = await connect(db_url)
     db = Db(owner)
     try:
@@ -507,7 +509,13 @@ async def test_a_conversation_is_titled_with_the_users_words_not_calus_relay_req
 
 
 def _pid_without_a_process() -> int:
-    """Return a process id of this machine that no process has."""
+    """Fork a child that exits at once, reap it, and return its pid, which no process has now.
+
+    Side effects: creates and waits for one child process of this one.
+
+    Returns:
+        The pid of the reaped child.
+    """
     import os
 
     pid = os.fork()

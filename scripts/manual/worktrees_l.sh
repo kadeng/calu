@@ -27,10 +27,11 @@
 #                     # (scripts/manual/worktrees_leakcheck.py, calu's own stage-1 redaction)
 #
 # Every session runs `calu run --batch` in the tmux session `wtl`. Nobody decides an
-# escalation: `escalation_timeout_s` is 90, after which calu denies the step and stops the
-# session, so a step that is expected to ask is the last one of its session.
-# The project's .claude/settings.json adds command hooks that append each hook input to
-# /tmp/wtl-hooks/<project>.jsonl and decide nothing.
+# escalation: `escalation_timeout_s` is 90 in the projects of `setup` and 300 in wtl-repo. After
+# that time calu denies the step and stops the session, so a step that is expected to ask is
+# the last one of its session.
+# The projects of `setup` have a .claude/settings.json with command hooks that append each
+# hook input to /tmp/wtl-hooks/<project>.jsonl and decide nothing. `setup-repo` writes no hooks.
 # While the test-only probe is installed (probe-on), it logs to /tmp/wtl-probe the checkout
 # lines a checker reads, the checkouts calu assigned each step to, and each honesty snapshot.
 # calu is installed from a commit as uitest/README.md says (CALU_UITEST_SOURCE); a reinstall

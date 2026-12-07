@@ -30,6 +30,11 @@ MODEL = os.environ.get(
 
 
 async def main() -> None:
+    """Run the built-in cases for each checker against `MODEL` and print one report per checker.
+
+    Each checker runs three times over the cases, with at most four model calls at a time. Every
+    call goes to the model over the network and costs tokens.
+    """
     cases = builtin_cases()
     print(f"{len(cases)} cases, model {MODEL}\n")
     for checker, instructions_file in (

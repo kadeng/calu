@@ -190,8 +190,9 @@ class TraceWriter:
         """The trace file, once `run` created it."""
         self.counted = Counted()
         self.fed = 0
-        """Blocks that events of the session added (`feed`), queued or left out; calu's own
-        lines (`note`) are not counted. A file that got none is removed when it is closed."""
+        """Blocks that events of the session added (`feed`), queued or left out. The line that
+        names Claude's session id, from a `session.state` event, and calu's own lines (`note`)
+        are not counted. A file that got none is removed when it is closed."""
         self.removed = False
         """True once the file was removed at its end because no event added a block."""
         self._narrate = narrate
@@ -240,7 +241,8 @@ class TraceWriter:
             return
         try:
             for block in self.renderer.render(event, resolved_by):
-                # The line with Claude's session id (from `session.state`) is no step.
+                # The line with Claude's session id is no step when `session.state` brings
+                # it. A `turn.result` that brings a new id counts it (`render` adds it there).
                 self.fed += not isinstance(event, SessionState)
                 self._append(block)
             self._submit_closed()
@@ -384,7 +386,7 @@ class TraceWriter:
         header = self.header
         earlier, self._after = self._after, None
         if earlier is not None and earlier.path is not None and earlier.fed:
-            # (A file without a block of the session is removed at its end and not named.)
+            # (A file without a step of the session is removed at its end and not named.)
             before = f"the steps before are in `{earlier._shown_path()}`"
             header = dataclasses.replace(
                 header, note=f"{header.note}; {before}" if header.note else before
@@ -456,6 +458,8 @@ class TraceWriter:
         """Append the queued blocks to the file in order, each once its text is ready.
 
         Returns when `close` was called and the queue is empty, or after a write failed.
+        A block that finds no file open counts as a failed write: the writer stops and
+        reports the failure through `_fail`, without an error log from the append.
         """
         while not self._failed:
             while not self._entries:
@@ -648,7 +652,7 @@ class TraceWriter:
             text: The text; "" writes nothing.
 
         Returns:
-            False if the write failed (the error is logged).
+            False if no file is open or the write failed (the error is logged).
         """
         if self._fd is None:
             return False
@@ -673,9 +677,9 @@ class TraceWriter:
         """Write what is left in the queue and close the file (no waiting, no model call).
 
         A block whose text is ready is written; any other block is written as its heading
-        with `WITHHELD_AT_END`, never as its own text. If no event added a block to the
-        file, the file and the directories left empty by it are removed instead
-        (`_remove_empty`).
+        with `WITHHELD_AT_END`, never as its own text. If no step of the session added a block
+        (`fed` stays 0; the line with Claude's session id does not count), the file and the
+        directories left empty by it are removed instead (`_remove_empty`).
         """
         if self._fd is None:
             return

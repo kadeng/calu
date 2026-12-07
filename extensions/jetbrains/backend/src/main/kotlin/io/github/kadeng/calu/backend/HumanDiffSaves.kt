@@ -66,7 +66,12 @@ object OwnSaves {
 /** The text each loaded document started from (one tracker for the application). */
 private val saveBases = SaveBases<Document>()
 
-/** Sends each save of a project file in the editor to the project's attached session. */
+/**
+ * Sends each save of a project file in the editor to the project's attached session, when the
+ * human-diff feature is on and a session is attached. Files that are not on the local disk, are
+ * larger than `HUMAN_DIFF_MAX_CHARS`, or whose path inside the project has an empty or ".."
+ * segment are not sent (`humanDiffParams` refuses them).
+ */
 class HumanDiffSaveListener : FileDocumentManagerListener {
     override fun fileContentLoaded(file: VirtualFile, document: Document) {
         saveBases.loaded(document, document.immutableCharSequence)

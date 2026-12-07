@@ -104,8 +104,9 @@ async def test_one_user_password_serves_every_database_feature_after_the_switch(
     user password), and the database accepts the typed password for `calu_admin`. Either way
     the client asks nothing again.
 
-    Side effects (root box only): the test database's roles; a store and a place file
-    below `tmp_path`; a process that switches to the unprivileged uid.
+    Side effects (root box only): the test database's schema, roles and user password; a
+    saved instruction of the command checker and the honesty mode `track` in that database;
+    a store and a place file below `tmp_path`; a process that switches to the unprivileged uid.
     """
     owner = await connect(db_url)
     try:

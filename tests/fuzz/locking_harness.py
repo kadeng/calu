@@ -1523,7 +1523,8 @@ class MixedOrderScheme(RWLockingScheme):
 
 
 class ReversedWorktreesScheme(RWLockingScheme):
-    """WRONG on purpose: every second command takes its worktree locks in reverse order."""
+    """WRONG on purpose: the commands of owners with an odd character sum take their worktree
+    locks in reverse order."""
 
     def plan(self, operation: Operation) -> tuple[tuple[str, LockMode], ...]:
         """Return the worktree locks reversed for owners with an odd character sum.

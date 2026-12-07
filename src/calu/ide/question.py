@@ -76,7 +76,8 @@ IDLE_S = 600.0
 """How long a session waits for the next question of its thread before it ends."""
 
 MAX_OPEN = 4
-"""How many sessions stay open; one more ends the idle one that was used longest ago."""
+"""How many sessions stay open. A new session at this number ends the idle session that was
+used longest ago, if there is one."""
 
 LOOKUP_WAIT_S = 20.0
 """How long a lookup waits for the editor's answer."""
@@ -618,7 +619,7 @@ class QuestionDesk:
             tasks: The task group the sessions run in.
             engine: Opens a session.
             idle_s: How long a session waits for its thread's next question.
-            max_open: How many sessions stay open.
+            max_open: How many sessions stay open. A new session opens anyway when all are busy.
             lookup_wait_s: How long a lookup waits for the editor.
         """
         self.project = project

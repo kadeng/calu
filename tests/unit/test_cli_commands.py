@@ -1,6 +1,7 @@
-"""Checks of `calu setup`, `run`, `start`, `web`, `db up` and `credential set` that need no
-database. They cover the option checks that run before any password or re-execution, and what
-the commands store, remove or print around a refusal or an interrupt."""
+"""Checks of `calu setup`, `run`, `start`, `web`, `serve`, `db up` and `credential set` that need
+no database. They cover the option checks that run before any password or re-execution, what
+the commands store, remove or print around a refusal or an interrupt, and how `serve` starts
+its web child and stops the local database."""
 
 import asyncio
 import io

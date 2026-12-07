@@ -47,7 +47,7 @@ class Typist:
         """Type the line, which takes `seconds`.
 
         Args:
-            prompt: The prompt shown.
+            prompt: The prompt the reset shows. The typist ignores it.
 
         Returns:
             The line.

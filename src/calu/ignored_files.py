@@ -41,7 +41,7 @@ def written_paths(command: str, cwd: Path) -> set[Path]:
     """Return the paths that the shell parser says a command writes.
 
     Reads the file system as `calu.checkers.shell.parse_command` does (it resolves links and
-    expands globs); writes nothing. Never raises for any input text.
+    expands globs); writes nothing.
 
     Args:
         command: The command line.
@@ -51,6 +51,9 @@ def written_paths(command: str, cwd: Path) -> set[Path]:
         Every resolved candidate of each path of kind "write" (`ShellPath.kind`): a redirect
         target, an argument of a writing command such as `sed -i`, `tee` or `cp` (sources
         included), an option value. A path the parser cannot resolve is left out.
+
+    Raises:
+        UnicodeEncodeError: If the command holds a lone surrogate, which has no UTF-8 encoding.
     """
     return {
         path

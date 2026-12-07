@@ -92,7 +92,9 @@ interface ComposerHost {
     /**
      * Open a piece of user interface a slash command asks for.
      *
-     * @param action "model", "effort", "level", "honesty", "sessions", "checkers", "rename" or "settings".
+     * @param action The part to open, as `SlashResult.Ui.action` names it: "model", "effort", "level",
+     *   "permission", "honesty", "sessions", "checkers", "rename", "settings", "trustFile" or "side"
+     *   (the side question of `/btw`).
      */
     fun slashUi(action: String)
 

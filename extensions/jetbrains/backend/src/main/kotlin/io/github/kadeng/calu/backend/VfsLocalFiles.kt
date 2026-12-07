@@ -7,10 +7,13 @@
  *             are written to the file and the document is reloaded)
  *             otherwise ──► the file is replaced on disk and the VFS is refreshed
  *     delete  the file is removed on disk and the VFS is refreshed
- *     unsaved the document's text as a save would write it, if it differs from the file
+ *     unsaved the document's text as a save would write it, if the document has unsaved changes
  *
  * Listing, hashing and reading come from `DiskLocalFiles` (the file on disk is the local side;
  * unsaved text is reported separately).
+ *
+ * Inside a `batched` block the VFS is not refreshed by a write or a delete; the batch refreshes
+ * the root once, at its end.
  */
 package io.github.kadeng.calu.backend
 
@@ -123,6 +126,7 @@ class VfsLocalFiles(private val project: Project, root: Path) : DiskLocalFiles(r
 
     /**
      * Tell the VFS that a path changed on disk, so that the project view and open editors follow.
+     * Does nothing while a batch runs; `batched` refreshes the root once at its end.
      *
      * @param file the absolute path (it may no longer exist).
      */

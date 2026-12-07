@@ -37,7 +37,10 @@ def anyio_backend() -> str:
 async def attached(
     session: FakeSession, notify: Callable[[Change], None] | None = None
 ) -> AsyncGenerator[tuple[Actions, SessionModel, Link]]:
-    """Attach a model to a scripted session and yield the actions for it."""
+    """Attach a model to a scripted session and yield the actions, the model and the link.
+
+    The link is detached when the block ends.
+    """
     model = SessionModel()
     link = Link(fake_connector(session), model, notify or (lambda change: None), lambda: 10.0)
     async with anyio.create_task_group() as tg:

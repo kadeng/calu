@@ -134,7 +134,8 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
   /**
    * Save a checker's instructions (see the module comment for the conflict handling).
    *
-   * Side effects: `ide.checker.save`; on a conflict a warning with "Compare" and "Overwrite".
+   * Side effects: `ide.checker.save`; on a conflict a modal warning. "Overwrite" saves again on
+   * the stored version; "Compare" opens a diff of the stored text and the editor's text.
    *
    * @param uri The file's URI.
    * @param content The new instructions as UTF-8.
@@ -256,7 +257,8 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
   }
 
   /**
-   * Open a checker's instructions in an editor, read again from calu.
+   * Open a checker's instructions in an editor. Unless the editor already has unsaved changes
+   * to them, the text and version are read again from calu first.
    *
    * @param name The checker's name.
    * @returns Resolves when the editor shows the file.

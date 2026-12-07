@@ -11,7 +11,8 @@
 #   gradle <args...>      run ./gradlew in extensions/android, e.g. `gradle testDebugUnitTest`
 #   emulator-start        create the virtual device "calu-a36" if it is missing (1080x2340
 #                         at 420 dpi, the screen of a Samsung Galaxy A36), start it without a
-#                         window and wait until Android has booted
+#                         window, set its window, transition and animator scales to 0, and wait
+#                         until Android has booted
 #   emulator-stop         stop the emulator
 #   adb <args...>         run adb against the emulator
 #   screenshot <file>     save a PNG of the emulator's screen to <file> on this machine

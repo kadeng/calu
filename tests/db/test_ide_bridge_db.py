@@ -613,8 +613,10 @@ async def test_a_detach_waits_for_a_waiting_start_and_its_cancel_still_answers(
 async def test_a_cancel_after_the_server_started_the_session_does_not_abort_the_start(
     db_url: str, tmp_path: Path, store: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ):
-    """The cancel scope covered the naming, the token and the attach as well, so a cancel in
-    that moment failed the request and left the started session with nobody attached."""
+    """A cancel that arrives after the server reported the start does not fail the request.
+    Only the wait for the server can be taken back. The request still names the session,
+    mints its token and attaches to it, so the started session does not run with nobody
+    attached."""
     session_url = await prepare(db_url, tmp_path)
     store.save("user", session_url, None)
     workspace = tmp_path / "project"

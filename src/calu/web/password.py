@@ -51,7 +51,7 @@ class WebPassword:
     digest: bytes = b""
 
     def matches(self, typed: str) -> bool:
-        """Tell whether `typed` is the password; takes `rounds` of work.
+        """Tell whether `typed` is the password. A stored hash takes `rounds` of work.
 
         Args:
             typed: What a person typed.

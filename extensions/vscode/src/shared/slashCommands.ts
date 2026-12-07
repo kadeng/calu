@@ -107,7 +107,8 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
  * Return the full command table.
  *
  * @param reported Names of further Claude Code commands that a session reported (without the
- *   slash); names already in the table are ignored.
+ *   slash); names already in the table are ignored, and so are names with characters other
+ *   than letters, digits, `_`, `:`, `.` and `-`.
  * @returns The extension's commands, Claude Code's built-in ones and the reported ones, sorted
  *   by name.
  */
@@ -202,9 +203,10 @@ export type SlashResult =
  *   without and with the conversation id, also without an attached session; an ID that is
  *   no UUID is an "error".
  *
- *   "error" in three cases: an argument that is not one of the command's values (for
+ *   "error" in these cases: an argument that is not one of the command's values (for
  *   "/model": not such a name); a command that needs an argument and has none; a command
- *   that needs a session while none is attached.
+ *   that needs a session while none is attached; a "/trust" with more than two words, a
+ *   "/start" with no UUID, a "/rule-remove" with no id.
  */
 export function resolveSlash(text: string, attachedId: string | null): SlashResult {
   const m = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
@@ -329,7 +331,7 @@ export function trustArgs(text: string): { rev?: string; checkout?: string } | u
  *   in one line, `applies` whether it applies to the attached session.
  * @returns "No temporary rules are active." without rules. Otherwise one line per rule: first
  *   the rules that apply to the attached session, then, under their own heading, the rules of
- *   other sessions and projects.
+ *   other sessions and projects. The text ends with a line that says how to remove a rule.
  */
 export function rulesNotice(rules: readonly { line: string; applies?: boolean }[]): string {
   if (rules.length === 0) return 'No temporary rules are active.';

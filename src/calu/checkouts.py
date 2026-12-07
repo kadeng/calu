@@ -298,7 +298,7 @@ def _resolved(path: Path) -> Path:
 
 
 def _within(path: Path, root: Path) -> bool:
-    """Tell whether a path is a directory or lies below it.
+    """Tell whether a path is the root directory or lies below it.
 
     Args:
         path: A resolved path.

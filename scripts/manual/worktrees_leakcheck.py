@@ -1,5 +1,9 @@
-"""Count evidence files that calu's stage-1 redaction would change (known secret values from
-calu's env file, and key shapes). Prints file names and counts only, never a value.
+"""Count evidence files that calu's stage-1 redaction would change (known secret values, and key
+shapes). Prints file names and counts only, never a value.
+
+The known secret values are the values of the variables named in calu's env file and of the
+variables that hold a credential. The script loads calu's env file into the process environment
+first, for the variables that are not set yet.
 
 Usage: python worktrees_leakcheck.py DIRECTORY. Every file below the directory is read and
 counted, except the files in a directory named `probe`: they are neither read nor counted, so

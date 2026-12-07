@@ -37,6 +37,7 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
      *
      * @return The server's calu version.
      * @throws TooOld if the bridge does not announce the capability "herd".
+     * @throws Exception whatever the transport throws when the greeting cannot be sent.
      */
     suspend fun initialize(): String {
         val hello = rpc.request(
@@ -136,6 +137,8 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
      *
      * @throws NeedsPassword for the bridge's error [NEEDS_PASSWORD].
      * @throws TooOld for [METHOD_NOT_FOUND].
+     * @throws Exception whatever [RpcClient.request] throws otherwise, such as a failed write to the
+     *   bridge; it reaches the caller unchanged.
      */
     private suspend fun ask(method: String, params: JsonObject = JsonObject(emptyMap())): JsonObject = try {
         rpc.request(method, params) as? JsonObject ?: JsonObject(emptyMap())

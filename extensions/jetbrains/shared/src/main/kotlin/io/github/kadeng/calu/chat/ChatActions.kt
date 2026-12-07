@@ -207,7 +207,7 @@ suspend fun ChatController.honestyReview(): Boolean = run("The honesty review") 
  * confirmation first.
  *
  * @param target `{}` for git HEAD, `{rev, checkout?}` for a commit (id, branch or tag; `checkout`
- *   a worktree name), `{path}` for a file relative to the workspace (`rev` is then ignored).
+ *   a worktree name), `{path}` for a file relative to the workspace (`rev` and `checkout` are then ignored).
  * @return True if the session accepted the request; a rev that names no commit or an unreadable
  *   file is an error notice in the chat.
  */

@@ -4,7 +4,7 @@ The mechanics are JavaScript (`src/calu/lightcycles/static/sim.js`), so they are
 they run: the page is loaded from the real server application, under its real
 Content-Security-Policy, and each test imports the simulation module in the page and steps it
 with scripted inputs and a seed. Nothing waits for real time: a round of several thousand
-frames is stepped in one call.
+frames is stepped in one call. Only the title screen tests wait for the page's own timer.
 
 They are marked `browser` only: the game needs no database.
 """
@@ -433,8 +433,8 @@ async def canvas_sum(page: Any) -> int:
 async def test_a_round_played_with_the_keyboard_from_the_menu_to_the_scores(game_page) -> None:
     """A round from the main menu to the score table, played with the keyboard.
 
-    Side effects: writes screenshots of the menus and the round to `SHOTS`
-    (`~/.cache/calu-uitest/share/lightcycles`, or `$CALU_LIGHTCYCLES_SHOTS`).
+    Side effects: creates `SHOTS` if it is missing and writes screenshots of the menus and the
+    round into it (`~/.cache/calu-uitest/share/lightcycles`, or `$CALU_LIGHTCYCLES_SHOTS`).
     """
     page = game_page
     SHOTS.mkdir(parents=True, exist_ok=True)

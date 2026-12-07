@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { foldTabs, heldByAgent, otherOpenEscalations, heldTools, sessionMenu, statusBarEntry, tabList, waitingElsewhere, type TabView } from '../../src/shared/chatModel';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
-/** Build a state from events. */
+/**
+ * Build a state from events.
+ *
+ * @param events The events to apply to the initial state, in order.
+ * @returns The state after the events.
+ */
 function stateOf(...events: ViewEvent[]): ViewState {
   return applyEvents(initialViewState(), events);
 }

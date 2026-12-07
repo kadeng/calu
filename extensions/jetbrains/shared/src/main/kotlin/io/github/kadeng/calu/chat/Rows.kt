@@ -122,7 +122,7 @@ fun rowsOf(state: ViewState, tab: String): List<RowModel> = state.items[tab].orE
  * Colour class of a decision.
  *
  * @param decision "PASS", "ALLOW", "DENY", "ESCALATE" or another text.
- * @return "ok" for PASS and ALLOW, "error" for DENY, "warning" for ESCALATE, else "" (the muted
+ * @return "ok" for PASS, ALLOW and ACCEPT, "error" for DENY, "warning" for ESCALATE, else "" (the muted
  *   colour; so also for "UNJUDGED", which must not look like an approval).
  */
 fun chipKindOf(decision: String): String = when (decision) {

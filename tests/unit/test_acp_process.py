@@ -122,7 +122,11 @@ class Editor:
 
 
 async def test_calu_acp_answers_an_editor_and_keeps_stdout_clean(tmp_path: Path) -> None:
-    """The handshake, a session, a prompt and the answer, through a real process."""
+    """The handshake, a session, a prompt and the answer, through a real process.
+
+    It starts a session with its WebSocket server on a free local port and runs
+    `python -m calu acp` as a subprocess in a temporary directory.
+    """
     turns = [[{"text": "I looked at it."}]]
     async with served(tmp_path, turns) as run:
         environment = dict(os.environ)
@@ -197,6 +201,9 @@ async def test_calu_acp_answers_an_editor_and_keeps_stdout_clean(tmp_path: Path)
 
 async def test_calu_acp_carries_a_denial_and_replays_a_loaded_session(tmp_path: Path) -> None:
     """A denied step and `session/load`, through the real pipes.
+
+    It starts a session with its WebSocket server on a free local port and runs
+    `python -m calu acp` as a subprocess in a temporary directory.
 
     See agent/records/PLAN.md D24, D65b, D81.
 

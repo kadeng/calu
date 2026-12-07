@@ -120,7 +120,8 @@ def test_a_record_this_version_cannot_use_is_refused_with_a_reason(
 
 
 def test_another_role_takes_over_where_the_database_is_and_nothing_else() -> None:
-    """The session login was built by copying every parameter of the owner's string."""
+    """The session login takes the role and keeps where the database is and its TLS mode.
+    The owner's other parameters (password, options, application_name) are not copied."""
     owner = Target.parse(
         "host=db port=5432 dbname=calu user=boss password=pw sslmode=require "
         "options='-c role=postgres' application_name=mine"

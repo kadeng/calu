@@ -25,8 +25,8 @@ export interface InlinePart {
  *
  * Rules: a code span runs from a backtick to the next backtick on the same line and may contain
  * anything, also asterisks. A strong span runs from `**` to the next `**` on the same line; its
- * content must not start or end with a space and is not split further. A mark without its
- * partner, and an empty span, stay as they are written. Nothing nests.
+ * content has no asterisk, does not start or end with a space and is not split further.
+ * A mark without its partner, and an empty span, stay as they are written. Nothing nests.
  *
  * @param text Any text (untrusted).
  * @returns The parts in order; their texts joined give `text` without the marks of the

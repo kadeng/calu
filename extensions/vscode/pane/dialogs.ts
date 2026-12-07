@@ -318,7 +318,8 @@ function row(...buttons: HTMLElement[]): HTMLElement {
 }
 
 /**
- * Call `cancel` when Escape is pressed inside a dialog.
+ * Call `cancel` when Escape is pressed inside a dialog, and stop that event from reaching the
+ * page around the dialog.
  *
  * @param box The dialog.
  * @param cancel What Escape does.

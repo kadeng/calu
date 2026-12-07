@@ -90,7 +90,7 @@ export function editPath(tool: ToolView): string | undefined {
  * Build the context menu of a tool item.
  *
  * @param tool The tool view.
- * @returns The menu for edits and commands, or `undefined` for other tools.
+ * @returns The menu for edits, reads and commands, or `undefined` for other tools.
  */
 export function menuFor(tool: ToolView): ItemMenu | undefined {
   const kind = toolKind(tool);

@@ -1,4 +1,5 @@
-// package.json contributions and the validation of chat webview messages (no VSCode needed).
+// package.json contributions and the command registrations in src/extension.ts (both read, not run),
+// and the validation of chat webview messages (no VSCode needed).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

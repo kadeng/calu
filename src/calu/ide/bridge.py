@@ -455,8 +455,9 @@ class Bridge:
         The session then leaves the files out of the write set of a command that runs at
         that moment and counts them as unreviewed (`files.user_edit`). Side effect: the
         session's own directories (its answer) are excluded from the file requests. Never
-        raises: without an attached session nothing is sent, and a session that does not
-        answer within `REPORT_WAIT_S` or does not know the request is logged once.
+        raises: without an attached session nothing is sent. A session that does not answer
+        within `REPORT_WAIT_S`, or does not know the request, is logged once, and only for a
+        non-empty `paths`.
 
         Args:
             paths: The files, relative to the workspace; empty only asks for the session's

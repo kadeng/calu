@@ -341,7 +341,8 @@ def test_the_log_is_bounded_and_a_dropped_record_explains_nothing():
 
 
 def test_clear_empties_the_log():
-    """`clear` forgets the calls, the last agents, the checked changes and the saves."""
+    """`clear` forgets the edit calls, the commands, the last agents, the checked changes and
+    the saves."""
     log = WriteLog()
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "b", "n")

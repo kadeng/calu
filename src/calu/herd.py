@@ -1633,7 +1633,7 @@ class CheckerStats:
         """The token totals in short form, or "" when the model reported no usage.
 
         Returns:
-            Something like `31k in / 2.4k out`, or an empty string when nothing was counted.
+            Something like `31k in / 2400 out`, or an empty string when nothing was counted.
         """
         if not self.input_tokens:
             return ""
@@ -1928,7 +1928,7 @@ class CheckerMiss:
     at: datetime
 
     def line(self) -> str:
-        """Render the miss as two terminal lines.
+        """Render the miss as four terminal lines.
 
         Returns:
             What the checker said and what the human did, with the escalation id so that

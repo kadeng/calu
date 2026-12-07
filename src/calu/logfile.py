@@ -124,7 +124,7 @@ def one_line(text: str, limit: int | None = LINE_LIMIT) -> str:
     """Return `text` on one line, cut to `limit` characters.
 
     Args:
-        text: The text; line ends and runs of spaces become one space each.
+        text: The text; each run of whitespace, line ends included, becomes one space.
         limit: Most characters of the result before " [...]" is appended; None cuts nothing
             (a message calu wrote itself, whose end may be the command to run next).
 

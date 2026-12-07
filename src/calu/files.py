@@ -90,6 +90,9 @@ def command_files(command: str, cwd: Path, rules: Rules) -> list[FileLink]:
     Returns:
         The links: `raw` is the argument as written in the command, `path` the absolute file.
 
+    Raises:
+        UnicodeEncodeError: `command` holds a lone surrogate (from `parse_command`).
+
     Example:
         `command_files("wc -l docs/PLAN.md; git log", Path("/w"), rules)` gives
         `[FileLink(raw="docs/PLAN.md", path="/w/docs/PLAN.md")]` if that file exists.

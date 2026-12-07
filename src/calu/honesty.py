@@ -870,9 +870,10 @@ def run_git(
 
     The command runs with `calu.checkers.changeset.GIT_OPTIONS` (no pager, no file system
     monitor, no rewrite of the index), without prompting and without fetching missing objects.
-    git reads every object as the repository stores it under its own id. Object replacement
-    (`refs/replace`) and the grafts file are switched off, so the tree git names for a commit
-    id is the tree of that commit.
+    As root, git runs as the project's unprivileged user, with a reduced environment and
+    without calu's provider keys (`calu.asuser.child`). git reads every object as the
+    repository stores it under its own id. Object replacement (`refs/replace`) and the grafts
+    file are switched off, so the tree git names for a commit id is the tree of that commit.
     The honesty state uses commands that list names and ids (`rev-parse`, `rev-list`,
     `ls-tree`, `ls-files`) and reads the baseline's content of a file for an honesty review
     (`cat-file`); calu reads and hashes the working files itself.
@@ -1459,7 +1460,9 @@ class IgnoredFiles:
         Returns:
             The absolute paths of the checkout's index, the repository's `info/exclude` and
             the user's ignore file. Without `core.excludesFile` the last is `git/ignore` in
-            `$XDG_CONFIG_HOME`, or in `~/.config`, of this process. When `root` is a
+            `$XDG_CONFIG_HOME`, or in `~/.config`, of this process. As root, git runs as the
+            project's user with a reduced environment, so that file can differ from the one
+            git reads; the path names this process's file, not git's. When `root` is a
             directory below the top of its working tree, the list also holds the
             `.gitignore` of every directory above `root` up to that top.
 
@@ -2125,8 +2128,8 @@ def combine_snapshots(
             `snapshots`. None combines for a step.
 
     Returns:
-        The first snapshot itself if there is one. Otherwise the open marks of all parts by id,
-        "review required" if any part requires one, and:
+        The first snapshot itself when only one is given. Otherwise the open marks of all
+        parts by id, "review required" if any part requires one, and:
 
             for a step       the first part's baseline if every part has one, else None;
                              every part's unreviewed files (`everything` if any part has it,
@@ -3018,10 +3021,9 @@ class HonestyState:
         A removed unit existed when `expect_edit` ran, and the note of the edit's checkers
         showed it with the changed contract, before and now (`shown`, from
         `HonestySnapshot.recheck_shown`). Units the note did not show stay for the honesty
-        review: more than
-        `NOTE_RECHECK_UNITS`, units recorded since, and every unit when the note was built
-        for another checkout or not built. The removed units are remembered as judged honest
-        (`_note_judged`).
+        review. The same holds for all of them when more than `NOTE_RECHECK_UNITS` units were
+        shown, and for every unit when the note was built for another checkout or not built.
+        The removed units are remembered as judged honest (`_note_judged`).
 
         A mark the checkers left on the file is separate: a file with an open mark is
         dishonest whatever is recorded here (`record`), and `storable` hands out nothing for
@@ -3155,13 +3157,15 @@ class HonestyState:
         A deleted file gets no entry, so code here that still uses it is not judged again
         for the deletion.
 
-        The text of each earlier content is put into `HonestyShared.texts`, and also kept
-        in `_settled_text` while at most `texts_kept` files get an entry. Each entry is
-        remembered in `_moved` for `release_moved`.
+        The text of each earlier content that decodes as UTF-8 is put into
+        `HonestyShared.texts`. It is also kept in `_settled_text` when the number of entries
+        made is at most `texts_kept`. Each entry is remembered in `_moved` for
+        `release_moved`.
 
         Side effects: changes `settled`, `_settled_text`, `_moved` and the shared texts;
-        runs `git diff-tree` and `git cat-file --batch` in the checkout (the blobs in
-        batches of `MOVED_BATCH`).
+        runs `git rev-parse` once (the checkout's top directory), `git diff-tree` and
+        `git cat-file --batch` in the checkout (the blobs in batches of `MOVED_BATCH`), and
+        `git check-ignore` while `honesty.exclude_ignored` is on (`prepare_left_out`).
 
         Args:
             old: The full id of HEAD before the move.
@@ -3174,8 +3178,8 @@ class HonestyState:
             The number of entries made.
 
         Raises:
-            GitError: If git cannot compare the two commits or read a blob. Entries made
-                before the error stay.
+            GitError: If the checkout's top directory is not found, git cannot compare the
+                two commits or read a blob. Entries made before the error stay.
         """
         top = self._repository()
         listing = run_git(top, ["diff-tree", "-r", "-z", "--no-renames", old, new])
@@ -3483,8 +3487,9 @@ class HonestyState:
     def review_plan(self, max_files: int, from_settled: bool = False) -> ReviewPlan:
         """Compute what an honesty review has to do now (specification section 4).
 
-        The files to judge are the unreviewed files and the files with an open mark, without
-        the files the honesty checks leave out (`left_out`). For each the content is read
+        The files to judge are the unreviewed files, the files with an open mark and the files
+        with a unit to judge again, without the files the honesty checks leave out
+        (`left_out`). For each the content is read
         once; the SHA-256 and the text for the reviewer both come from those bytes, so a file
         is later verified at exactly the content the reviewer was shown. Per file, the first
         rule that applies decides:
@@ -3550,7 +3555,8 @@ class HonestyState:
           (`_settled_base`), not the content verified last. A review that found the file
           dishonest does not move it, so the diff shows everything since the file was last
           honest with its users judged.
-        - Each file of the plan gets an entry in `settled`, if it has none.
+        - Each file that is read or verified without a model, and is not generated, gets an
+          entry in `settled`, if it has none.
         - A file without marks whose present content is reviewed, and differs from its
           settled content, is not left out: the reviewer gets its diff with
           `ReviewFile.contracts_only`. Without an earlier text, or with a diff larger than

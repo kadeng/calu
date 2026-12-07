@@ -161,8 +161,9 @@ export class RpcClient {
   }
 
   /**
-   * Mark the connection as closed and reject all pending requests with RpcClosedError.
-   * Idempotent: later calls do nothing.
+   * Handle the buffered incomplete line, if any, as a last line. Then mark the connection as
+   * closed and reject all pending requests with RpcClosedError. Idempotent: later calls do
+   * nothing.
    *
    * @param reason Text for the rejection errors, e.g. "bridge exited with code 1".
    * @returns Nothing.

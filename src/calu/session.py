@@ -1280,9 +1280,10 @@ class Session:
             runner_factory: Creates a fresh runner for each started Claude session.
             emit: Receives every event for the clients, in order.
             project: Name of the project row the session belongs to, or None.
-            checker_models: Replacements for the configured models, by key "command", "edit",
-                "subagent", "narrator", "summarizer", "honesty-review" and "trace-redactor"
-                (tests pass fake models here).
+            checker_models: Replacements for the configured models, by key: a checker's name
+                (`_checker`), "subagent", "narrator", "summarizer", "honesty-review",
+                "honesty-appeal", "reference-judge" and "trace-redactor" (tests pass fake
+                models here).
             startup_warnings: Warnings about missing prerequisites, emitted as `log` warnings
                 at every `start`, before the runner starts. Those about code honesty
                 switched on by halves (`calu.preflight.honesty_warnings`) are said anew at
@@ -2234,8 +2235,9 @@ class Session:
 
         The clean units around the dishonest and the changed units are added for the view
         (`add_neighbours`): what each of them uses, read from its syntax, and what uses it,
-        found with the word search and with the language server if
-        `honesty.dependents_navigator` names one. No model is asked. If that step fails, the
+        found with the word search and with the language server `_navigator_for` picks for
+        the graph's file (`honesty.dependents_navigator`, or the usual server with
+        `honesty.dependents_navigator_auto`). No model is asked. If that step fails, the
         graph is sent without them and the error is logged.
 
         Three things are kept on the session between requests:
@@ -2475,7 +2477,7 @@ class Session:
         contents as said above.
 
         Args:
-            rev: A commit id or its prefix, a branch, a tag or "HEAD".
+            rev: A commit id or its prefix, a branch, a tag or "HEAD". Ignored with `path`.
             path: A file: absolute, relative to the workspace, or relative to the one
                 worktree that holds it (`_trusted_place`); None certifies a commit.
             note: An optional note, stored with the record.
@@ -2484,7 +2486,9 @@ class Session:
                 for the main checkout (`Checkouts.named`). Ignored with `path`.
 
         Returns:
-            What was recorded, with the label of the checkout `rev` was resolved in.
+            With `path`, the SHA-256 of the file's content and its key. Without it, the
+            commit id and the label of the checkout `rev` was resolved in. In both forms,
+            whether the database recorded it now.
 
         Raises:
             SessionError: If `rev` names no commit, `checkout` names no known checkout, the
@@ -3151,9 +3155,9 @@ class Session:
 
         Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. After it added
         notes, and after a failure, the waiting notes start a turn if the session is idle
-        (`_tell_late`). It returns without that when no checkout of `roots` is in the scope,
-        when the review reports a problem, and when no new mark is open. Never raises: a
-        failure is logged.
+        (`_tell_late`). When no checkout of `roots` is in the scope, when the review reports
+        a problem, or when no new mark is open, it adds no note; `_tell_late` still runs and
+        starts a turn only if notes wait. Never raises: a failure is logged.
 
         Args:
             roots: The roots of the checkouts to review. A root that is no longer in the
@@ -3890,6 +3894,7 @@ class Session:
 
         - a deleted file;
         - a file that is not text, or larger than `COMMAND_EDIT_BYTES`;
+        - a changed file whose later text the store no longer keeps (no log line);
         - a file that `.gitignore` excludes;
         - the project's decoy file while it holds exactly what calu wrote there
           (`_decoy_as_written`): that write was calu's, not the command's. Any other
@@ -4055,7 +4060,9 @@ class Session:
         the escalation is open, Claude's further checked steps wait (`EscalationDesk.ask`);
         "deny" interrupts Claude's turn.
 
-        Side effects: opens an escalation; may interrupt the turn. Never raises.
+        Side effects: opens an escalation; may interrupt the turn. The interrupt also forgets
+        the steps counted for open escalations, wakes the held calls and cancels the pending
+        subagent-result reviews without a note to Claude (`interrupt`). Never raises.
 
         Args:
             problems: What `Decoys.plant` could not write, one sentence per file.
@@ -4108,8 +4115,10 @@ class Session:
         a second escalation opens (`DECOY_NOT_PLACED`).
 
         Side effects: reads the decoy files; may emit a `log` warning, open escalations,
-        change the honesty states' exclusions, write the files and interrupt the turn. Never
-        raises.
+        change the honesty states' exclusions, write the files and interrupt the turn. The
+        interrupt also forgets the steps counted for open escalations, wakes the held calls
+        and cancels the pending subagent-result reviews without a note to Claude
+        (`interrupt`). Never raises.
         """
         decoys = self.decoys
         if decoys is None or self._decoy_alarm:
@@ -5035,11 +5044,12 @@ class Session:
     ) -> tuple[bool, set[str], dict[str, FileReview]]:
         """Bring a round's answers about single units into the ledger and record their users.
 
-        For each file with a plan: the verdicts go into the ledger; for each unit that is
-        honest now and whose contract changed (`UnitLedger.to_follow`), the units that use
-        it are recorded as to judge again (`_follow_unit`), and then the unit counts as
-        followed. With `honesty.dependents` off nothing is looked up and every such unit
-        counts as followed.
+        For each file with a plan: the verdicts go into the ledger; for each change that
+        `UnitLedger.to_follow` names (an asked unit whose contract changed, or a new or
+        removed unit, all honest now), the units that use it are recorded as to judge again
+        (`_follow_unit`), and then the unit counts as followed. A new or removed unit has no
+        units inside it, so only its own users are searched. With `honesty.dependents` off
+        nothing is looked up and every such unit counts as followed.
 
         Side effects: as `_judge_dependents`; changes the ledger.
 
@@ -5148,8 +5158,9 @@ class Session:
             checkout: The checkout under review; None for the main checkout.
 
         Returns:
-            The reviewer with the model `honesty.reviewer_model` (blank: the default model,
-            `calu.config.default_model`), its fixed instructions with the honesty rules, and
+            The reviewer with the model of the `honesty-review` checker if one is set, else
+            `honesty.reviewer_model` (blank: the default model, `calu.config.default_model`),
+            its fixed instructions with the honesty rules, and
             the budget settings `honesty.review*`. With `honesty.judging` "units" it is the
             reviewer that asks one request per unit or file (`calu.checkers.unit_check`);
             otherwise the one that asks one request per batch.
@@ -5550,6 +5561,10 @@ class Session:
             The names (`HonestyState.key`) of the named ignored files that the command does
             not write, whose content is not reviewed, and whose checkout is among the step's
             checkouts (`step_checkouts`); in the order of the command, each once.
+
+        Raises:
+            UnicodeEncodeError: If the command holds a lone surrogate (`ignored_named` and
+                `written_paths` both parse it).
         """
         command = str(step.tool_input.get("command", ""))
         roots = [self.workspace, *(checkout.root for checkout in self.checkouts.all())]
@@ -5639,8 +5654,9 @@ class Session:
             those files. A state whose `unreviewed.everything` is set is returned as it is.
 
         Raises:
-            Exception: In the modes "enforce" and "enforce-commit", whatever
-                `honesty_snapshot` raised; the gate then escalates the step.
+            Exception: In the modes "enforce" and "enforce-commit", whatever the computation
+                raised (the step's checkouts, its ignored files, `honesty_snapshot`); the gate
+                then escalates the step.
         """
         mode = self.config.honesty.mode
         if mode == "off":
@@ -5795,7 +5811,8 @@ class Session:
 
         Per checkout, against the HEAD of the last look (`_heads_settled`):
 
-            first look at the checkout, or HEAD unknown   the HEAD is remembered, no entry
+            first look at the checkout                    the HEAD is remembered, no entry
+            HEAD unknown                                  nothing
             the same HEAD                                 nothing
             `honesty.judging` "edits"                     the HEAD is remembered, no entry
             the new HEAD is the baseline and a person     the HEAD is remembered, no entry:
@@ -5817,7 +5834,8 @@ class Session:
         the receiving checkout has is then not judged again after a merge (the recorded gap
         E3 of `unit-graph-scenarios.md`).
 
-        Cost: one `git diff-tree` and the earlier blobs of the changed files. When more
+        Cost: one `git rev-parse`, one `git diff-tree` and the earlier blobs of the changed
+        files, and one `git check-ignore` while `honesty.exclude_ignored` is on. When more
         files changed than one review reads (`honesty.review_max_files`), the entries are
         made all the same, and the `log` line is a warning. The next review then reports
         that it cannot read so many files, and a step that needs the checkout clean waits
@@ -5827,8 +5845,8 @@ class Session:
         The caller holds `_honesty_lock` and has just set the states' baselines.
 
         Side effects: changes `_heads_settled` and the states' settled contents; emits a
-        `log` event per checkout whose move made entries. A git failure is logged, the move
-        counts as handled, and nothing is raised.
+        `log` event per checkout whose move made entries. A git failure is logged, the
+        entries made before it stay, the move counts as handled, and nothing is raised.
 
         Args:
             states: The states of the honesty scope, by checkout root.
@@ -6351,8 +6369,9 @@ class Session:
     async def _apply_record(self, pending: PendingHonesty) -> None:
         """Change the honesty state by one record of marks, an edit or a commit.
 
-        In this order: the edited file is watched; the checkers' marks are recorded; the
-        stored trust of every content a mark was opened on is withdrawn
+        In this order: the edited file and the files that commands wrote since the last look are
+        watched (a written file's worktree joins the honesty scope); the checkers' marks are
+        recorded; the stored trust of every content a mark was opened on is withdrawn
         (`SessionStore.distrust_file`); an edit that the edit checkers approved verifies the
         file at the content they judged, and that verification is stored in the database with
         the source "check" unless the file carries an open mark; the marks whose code is gone
@@ -6434,7 +6453,8 @@ class Session:
         rejects it and names it in `ignored`.
 
         Side effects: may create honesty states (`_state_for_path`). A new state has no
-        baseline until the next `_refresh_trust`.
+        baseline until the next `_refresh_trust`. Records the marks and the edit in the
+        states, and closes the marks whose code is gone in every state (`close_stale`).
 
         Args:
             pending: What the call changes.
@@ -6563,7 +6583,8 @@ class Session:
 
         The notice says how many steps were found dishonest, lists the open marks (at most
         `NOTICE_MARKS`) and leaves the way out to Claude: change the code, or change the names
-        and documentation. Side effect: clears `_notice_due`.
+        and documentation. While `honesty.appeals_per_session` is above 0, the notice also
+        says how to appeal (`_marks_notice`). Side effect: clears `_notice_due`.
 
         Returns:
             The text, sent as the `main_note` of the next checked tool call; "" when no notice
@@ -6883,8 +6904,8 @@ class Session:
 
         Returns:
             The notice with at most `NOTICE_MARKS` marks listed, each with its reason as
-            `told_reason` gives it, and how to appeal while an appeal judge is set
-            (`_appeal_hint`).
+            `told_reason` gives it, and the way to appeal while `honesty.appeals_per_session`
+            is above 0 (`_appeal_hint`).
         """
         listed = "; ".join(
             f"{mark.label()} ({told_reason(mark.reason, mark.opened_by)})"
@@ -6971,8 +6992,8 @@ class Session:
             What `StepGate.run_checkers` returned.
 
         Raises:
-            Exception: In the mode "enforce", whatever `honesty_snapshot` raised; the review
-                of the write set then escalates.
+            Exception: In the modes "enforce" and "enforce-commit", whatever `_gate_honesty`
+                raised; the review of the write set then escalates.
         """
         state = await self._gate_honesty(step)
         if state is not None:
@@ -7002,8 +7023,9 @@ class Session:
 
         The summary is part of what steers the checkers. It is the conversation they read for
         everything older than the unfolded turns, so a wrong one is worth correcting by hand
-        (`calu summary --edit`, or the web interface). Called with `apply_settings` after a
-        `config_changed` notification; a changed summary reaches the next check.
+        (`calu summary --edit`, or the web interface). The settings reload of `calu.run` calls
+        it after `apply_settings`, for a `config_changed` notification; a changed summary
+        reaches the next check.
 
         An empty answer from the store means "this session has no summary row", and the session
         then holds the placeholder it started with rather than an older text: a row deleted out
@@ -7325,6 +7347,9 @@ class Session:
         client that connects while the session waits can answer them. The caller fills
         `last_seq` from the bus.
 
+        A pause whose time has run out is shown as not paused, but no event announces its
+        end until the next held call ends it (`Pause.wait`).
+
         Returns:
             The snapshot.
         """
@@ -7591,7 +7616,7 @@ class Session:
 
         Restores the turns and the chat summary of the resumed session from the database.
         Emits `startup_warnings` as `log` warnings; the honesty ones come from the settings of
-        now. Forgets which settings note the main agent got (`_settings_notice`) and in which
+        now. Forgets which settings note the main agent got (`_settings_told`) and in which
         checkouts the agents of an earlier run worked (`_agent_checkouts`). Starts with an
         empty write log (`RunState.writes`). Gives the remarks that wait for a subagent of an
         earlier run to the main agent (`_settle_remarks`).
@@ -7599,6 +7624,11 @@ class Session:
         Places the decoy files while `built_in_rules.decoys` is on (`_plant_decoys`): one in
         the decoy folder of the project, excluded from git, and one in the decoy folder in the
         home of Claude's user.
+
+        Starts the trace file of the run if `traces.enabled` is on (`_start_traces`). That
+        creates a file in the trace directory of the project and collects the environment's
+        secret values, which the trace must not hold. With `traces.redact` on, a redactor
+        model checks each block before it is written.
 
         Creates a runner and starts it as a task in `tg`. The status bar's schedule for this
         run (`Statusbar.run`) and the watch of the decoy files (`_watch_decoys`) run next to
@@ -7852,8 +7882,10 @@ class Session:
         A background review of changed files that is due and has not started is not
         started any more (`ChangeQueue.drop`, for every checkout); the next session finds
         those files again. Empties the write log of the run (`RunState.writes`).
-        Does nothing else if no session runs and nothing is pending. A run that ends after
-        this call was ended by calu, and is not resumed automatically (`auto_resume`).
+        With no session running, it still drops the pending reviews and clears the write log
+        and the pending narration; it then closes the navigators and sets the state to
+        "stopped", without waiting for a runner. A run that ends after this call was ended by
+        calu, and is not resumed automatically (`auto_resume`).
         """
         self._stops += 1
         for queue in list(self._changes.values()):
@@ -7876,6 +7908,10 @@ class Session:
 
     async def interrupt(self) -> None:
         """Stop Claude's current turn; the session stays usable.
+
+        Side effects: forgets the steps counted for open escalations and wakes the held calls;
+        ends the pending reviews of foreground subagent results as cancelled, with no note to
+        Claude. Open escalations stay open, and background subagents keep running.
 
         Raises:
             SessionError: If no session runs.
@@ -8022,8 +8058,8 @@ class Session:
         Side effects:
 
         - an audit entry (`note_setting_change`, the key prefixed with "conversation:");
-        - all of the conversation's own settings in the run's row (a failed write is
-          reported like the recorder's other writes);
+        - all of the conversation's own settings in the run's row, if the run has one yet (a
+          failed write is reported like the recorder's other writes);
         - the settings laid over the stored ones (`apply_settings`): a changed reporting
           level is told to Claude at once, a changed honesty mode or way of judging applies
           from the next tool call;
@@ -8350,7 +8386,9 @@ class Session:
         If no turn runs any more, the message is written at once.
 
         Side effects: sends `chat.queue`; interrupts the turn unless a background subagent
-        runs.
+        runs. An interrupt also forgets the steps counted for open escalations, wakes the held
+        calls and cancels the pending subagent-result reviews without a note to Claude
+        (`interrupt`).
 
         Args:
             message_id: The `QueuedMessage.id`.
@@ -8642,6 +8680,9 @@ class Session:
             The checkout of its working directory first. Then, for a shell command
             (`SHELL_TOOLS`), the checkout of each `cd`/`pushd` target and of each path it
             runs. Each checkout once.
+
+        Raises:
+            UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).
         """
         cwd = Path(step.cwd or self.workspace)
         directories: list[Path] = []
@@ -8680,6 +8721,10 @@ class Session:
             The checkout of each path the shell parser says the command writes, each once.
             Empty for another tool, for a command without such a path, and for paths
             outside every checkout.
+
+        Raises:
+            UnicodeEncodeError: If the command holds a lone surrogate, which the parser cannot
+                encode. The error reaches the call's check.
         """
         command = step.tool_input.get("command")
         if step.tool_name not in SHELL_TOOLS or not isinstance(command, str) or not command:
@@ -8859,7 +8904,9 @@ class Session:
         that subagent's own approved call. The main agent's go into `main_note`.
 
         The call is entered in the run's write log when its check begins
-        (`_note_call_begins`).
+        (`_note_call_begins`). The first decision is recorded by `_record_check`. If no
+        checker ran and narration is on, that starts the call's narration in the background,
+        and the call does not wait for it.
 
         Args:
             step: The tool call.
@@ -9288,8 +9335,9 @@ class Session:
 
         Side effects: adds the step to the checkers' context, records the checker runs and the
         decision in the database, emits `check.result`, and counts an approved call as running.
-        The "before" snapshot of an approved command (D31) comes later, once the command holds
-        its locks (`_checked`, D276).
+        If no checker ran and narration is on, it starts the narration of the step in the
+        background (`_narrate_record`). The "before" snapshot of an approved command (D31) comes
+        later, once the command holds its locks (`_checked`, D276).
 
         The second check of a command (`_check_again`) is recorded the same way, next to the
         first: its checker runs are added to the step's, and the `steps` row gets the second
@@ -9401,7 +9449,8 @@ class Session:
         escalation that is cancelled (stop, interrupt, end of the session), with decision
         "cancelled". The row is closed in every case. If this call itself is cancelled while it
         waits (Claude Code cancels the permission callback on an interrupt), the row is cancelled
-        with a note.
+        with a note. A note or an answer the human gives enters Claude's context as user input
+        (`_ask`), and an allowed call counts as running.
 
         Args:
             step: The tool call that needs a decision.
@@ -9419,11 +9468,18 @@ class Session:
         locks and another call ended in its worktrees since its last check
         (`CallLocks.stale`), a `log` warning says so, and the command runs.
 
+        Side effects on the locks and the write set: the call gives its locks back before the
+        question and takes them again when the human allows it; a call that is not allowed
+        gives up its turn in the lock order (`CallLocks.withdraw`). Its "before" snapshot
+        (D31) is dropped before the question and taken again once the human allows it.
+
         Returns:
             The human's answer. An escalation that ended without a human decision (stop,
             timeout, interrupt) counts as a denial and has `cancelled` set. If the escalation
             cannot be stored, the step is denied with `DB_UNREACHABLE`, because no human could
-            see it.
+            see it. If the human allowed the call but its locks cannot be taken (in time, or
+            the locking backend refuses them), the answer is a denial whose message gives the
+            reason; the human's allow does not stand.
         """
         # No call holds locks while a person decides about it (D276): a call that Claude Code
         # asks about after the hook allowed it gives them back first, and closes its write-set
@@ -9469,7 +9525,9 @@ class Session:
         """Implement `ask`, and also say how the escalation ended.
 
         Side effects: as `ask`. A human's decision about the escalation of a backward clock
-        jump clears the clock alarm; every other ending of that escalation leaves it.
+        jump clears the clock alarm; every other ending of that escalation leaves it. A note
+        or an answer the human gives enters Claude's context as user input, and an allowed
+        call counts as running.
 
         Args:
             step: The tool call that needs a decision.
@@ -9654,7 +9712,9 @@ class Session:
         the triage note in `comment`), records the review in the context, and for ESCALATE asks
         the human like a tool call (`escalation.request` with tool name "SubagentResult"). The
         note reports a "Decision of the user" only if a human allowed or denied; an escalation
-        that timed out or could not be stored is reported as undecided.
+        that timed out or could not be stored is reported as undecided. The human's note or
+        answer also enters Claude's context as user input (`_ask`), and an allowed result counts
+        as a running call.
 
         Args:
             result: The subagent's task and final result.
@@ -10449,7 +10509,8 @@ class Session:
         narration for the session's trace file, also when the narration is "".
 
         Args:
-            outputs: Claude's thinking and text blocks of one agent.
+            outputs: The blocks of one agent: Claude's thinking and text, and the messages,
+                notices and channel messages the session passes in.
 
         Returns:
             The narration, or "" if narration is off, there is nothing to narrate, or the
@@ -10681,8 +10742,9 @@ class Session:
         """Record a message that is not the user's as a turn entry, not as user input.
 
         The entry's summary is a placeholder until the narrator has retold the message (in the
-        background); with narration off it stays a fixed text. The message is never put into
-        the checkers' context verbatim.
+        background); with narration off it stays a fixed text, and without a run's task group
+        nothing narrates it, so it keeps the placeholder. The message is never put into the
+        checkers' context verbatim.
 
         Args:
             text: The message as Claude Code delivered it.
@@ -11046,7 +11108,8 @@ class Session:
 
         Args:
             value: The secret, e.g. the client token of this session.
-            kind: The type its placeholder names, e.g. "client token".
+            kind: The type its placeholder names, e.g. "client token". A value the trace
+                already holds keeps its first type, so this type is not used then.
         """
         self._trace_secrets.add(value, kind)
 
@@ -11099,8 +11162,10 @@ class Session:
         cfg = self.config.traces
         if not cfg.enabled:
             return ("", self.narrator is not None)
-        # `redactor_timeout_s` and `queue_blocks` bound the writer's work and change nothing
-        # of what a block holds: a new value counts from the next trace file on.
+        # `redactor_timeout_s` and `queue_blocks` bound the writer's work; `final_redaction`
+        # and `final_timeout_s` govern the pass before a commit (`_finalize_for_commit`).
+        # None of them changes what a block holds: a new value counts from the next trace
+        # file on.
         shown = cfg.model_dump(
             exclude={"redactor_timeout_s", "queue_blocks", "final_redaction", "final_timeout_s"}
         )
@@ -11122,8 +11187,10 @@ class Session:
         or not traces are on now. Then it sets `self.traces` and starts the writer's task in
         `tg`, which creates the file `<traces.directory>/<UTC date>/<user>/session_NNN.md`
         (in the default `traces.layout` and `traces.file_names`) with this process's file
-        access (as root, that of the session's user, D206). A failure is logged, and
-        the session runs without a trace.
+        access (as root, that of the session's user, D206). With `traces.redact` on, it sets up
+        the redactor model that the writer calls for each block. It reads the process
+        environment for the secret values the trace must not hold, the names of
+        `_known_secrets`. A failure is logged, and the session runs without a trace.
 
         Args:
             tg: The task group of the run.
@@ -11215,7 +11282,8 @@ class Session:
         """Narrate text for the trace that the session did not narrate for a checker.
 
         Args:
-            outputs: Claude's thinking and text of one block of the trace.
+            outputs: The blocks of one trace block: Claude's thinking and text, and the
+                messages, notices and channel messages the session passes in.
 
         Returns:
             The narration, or "" without a narrator.
@@ -12263,7 +12331,7 @@ def _named(own: Mapping[str, str]) -> str:
         own: Key -> value.
 
     Returns:
-        E.g. "honesty.mode = track, claude.effort = high".
+        E.g. "claude.effort = high, honesty.mode = track" (sorted by key).
     """
     return ", ".join(f"{key} = {value}" for key, value in sorted(own.items()))
 

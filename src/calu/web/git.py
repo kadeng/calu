@@ -40,7 +40,8 @@ def commit_url(remote: str, commit: str, template: str = "") -> str:
             and used instead of guessing from the remote.
 
     Returns:
-        The URL, or "" if there is nothing to link to (no commit, or no remote and no template).
+        The URL, or "" if there is nothing to link to: no commit, no remote and no template,
+        or a template with a placeholder other than `{commit}` and `{remote}`.
     """
     if not commit:
         return ""

@@ -60,8 +60,9 @@ class UnitPlan:
     now: Mapping[str, UnitText]
     """The units of the file's present content."""
     judge: tuple[str, ...]
-    """The units that need an honesty task. A unit needs one if its own text is not known to
-    be honest, or if it is held (an open mark, or to judge again)."""
+    """The units that need an honesty task. A unit needs one if it is held (an open mark, or
+    to judge again), or if its own text differs from the settled content and is not known to
+    be honest."""
     ask: tuple[ContractQuestion, ...]
     """The units whose own text differs from the one their users were judged against."""
     appeared: tuple[str, ...]
@@ -231,8 +232,8 @@ class UnitLedger:
             - a new unit that is honest now;
             - a removed unit.
 
-            Each names the units inside it that use a word of its changed lines
-            (`UnitChange.inside`).
+            A change of a unit of `plan.ask` names the units inside it that use a word of
+            its changed lines (`UnitChange.inside`). A new or a removed unit names none.
         """
         changes: list[UnitChange] = []
         for question in plan.ask:

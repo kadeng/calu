@@ -102,8 +102,9 @@ class _Files:
     def module_file(self, importer: str, module: str, level: int = 0) -> str | None:
         """Find the project file of an imported module.
 
-        An absolute import is looked for from the project directory and from every directory
-        above the importing file (so `src/pkg/a.py` finds `pkg.b` in `src/pkg/b.py`). A
+        An absolute import is looked for in the project directory and in each directory down
+        to the importing file's own directory (so `src/pkg/a.py` finds `pkg.b` in
+        `src/pkg/b.py`). A
         relative import starts at the importing file's package.
 
         Args:

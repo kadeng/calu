@@ -289,6 +289,7 @@ def as_root[T](work: Callable[..., T], *arguments: Any) -> T:
 
     Raises:
         UserError: If the thread cannot get root's identity.
+        BaseException: Whatever `work` raises is raised again here, after the thread ends.
     """
     if _active is None:
         return work(*arguments)
@@ -460,10 +461,11 @@ def sudo_command(arguments: Sequence[str], user: str, executable: Path) -> list[
         executable: The `calu` console script of this installation.
 
     Returns:
-        `sudo -- <executable> <subcommand> --user <user> --from-sudo <the other arguments>`.
-        The two options follow the subcommand (the first argument), so they come before a
-        literal `--` that ends the options. `--sudo` is dropped where it is an option, that
-        is before the first `--`; after it, every argument is kept as given.
+        `sudo -- <executable> <subcommand> --user <user> --from-sudo <the other arguments>`;
+        without arguments the subcommand is left out. The two options follow the subcommand
+        (the first argument), so they come before a literal `--` that ends the options.
+        `--sudo` is dropped where it is an option, that is before the first `--`; after it,
+        every argument is kept as given.
 
     Example:
         `["start", "--sudo", "--", "DIR"]` becomes

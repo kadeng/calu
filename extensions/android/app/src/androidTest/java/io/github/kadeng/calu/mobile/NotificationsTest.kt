@@ -60,6 +60,10 @@ class NotificationsTest {
     private lateinit var controller: Controller
     private lateinit var activity: ActivityScenario<MainActivity>
 
+    /**
+     * Grants the notification permission, cancels the app's notifications, trusts the test
+     * host and starts the app connected to the scripted server.
+     */
     @Before
     fun startTheAppOnline() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -72,6 +76,7 @@ class NotificationsTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.TAB_WAITING).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Disconnects, closes the activity, stops the test's scope and cancels the app's notifications. */
     @After
     fun endTheApp() {
         instrumentation.runOnMainSync { controller.disconnect() }
@@ -90,7 +95,7 @@ class NotificationsTest {
         return null
     }
 
-    /** Wait until [condition] holds, at most 5 s. */
+    /** Wait until [condition] holds, at most 5 s; fail the test with [what] if it does not. */
     private fun eventually(what: String, condition: () -> Boolean) {
         repeat(50) {
             if (condition()) return

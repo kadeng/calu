@@ -14,8 +14,9 @@ private val QUIET_STATES: Set<String> = setOf("idle", "stopped", "failed")
  *
  *     session idle, stopped or failed          -> nothing is held
  *     a turn runs                              -> every file an edit tool of this turn touched:
- *                                                 calls without a result yet, and calls whose
- *                                                 result arrived after the last turn end
+ *                                                 calls without a result yet, and calls that
+ *                                                 started after the last "turn" item; calls
+ *                                                 restored from the stored history are not held
  *
  * The view state keeps no turn number per tool call, so "of this turn" is read from the main
  * transcript: the tool items after the last "turn" item, plus the unfinished edit calls of

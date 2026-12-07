@@ -256,6 +256,7 @@ def test_entries_of_ended_processes_and_reused_ids_are_not_alive() -> None:
 def test_a_zombie_counts_as_ended_and_a_process_that_cannot_be_read_as_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Starts a `sleep 30` child process, kills it and reads its state from /proc."""
     child = subprocess.Popen(["sleep", "30"])
     try:
         found = filelocks._proc_stat(child.pid)
@@ -394,6 +395,8 @@ def test_a_failed_write_leaves_no_hold_that_nobody_knows_of(
 def test_a_change_gives_up_when_another_process_keeps_the_flock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Holds the mutex file's flock through a second file descriptor of this process, as another
+    process would, and checks that a change gives up within the flock wait."""
     space = FileLockSpace(tmp_path / "locks")
     monkeypatch.setattr(filelocks, "FLOCK_WAIT_S", 0.2)
     fd = os.open(space.mutex_path, os.O_RDWR | os.O_CREAT, 0o600)

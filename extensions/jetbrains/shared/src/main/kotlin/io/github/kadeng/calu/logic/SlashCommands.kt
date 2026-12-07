@@ -219,8 +219,8 @@ sealed interface SlashResult {
      * Open a part of the view (the command needs a choice or another input).
      *
      * @property action "sessions", "model", "effort", "level", "permission", "honesty", "checkers" (the list
-     *   of checkers to edit), "rename" (ask the new name of the attached session), "settings" or
-     *   "trustFile" (ask which file to trust as honest).
+     *   of checkers to edit), "rename" (ask the new name of the attached session), "settings",
+     *   "side" (ask the side question of `/btw`) or "trustFile" (ask which file to trust as honest).
      */
     data class Ui(val action: String) : SlashResult
 

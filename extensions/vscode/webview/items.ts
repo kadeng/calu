@@ -406,8 +406,10 @@ const TOOL_ICONS: Record<string, IconName> = { edit: 'edit', read: 'file', comma
 
 /**
  * Build the row of a tool call: icon, tool name, the head of its input (a file name is a
- * separate link), the checker's decision chip (a click shows the details) and a menu button;
- * when expanded, the checker's reason, the file links, the input and the result below.
+ * separate link), the decision chip (a click shows the details; its tooltip names the checker or
+ * the rules that decided, see `checkerLabel`), then a menu button,
+ * or a details toggle for a tool without a menu. When expanded, the checker's reason, the file
+ * links, the input and the result are shown below.
  *
  * @param tool The tool view (`undefined` if the state no longer holds it).
  * @param ctx The render context.
@@ -512,7 +514,8 @@ function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
 }
 
 /**
- * Build the head of a tool row: the start of its input. For edits and reads it is the file
+ * Build the head of a tool row: the text `toolHead` picks, from the input or, for an edit with no
+ * file in its input, from the path of its diff. For edits and reads it is the file
  * name as a link of its own (cut in the middle, full path in the tooltip); for other tools the
  * text with the files it names as links.
  *
@@ -592,7 +595,8 @@ function honestyBlock(honesty: HonestyResultView): HTMLElement {
  *
  * @param tool The tool view.
  * @param ctx The render context.
- * @returns The element with the checker's decision, the files, the input and the result.
+ * @returns The element with the decision and the name of what made it (a checker, the rules or
+ *   the recorded decision, see `checkerLabel`), the files, the input and the result.
  */
 function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
   const body = el('div', 'tool-body');

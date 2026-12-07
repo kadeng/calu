@@ -111,7 +111,10 @@ interface ChatSurface : Disposable {
     val component: JComponent
 
     /**
-     * Draw a state.
+     * Draw a state. A state of another session switches the chat to that session: the composer's
+     * draft is stored under the old session and the new one's shown, the transcripts and the timing
+     * of the last turn are dropped, and the Main tab is shown. The composer takes the keyboard focus
+     * when the session is attached after a request for a new one.
      *
      * @param state The view state.
      */
@@ -339,7 +342,11 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
     }
 
     /**
-     * Draw a state (the body of `render`, which measures it).
+     * Draw a state (the body of `render`, which measures it). A state of another session stores the
+     * composer's draft under the old session, shows the new session's draft, drops the transcripts
+     * and the timing of the last turn, and shows the Main tab. It also redraws the tabs, which mark
+     * the visible tab's last row as seen and select a tab that a focus request names. The composer
+     * takes the keyboard focus when the session is attached after a request for a new one.
      *
      * @param state The view state.
      */
@@ -546,7 +553,12 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
         }
     }
 
-    /** Draw the tab strip (Main and one chip per subagent) and the transcript of the visible tab. */
+    /**
+     * Draw the tab strip (Main and one chip per subagent) and the transcript of the visible tab.
+     * It also marks the visible tab's last row as seen, and shows the tab that a focus request
+     * names without moving the keyboard focus; finished tabs beyond `MAX_OPEN_TABS` fold into
+     * the "finished" link.
+     */
     private fun renderTabs() {
         val wanted = listOf(MAIN) + state.agents.map { it.agentId }.filter { it != MAIN }
         if (wanted != transcripts.keys.toList()) {
@@ -585,10 +597,13 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
     }
 
     /**
-     * Show a tab.
+     * Show a tab. The tab's last row counts as seen once the tabs are drawn. With `render`, it also
+     * draws the tabs, the attention line and the composer, and gives the composer the keyboard
+     * focus.
      *
      * @param tab The tab's key; an unknown key is ignored.
-     * @param render True to draw the tabs again now (false inside `renderTabs`).
+     * @param render True to draw the tabs again now and focus the composer (false inside
+     *   `renderTabs`).
      */
     private fun select(tab: String, render: Boolean = true) {
         if (tab !in transcripts) return
@@ -604,7 +619,10 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
         }
     }
 
-    /** Offer the folded (finished) subagents in a popup; choosing one shows its tab. */
+    /**
+     * Offer the folded (finished) subagents in a popup; choosing one shows its tab and gives its
+     * composer the keyboard focus.
+     */
     private fun foldedMenu() {
         JBPopupFactory.getInstance().createPopupChooserBuilder(foldedTabs)
             .setTitle("Finished Subagents")
@@ -614,7 +632,11 @@ class NativeChatSurface(private val project: Project, private val host: ChatHost
             .createPopup().showUnderneathOf(folded)
     }
 
-    /** Draw the attention strip: decisions that wait in other tabs, and the steps calu holds back. */
+    /**
+     * Draw the attention strip: decisions that wait in other tabs, and the steps calu holds back.
+     * Its "Show next" link shows the tab of the first waiting decision and gives that tab's
+     * composer the keyboard focus.
+     */
     private fun renderAttention() {
         val others = otherOpenEscalations(state, active)
         val held = heldByAgent(state).values.sum()

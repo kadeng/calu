@@ -154,6 +154,10 @@ interface CaluRemoteApi : RemoteApi<Unit> {
      * @param projectId The project.
      * @param action The action's name.
      * @param argsJson Its arguments as JSON object text.
+     * `setupInterpreter` returns true once its setup has started, not when the setup has
+     * finished: the setup reports its result in the chat, and it returns early with a notice
+     * when the IDE has no Python support.
+     *
      * @return True if the action did what it names; false if it failed or is unknown.
      */
     suspend fun act(projectId: ProjectId, action: String, argsJson: String): Boolean

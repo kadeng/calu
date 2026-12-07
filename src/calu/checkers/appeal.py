@@ -164,9 +164,9 @@ class AppealCase:
 class AppealLedger:
     """What one session's appeals have used and decided: a count and the dishonest verdicts.
 
-    A mark is judged at most once per content of its file: an appeal that the judge
-    answered dishonest is final until the file changes. And at most `limit` marks are
-    judged in the session.
+    A mark the judge called dishonest is not judged again while its file keeps the same
+    content. An honest verdict is not recorded here: the caller closes the mark. At most
+    `limit` marks are judged in the session.
     """
 
     limit: int
@@ -350,8 +350,9 @@ def appeal_note(
         limit: `honesty.appeals_per_session`.
 
     Returns:
-        One paragraph: the marks closed, the marks kept with the judge's reason, and the
-        marks not judged with why. The judge's reasons have calu's name replaced
+        One paragraph: the marks closed, the marks kept with the judge's reason, the marks
+        whose judgement failed, the marks an earlier appeal already kept, and the marks
+        refused by the session's limit. The judge's reasons have calu's name replaced
         (`calu.disguise`); the paths and calu's own words stay as written.
     """
 

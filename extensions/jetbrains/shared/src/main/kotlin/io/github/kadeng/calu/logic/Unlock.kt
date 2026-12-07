@@ -22,8 +22,9 @@
  *
  *     a request that failed without a password ── notDoneText ──► the message its caller shows
  *
- * One `UnlockState` belongs to one bridge process. All functions return a new state and leave
- * their argument unchanged. No function receives or stores a password.
+ * One `UnlockState` belongs to one bridge process. The functions that take a state return a new
+ * state and leave their argument unchanged. No function keeps a password. `onStoredPassword` is
+ * the only one that receives a password, and it checks only that one is present.
  *
  * Ported from `extensions/vscode/src/shared/unlock.ts`.
  */

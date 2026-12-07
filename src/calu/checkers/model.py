@@ -409,7 +409,8 @@ class HonestyAnswer(BaseModel):
         Only a file-wide HONEST closes every mark of a file.
 
         The verdicts are also written out as text: all of them in `reason` (the record of the
-        check), the DISHONEST ones in `comment`, which Claude reads with the approval.
+        check). The DISHONEST ones go into `comment` of a PASS, which Claude reads with the
+        approval. An ESCALATE has no `comment`; its `reason` carries them.
 
         Returns:
             The decision.

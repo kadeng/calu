@@ -154,7 +154,8 @@ def look(workspace: Path, roots: Sequence[Path], texts: Texts, file_bytes: int) 
 def committed_text(root: Path, path: str, file_bytes: int) -> str | None:
     """Read a file's text as the last commit of a checkout holds it.
 
-    Side effects: runs `git cat-file` in the root, twice.
+    Side effects: runs `git cat-file` in the root once, or twice when the content is within
+    `file_bytes`.
 
     Args:
         root: The checkout's top directory.
@@ -182,7 +183,8 @@ def written_between(
 
     A file counts when the later look lists it with another content than the earlier look,
     or when the earlier look did not list it. A file that the later look does not list (it
-    was deleted, or equals the last commit again) does not count.
+    was deleted, or equals the last commit again) does not count, and neither does a file
+    whose later text the store no longer keeps.
 
     The text before is, in this order: the text the earlier look kept for the file; the
     text of the last commit; "" for a file that neither has.

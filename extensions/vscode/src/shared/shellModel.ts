@@ -146,7 +146,8 @@ export function keyEventInit(event: KeyLike): KeyCopyInit | undefined {
  *
  * @param event A keydown or keyup event.
  * @returns "frame" for ctrl or cmd, without alt, with a, c, x, v, z or y in either case, and
- *   for shift+insert, ctrl+insert and shift+delete; "host" for ctrl or cmd, without alt,
+ *   for shift+insert, ctrl+insert or cmd+insert, and for shift+delete without ctrl or cmd;
+ *   "host" for ctrl or cmd, without alt,
  *   with f, s or p, with or without shift (so also ctrl+shift+p); "both" otherwise.
  */
 export function keyRoute(event: Pick<KeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): 'frame' | 'host' | 'both' {

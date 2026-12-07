@@ -3,10 +3,10 @@
 Sources, later ones override earlier ones:
 
     Config() defaults
-    config rows, scope "global"         key "settings", value: a partial `Config` as JSON
-    config rows, scope "project"        same, scope_id = project name
     checker_types rows                  model and limits of the command, edit and
                                         subagent-result checkers and the narrator model
+    config rows, scope "global"         key "settings", value: a partial `Config` as JSON
+    config rows, scope "project"        same, scope_id = project name
 
 Nested objects merge key by key (see `merge_settings`); lists and scalars are replaced. The
 checker instructions themselves are not part of `Config`; the session passes them to the
@@ -392,8 +392,9 @@ class SandboxConfig(ConfigModel):
             disable_sandbox: Whether the call sets `dangerouslyDisableSandbox` to true.
 
         Returns:
-            One sentence for the step's "Sandbox:" line, or "" when the command stays in the
-            sandbox (also when the sandbox is off: then every command runs outside it).
+            One sentence for the step's "Sandbox:" line, or "" when neither case applies. With
+            `enabled` off the answer is always "", although then no command is inside the
+            sandbox.
 
         Example:
             With `excluded_commands=["scripts/db-tests.sh *"]`,
@@ -1081,8 +1082,8 @@ def project_relative(directory: str, setting: str) -> str:
         The path with forward slashes, without a trailing slash and without `.` components.
 
     Raises:
-        ValueError: If the path is empty, absolute, starts with `~`, holds a `..` component
-            or a NUL character, or names the project directory itself.
+        ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+            holds a `..` component or a NUL character, or names the project directory itself.
     """
     text = directory.strip().replace("\\", "/")
     parts = [part for part in text.split("/") if part not in ("", ".")]
@@ -1203,8 +1204,8 @@ class TracesConfig(ConfigModel):
             components.
 
         Raises:
-            ValueError: If the path is empty, absolute, starts with `~`, holds a `..`
-                component or a NUL character, or names the project directory itself.
+            ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+                holds a `..` component or a NUL character, or names the project directory itself.
         """
         return project_relative(directory, "traces.directory")
 
@@ -1295,8 +1296,8 @@ class HumanDiffsConfig(ConfigModel):
             components.
 
         Raises:
-            ValueError: If the path is empty, absolute, starts with `~`, holds a `..`
-                component or a NUL character, or names the project directory itself.
+            ValueError: If the path is empty, absolute, starts with `~` or a drive letter,
+                holds a `..` component or a NUL character, or names the project directory itself.
         """
         return project_relative(directory, "human_diffs.directory")
 

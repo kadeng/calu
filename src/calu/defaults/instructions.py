@@ -442,7 +442,7 @@ SHIPPED_TEXTS = (
 def text_hash(text: str) -> str:
     """Hash an instruction text the way `checkers/shipped.json` stores it.
 
-    Line ends are made LF and the text is stripped of white space at both ends first, so
+    CRLF line ends are made LF and the text is stripped of white space at both ends first, so
     that a copy saved by an editor with one more or one less final newline still matches.
 
     Args:

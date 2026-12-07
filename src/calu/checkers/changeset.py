@@ -126,8 +126,8 @@ GIT_ENVIRONMENT = {
     "GIT_NO_LAZY_FETCH": "1",
     "GIT_TERMINAL_PROMPT": "0",
 }
-"""Environment of calu's diff calls, next to the directories of `_diff_environment`: no user or
-system configuration, and no fetch of an object that is missing."""
+"""Environment of calu's diff calls, next to the directories that `_read_changeset` adds: no user
+or system configuration, and no fetch of an object that is missing."""
 
 MIRRORED_CORE = (
     "filemode",
@@ -543,7 +543,9 @@ def _shell_runs_more(command: str) -> bool:
 def classify_commit(command: str, cwd: Path) -> CommitLine:
     """Tell whether a Bash line creates a git commit and whether calu can review its content.
 
-    Pure apart from what `parse_command` does (it resolves paths); never raises.
+    Pure apart from what `parse_command` does (it resolves paths). Raises
+    UnicodeEncodeError when the command holds a lone surrogate, which `parse_command` cannot
+    encode.
 
     Args:
         command: The command line as Claude sent it.
@@ -561,6 +563,9 @@ def classify_commit(command: str, cwd: Path) -> CommitLine:
         - shell syntax calu does not resolve (`_shell_runs_more`);
         - a line the parser cannot split. It is then also searched line by line, so a commit
           inside an unparsable command is still found.
+
+    Raises:
+        UnicodeEncodeError: `command` holds a lone surrogate.
 
     Example:
         classify_commit("git commit -m x", cwd).kind is CommitKind.PLAIN
@@ -706,7 +711,9 @@ async def changeset(cwd: Path, command: str) -> Changeset:
     """Read the change that a plain commit command would record.
 
     Runs `git rev-parse`, then `git diff --stat` and `git diff` with a configuration of calu's
-    own (module docstring), in the repository of `cwd`. Never raises: a missing git, a directory
+    own (module docstring), in the repository of `cwd`. For `-a` it also runs `git config`
+    (`_mirrored_core`), then `git diff --name-only` and `git check-attr` (`_refuse_filtered`).
+    Never raises: a missing git, a directory
     that is no repository, a timeout and a line that is no plain commit come back as a result
     with `problem` set, which the caller must not hand to a model as if it were the change.
 
@@ -751,6 +758,9 @@ async def changeset(cwd: Path, command: str) -> Changeset:
 
 async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> Changeset:
     """Implement `changeset` for a plain commit, with a temporary directory to work in.
+
+    Its git calls run as `_git_raw` describes: under root, as the session user. The `GIT_*`
+    variables that point git at the repository and at the scratch configuration are kept.
 
     Args:
         cwd: The directory the command runs in.
@@ -947,7 +957,8 @@ async def _refuse_filtered(top: Path, names: list[str], environment: Mapping[str
 
     Args:
         top: The top directory of the working tree.
-        names: The `git diff --name-only -z` call that lists the changed paths.
+        names: The git arguments that list the changed paths, NUL-terminated
+            (`diff --name-only -z ...`).
         environment: The environment of calu's diff calls.
 
     Raises:
@@ -978,10 +989,14 @@ async def _git(
 ) -> str:
     """Run one git command with `GIT_OPTIONS` and return its output as text.
 
+    When calu runs as root, git runs as the user calu works for, with the environment filtered
+    by `asuser.child`.
+
     Args:
         cwd: The directory to run in.
         arguments: The git arguments, e.g. `["diff", "--cached"]`.
-        environment: The environment of the call; None for calu's own.
+        environment: The environment of the call; None for calu's own, filtered the same way
+            under root.
         accept: The exit codes that are no error.
 
     Returns:
@@ -1003,6 +1018,9 @@ async def _git_raw(
     accept: tuple[int, ...] = (0,),
 ) -> bytes:
     """Run one git command with `GIT_OPTIONS` and return its output as bytes.
+
+    When calu runs as root, git runs as the user calu works for, with the environment filtered
+    by `asuser.child`.
 
     Args:
         cwd: The directory to run in.

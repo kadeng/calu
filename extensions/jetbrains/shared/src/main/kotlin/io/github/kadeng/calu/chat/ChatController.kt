@@ -407,7 +407,8 @@ class ChatController(
     }
 
     /**
-     * Attach to a running session (`ide.attach`) and rebuild the chat from the result.
+     * Attach to a running session (`ide.attach`) and rebuild the chat from the result, with its
+     * recorded earlier turns, or continue the chat when `afterSeq` leaves no gap.
      *
      * @param session The session's id or a prefix; `null` for the session of the project directory.
      * @param interactive True if the user asked (a needed password is then asked).
@@ -443,7 +444,8 @@ class ChatController(
 
     /**
      * Take over the result of `ide.attach` / `ide.start`: remember the diffs of the recorded
-     * edits, rebuild (or continue) the chat, and load the usage and the recorded earlier turns.
+     * edits, rebuild (or continue) the chat, and load the usage. The recorded earlier turns are
+     * loaded only when the chat is rebuilt, not when it continues.
      *
      * @param result The result.
      * @param resumed True if `result.events` are only those after the ones the chat has.
@@ -692,7 +694,7 @@ class ChatController(
     /**
      * Change the model of the running session (`model.set`).
      *
-     * @param model A Claude Code alias or model id; `null` or "default" for Claude Code's default.
+     * @param model A Claude Code alias or model id; `null`, "" or "default" for Claude Code's default.
      */
     suspend fun setModel(model: String?) {
         val value = model?.takeIf { it.isNotEmpty() && it != "default" }

@@ -281,10 +281,9 @@ def check_host(host: str) -> None:
         host: The address `calu web` was asked to bind.
 
     Raises:
-        NotLocal: If the address is not a loopback address, whether or not a certificate is
-            given. One password protects everything the user login can do, so calu keeps
-            the interface off the network. From another machine it is reached through an
-            SSH tunnel.
+        NotLocal: If the address is not an IP address or not a loopback address. One password
+            protects everything the user login can do, so calu keeps the interface off the
+            network. From another machine it is reached through an SSH tunnel.
     """
     try:
         address = ipaddress.ip_address(host)
@@ -519,8 +518,8 @@ CONTENT_SECURITY_POLICY = (
 """The policy of every response; `{host}` is the request's Host, for the live WebSocket.
 
 Scripts run only from `/static` and from the templates' own inline scripts, so text that
-reaches a page unescaped is not executed (finding wa2); the pages cannot be framed, and a form
-cannot post anywhere else.
+reaches a page unescaped is not executed (finding wa2); the pages cannot be framed (the chat
+pane excepted, see `SecurityHeaders`), and a form cannot post anywhere else.
 """
 
 
@@ -549,6 +548,9 @@ class SecurityHeaders:
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         """Pass the request on and add the headers to the start of its response.
+
+        The chat pane's page (`PANE_PATH`) gets `pane_ancestors` as its `frame-ancestors`, so
+        another application may frame it; every other page keeps `'none'`.
 
         Args:
             scope: The ASGI scope.
@@ -1283,6 +1285,10 @@ async def fleet(request: Request, state: _State) -> Response:
     machine has none. An ended session of this machine and user with a Claude conversation
     gets the same link as "resume": the pane's bridge resumes it through `calu serve` (D280).
 
+    The sessions are split into the groups of `GROUPS`, shown in its order, and empty groups
+    are left out. `_group_of` decides each session's group, so an ended session appears under
+    "Ended" even when it has an open escalation.
+
     Args:
         request: The request.
         state: The shared state.
@@ -2013,7 +2019,7 @@ async def _server_of(state: _State, row: herd.SessionRow) -> servers.ServerRow |
     Returns:
         The server's row, or None if the session runs in no running server with a relay
         (`servers.running`: a server that died without ending its row does not count), or
-        the database has no `servers` table or heartbeat yet (before migration 0040).
+        the database schema lacks the `servers` table or its heartbeat column (`last_seen`).
 
     Raises:
         psycopg.OperationalError: If the database cannot be reached.
@@ -2488,6 +2494,9 @@ async def sessions_json(request: Request, state: _State) -> Response:
     Every page carries them (`calu.js`), so one query has to serve both: where each session is,
     what it is doing, whether it waits for a human, and the two links that open it.
 
+    The `group` of a session is the one `_group_of` gives it, so an ended session reads
+    "ended" even with an open escalation; `open_escalations` still counts that escalation.
+
     Args:
         request: The request; `?all=1` includes the sessions that have ended.
         state: The shared state.
@@ -2522,7 +2531,8 @@ async def waiting_json(request: Request, state: _State) -> Response:
     """Return the open escalations as JSON, newest last, for the triage page.
 
     The first entry carries its full context (the rendered step and, for a command, the command
-    line), because that is the one being decided; the rest are the queue behind it.
+    line, or for a question of the agent, its questions), because that is the one being decided;
+    the rest are the queue behind it.
 
     Args:
         request: The request.
@@ -2812,11 +2822,12 @@ def _group_of(row: herd.SessionRow) -> str:
         row: The session.
 
     Returns:
-        The group's name. A session with an open escalation is in "needs you" whatever its state
-        says, because a human has to act on it. The exception is a session that has stopped
-        saying it is there (D56). It is in "gone": answering its escalation would reach nobody,
-        and listing it among the sessions that need a decision would waste the operator's time.
-        A session that has ended is "ended", whatever state its row last recorded.
+        The group's name. A session that has ended is "ended", whatever state its row last
+        recorded. A session that has stopped saying it is there (D56) is "gone": answering its
+        escalation would reach nobody, and listing it among the sessions that need a decision
+        would waste the operator's time. Otherwise a session with an open escalation is
+        "needs_you", because a human has to act on it whatever its state says. Otherwise the
+        group of its state in `GROUPS`, or "idle" if no group names that state.
     """
     if row.ended_at is not None:
         return "ended"

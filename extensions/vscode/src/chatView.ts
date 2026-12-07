@@ -129,7 +129,9 @@ export class ChatViewProvider {
   }
 
   /**
-   * Apply an event to the state and forward it to the frame, if one is loaded.
+   * Apply an event to the state and forward it to the frame, if one is loaded. Then call
+   * `onStateChange` and the outlet's `stateChanged`. An escalation request rings the chime
+   * when the escalation sound is on.
    *
    * @param event A session or extension event (see `ViewEvent`).
    * @returns Nothing.
@@ -339,7 +341,8 @@ ${styles}
  * @param extensionUri Root of the extension.
  * @returns The HTML document: `media/shell.css`, the element `#shell` whose data attributes
  *   name the chat's script and stylesheet, the frames' container, the strip, and the script
- *   `dist/shell.js`.
+ *   `dist/shell.js`. When that script loads, it replaces the page document's `execCommand`, so
+ *   the Edit menu's commands reach the focused frame.
  */
 export function renderShellHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const nonce = randomBytes(16).toString('base64');

@@ -1,6 +1,6 @@
 """The tool gate under failure: outcomes of an escalation, deadlines, bookkeeping errors, the hold.
 
-Each test names the review finding it closes (sg1 ... ga2); the commit findings (sg0, cc3) are in
+Most tests name the review finding they close (sg1 ... ga2); the commit findings (sg0, cc3) are in
 `test_changeset.py` and the snapshot finding (wa1) in `test_changes.py`.
 """
 

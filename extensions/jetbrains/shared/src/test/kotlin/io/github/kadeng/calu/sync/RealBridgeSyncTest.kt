@@ -39,7 +39,7 @@ class RemoteShell(private val prefix: List<String>) {
      * @param line the POSIX shell line.
      * @param stdin bytes for its standard input.
      * @return what it wrote to standard output.
-     * @throws AssertionError if the line exits with another code than 0.
+     * @throws AssertionError if the line does not finish within 60 seconds or exits with another code than 0.
      */
     fun run(line: String, stdin: ByteArray = ByteArray(0)): ByteArray {
         val process = ProcessBuilder(prefix + line).redirectError(ProcessBuilder.Redirect.INHERIT).start()

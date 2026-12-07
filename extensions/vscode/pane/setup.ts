@@ -2,8 +2,11 @@
  * First module of the pane's bundle: reads the address, starts the host and defines
  * `acquireVsCodeApi` before the webview script (`main.ts` imports it next) asks for it.
  *
- * Side effects: the address keeps only the known parts of its fragment (`history.replaceState`;
- * an old `#token=` goes); the bridge connection is opened.
+ * Side effects: reads the browser's key of the `calu web` login from the origin's local storage
+ * and passes it on to the bridge; the address keeps only the known parts of its fragment
+ * (`history.replaceState`; an old `#token=` goes); the bridge connection is opened. The page
+ * refreshes the session list when it becomes visible and disposes the bridge when it hides
+ * (`pagehide`).
  */
 
 import { keptFragment, readPaneConfig } from './config';

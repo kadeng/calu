@@ -195,7 +195,8 @@ export class PaneView implements ChatView {
   }
 
   /**
-   * Apply an event and forward it to the webview script.
+   * Apply an event and forward it to the webview script. An escalation request rings the bell
+   * when the sound is on. Every event sets the tab's title.
    *
    * @param event The event.
    * @returns Nothing.
@@ -230,8 +231,10 @@ export class PaneView implements ChatView {
   /**
    * The object the webview script gets from `acquireVsCodeApi()`.
    *
-   * @returns `postMessage` (validated, then to the host), `getState` / `setState` (the tab's
-   *   session storage), and `onHostMessage`, through which this view delivers its messages.
+   * @returns `postMessage` (validates the message, answers `ready` with the state and the
+   *   settings, drops `stateReport`, and passes the rest to `onMessage`), `getState` /
+   *   `setState` (the tab's session storage), and `onHostMessage`, through which this view
+   *   delivers its messages.
    */
   api(): {
     postMessage(message: unknown): void;
@@ -297,7 +300,10 @@ export function openWeb(path: string): void {
 }
 
 /**
- * Start the pane: the bridge connection, the host and the view.
+ * Start the pane: connect the bridge, start the host and create the view. The session list is
+ * refreshed when the tab becomes visible, and the bridge is disposed when the page hides.
+ * While the server is stopped, the host's timer also asks `ide.status` for it, which starts
+ * a few programs (`claude --version`, a sandbox test).
  *
  * @param config What the pane was opened with (`readPaneConfig`).
  * @returns The view, whose `api()` the webview script gets, and the host (for tests).

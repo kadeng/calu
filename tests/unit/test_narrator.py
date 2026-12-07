@@ -62,7 +62,15 @@ def test_narrated_turn_never_shows_the_verbatim_answer():
 
 
 async def run_turn(tmp_path: Path, config: Config | None = None) -> TurnRecord:
-    """Run one turn with text before two steps and return the turn record."""
+    """Run one turn with text before two steps and return the turn record.
+
+    Args:
+        tmp_path: The directory the session's files go into.
+        config: The session's configuration; the defaults when it is None.
+
+    Returns:
+        The turn record of the session's first turn.
+    """
     session, rec, _ = make_session(
         tmp_path,
         [

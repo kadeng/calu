@@ -52,7 +52,7 @@ async def screen_text(scenario: str, size: tuple[int, int]) -> str:
         size: Terminal width and height.
 
     Returns:
-        The lines of the screen without trailing spaces, joined with newlines.
+        The lines of the screen without trailing spaces, each followed by a newline.
     """
     clock = Clock()
     session = FakeSession()

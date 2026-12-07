@@ -1,19 +1,22 @@
 """What the full-screen client changes in the database, with the user login.
 
 A session may read the checkers' instructions and its settings and cannot change them: it
-must not be able to change what it is judged by. Three things of the client therefore do not
-go through the session at all:
+must not be able to change what it is judged by. Several things of the client therefore do
+not go through the session at all:
 
 * saving a checker's instructions (the checkers screen), as `calu checker edit` does;
 * setting `honesty.mode` (`/honesty off | track | enforce`), as `calu config set` does;
 * adding, listing and removing temporary rules (`/rule`, `/rules`, `/rule-remove`), as
-  `calu rule` does.
+  `calu rule` does;
+* renaming a session (`sessions.name`), and asking the `calu serve` of this machine for a
+  session (`session_requests`).
 
 All use the user login (the role `calu_admin`, `calu.logins`, agent/records/PLAN.md D265):
 the `user` entry of the local credential store (`calu.credentials`), or, given a database
 login without a password, that login with the user password a person types. The checker
 instructions and `honesty.mode` are written with the functions of `calu.admin`, the
-temporary rules with those of `calu.temp_rules`. The client
+temporary rules with those of `calu.temp_rules`, the names and the session requests with
+those of `calu.herd` and `calu.session_requests`. The client
 asks for the user password when it is needed. Where the machine has no login,
 `AdminAccess.problem` says so and the client shows the command that does the same.
 
@@ -367,8 +370,9 @@ def weakens(before: str, after: str) -> bool:
         after: The mode asked for.
 
     Returns:
-        True for enforce to track or off and for track to off. False for every other change,
-        also when one of the two is not a known mode.
+        True when `after` comes before `before` in `MODES`: enforce to enforce-commit, track
+        or off, enforce-commit to track or off, and track to off. False for every other
+        change, also when one of the two is not a known mode.
     """
     if before not in MODES or after not in MODES:
         return False
@@ -974,7 +978,7 @@ class RelayAdmin:
         """Say why nothing can be changed from this client.
 
         Returns:
-            Always the sentence given at creation.
+            Always the sentence given at creation, or the default sentence if that was empty.
         """
         return self.unavailable
 

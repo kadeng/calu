@@ -90,7 +90,8 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  * Everything the screens show.
  *
  * @property loaded True from the first time the connection was online until the user
- *   disconnects: the lists are worth showing, even while the connection is being restored.
+ *   disconnects or a failure needs the user: the lists are worth showing, even while the
+ *   connection is being restored.
  * @property waiting The steps that wait for a decision, oldest first.
  * @property showEnded Whether [sessions] includes the sessions that ended last.
  * @property history The open history view, or null.
@@ -185,7 +186,7 @@ class Controller(
         start()
     }
 
-    /** End the connection and forget the lists. */
+    /** End the connection, forget the lists and remove the notifications about steps. */
     fun disconnect() {
         wanted = false
         connection?.cancel()
@@ -206,10 +207,12 @@ class Controller(
     }
 
     /**
-     * Answer [Link.Password].
+     * Answer [Link.Password]. Without an open connection, it connects again instead.
      *
      * @param password The calu user password.
-     * @param remember True stores it on the phone, encrypted, for later connections.
+     * @param remember True stores it on the phone, encrypted, for later connections. The
+     *   stored password is forgotten again when the server refuses it on the reload that
+     *   follows (see [serve]).
      */
     fun submitPassword(password: String, remember: Boolean) {
         val open = opened ?: return start()
@@ -227,12 +230,16 @@ class Controller(
         }
     }
 
-    /** Read the lists again. */
+    /** Read the lists again. Without an online connection the state gets "Not connected.". */
     fun refresh() = act { herd -> reload(herd) }
 
     /**
-     * Decide a step, then read the lists again.
+     * Decide a step, then read the lists again. If the step was decided already, the state
+     * gets a message saying so. Without an online connection nothing is sent, and the state
+     * gets "Not connected." instead.
      *
+     * @param id The step.
+     * @param decision The decision to send.
      * @param note Text for Claude and for the record; may be "".
      */
     fun resolve(id: Int, decision: Decision, note: String) = act { herd ->
@@ -247,7 +254,8 @@ class Controller(
     }
 
     /**
-     * Open the history view of a session and load its newest turns.
+     * Open the history view of a session and load its newest turns. Without an online
+     * connection the view stays without turns and the state gets "Not connected.".
      *
      * @param limit How many turns to ask for, at most [HISTORY_MOST].
      */
@@ -280,10 +288,11 @@ class Controller(
     }
 
     /**
-     * End the connection and replace the app's SSH key by a new one. The old private key is
-     * deleted, so the app can log in to a server again only after the new public key was
-     * installed there. Nothing is changed on any server: the old line stays in its
-     * `authorized_keys` until a person removes it, and no private key exists for it any more.
+     * End the connection, remove the notifications about steps, and replace the app's SSH key
+     * by a new one. The old private key is deleted, so the app can log in to a server again
+     * only after the new public key was installed there. Nothing is changed on any server:
+     * the old line stays in its `authorized_keys` until a person removes it, and no private
+     * key exists for it any more.
      */
     fun regenerateKey() {
         disconnect()
@@ -304,7 +313,10 @@ class Controller(
         current.update { it.copy(message = null) }
     }
 
-    /** Read the key off the main thread and put its public half into the state. */
+    /**
+     * Read the key off the main thread and put its public half into the state. A key that
+     * cannot be read puts a message on the screen instead.
+     */
     private suspend fun showKey(read: () -> io.github.kadeng.calu.mobile.ssh.SshIdentity) {
         try {
             val public = withContext(io) { read().publicKey }
@@ -335,6 +347,10 @@ class Controller(
      * Open a connection and serve it until it ends. A failure the user has to act on (an
      * unknown or changed host key, a refused key, a server that is too old, incomplete
      * settings) stops here with its [Link]; any other goes to [lost].
+     *
+     * When the server asks for the password, this returns early with [Link.Password] and
+     * keeps the connection open for [submitPassword]. A remembered password the server
+     * refuses is forgotten on the way (see [serve]).
      */
     private suspend fun open() {
         val target = settings.connection
@@ -378,9 +394,12 @@ class Controller(
 
     /**
      * Use a connection until it ends: log in to the database if the server asks for the
-     * password, load the lists, follow the watch and ask for a sign of life.
+     * password, load the lists, follow the watch and ask for a sign of life. A report of the
+     * watch notifies the user about the new waiting steps, unless the screens are visible or
+     * notifications are muted.
      *
-     * It returns normally only when the user has to enter the password ([Link.Password]).
+     * It returns normally only when the user has to enter the password ([Link.Password]). A
+     * remembered password that the server refuses is forgotten.
      *
      * @throws IOException when the connection ended or the server stopped answering.
      */
@@ -418,8 +437,9 @@ class Controller(
     }
 
     /**
-     * Take a report of the watch: notify about the steps the user was not told about yet,
-     * remove the notifications of steps that no longer wait, and read the lists again.
+     * Take a report of the watch: notify about the steps the user was not told about yet
+     * (unless the screens are visible or notifications are muted), remove the notifications
+     * of steps that no longer wait, and read the lists again.
      */
     private suspend fun changed(herd: Herd, report: Changed) {
         val open = report.waiting.map { it.id }.toSet()
@@ -437,7 +457,10 @@ class Controller(
         current.update { it.copy(waiting = waiting, sessions = sessions) }
     }
 
-    /** End the wish for a connection with a failure only the user can fix. */
+    /**
+     * End the wish for a connection with a failure only the user can fix. It clears
+     * [AppState.loaded], so the connection screen comes back in place of the tabs.
+     */
     private fun stop(message: String) {
         wanted = false
         drop()
@@ -460,7 +483,11 @@ class Controller(
         }
     }
 
-    /** Run a request of the user on the open connection and report its failure as a message. */
+    /**
+     * Run a request of the user on the open connection and report its failure as a message.
+     * Without an online connection it says "Not connected." instead. A connection that ends
+     * during the request reports nothing here; the coroutine that serves it reports that.
+     */
     private fun act(block: suspend (Herd) -> Unit) {
         val herd = opened?.herd?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
         scope.launch {

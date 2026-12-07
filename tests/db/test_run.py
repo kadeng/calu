@@ -69,6 +69,10 @@ SCRIPT = FakeScript(
 async def prepare(db_url: str, workspace: Path) -> str:
     """Migrate, seed and configure a database for one run.
 
+    Args:
+        db_url: The test database's owner connection string.
+        workspace: Not used.
+
     Returns:
         The connection string of the user login (`calu_admin` with a generated password),
         which sessions use (agent/records/PLAN.md D265).
@@ -345,7 +349,7 @@ async def test_the_checkers_still_see_the_conversation_after_two_resumes(
     session_url = await prepare(db_url, tmp_path)
 
     async def configure(fold_every: int) -> None:
-        """Set how many unfolded turns trigger a fold."""
+        """Store the context settings: fold `fold_count` turns once `fold_every` are unfolded."""
         owner = await connect(db_url)
         try:
             await owner.execute(
@@ -1080,7 +1084,21 @@ async def text_only_run(
     on_serving=None,
     heard: Heard | None = None,
 ) -> int:
-    """Run a session whose turns take a moment and call no tool; return its exit code."""
+    """Prepare the database, then run a session whose turns take a moment and call no tool.
+
+    The stored settings get the given narration switch and the sandbox off.
+
+    Args:
+        db_url: The test database's owner connection string.
+        workspace: The session's workspace.
+        options: The run's options.
+        narrate: Whether the context narrates Claude's text for the checkers.
+        on_serving: Called with the address and token when the server is up, or None.
+        heard: Receives the events of the session, or None.
+
+    Returns:
+        The exit code of the run.
+    """
     session_url = await prepare(db_url, workspace)
     owner = await connect(db_url)
     try:

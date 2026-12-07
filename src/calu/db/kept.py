@@ -74,8 +74,9 @@ class KeptConnection:
             psycopg.OperationalError: What `work` raised when the connection failed; the
                 connection is dropped first.
             psycopg.InterfaceError: The same, for a connection that was closed under it.
-            Exception: Whatever else `open_connection` or `work` raise, unchanged; the
-                connection is then kept.
+            Exception: Whatever else `open_connection` or `work` raise, unchanged. When
+                `work` raises it, the connection stays kept; when `open_connection` raises
+                it, no connection is kept.
         """
         async with self._lock:
             conn = self._conn

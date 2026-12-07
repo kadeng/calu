@@ -29,7 +29,8 @@ fun isHolding(state: ViewState): Boolean =
  * Return the tool calls that calu holds back now.
  *
  * @param state The view state.
- * @return The `toolUseId`s of the held calls; empty while no decision is open.
+ * @return The `toolUseId`s of the held calls; empty while no decision is open or while the
+ *   transcript is of a session that ended.
  */
 fun heldTools(state: ViewState): Set<String> {
     if (!isHolding(state) || transcriptEnded(state)) return emptySet()

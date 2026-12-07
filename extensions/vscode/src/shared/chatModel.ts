@@ -112,8 +112,9 @@ export function previewLines(text: string, count: number, from: 'head' | 'tail')
 }
 
 /**
- * Describe a tool input in one line: the command of Bash, the file of an edit or read, the
- * pattern of a search, the first question of `AskUserQuestion`, else the input as JSON.
+ * Describe a tool input in one line: the command of Bash, the file of an edit or read (or the
+ * diff's path), else the description, pattern, query, URL, skill or prompt of the input, the
+ * first question of `AskUserQuestion`, else the input as JSON.
  *
  * @param tool The tool view.
  * @returns `text` for display and `isPath` true if the text is a file path (it is then cut in
@@ -302,8 +303,8 @@ export type SessionMenuAction = 'new' | 'resume' | 'fork' | 'rename' | 'refresh'
  *
  * @param state The view state.
  * @param now The current time in milliseconds since the epoch (for "started … ago").
- * @returns The rows. "Fork conversation" needs an attached session with a conversation;
- *   "Rename session…" and "Detach" need an attached session.
+ * @returns The rows. "Fork conversation" needs an attached session with a conversation and no
+ *   slow action that changes the session; "Rename session…" and "Detach" need an attached session.
  */
 export function sessionMenu(state: ViewState, now: number = Date.now()): SessionMenuEntry[] {
   const entries: SessionMenuEntry[] = [];
@@ -385,8 +386,8 @@ export function sessionActionMessage(action: SessionMenuAction, attachedId: stri
  * @param state The view state.
  * @returns `label`: the attached session's name, else the last segment of its directory, else
  *   "No session"; `title`: the full directory and state for the tooltip; `dot`: the CSS
- *   modifier of the state dot ("off" while the bridge does not run, "detached", "lost",
- *   "reconnecting", or the session's phase). While a slow action changes the session
+ *   modifier of the state dot ("starting" while the bridge starts, "off" while it is not
+ *   running, "detached", "lost", "reconnecting", or the session's phase). While a slow action changes the session
  *   (`sessionChangeBusy`), `dot` is "connecting" and `title` ends with the action's text.
  */
 export function sessionLabel(state: ViewState): { label: string; title: string; dot: string } {
@@ -814,6 +815,9 @@ export function hintAction(hint: SetupHint): CardAction | undefined {
  *     bridge "error" / "exited"        -> Restart bridge (secondary: Show log)
  *     bridge "stopped"                 -> Start (restartBridge)
  *     bridge "starting"                -> a line without a button
+ *     bridge "running", link "lost" for a cause other than "unreachable"
+ *                                      -> a warning line "The connection to the session was lost"
+ *                                         without a button, first
  *     bridge "running", not attached   -> the host's hints; "server-stopped": Start server
  *                                         (secondary: Retry); "no-server" shows the server command
  *                                         (Open terminal / Copy command), "no-session" lists the
@@ -1020,7 +1024,8 @@ export function usageMeter(usage: ViewState['usage'], working = false): UsageMet
  * Describe one account limit for the usage popover.
  *
  * @param limit A rate limit of `ViewState.usage.rateLimits`.
- * @returns e.g. "five_hour: 63% used, allowed, resets 14:30"; parts that are unknown are left out.
+ * @returns e.g. "five hour: 63% used, allowed, resets 2026-12-07 14:30 UTC" (underscores in the
+ *   type and status become spaces); parts that are unknown are left out, "no data" if none is known.
  */
 export function rateLimitLine(limit: { type?: string; status?: string; utilization?: number | null; resets_at?: string | null }): string {
   const parts: string[] = [];

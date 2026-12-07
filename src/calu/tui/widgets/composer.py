@@ -135,6 +135,8 @@ class Composer(TextArea):
     def remember(self, text: str) -> None:
         """Add a sent text to the history, unless it is blank or repeats the newest entry.
 
+        Also ends a walk through the history, so the next Up starts again from the newest entry.
+
         Args:
             text: The text.
         """

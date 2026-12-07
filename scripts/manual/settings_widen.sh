@@ -29,6 +29,10 @@
 #
 # Not covered: the user's own ~/.claude/settings.json. Measuring it means editing the file every
 # other Claude Code session of this user reads, or running the CLI with a copy of the login.
+#
+# Effects: the script puts /tmp/calu-spike-tools/bin first on PATH, so the `claude` and `curl`
+# it runs come from there when that directory holds them. Its scratch directory
+# /tmp/calu-spike-widen-* is left behind after the run.
 set -euo pipefail
 export PATH="/tmp/calu-spike-tools/bin:$PATH"
 model="${1:-haiku}"

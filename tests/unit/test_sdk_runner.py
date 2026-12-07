@@ -273,7 +273,8 @@ async def test_without_effective_auto_mode_pass_becomes_allow(tmp_path: Path):
 
 
 def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
-    """PreToolUse never waits for a human; the result review hooks do (see RESULTS.md)."""
+    """PreToolUse never waits for a human. The result review hooks may: an escalated result
+    is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
     from calu.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
     from calu.session import CHECKER_DEADLINE_S
 

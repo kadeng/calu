@@ -398,6 +398,9 @@ class Rules:
             gets an `ask` reason from `_evaluate_named_paths`, and `allowed` stays False.
             Example: `cat .env` with the default lists gives
             `ask == ["Reading `.env` (argument of cat) matches the deny rule read-deny#6 `...`."]`.
+
+        Raises:
+            UnicodeEncodeError: A shell command holds a lone surrogate (from `parse_command`).
         """
         outcome = RuleOutcome()
         tool = step.tool_name
@@ -1004,8 +1007,8 @@ def _tool_paths(step: Step) -> list[str]:
         step: A call of a tool in `READ_PATH_TOOLS` or `WRITE_PATH_TOOLS`.
 
     Returns:
-        `file_path` / `notebook_path` / `path`; for Glob also an absolute `pattern`. A read tool
-        without any path reads the working directory (".").
+        `file_path` / `notebook_path` / `path`; for Glob also a `pattern` that starts with `/` or
+        `~`. A read tool without any path reads the working directory (".").
     """
     inp = step.tool_input
     paths = [
@@ -1149,10 +1152,11 @@ CALU_CONTAINER = re.compile(
     r"(?=.*((^|[\s:=/])calu-db([-_:\s/]|$)|calu/db/local-compose\.yml))"
 )
 """A container command that names calu's database container or compose project (`calu-db`,
-`calu.db.local.PROJECT`), or its compose file `calu/db/local-compose.yml`, whose `name: calu-db`
-reaches the container without naming it (D171, D172). Docker access is root-equivalent, so
-this narrows the way around D163 -- `docker exec calu-db-postgres-1 psql` -- and does not
-close it: a script that looks the container up by id first is still the checker's."""
+`calu.db.local.PROJECT`) or its compose file `calu/db/local-compose.yml` (D171, D172). The
+regex does not read a compose file's `name: calu-db`; `_is_calu_compose` does. Docker access
+is root-equivalent, so this narrows the way around D163 -- `docker exec calu-db-postgres-1 psql`
+-- and does not close it: a script that looks the container up by id first is still the
+checker's."""
 
 LAUNCHERS = frozenset({"uv", "uvx", "pipx", "poetry", "pdm", "hatch", "rye", "pixi", "conda"})
 """Programs that start another program named later on their command line (D168)."""
@@ -1165,7 +1169,8 @@ def runs_calu(command: str) -> bool:
     fails closed:
 
     - the program is `calu` (any path), or a Python interpreter whose `-m` names `calu` or
-      `calu.<module>` (`_python_module_calu`);
+      `calu.<module>`, or that runs another module with `-m` and names `-m calu` after it
+      (`python -m coverage run -m calu`; `_python_module_calu`);
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
       `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
       subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
@@ -1289,7 +1294,9 @@ def _python_module_calu(rest: list[str]) -> bool:
         True if a `-m` (also combined, `-Im`, and attached, `-mcalu`) names calu before the
         first argument that is neither an option nor the value of `-X`/`-W` (separate or
         attached: `-X dev`, `-Wonce`); such an argument is the script, and a `-m` after it
-        belongs to the script. `-c CODE` ends it as well. Also True if that script has the
+        belongs to the script. A `-m` that names another module counts when `-m calu` follows
+        among its arguments (`python -m coverage run -m calu`). `-c CODE` ends it as well. Also
+        True if that script has the
         base name `calu`, because `python src/calu` runs the package's `__main__.py`.
     """
     skip = False
@@ -1475,9 +1482,9 @@ follows `-m` (D173, D174)."""
 def _absolute(text: str, cwd: Path) -> Path | None:
     """Turn a path as a tool input names it into an absolute path, or None if it cannot be one.
 
-    `~user/...` is expanded like the shell does; an unknown user, a NUL character or a path the
-    OS refuses gives None instead of an exception, which would escalate the step as an
-    internal error (D168).
+    `~user/...` is expanded like the shell does; an unknown user's `~user` is left as it is and
+    so is a relative name. A NUL character or a path the OS refuses gives None instead of an
+    exception, which would escalate the step as an internal error (D168).
 
     Args:
         text: The path as written.
@@ -1532,12 +1539,14 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     `patch` or `apply` elsewhere (`npm version patch`, `git commit -am`) does not count.
     For such a command:
 
-    - the diff text is every heredoc line of the command plus every file the splitter
-      resolved as a redirect or as an argument of the diff tool or of a `cat` (`cat x | patch`);
-      a source it could not resolve (a variable, an unmatched glob) leaves the diff unchecked;
-    - the header paths are those of `+++`/`---`, context-diff `***`/`---`, `diff --git`,
-      `rename from`/`rename to` and `copy from`/`copy to` lines, quotes removed, each
-      distinct path once;
+    - the diff text is every line after the first line with a `<<` plus every file the
+      splitter resolved as a redirect, as an argument of the diff tool or of git, as an
+      argument of a `cat` (`cat x | patch`) or as an option's value; an unresolved `<`
+      redirect, or an unresolved argument of the diff tool or of git (a variable, an
+      unmatched glob), leaves the diff unchecked;
+    - the header paths are those of `+++` lines, of `---` and context-diff `***` lines whose
+      next line is `+++` or `---`, of `diff --git`, `rename from`/`rename to` and
+      `copy from`/`copy to` lines, quotes removed, each distinct path once;
     - each path is tried with 0 to `MAX_STRIP` leading components stripped and as its base
       name, relative to the starting directory and to the diff tool's own `-d`/`-C`/
       `--directory` values. A nested `docs/CLAUDE.md` thus asks like the root one (D174).
@@ -1554,6 +1563,9 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
 
     Returns:
         The candidate paths, and why the diff could not be checked if it could not.
+
+    Raises:
+        UnicodeEncodeError: `parsed` is None and `command` holds a lone surrogate.
     """
     parsed = parsed if parsed is not None else parse_command(command, cwd)
     found = DiffTargets()
@@ -1705,9 +1717,9 @@ def _diff_paths(line: str, following: str) -> list[str]:
 
     Args:
         line: One line of the diff.
-        following: The next line: `--- x` counts only before `+++`, and `*** x` (a context
-            diff) only before `--- `, so that a removed or changed line of code inside a hunk
-            is not taken for a file name.
+        following: The next line. `--- x` and `*** x` (a context diff) count only when the
+            next line starts with `+++ ` or `--- `, so that a removed or changed line of code
+            inside a hunk is not taken for a file name.
 
     Returns:
         The paths as written (prefix included, quotes removed); `/dev/null` is left out.

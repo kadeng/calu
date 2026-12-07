@@ -478,7 +478,8 @@ private fun parseInstant(text: String): Instant? =
  *
  * @param limit A rate limit of `ViewState.usage.rateLimits`.
  * @return e.g. "five hour: 63% used, allowed, resets 2026-11-18 14:30 UTC"; parts that are
- *   unknown are left out, and "limit: no data" is returned for an empty limit.
+ *   unknown are left out. A limit with no known part gives "no data" after its name, and
+ *   "limit" stands for the name when the limit has no type.
  */
 fun rateLimitLine(limit: RateLimit): String {
     val parts = ArrayList<String>()
@@ -498,7 +499,8 @@ private val ANY_SCHEME = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
  *
  * @param href The link's target (untrusted).
  * @return The trimmed target for http(s) and relative links (the host opens a browser or a
- *   project file); `null` for an empty link, a fragment ("#…") and every other scheme. A text
+ *   project file); `null` for an empty link, a fragment ("#…"), a link that starts with "//" and
+ *   every other scheme. A text
  *   that starts with letters and a colon, such as `app.py:12`, counts as a scheme and gives
  *   `null`; the Markdown converter turns links to a source line into file addresses before.
  */

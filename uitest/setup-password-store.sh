@@ -16,8 +16,9 @@
 #      again from an empty database. The database `calu_pw` is dropped, and so are the roles
 #      `calu_session`, `calu_operator` and `calu_admin` on that cluster. A complete store
 #      from an earlier run gets `calu setup` again, which applies newer migrations.
-#   3. Starts uitest/fake_server.py for that store in the tmux session `calu-fake-pw`.
-#   4. Writes ~/pwstore/calu: a wrapper that runs calu with those XDG directories. An editor
+#   3. Registers the demo project ~/work/demo with that store (`calu project add`).
+#   4. Starts uitest/fake_server.py for that store in the tmux session `calu-fake-pw`.
+#   5. Writes ~/pwstore/calu: a wrapper that runs calu with those XDG directories. An editor
 #      plugin reaches the store with the setting "calu command" = /home/cua/pwstore/calu.
 #
 # The passwords are test values of a throwaway database inside the test container.
