@@ -3,7 +3,7 @@
 [![checks](https://github.com/kadeng/calu/actions/workflows/checks.yml/badge.svg)](https://github.com/kadeng/calu/actions/workflows/checks.yml) ![status: alpha, mostly functional but not completely tested](https://img.shields.io/badge/status-alpha-orange)
 
 Calu runs [Claude Code](https://claude.com/claude-code) and has independent checker agents
-judge every step before it runs. 
+judge every step before it runs. Enable or disable these features during a session, modify rules on the fly. Your choice.
 
 - Calu is a **coding harness that wraps and extends Claude Code**. It has what you expect from a
     coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app ( to unblock sessions while afk ).
@@ -20,8 +20,6 @@ judge every step before it runs.
 - The checkers **catch and stop a misaligned agent**. They read the agent's thinking, and a
    **tripwire** raises an alarm when the agent tries to disable its own supervision.
 - Intended to **keep you in the loop** - pause agents anytime without stopping them, ask about or comment on code. Participate in the coding instead of babysitting.
-
-Enable/disable these features during a session, modify rules on the fly. Your choice.
 
 ## Quickstart
 
