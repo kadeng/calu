@@ -190,7 +190,9 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - Plain technical language in code and documents: subject before object, no mannered phrasing;
   prefer diagrams or math notation over long prose about multi-step interactions.
 - Avoid AI slop language in everything you write: code comments, docstrings, documents, the
-  records, commit messages and ARC lines. Slop puts the rhythm of a sentence above its content.
+  records, commit messages and ARC lines. Slop puts the rhythm of a sentence above its content,
+  uses overly compressed and long sentences and is often mannered, more intent on impressing
+  than on conveying meaning to a human reader.
   Typical forms are overlong sentences, a sentence that starts with its object or a number
   word, lists that only make a rhythm, and words that add tone but no meaning.
 - Do not let a noun phrase stand as a sentence with its only verb in a clause after it
