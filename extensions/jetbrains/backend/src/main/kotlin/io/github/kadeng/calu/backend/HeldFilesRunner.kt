@@ -140,8 +140,10 @@ class HeldFilesRunner : ProgramRunner<RunnerSettings> {
     }
 
     /**
-     * Ask, then start with the other runner, start after the upload, or start nothing. Called
-     * by the platform on the EDT after the configuration's "Before launch" tasks.
+     * Ask, then start with the other runner, start after the upload, or start nothing. Files
+     * that could not be uploaded (also all of them, when the sync ended meanwhile) are named in
+     * a second question, and the start happens only on "Run anyway". Called by the platform on
+     * the EDT after the configuration's "Before launch" tasks.
      *
      * @param environment The start the platform prepared for this runner.
      * @throws ExecutionException if no other runner can start the profile, or the other runner
@@ -164,7 +166,8 @@ class HeldFilesRunner : ProgramRunner<RunnerSettings> {
             HeldRunChoice.UPLOAD_AND_RUN -> {
                 val sync = CaluProjectService.of(project).currentSync()
                 if (sync == null) {
-                    start(delegate, forDelegate(environment, delegate))
+                    // The sync ended after the question: nothing can be uploaded, so ask as after a failed upload.
+                    if (ChoiceDialog.ask(project, notUploadedQuestion(held)) == 0) start(delegate, forDelegate(environment, delegate))
                     return
                 }
                 CaluProjectService.of(project).launch {
