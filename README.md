@@ -19,7 +19,7 @@ judge every step before it runs. Enable or disable these features during a sessi
    later steps build on it.
 - The checkers can **catch and stop a misaligned agent**. They read the agent's thinking, and a
    **tripwire** mechanism raises an alarm when the agent tries to disable its own supervision.
-- Checkers are also intended to *prevent AI slop language* as it's written and *stop overengineering* before it takes hold - if you instruct them to.
+- Checkers are also intended to **prevent AI slop** as it's written and **stop overengineering** before it takes hold - if you instruct them to.
 - Intended to **keep you in the loop** in an IDE, even with multiple agents acting in parallel - pause agents anytime without stopping them, ask about or comment on code. Participate in the coding instead of babysitting.
 
 ## Quickstart
