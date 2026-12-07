@@ -822,12 +822,83 @@ def _normalise(path: Path) -> Path:
         return plain
 
 
+WITH_VALUE = frozenset(
+    {
+        # grep
+        "-e",
+        "--regexp",
+        "-f",
+        "--file",
+        "-m",
+        "--max-count",
+        "-A",
+        "--after-context",
+        "-B",
+        "--before-context",
+        "-C",
+        "--context",
+        "-d",
+        "--directories",
+        "-D",
+        "--devices",
+        "--include",
+        "--exclude",
+        "--exclude-dir",
+        "--exclude-from",
+        "--label",
+        "--binary-files",
+        # rg (also -e, -f, -m, -A, -B, -C)
+        "-g",
+        "--glob",
+        "--iglob",
+        "-t",
+        "--type",
+        "-T",
+        "--type-not",
+        "--type-add",
+        "--type-clear",
+        "-j",
+        "--threads",
+        "-M",
+        "--max-columns",
+        "--max-depth",
+        "--maxdepth",
+        "--max-filesize",
+        "--encoding",
+        "--replace",
+        "--pre",
+        "--pre-glob",
+        "--ignore-file",
+        "--path-separator",
+        "--sort",
+        "--sortr",
+        "--colors",
+        "--context-separator",
+        "--field-context-separator",
+        "--field-match-separator",
+        "--dfa-size-limit",
+        "--regex-size-limit",
+        "--engine",
+    }
+)
+"""The options of grep and rg whose value can be the next word (`--include '*.py'`).
+
+`_names_a_path` skips that word. grep's `-T` takes no value but rg's does; counting it as
+taking one errs towards "no path", which only adds the working directory to what is checked.
+rg's `-r` and `-E` are left out because grep's `-r` and `-E` are common and take no value; rg's
+long forms `--replace` and `--encoding` are in.
+"""
+
+
 def _names_a_path(values: list[str]) -> bool:
     """Tell whether a grep-like command names what it searches, besides its pattern.
 
     The first argument that is not an option is the pattern, unless `-e`/`--regexp` or
-    `-f`/`--file` gives it; the value after `-e`, `-f`, `-g`, `--glob`, `--include` and similar
-    options is not a path.
+    `-f`/`--file` gives it. The word after an option of grep or rg that takes a value
+    (`-e`, `-f`, `-g`, `--include`, `--exclude-dir`, `-t`, `--max-depth` and the others in
+    `WITH_VALUE`) is that value and not a path. An option that takes no value but shares its
+    name with one that does (grep's `-T`) also skips the next word. That errs towards "no
+    path", so the working directory is searched and checked.
 
     Args:
         values: The arguments after the program name.
@@ -835,19 +906,7 @@ def _names_a_path(values: list[str]) -> bool:
     Returns:
         True if at least one argument is left for a path.
     """
-    with_value = {
-        "-e",
-        "--regexp",
-        "-f",
-        "--file",
-        "-g",
-        "--glob",
-        "--iglob",
-        "-m",
-        "-A",
-        "-B",
-        "-C",
-    }
+    with_value = WITH_VALUE
     plain: list[str] = []
     pattern_given = False
     skip = False

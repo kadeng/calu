@@ -452,6 +452,12 @@ def test_reading_git_config_is_not_a_write(tmp_path: Path) -> None:
         ("grep -r -e KEY", True),
         ("grep -r KEY src", False),  # names another directory
         ("grep -r --include=*.py KEY .", False),
+        # An option's value in its own word is no path: the working directory is searched.
+        ("grep -r --exclude-dir node_modules KEY", True),
+        ("grep -r --exclude '*.py' KEY", True),
+        ("grep -r --include '*' KEY", True),
+        ("rg -uu --max-depth 3 KEY", True),
+        ("rg -uu -j 4 KEY", True),
         ("rg KEY", False),  # rg skips what git ignores and hidden files
         ("rg -uu KEY", True),  # unless told not to
         ("rg --no-ignore --hidden KEY", True),
@@ -996,6 +1002,23 @@ def test_diffs_are_stripped_the_way_the_tool_strips_them(tmp_path: Path) -> None
     started = time.monotonic()
     rules.evaluate(bash("git apply big.diff", str(tmp_path)))
     assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "patch -p1 < $F",
+        "cat $F | patch -p1",
+        "cat *.nomatch | git apply",
+        "patch -p1 -i $F",
+        "git apply $F",
+    ],
+)
+def test_a_diff_whose_file_cannot_be_resolved_asks(tmp_path: Path, command: str) -> None:
+    """A diff tool whose diff comes from a file that a variable or an unmatched glob names
+    cannot be checked, so the step asks. `cat $F | patch` and an option's value went through
+    unchecked."""
+    assert default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask, command
 
 
 @pytest.mark.parametrize(
