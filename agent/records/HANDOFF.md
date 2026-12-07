@@ -125,6 +125,56 @@ runs are over. `calu-uitest` serves `~/projects/calu2` and `calu-uitest-2` (stop
   (two agents edit one unit of one file), S5 (left-out files of a certified commit), the
   hardening items, the merge gap under "edits" (E3).
 
+## From the session of 2026-12-07 in `~/projects/calu2`: the debug log, and batched edit checks
+
+### The debug log is on `main` (commit `d2baadf`)
+
+The owner saw a long wait between a one-line edit and the end of its honesty review
+("Review running" after a few seconds, then nothing for over a minute). The debug log
+(`calu.debuglog`, settings `debug_log.level` and `debug_log.path`, DOCUMENTATION.md "The
+debug log") shows where such a wait goes. The cause of that wait is not found yet: the next
+step is a run at level DEBUG with a one-line edit, and a look at which phase takes the
+time (the outline, the language server's start and readiness, the reviewer's tasks, the
+follow-up searches).
+
+- The owner asked for the default `~/.calu/trace.log`. The default is `trace.log` next to
+  `run.log` and `serve.log` instead, because a folder `~/.calu` in the home of Claude's
+  user would show calu's name next to the decoy folder. The owner has not decided yet.
+- The pushes of 2026-12-07 from this clone were not announced in the ARC channel `#calu`.
+
+### Batched checks of consecutive edits: the owner's idea, not started
+
+The owner, 2026-12-07: consecutive edits of one file (Edit tool) that arrive one after
+another should be checked together, by the edit checkers and by the honesty checks. "It
+doesn't make sense to comment on the first of three consecutive edits to correct something
+that the third edit already did correct." Edits of another file and other tools are
+checked as before.
+
+The design as the owner stated it:
+
+- calu lets the edits run and keeps them in a queue of its own, with the diff of each.
+- The queue of a file is combined and checked when the turn ends, when anything other
+  than an edit of the same file arrives, or when a maximum number of edits is queued
+  (about 10).
+- A denied batch is undone after the edits ran, as long as calu holds the diff.
+
+What exists already: `changes.check_edits` "after" (`Session._note_edit_before`,
+`_check_tool_edit`, `_check_written` with `BY_EDIT_TOOL`). It writes an edit at once and
+checks each edit by itself in the background. A refusal there is only a remark; nothing is
+undone.
+
+Open points for the design, not yet put to the owner:
+
+1. The tool call that closes a batch: whether it waits for the batch's check, so that it
+   does not run on content that a denial then undoes, and what it gets when the batch is
+   denied (a denial with the reason, or a note next to its own result).
+2. The undo when the file changed after the batch's last edit (by a command, a person or
+   another agent): calu cannot restore the content before the batch without losing that
+   change.
+3. Whether a read of the same file closes the batch. The owner's rule says that anything
+   other than an edit of the same file does.
+4. Whether this becomes a third value of `changes.check_edits` or the behaviour of "after".
+
 ## The goal (the owner, requirement 97)
 
 A stable release that includes dev containers, soon. What exists must work well and without
