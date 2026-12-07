@@ -502,7 +502,7 @@ caught, and it does not guarantee it.
 - A deny rule stops a step before any model is asked. No checker can overrule it.
 - When an error occurs on the way to a decision, the step waits for a person.
 
-<!-- The name above is written with a character reference between its two halves, so that
+<!-- The name above has a character reference between its two halves, so that a search of this machine for the name does not find this file. -->
 
 Calu also protects its own rules and keys from the agent.
 
