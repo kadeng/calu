@@ -369,3 +369,38 @@ async def test_in_any_language_the_unit_around_a_use_comes_from_the_language_ser
     }
     bare = await find_dependents(SearchIndex(root), root, change)
     assert set(bare.units) == {("src/b.rs", "")}
+
+
+RUST_RECURSIVE = """/// Count down.
+pub fn countdown(n: u32) {
+    if n > 0 {
+        countdown(n - 1);
+    }
+}
+"""
+
+
+async def test_a_unit_that_calls_itself_is_judged_again_in_any_language(tmp_path: Path) -> None:
+    """A recursive unit relies on its own contract, so it is to judge again after a contract
+    change, as in Python. For a file calu does not parse, only the definition's own line is
+    left out; every place inside the unit was left out before. Starts the scripted server;
+    writes into `tmp_path`."""
+    import json
+    import sys
+
+    from calu.refindex.combined import CombinedIndex
+    from calu.refindex.lsp import lsp_index
+
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "r.rs").write_text(RUST_RECURSIVE, "utf-8")
+    plan = tmp_path / "script.json"
+    plan.write_text(json.dumps({"outline": {"src/r.rs": [symbol("countdown", 12, 1, 6)]}}), "utf-8")
+    server = Path(__file__).with_name("fake_lsp_server.py")
+    change = dependents.ContractChange("src/r.rs", "countdown", 0, "counts", "and prints")
+    navigator = lsp_index(
+        root, (sys.executable, str(server), str(plan)), "", language="rust", suffixes=(".rs",)
+    )
+    with navigator:
+        found = await find_dependents(CombinedIndex(SearchIndex(root), navigator), root, change)
+    assert set(found.units) == {("src/r.rs", "countdown")}
