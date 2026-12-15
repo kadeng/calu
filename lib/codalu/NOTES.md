@@ -452,10 +452,18 @@ library puts conditions on the distribution of an MIT binary.
   owner's rule in `agent/records/notes/working-here.md` asks for the edit tools. Claude
   read that file only at the start of this part and has used the edit tools since.
 
+## 2026-12-15, final design
+
+The owner chose Neon's fourth draft as the base and accepted the corrections and
+the six decisions in `DESIGN_FINAL.md` §12. Use that file for implementation.
+`DESIGN.md` still holds the requirements (§2) and the parser measurements (§5.7).
+
+The owner pointed out that a comparator named `ByLength` shouldn't upload data
+even if its documentation says it does. Calu's default honesty rules now count
+the class name as part of the operation's name. The example in §4.4 uses
+`RemoteLoggingComparator` so the change affects the caller's honesty even
+when the comparator itself is honest.
+
 ## Open
 
-One point is open in `DESIGN.md` section 4: what codalu reads from dependencies in the
-first version. The same section lists Claude's proposals that the owner has not confirmed
-one by one. The items of section 5 are proposals, except those marked as decided. The time
-and memory of the index itself are not measured yet, because no facts are extracted so
-far. A different model is to review the concept next.
+Start with stage 0 in `DESIGN_FINAL.md` §11. We haven't measured the index yet.
