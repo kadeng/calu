@@ -1,0 +1,13 @@
+Let's go ahead with technology choices now. After that, I will have a different model go over the concept for weaknesses.
+
+---
+
+Agreed as recommended regarding 1 to 3, ( Rust parser per language, tree sitter maybe for future ones). For license, pick MIT for codalu. Don't limit yourself too much regarding licenses of used libraries, I will likely put calu under a more permissive license soon. Do not use AGPL or Affero licensed libs, though.
+
+---
+
+Toolchain: Into both, I also think we already have a rust toolchain, please keep the version intact. Please ensure the parsers are tested against real code, also test it on tricky scenarios to test out where it's limits are.
+
+---
+
+Commit
