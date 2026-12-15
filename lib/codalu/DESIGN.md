@@ -1,6 +1,7 @@
 # codalu: design
 
-Status: draft, requirements are still being collected (2026-12-15). Nothing is implemented.
+Status: the requirements are collected and the main technology choices are made
+(2026-12-15). Nothing is implemented.
 
 codalu answers one question for calu's code honesty feature: when the contract of a unit
 of code changed, which places in the project might use that unit and have to be judged
@@ -247,6 +248,16 @@ count by cause.
 
 R43. **The scans of third-party libraries are persisted.** They are expensive, and the
 libraries can be huge.
+
+R45. **Technology and licence.** The owner decided on 2026-12-15:
+
+- codalu is written in Rust.
+- codalu runs as a process of its own, not as an extension module of calu.
+- Each language gets a parser written in Rust. tree-sitter may serve future languages.
+- codalu is under the MIT licence.
+- The licences of the libraries that codalu uses are not to limit the choice much. calu
+  will probably get a more permissive licence soon. Libraries under the AGPL or another
+  Affero licence are not used.
 
 R37. **In the context of calu.** The aim is to enable calu. codalu need not be a
 solution that stands alone, even if that would be better.
@@ -846,8 +857,188 @@ one:
 
 ## 5. Technology
 
-Not decided. The requirements fix three points: Rust is a candidate (R22), the first index
-is in memory (R17), and a language server is used only where it is the best solution
-(R19). The discussion has to settle at least the parser, the way calu calls codalu, the
-form of the type oracle (D22), the native tools for the languages after TypeScript (R30,
-D33) and how prior art compares (SCIP indexers, stack graphs, Glean, Kythe).
+Status: proposed by Claude on 2026-12-15. The owner decided T1, T2, T5 and T15 (R45); the
+other items are proposals. Each item names the choice, the reason and the alternative. A
+fact marked "checked" was looked up on the web on 2026-12-15. Every other fact about a
+tool is from Claude's knowledge and has to be checked before the design relies on it. The
+development machine has no Rust toolchain at the moment.
+
+### 5.1 Language and process
+
+T1. *Decided (R45).* **Rust.** codalu is written in Rust (R22). The targets of R42 ask for an index of
+250,000 lines in under a second and under 100 MB. A parser in Python does not reach either
+number. calu's rule "Python first" has this one exception by the owner's decision. The
+part inside calu is a thin Python client.
+
+T2. *Decided (R45).* **codalu runs as a process of its own.** calu starts one `codalu serve` and talks to
+it over its standard input and output. The alternative is an extension module that calu
+imports (PyO3). The reasons for a process:
+
+- A fault in codalu or a query that uses too much memory does not stop `calu serve`, which
+  runs many sessions. calu starts codalu again. While it is away, every site is `unknown`
+  (D1).
+- codalu reads files that an agent writes. calu can run as root. A parser should not run
+  as root on such input, and a process of its own can run as the user of the session.
+- The operating system can limit the memory of a process (R42).
+- calu stays a pure Python package. codalu is a binary inside its own wheel, built with
+  maturin, as Ruff and uv are shipped. calu depends on that wheel.
+- The linter is the same binary, called as `codalu lint`.
+
+The core is a library crate, so an extension module can be added later. The process brings
+two costs: a protocol that has to be versioned, and a client in calu.
+
+T3. **The protocol is JSON-RPC 2.0, one JSON object per line.** The first exchange names
+the protocol version. The requests follow D25: open a checkout, refresh, blast radius,
+bindings of a unit, bindings of a file, a unit's contract parts, the outline of a file,
+the types and their hierarchy, lint, add facts, statistics. The Rust types of the messages
+generate a JSON Schema, and the Python client is checked against it.
+
+T4. **codalu writes no file.** It reads the checkout and the store of D41. What it wants
+persisted, it returns to calu, and calu writes it. The store can then be at a place that
+the session's user cannot write, while codalu runs as that user.
+
+### 5.2 Parsing and search
+
+T5. *Decided (R45).* **One parser per language, written in Rust, with a typed syntax
+tree.**
+
+| Input | Parser | State |
+|---|---|---|
+| Python | the parser crates of Ruff (`ruff_python_parser`, `ruff_python_ast`) | MIT. Not published as a library: crates.io has only old or vendored copies (checked). codalu would pin a revision of Ruff's repository as a git dependency |
+| TypeScript, JavaScript | oxc (`oxc_parser`, `oxc_semantic` for scopes) and `oxc_resolver` for imports | MIT. `oxc_resolver` is on crates.io and resolves `paths`, `extends` and project references of `tsconfig.json` (checked). The versions are below 1.0, so codalu pins them |
+| YAML | `saphyr-parser`, which gives the position of every value | Needed for `_target_` and its sibling keys (D16) |
+
+The usual choice for a tool with many languages is tree-sitter. Three reasons speak
+against it here. An adapter is code per language anyway (D27), so one parsing interface
+for all languages saves little. A typed tree lets the compiler check the code that
+extracts the facts, where tree-sitter gives node kinds as strings. And tree-sitter's
+parsers are generated C code, which would read agent-written input. tree-sitter stays the
+choice for a future language without a good parser in Rust (R45).
+
+Two risks come with the choice. The interface of Ruff's crates changes without notice, so
+only one module of codalu may touch it, and an update of the pinned revision is planned
+work. Astral, the maker of Ruff, was acquired in 2026 (checked, from one source); the
+licence stays MIT and a fork is possible.
+
+T6. **The base search runs on codalu's own index of words.** While it reads a file, codalu
+records the identifiers, the attribute names and the words in string literals. For files
+that are not code it records the words. A table maps each word to its files. Which files
+are read follows `.gitignore`, through the `ignore` crate of ripgrep. Documents such as
+Markdown are left out as long as R32 holds.
+
+### 5.3 The index
+
+T7. **The index is written by hand, without a framework for incremental computation.**
+D23 and D24 need only this: facts per file, three tables across files, and everything else
+computed per query. A framework such as salsa would track dependencies between derived
+values that codalu does not keep.
+
+- The facts of a file are immutable and are keyed by a hash of the content. Two worktrees
+  with the same content of a file share one record.
+- Names are interned, and references are 32-bit numbers. codalu keeps neither the syntax
+  tree nor the source text after it has extracted the facts.
+- The first build parses the files in parallel.
+- A query reads a snapshot of the index. An update replaces the snapshot.
+- A file whose extraction fails or panics is recorded as unreadable. Its sites are
+  `unknown`.
+
+T8. **Changed files are found by a walk before each query.** codalu compares size and
+modification time of every file and hashes the files that differ. For 10,000 files this
+should stay within the 100 ms of R42; a measurement has to confirm it. Notifications of
+the file system can speed this up later. They never replace the walk, because they can be
+lost.
+
+T9. **The store of dependency scans is a directory of files.** There is one file per
+package and version, in a compact binary format with a format version and a checksum. calu
+writes it with an atomic rename (T4). The data is written once and read whole, so a
+database adds nothing.
+
+T10. **The Python environment is read from its files.** codalu finds the installed
+packages from `pyvenv.cfg`, the `site-packages` directory, the `.pth` files and the
+`dist-info` directories. It starts no interpreter, because an interpreter runs code of the
+environment at its start.
+
+### 5.4 Tools outside codalu
+
+T11. **The tracer is a small Python package on `sys.monitoring`.** That interface exists
+since Python 3.12 and costs little for code that is not watched. calu switches the tracer
+on through the environment of a test run. The tracer writes records in lines of JSON, and
+calu hands them to codalu (D40). The tracer has to be importable in the project's
+environment, not in calu's.
+
+T12. **Tools with full type inference stay outside and are chosen later.** They serve the
+linter's fixes (R21) and the type oracle (D22). The first version has no oracle: a site
+that stays `unknown` goes to the model.
+
+| Tool | State | Use |
+|---|---|---|
+| basedpyright | calu's repository uses it as its language server | The type of one expression, through hover or inlay hints. Both give text that has to be parsed |
+| Pyrefly | 1.0 since May 2026 (checked) | `pyrefly infer` writes draft annotations for parameters, return types and element types of containers. Its makers say that every change needs a review (checked), which fits R21 |
+| ty | below 1.0 (checked) | Not yet |
+
+T13. **The languages after TypeScript go through native tools where these are better
+(R30, D33).** rust-analyzer is the candidate for Rust. For Kotlin, JetBrains' own language
+server reached alpha in 2026 (checked). Both are evaluated when their turn comes.
+
+### 5.5 Project
+
+T14. **Layout.** `lib/codalu/` is a Cargo workspace.
+
+| Path | Content |
+|---|---|
+| `crates/codalu-core` | Facts, tables, name resolution, the rule of D9, bindings, answers |
+| `crates/codalu-python`, `crates/codalu-typescript` | The adapters |
+| `crates/codalu-text` | Names in text, YAML, Hydra |
+| `crates/codalu-cli` | The binary `codalu`: `serve`, `lint`, and a query for the command line |
+| `tracer/` | The Python tracer |
+| `cases/` | The case corpus (T16) |
+
+The Python client lives in calu. The checks are `cargo fmt`, `cargo clippy` without
+warnings, the tests, and `cargo deny` for licences and known vulnerabilities. A file
+`rust-toolchain.toml` pins the compiler.
+
+T15. *Decided (R45).* **Licence.** codalu is under the MIT licence. This covers the
+crates, the binary and the tracer. The Python client inside calu is part of calu and has
+calu's licence. calu and codalu are separate programs that talk over a pipe (T2), so
+calu's GPL-2.0-only does not limit the libraries of codalu.
+
+- Libraries under MIT, BSD, ISC, Apache-2.0, MPL-2.0 and similar licences are used freely.
+- Libraries under the AGPL or another Affero licence are not used. `cargo deny` refuses
+  them.
+- A library under the GPL or the LGPL would put conditions on the distribution of the MIT
+  binary. Claude asks the owner before it adds one.
+- The stub files of Python's standard library (typeshed, Apache-2.0) may be shipped with
+  codalu if level 4 of P2 is built.
+
+T16. **Tests.**
+
+- A case corpus. Each case is a small project with the expected sites and answers. Every
+  rule of section 3 has cases, and every defect found later becomes one.
+- A comparison with traces. A mode of the tracer records every call between two units of
+  the project. On a real project with tests, no traced call may be `ruled out` by codalu.
+  calu's own repository is the first such project. This tests the guarantee of D1 on real
+  code without a hand-written expectation.
+- The same run gives the share of `unknown` answers for the target of R42.
+- Fuzzing of the adapters: no input makes codalu crash or hang.
+- Benchmarks for the numbers of R42, on calu's repository and on a generated project of
+  3 million lines.
+
+T17. **Prior art, and why codalu does not build on it.**
+
+| Work | What it is | Why not |
+|---|---|---|
+| Usage search of language servers | References as the type checker resolves them | R2 |
+| SCIP and LSIF indexers | An index file written by a batch run of a type checker per language | The same answers as the language server, slow to update, no third answer |
+| Stack graphs | Name resolution from facts per file, which is the structure of D23 | Names only, no types. The description language is hard to write. GitHub archived the repository on 2025-09-09 (checked) |
+| Glean, Kythe | Infrastructure for indexes of very large repositories | Batch indexers and a server; far more than a checkout needs |
+
+### 5.6 Decisions for the owner
+
+Decided on 2026-12-15 (R45): Rust, a process of its own, parsers in Rust per language, the
+MIT licence. Two points are open:
+
+1. The Rust toolchain has to be installed on the development machine or in the development
+   container.
+2. Before the build starts, a short experiment should confirm T5, T7 and T8 against R42:
+   parse calu's repository with the chosen parser, extract a first set of facts, and
+   measure time and memory.

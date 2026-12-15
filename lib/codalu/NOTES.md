@@ -369,8 +369,47 @@ Claude's reading: `__call__`, `with`, attribute hooks, `await` and constructors 
 sites by form, because no convention says what they do. Every other special method is
 left to calu's checkers. To confirm.
 
+## 2026-12-15, part 12: technology, first proposal
+
+The owner confirmed Claude's reading of the special methods by moving on, asked for the
+commit (b221f448) and opened the technology discussion. Afterwards a different model is to
+go over the concept for weaknesses.
+
+Claude checked the machine: no Rust toolchain is installed. calu is GPL-2.0-only, requires
+Python 3.14 and builds with `uv_build`.
+
+Claude looked these facts up on the web on 2026-12-15:
+
+- Ruff's parser crates are not published as a library; crates.io has old or vendored
+  copies. A vendored copy named `littrs-ruff-python-parser` exists.
+- `oxc_resolver` is on crates.io and handles `paths`, `extends` and project references of
+  `tsconfig.json`.
+- GitHub archived `github/stack-graphs` on 2025-09-09.
+- Pyrefly reached 1.0 in May 2026. `pyrefly infer` (earlier `autotype`) writes draft
+  annotations; its makers recommend a review of every change.
+- ty is below 1.0. One source says that Astral was acquired by OpenAI.
+- JetBrains' Kotlin language server reached alpha in 2026.
+
+The proposal is `DESIGN.md` section 5, items T1 to T17, with six decisions for the owner.
+
+## 2026-12-15, part 13: the owner's technology decisions
+
+- Agreed as recommended: Rust; a process of its own; a Rust parser per language, with
+  tree-sitter maybe for future ones.
+- The licence of codalu is MIT.
+- Claude is not to limit itself much regarding the licences of the libraries used. The
+  owner will likely put calu under a more permissive licence soon.
+- Libraries under the AGPL or an Affero licence are not used.
+
+The owner did not answer two points: where the Rust toolchain is installed, and whether an
+experiment confirms the parser and index choices against the targets before the build.
+
+Claude added: it asks before it adds a library under the GPL or LGPL, because such a
+library puts conditions on the distribution of an MIT binary.
+
 ## Open
 
 One point is open in `DESIGN.md` section 4: what codalu reads from dependencies in the
 first version. The same section lists Claude's proposals that the owner has not confirmed
-one by one. Technology has not been discussed.
+one by one. Section 5.6 has the two open points of the technology discussion. The other
+items of section 5 are proposals, except those marked as decided.
