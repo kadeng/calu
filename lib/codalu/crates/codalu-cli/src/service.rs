@@ -1,5 +1,16 @@
-//! Read-only checkout snapshots and the standalone JSON-RPC client interface.
+//! Own checkout snapshots for a command or a long-lived stdio worker.
+//!
+//! An editor may ask about A and C after replacing A with B and then C.
+//! Keep every acquired version until its last release. An overlay changes
+//! only the supplied paths. A refresh reads the checkout again. Queries use
+//! the exact versions named by the client, including their coverage gaps.
+//!
+//! The worker can read hidden and ignored files and explicit dependency
+//! roots. It neither writes project files nor runs the code it indexes.
+//! The CLI writes JSON results to stdout. Parser diagnostics may reach stderr.
+
 mod dependencies;
+mod layout;
 use codalu_core::{
     Facts, digest,
     resolve::{File, View},
@@ -14,7 +25,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// A request failure fit to report as a JSON-RPC error or a CLI diagnostic.
 type Result<T> = std::result::Result<T, String>;
+/// Standing limits returned alongside results even if every file parsed successfully.
 const LIMITS: &[&str] = &[
     "experimental tracking only",
     "dynamic names and generated code",
@@ -25,8 +38,26 @@ const LIMITS: &[&str] = &[
     "unsupported languages and macros",
 ];
 
-/// Extract Hydra targets and preserve a key path even when interpolation fails.
+/// Find Hydra `_target_` entries and sibling argument names in YAML.
+/// Keep unresolved interpolations as gaps. Syntax failures use current
+/// word hits. Searching the source for decoded scalar text can misplace
+/// repeated or escaped values.
+///
+/// Args:
+/// - `text`: Decoded YAML document.
+///
+/// Returns:
+/// A module with target sites and gaps, or word hits on a parse error.
 fn yaml(text: &str) -> Facts {
+    /// Collect targets below a value. Key paths include sequence indices.
+    /// Use the cursor as a search hint for the next textual occurrence.
+    ///
+    /// Args:
+    /// - `f`: Destination for target sites and gaps.
+    /// - `v`: Current mapping, sequence or scalar.
+    /// - `path`: Parent key path, empty at the document root.
+    /// - `text`: Original decoded document.
+    /// - `cursor`: Byte from which to search for the next scalar.
     fn visit(f: &mut Facts, v: &V, path: &str, text: &str, cursor: &mut usize) {
         if let Some(obj) = v.as_object() {
             for (k, x) in obj {
@@ -62,11 +93,19 @@ fn yaml(text: &str) -> Facts {
     }
     f
 }
+/// Select files eligible for indexing before opening them.
+///
+/// Args:
+/// - `p`: Candidate file path.
+///
+/// Returns:
+/// True for a case-sensitive extension that has an adapter.
 fn supported(p: &Path) -> bool {
     matches!(
         p.extension().and_then(|e| e.to_str()),
         Some(
-            "py" | "pyi"
+            "rs" | "py"
+                | "pyi"
                 | "ts"
                 | "tsx"
                 | "js"
@@ -80,14 +119,32 @@ fn supported(p: &Path) -> bool {
         )
     )
 }
+/// Name a file before assigning its project prefix. Package initializers
+/// name their parent directory. Rust uses the crate mapping.
+///
+/// Args:
+/// - `p`: Path relative to the applicable import root.
+///
+/// Returns:
+/// Dotted import name or file stem.
 fn module(p: &str) -> String {
+    if p.ends_with(".rs") {
+        return codalu_rust::module(p);
+    }
     let n = p.rsplit_once('.').map_or(p, |x| x.0);
     n.strip_suffix("/__init__").unwrap_or(n).replace('/', ".")
 }
+/// Reusable syntax keyed by dialect and raw content digest. A checkout's
+/// paths, resolved links and review settings must never be shared by this key.
 type Pool = Map<(String, String), Arc<Facts>>;
 
-/// Include declaration mode in the key. Parser and extractor versions are
-/// fixed for the lifetime of this worker.
+/// Separate syntax cache entries that require different parser settings.
+///
+/// Args:
+/// - `path`: Source path with its extension.
+///
+/// Returns:
+/// Parser dialect key that distinguishes TypeScript declarations from source.
 fn dialect(path: &str) -> String {
     if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") {
         return format!("d.{}", path.rsplit('.').next().unwrap());
@@ -95,7 +152,20 @@ fn dialect(path: &str) -> String {
     path.rsplit('.').next().unwrap_or("").to_owned()
 }
 
-/// Share only syntax, keeping module names and judgement scope local.
+/// Index the supplied contents without opening the path. Reuse whole
+/// files only for an unchanged path and settings. Otherwise share syntax
+/// alone. Decoding and syntax failures and caught parser panics leave
+/// word hits and a gap. A panic hook can emit a diagnostic.
+///
+/// Args:
+/// - `path`: Path selecting the parser and provisional module name.
+/// - `data`: Exact source bytes.
+/// - `old`: Previous file at this path under the same settings, if any.
+/// - `review`: Whether the source is in judgement scope.
+/// - `pool`: Syntax cache from live views.
+///
+/// Returns:
+/// The indexed file with content identity and any syntax gaps.
 fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool) -> File {
     let hash = digest(data);
     if let Some(old) = old
@@ -111,6 +181,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
             module: module(path),
             links: Map::new(),
             star_exports: Map::new(),
+            is_test: false,
             review,
             facts: facts.clone(),
             hash,
@@ -123,7 +194,9 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
                 Err(e) => Facts::broken(&String::from_utf8_lossy(data), format!("{e:?}")),
             }
         } else if let Ok(text) = std::str::from_utf8(data) {
-            if path.ends_with(".yaml") || path.ends_with(".yml") {
+            if path.ends_with(".rs") {
+                codalu_rust::extract(text)
+            } else if path.ends_with(".yaml") || path.ends_with(".yml") {
                 yaml(text)
             } else {
                 codalu_typescript::extract(text, Path::new(path))
@@ -137,12 +210,14 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
         module: module(path),
         links: Map::new(),
         star_exports: Map::new(),
+        is_test: false,
         review,
         facts: Arc::new(facts),
         hash,
     }
 }
-/// A disk fingerprint. Overlay files never carry one, even if their paths exist.
+/// Metadata used to decide when a disk read can be skipped. An overlay
+/// has no stamp for an edited path, even if the file exists on disk.
 #[derive(Clone, PartialEq)]
 struct Stamp {
     length: u64,
@@ -151,6 +226,13 @@ struct Stamp {
     identity: (u64, u64, i64, i64),
 }
 impl Stamp {
+    /// Read the metadata needed to detect a change without following a final symlink.
+    ///
+    /// Args:
+    /// - `path`: Disk path to the regular file.
+    ///
+    /// Returns:
+    /// A disk fingerprint or an I/O error for unavailable metadata or non-files.
     fn read(path: &Path) -> io::Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -166,28 +248,46 @@ impl Stamp {
         })
     }
 }
+/// A view plus the checkout identity, settings and disk observations needed
+/// to derive its successor. The ID identifies contents, not an individual
+/// acquisition. Scan timings and stamps may differ for the same ID.
 struct Snapshot {
     stamps: Map<String, Stamp>,
     scanned: SystemTime,
     root: PathBuf,
     settings: V,
-    index: View,
+    id: String,
+    index: Arc<View>,
     elapsed: u128,
 }
+/// Check a required string parameter before using it.
+///
+/// Args:
+/// - `p`: JSON object with the request parameters.
+/// - `key`: Required field name.
+///
+/// Returns:
+/// Borrowed string or an error naming the field.
 fn string<'a>(p: &'a V, key: &str) -> Result<&'a str> {
     p[key]
         .as_str()
         .ok_or_else(|| format!("missing string {key}"))
 }
-fn selected(settings: &V, key: &str, path: &str) -> bool {
-    settings[key].as_array().is_none_or(|a| {
-        a.iter()
-            .filter_map(V::as_str)
-            .any(|s| Path::new(path).starts_with(s))
-    })
-}
 impl Snapshot {
-    /// Snapshot files from disk or patch an existing view entirely in memory.
+    /// Open, refresh or overlay a checkout without changing the base.
+    /// Disk scans include hidden and ignored files but skip Git metadata and
+    /// symlinks. An overlay changes only the supplied sources in memory.
+    /// Either may read configured dependency directories outside the checkout.
+    /// No project code runs and no files are written.
+    ///
+    /// Args:
+    /// - `p`: Open settings or view options. Omit `files` for a disk refresh.
+    /// - `base`: Prior snapshot for a refresh or overlay, absent on a fresh open.
+    /// - `pool`: Reusable syntax from other snapshots.
+    ///
+    /// Returns:
+    /// The content ID and snapshot. Invalid paths or settings fail the request.
+    /// Per-file read and parse failures remain visible as coverage gaps.
     fn read(p: &V, base: Option<&Self>, pool: &Pool) -> Result<(String, Self)> {
         let start = Instant::now();
         let mut scanned = SystemTime::now();
@@ -203,31 +303,11 @@ impl Snapshot {
             }
             (
                 path,
-                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"idioms":p["idioms"],"packages":p["packages"]}),
+                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"test_roots":p["test_roots"],"projects":p["projects"],"exclude":p["exclude"],"preserving_decorators":p["preserving_decorators"],"idioms":p["idioms"],"packages":p["packages"]}),
             )
         };
-        for k in ["analysis", "judgement", "search_roots", "source_roots"] {
-            if !settings[k].is_null()
-                && !settings[k]
-                    .as_array()
-                    .is_some_and(|a| a.iter().all(V::is_string))
-            {
-                return Err(format!("{k} must be a list of paths"));
-            }
-        }
+        let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
-        if let Some(prefixes) = settings["analysis"].as_array() {
-            for prefix in prefixes.iter().filter_map(V::as_str) {
-                if Path::new(prefix)
-                    .components()
-                    .any(|c| !matches!(c, Component::Normal(_)))
-                {
-                    return Err(format!(
-                        "analysis scope must be checkout-relative: {prefix}"
-                    ));
-                }
-            }
-        }
         let mut files = if let Some(overlay) = p.get("files").filter(|_| base.is_some()) {
             let previous = base.ok_or("overlay requires base")?;
             let mut files = previous.index.files.clone();
@@ -248,7 +328,7 @@ impl Snapshot {
                     || !supported(Path::new(path))
                     || path.starts_with("@deps/")
                     || path.split('/').any(|p| matches!(p, "" | ".git" | "."))
-                    || !selected(&settings, "analysis", path)
+                    || !layout.includes(Path::new(path), false)
                 {
                     return Err(format!("invalid overlay path {path}"));
                 }
@@ -258,13 +338,7 @@ impl Snapshot {
                     files.remove(path);
                 } else {
                     let data = value.as_str().ok_or("expected source or null")?.as_bytes();
-                    let file = parse(
-                        path,
-                        data,
-                        files.get(path),
-                        selected(&settings, "judgement", path),
-                        pool,
-                    );
+                    let file = parse(path, data, files.get(path), layout.reviews(path), pool);
                     files.insert(path.clone(), file);
                 }
             }
@@ -272,19 +346,14 @@ impl Snapshot {
         } else {
             let mut paths = vec![];
             let filter_root = root.clone();
-            let only = settings["analysis"].clone();
+            let filter = layout.clone();
             for entry in ignore::WalkBuilder::new(&root)
                 .standard_filters(false)
                 .follow_links(false)
                 .filter_entry(move |e| {
                     let rel = e.path().strip_prefix(&filter_root).unwrap_or(e.path());
                     e.file_name() != ".git"
-                        && only.as_array().is_none_or(|paths| {
-                            paths
-                                .iter()
-                                .filter_map(V::as_str)
-                                .any(|s| rel.starts_with(s) || Path::new(s).starts_with(rel))
-                        })
+                        && filter.includes(rel, e.file_type().is_some_and(|t| t.is_dir()))
                 })
                 .build()
             {
@@ -296,9 +365,7 @@ impl Snapshot {
                             .unwrap()
                             .to_str()
                             .ok_or("non-UTF8 path")?;
-                        if selected(&settings, "analysis", path) {
-                            paths.push(path.to_string());
-                        }
+                        paths.push(path.to_string());
                     }
                     Err(e) => gaps.push(json!({"io":e.to_string()})),
                     _ => {}
@@ -329,7 +396,7 @@ impl Snapshot {
                             &path,
                             &data,
                             base.and_then(|v| v.index.files.get(&path)),
-                            selected(&settings, "judgement", &path),
+                            layout.reviews(&path),
                             pool,
                         );
                         Ok((stamp, file))
@@ -349,20 +416,7 @@ impl Snapshot {
             }
             files
         };
-        for (path, file) in &mut files {
-            if let Some(short) = settings["source_roots"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(V::as_str)
-                .filter_map(|root| Path::new(path).strip_prefix(root).ok()?.to_str())
-                .min_by_key(|s| s.len())
-            {
-                file.module = module(short);
-            }
-        }
-        dependencies::python(&mut files, &settings, &mut gaps, pool)?;
-        codalu_typescript::link_modules(&mut files);
+        layout.prepare(&root, &settings, &mut files, &mut gaps, pool)?;
         let mut hasher = blake3::Hasher::new();
         hasher.update(json!([root, settings, gaps]).to_string().as_bytes());
         for (path, f) in &files {
@@ -372,9 +426,60 @@ impl Snapshot {
                 .update(f.hash.as_bytes());
         }
         let id = hasher.finalize().to_hex().to_string();
+        if let Some(previous) = base
+            && previous.id == id
+        {
+            return Ok((
+                id.clone(),
+                Self {
+                    id,
+                    stamps,
+                    scanned,
+                    root,
+                    settings,
+                    index: previous.index.clone(),
+                    elapsed: start.elapsed().as_micros(),
+                },
+            ));
+        }
+        // A body edit cannot redirect an import. Reuse per-file links unless
+        // the module set, specifiers or exported names changed.
+        let relink = base.is_none_or(|old| {
+            old.index.files.len() != files.len()
+                || files.iter().any(|(path, f)| {
+                    old.index.files.get(path).is_none_or(|prev| {
+                        prev.module != f.module
+                            || f.hash != prev.hash
+                                && (prev.facts.specifiers != f.facts.specifiers
+                                    || prev.facts.exports != f.facts.exports
+                                    || prev.facts.export_all != f.facts.export_all)
+                    })
+                })
+        });
+        if relink || !settings["projects"].is_null() {
+            codalu_typescript::link_modules(&mut files);
+        } else if let Some(old) = base {
+            for (path, f) in &mut files {
+                if f.hash != old.index.files[path].hash {
+                    f.links = old.index.files[path].links.clone();
+                    f.star_exports = old.index.files[path].star_exports.clone();
+                }
+            }
+        }
+        layout.link(&mut files, &mut gaps);
         let mut index = match base {
             Some(previous) => previous.index.refresh(files, gaps),
-            None => View::build(files, gaps),
+            None => View::build(
+                files,
+                gaps,
+                settings["preserving_decorators"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(V::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+            ),
         };
         index.idioms.clear();
         if !settings["packages"].is_null() {
@@ -391,31 +496,51 @@ impl Snapshot {
             }
         }
         Ok((
-            id,
+            id.clone(),
             Self {
+                id,
                 stamps,
                 scanned,
                 root,
                 settings,
-                index,
+                index: Arc::new(index),
                 elapsed: start.elapsed().as_micros(),
             },
         ))
     }
 }
 
+/// Private state of one worker. Equal content IDs share a snapshot and
+/// have separate acquisition counts. Process exit drops all handles.
 #[derive(Default)]
 struct Server {
     views: Map<String, Snapshot>,
     handles: Map<String, usize>,
 }
 impl Server {
+    /// Verify that a view still has an outstanding handle.
+    ///
+    /// Args:
+    /// - `id`: Content ID issued by this worker.
+    ///
+    /// Returns:
+    /// Borrowed snapshot, or an error for unknown and released IDs.
     fn get(&self, id: &str) -> Result<&Snapshot> {
         self.views
             .get(id)
             .ok_or_else(|| format!("unknown or released view {id}"))
     }
-    /// Execute one request. No query can mutate the facts behind an existing handle.
+    /// Execute one command. Only open and view read checkout or dependency
+    /// files. Each success acquires a handle. Release drops one. Queries
+    /// leave the stored facts and handle counts unchanged.
+    ///
+    /// Args:
+    /// - `method`: Worker method name.
+    /// - `p`: Parameters for this method, excluding the JSON-RPC envelope.
+    ///
+    /// Returns:
+    /// Payload with applicable gaps, including both versions for comparisons.
+    /// Bad inputs, stale views and cross-checkout comparisons return errors.
     fn request(&mut self, method: &str, p: &V) -> Result<V> {
         if method == "scan" {
             // Scan installed sources in bounded batches without building a project view.
@@ -464,7 +589,13 @@ impl Server {
             let (id, v) = Snapshot::read(p, base, &pool)?;
             let result = json!({"view":id,"files":v.index.files.len(),"units":v.index.defs.len(),"build_us":v.elapsed,"coverage_gaps":v.index.gaps,"limits":LIMITS});
             *self.handles.entry(id.clone()).or_default() += 1;
-            self.views.entry(id).or_insert(v);
+            // The same immutable facts may now have fresher disk stamps.
+            // A synthetic overlay must not replace an equivalent disk scan.
+            if p.get("files").is_none() {
+                self.views.insert(id, v);
+            } else {
+                self.views.entry(id).or_insert(v);
+            }
             return Ok(result);
         }
         let id = p["view"]
@@ -504,14 +635,14 @@ impl Server {
                 v.changes(&prev.index)
             }
             "stats" => {
-                json!({"files":v.files.len(),"units":v.defs.len(),"build_us":snap.elapsed,"sites":v.files.values().map(|f|f.facts.sites.len()).sum::<usize>(),"obligations":v.obligations.len()})
+                json!({"files":v.files.len(),"units":v.defs.len(),"build_us":snap.elapsed,"sites":v.files.values().map(|f|f.facts.sites.len()).sum::<usize>(),"obligations":v.obligation_count()})
             }
             "types" => json!({"types":v.bases.as_ref()}),
             "unit" => json!({"definition":v.describe(&target()?)}),
             "outline" => {
                 let path = string(p, "path")?;
                 let f = v.files.get(path).ok_or("unknown file")?;
-                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units})
+                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
             }
             "bindings" => {
                 let name = p.get("target").map(|_| target()).transpose()?;
@@ -639,7 +770,17 @@ impl Server {
         Ok(data)
     }
 }
-/// Run a single CLI query or a line-delimited JSON-RPC session on stdin/stdout.
+/// Run a one-shot command or a line-oriented stdio worker. Schema prints
+/// the request schema. Serve reads stdin until EOF, flushing replies to
+/// stdout. Other commands index the requested files and print JSON.
+/// Indexing can read dependency directories outside the checkout.
+///
+/// Args:
+/// - `args`: Command-line arguments after the executable name.
+///
+/// Returns:
+/// Success or a diagnostic for CLI, query or stream failures. In server
+/// mode individual request failures produce error replies.
 pub fn run(args: &[String]) -> Result<()> {
     if args == ["schema"] {
         println!(

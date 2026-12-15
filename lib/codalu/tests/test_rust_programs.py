@@ -106,6 +106,36 @@ fn main() { local::save(); backup(); }
             review, target, [("crate.backup", "reaches"), ("crate.main", "ruled_out")]
         )
 
+    def test_module_path_and_local_value_use_separate_namespaces(self):
+        """Compile-time paths survive a same-name value in all four temporary workers.
+
+        The grouped import binds the module as codec. Only the dotted call
+        dispatches on the local value. No fixture code runs.
+        """
+        files = {
+            "src/lib.rs": "mod codec; mod client;",
+            "src/codec.rs": "pub fn encode() -> i32 { 1 }",
+            "src/client.rs": """use crate::codec::{self};
+struct Other;
+impl Other { fn encode(&self) -> i32 { 3 } }
+pub fn call() -> i32 {
+    let codec = Other;
+    codec::encode() + codec.encode()
+}
+""",
+        }
+        target = "crate.codec.encode"
+        method = "crate.client.Other.encode"
+        owner = "crate.client.call"
+        review = self.compare(
+            files, {"src/codec.rs": "pub fn encode() -> i32 { 2 }"}, [target, method], inspect=[owner]
+        )
+        for name, expected in [(target, ["reaches", "ruled_out"]), (method, ["ruled_out", "reaches"])]:
+            calls = review.sites(name, owner=owner, kind="call")
+            self.assertEqual([site["answer"] for site in calls], expected)
+        callees = review.callees[owner]["callees"]
+        self.assertEqual([[d["id"] for d in site["definitions"]] for site in callees], [[target], [method]])
+
     def test_grouped_use_with_module_alias(self):
         """Both a renamed function and a renamed module expose the same function."""
         files = {

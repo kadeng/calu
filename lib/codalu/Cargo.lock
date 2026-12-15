@@ -134,6 +134,7 @@ dependencies = [
  "blake3",
  "codalu-core",
  "codalu-python",
+ "codalu-rust",
  "codalu-typescript",
  "ignore",
  "rayon",
@@ -150,6 +151,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "compact_str",
+ "rayon",
  "serde",
  "serde_json",
 ]
@@ -162,6 +164,15 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
+]
+
+[[package]]
+name = "codalu-rust"
+version = "0.0.0"
+dependencies = [
+ "codalu-core",
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]

@@ -1,89 +1,165 @@
-//! Per-file facts and resolution for one immutable checkout view.
+//! Index syntax once and resolve names separately for each checkout.
+//!
+//! An import can start pointing elsewhere while the importing file keeps the
+//! same bytes. Language adapters build [Facts] from decoded source. The worker
+//! assigns each file a module and links its imports. [resolve::View] combines
+//! those files to answer queries for one version of the checkout.
+//!
+//! All spans are half-open byte ranges in the same UTF-8 buffer. Adapters
+//! must keep offsets and table indices within `u32`. The core reads no files
+//! and never executes the code it describes.
+
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 pub mod resolve;
 
-/// Hash bytes for content and view identities.
+/// Identify a byte sequence independently of its file name.
+///
+/// Args:
+/// - `bytes`: Exact bytes to hash, including any encoding marker.
+///
+/// Returns:
+/// The 64 lower-case hexadecimal digits of the BLAKE3 digest.
 pub fn digest(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// A definition relative to the importable module. Offsets count decoded UTF-8 bytes.
+/// One reviewable declaration. Names include lexical parents, e.g. `Circle.draw`.
+/// The module has the empty name. Missing syntax leaves empty fields, so an
+/// empty signature doesn't imply zero parameters.
 #[derive(Default, Debug, Serialize, Clone)]
 pub struct Unit {
+    /// File-local name with a numeric suffix for repeated declarations.
     pub name: String,
+    /// Adapter tag such as `module`, `class` or `function`.
     pub kind: &'static str,
+    /// First byte of the declaration, including any attached decorators.
     pub start: u32,
+    /// First byte after the declaration.
     pub end: u32,
+    /// Declaration header extracted by the adapter, without the body.
     pub signature: String,
+    /// Documentation attached to this declaration, including any retained markup.
     pub doc: String,
+    /// Written bases, implemented interfaces or traits in adapter order.
     pub bases: Vec<String>,
+    /// Declared result type before applying any wrapper.
     pub returns: String,
-    /// A language-wide promise such as Python iteration has no per-use sites.
+    /// Language contract to check once per implementation, e.g. iteration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub convention: Option<String>,
+    /// Parameter names and type spellings in declaration order. A type can be empty.
     pub params: Vec<(String, String)>,
-    /// The actual return annotation stays in the contract, even if a wrapper hides it.
+    /// Written decorators. An unfamiliar wrapper can invalidate the declared result type.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
-    /// Overload signatures share their callers with the implementation.
+    /// Earlier signatures merged into this declaration in source order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub overloads: Vec<Unit>,
+    /// Whether the next same-name definition can absorb this signature.
     #[serde(skip)]
     pub overload: bool,
+    /// Own-text digest after [`Facts::finish`]. Includes documentation and child names.
     pub hash: String,
 }
 
-/// A callback can have its own parameters without being a separate review unit.
+/// Index into the owning file. A lambda can introduce parameters without
+/// becoming a review unit of its own.
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum Scope {
+    /// Look up names in `Facts::units` at this index.
     Unit(u32),
+    /// Look up names in `Facts::local_scopes` at this index.
     Local(u32),
 }
 
-/// A possible use. The owner indexes Facts.units.
+/// What the syntax alone guarantees about the name before a member.
+/// Where a language allows both meanings, leave the choice to lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The spelling can denote either a namespace or a receiver.
+    Unspecified,
+    /// A module or type path such as Rust `codec::encode`.
+    Path,
+    /// A method on a value such as Rust `codec.encode()`.
+    Method,
+}
+
+/// One possible use. Its destination can differ between views and may remain
+/// unknown in both.
 #[derive(Debug, PartialEq)]
 pub struct Site {
+    /// Index of the unit to review if this use matters.
     pub owner: usize,
-    /// Lexical lookup scope. A class body uses class locals while executing in its parent.
+    /// Where lookup starts. Class bodies and lambdas can differ from `owner`.
     pub scope: Scope,
+    /// Which namespace can supply this site, when syntax distinguishes them.
+    pub access: Access,
+    /// First byte of the expression or token that supplies the evidence.
     pub start: u32,
+    /// First byte after that expression or token.
     pub end: u32,
+    /// Operation such as `call`, `read`, `store`, `return` or a fallback `text` hit.
     pub kind: &'static str,
+    /// Lookup expression, possibly normalized by the adapter.
     pub expr: compact_str::CompactString,
+    /// Call arguments in source order. For a typed assignment or return, element
+    /// zero holds the expected type. A store uses that slot for its destination.
     pub args: Vec<String>,
 }
 
-/// One file's syntax facts, independent of its path.
+/// Syntax retained for one decoded file. Keys for local declarations include
+/// the lexical scope and omit the module. Keep the tables together because
+/// scopes, sites and owners refer to each other by index.
 #[derive(Debug, Default)]
 pub struct Facts {
+    /// Offsets of LF bytes. Count preceding entries to get a zero-based line.
     pub newlines: Vec<u32>,
+    /// Final spelling to indices in `sites`, in insertion order.
     pub uses: std::collections::HashMap<String, Vec<u32>>,
+    /// Module at index zero, then each declaration before its children.
     pub units: Vec<Unit>,
+    /// Candidate uses, including implicit operations and unresolved text hits.
     pub sites: Vec<Site>,
+    /// Names of expression scopes, indexed by [`Scope::Local`].
     pub local_scopes: Vec<String>,
+    /// Scoped name to raw destination. An empty destination means lookup is ambiguous.
     pub imports: BTreeMap<String, String>,
-    /// JS import spellings retain both the module specifier and the export name.
-    /// Their destination depends on which files are present in a particular view.
+    /// JavaScript binding to (module specifier, export name). Linking needs the view.
     pub specifiers: BTreeMap<String, (String, String)>,
+    /// Names the adapter saw exported explicitly.
     pub exports: BTreeSet<String>,
+    /// Module specifiers from wildcard re-exports in source order.
     pub export_all: Vec<String>,
-    /// Other destinations of a conditional import. They retain search spellings.
+    /// Possible import targets when one spelling has several bindings.
     pub alternatives: BTreeMap<String, Vec<String>>,
+    /// Simple assignments that may forward a reference under another name.
     pub value_aliases: BTreeMap<String, String>,
+    /// Candidate types by scoped name. `?` means unknown. A leading `=` records
+    /// a value to resolve later, optionally preceded by its scope and a NUL.
     pub types: BTreeMap<String, Vec<String>>,
-    /// Upper bounds of type parameters, indexed by lexical name.
+    /// Upper bound of each type parameter by scoped name.
     pub type_bounds: BTreeMap<String, String>,
-    /// Concrete types selected in a unit, including class patterns and instanceof.
+    /// Types selected by tests or patterns, keyed by (owner index, operand).
     pub guards: BTreeMap<(usize, String), Vec<String>>,
-    /// Classes whose index signatures or fallback hooks permit arbitrary members.
+    /// Classes with an index signature or fallback for missing members.
     pub dynamic: BTreeSet<String>,
+    /// Offset of an explicit type claim by scoped name, for diagnostics and evidence.
     pub claims: BTreeMap<String, u32>,
+    /// Reasons this file can't support a complete answer, even when no sites match.
     pub gaps: Vec<String>,
+    /// Pairs of byte offset and diagnostic text from the adapter.
     pub lint: Vec<(u32, String)>,
 }
 
-/// Join a qualified name, allowing an empty module or scope.
+/// Build one qualified name without introducing empty components.
+///
+/// Args:
+/// - `scope`: Enclosing module or lexical name, possibly empty.
+/// - `name`: Local name or dotted suffix, possibly empty.
+///
+/// Returns:
+/// Both components joined with a dot, or the nonempty side when either is empty.
 pub fn join(scope: &str, name: &str) -> String {
     if scope.is_empty() {
         name.into()
@@ -95,8 +171,18 @@ pub fn join(scope: &str, name: &str) -> String {
 }
 
 impl Facts {
-    /// Hash only a unit's own source. Keep nested declaration names in the parent
-    /// so adding, removing or renaming a definition still changes its namespace.
+    /// Separate each declaration's own changes from edits inside its children.
+    /// A parent's digest includes its documentation, own source and direct
+    /// children's names. A body edit confined to a child leaves it unchanged.
+    ///
+    /// Declarations must follow nesting order. Crossing spans can't reliably
+    /// separate a child's text. Out-of-range offsets can panic.
+    ///
+    /// Args:
+    /// - `text`: Original UTF-8 source from which all ranges were taken.
+    ///
+    /// Returns:
+    /// The same file facts with final own-text hashes on all units.
     pub fn finish(mut self, text: &str) -> Self {
         let mut children = vec![Vec::new(); self.units.len()];
         let mut stack = vec![0];
@@ -129,7 +215,13 @@ impl Facts {
         self
     }
 
-    /// Start a file with a top-level owner at index zero.
+    /// Set up the top-level owner and line offsets before parsing a file.
+    ///
+    /// Args:
+    /// - `text`: Decoded UTF-8 source with byte length representable as `u32`.
+    ///
+    /// Returns:
+    /// Facts with a single module at index zero spanning the entire buffer.
     pub fn new(text: &str) -> Self {
         Self {
             newlines: text.match_indices('\n').map(|(i, _)| i as u32).collect(),
@@ -142,7 +234,16 @@ impl Facts {
             ..Self::default()
         }
     }
-    /// Record a definition. Preserve distinct overloads and accessors.
+    /// Give the declaration a stable local ID. Consecutive signatures of the
+    /// same overload set belong to one unit. Other duplicates get the first
+    /// free suffix starting at `#2`. Call [`Facts::finish`] after the last definition.
+    ///
+    /// Args:
+    /// - `unit`: Declaration in source order with a name relative to this file.
+    /// - `source`: Original decoded text. An invalid declaration range can panic.
+    ///
+    /// Returns:
+    /// Index of the new unit or the existing slot for this overload set.
     pub fn define(&mut self, mut unit: Unit, source: &str) -> usize {
         // Implementations and overload signatures are adjacent in both languages.
         // Stubs with no implementation keep their final signature as the main unit.
@@ -169,7 +270,13 @@ impl Facts {
         self.units.push(unit);
         self.units.len() - 1
     }
-    /// Record a scoped import or alias. Rebinding makes its destination ambiguous.
+    /// Record an import that can affect name lookup. Repeating the same
+    /// destination is harmless. Conflicting paths clear the unique binding
+    /// and retain alternatives for reverse lookups.
+    ///
+    /// Args:
+    /// - `key`: Scoped name introduced by the import.
+    /// - `dest`: Raw destination before linking this file into a view.
     pub fn alias(&mut self, key: String, dest: String) {
         let prior = self
             .imports
@@ -185,8 +292,13 @@ impl Facts {
             }
         }
     }
-    /// Remember the narrowing for the entire unit. We never exclude a site just
-    /// because it occurs outside a branch whose condition we recognize.
+    /// Retain a possible narrowing for the whole unit. A guard alone can't
+    /// exclude uses elsewhere in the same unit.
+    ///
+    /// Args:
+    /// - `owner`: Index of the affected review unit.
+    /// - `operand`: Expression tested by the guard.
+    /// - `ty`: Type spelling selected by this branch.
     pub fn guard(&mut self, owner: usize, operand: &str, ty: &str) {
         self.guards
             .entry((owner, operand.into()))
@@ -194,14 +306,28 @@ impl Facts {
             .push(ty.into());
     }
 
-    /// Record one possible declared type or assignment, with ? denoting uncertainty.
+    /// Add evidence for a variable or field, keeping each distinct possibility once.
+    ///
+    /// Args:
+    /// - `key`: Scoped name of the variable or field.
+    /// - `value`: Type, deferred expression prefixed by `=`, or `?` for unknown.
     pub fn bind(&mut self, key: String, value: String) {
         let types = self.types.entry(key).or_default();
         if !types.contains(&value) {
             types.push(value);
         }
     }
-    /// Record the use and any argument expressions without retaining the source buffer.
+    /// Register one possible use so reverse lookups can find it by its final
+    /// spelling. The owner supplies the initial lookup scope. Adapters can
+    /// refine the scope and access form on the appended site.
+    ///
+    /// Args:
+    /// - `owner`: Index of the review unit responsible for the use.
+    /// - `start`: First byte of the evidence in decoded source.
+    /// - `end`: First byte after the evidence.
+    /// - `kind`: Operation represented by this site, such as `call` or `read`.
+    /// - `expr`: Expression used for lookup.
+    /// - `args`: Arguments or operation-specific evidence as described on [Site].
     pub fn site(
         &mut self,
         owner: usize,
@@ -218,6 +344,7 @@ impl Facts {
         self.sites.push(Site {
             owner,
             scope: Scope::Unit(owner as u32),
+            access: Access::Unspecified,
             start,
             end,
             kind,
@@ -225,7 +352,14 @@ impl Facts {
             args,
         });
     }
-    /// Add a lexical scope for an expression, retaining its enclosing owner.
+    /// Give a nested expression its own bindings without creating a review unit.
+    ///
+    /// Args:
+    /// - `parent`: Lexical name containing the expression.
+    /// - `offset`: Start byte used to distinguish siblings.
+    ///
+    /// Returns:
+    /// Fresh scope index valid only in these facts.
     pub fn local_scope(&mut self, parent: &str, offset: u32) -> Scope {
         let index = self.local_scopes.len();
         self.local_scopes
@@ -233,6 +367,13 @@ impl Facts {
         Scope::Local(index as u32)
     }
 
+    /// Look up the local prefix for name resolution.
+    ///
+    /// Args:
+    /// - `scope`: Scope allocated in this file. An invalid index panics.
+    ///
+    /// Returns:
+    /// The unit's name or the expression scope's synthetic name.
     pub fn scope_name(&self, scope: Scope) -> &str {
         match scope {
             Scope::Unit(i) => &self.units[i as usize].name,
@@ -240,7 +381,15 @@ impl Facts {
         }
     }
 
-    /// Preserve current word hits when parsing fails.
+    /// Keep current word hits after a parse failure so a broken edit can't
+    /// silently reuse an earlier file's exclusions.
+    ///
+    /// Args:
+    /// - `text`: Current text, possibly decoded with replacement characters.
+    /// - `reason`: Explanation of the failure to report as a coverage gap.
+    ///
+    /// Returns:
+    /// A module with the gap and `text` sites for alphanumeric or underscore runs.
     pub fn broken(text: &str, reason: String) -> Self {
         let mut f = Self::new(text);
         f.gaps.push(reason);

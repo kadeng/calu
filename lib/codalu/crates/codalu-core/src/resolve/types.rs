@@ -1,14 +1,32 @@
-//! Lightweight declared-type lookup. Keep an unknown alternative whenever
-//! resolving a value needs flow analysis or a language-specific type checker.
+//! Recover candidate receiver types from annotations and simple expressions.
+//!
+//! The lookup follows assignments across scopes, but it doesn't simulate
+//! execution or choose an overload. For example, after two assignments to
+//! `writer` we try both types for `writer.save()`. A literal `?` represents
+//! missing information. `?budget` means we stopped following a chain.
+//!
+//! One query shares 128 expression and annotation visits across all branches.
+//! A recursive path stops past depth 24. Only impact queries collect the
+//! locations of type claims and missing declarations.
 
 use super::{File, View, bare, join, last, parent};
 use crate::Unit;
 use serde_json::{Value, json};
 
+/// Unknown type, kept alongside any known alternatives.
 const UNKNOWN: &str = "?";
+/// Unknown type caused by the local depth or visit limit.
 pub(super) const BUDGET: &str = "?budget";
 
-/// Split a union or argument list without splitting a nested tuple or generic.
+/// Split a type list without breaking nested tuples, generics or simple
+/// quoted names. This helper doesn't understand escaped quotes.
+///
+/// Args:
+/// - `text`: Written union or argument list.
+/// - `separator`: Delimiter to recognize outside balanced groups.
+///
+/// Returns:
+/// Trimmed pieces in order, including empty ones. Empty input gives one piece.
 pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
     let mut nesting = 0_u32;
     let mut quoted = None;
@@ -36,8 +54,16 @@ pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
     out
 }
 
-/// Split the final call or subscription. For example, make(key()).get(x)
-/// splits after get, and make(key()) splits after make.
+/// Separate the final balanced group from an expression. For example,
+/// `load().get(key())` splits into `load().get` and `key()`.
+///
+/// Args:
+/// - `expr`: Expression to split, ending at the closing delimiter.
+/// - `open`: ASCII opening delimiter.
+/// - `close`: Matching ASCII closing delimiter.
+///
+/// Returns:
+/// Trimmed prefix and contents, or `None` if no trailing pair matches.
 fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)> {
     let base = expr.strip_suffix(close)?;
     let mut depth = 0;
@@ -61,6 +87,13 @@ fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)> {
     None
 }
 
+/// Remove grouping parentheses that enclose the entire expression.
+///
+/// Args:
+/// - `text`: Candidate expression, possibly enclosed repeatedly.
+///
+/// Returns:
+/// Innermost expression with any partial groups preserved.
 fn ungroup(mut text: &str) -> &str {
     while text.starts_with('(')
         && let Some(("", inner)) = suffix(text, '(', ')')
@@ -70,11 +103,26 @@ fn ungroup(mut text: &str) -> &str {
     text
 }
 
+/// Recognize both bracket and angle forms of generic type application.
+///
+/// Args:
+/// - `ty`: Written type, such as `List[T]` or `Array<T>`.
+///
+/// Returns:
+/// Base and argument text without delimiters, or `None` for a bare type.
 pub(super) fn generic(ty: &str) -> Option<(&str, &str)> {
     suffix(ty, '[', ']').or_else(|| suffix(ty, '<', '>'))
 }
 
-/// Return the declared element or key at one projection, preserving nested types.
+/// Determine the type obtained by one step of iteration, destructuring or indexing.
+///
+/// Args:
+/// - `ty`: Container type with resolved type arguments.
+/// - `index`: Tuple position, or `None` to consider all positions.
+/// - `subscript`: For mappings, true selects values and false selects keys.
+///
+/// Returns:
+/// Candidates for one element. Missing positions and unsupported types yield `?`.
 pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<String> {
     if let Some(item) = ty.strip_suffix("[]") {
         return vec![item.into()];
@@ -102,19 +150,28 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
     })
 }
 
+/// Preserve a branch whose type is unavailable during a union lookup.
+///
+/// Returns:
+/// A single unknown candidate.
 fn unknown() -> Vec<String> {
     vec![UNKNOWN.into()]
 }
 
-/// Additional evidence for impact or lint queries. Resolving hand-overs does
-/// not require diagnostics, so we don't construct them during a project scan.
+/// What receiver lookup found and where its assumptions came from.
+/// The same claim or missing declaration appears once per expression.
 #[derive(Default)]
 pub(super) struct Evidence {
+    /// Candidate receiver types, possibly including unknowns and duplicates.
     pub types: Vec<String>,
+    /// Explicit type claims with the source hash and byte offset used for lookup.
     pub claims: Vec<Value>,
+    /// Missing or imprecise declarations, with a byte offset when available.
     pub origins: Vec<Value>,
 }
 
+/// One expression's remaining visit count and optional diagnostic sink.
+/// Recursive lookups in other files still consume this count.
 struct Lookup<'a> {
     view: &'a View,
     remaining: usize,
@@ -122,6 +179,14 @@ struct Lookup<'a> {
 }
 
 impl Lookup<'_> {
+    /// Keep a distinct explanation for an uncertain lookup when tracing is enabled.
+    /// Skip files without an indexed module.
+    ///
+    /// Args:
+    /// - `file`: File where the information was lost.
+    /// - `name`: Variable or declaration that caused the uncertainty.
+    /// - `reason`: Explanation shown to the reviewer.
+    /// - `offset`: Start byte in the decoded file when available.
     fn origin(&mut self, file: &File, name: &str, reason: &str, offset: Option<u32>) {
         if let Some(info) = &mut self.evidence {
             let Some((path, _)) = self.view.defs.get(&file.module) else {
@@ -134,8 +199,17 @@ impl Lookup<'_> {
         }
     }
 
-    /// An inherited method's annotation belongs to the defining file, even when
-    /// the caller uses other names for those types.
+    /// Determine a result using the declaration's own imports. A class supplies
+    /// its class name. A getter supplies a result even without a call. Unknown
+    /// wrappers and absent result annotations can contribute diagnostic origins.
+    ///
+    /// Args:
+    /// - `id`: Qualified declaration ID.
+    /// - `called`: Whether the use invokes the declaration.
+    /// - `depth`: Current recursion depth in this lookup.
+    ///
+    /// Returns:
+    /// Declared results, including overload alternatives, or an unknown candidate.
     fn result(&mut self, id: &str, called: bool, depth: u8) -> Vec<String> {
         let Some((path, i)) = self.view.defs.get(id) else {
             return unknown();
@@ -168,7 +242,19 @@ impl Lookup<'_> {
         out
     }
 
-    /// Follow copies and assignments. Keep unknown alternatives in unions.
+    /// Estimate receiver types from the available bindings and expressions.
+    /// Follow deferred assignments in their original scopes. Preserve the
+    /// argument type for a copy unless a hook declares a result. Consume the
+    /// shared budget and collect evidence when requested.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: Local scope for unqualified names.
+    /// - `expr`: Source or normalized expression, e.g. `items#0` for a projection.
+    /// - `depth`: Current depth, initially zero.
+    ///
+    /// Returns:
+    /// Candidate types, possibly unknown or budget-limited. An empty literal can yield none.
     fn infer(&mut self, f: &File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
@@ -359,8 +445,18 @@ impl Lookup<'_> {
         unknown()
     }
 
-    /// Qualify nested names in the declaration's own module before projecting
-    /// elements in a caller. Do not substitute parameters of project generics.
+    /// Interpret type syntax where the declaration was written. Keep arguments
+    /// needed for standard collections and use bounds for type parameters.
+    /// Indexed generic classes retain only the class name.
+    ///
+    /// Args:
+    /// - `f`: File containing the annotation.
+    /// - `scope`: Scope of the annotated declaration.
+    /// - `text`: Written type or adapter-normalized spelling.
+    /// - `depth`: Current depth within this lookup.
+    ///
+    /// Returns:
+    /// Qualified candidates, including union arms or uncertainty markers.
     fn annotation(&mut self, f: &File, scope: &str, text: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
@@ -429,8 +525,14 @@ impl Lookup<'_> {
 }
 
 impl View {
-    /// Only keep a wrapped function's declared result when the decorator is
-    /// known to preserve it or the callable input and output signatures agree.
+    /// Determine whether a wrapper permits trusting a declared return type.
+    ///
+    /// Args:
+    /// - `f`: File defining the decorated function.
+    /// - `u`: Declaration with written decorator spellings.
+    ///
+    /// Returns:
+    /// True if every decorator is recognized, configured or declares matching callable types.
     fn preserves_result(&self, f: &File, u: &Unit) -> bool {
         u.decorators.iter().all(|raw| {
             let name = self.resolve(f, parent(&u.name), raw);
@@ -465,6 +567,15 @@ impl View {
         })
     }
 
+    /// Resolve a standalone annotation with a fresh budget and no diagnostics.
+    ///
+    /// Args:
+    /// - `f`: Declaring file.
+    /// - `scope`: Starting lexical scope.
+    /// - `ty`: Type spelling to qualify.
+    ///
+    /// Returns:
+    /// Candidate names and any uncertainty markers.
     pub(super) fn declared(&self, f: &File, scope: &str, ty: &str) -> Vec<String> {
         Lookup {
             view: self,
@@ -474,6 +585,15 @@ impl View {
         .annotation(f, scope, ty, 0)
     }
 
+    /// Find types for a use when the caller doesn't need diagnostic locations.
+    ///
+    /// Args:
+    /// - `f`: File containing the use.
+    /// - `scope`: Local scope where lookup starts.
+    /// - `expr`: Expression or deferred value spelling.
+    ///
+    /// Returns:
+    /// Possible receiver types from a fresh lookup budget.
     pub(super) fn types(&self, f: &File, scope: &str, expr: &str) -> Vec<String> {
         let mut lookup = Lookup {
             view: self,
@@ -483,7 +603,15 @@ impl View {
         lookup.infer(f, scope, expr, 0)
     }
 
-    /// Collect the claim or missing declaration that a receiver answer depends on.
+    /// Explain which declarations and assumptions support a receiver answer.
+    ///
+    /// Args:
+    /// - `f`: File containing the use.
+    /// - `scope`: Local scope where lookup starts.
+    /// - `expr`: Expression to trace back to declarations.
+    ///
+    /// Returns:
+    /// The candidates from `types` plus recorded type claims and sources of uncertainty.
     pub(super) fn evidence(&self, f: &File, scope: &str, expr: &str) -> Evidence {
         let mut info = Evidence::default();
         let mut lookup = Lookup {
@@ -499,6 +627,8 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Check in memory that one projection preserves a nested tuple or list
+    /// and a union split leaves a callable's own argument types intact.
     #[test]
     fn tuple_projections_do_not_flatten_nested_types() {
         assert_eq!(
@@ -514,6 +644,7 @@ mod tests {
             ["A", "Callable[[X | Y, Z], B]"]
         );
     }
+    /// Check that nested calls in both the receiver and arguments survive a suffix split.
     #[test]
     fn nested_call_splits_at_outer_arguments() {
         assert_eq!(

@@ -1,0 +1,13 @@
+[package]
+name = "codalu-rust"
+description = "Rust syntax and trait contracts for codalu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+codalu-core.workspace = true
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }

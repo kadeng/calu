@@ -216,3 +216,16 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - Tests that need a real `claude` or model API keys are marked `live`; tests that need the
   database are marked `db`. Live checker tests use Nemotron Lightning on Fireworks; if Mistral
   is used, small models only, never Mistral Medium or Large.
+
+## Documentation style (Peer RFC)
+
+For documents meant for both humans and agents — especially design docs, RFCs, architecture
+notes, and guides — use the **Peer RFC** style defined in the `human-docs` skill
+(`.claude/skills/human-docs/SKILL.md`, `.codex/skills/human-docs/SKILL.md`,
+`.agents/skills/human-docs/SKILL.md`).
+
+Write as a senior engineer posting a design for peer review among colleagues: lead with the
+problem before the abstraction, use ASCII diagrams paired with exact rules/tables right beside
+them so agents never have to parse diagrams alone, and avoid both AI slop and the stiff,
+clipped "anti-slop overcorrection" cadence.
+
