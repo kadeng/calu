@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01M9XSYAMZTEAYG1GXMAKNPQMZ",
+  "session_id": "d1a0b5ed-1d65-4edd-a639-4daf6c72a962",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-15T21:32:41.312512235Z",
+  "branch": "lib/codalu",
+  "checkpoints_count": 4,
+  "save_step_count": 3,
+  "files_touched": [
+    "AGENTS.md",
+    "lib/codalu/NOTES.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-fable-5-2",
+  "turn_id": "b049a4c0e483",
+  "checkpoint_transcript_start": 1439,
+  "transcript_lines_at_start": 1439,
+  "compact_transcript_start": 138,
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 155274,
+    "cache_read_tokens": 14883933,
+    "output_tokens": 85393,
+    "api_call_count": 27
+  },
+  "redaction": {
+    "replacements": 53,
+    "layers": {
+      "betterleaks": 17,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 2,
+      "entropy": 36,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 20
+  }
+}
