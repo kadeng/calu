@@ -407,9 +407,55 @@ experiment confirms the parser and index choices against the targets before the 
 Claude added: it asks before it adds a library under the GPL or LGPL, because such a
 library puts conditions on the distribution of an MIT binary.
 
+## 2026-12-15, part 14: toolchain and the tests of the parsers
+
+### What the owner said
+
+- The toolchain goes onto the machine and into the development container. The owner
+  thought a Rust toolchain existed already; its version is to stay intact.
+- The parsers are to be tested against real code and on tricky scenarios, to find where
+  their limits are.
+- Later, when Claude reported limits of deep nesting: these are not the edge cases the
+  owner wanted tested. The owner had not asked about security but about edge cases
+  relevant to realistic use of codalu. The work was to come to a close, because the owner
+  wants to launch a review soon.
+
+### What was done
+
+- The existing toolchain is Rust 1.98.1 in the containers `calu-uitest` and
+  `calu-uitest-3`. The host had none. Claude installed 1.98.1 for the user with rustup,
+  without `sudo` and without a change to the shell profile; cargo is `~/.cargo/bin/cargo`.
+  `rust-toolchain.toml` pins the version. `docker/dev.Dockerfile` installs the same
+  version; that image has not been built since the change.
+- A correction of part 12: Ruff's parser crates are on crates.io, version 0.0.24 of
+  2026-12-10. The web search had said that they are not published.
+- The Cargo workspace exists with `codalu-python`, `codalu-typescript` and `codalu-cli`.
+  The command `codalu parse-check` parses every file below a path.
+- The results are in `DESIGN.md` section 5.7. In short: both parsers read all of calu and
+  all installed packages without a problem, parsing is far inside the time and memory
+  targets, and the comparison with CPython's parser on 64,488 code strings of its test
+  suite found no valid Python that Ruff's parser refuses.
+- The finding that matters most for realistic use: oxc often returns no tree for a
+  TypeScript file with a syntax error, where Ruff's parser recovers. codalu has to keep
+  the facts of the last content of a TypeScript file that parsed.
+- Realistic edge cases are tests in `crates/*/tests/realistic.rs`.
+
+### What did not work
+
+- The download of the TypeScript 6 package from npm, to use the compiler's own parser as
+  the reference, was refused by the permission system of the session. The comparison for
+  TypeScript uses the errors that the compiler's test suite records.
+- The output of the rustup installer ended with lines that look like the output of a
+  compiler's build script. Claude found no cause. The installer script is the published
+  one, and the installation changed only `~/.cargo` and `~/.rustup`.
+- Claude changed `DESIGN.md` and `NOTES.md` with scripts during the planning parts. The
+  owner's rule in `agent/records/notes/working-here.md` asks for the edit tools. Claude
+  read that file only at the start of this part and has used the edit tools since.
+
 ## Open
 
 One point is open in `DESIGN.md` section 4: what codalu reads from dependencies in the
 first version. The same section lists Claude's proposals that the owner has not confirmed
-one by one. Section 5.6 has the two open points of the technology discussion. The other
-items of section 5 are proposals, except those marked as decided.
+one by one. The items of section 5 are proposals, except those marked as decided. The time
+and memory of the index itself are not measured yet, because no facts are extracted so
+far. A different model is to review the concept next.
