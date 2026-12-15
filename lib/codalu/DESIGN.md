@@ -860,8 +860,8 @@ one:
 Status: proposed by Claude on 2026-12-15. The owner decided T1, T2, T5 and T15 (R45); the
 other items are proposals. Each item names the choice, the reason and the alternative. A
 fact marked "checked" was looked up on the web on 2026-12-15. Every other fact about a
-tool is from Claude's knowledge and has to be checked before the design relies on it. The
-development machine has no Rust toolchain at the moment.
+tool is from Claude's knowledge and has to be checked before the design relies on it.
+Section 5.7 has what the first tests of the parsers showed.
 
 ### 5.1 Language and process
 
@@ -904,7 +904,7 @@ tree.**
 
 | Input | Parser | State |
 |---|---|---|
-| Python | the parser crates of Ruff (`ruff_python_parser`, `ruff_python_ast`) | MIT. Not published as a library: crates.io has only old or vendored copies (checked). codalu would pin a revision of Ruff's repository as a git dependency |
+| Python | the parser crates of Ruff (`ruff_python_parser`, `ruff_python_ast`) | MIT. Published on crates.io as version 0.0.24 of 2026-12-10 (checked there; a web search had said otherwise). The crates call themselves internal components of Ruff, so codalu pins the exact version |
 | TypeScript, JavaScript | oxc (`oxc_parser`, `oxc_semantic` for scopes) and `oxc_resolver` for imports | MIT. `oxc_resolver` is on crates.io and resolves `paths`, `extends` and project references of `tsconfig.json` (checked). The versions are below 1.0, so codalu pins them |
 | YAML | `saphyr-parser`, which gives the position of every value | Needed for `_target_` and its sibling keys (D16) |
 
@@ -916,7 +916,7 @@ parsers are generated C code, which would read agent-written input. tree-sitter 
 choice for a future language without a good parser in Rust (R45).
 
 Two risks come with the choice. The interface of Ruff's crates changes without notice, so
-only one module of codalu may touch it, and an update of the pinned revision is planned
+only one module of codalu may touch it, and an update of the pinned version is planned
 work. Astral, the maker of Ruff, was acquired in 2026 (checked, from one source); the
 licence stays MIT and a fork is possible.
 
@@ -1035,10 +1035,81 @@ T17. **Prior art, and why codalu does not build on it.**
 ### 5.6 Decisions for the owner
 
 Decided on 2026-12-15 (R45): Rust, a process of its own, parsers in Rust per language, the
-MIT licence. Two points are open:
+MIT licence. The owner also decided that the Rust toolchain goes on the development
+machine and into the development container, in the version that the UI test containers
+already had (1.98.1), and that the parsers are tested on real code and on the edge cases
+of realistic use. Section 5.7 has the results. T7 and T8 are not measured yet, because no
+facts are extracted so far.
 
-1. The Rust toolchain has to be installed on the development machine or in the development
-   container.
-2. Before the build starts, a short experiment should confirm T5, T7 and T8 against R42:
-   parse calu's repository with the chosen parser, extract a first set of facts, and
-   measure time and memory.
+### 5.7 What the parser tests showed (2026-12-15)
+
+The workspace of T14 exists with the two adapter crates and the command
+`codalu parse-check`, which parses every file below a path and reports problems, panics,
+time and memory. The numbers are from the development machine with 24 cores.
+
+Speed and memory, for parsing alone:
+
+| Code | Files | Lines | Time on 24 cores | Time on one core | Peak memory |
+|---|---|---|---|---|---|
+| calu's Python sources | 487 | 246,000 | 0.04 s | 0.44 s | 13 MiB on one core |
+| The installed Python packages of calu | 20,301 | 2.58 million | 0.25 s | about 4.4 s | 72 MiB |
+| The installed JavaScript and TypeScript packages of the VSCode extension | 9,078 | 1.48 million | 0.12 s | about 1.1 s | 110 MiB |
+
+Parsing takes a small part of the budgets of R42. Extraction and the tables are not
+measured, because they are not written.
+
+Correctness on real code:
+
+| Code | Result |
+|---|---|
+| calu's sources, 487 Python and 92 TypeScript files | Every file parses without a problem |
+| 20,301 installed Python files | Every file parses without a problem |
+| The test suite of CPython 3.14, 1,122 files | The same verdict as CPython's own parser on all files but three, which differ in the declared encoding |
+| 64,488 code strings from that test suite, most of them invalid on purpose | The same verdict as CPython on all but 24. No panic |
+| 9,078 installed JavaScript and TypeScript files | 13 not accepted at first: 7 had JSX in a `.js` file (fixed), 2 have a `return` at the top level of a CommonJS file, 4 are declaration files with a form the parser refuses |
+| 12,437 test cases of the TypeScript 6.0.3 compiler, split into 16,199 files | The parser refuses 6 cases for which the compiler records no error: 4 are placeholder files that the compiler never reads, 1 is a shebang line that the test format moved off the first line, 1 uses the character U+0085 as a line end |
+
+The 24 Python differences are all checks that CPython makes beyond its grammar, or
+encodings. None is valid Python that Ruff's parser refuses.
+
+- Ruff's parser accepts a null byte in the source, a `from __future__ import` of an unknown
+  feature, mixed tabs and spaces, and a format specification nested more than two levels.
+- It accepts `[*x for x in xs]`, which is new syntax of Python 3.15 and is reported as
+  unsupported for an older target version.
+- It refuses an f-string as the key of a mapping pattern, which CPython's parser accepts
+  and its compiler refuses.
+
+For TypeScript the comparison is against the errors that the compiler's test suite
+records, not against the compiler's parser itself, so it is less exact than the Python
+comparison. The download of the TypeScript 6 package as a reference parser was refused by
+the permission system of the session.
+
+Realistic edge cases are permanent tests now (`crates/*/tests/realistic.rs`). One Python
+module and one TypeScript module hold the forms that the adapters have to read: relative
+and renamed imports, wildcard imports, imports under `TYPE_CHECKING` and in `try`,
+re-exports, decorators with arguments, properties with setters, overloads, nested classes
+and functions, protocols, generics in old and new syntax, `match`, `async`, f-strings,
+metaclasses, stub files; type-only imports and exports, namespaces, `declare module`,
+`declare global`, enums, abstract classes, accessors, private names, parameter properties,
+overloads, mapped and conditional types, JSX. Both parse without a problem and give every
+definition.
+
+Four findings matter for the design.
+
+- **A TypeScript file with a syntax error often gives no tree.** oxc returned no tree for
+  793 of the 1,521 invalid files of the compiler's test suite, and for a function call
+  that is left open in the middle of an edit. Ruff's parser always returns a tree: from
+  the corresponding half-written Python file it still gives every definition, also the
+  one after the error. For TypeScript, codalu has to keep the facts of the last content that parsed,
+  or it loses the definitions of a file while an agent works on it.
+- **The declared encoding of a Python file decides.** codalu decodes UTF-8, ASCII and
+  Latin-1. A file in another encoding is not read, and its sites are `unknown`. None of
+  the 20,301 installed files needs another encoding.
+- **JavaScript is parsed with JSX on**, because packages ship JSX in `.js` files.
+- **Very deep nesting ends the process**, because Rust cannot catch a stack overflow. With
+  the default stack oxc fails at 10,000 nested calls and Ruff's parser at 100,000; a stack
+  of 1 GiB moves both limits by a factor of ten or more. The owner decided that this is no
+  case of realistic use and needs no work now.
+
+The tools of the comparison are in `tools/`: `compare_python.py`,
+`extract_python_snippets.py` and `split_ts_cases.py`.

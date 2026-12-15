@@ -1,0 +1,6 @@
+# The compiler for codalu. The same version is in docker/dev.Dockerfile and in the UI test
+# containers; change them together.
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
