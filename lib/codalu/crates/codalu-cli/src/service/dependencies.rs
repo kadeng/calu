@@ -1,10 +1,23 @@
-//! Resolve declarations from the explicitly supplied search roots. Never import
-//! a package or add its source files to the project's set of reviewable callers.
+//! Read Python declarations for imports the checkout doesn't supply.
+//!
+//! A stub can tell us the contract of a base class even when the package
+//! isn't part of the review. Dependencies live under synthetic `@deps/`
+//! paths. Their declarations participate in lookup, but their uses don't
+//! become review sites. The worker reads source and never imports it.
+
 use super::{File, Map, Path, PathBuf, Pool, Result, V, json, parse};
 use codalu_core::resolve::relative;
 use std::collections::BTreeSet;
 
-/// Use the import sites, since 'import a.b' binds a but needs a.b on disk.
+/// Identify module candidates needed for lookup. `import a.b` binds `a`
+/// but can require reading the declarations of `a.b` as well.
+///
+/// Args:
+/// - `path`: Path of the importing file.
+/// - `file`: Syntax and module assigned to the importer.
+///
+/// Returns:
+/// Import spellings resolved relative to the file. Repetitions and symbols are possible.
 fn imports<'a>(path: &'a str, file: &'a File) -> impl Iterator<Item = String> + 'a {
     file.facts
         .sites
@@ -13,8 +26,16 @@ fn imports<'a>(path: &'a str, file: &'a File) -> impl Iterator<Item = String> + 
         .map(|s| relative(file, path, &s.expr))
 }
 
-/// Prefer stubs within each root. A missing file may be an imported symbol,
-/// so the caller also tries its parent module.
+/// Locate and read the preferred Python declaration for one import.
+/// Prefer stubs within each root. Skip candidates that resolve outside it.
+///
+/// Args:
+/// - `roots`: Canonical search directories, in priority order.
+/// - `name`: Dotted module name with identifier components.
+/// - `pool`: Syntax available for reuse.
+///
+/// Returns:
+/// A synthetic path and file, `None` on a miss, or an I/O error. Syntax gaps stay on the file.
 fn python_source(
     roots: &[PathBuf],
     name: &str,
@@ -41,8 +62,20 @@ fn python_source(
     Ok(None)
 }
 
-/// Recompute reachability after overlay edits. Keep declarations already
-/// present in the base snapshot and consult the roots for new imports only.
+/// Provide the declarations needed by the project's imports. An overlay
+/// keeps reachable dependency contents already in its base and reads newly
+/// needed ones from the supplied directories. Check for missing providers
+/// in package initializers even without search roots. Finding a module
+/// doesn't establish which names it exports.
+///
+/// Args:
+/// - `files`: Project files and any dependency entries to refresh.
+/// - `settings`: Options with ordered dependency directories.
+/// - `gaps`: Receives lookup and read failures or exhaustion of the 2,048-file limit.
+/// - `pool`: Previously parsed syntax available for reuse.
+///
+/// Returns:
+/// Success, or an error when a configured search directory can't be resolved.
 pub(super) fn python(
     files: &mut Map<String, File>,
     settings: &V,

@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 schemars = "1"
 codalu-core.workspace = true
+codalu-rust.workspace = true
 blake3 = "1"
 serde_yaml_ng = "0.10"
 saphyr-parser = "0.0.6"

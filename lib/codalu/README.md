@@ -1,14 +1,14 @@
-# codalu
+# Fast code lookups for calu
 
 Suppose you change `Circle.draw`. Which functions should you read again?
 A search for `draw` finds every other shape too. A search for `Circle` misses
 the function that takes a `Shape` and calls `shape.draw()`.
 
-codalu reads a directory of Python, JavaScript and TypeScript source and reports
-where a change might matter. It also finds places where one method has to keep
+codalu reads Python, TypeScript, JavaScript and Rust source and reports where
+a change might matter. It also finds places where one method has to keep
 another method's promise. You decide whether it still does.
 
-**Use it for review today.** There are still cases where it misses callers.
+You can use codalu on its own. It can still miss callers.
 Keep your existing checks in place. The [design](DESIGN_FINAL.md) describes
 the intended coverage and the tests we need before relying on exclusions.
 
@@ -42,6 +42,49 @@ Paths in those lists are relative to the checkout. Each can name a file or a
 directory. By default codalu reads every supported file under the root, including
 hidden and ignored files. It skips `.git` and doesn't follow symlinks. A local
 virtual environment or `node_modules` can easily dwarf the rest of the project.
+
+## Projects in one checkout
+
+Suppose two services both import `store` from their own `src/store.py`. Give
+each service a name in the `open` request so that `orders::store.save` and
+`billing::store.save` remain distinct. An editor or Calu can supply these paths
+from its project settings. The worker doesn't load an editor or run a build.
+
+```json
+{
+  "root": "/work/shop",
+  "projects": [
+    {
+      "name": "orders",
+      "root": "services/orders",
+      "source_roots": ["src"],
+      "test_roots": ["tests"],
+      "search_roots": [".venv/lib/python3.12/site-packages"],
+      "depends_on": ["common"]
+    },
+    {"name": "billing", "root": "services/billing", "source_roots": ["src"]},
+    {"name": "common", "root": "shared", "source_roots": ["src"]}
+  ],
+  "exclude": ["services/orders/src/generated"],
+  "judgement": ["services/orders", "services/billing"]
+}
+```
+
+Each project root is relative to the checkout. Inside a project, source, test
+and dependency paths are relative to that project. Dependency paths can also
+be absolute. Source and test roots both serve as import roots. If you omit
+`source_roots`, the whole project is included. Give each Rust crate its own
+project so that its `crate` paths resolve locally.
+
+The longest matching root owns a file. Two projects can't claim the same root.
+For Python imports, codalu looks in the importing project first and then in
+the projects listed in `depends_on`. If two of them supply an import, you'll
+see a coverage gap. Use `outline` to check a file's project, module and root kind.
+
+Top-level `analysis`, `exclude` and `judgement` paths stay relative to the checkout.
+`analysis` limits which files codalu reads and `exclude` removes paths from that
+set. `judgement` limits which callers it reports. Here, `common` still supplies
+declarations. The same rules apply to overlays. To change them, open a new view.
 
 ## Reading an answer
 
@@ -99,6 +142,13 @@ view until you've accepted its replacement. If you receive two edits during a
 review, compare that original view with the latest one. A re-export can change
 a call's destination without changing a byte in the caller.
 
+For example, changing `mylib/__init__.py` from `from .local import save` to
+`from .remote import save` changes the binding of `mylib.save`. Look at
+`changes.bindings` for the old and new destinations. Query both to find the
+unchanged callers, including callers that imported `save` under another name.
+If a destination is missing, keep the affected review open until you can
+resolve it or review a wider scope.
+
 | Request | Parameters and result |
 | --- | --- |
 | `open` | `root` and optional scopes. Returns a view ID and scan summary. |
@@ -151,9 +201,10 @@ cargo test --locked --workspace
 python3 -m unittest discover -s tests
 ```
 
-The scenario suite includes cases that are still failing in TypeScript and
-specifies the planned Rust adapter. To run just the Python scenarios, use
-`python3 -m unittest discover -s tests -p 'test_p*.py'`.
+The scenario tests use temporary directories and fresh workers. The runtime
+tests also execute small fixtures in Python and, when installed, Node.js and
+Rust. They compare observed calls with static answers before passing any
+trace data to the worker.
 
 Build the release binary first or set `CODALU` to its path. Inside a Calu git
 checkout, `python3 tools/check_history.py` also checks two historical edits
@@ -168,13 +219,21 @@ timeout cases in the client tests.
 
 ## Current limits
 
-Python has the most coverage. TypeScript support includes named declarations,
-interfaces and simple hand-overs. Dynamic dispatch, aliases, decorators,
+Rust support covers common module paths, explicit trait implementations,
+bounds and calls through trait objects. It doesn't expand macros or load a
+Cargo workspace. TypeScript resolution uses the files in the view and doesn't
+read package metadata or tsconfig paths. Dynamic dispatch, aliases, decorators,
 overloads, generics, module resolution and dependency callbacks all have cases
 the current implementation can't follow. YAML support focuses on Hydra
 `_target_` entries. The worker shares unchanged syntax facts with the base view.
 It reuses lookup tables for simple body edits. Changes to declarations, imports
 or hand-overs can still require a full rebuild.
+
+For a PyTorch `nn.Module`, a call like `model(x)` normally reaches `forward`.
+A custom `__call__` can change that. A reference to a hook passed to
+`register_forward_hook` identifies the code that installed it. Which hooks
+are still installed when a particular call runs depends on runtime state.
+codalu doesn't infer that set.
 
 ## License
 

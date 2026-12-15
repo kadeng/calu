@@ -1,44 +1,98 @@
-//! Resolve per-file facts in one checkout. All qualified names include the module.
+//! Resolve names and review obligations for one version of a checkout.
+//!
+//! Suppose `draw(s: Shape)` calls `s.paint()` and a caller supplies a `Circle`.
+//! [`View::impact`] can report that site as `covered` for `Circle.paint` only
+//! when the view also records an obligation to honor `Shape.paint`. You can
+//! inspect the evidence with [`View::bindings`]. The caller of this library
+//! decides whether the implementation actually keeps that promise.
+//!
+//! Definitions use module-qualified names. A file's syntax, lexical scopes
+//! and witness indices must all belong to this view. Rebuild or refresh the
+//! view before querying edited files.
+
 mod transfers;
 mod types;
-use crate::{Facts, Site, Unit, join};
+use crate::{Access, Facts, Site, Unit, join};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap as Map, BTreeSet as Set},
     sync::Arc,
 };
 
-/// The parser output is shared by unchanged files across views.
+/// A file as seen from this checkout. Identical bytes can share [Facts] across
+/// views even if a move or a new dependency changes how imports resolve.
 #[derive(Clone)]
 pub struct File {
+    /// Syntax and byte ranges from the decoded file.
     pub facts: Arc<Facts>,
+    /// Content identifier reported with locations. The worker hashes the original bytes.
     pub hash: String,
+    /// Importable name, including the project prefix when configured.
     pub module: String,
+    /// View-specific raw import to destination mapping, consulted before relative lookup.
     pub links: Map<String, String>,
+    /// Names supplied by wildcard exports and their qualified destinations.
     pub star_exports: Map<String, String>,
+    /// Whether sites in this file are in scope for impact and lint.
     pub review: bool,
+    /// Whether the owning root was declared as a test root.
+    pub is_test: bool,
 }
-/// Ready-to-query immutable snapshot. Map iteration makes answers reproducible.
+/// Evidence that an implementation owes a declaration its contract.
+/// Keep indices here and recover paths and byte spans from the queried
+/// view so a body edit can move a definition without leaving stale locations.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Witness {
+    /// Class whose lookup order selects the implementation.
+    Inheritance(String),
+    /// The adapter recognized a language-wide promise on this implementation.
+    Convention,
+    /// Position in the sorted path list and index in that file's sites.
+    Transfer { file: usize, site: usize },
+}
+/// One entry per (implementation, declaration), regardless of the number of witnesses.
+type Obligations = Map<(String, String), Vec<Witness>>;
+
+/// Lookup tables for a consistent set of linked files. Build once, set the
+/// query options, then share across readers. Changing file or definition
+/// tables in place invalidates the indices and can cause a panic.
 #[derive(Clone)]
 pub struct View {
+    /// Calls known to invoke a member. Each tuple names the function, member
+    /// and zero-based argument supplying the receiver (`None` for the call receiver).
     pub idioms: Vec<(String, String, Option<usize>)>,
+    /// Top-level dependency name to possible member names from package scans.
     pub packages: Map<String, Set<String>>,
+    /// Elapsed microseconds at build checkpoints. Some intervals overlap.
     pub timings: Map<&'static str, u128>,
+    /// Files in path order, including declaration-only dependencies.
     pub files: Map<String, File>,
+    /// Failures and ambiguities the caller must consider alongside query results.
     pub gaps: Vec<Value>,
+    /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
     pub defs: Arc<Map<String, (String, usize)>>,
     aliases: Arc<Map<String, String>>,
+    /// Direct bases in lookup order after resolving imports and reducing Rust supertraits.
     pub bases: Arc<Map<String, Vec<String>>>,
     linearizations: Arc<Map<String, Vec<String>>>,
-    pub obligations: Map<(String, String), Vec<Value>>,
+    obligations: Arc<Obligations>,
     unresolved: Set<String>,
     providers: Arc<Map<String, Set<String>>>,
     protocols: Set<String>,
+    /// Additional decorators trusted to preserve a function's declared return type.
     pub preserving_decorators: Set<String>,
     spellings: Arc<Map<String, Set<String>>>,
     transfer_names: Set<String>,
+    role_names: Set<String>,
     paths: Vec<String>,
 }
+/// Use the same lookup spelling for repeated definitions such as a getter and setter.
+///
+/// Args:
+/// - `name`: Dot-qualified ID, possibly carrying a `#2` suffix.
+///
+/// Returns:
+/// Final component before its first `#`.
 pub fn last(name: &str) -> &str {
     name.rsplit('.')
         .next()
@@ -47,9 +101,27 @@ pub fn last(name: &str) -> &str {
         .next()
         .unwrap_or(name)
 }
+/// Find the namespace that contains a declaration.
+///
+/// Args:
+/// - `n`: File-local or qualified name.
+///
+/// Returns:
+/// All components except the last, or the empty string for a bare name.
 fn parent(n: &str) -> &str {
     n.rsplit_once('.').map_or("", |p| p.0)
 }
+/// Locate the starting point for an import. A link established for this view
+/// wins. Otherwise the first dot names the containing package, or the
+/// module itself for a package initializer or Rust module.
+///
+/// Args:
+/// - `file`: Importing file with its assigned module and links.
+/// - `path`: Checkout path, used to distinguish package initializers and Rust.
+/// - `raw`: Written import or an adapter's link key.
+///
+/// Returns:
+/// Destination spelling before alias expansion. Extra parent steps stop at the root.
 pub fn relative(file: &File, path: &str, raw: &str) -> String {
     if let Some(dest) = file.links.get(raw) {
         return dest.clone();
@@ -59,11 +131,21 @@ pub fn relative(file: &File, path: &str, raw: &str) -> String {
         return raw.into();
     }
     let mut root = file.module.as_str();
-    for _ in usize::from(path.ends_with("__init__.py") || path.ends_with("__init__.pyi"))..count {
+    for _ in usize::from(
+        path.ends_with("__init__.py") || path.ends_with("__init__.pyi") || path.ends_with(".rs"),
+    )..count
+    {
         root = parent(root);
     }
     join(root, raw.trim_start_matches('.'))
 }
+/// Extract the part of a type spelling used to look up a base class.
+///
+/// Args:
+/// - `t`: Possibly quoted or parameterized type.
+///
+/// Returns:
+/// Trimmed unquoted prefix before `[` or `<`.
 fn bare(t: &str) -> &str {
     t.trim()
         .trim_matches(['\'', '"'])
@@ -72,11 +154,19 @@ fn bare(t: &str) -> &str {
         .unwrap_or("")
 }
 impl View {
-    /// Reuse declarations when an edit cannot change lookup or hand-over evidence.
-    /// Compare hand-over site offsets and refresh witness hashes for edited files.
+    /// Derive the next view without changing this one. Reuse tables only
+    /// when lookup and hand-over evidence still refer to the same declarations
+    /// and site indices. As with [`View::build`], set query options on the result.
+    ///
+    /// Args:
+    /// - `files`: Complete linked file set after the edit, with accurate content hashes.
+    /// - `gaps`: Discovery and linking failures for the new contents.
+    ///
+    /// Returns:
+    /// A consistent view. On a full rebuild `idioms` and `packages` start empty.
     pub fn refresh(&self, files: Map<String, File>, gaps: Vec<Value>) -> Self {
         let reusable = gaps.is_empty()
-            && self.gaps.is_empty()
+            && !self.gaps.iter().any(|g| g.get("io").is_some())
             && files.len() == self.files.len()
             && files.iter().all(|(path, file)| {
                 let Some(previous) = self.files.get(path) else {
@@ -93,7 +183,8 @@ impl View {
                     return true;
                 }
                 let (a, b) = (&previous.facts, &file.facts);
-                if !b.gaps.is_empty()
+                if !a.gaps.is_empty()
+                    || !b.gaps.is_empty()
                     || a.imports != b.imports
                     || a.alternatives != b.alternatives
                     || a.value_aliases != b.value_aliases
@@ -115,40 +206,62 @@ impl View {
                 {
                     return false;
                 }
-                let relevant = |s: &&Site| {
-                    matches!(s.kind, "assign" | "return" | "store")
+                let relevant = |(_, s): &(usize, &Site)| {
+                    s.kind == "store"
+                        || matches!(s.kind, "assign" | "return")
+                            && transfers::mentions(&s.args[0], &self.role_names)
                         || s.kind == "call"
                             && !s.args.is_empty()
                             && self.transfer_names.contains(last(&s.expr))
                 };
-                a.sites
+                a.sites.iter().enumerate().filter(relevant).eq(b
+                    .sites
                     .iter()
-                    .filter(relevant)
-                    .eq(b.sites.iter().filter(relevant))
+                    .enumerate()
+                    .filter(relevant))
             });
         if !reusable {
-            return Self::build(files, gaps);
+            return Self::build(files, gaps, self.preserving_decorators.clone());
         }
-        let mut next = Self {
+        Self {
             files,
             timings: Map::new(),
-            ..self.clone()
-        };
-        for ((implementation, _), witnesses) in &mut next.obligations {
-            for witness in witnesses {
-                if let Some(path) = witness["location"]["path"].as_str() {
-                    witness["location"]["content_hash"] = json!(next.files[path].hash);
-                } else if witness.get("start").is_some() {
-                    let (p, i) = &next.defs[implementation];
-                    witness["start"] = json!(next.files[p].facts.units[*i].start);
-                }
-            }
+            gaps: self.gaps.clone(),
+            defs: self.defs.clone(),
+            aliases: self.aliases.clone(),
+            bases: self.bases.clone(),
+            linearizations: self.linearizations.clone(),
+            obligations: self.obligations.clone(),
+            unresolved: self.unresolved.clone(),
+            providers: self.providers.clone(),
+            protocols: self.protocols.clone(),
+            preserving_decorators: self.preserving_decorators.clone(),
+            spellings: self.spellings.clone(),
+            transfer_names: self.transfer_names.clone(),
+            role_names: self.role_names.clone(),
+            paths: self.paths.clone(),
+            idioms: self.idioms.clone(),
+            packages: self.packages.clone(),
         }
-        next
     }
 
-    /// Build lookup tables and collect mandatory contracts without judging their meaning.
-    pub fn build(files: Map<String, File>, mut gaps: Vec<Value>) -> Self {
+    /// Connect names across files and infer which implementations owe which
+    /// contracts. This step can use Rayon's worker pool. It never decides
+    /// whether an implementation actually honors a contract.
+    ///
+    /// Args:
+    /// - `files`: Complete set of linked files in checkout path order.
+    /// - `gaps`: Failures to carry forward from discovery and linking.
+    /// - `preserving_decorators`: Qualified decorators trusted to leave result annotations valid.
+    ///
+    /// Returns:
+    /// The indexed view with any additional syntax and hierarchy gaps.
+    /// Duplicate IDs produce gaps and use the last entry in path order.
+    pub fn build(
+        files: Map<String, File>,
+        mut gaps: Vec<Value>,
+        preserving_decorators: Set<String>,
+    ) -> Self {
         let now = std::time::Instant::now();
         let mut defs = Map::new();
         let mut aliases = Map::new();
@@ -220,13 +333,14 @@ impl View {
             aliases: Arc::new(aliases),
             bases: Arc::default(),
             linearizations: Arc::default(),
-            obligations: Map::new(),
+            obligations: Arc::default(),
             unresolved: Set::new(),
             providers: Arc::default(),
             protocols: Set::new(),
-            preserving_decorators: Set::new(),
+            preserving_decorators,
             spellings: Arc::default(),
             transfer_names: Set::new(),
+            role_names: Set::new(),
             paths,
             timings: Map::new(),
             idioms: vec![],
@@ -261,6 +375,23 @@ impl View {
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
         }
+        // Rust impl blocks are unordered. A supertrait may be implemented
+        // before or after its subtrait. Keep it once, via that subtrait.
+        let mut reduced = Map::new();
+        for (class, bases) in v.bases.iter().filter(|(_, b)| b.len() > 1) {
+            if v.defs[class].0.ends_with(".rs") {
+                let mut direct = bases.clone();
+                direct.retain(|b| {
+                    !bases
+                        .iter()
+                        .any(|other| b != other && v.ancestors(other).contains(b))
+                });
+                reduced.insert(class.clone(), direct);
+            }
+        }
+        if !reduced.is_empty() {
+            Arc::make_mut(&mut v.bases).extend(reduced);
+        }
         v.protocols = v
             .bases
             .iter()
@@ -279,10 +410,24 @@ impl View {
         v.timings.insert("obligations", timer.elapsed().as_micros());
         v
     }
+    /// Look up an indexed declaration without suffix matching or alias expansion.
+    ///
+    /// Args:
+    /// - `id`: Exact qualified unit ID.
+    ///
+    /// Returns:
+    /// The unit in this view, or `None` if absent.
     pub fn unit(&self, id: &str) -> Option<&Unit> {
         let (p, i) = self.defs.get(id)?;
         self.files[p].facts.units.get(*i)
     }
+    /// Supply the evidence a reviewer needs to read a definition in context.
+    ///
+    /// Args:
+    /// - `id`: Exact qualified unit ID.
+    ///
+    /// Returns:
+    /// Path, file hash, unit and immediate enclosing class, or JSON null if absent.
     pub fn describe(&self, id: &str) -> Value {
         let Some((p, _)) = self.defs.get(id) else {
             return Value::Null;
@@ -290,7 +435,15 @@ impl View {
         let enclosing = self.unit(parent(id)).filter(|u| u.kind == "class");
         json!({"id":id,"path":p,"content_hash":self.files[p].hash,"unit":self.unit(id),"enclosing_class":enclosing})
     }
-    /// Find spellings through ambiguous re-exports without selecting a branch.
+    /// Find search spellings even when re-export resolution can't select a
+    /// unique branch. These names can expand a search but can't prove dispatch.
+    ///
+    /// Args:
+    /// - `id`: Qualified name to expand.
+    /// - `alternatives`: Possible destinations for ambiguous bindings.
+    ///
+    /// Returns:
+    /// Distinct terminal spellings found within 1,024 visited names.
     fn alias_choices(&self, id: &str, alternatives: &Map<String, Vec<String>>) -> Set<String> {
         let mut queue = vec![id.to_owned()];
         let mut seen = Set::new();
@@ -326,7 +479,14 @@ impl View {
         result
     }
 
-    /// Follow renamed modules and re-exports, including prefixes of dotted names.
+    /// Resolve re-exports and renamed modules, preserving any unbound suffix.
+    /// The longest alias prefix takes precedence at each step.
+    ///
+    /// Args:
+    /// - `n`: Name in the view's qualified namespace.
+    ///
+    /// Returns:
+    /// Terminal spelling, possibly external, or `?` after ambiguity or 32 rewrites.
     fn expand(&self, n: &str) -> String {
         let mut cur = n.to_string();
         for _ in 0..32 {
@@ -350,8 +510,15 @@ impl View {
         }
         "?".into()
     }
-    /// Python methods do not close over their class namespace. Class body
-    /// expressions themselves do see names assigned earlier in the class.
+    /// Find the next lexical scope. Python methods skip enclosing class
+    /// namespaces because a method doesn't close over its class attributes.
+    ///
+    /// Args:
+    /// - `f`: File that determines the scope rules.
+    /// - `scope`: Current lexical name relative to the file.
+    ///
+    /// Returns:
+    /// Next outer scope or the empty string for module lookup.
     fn outer<'a>(&self, f: &File, scope: &'a str) -> &'a str {
         let mut next = parent(scope);
         if self
@@ -366,14 +533,49 @@ impl View {
         next
     }
 
-    fn resolve(&self, f: &File, mut scope: &str, n: &str) -> String {
+    /// Resolve an expression's name, allowing local values to shadow imports.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: File-relative scope where lookup starts.
+    /// - `n`: A name or dotted expression.
+    ///
+    /// Returns:
+    /// Expanded spelling, possibly external or `?`. Check `defs` for a definition.
+    fn resolve(&self, f: &File, scope: &str, n: &str) -> String {
+        self.resolve_name(f, scope, n, false)
+    }
+
+    /// Resolve the first component in the appropriate namespace and retain
+    /// any suffix. In Rust, `let id = id::new()` still calls the imported module.
+    ///
+    /// Args:
+    /// - `f`: File in which the name occurs.
+    /// - `scope`: Starting scope, relative to the file.
+    /// - `n`: Name, including any Rust module prefix.
+    /// - `qualified_path`: Whether to ignore local values when resolving a module or type path.
+    ///
+    /// Returns:
+    /// The resolved spelling, an external name or `?` for an ambiguous alias.
+    fn resolve_name(&self, f: &File, mut scope: &str, n: &str, qualified_path: bool) -> String {
+        if n.starts_with('.')
+            && let Some((path, _)) = self.defs.get(&f.module)
+            && path.ends_with(".rs")
+        {
+            return self.expand(&relative(f, path, n));
+        }
+        if n.starts_with("crate.")
+            && let Some((project, _)) = f.module.split_once("::")
+        {
+            return self.expand(&format!("{project}::{n}"));
+        }
         let first = n.split('.').next().unwrap_or("");
         loop {
             let local = join(scope, first);
             let id = join(&f.module, &local);
             if self.defs.contains_key(&id)
                 || self.aliases.contains_key(&id)
-                || f.facts.types.contains_key(&local)
+                || !qualified_path && f.facts.types.contains_key(&local)
             {
                 return self.expand(&join(&f.module, &join(scope, n)));
             }
@@ -388,6 +590,15 @@ impl View {
             self.expand(n)
         }
     }
+    /// Find the nearest type evidence for a variable or field.
+    ///
+    /// Args:
+    /// - `f`: File holding the lexical bindings.
+    /// - `scope`: Starting lexical name relative to the file.
+    /// - `n`: Whole spelling to look up, including any field suffix.
+    ///
+    /// Returns:
+    /// The local key and candidate types, or `None` if no scope binds it.
     fn binding<'a>(
         &self,
         f: &'a File,
@@ -405,6 +616,14 @@ impl View {
             scope = self.outer(f, scope);
         }
     }
+    /// Determine member precedence. When a C3 order isn't available,
+    /// fall back to left-to-right depth-first order with duplicates removed.
+    ///
+    /// Args:
+    /// - `c`: Qualified class or leaf type name.
+    ///
+    /// Returns:
+    /// The class itself followed by each reachable base once.
     fn ancestors(&self, c: &str) -> Vec<String> {
         if let Some(order) = self.linearizations.get(c) {
             return order.clone();
@@ -422,6 +641,14 @@ impl View {
         }
         result
     }
+    /// Find the declaration a lookup on a type selects before distinguishing accessors.
+    ///
+    /// Args:
+    /// - `c`: Qualified receiver class.
+    /// - `m`: Bare member name.
+    ///
+    /// Returns:
+    /// First indexed ID in lookup order, or `None` even if a dynamic fallback exists.
     fn member(&self, c: &str, m: &str) -> Option<String> {
         self.ancestors(c)
             .into_iter()
@@ -435,8 +662,15 @@ impl View {
             })
             .find(|id| self.defs.contains_key(id))
     }
-    /// Getter, setter and deleter may have the same spelling. Their encounter
-    /// order (the #2 suffix in an id) can differ between base and subclass.
+    /// Find a possible implementation of the same operation. Getter, setter
+    /// and deleter suffixes can differ by source order between classes.
+    ///
+    /// Args:
+    /// - `class`: Qualified class to search.
+    /// - `target`: ID defining the requested name and accessor kind.
+    ///
+    /// Returns:
+    /// First matching member ID, or `None` if the operation isn't declared.
     fn corresponding(&self, class: &str, target: &str) -> Option<String> {
         let name = last(target);
         let Some(kind @ ("get" | "set" | "delete")) = self.unit(target).map(|u| u.kind) else {
@@ -460,6 +694,15 @@ impl View {
         None
     }
 
+    /// Identify the exact evidence behind a reported use, including a module-owned
+    /// use inside a declaration such as a decorator.
+    ///
+    /// Args:
+    /// - `path`: Indexed path containing the site.
+    /// - `s`: Site belonging to this file and owner table.
+    ///
+    /// Returns:
+    /// JSON with the owner, file hash, byte range and inclusive one-based lines.
     fn location(&self, path: &str, s: &Site) -> Value {
         let f = &self.files[path];
         let line = |offset| f.facts.newlines.partition_point(|n| *n < offset) + 1;
@@ -479,10 +722,15 @@ impl View {
         }
         location
     }
-    /// Record inheritance and protocol witnesses. A role can itself supply another role.
+    /// Populate obligations and provider sets from the current hierarchy and
+    /// structural hand-overs. Propagate providers and unresolved inputs across
+    /// chains of roles until neither changes, then deduplicate witnesses.
+    ///
+    /// Run once after building the class and alias tables. A convention gets
+    /// one obligation, and constructors are handled at their call sites.
     fn collect_obligations(&mut self) {
         let timer = std::time::Instant::now();
-        let mut obs: Map<(String, String), Vec<Value>> = Map::new();
+        let mut obs = Obligations::new();
         let mut roles: Map<String, Set<String>> = Map::new();
         roles.insert("typing.Callable".into(), Set::from(["__call__".into()]));
         roles.insert(
@@ -498,7 +746,7 @@ impl View {
             if let Some(contract) = &u.convention {
                 obs.entry((n.clone(), contract.clone()))
                     .or_default()
-                    .push(json!({"kind":"convention","path":path}));
+                    .push(Witness::Convention);
                 continue;
             }
             if matches!(m, "__init__" | "__new__" | "constructor") {
@@ -514,7 +762,7 @@ impl View {
                 {
                     obs.entry((n.clone(), d))
                         .or_default()
-                        .push(json!({"kind":"inheritance","path":path,"start":u.start}));
+                        .push(Witness::Inheritance(c.to_owned()));
                 }
             }
         }
@@ -557,7 +805,7 @@ impl View {
                     if **first != *d {
                         obs.entry(((*first).clone(), d.clone()))
                             .or_default()
-                            .push(json!({"kind":"inheritance","class":c,"path":self.defs[c].0}));
+                            .push(Witness::Inheritance(c.clone()));
                     }
                 }
             }
@@ -583,9 +831,7 @@ impl View {
                     if let Some(id) = self.member(k, m) {
                         let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
                         if id != decl {
-                            obs.entry((id, decl))
-                                .or_default()
-                                .push(json!({"kind":"hand_over","location":witness}));
+                            obs.entry((id, decl)).or_default().push(witness.clone());
                         }
                     }
                 }
@@ -593,15 +839,21 @@ impl View {
         }
         for witnesses in obs.values_mut() {
             let mut seen = Set::new();
-            witnesses.retain(|w| seen.insert(w.to_string()));
+            witnesses.retain(|w| seen.insert(w.clone()));
         }
         self.providers = Arc::new(providers);
-        self.obligations = obs;
+        self.obligations = Arc::new(obs);
     }
 }
 
 impl View {
-    /// Resolve an exact name or an unambiguous suffix from a command-line query.
+    /// Accept the shortest unambiguous spelling a client can supply.
+    ///
+    /// Args:
+    /// - `name`: Exact ID or dotted suffix. Exact matches take precedence.
+    ///
+    /// Returns:
+    /// The full ID, or a diagnostic for an unknown or ambiguous query.
     pub fn target(&self, name: &str) -> Result<String, String> {
         if self.defs.contains_key(name) {
             return Ok(name.into());
@@ -614,11 +866,60 @@ impl View {
         }
         Ok(id.clone())
     }
-    fn obligation(&self, i: &str, d: &str, w: &[Value]) -> Value {
+    /// Measure how many distinct contract questions this view poses.
+    ///
+    /// Returns:
+    /// Number of implementation/declaration pairs, including conventions.
+    pub fn obligation_count(&self) -> usize {
+        self.obligations.len()
+    }
+
+    /// Recover evidence for a structural hand-over from this view's syntax.
+    ///
+    /// Args:
+    /// - `file`: Index in the sorted path list.
+    /// - `site`: Site index in that file. Both indices must be valid or indexing panics.
+    ///
+    /// Returns:
+    /// The reported location together with the expression that supplied the value.
+    fn transfer_location(&self, file: usize, site: usize) -> Value {
+        let path = &self.paths[file];
+        let s = &self.files[path].facts.sites[site];
+        let mut location = self.location(path, s);
+        location["expression"] = json!(s.expr);
+        location
+    }
+
+    /// Explain why one implementation depends on one contract. Documentation
+    /// presence alone says nothing about whether the contract is met.
+    ///
+    /// Args:
+    /// - `i`: Indexed implementation ID.
+    /// - `d`: Declaration or language convention ID.
+    /// - `witnesses`: Evidence for this pair in the current view.
+    ///
+    /// Returns:
+    /// JSON with both endpoints, documentation presence and the supporting sites.
+    fn obligation(&self, i: &str, d: &str, witnesses: &[Witness]) -> Value {
+        let w=witnesses.iter().map(|w|match w {
+            Witness::Inheritance(c)=>{
+                let (path,_) = &self.defs[c];
+                let u=self.unit(c).unwrap();
+                json!({"kind":"inheritance","class":c,"path":path,"content_hash":self.files[path].hash,"start":u.start,"end":u.end})
+            }
+            Witness::Convention=>json!({"kind":"convention","path":self.defs[i].0}),
+            Witness::Transfer{file,site}=>json!({"kind":"hand_over","location":self.transfer_location(*file,*site)}),
+        }).collect::<Vec<_>>();
         json!({"implementation":i,"declaration":d,
                "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w})
     }
-    /// Report both directions of a contract, once per implementation and declaration.
+    /// List the contracts to inspect when either endpoint changes.
+    ///
+    /// Args:
+    /// - `target`: Optional exact ID on either side. Omit it to inspect every pair.
+    ///
+    /// Returns:
+    /// One entry per matching pair with all its witnesses, in pair order.
     pub fn bindings(&self, target: Option<&str>) -> Vec<Value> {
         self.obligations
             .iter()
@@ -626,9 +927,14 @@ impl View {
             .map(|((i, d), w)| self.obligation(i, d, w))
             .collect()
     }
-    /// Find the members visible through a module or a class. Redirecting a
-    /// package's Writer can change writer.save() in a file that uses Writer
-    /// only in an annotation. The class itself is not a sufficient target.
+    /// Follow member names through a redirected module or class. Re-exporting
+    /// a different `Writer` can change `writer.save()` in an unchanged caller.
+    ///
+    /// Args:
+    /// - `id`: ID of the exported definition.
+    ///
+    /// Returns:
+    /// Immediate names and destinations in lookup order, empty for other unit kinds.
     fn visible_members(&self, id: &str) -> Map<String, String> {
         let mut members = Map::new();
         if !matches!(self.unit(id).map(|u| u.kind), Some("module" | "class")) {
@@ -659,7 +965,16 @@ impl View {
         members
     }
 
-    /// Compare definitions and resolution endpoints even if both implementations stayed unchanged.
+    /// Identify review candidates even when imports or bases changed without
+    /// edits to either endpoint. Moving a witness alone preserves the obligation.
+    ///
+    /// Args:
+    /// - `old`: Previous view of this checkout. The receiver is the newer version.
+    ///
+    /// Returns:
+    /// Changed units, binding destinations, added or removed obligations and
+    /// sorted indexed candidates. A missing unit is JSON null. Inspect both
+    /// views' coverage gaps separately.
     pub fn changes(&self, old: &Self) -> Value {
         let mut units = vec![];
         let mut bindings = vec![];
@@ -765,16 +1080,33 @@ impl View {
         json!({"units":units,"bindings":bindings,"candidates":targets,
                "added_obligations":difference(self,old),"removed_obligations":difference(old,self)})
     }
+    /// Resolve a site's spelling without inferring a receiver. Imports start at
+    /// the linked module. Explicit paths use their language's namespace rules.
+    ///
+    /// Args:
+    /// - `path`: Indexed path of the use.
+    /// - `f`: File at that path.
+    /// - `s`: Site originating in the file.
+    ///
+    /// Returns:
+    /// Expanded ID or an unresolved spelling.
     fn direct(&self, path: &str, f: &File, s: &Site) -> String {
         let scope = f.facts.scope_name(s.scope);
         if matches!(s.kind, "alias" | "import") {
             self.expand(&relative(f, path, &s.expr))
         } else {
-            self.resolve(f, scope, &s.expr)
+            self.resolve_name(f, scope, &s.expr, s.access == Access::Path)
         }
     }
-    /// No declaration of this name is possible in the known hierarchy, including
-    /// subclasses and structural providers. A dynamic or external base defeats the proof.
+    /// Check whether the indexed hierarchy can exclude a member. Dynamic
+    /// fallbacks, open protocols and unresolved providers prevent exclusion.
+    ///
+    /// Args:
+    /// - `k`: Candidate receiver type.
+    /// - `m`: Bare member spelling.
+    ///
+    /// Returns:
+    /// True only when every known provider and base can be checked and lacks it.
     fn lacks(&self, k: &str, m: &str) -> bool {
         if self.unresolved.contains(k) || self.protocols.contains(k) {
             return false;
@@ -801,8 +1133,15 @@ impl View {
         })
     }
 
-    /// super starts just after the lexical class in the *instance's* MRO.
-    /// A subclass can insert another implementation between this class and its base.
+    /// Determine what a cooperative `super` call can select. A subclass may
+    /// insert another implementation between the lexical class and its base.
+    ///
+    /// Args:
+    /// - `class`: Class containing the call.
+    /// - `target`: Qualified method being investigated.
+    ///
+    /// Returns:
+    /// Answer and reason. A match possible only in some instance orders stays unknown.
     fn super_dispatch(&self, class: &str, target: &str) -> (&'static str, String) {
         let select = |receiver: &str| {
             let order = self.linearizations.get(receiver)?;
@@ -828,6 +1167,15 @@ impl View {
         )
     }
 
+    /// Decide whether one possible receiver can reach a changed implementation.
+    /// Coverage requires a matching provider and an obligation to its declaration.
+    ///
+    /// Args:
+    /// - `k`: Candidate receiver type, including unknown and budget markers.
+    /// - `target`: Qualified member being investigated.
+    ///
+    /// Returns:
+    /// Answer and explanation. For `covered`, the explanation is the declaration ID.
     fn dispatch(&self, k: &str, target: &str) -> (&'static str, String) {
         if matches!(k, "None" | "null" | "undefined" | "NoneType") {
             return ("ruled_out", "null receiver".into());
@@ -865,7 +1213,19 @@ impl View {
         }
         ("ruled_out", format!("different member {id}"))
     }
-    /// Find candidate locations in this view. Callers retain evidence from both versions.
+    /// Find review sites in this view. Query both directions for a change and
+    /// keep each row with its source version. Language conventions contribute
+    /// obligations separately. Rust module paths stay distinct from method calls.
+    ///
+    /// Args:
+    /// - `target`: Exact target ID present in at least one view.
+    /// - `selectors`: Include concrete selections even when a declaration is documented.
+    /// - `other`: Comparison view, or this view again for a single-version query.
+    /// - `hints`: Receiver claims for this view. Match unknown sites by path and start byte.
+    ///
+    /// Returns:
+    /// Candidate rows with answers, reasons and locations in review scope.
+    /// An empty list doesn't clear any coverage gap.
     pub fn impact(
         &self,
         target: &str,
@@ -1048,6 +1408,19 @@ impl View {
             {
                 kind = if ctor { "construct" } else { "select" };
                 ("reaches", direct)
+            } else if s.access == Access::Path && self.defs.contains_key(&direct) {
+                ("ruled_out", format!("qualified path resolves to {direct}"))
+            } else if s.access == Access::Method
+                && unit.kind == "function"
+                && self
+                    .defs
+                    .get(target)
+                    .is_some_and(|(p, _)| p.ends_with(".rs"))
+            {
+                (
+                    "ruled_out",
+                    "Rust method syntax cannot call a free function".into(),
+                )
             } else if s.kind == "name_in_text" {
                 continue;
             } else if select
@@ -1250,14 +1623,17 @@ impl View {
             out.push(row);
         }
         if select {
-            for ((implementation, decl), witnesses) in &self.obligations {
+            for ((implementation, decl), witnesses) in self.obligations.iter() {
                 if implementation != target
                     || !selectors && self.unit(decl).is_some_and(|u| !u.doc.is_empty())
                 {
                     continue;
                 }
                 for w in witnesses {
-                    let mut row = w["location"].clone();
+                    let Witness::Transfer { file, site } = w else {
+                        continue;
+                    };
+                    let mut row = self.transfer_location(*file, *site);
                     let Some(path) = row["path"].as_str() else {
                         continue;
                     };
@@ -1278,6 +1654,15 @@ impl View {
         }
         out
     }
+    /// Find definitions to read when reviewing a caller. An explicit module
+    /// path never dispatches on a same-named value. Indirect dispatch can be missing.
+    ///
+    /// Args:
+    /// - `target`: Exact ID of the enclosing review unit.
+    ///
+    /// Returns:
+    /// One row per call, read, decorator or implicit site. Unresolved uses
+    /// keep an empty definition list. A missing caller yields no rows.
     pub fn callees(&self, target: &str) -> Vec<Value> {
         let Some((p, i)) = self.defs.get(target) else {
             return vec![];
@@ -1293,7 +1678,9 @@ impl View {
             if self.defs.contains_key(&d) {
                 ids.insert(d);
             }
-            if let Some((x, m)) = s.expr.rsplit_once('.') {
+            if s.access != Access::Path
+                && let Some((x, m)) = s.expr.rsplit_once('.')
+            {
                 for t in self.types(f, f.facts.scope_name(s.scope), x) {
                     if let Some(id) = self.member(&t, m) {
                         ids.insert(id);
@@ -1304,6 +1691,11 @@ impl View {
         }
         results
     }
+    /// Identify source annotations and receiver lookups that merit inspection.
+    ///
+    /// Returns:
+    /// Diagnostics for reviewable files, including adapter warnings, explicit
+    /// type claims and unknown receivers for indexed member names.
     pub fn lint(&self) -> Vec<Value> {
         let mut result = vec![];
         let names: Set<_> = self.defs.keys().map(|n| last(n)).collect();
@@ -1333,7 +1725,17 @@ impl View {
         result
     }
 }
-/// C3 merge for Python classes. A single prototype chain has the same order.
+/// Calculate C3 lookup order, preserving local base precedence and treating
+/// unknown classes as leaves. Cache successful orders for later queries.
+///
+/// Args:
+/// - `class`: Class whose lookup order is needed.
+/// - `bases`: Direct bases in declaration order.
+/// - `memo`: Shared cache populated by successful merges.
+/// - `depth`: Current recursion depth, initially zero.
+///
+/// Returns:
+/// The class-first order, or `None` for conflicts, cycles or depth above 128.
 fn linearize(
     class: &str,
     bases: &Map<String, Vec<String>>,
@@ -1375,6 +1777,13 @@ fn linearize(
     memo.insert(class.into(), order.clone());
     Some(order)
 }
+/// Combine competing receiver answers without dropping a reason to review a site.
+///
+/// Args:
+/// - `s`: One site's answer for a single possible receiver.
+///
+/// Returns:
+/// A priority from 3 to 0 in the order `reaches`, `unknown`, `covered`, other.
 fn rank(s: &str) -> u8 {
     match s {
         "reaches" => 3,

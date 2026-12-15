@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core"]
+members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core", "crates/codalu-rust"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ repository = "https://github.com/kadeng/calu"
 [workspace.dependencies]
 codalu-core = { path = "crates/codalu-core" }
 codalu-python = { path = "crates/codalu-python" }
+codalu-rust = { path = "crates/codalu-rust" }
 codalu-typescript = { path = "crates/codalu-typescript" }
 
 # The parsers. Their interfaces change between releases, so the versions are exact and each

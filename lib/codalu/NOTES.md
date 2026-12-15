@@ -452,6 +452,70 @@ library puts conditions on the distribution of an MIT binary.
   owner's rule in `agent/records/notes/working-here.md` asks for the edit tools. Claude
   read that file only at the start of this part and has used the edit tools since.
 
+## 2026-12-15, part 15: two reviews and the third design
+
+### What the owner said
+
+- The owner asked other frontier models for reviews of the concept. Each first wrote a
+  review on its own: `DESIGN_REVIEW.md` and `CODEX_REVIEW.md`. Then each read the other's
+  review and wrote a second design: `NEON_DESIGN_V2.md` and `CODEX_DESIGN_V2.md`.
+- Claude is to read all four, say which of the two designs it prefers and why, which is
+  better in the overall approach and which in the details, and write a reconciled
+  `DESIGN_V3.md`.
+- Performance and simplicity are both design goals. Simplicity is a secondary goal besides
+  everything discussed so far.
+
+### What Claude found
+
+- The reviews are right about the defects they name in the first design. Claude checked
+  each passage. The main ones: a call through a base class was `ruled out` although it
+  runs the override; a union with `None` came out `unknown`; a receiver with a dependency
+  type that was never read was ruled out; an obligation by hand-over was passed to
+  subclasses through the base method; short names in any string were `unknown` sites; the
+  facts of the last content that parsed were to answer for a broken TypeScript file; the
+  name scan of a package included the packages it depends on.
+- The reviews also found a hole in the agreed conformance rule: an object that is called
+  through `Callable` or through a method documented only as "run this task". The unit that
+  chose the implementation is the one to review.
+- Claude prefers the approach of `CODEX_DESIGN_V2.md`: it separates whether a site can use
+  the target, what work follows, and whether everything was searched; it leaves every
+  question of meaning with calu; it keeps the owner's requirements and stages them; and it
+  measures before it adds precision. `NEON_DESIGN_V2.md` is better in the details: its
+  table for receivers, its single answer with four values, its list of type sources and
+  its request list can be implemented as written. Its approach puts a language server
+  into the main path and makes the linter, the package scan and the traces depend on
+  later evidence, which are the owner's requirements. `DESIGN_REVIEW.md` and
+  `NEON_DESIGN_V2.md` refer to calu's present implementation, which the clean-room rule
+  excludes; the third design does not.
+- `DESIGN_V3.md` is the result. Its section 13 lists six points for the owner to confirm,
+  and its section 14 what it leaves out of both second designs for simplicity.
+
+## 2026-12-15, part 16: the fourth version, for reading
+
+### What the owner said
+
+- Claude was to find the rules against AI slop language and mannered speech that the edit
+  checker gets, and to cite them. They are in `src/calu/defaults/checkers/edit.md`, lines
+  7 to 15. The instructions in force are in the owner's database, which Claude did not
+  read.
+- With these rules in mind, Claude is to rewrite `DESIGN_V3.md` into a `DESIGN_V4.md` that
+  is easy for the owner, a senior software engineer, to read and review. ASCII diagrams
+  may explain complex concepts where that makes sense, and the text stays next to each
+  diagram.
+
+### What Claude did
+
+- `DESIGN_V3.md` had gained a section 15 since Claude wrote it: a review verdict by Codex.
+  It recommends to approve version 3 and to start stage 0, agrees with the six points for
+  the owner, and asks for three corrections: search both views and combine their
+  candidates; an open declaration still requires conformance; report the limits that apply
+  in each reply.
+- `DESIGN_V4.md` has the content of version 3 in another order: a summary with the six
+  points for the owner, an example from start to end, then the design. The comparison of
+  the second designs moved to an appendix. It has eight diagrams.
+- Claude applied the three corrections, because it agrees with each, and listed them in
+  appendix B. The owner did not ask for this. Apart from them, version 4 changes no rule.
+
 ## 2026-12-15, final design
 
 The owner chose Neon's fourth draft as the base and accepted the corrections and

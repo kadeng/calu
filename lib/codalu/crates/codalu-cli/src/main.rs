@@ -1,6 +1,13 @@
-//! The command line of codalu.
+//! The `codalu` command answers code questions and measures parser coverage.
 //!
-//! Query a checkout, serve JSON-RPC on stdio or benchmark parsers.
+//! For a one-off lookup, use `codalu impact ROOT TARGET`. For comparisons
+//! across edits, use `codalu serve` and keep the handles for both versions.
+//! Both modes read the requested checkout and any configured dependency
+//! roots, then write JSON to stdout. Neither executes project code.
+//!
+//! Use `parse-check` to tell syntax failures from lookup failures. It reads
+//! the selected sources, prints a report and optionally replaces the file
+//! named by `--jsonl`. It doesn't build an index.
 
 mod protocol;
 mod service;
@@ -15,6 +22,7 @@ use ignore::WalkBuilder;
 use rayon::prelude::*;
 use serde::Serialize;
 
+/// Show the available commands and the options specific to the parser survey.
 const USAGE: &str = "\
 usage: codalu serve
        codalu schema
@@ -24,19 +32,19 @@ usage: codalu serve
        codalu lint ROOT
        codalu parse-check [options] PATH...
 
-parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs and .cjs file below the
+parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs and .rs file below the
 paths and prints a summary per language.
 
 options:
   --no-ignore      also read hidden files and files that .gitignore excludes
-  --only LANG      python or typescript
+  --only LANG      python, typescript or rust
   --jsonl FILE     write one JSON object per file to FILE
   --list N         print the first N files that are not clean (default 20)
   --jobs N         number of worker threads (default: one per core)
   --stack-mb N     stack size of a worker thread in MiB (default 8)
 ";
 
-/// The language of a file, as the parser check tells them apart.
+/// Which adapter should interpret this file in a parser survey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Language {
@@ -44,9 +52,11 @@ enum Language {
     Python,
     /// TypeScript and JavaScript in all the extensions of the usage text.
     Typescript,
+    /// Rust source or crate root.
+    Rust,
 }
 
-/// How the parse of one file ended.
+/// The most serious problem encountered while reading or parsing one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Outcome {
@@ -56,7 +66,7 @@ enum Outcome {
     Problems,
     /// No syntax error, but syntax of a Python newer than the target version.
     Unsupported,
-    /// The parser gave up and returned an empty tree.
+    /// The adapter couldn't produce a usable syntax tree.
     Fatal,
     /// The bytes could not be turned into text.
     Undecodable,
@@ -66,7 +76,7 @@ enum Outcome {
     Panic,
 }
 
-/// A syntax problem with its line, for the report.
+/// A parser or I/O diagnostic with a one-based line, or zero if the location is unknown.
 #[derive(Debug, Clone, Serialize)]
 struct ReportedProblem {
     /// The line of the problem, 1-based; 0 if the parser gave no position.
@@ -75,7 +85,8 @@ struct ReportedProblem {
     message: String,
 }
 
-/// The result of the parser check for one file.
+/// A per-file measurement, including failures. Size and line count stay
+/// zero when reading fails. Parser time excludes disk I/O.
 #[derive(Debug, Clone, Serialize)]
 struct Record {
     /// The path as it was found.
@@ -94,11 +105,11 @@ struct Record {
     problem_count: usize,
     /// The first three syntax errors, or the reason for another outcome.
     problems: Vec<ReportedProblem>,
-    /// The number of definitions the parser found.
+    /// Outline entries for Python and JS/TS, top-level item count for Rust.
     definitions: usize,
 }
 
-/// The options of `codalu parse-check`.
+/// Inputs, resource settings and report destinations for one `parse-check` run.
 struct Options {
     /// The files and directories to check.
     paths: Vec<PathBuf>,
@@ -116,11 +127,13 @@ struct Options {
     stack_mb: usize,
 }
 
-/// Runs the command line.
+/// Dispatch the process arguments. Print help, a parser survey or JSON to
+/// stdout, and errors to stderr. The selected command can read source trees
+/// and dependency directories. Only `parse-check --jsonl` writes a report file.
 ///
-/// Returns:
-///     Exit code 0 after a check, whatever it found, and 2 for a usage error or a file
-///     that could not be written.
+/// Exit with 2 for usage and command failures. Syntax problems in a survey
+/// and individual JSON-RPC request errors are report data and don't by
+/// themselves cause a nonzero exit.
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.split_first() {
@@ -155,17 +168,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// Reads the options of `codalu parse-check` from its arguments.
-///
-/// Args:
-///     arguments: The arguments after the command name.
-///
-/// Returns:
-///     The options.
-///
-/// Errors:
-///     A message for the user if an option is unknown, lacks its value, has a value that
-///     is not valid, or if no path is given.
+/// Interpret arguments after `parse-check`, applying the defaults in the
+/// usage text. Reject unknown options, missing or malformed values and an
+/// empty path list. Path existence is checked during discovery.
 fn parse_options(arguments: &[String]) -> Result<Options, String> {
     let mut options = Options {
         paths: Vec::new(),
@@ -189,6 +194,7 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
                 options.only = Some(match value("--only")?.as_str() {
                     "python" => Language::Python,
                     "typescript" => Language::Typescript,
+                    "rust" => Language::Rust,
                     other => return Err(format!("unknown language {other:?}")),
                 });
             }
@@ -206,32 +212,18 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Reads a non-negative whole number from the value of an option.
-///
-/// Args:
-///     text: The value as typed.
-///     name: The name of the option, for the message.
-///
-/// Returns:
-///     The number.
-///
-/// Errors:
-///     A message for the user if `text` is not a non-negative whole number.
+/// Parse a nonnegative option value that fits in `usize`. On failure
+/// include the option name and supplied spelling in the diagnostic.
 fn number(text: &str, name: &str) -> Result<usize, String> {
     text.parse()
         .map_err(|_| format!("{name} needs a number, got {text:?}"))
 }
 
-/// Says which language the parser check uses for a path.
-///
-/// Args:
-///     path: The path of a file.
-///
-/// Returns:
-///     The language by the extension, or `None` for a file the check does not parse.
+/// Select a parser by case-sensitive extension, or return `None` to skip this path.
 fn language_of(path: &Path) -> Option<Language> {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("py" | "pyi") => Some(Language::Python),
+        Some("rs") => Some(Language::Rust),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs") => {
             Some(Language::Typescript)
         }
@@ -239,17 +231,10 @@ fn language_of(path: &Path) -> Option<Language> {
     }
 }
 
-/// Lists the files below the paths that the parser check parses.
-///
-/// A path that is a file is taken as it is. A directory is walked; symbolic links are not
-/// followed. Hidden files and files that `.gitignore` excludes are left out unless
-/// `options.no_ignore` is set.
-///
-/// Args:
-///     options: The paths, the language filter and the ignore setting.
-///
-/// Returns:
-///     The files with their languages, sorted by path.
+/// Find the unique regular files to survey, sorted by path. Walk the
+/// requested trees without following nested symlinks. Apply the language
+/// filter and, by default, the walker's hidden and ignored file filters.
+/// Directory traversal errors are skipped, so totals cover discovered files only.
 fn collect(options: &Options) -> Vec<(PathBuf, Language)> {
     let mut files = Vec::new();
     for root in &options.paths {
@@ -274,14 +259,8 @@ fn collect(options: &Options) -> Vec<(PathBuf, Language)> {
     files
 }
 
-/// Counts the line feeds before a byte offset and adds one.
-///
-/// Args:
-///     text: The text of a file.
-///     offset: A byte offset into `text`; a larger offset counts as the end.
-///
-/// Returns:
-///     The 1-based line of the offset.
+/// Convert a byte position to a one-based line, treating positions past
+/// the buffer as EOF and counting LF as the line terminator.
 fn line_of(text: &str, offset: u32) -> u32 {
     let end = (offset as usize).min(text.len());
     let feeds = text.as_bytes()[..end]
@@ -291,17 +270,9 @@ fn line_of(text: &str, offset: u32) -> u32 {
     u32::try_from(feeds).unwrap_or(u32::MAX).saturating_add(1)
 }
 
-/// Parses one file and builds its record.
-///
-/// A panic of the parser is caught and recorded as the outcome [`Outcome::Panic`]. A stack
-/// overflow cannot be caught; it ends the process.
-///
-/// Args:
-///     path: The file.
-///     language: The language its extension selected.
-///
-/// Returns:
-///     The record of the file.
+/// Read one source file and measure decoding and parsing. Preserve read
+/// errors, syntax problems and unwinding parser panics as records so the
+/// rest of the survey can continue. A stack overflow can abort the process.
 fn check_file(path: &Path, language: Language) -> Record {
     let mut record = Record {
         path: path.display().to_string(),
@@ -355,7 +326,7 @@ fn check_file(path: &Path, language: Language) -> Record {
     record
 }
 
-/// What [`parse`] found in the bytes of one file.
+/// A parser outcome with adapter-specific declaration counts and up to three diagnostics.
 struct Parsed {
     /// How the parse ended.
     outcome: Outcome,
@@ -367,15 +338,10 @@ struct Parsed {
     definitions: usize,
 }
 
-/// Decodes and parses the bytes of one file with the parser of its language.
-///
-/// Args:
-///     bytes: The content of the file.
-///     path: The path; its extension selects the dialect.
-///     language: The language of the file.
-///
-/// Returns:
-///     The outcome, the problems and the number of definitions.
+/// Decode the supplied bytes and check syntax in the dialect selected by
+/// language and path. Keep at most three diagnostics. Python distinguishes
+/// unsupported versions from syntax errors. A Rust error ends that file's
+/// parse. No path is opened and no source code is run.
 fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
     let undecodable = |message: String| Parsed {
         outcome: Outcome::Undecodable,
@@ -416,6 +382,25 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
                 definitions: checked.definitions.len(),
             }
         }
+        Language::Rust => {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return undecodable("invalid UTF-8".into());
+            };
+            match codalu_rust::check(text) {
+                Ok(total) => Parsed {
+                    outcome: Outcome::Clean,
+                    problem_count: 0,
+                    problems: vec![],
+                    definitions: total,
+                },
+                Err((line, message)) => Parsed {
+                    outcome: Outcome::Fatal,
+                    problem_count: 1,
+                    problems: vec![ReportedProblem { line, message }],
+                    definitions: 0,
+                },
+            }
+        }
         Language::Typescript => {
             let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
             let Ok(text) = std::str::from_utf8(bytes) else {
@@ -449,28 +434,22 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
     }
 }
 
-/// Reads the largest resident memory this process has used so far.
-///
-/// Returns:
-///     The value of `VmHWM` in `/proc/self/status` in kibibytes, or `None` where that file
-///     or line does not exist.
+/// Read the process high-water mark in KiB from Linux `/proc/self/status`.
+/// Omit this measurement if the file or number isn't available.
 fn peak_memory_kib() -> Option<u64> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Runs the parser check and prints its report.
+/// Measure syntax coverage over the selected files using a local worker
+/// pool. Temporarily silence the process-wide panic hook while workers
+/// record parser failures. Print aggregate timings, peak memory when
+/// available, slowest filenames and selected diagnostics to stdout.
 ///
-/// Parses every file in parallel, prints a summary per language and the first files that
-/// are not clean, and writes the records to `options.jsonl` if that is set.
-///
-/// Args:
-///     options: The options of the command.
-///
-/// Errors:
-///     A message for the user if the worker threads cannot be started or the JSON file
-///     cannot be written.
+/// If requested, replace the JSONL file with one record per file. Return
+/// an error when workers can't start or the report can't be written.
+/// Individual parser failures count as results.
 fn parse_check(options: &Options) -> Result<(), String> {
     let files = collect(options);
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(options.stack_mb * 1024 * 1024);
@@ -494,7 +473,7 @@ fn parse_check(options: &Options) -> Result<(), String> {
     let wall = started.elapsed();
     panic::set_hook(previous_hook);
 
-    for language in [Language::Python, Language::Typescript] {
+    for language in [Language::Python, Language::Typescript, Language::Rust] {
         let of_language: Vec<&Record> = records
             .iter()
             .filter(|record| record.language == language)

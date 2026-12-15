@@ -1,18 +1,41 @@
-//! Find witnesses for structural contracts. First identify annotated slots,
-//! then visit only calls and stores that can supply those slots.
-use super::{File, Map, Set, Site, Value, View, bare, json, last, parent, types};
+//! Find the evidence that connects a concrete type to a structural contract.
+//!
+//! If `send(s: Sink)` is called as `send(FileSink())`, resolve `Sink` in
+//! the declaration and `FileSink` in the caller. Keep the argument site so
+//! a reviewer can see where the two types met. A matching method name on
+//! an unrelated class supplies no evidence by itself.
 
+use super::{File, Map, Set, Site, View, Witness, bare, last, parent, types};
+use rayon::prelude::*;
+
+/// Qualified protocol or callable type to the member names its providers owe.
 pub(super) type Roles = Map<String, Set<String>>;
+/// Function ID to (parameter position, parameter name, resolved slot type) entries.
 type Slots = Map<String, Vec<(usize, String, String)>>;
 
-/// Cheap filter before resolving annotations in the declaration's scope.
-fn mentions(text: &str, names: &Set<String>) -> bool {
+/// Avoid resolving annotations that can't refer to any known role.
+///
+/// Args:
+/// - `text`: Written annotation or normalized type.
+/// - `names`: Role names and their alias spellings.
+///
+/// Returns:
+/// Whether any whole identifier matches. A match alone doesn't establish a binding.
+pub(super) fn mentions(text: &str, names: &Set<String>) -> bool {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
         .any(|part| !part.is_empty() && names.contains(part))
 }
 
-/// Match a declared protocol, or a protocol inside a standard container,
-/// to its provider. Missing element types retain an unresolved hand-over.
+/// Relate supplied values to the contract expected of them, including
+/// roles nested within collections. A missing provider may still witness
+/// an unresolved hand-over to a known role.
+///
+/// Args:
+/// - `expected`: Qualified type of the receiving slot.
+/// - `given`: Candidate type of the supplied value.
+/// - `roles`: Known contracts and required operations.
+/// - `pairs`: Set receiving distinct provider and role pairs.
+/// - `depth`: Number of container layers already entered. Stop projecting at twelve.
 fn match_types(
     expected: &str,
     given: &str,
@@ -34,8 +57,14 @@ fn match_types(
     }
 }
 
-/// A bound Python method consumes its first parameter. A TypeScript method
-/// has no explicit receiver parameter.
+/// Account for the receiver that a bound call supplies implicitly.
+///
+/// Args:
+/// - `view`: View containing the signature.
+/// - `method`: Qualified method ID.
+///
+/// Returns:
+/// One for an initial `self` or `cls` parameter and zero otherwise.
 fn bound_offset(view: &View, method: &str) -> usize {
     usize::from(
         view.unit(method)
@@ -45,7 +74,13 @@ fn bound_offset(view: &View, method: &str) -> usize {
 }
 
 impl View {
-    /// Index the few parameters that can accept a known structural contract.
+    /// Identify parameters that may accept a structural contract, including overloads.
+    ///
+    /// Args:
+    /// - `role_names`: Spellings that can refer to roles, including import aliases.
+    ///
+    /// Returns:
+    /// Annotated slots by function. Positions still count any explicit receiver.
     fn parameter_slots(&self, role_names: &Set<String>) -> Slots {
         let mut slots = Slots::new();
         for (id, (p, i)) in self.defs.iter() {
@@ -68,7 +103,18 @@ impl View {
         slots
     }
 
-    /// Match each positional or keyword argument to the declaration it supplies.
+    /// Find which argument expressions may supply which declared contracts.
+    /// Consider constructors, bound calls and common container mutators.
+    /// Named arguments take precedence. Spreads aren't unpacked.
+    ///
+    /// Args:
+    /// - `f`: File containing the call.
+    /// - `scope`: Lexical scope of the call.
+    /// - `site`: Call expression and argument list.
+    /// - `slots`: Parameters qualified in their declaring scopes.
+    ///
+    /// Returns:
+    /// Expected types paired with supplied expressions. Omit unmatched parameters.
     fn arguments<'a>(
         &self,
         f: &File,
@@ -133,9 +179,17 @@ impl View {
         pairs
     }
 
-    /// Resolve hand-overs at the use site. Slots were qualified at their
-    /// declaration, so an import alias in the caller cannot change their type.
-    pub(super) fn transfers(&mut self, roles: &Roles) -> Vec<(String, String, Value)> {
+    /// Find places where a project chooses a value for a structural contract.
+    /// Forwarding a value already typed as that role doesn't select a provider.
+    /// Scan project code in parallel, omitting external declarations and Rust
+    /// impls. Retain the spelling filters needed to validate later refreshes.
+    ///
+    /// Args:
+    /// - `roles`: Indexed structural contracts and the members each requires.
+    ///
+    /// Returns:
+    /// Provider, role and witness triples in file and site order.
+    pub(super) fn transfers(&mut self, roles: &Roles) -> Vec<(String, String, Witness)> {
         let mut names = Set::new();
         for role in roles.keys() {
             names.insert(last(role).to_owned());
@@ -165,45 +219,57 @@ impl View {
             }
         }
         self.transfer_names = calls.clone();
-        let mut transfers = vec![];
-        for (path, f) in &self.files {
-            if path.starts_with("@deps/") {
-                continue;
-            }
-            for s in &f.facts.sites {
-                let scope = f.facts.scope_name(s.scope);
-                let slots = match s.kind {
-                    "assign" | "return" if mentions(&s.args[0], &names) => self
-                        .declared(f, scope, &s.args[0])
-                        .into_iter()
-                        .map(|ty| (ty, s.expr.as_str()))
-                        .collect(),
-                    "store" => self
-                        .types(f, scope, &s.args[0])
-                        .into_iter()
-                        .filter(|ty| roles.contains_key(bare(ty)) || mentions(ty, &names))
-                        .map(|ty| (ty, s.expr.as_str()))
-                        .collect(),
-                    "call" if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
-                        self.arguments(f, scope, s, &slots)
+        self.role_names = names.clone();
+        // The map's iteration order keeps witnesses deterministic across
+        // indexing modes, including runs with different worker counts.
+        let per_file: Vec<_> = self
+            .paths
+            .par_iter()
+            .enumerate()
+            .map(|(file, path)| {
+                let f = &self.files[path];
+                let mut transfers = vec![];
+                if path.starts_with("@deps/") || path.ends_with(".rs") {
+                    return transfers;
+                }
+                for (site, s) in f.facts.sites.iter().enumerate() {
+                    let scope = f.facts.scope_name(s.scope);
+                    let slots = match s.kind {
+                        "assign" | "return" if mentions(&s.args[0], &names) => self
+                            .declared(f, scope, &s.args[0])
+                            .into_iter()
+                            .map(|ty| (ty, s.expr.as_str()))
+                            .collect(),
+                        "store" => self
+                            .types(f, scope, &s.args[0])
+                            .into_iter()
+                            .filter(|ty| roles.contains_key(bare(ty)) || mentions(ty, &names))
+                            .map(|ty| (ty, s.expr.as_str()))
+                            .collect(),
+                        "call" if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
+                            self.arguments(f, scope, s, &slots)
+                        }
+                        _ => continue,
+                    };
+                    let mut pairs = Set::new();
+                    for (expected, arg) in slots {
+                        if roles.contains_key(&expected) || types::generic(&expected).is_some() {
+                            for given in self.types(f, scope, arg) {
+                                match_types(&expected, &given, roles, &mut pairs, 0);
+                            }
+                        }
                     }
-                    _ => continue,
-                };
-                let mut pairs = Set::new();
-                for (expected, arg) in slots {
-                    if roles.contains_key(&expected) || types::generic(&expected).is_some() {
-                        for given in self.types(f, scope, arg) {
-                            match_types(&expected, &given, roles, &mut pairs, 0);
+                    for (provider, role) in pairs {
+                        // Forwarding a value already declared as P doesn't select
+                        // every concrete implementation supplied elsewhere as P.
+                        if provider != role {
+                            transfers.push((provider, role, Witness::Transfer { file, site }));
                         }
                     }
                 }
-                for (provider, role) in pairs {
-                    let mut location = self.location(path, s);
-                    location["expression"] = json!(s.expr);
-                    transfers.push((provider, role, location));
-                }
-            }
-        }
-        transfers
+                transfers
+            })
+            .collect();
+        per_file.into_iter().flatten().collect()
     }
 }
