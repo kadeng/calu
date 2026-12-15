@@ -1,0 +1,9 @@
+I asked other frontier models for reviews of the concept. They first created reviews independent from each other and then each saw each other's design review docs and wrote "V2" design docs. I would like you to read the reviews and the reconciled design docs. Consider that both performance and simplicity are design goals, which of the two designs would you prefer and why? Which one is better in the overarching approach, which ones is better in details? Create a reconciled DESIGN_V3.md into the folder after thinking clearly. Consider that simplicity is also a (secondary) design goal besides all the other aspects we already talked about.
+
+---
+
+Find the rules against AI slop language / mannered speech that we give the calu edit checker and cite them here.
+
+---
+
+Good, now please with these rules in mind, please rewrite DESIGN_V3.md into a DESIGN_V4.md that is easy for me as a senior human software engineer to read and review. You may also use ASCII art diagrams to explain complex concepts in addition to the text where this makes sense (keep the text in addition to the diagram since it is easier for you to interpret than ASCII art ).
