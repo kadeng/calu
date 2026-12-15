@@ -1,0 +1,213 @@
+"""Exercise the optional client with a real standalone binary."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = Path(os.getenv("CODALU", ROOT / "target/release/codalu"))
+sys.path.insert(0, str(ROOT / "python"))
+import codalu  # ruff: ignore[module-import-not-at-top-of-file]
+import codalu_tools  # ruff: ignore[module-import-not-at-top-of-file]
+
+
+class ClientTests(unittest.TestCase):
+    """Each test owns its worker and temporary checkout."""
+
+    def setUp(self):
+        """Create a checkout and arrange worker cleanup."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.worker = self.enterContext(codalu.Worker(BINARY))
+        self.call = self.worker.call
+
+    def test_trace(self):
+        """Compare independent test calls before feeding observations back."""
+        path = self.root / "app.py"
+        source = "def save(): pass\ndef sync(): save()\n"
+        path.write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        namespace = {}
+        exec(compile(source, str(path), "exec"), namespace)
+        with codalu.observations(self.root, view) as edges:
+            namespace["sync"]()
+        self.assertEqual(edges, [dict(view=view, owner="app.sync", target="app.save", line=2)])
+        self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
+        reply = self.call("impact", view=view, targets=["app.save"], observations=edges)
+        self.assertEqual(reply["counts"], {"reaches": 2})
+        new = self.call("view", base=view, files={"app.py": source + "\n"})["view"]
+        with self.assertRaises(ValueError):
+            self.call("impact", view=new, targets=["app.save"], observations=edges)
+
+    def test_lost_worker(self):
+        """Never convert a stopped worker to an empty list of callers."""
+        self.worker.child.kill()
+        self.worker.child.wait()
+        result = self.worker.call_or_gap("impact", view="lost", targets=["app.save"])
+        self.assertNotIn("sites", result)
+        self.assertEqual(result["coverage_gaps"][0]["scope"], "worker")
+
+    def test_four_modes(self):
+        """Compare full results from overlays, refresh, cold open and a new process."""
+        cases = [
+            (
+                "app.py",
+                "def task(): pass\ndef run(): task()",
+                "def task(): return 3\ndef run(): task()",
+                "task",
+            ),
+            (
+                "app.py",
+                "def f(): pass\ndef apply(f): f()",
+                "def f(): return 3\ndef apply(f): f()",
+                "f",
+            ),
+            (
+                "app.py",
+                "from threading import Thread\nclass Task(Thread):\n    def run(self): pass",
+                "from threading import Thread\nclass Task(Thread):\n    def run(self): pass"
+                "\ndef dispatch(t:Task): t.start()",
+                "Task.run",
+            ),
+            (
+                "app.ts",
+                "class Ball { draw() {} }",
+                "class Ball { draw() {} }\nfunction use(b:Ball) { b.draw() }",
+                "Ball.draw",
+            ),
+            ("app.ts", "function save() {}", "function save() { return 1 } save()", "save"),
+        ]
+        for index, (path, before, after, target) in enumerate(cases):
+            with self.subTest(index=index):
+                root = self.root / str(index)
+                root.mkdir()
+                (root / path).write_text(before)
+                base = self.call("open", root=str(root))["view"]
+                overlay = self.call("view", base=base, files={path: after})["view"]
+                expected = self.call("impact", view=overlay, targets=[target])
+                self.assertTrue(expected["sites"])
+                if target == "f":
+                    self.assertEqual(expected["counts"], {"unknown": 1})
+                expected.pop("query_us")
+                (root / path).write_text(after)
+                with codalu.Worker(BINARY) as restarted:
+                    for client, view in [
+                        (self.worker, self.call("view", base=base)["view"]),
+                        (self.worker, self.call("open", root=str(root))["view"]),
+                        (restarted, restarted.call("open", root=str(root))["view"]),
+                    ]:
+                        actual = client.call("impact", view=view, targets=[target])
+                        actual.pop("query_us")
+                        self.assertEqual(actual, expected)
+
+    def test_incomplete_edits(self):
+        """Every prefix of these sample files must yield an outline or an explicit gap."""
+        base = self.call("open", root=str(self.root))["view"]
+        for path, text in {
+            "x.py": "class Tree:\n    def draw(self): return self.枝.draw('🍃')",
+            "x.ts": "class Tree { draw() { this.枝.draw('🍃'); } }",
+            "x.yaml": "tree:\n  _target_: garden.Tree\n  title: 🍃",
+        }.items():
+            for n in range(len(text) + 1):
+                snapshot = self.call("view", base=base, files={path: text[:n]})
+                view = snapshot["view"]
+                outline = self.call("outline", view=view, path=path)
+                self.assertTrue(outline["units"] or outline["coverage_gaps"])
+                self.call("release", view=view)
+
+    def test_package_cache(self):
+        """Discard corrupt entries and rescan an equal-size rewrite."""
+        cache = self.root / "cache"
+        src = self.root / "pkg.py"
+        src.write_text("def use(x): x.open()")
+        stamp = src.stat().st_mtime_ns
+        self.assertEqual(self.worker.scan_package(self.root, cache), ["open"])
+        next(cache.glob("*.json")).write_text("bad")
+        self.assertEqual(self.worker.scan_package(self.root, cache), ["open"])
+        src.write_text("def use(x): x.read()")
+        os.utime(src, ns=(stamp, stamp))
+        self.assertEqual(self.worker.scan_package(self.root, cache), ["read"])
+
+    def test_handles(self):
+        """Release one reference at a time and recover from invalid requests."""
+        schema = json.loads(subprocess.check_output([BINARY, "schema"]))
+        self.assertEqual(schema["title"], "Request")
+        view = self.call("open", root=str(self.root))["view"]
+        self.assertEqual(self.call("view", base=view)["view"], view)
+        self.call("release", view=view)
+        with self.assertRaises(ValueError):
+            self.call("view", base=view, files={"../outer.py": "pass"})
+        self.assertEqual(self.call("stats", view=view)["files"], 0)
+        self.call("release", view=view)
+        with self.assertRaises(ValueError):
+            self.call("stats", view=view)
+
+    def test_field_origin(self):
+        """Follow initializer parameters across methods, retaining judgement scope."""
+        (self.root / "model.py").write_text("class Shape:\n    def draw(self): pass")
+        (self.root / "app.py").write_text("""from model import Shape
+class Painter:
+    def __init__(self, shape: Shape):
+        self.item = shape
+    def run(self):
+        self.item.draw()
+""")
+        view = self.call("open", root=str(self.root), judgement=["app.py"])["view"]
+        answer = self.call("impact", view=view, targets=["Shape.draw"])
+        self.assertEqual(answer["counts"], {"reaches": 1})
+        self.assertEqual(answer["sites"][0]["owner"], "app.Painter.run")
+
+    def test_overlay_fix(self):
+        """Suggest a return annotation only on an exact, parseable overlay."""
+        source = "def show():\n    print('hello')\n"
+        path = self.root / "app.py"
+        path.write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        suggest = codalu_tools.suggest_none_returns
+        self.assertEqual(
+            suggest(self.worker, view, "app.py", source), source.replace("():", "() -> None:")
+        )
+        self.assertIsNone(suggest(self.worker, view, "app.py", source + "\n"))
+        self.assertEqual(path.read_text(), source)
+
+    def test_pointwise_type(self):
+        """Only apply an optional type to the precise view and receiver queried."""
+        source = """class Shape:
+    def draw(self): pass
+def build(): return Shape()
+def show():
+    x = build()
+    x.draw()
+"""
+        files = {"app.py": source}
+        (self.root / "app.py").write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        params = dict(view=view, targets=["Shape.draw"])
+        site = self.call("impact", **params)["sites"][0]
+        self.assertEqual(site["answer"], "unknown")
+        probe = codalu_tools.probe_type
+        self.assertIsNone(
+            asyncio.run(probe(self.worker, view, files, site, executable="/nonexistent/codalu-ls"))
+        )
+        if server := os.getenv("CODALU_TYPE_SERVER"):
+            self.assertEqual(
+                asyncio.run(probe(self.worker, view, files, site, executable=server)), "Shape"
+            )
+            self.assertIsNone(
+                asyncio.run(probe(self.worker, view, files, site, executable=server, seconds=0.05))
+            )
+        hint = dict(view=view, path="app.py", start=site["start"], receiver_type="Shape")
+        reply = self.call("impact", **params, type_hints=[hint])
+        self.assertEqual(reply["counts"], {"reaches": 1})
+        hint["view"] = "expired"
+        self.assertEqual(self.call("impact", **params, type_hints=[hint])["counts"], {"unknown": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

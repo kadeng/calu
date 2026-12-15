@@ -1,9 +1,11 @@
 //! The TypeScript and JavaScript adapter of codalu.
 //!
-//! So far it parses only: [`check`] reports the syntax problems of one file and the
-//! definitions the parser found. It serves the parser check of the command line
-//! (`codalu parse-check`), which measures the parser on real code before the adapter is
-//! built on it.
+//! Check syntax and collect declarations and uses for a checkout.
+
+mod extract;
+mod modules;
+pub use extract::extract;
+pub use modules::link_modules;
 
 use std::path::Path;
 

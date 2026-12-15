@@ -1,0 +1,329 @@
+"""Exercise the built worker against temporary checkouts. No model or database is used."""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+BINARY = Path(os.getenv("CODALU", Path(__file__).resolve().parents[1] / "target/release/codalu"))
+
+SHAPES = """from typing import Protocol, Any
+class Drawable(Protocol):
+    def draw(self): ...
+class Shape:
+    def draw(self):
+        '''Draw on the canvas.'''
+class Circle(Shape):
+    def draw(self):
+        '''Draw a circle.'''
+class Child(Circle): pass
+class Square(Shape):
+    def draw(self): ...
+def paint(x: Shape): x.draw()
+def exact(x: Circle): x.draw()
+def unrelated(x: Square | None): x.draw()
+def uncertain(x: Any): x.draw()
+def narrow(x: Shape):
+    if isinstance(x, Circle): x.draw()
+def display(x: Drawable): x.draw()
+def register(): display(Circle())
+"""
+
+
+class Worker(unittest.TestCase):
+    """Start a fresh worker per test. Only the fixtures below are written to disk."""
+
+    def setUp(self):
+        """Create an isolated checkout and worker."""
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.start()
+
+    def start(self):
+        """Start another worker without reusing earlier views."""
+        self.proc = subprocess.Popen(
+            [BINARY, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        self.addCleanup(self.stop, self.proc)
+
+    def stop(self, proc):
+        """Close both pipes and wait for process exit."""
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+
+    def ask(self, method, **params):
+        """Return a successful JSON-RPC result or fail the test."""
+        self.proc.stdin.write(
+            json.dumps(dict(id=1, jsonrpc="2.0", method=method, params=params)) + "\n"
+        )
+        self.proc.stdin.flush()
+        reply = json.loads(self.proc.stdout.readline())
+        self.assertNotIn("error", reply)
+        return reply["result"]
+
+    def checkout(self, **files):
+        """Return a fresh disk view ID after writing the fixture sources."""
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        return self.ask("open", root=str(self.root))["view"]
+
+    def impact(self, view, target, **options):
+        """Return all use sites for one definition."""
+        return self.ask("impact", view=view, targets=[target], **options)["sites"]
+
+    def test_dispatch(self):
+        """Distinguish all four answers, including guarded receivers."""
+        v = self.checkout(**{"shapes.py": SHAPES})
+        sites = self.impact(v, "Circle.draw")
+        answers = {s["owner"]: s["answer"] for s in sites if s["expression"] == "x.draw"}
+        self.assertEqual(
+            answers,
+            {
+                "shapes.paint": "covered",
+                "shapes.exact": "reaches",
+                "shapes.unrelated": "ruled_out",
+                "shapes.uncertain": "unknown",
+                "shapes.narrow": "reaches",
+                "shapes.display": "covered",
+            },
+        )
+        self.assertEqual(len(self.ask("bindings", view=v, target="Circle.draw")["obligations"]), 2)
+
+    def test_two_views(self):
+        """Compare a re-export swap across overlays, refresh and restart."""
+        files = {
+            "local.py": "def save(): pass",
+            "remote.py": "def save(): pass",
+            "facade.py": "from local import save",
+            "app.py": "from facade import save as store\ndef backup(): store()",
+        }
+        a = self.checkout(**files)
+        b = self.ask("view", base=a, files={"facade.py": "from remote import save"})["view"]
+        c = self.ask("view", base=b, files={"app.py": files["app.py"] + "\n"})["view"]
+        diff = self.ask("changes", old=a, new=c)
+        self.assertIn("remote.save", diff["candidates"])
+        sites = self.ask("impact", old=a, new=c, targets=["local.save", "remote.save"])["sites"]
+        self.assertEqual(
+            {
+                (s["view"], s["target"])
+                for s in sites
+                if s["owner"] == "app.backup" and s["answer"] == "reaches"
+            },
+            {(a, "local.save"), (c, "remote.save")},
+        )
+        self.assertEqual((self.root / "facade.py").read_text(), files["facade.py"])
+        baseline = self.impact(c, "remote.save")
+        self.checkout(**{"facade.py": "from remote import save", "app.py": files["app.py"] + "\n"})
+        self.assertEqual(self.ask("view", base=a)["view"], c)
+        self.start()
+        self.assertEqual(self.impact(self.checkout(), "remote.save"), baseline)
+
+    def test_protocol_witnesses(self):
+        """Keep an obligation until the final hand-over disappears."""
+        text = """from typing import Protocol
+class Closeable(Protocol):
+    def close(self): pass
+class Base:
+    def close(self): pass
+class Sub(Base):
+    def close(self): pass
+def finish(x:Closeable): x.close()
+def work(p:Base): finish(p); finish(p)
+"""
+        v = self.checkout(**{"pool.py": text})
+        for count in [2, 1, 0]:
+            obs = self.ask("bindings", view=v, target="Sub.close")["obligations"]
+            self.assertEqual(
+                sum(len(o["witnesses"]) for o in obs if o["declaration"] == "pool.Closeable.close"),
+                count,
+            )
+            text = text.replace("finish(p)", "pass", 1)
+            v = self.ask("view", base=v, files={"pool.py": text})["view"]
+
+    def test_selector(self):
+        """A callable's selector and its invocation have separate owners."""
+        text = """from typing import Callable
+class RemoteLoggingComparator:
+    def __call__(self, x): return len(x)
+def sort(cmp:Callable): cmp("abc")
+def report(): sort(RemoteLoggingComparator())
+"""
+        v = self.checkout(**{"app.py": text})
+        sites = self.impact(v, "RemoteLoggingComparator.__call__")
+        self.assertIn(("app.sort", "covered"), [(s["owner"], s["answer"]) for s in sites])
+        self.assertTrue(any(s["kind"] == "select" and s["owner"] == "app.report" for s in sites))
+
+    def test_typescript(self):
+        """Bind a structural interface and fall back on incomplete source."""
+        text = """interface Drawable { draw(): void }
+class Ball { draw() {} }
+function paint(x: Drawable) { x.draw() }
+function run() { paint(new Ball()) }
+"""
+        v = self.checkout(**{"shapes.ts": text})
+        self.assertIn("covered", [s["answer"] for s in self.impact(v, "Ball.draw")])
+        broken = self.ask("view", base=v, files={"broken.ts": "new Ball().draw("})
+        self.assertTrue(broken["coverage_gaps"])
+        self.assertTrue(
+            any(
+                s["path"] == "broken.ts" and s["answer"] == "unknown"
+                for s in self.impact(broken["view"], "Ball.draw")
+            )
+        )
+
+    def test_hydra_and_getter(self):
+        """Match YAML constructors and discriminate reads from writes."""
+        v = self.checkout(
+            **{
+                "main.py": """class Cart:
+    def __init__(self): pass
+    @property
+    def amount(self): return 0
+    @amount.setter
+    def amount(self, n): pass
+def show(c:Cart): return c.amount
+def set_value(c:Cart): c.amount = 0
+""",
+                "settings.yaml": "cart:\n  _target_: main.Cart\n  size: 2",
+            }
+        )
+        sites = self.impact(v, "Cart.__init__")
+        self.assertTrue(any(s["path"] == "settings.yaml" for s in sites))
+        self.assertEqual([s["owner"] for s in self.impact(v, "main.Cart.amount")], ["main.show"])
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in self.impact(v, "main.Cart.amount#2")],
+            [("main.set_value", "reaches")],
+        )
+
+    def test_defaults(self):
+        """Attribute default argument evaluation to import time."""
+        v = self.checkout(**{"main.py": "def choose(): pass\ndef run(x=choose()): pass"})
+        self.assertEqual(self.impact(v, "choose")[0]["owner"], "main")
+        self.assertEqual(self.impact(v, "choose")[0]["on_definition"], "main.run")
+
+    def test_dynamic_slots(self):
+        """Keep dynamic slots and qualified strings while ignoring ordinary prose."""
+        source = """def save(): pass
+def test(module, monkeypatch):
+    monkeypatch.setattr(module, "save", lambda: None)
+    getattr(module, "save")
+    print("save")
+    print("app:save")
+    print("app.save")
+"""
+        view = self.checkout(**{"app.py": source})
+        sites = self.impact(view, "app.save")
+        self.assertEqual(
+            [(s["line"], s["answer"]) for s in sites],
+            [(3, "unknown"), (4, "unknown"), (7, "reaches")],
+        )
+
+    def test_claim(self):
+        """Keep the location of the cast that justified an exclusion."""
+        source = (
+            SHAPES + "\nfrom typing import cast\ndef guessed(x):\n"
+            "    shape=cast(Square,x)\n    shape.draw()\n"
+        )
+        view = self.checkout(**{"app.py": source})
+        site = next(s for s in self.impact(view, "Circle.draw") if s["owner"] == "app.guessed")
+        self.assertEqual(site["answer"], "ruled_out")
+        self.assertEqual(site["claim"]["start"], source.index("Square,x"))
+
+    def test_diamond(self):
+        """Follow Python's C3 order through a diamond, then swap one base."""
+        source = """class Root:
+    def draw(self): pass
+class Left(Root): pass
+class Right(Root):
+    def draw(self): pass
+class Leaf(Left,Right): pass
+def render(x:Leaf): x.draw()
+"""
+        old = self.checkout(**{"app.py": source})
+        self.assertIn(
+            "reaches",
+            [
+                s["answer"]
+                for s in self.impact(old, "Right.draw")
+                if s.get("expression") == "x.draw"
+            ],
+        )
+        new = self.ask(
+            "view", base=old, files={"app.py": source.replace("(Left,Right)", "(Left)")}
+        )["view"]
+        diff = self.ask("changes", old=old, new=new)
+        self.assertIn(
+            {"name": "app.Leaf.draw", "old": "app.Right.draw", "new": "app.Root.draw"},
+            diff["bindings"],
+        )
+
+    def test_obligation_lifetime(self):
+        """Changing a slot creates an obligation that outlives its first witness."""
+        text = SHAPES.replace("x: Drawable", "x: Any").replace(
+            "display(Circle())", "display(Circle()); display(Circle())"
+        )
+        a = self.checkout(**{"app.py": text})
+        text = text.replace("display(x: Any)", "display(x: Drawable)")
+        b = self.ask("view", base=a, files={"app.py": text})["view"]
+        delta = self.ask("changes", old=a, new=b)
+        self.assertEqual(
+            [o["declaration"] for o in delta["added_obligations"]], ["app.Drawable.draw"]
+        )
+        c = self.ask("view", base=b, files={"app.py": SHAPES})["view"]
+        delta = self.ask("changes", old=b, new=c)
+        self.assertEqual(delta["removed_obligations"], [])
+        self.assertEqual(delta["added_obligations"], [])
+
+    def test_declarations(self):
+        """A missing dependency leaves a gap until the stub supplies its base."""
+        deps = self.root / "vendor"
+        deps.mkdir()
+        (self.root / "app.py").write_text(
+            "from dep import Base\nclass Model(Base):\n    def export(self): pass\n"
+            "def save(x:Base): x.export()"
+        )
+        old = self.ask("open", root=str(self.root), analysis=["app.py"], search_roots=[str(deps)])
+        self.assertTrue(old["coverage_gaps"])
+        self.assertEqual(self.impact(old["view"], "Model.export")[0]["answer"], "unknown")
+        (deps / "dep.pyi").write_text("class Base: ...")
+        new = self.ask("view", base=old["view"])
+        self.assertFalse(new["coverage_gaps"])
+        self.assertEqual(self.impact(new["view"], "Model.export")[0]["answer"], "reaches")
+
+    def test_body_edit(self):
+        """A method edit leaves its enclosing class and module out of the diff."""
+        old = self.checkout(**{"app.py": SHAPES})
+        updated = SHAPES.replace("Draw a circle.", "Draw a square.")
+        new = self.ask("view", base=old, files={"app.py": updated})["view"]
+        changes = self.ask("changes", old=old, new=new)
+        self.assertEqual(changes["candidates"], ["app.Circle.draw"])
+        self.assertEqual(changes["units"][0]["new"]["enclosing_class"]["name"], "Circle")
+        self.assertEqual(
+            self.impact(new, "Circle.draw"),
+            self.impact(self.checkout(**{"app.py": updated}), "Circle.draw"),
+        )
+
+    def test_same_timestamp_and_removal(self):
+        """Recheck equal-length disk edits, dead code and a removed definition."""
+        source = "def upload_key(): pass\ndef sync(): upload_key()\n"
+        a = self.checkout(**{"app.py": source})
+        path = self.root / "app.py"
+        stamp = path.stat().st_mtime_ns
+        path.write_text(source.replace("pass", "True"))
+        os.utime(path, ns=(stamp, stamp))
+        b = self.ask("view", base=a)["view"]
+        self.assertNotEqual(a, b)
+        self.assertEqual(self.impact(b, "upload_key")[0]["owner"], "app.sync")
+        c = self.ask("view", base=b, files={"app.py": None})["view"]
+        sites = self.ask("impact", old=a, new=c, targets=["app.upload_key"])["sites"]
+        self.assertEqual([s["view"] for s in sites], [a])
+
+
+if __name__ == "__main__":
+    unittest.main()
