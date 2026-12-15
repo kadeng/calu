@@ -1,9 +1,9 @@
 //! The Python adapter of codalu.
 //!
-//! So far it parses only: [`decode`] turns the bytes of a file into text, and [`check`]
-//! reports the syntax problems of that text and the definitions the parser found. Both serve
-//! the parser check of the command line (`codalu parse-check`), which measures the parser
-//! on real code before the adapter is built on it.
+//! Decode source, check syntax and extract definitions, uses and local type evidence.
+
+mod extract;
+pub use extract::extract;
 
 use std::borrow::Cow;
 

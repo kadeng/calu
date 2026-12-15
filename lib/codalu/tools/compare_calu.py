@@ -1,0 +1,73 @@
+"""Compare static results with Calu's word search over src and tests.
+
+This offline experiment reads a Calu checkout and runs git and codalu. It uses
+no model, database or live session. An unmatched word may be a miss or just
+an unrelated name. Keep those locations in the report for manual inspection.
+"""
+
+import json
+import os
+import resource
+import sys
+import time
+from pathlib import Path
+
+from calu.refindex.model import Unit
+from calu.refindex.search import SearchIndex, SearchMemo
+
+HERE = Path(__file__).resolve().parents[1]
+ROOT = HERE.parents[1]
+BINARY = os.getenv("CODALU", HERE / "target/release/codalu")
+sys.path.insert(0, str(HERE / "python"))
+from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
+
+
+def main():
+    """Print JSON records for lookup cost and differences at file and line level."""
+    search = SearchIndex(
+        ROOT, memo=SearchMemo(), left_out=lambda p, _: not p.startswith(("src/", "tests/"))
+    )
+    with Worker(BINARY) as worker:
+        opened = worker.call(
+            "open", root=str(ROOT), analysis=["src", "tests"], source_roots=["src"]
+        )
+        print(json.dumps(opened))
+        view = opened["view"]
+        path = "src/calu/machine.py"
+        source = (ROOT / path).read_text()
+        for update in ({}, {"full_hash": True}, {"files": {path: source + "\n"}}):
+            response = worker.call("view", base=view, **update)
+            print(json.dumps(dict(refresh=list(update), build_us=response["build_us"])))
+            worker.call("release", view=response["view"])
+        for name in ("calu_processes", "Machine.relation", "here"):
+            target = "calu.machine." + name
+            unit = worker.call("unit", view=view, target=target)["definition"]["unit"]
+            line = source.encode()[: unit["start"]].count(b"\n") + 1
+            broad = search.find(Unit(path, name, line))
+            words = {(p.path, p.line) for p in broad.unclear}
+            start = time.perf_counter_ns()
+            result = worker.call("impact", view=view, targets=[target])
+            elapsed = (time.perf_counter_ns() - start) // 1000
+            sites = {(s["path"], s["line"]) for s in result["sites"]}
+            print(
+                json.dumps(
+                    dict(
+                        target=target,
+                        broad_lines=len(words),
+                        only_broad=sorted(words - sites),
+                        only_codalu=sorted(sites - words),
+                        counts=result["counts"],
+                        causes=result["unknown_causes"],
+                        owners=result["review_owners"],
+                        obligations=len(result["obligations"]),
+                        gaps=result["coverage_gaps"],
+                        query_us=result["query_us"],
+                        round_trip_us=elapsed,
+                    )
+                )
+            )
+    print(json.dumps(dict(child_peak_rss=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)))
+
+
+if __name__ == "__main__":
+    main()

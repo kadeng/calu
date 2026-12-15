@@ -1,0 +1,208 @@
+"""Black-box scenarios for codalu. The only inputs are the synthetic projects in tests.
+
+Each run creates a temporary directory and fresh worker processes. Each process
+builds the pair of views in a different way. Only the runtime tests explicitly
+execute a fixture.
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = Path(os.getenv("CODALU", ROOT / "target/release/codalu")).resolve()
+sys.path.insert(0, str(ROOT / "python"))
+from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
+
+
+def write_files(root, files):
+    """Replace or delete fixture files, keeping timestamps to exercise fast refresh.
+
+    Args:
+        root: This test's empty or partially populated temporary checkout.
+        files: Relative paths to source text, or None for deletions.
+    """
+    for name, text in files.items():
+        path = root / name
+        if text is None:
+            path.unlink(missing_ok=True)
+            continue
+        path.parent.mkdir(exist_ok=True, parents=True)
+        stamp = path.stat().st_mtime_ns if path.exists() else None
+        path.write_text(text, encoding="utf-8")
+        if stamp is not None:
+            os.utime(path, ns=(stamp, stamp))
+
+
+def stable(result):
+    """Return the semantic part of a worker reply without machine-dependent timings."""
+    return {k: v for k, v in result.items() if k not in {"query_us", "build_us", "timings_us"}}
+
+
+@dataclass
+class Review:
+    """The complete before/after result for a query batch, ready for assertions."""
+
+    diff: dict
+    impact: dict
+    bindings: dict
+    types: dict
+    lint: dict
+    callees: dict
+    outlines: dict
+
+    def sites(self, target, *, old=False, **conditions):
+        """Return sites matching a target, version and exact response fields."""
+        version = self.impact["old" if old else "view"]
+        return [
+            s
+            for s in self.impact["sites"]
+            if s["target"] == target
+            and s["view"] == version
+            and all(s.get(k) == v for k, v in conditions.items())
+        ]
+
+    def answers(self, target, **conditions):
+        """Return answers by owner for cases with one call per function."""
+        return {s["owner"]: s["answer"] for s in self.sites(target, **conditions)}
+
+    def obligations(self, *, old=False):
+        """Return all active obligations as pairs of qualified names."""
+        return {(b["implementation"], b["declaration"]) for b in self.bindings[old]["obligations"]}
+
+
+class Scenario(unittest.TestCase):
+    """Verify a two-version project against several independent indexing paths."""
+
+    def setUp(self):
+        """Create an isolated checkout and arrange for deletion after this test."""
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def compare(
+        self,
+        before,
+        edits,
+        targets,
+        *,
+        settings=None,
+        selectors=False,
+        gaps=(),
+        inspect=(),
+        outline=(),
+    ):
+        """Check equivalence and the evidence behind every site across four runs.
+
+        Args:
+            before: Project files before the change.
+            edits: Replacements, additions and deletions by path.
+            targets: Fully qualified names to query, including unchanged endpoints.
+            settings: Extra options for open, shared by the four runs.
+            selectors: Request selectors even for documented contracts.
+            gaps: Paths for which this test deliberately expects incomplete coverage.
+            inspect: Qualified names to query with callees.
+            outline: Paths to query with outline.
+
+        Returns:
+            A Review for the scenario-specific assertions. The checkout holds the new files.
+        """
+        after = {k: v for k, v in (before | edits).items() if v is not None}
+        undo = {k: before.get(k) for k in edits}
+        write_files(self.root, before)
+        options = dict(root=str(self.root), **(settings or {}))
+        baseline = None
+        for mode in ("overlay", "refresh", "cold", "restart"):
+            with Worker(BINARY) as worker:
+                call = worker.call
+                if mode == "restart":
+                    # Simulate losing the last judged view. Reconstruct it from old bytes.
+                    new = call("open", **options)["view"]
+                    old = call("view", base=new, files=undo)["view"]
+                else:
+                    write_files(self.root, undo)
+                    old = call("open", **options)["view"]
+                    if mode == "overlay":
+                        new = call("view", base=old, files=edits)["view"]
+                        for name, text in before.items():
+                            self.assertEqual((self.root / name).read_text(), text)
+                        for name in edits.keys() - before.keys():
+                            self.assertFalse((self.root / name).exists())
+                    else:
+                        write_files(self.root, edits)
+                        if mode == "refresh":
+                            new = call("view", base=old)["view"]
+                        else:
+                            new = call("open", **options)["view"]
+                self.assertNotEqual(new, old)
+                result = Review(
+                    diff=stable(call("changes", old=old, new=new)),
+                    impact=stable(
+                        call("impact", old=old, new=new, targets=targets, selectors=selectors)
+                    ),
+                    bindings={
+                        k: stable(call("bindings", view=v)) for k, v in [(True, old), (False, new)]
+                    },
+                    types=stable(call("types", view=new)),
+                    lint=stable(call("lint", view=new)),
+                    callees={t: stable(call("callees", view=new, target=t)) for t in inspect},
+                    outlines={p: stable(call("outline", view=new, path=p)) for p in outline},
+                )
+                if baseline is None:
+                    baseline = result
+                    self.check_evidence(result, {old: before, new: after}, gaps)
+                else:
+                    for field in vars(result):
+                        self.assertEqual(
+                            getattr(result, field), getattr(baseline, field), f"{mode} {field}"
+                        )
+        return baseline
+
+    def check_evidence(self, result, versions, gaps):
+        """Check exact gaps, disjoint site counts, byte ranges and obligation witnesses.
+
+        Args:
+            result: One complete two-view review.
+            versions: Files indexed by view ID.
+            gaps: Expected set of affected paths.
+        """
+        report = result.impact
+        for reply in [report, result.diff]:
+            self.assertEqual({g["path"] for g in reply["coverage_gaps"]}, set(gaps))
+            self.assertTrue(reply["limits"])
+        self.assertEqual(report["counts"], Counter(s["answer"] for s in report["sites"]))
+        obligations = set()
+        for o in report["obligations"]:
+            pair = (o["view"], o["implementation"], o["declaration"])
+            self.assertNotIn(pair, obligations)
+            self.assertTrue(o["witnesses"])
+            obligations.add(pair)
+        for s in report["sites"]:
+            self.assertIn(s["answer"], {"ruled_out", "unknown", "reaches", "covered"})
+            self.assertTrue(s["reason"])
+            source = versions[s["view"]][s["path"]].encode()
+            self.assertGreaterEqual(s["start"], 0)
+            self.assertLess(s["start"], s["end"])
+            self.assertLessEqual(s["end"], len(source))
+            source[s["start"] : s["end"]].decode()
+            self.assertEqual(s["line"], 1 + source[: s["start"]].count(b"\n"))
+            self.assertEqual(len(s["content_hash"]), 64)
+            if s["answer"] == "covered":
+                self.assertIn((s["view"], s["target"], s["declaration"]), obligations)
+
+    def assert_calls(self, result, target, expected, *, old=False, kinds=("call",)):
+        """Check that the multiset of calls includes exactly the expected exclusions.
+
+        Args:
+            result: The review from compare.
+            target: Fully qualified target name.
+            expected: Pairs of caller and answer. Repeated calls require repeated pairs.
+            old: Inspect the original view.
+            kinds: Syntax kinds counted in the assertion.
+        """
+        calls = [
+            (s["owner"], s["answer"]) for s in result.sites(target, old=old) if s["kind"] in kinds
+        ]
+        self.assertCountEqual(calls, expected)

@@ -1,0 +1,181 @@
+# codalu
+
+Suppose you change `Circle.draw`. Which functions should you read again?
+A search for `draw` finds every other shape too. A search for `Circle` misses
+the function that takes a `Shape` and calls `shape.draw()`.
+
+codalu reads a directory of Python, JavaScript and TypeScript source and reports
+where a change might matter. It also finds places where one method has to keep
+another method's promise. You decide whether it still does.
+
+**Use it for review today.** There are still cases where it misses callers.
+Keep your existing checks in place. The [design](DESIGN_FINAL.md) describes
+the intended coverage and the tests we need before relying on exclusions.
+
+## Try it
+
+From this directory, build with Rust 1.98.1 and Cargo. You can copy this directory
+out of the Calu checkout. The binary needs no Python installation, database,
+language server or model credentials.
+
+```sh
+cargo build --locked --release
+export PATH="$PWD/target/release:$PATH"
+codalu stats python
+codalu impact python codalu.Worker.call
+codalu query callees python '{"target":"codalu.Worker.scan_package"}'
+```
+
+The last two commands look at the optional Python client that ships here.
+In the first answer, look for the calls in `codalu.Worker.scan_package`.
+In the second you'll see the same relationship from the caller's side, with
+the signatures and documentation codalu could find.
+
+For a larger checkout, tell codalu where the sources are. This example assumes
+packages live under `src/` and you want to review only uses in `tests/`.
+
+```sh
+codalu query stats . '{"analysis":["src","tests"],"source_roots":["src"],"judgement":["tests"]}'
+```
+
+Paths in those lists are relative to the checkout. Each can name a file or a
+directory. By default codalu reads every supported file under the root, including
+hidden and ignored files. It skips `.git` and doesn't follow symlinks. A local
+virtual environment or `node_modules` can easily dwarf the rest of the project.
+
+## Reading an answer
+
+Start with `coverage_gaps`. For example, a half-written file can leave codalu with
+only word matches. You'll see a gap for that file even if there were no matches.
+`limits` lists the assumptions that apply even when the scan went well.
+
+| Answer | What to do with the site |
+| --- | --- |
+| `reaches` | Read the unit named by `owner` against the changed contract. |
+| `covered` | Check the matching obligation before setting this caller aside. |
+| `unknown` | Inspect the expression. The reason explains what codalu couldn't establish. |
+| `ruled_out` | Check the reason if you expected this caller to be affected. |
+
+For example, if `Shape.draw` promises to draw without changing the canvas size,
+check that `Circle.draw` still keeps that promise. That's an obligation. If the
+change concerns something the promise leaves open, pass `"selectors": true` to
+`impact` to find code that picked the implementation. The worker never makes
+the judgement for you.
+
+Names include the module. You can shorten a name to a unique suffix.
+Use `codalu query outline python '{"path":"codalu.py"}'` to see local names.
+Repeated definitions such as a getter and setter have suffixes like `#2`.
+Offsets are half-open UTF-8 byte ranges in the decoded text.
+
+## Comparing two versions
+
+Run `codalu serve` to keep snapshots in memory. It accepts one JSON-RPC 2.0
+request per line on stdin and writes replies to stdout. Run `codalu schema` for
+the request schema. Here's a complete example using Python 3.11+ and the
+standard-library client.
+
+```sh
+PYTHONPATH=python python3 - <<'PY'
+from pathlib import Path
+from codalu import Worker
+
+with Worker() as worker:
+    old = worker.call("open", root="python")["view"]
+    source = Path("python/codalu.py").read_text()
+    edited = source.replace("Send one request", "Send one synchronous request")
+    new = worker.call("view", base=old, files={"codalu.py": edited})["view"]
+    changes = worker.call("changes", old=old, new=new)
+    print(changes["candidates"])
+    result = worker.call("impact", old=old, new=new, targets=["codalu.Worker.call"])
+    print(result["coverage_gaps"])
+    for site in result["sites"]:
+        print(site["view"][:8], site["owner"], site["answer"], site["reason"])
+PY
+```
+
+The edit stays in memory. In `files`, a string replaces the whole file and
+`null` removes it. Omit `files` to reread the checkout. Keep the last reviewed
+view until you've accepted its replacement. If you receive two edits during a
+review, compare that original view with the latest one. A re-export can change
+a call's destination without changing a byte in the caller.
+
+| Request | Parameters and result |
+| --- | --- |
+| `open` | `root` and optional scopes. Returns a view ID and scan summary. |
+| `view` | `base` and optional `files`. Returns another handle, possibly with the same ID. |
+| `release` | `view`. Release once per successful open or view. Process exit frees all handles. |
+| `changes` | `old`, `new`. Reports changed units, bindings and obligations. |
+| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from. |
+| `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
+| `outline`, `types` | `view`. Supply `path` for a file outline. The type hierarchy covers the view. |
+| `bindings` | `view`, optional `target` or witness `path`. Lists obligations and their evidence. |
+| `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |
+
+If the worker stops, discard its handles. Reopen the checkout and supply the old
+contents as an overlay if you still have them. The Python client stops the
+worker when a request exceeds `request_seconds` (60 by default). Use
+`worker.call_or_gap(...)` if you want a failed request reported as a coverage
+gap. Check for that gap before reading the result fields.
+
+On Unix a disk refresh compares size, modification time, change time, device
+and inode. Files modified within two seconds of the previous scan get hashed
+again even if the timestamps match. To check every file's bytes, call
+`worker.call("view", base=old, full_hash=True)`.
+
+## Dependencies and tests
+
+You can pass `search_roots` to `open` with directories containing Python packages
+or stubs. The worker reads declarations without importing the packages. Run it
+as an ordinary user who can read the files you intend to inspect.
+
+The optional client has two more tools. `Worker.scan_package(directory, cache)`
+writes a content-keyed list of attribute names to a cache you choose. Pass the
+list back in `packages`, keyed by import name. `codalu.observations(root, view)`
+records Python calls in the current thread during a test. Compare them with
+`codalu.missing_edges` before passing the observations to `impact`. A test run
+only tells you about calls it made.
+
+`python/codalu_tools.py` has two optional experiments for Python.
+`suggest_none_returns` tries a narrow set of return annotations in an overlay.
+It checks that the edit parses and removes the expected lint messages, then
+returns the proposed source for you to review. It never writes the file.
+
+`probe_type` starts a local basedpyright language server on a temporary copy
+of the Python sources you supply. It checks that the files match the view
+before asking about one variable. To try the answer, pass a list of
+`{view, path, start, receiver_type}` objects in `type_hints` to `impact`.
+Hints apply only to unresolved receivers in that view. Use a trusted server.
+
+```sh
+cargo test --locked --workspace
+python3 -m unittest discover -s tests
+```
+
+The scenario suite includes cases that are still failing in TypeScript and
+specifies the planned Rust adapter. To run just the Python scenarios, use
+`python3 -m unittest discover -s tests -p 'test_p*.py'`.
+
+Build the release binary first or set `CODALU` to its path. Inside a Calu git
+checkout, `python3 tools/check_history.py` also checks two historical edits
+without executing the old code.
+
+With Calu's development environment active, `python tools/check_trace.py`
+traces the process identity tests and compares observed calls by owner and
+line. `python tools/compare_calu.py` compares three targets with Calu's word
+search and prints timings and unmatched locations. Set `CODALU_TYPE_SERVER`
+to the absolute path of `basedpyright-langserver` to include its success and
+timeout cases in the client tests.
+
+## Current limits
+
+Python has the most coverage. TypeScript support includes named declarations,
+interfaces and simple hand-overs. Dynamic dispatch, aliases, decorators,
+overloads, generics, module resolution and dependency callbacks all have cases
+the current implementation can't follow. YAML support focuses on Hydra
+`_target_` entries. The worker shares unchanged syntax facts with the base view.
+It reuses lookup tables for simple body edits. Changes to declarations, imports
+or hand-overs can still require a full rebuild.
+
+## License
+
+[MIT](LICENSE), copyright 2026 Kai Londenberg.

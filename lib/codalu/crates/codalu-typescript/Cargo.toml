@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+codalu-core.workspace = true
+oxc_ast_visit = "=0.163.0"
+oxc_syntax = "=0.163.0"
+oxc_semantic = "=0.163.0"
+oxc_resolver = "11"
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_parser.workspace = true

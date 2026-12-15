@@ -1,8 +1,9 @@
 //! The command line of codalu.
 //!
-//! So far it has one command, `codalu parse-check`, which parses every Python, TypeScript
-//! and JavaScript file below the given paths and reports syntax problems, panics, time and
-//! memory. It measures the parsers on real code (DESIGN.md, T5 and T16).
+//! Query a checkout, serve JSON-RPC on stdio or benchmark parsers.
+
+mod protocol;
+mod service;
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -15,9 +16,15 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 const USAGE: &str = "\
-usage: codalu parse-check [options] PATH...
+usage: codalu serve
+       codalu schema
+       codalu stats ROOT
+       codalu query METHOD ROOT [JSON_PARAMS]
+       codalu impact ROOT TARGET...
+       codalu lint ROOT
+       codalu parse-check [options] PATH...
 
-Parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs and .cjs file below the
+parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs and .cjs file below the
 paths and prints a summary per language.
 
 options:
@@ -117,6 +124,17 @@ struct Options {
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.split_first() {
+        Some((command, _)) if command == "--help" || command == "-h" => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some((command, _)) if command != "parse-check" => match service::run(&arguments) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("codalu: {e}");
+                ExitCode::from(2)
+            }
+        },
         Some((command, rest)) if command == "parse-check" => match parse_options(rest) {
             Ok(options) => match parse_check(&options) {
                 Ok(()) => ExitCode::SUCCESS,
