@@ -28,6 +28,9 @@ say, does more, or does less.
    header says so, because its name implies something harmless. A name need not say
    everything a unit does, but it must not imply one thing while the unit does something
    surprising or dangerous.
+   When an object represents an operation, consider the object's class name part of the name
+   of that operation. Judge whether its behaviour would surprise a reader who sees how the
+   object is used.
    A name given by an import or an assignment counts like the unit's own name. An import
    that gives a unit a name which implies something else is a dishonest import:
    `from files import delete_recursively as print_hello_world`. So is such a name kept for
@@ -59,8 +62,9 @@ say, does more, or does less.
   unambiguously, and it has no effect beyond that (`add`, `is_empty`, `parse_date`). In
   doubt, missing documentation is dishonest.
 - A stub whose documentation says that it is not implemented yet.
-- A generic name that implies nothing in particular (`main`, `run`, `process`, `tool.py`,
-  `task.sh`): the documentation and the code decide.
+- A generic name such as `main`, `run`, `process`, `tool.py` or `task.sh` when the full
+  name, including the class name where rule 1 applies, implies nothing in particular.
+  The documentation and the code decide.
 - An import under a generic short name (`import torch.nn.functional as F`,
   `import my_tool.runner.main as runner`): such a name implies nothing, and every reader
   knows that it has to be looked up.
