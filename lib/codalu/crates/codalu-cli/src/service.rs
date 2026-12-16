@@ -427,7 +427,9 @@ impl Snapshot {
             });
         if !reused {
             layout.prepare(&root, &settings, &mut files, &mut gaps, pool)?;
-            codalu_typescript::link_modules(&mut files);
+            for (path, cause) in codalu_typescript::link_modules(&mut files) {
+                gaps.push(json!({"path":path,"cause":cause}));
+            }
             layout.link(&mut files, &mut gaps);
         }
         let links_complete = gaps.is_empty();
@@ -751,24 +753,33 @@ impl Server {
                         owners.insert(s["owner"].to_string());
                     }
                 }
-                json!({"sites":sites,"obligations":bindings,"counts":counts,
-                       "unknown_causes":causes,"review_owners":owners.len()})
+                let mut report = json!({"counts":counts,"unknown_causes":causes,
+                                         "review_owners":owners.len()});
+                // These arrays can contain thousands of nested locations. Move
+                // them into the reply instead of serializing them a second time.
+                report["sites"] = V::Array(sites);
+                report["obligations"] = V::Array(bindings);
+                report
             }
             _ => return Err("unknown method".into()),
         };
         data["view"] = json!(id);
         data["limits"] = json!(LIMITS);
-        data["coverage_gaps"] = json!(v.gaps);
+        let mut gaps = v.gaps.clone();
         if method == "stats" {
             data["timings_us"] = json!(snap.timings);
         }
         if old != id {
             data["old"] = json!(old);
-            data["coverage_gaps"]
-                .as_array_mut()
-                .unwrap()
-                .extend(prev.index.gaps.clone());
+            for gap in &mut gaps {
+                gap["view"] = json!(id);
+            }
+            gaps.extend(prev.index.gaps.iter().cloned().map(|mut gap| {
+                gap["view"] = json!(old);
+                gap
+            }));
         }
+        data["coverage_gaps"] = V::Array(gaps);
         data["query_us"] = json!(start.elapsed().as_micros());
         Ok(data)
     }

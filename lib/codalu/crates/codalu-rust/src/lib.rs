@@ -5,13 +5,13 @@
 //! shared index. An explicit `impl Trait for Type` adds a base to a matching
 //! type definition in the same file, even when the impl comes first.
 //!
-//! We parse each file independently. We don't expand macros, evaluate
+//! We index names in macro input as uncertain uses. We don't expand macros, evaluate
 //! `cfg`, infer the crate graph or check whether the program compiles.
 //! Use one project root per crate. A parse error leaves word hits and a
 //! coverage gap for the current text.
 
 use codalu_core::{Access, Facts, Scope, SiteKind, Unit, join};
-use proc_macro2::Span;
+use proc_macro2::{Span, TokenTree};
 use std::collections::BTreeMap;
 use syn::{
     self as ast, Expr, Pat, Type,
@@ -475,9 +475,7 @@ impl<'s> Collector<'s> {
         let contract = self.contract.take();
         if let Some(block) = body {
             if method {
-                self.f
-                    .value_aliases
-                    .insert(self.name("Self"), class.clone());
+                self.f.alias_value(self.name("Self"), class.clone());
             }
             self.visit_block(block);
         }
@@ -622,9 +620,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Type alias in the current scope.
     fn visit_item_type(&mut self, x: &ast::ItemType) {
-        self.f
-            .value_aliases
-            .insert(self.name(&id(&x.ident)), self.ty(&x.ty));
+        self.f.alias_value(self.name(&id(&x.ident)), self.ty(&x.ty));
     }
     /// Model a struct as a class with declared field types. Tuple fields use
     /// zero-based names and remain part of the struct's own text.
@@ -847,6 +843,49 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.body);
         self.scope = old;
     }
+    /// Keep word hits inside unexpanded macro inputs for review. Walk
+    /// balanced token groups without interpreting the macro language.
+    /// Identifiers and literal words are candidates, including inside a
+    /// macro definition. Comments and punctuation supply no names.
+    ///
+    /// Args:
+    /// - `node`: Invocation or definition in the current review unit.
+    fn visit_macro(&mut self, node: &ast::Macro) {
+        let mut pending = vec![node.tokens.clone().into_iter()];
+        while let Some(tokens) = pending.last_mut() {
+            match tokens.next() {
+                None => {
+                    pending.pop();
+                }
+                Some(TokenTree::Group(group)) => pending.push(group.stream().into_iter()),
+                Some(TokenTree::Ident(name)) => {
+                    self.site(name.span(), SiteKind::Macro, &id(&name), vec![])
+                }
+                Some(TokenTree::Literal(literal)) => {
+                    let span = literal.span();
+                    let raw = self.src(span);
+                    for word in raw
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .filter(|part| part.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+                    {
+                        let start = span.byte_range().start
+                            + (word.as_ptr() as usize - raw.as_ptr() as usize);
+                        self.f.site(
+                            self.owner,
+                            start as u32,
+                            (start + word.len()) as u32,
+                            SiteKind::Macro,
+                            word,
+                            vec![],
+                        );
+                        self.f.sites.last_mut().unwrap().scope = self.scope;
+                    }
+                }
+                Some(TokenTree::Punct(_)) => {}
+            }
+        }
+    }
+
     /// Keep a literal as a possible textual reference only when its value contains
     /// `::` or a dot and no whitespace. Ignore non-string literals.
     ///

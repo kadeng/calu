@@ -212,6 +212,15 @@ class Scenario(unittest.TestCase):
         for reply in [report, result.diff]:
             self.assertEqual({g["path"] for g in reply["coverage_gaps"]}, set(gaps))
             self.assertTrue(reply["limits"])
+            if reply["old"] != reply["view"]:
+                for old in (True, False):
+                    version = reply["old" if old else "view"]
+                    actual = [
+                        {k: v for k, v in gap.items() if k != "view"}
+                        for gap in reply["coverage_gaps"]
+                        if gap["view"] == version
+                    ]
+                    self.assertEqual(actual, result.bindings[old]["coverage_gaps"])
         self.assertEqual(report["counts"], Counter(s["answer"] for s in report["sites"]))
         obligations = set()
         for o in report["obligations"]:

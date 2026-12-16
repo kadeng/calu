@@ -16,7 +16,7 @@ pub(super) struct Hook {
     pub definite: bool,
 }
 
-/// Targets reached by construction or lookup, with separate names for
+/// Targets reached by construction, lookup or a conditional alias, with names for
 /// reporting changes to the bindings that introduced them.
 #[derive(Default)]
 pub(super) struct Indirect {
@@ -33,11 +33,15 @@ impl Indirect {
     ///
     /// Args:
     /// - `view`: Snapshot with definitions, aliases and method lookup order.
+    /// - `conditional`: Aliases with several possible destinations to compare across edits.
     ///
     /// Returns:
-    /// Generated calls and named entries that have project or dependency definitions.
-    pub fn collect(view: &View) -> Self {
-        let mut result = Self::default();
+    /// Conditional alias destinations and indexed targets of generated and registered calls.
+    pub fn collect(view: &View, conditional: Map<String, Set<String>>) -> Self {
+        let mut result = Self {
+            bindings: conditional,
+            ..Self::default()
+        };
         for file in view.files.values() {
             for (table, items) in &file.facts.callback_tables {
                 let id = join(&file.module, table);

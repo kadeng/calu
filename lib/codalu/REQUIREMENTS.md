@@ -259,3 +259,12 @@ requirements apart from what was derived.
 R24. **Clean room.** codalu is conceived anew. Its design does not refer to calu's present
 implementation of reference search and takes nothing from it. The concept of code honesty,
 as `README.md` and `CODE_HONESTY_EXPLAINER.md` describe it, is the context.
+
+## The rule agreed in R20
+
+D29. *Proposed by Claude and agreed by the owner; narrower than R20.* **The linter suggests only where an annotation can
+save a judgement, and it names the cause.** A call `x.strip()` on an unknown receiver
+costs nothing as long as no unit of the project is called `strip`: it is in no blast
+radius. The suggestion appears only where the called name is the name of a project unit.
+It names what is missing at the origin, for example "the return type of `load_scene` is
+not declared". One declared return type often settles many sites.

@@ -100,6 +100,8 @@ declarations. The same rules apply to overlays. To change them, open a new view.
 
 Start with `coverage_gaps`. For example, a half-written file can leave codalu with
 only word matches. You'll see a gap for that file even if there were no matches.
+When you compare different snapshots, each gap carries the `view` that produced
+it. You can tell whether a missing re-export was broken by the edit or repaired.
 `limits` lists the assumptions that apply even when the scan went well.
 
 | Answer | What to do with the site |
@@ -254,8 +256,9 @@ Rust adapters and shows how to test a new one. This checkout also has the
 ## Current limits
 
 Rust support covers common module paths, explicit trait implementations,
-bounds and calls through trait objects. It doesn't expand macros or load a
-Cargo workspace. TypeScript resolution uses the files in the view and doesn't
+bounds and calls through trait objects. Names in macro inputs appear as
+`unknown` word matches. Codalu doesn't expand macros or load a Cargo
+workspace. TypeScript resolution uses the files in the view and doesn't
 read package metadata or tsconfig paths. Dynamic dispatch, aliases, decorators,
 overloads, generics, module resolution and dependency callbacks all have cases
 the current implementation can't follow. YAML support focuses on Hydra

@@ -43,8 +43,11 @@ and an unresolved export should leave a gap where the import chain broke.
 Check both the site and the gap. An `unknown` site by itself tells you
 nothing about clients that the broken link made impossible to find.
 Python package initializers have a dedicated check for missing exports.
-Test an ordinary forwarding module as well. Its resolution can take a
-different path.
+Test an ordinary forwarding module as well. [The alias resolver](crates/codalu-core/src/resolve/exports.rs)
+looks for another module importing or calling the public name. A local
+assignment alone doesn't tell you whether anyone else relies on it. When
+two conditional branches assign different functions, keep both destinations
+and test an edit that changes only one of them.
 
 ## Where the code goes
 
@@ -197,7 +200,10 @@ establishes nothing. See [the structural cases](tests/test_typescript_projects.p
 `proc_macro2` spans. It represents structs and traits as classes, collects
 explicit implementations and attaches their bases after the walk. An
 `impl` can precede its type. This pass pairs declarations in the same
-file. It doesn't load a Cargo workspace or expand macros.
+file. It doesn't load a Cargo workspace or expand macros. A call inside
+`assert!(save())` still leaves a `macro` site for `save`. Keep it
+`unknown`, since `stringify!(save())` contains the same tokens and
+doesn't make the call.
 
 A local value can have the same name as a module. In
 `let id = id::pack();`, the initializer names a path. In `id.pack()` the
