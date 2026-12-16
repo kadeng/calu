@@ -527,6 +527,16 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 }
                 return;
             }
+            Stmt::TypeAlias(a) => {
+                let name = self.name(self.src(a.name.as_ref()));
+                let ty = if a.type_params.is_none() {
+                    self.src(a.value.as_ref())
+                } else {
+                    "?"
+                };
+                self.f.type_aliases.insert(name, ty.into());
+                return;
+            }
             Stmt::Assign(a) => {
                 for t in &a.targets {
                     self.assign(t, None, Some(&a.value))
@@ -546,7 +556,13 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 }
                 return;
             }
-            Stmt::For(a) => self.unpack(&a.target, &format!("{}#0", self.src(a.iter.as_ref()))),
+            Stmt::For(a) => {
+                let projection = if a.is_async { "aiter" } else { "iter" };
+                self.unpack(
+                    &a.target,
+                    &format!("{}#{projection}", self.src(a.iter.as_ref())),
+                );
+            }
             Stmt::Match(m) => {
                 let subject = self.src(m.subject.as_ref());
                 for case in &m.cases {
@@ -589,17 +605,12 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         self.site(item, SiteKind::Implicit, &join(name, m), vec![]);
                     }
                     if let Some(t) = &item.optional_vars {
-                        self.f.bind(
-                            self.name(self.src(t.as_ref())),
-                            format!(
-                                "={name}.{}()",
-                                if w.is_async {
-                                    "__aenter__"
-                                } else {
-                                    "__enter__"
-                                }
-                            ),
-                        );
+                        let enter = if w.is_async {
+                            "__aenter__"
+                        } else {
+                            "__enter__"
+                        };
+                        self.unpack(t, &format!("{name}.{enter}()"));
                     }
                 }
             }
@@ -625,7 +636,8 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// Args:
     /// - `c`: A generator clause in the enclosing comprehension's local scope.
     fn visit_comprehension(&mut self, c: &'a ast::Comprehension) {
-        self.unpack(&c.target, &format!("{}#0", self.src(&c.iter)));
+        let projection = if c.is_async { "aiter" } else { "iter" };
+        self.unpack(&c.target, &format!("{}#{projection}", self.src(&c.iter)));
         visitor::walk_comprehension(self, c)
     }
     /// Make a named exception's written type available when resolving calls in
@@ -738,7 +750,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 self.site(e, SiteKind::Reference, text, vec![])
             }
             Expr::StringLiteral(l)
-                if l.value.to_str().contains('.')
+                if l.value.to_str().contains(['.', ':'])
                     && !l.value.to_str().contains(char::is_whitespace) =>
             {
                 self.site(

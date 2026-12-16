@@ -38,6 +38,10 @@ pub struct File {
     /// Whether the owning root was declared as a test root.
     pub is_test: bool,
 }
+/// The files in one view, sorted by path for deterministic query and witness order.
+/// An unchanged file shares its module links as well as its syntax with the base.
+pub type Files = Map<String, Arc<File>>;
+
 /// Evidence that an implementation owes a declaration its contract.
 /// Keep indices here and recover paths and byte spans from the queried
 /// view so a body edit can move a definition without leaving stale locations.
@@ -66,7 +70,7 @@ pub struct View {
     /// Elapsed microseconds at build checkpoints. Some intervals overlap.
     pub timings: Map<&'static str, u128>,
     /// Files in path order, including declaration-only dependencies.
-    pub files: Map<String, File>,
+    pub files: Files,
     /// Failures and ambiguities the caller must consider alongside query results.
     pub gaps: Vec<Value>,
     /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
@@ -84,7 +88,7 @@ pub struct View {
     spellings: Arc<Map<String, Set<String>>>,
     transfer_names: Set<String>,
     role_names: Set<String>,
-    paths: Vec<String>,
+    paths: Arc<Vec<String>>,
 }
 /// Use the same lookup spelling for repeated definitions such as a getter and setter.
 ///
@@ -101,6 +105,19 @@ pub fn last(name: &str) -> &str {
         .next()
         .unwrap_or(name)
 }
+/// Recover the import spelling a package uses inside its project.
+/// Use only for matching library conventions and for client name completion.
+/// Two projects with the same import spelling still have distinct unit IDs.
+///
+/// Args:
+/// - `id`: Resolved name, possibly prefixed by a project and `::`.
+///
+/// Returns:
+/// The name following the project prefix, or the original spelling.
+fn unscoped(id: &str) -> &str {
+    id.split_once("::").map_or(id, |(_, name)| name)
+}
+
 /// Find the namespace that contains a declaration.
 ///
 /// Args:
@@ -153,6 +170,46 @@ fn bare(t: &str) -> &str {
         .next()
         .unwrap_or("")
 }
+/// Recognize nominal Python built-in values, including standard spelling
+/// variants for the collection types. Abstract mappings and protocols
+/// are deliberately outside this set.
+///
+/// Args:
+/// - `ty`: Resolved type spelling, possibly with arguments.
+///
+/// Returns:
+/// True when the outer type names a supported built-in.
+fn python_builtin(ty: &str) -> bool {
+    matches!(
+        bare(ty),
+        "str"
+            | "bytes"
+            | "int"
+            | "float"
+            | "bool"
+            | "dict"
+            | "list"
+            | "tuple"
+            | "set"
+            | "frozenset"
+            | "typing.Dict"
+            | "typing.List"
+            | "typing.Tuple"
+            | "typing.Set"
+            | "typing.FrozenSet"
+            | "builtins.str"
+            | "builtins.bytes"
+            | "builtins.int"
+            | "builtins.float"
+            | "builtins.bool"
+            | "builtins.dict"
+            | "builtins.list"
+            | "builtins.tuple"
+            | "builtins.set"
+            | "builtins.frozenset"
+    )
+}
+
 impl View {
     /// Derive the next view without changing this one. Reuse tables only
     /// when lookup and hand-over evidence still refer to the same declarations
@@ -164,62 +221,69 @@ impl View {
     ///
     /// Returns:
     /// A consistent view. On a full rebuild `idioms` and `packages` start empty.
-    pub fn refresh(&self, files: Map<String, File>, gaps: Vec<Value>) -> Self {
+    pub fn refresh(&self, files: Files, gaps: Vec<Value>) -> Self {
         let reusable = gaps.is_empty()
             && !self.gaps.iter().any(|g| g.get("io").is_some())
             && files.len() == self.files.len()
-            && files.iter().all(|(path, file)| {
-                let Some(previous) = self.files.get(path) else {
-                    return false;
-                };
-                if file.module != previous.module
-                    || file.review != previous.review
-                    || file.links != previous.links
-                    || file.star_exports != previous.star_exports
-                {
-                    return false;
-                }
-                if file.hash == previous.hash {
-                    return true;
-                }
-                let (a, b) = (&previous.facts, &file.facts);
-                if !a.gaps.is_empty()
-                    || !b.gaps.is_empty()
-                    || a.imports != b.imports
-                    || a.alternatives != b.alternatives
-                    || a.value_aliases != b.value_aliases
-                    || a.types != b.types
-                    || a.type_bounds != b.type_bounds
-                    || a.dynamic != b.dynamic
-                    || a.units.len() != b.units.len()
-                    || a.units.iter().zip(&b.units).any(|(x, y)| {
-                        x.name != y.name
-                            || x.kind != y.kind
-                            || x.params != y.params
-                            || x.decorators != y.decorators
-                            || x.convention != y.convention
-                            || !x.overloads.is_empty()
-                            || !y.overloads.is_empty()
-                            || x.returns != y.returns
-                            || x.bases != y.bases
-                    })
-                {
-                    return false;
-                }
-                let relevant = |(_, s): &(usize, &Site)| {
-                    s.kind == SiteKind::Store
-                        || matches!(s.kind, SiteKind::Assign | SiteKind::Return)
-                            && transfers::mentions(&s.args[0], &self.role_names)
-                        || s.kind == SiteKind::Call
-                            && !s.args.is_empty()
-                            && self.transfer_names.contains(last(&s.expr))
-                };
-                a.sites.iter().enumerate().filter(relevant).eq(b
-                    .sites
-                    .iter()
-                    .enumerate()
-                    .filter(relevant))
-            });
+            && files
+                .iter()
+                .zip(&self.files)
+                .all(|((path, file), (old_path, previous))| {
+                    if path != old_path {
+                        return false;
+                    }
+                    if Arc::ptr_eq(file, previous) {
+                        return true;
+                    }
+                    if file.module != previous.module
+                        || file.review != previous.review
+                        || file.links != previous.links
+                        || file.star_exports != previous.star_exports
+                    {
+                        return false;
+                    }
+                    if file.hash == previous.hash {
+                        return true;
+                    }
+                    let (a, b) = (&previous.facts, &file.facts);
+                    if !a.gaps.is_empty()
+                        || !b.gaps.is_empty()
+                        || a.imports != b.imports
+                        || a.alternatives != b.alternatives
+                        || a.value_aliases != b.value_aliases
+                        || a.types != b.types
+                        || a.type_bounds != b.type_bounds
+                        || a.type_aliases != b.type_aliases
+                        || a.dynamic != b.dynamic
+                        || a.units.len() != b.units.len()
+                        || a.units.iter().zip(&b.units).any(|(x, y)| {
+                            x.name != y.name
+                                || x.kind != y.kind
+                                || x.params != y.params
+                                || x.decorators != y.decorators
+                                || x.convention != y.convention
+                                || !x.overloads.is_empty()
+                                || !y.overloads.is_empty()
+                                || x.returns != y.returns
+                                || x.bases != y.bases
+                        })
+                    {
+                        return false;
+                    }
+                    let relevant = |(_, s): &(usize, &Site)| {
+                        s.kind == SiteKind::Store
+                            || matches!(s.kind, SiteKind::Assign | SiteKind::Return)
+                                && transfers::mentions(&s.args[0], &self.role_names)
+                            || s.kind == SiteKind::Call
+                                && !s.args.is_empty()
+                                && self.transfer_names.contains(last(&s.expr))
+                    };
+                    a.sites.iter().enumerate().filter(relevant).eq(b
+                        .sites
+                        .iter()
+                        .enumerate()
+                        .filter(relevant))
+                });
         if !reusable {
             return Self::build(files, gaps, self.preserving_decorators.clone());
         }
@@ -257,16 +321,12 @@ impl View {
     /// Returns:
     /// The indexed view with any additional syntax and hierarchy gaps.
     /// Duplicate IDs produce gaps and use the last entry in path order.
-    pub fn build(
-        files: Map<String, File>,
-        mut gaps: Vec<Value>,
-        preserving_decorators: Set<String>,
-    ) -> Self {
+    pub fn build(files: Files, mut gaps: Vec<Value>, preserving_decorators: Set<String>) -> Self {
         let now = std::time::Instant::now();
         let mut defs = Map::new();
         let mut aliases = Map::new();
         let mut alternatives = Map::new();
-        let paths = files.keys().cloned().collect();
+        let paths = Arc::new(files.keys().cloned().collect());
         for (path, file) in &files {
             let f = &file.facts;
             for cause in &f.gaps {
@@ -362,6 +422,7 @@ impl View {
                 }
             }
         }
+        v.check_package_exports();
         v.timings.insert("tables", now.elapsed().as_micros());
         for (n, (p, i)) in v.defs.iter() {
             let f = &v.files[p];
@@ -410,6 +471,55 @@ impl View {
         v.timings.insert("obligations", timer.elapsed().as_micros());
         v
     }
+    /// Flag Python wildcard imports and package bindings that a known module cannot supply.
+    /// Discovery already reports missing modules. Here the module exists
+    /// but the imported name may have been removed by an independent edit.
+    /// Constants and fields need no callable unit to remain valid exports.
+    fn check_package_exports(&mut self) {
+        for (path, file) in &self.files {
+            // Resolving public names requires knowing what a wildcard
+            // provides. Scanning a package for attribute spellings doesn't.
+            if (path.ends_with(".py") || path.ends_with(".pyi"))
+                && file.facts.imports.contains_key("*")
+            {
+                self.gaps
+                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
+            }
+            if path.starts_with("@deps/")
+                || !matches!(
+                    path.rsplit('/').next(),
+                    Some("__init__.py" | "__init__.pyi")
+                )
+            {
+                continue;
+            }
+            for name in file.facts.imports.keys() {
+                if name == "*" || name.contains('.') {
+                    continue;
+                }
+                let public = join(&file.module, name);
+                let destination = self.expand(&public);
+                if self.defs.contains_key(&destination) {
+                    continue;
+                }
+                if destination != "?" {
+                    let Some((provider, _)) = self.defs.get(parent(&destination)) else {
+                        continue;
+                    };
+                    let facts = &self.files[provider].facts;
+                    if facts.types.contains_key(last(&destination))
+                        || facts.type_aliases.contains_key(last(&destination))
+                    {
+                        continue;
+                    }
+                }
+                self.gaps
+                    .push(json!({"path":path,"name":public,"destination":destination,
+                    "cause":"unresolved package export"}));
+            }
+        }
+    }
+
     /// Look up an indexed declaration without suffix matching or alias expansion.
     ///
     /// Args:
@@ -575,7 +685,9 @@ impl View {
             let id = join(&f.module, &local);
             if self.defs.contains_key(&id)
                 || self.aliases.contains_key(&id)
-                || !qualified_path && f.facts.types.contains_key(&local)
+                || !qualified_path
+                    && (f.facts.types.contains_key(&local)
+                        || f.facts.type_aliases.contains_key(&local))
             {
                 return self.expand(&join(&f.module, &join(scope, n)));
             }
@@ -847,6 +959,41 @@ impl View {
 }
 
 impl View {
+    /// Match built-in idioms against a dependency's normal import path.
+    /// A checkout implementation such as a local copy.py can define its
+    /// own behavior. Stubs may be supplied in the project or a search root.
+    ///
+    /// Args:
+    /// - `id`: Fully resolved function or class name.
+    ///
+    /// Returns:
+    /// The unprefixed name for an external or stubbed definition. None for
+    /// definitions implemented in project source.
+    fn library_name<'a>(&self, id: &'a str) -> Option<&'a str> {
+        if self
+            .defs
+            .get(id)
+            .is_some_and(|(path, _)| !path.starts_with("@deps/") && !path.ends_with(".pyi"))
+        {
+            return None;
+        }
+        Some(unscoped(id))
+    }
+
+    /// Recognize the base class behind the common PyTorch module re-exports.
+    ///
+    /// Args:
+    /// - `class`: Resolved class ID in this view.
+    ///
+    /// Returns:
+    /// True for a supported PyTorch Module spelling from a library or stub.
+    fn torch_module(&self, class: &str) -> bool {
+        matches!(
+            self.library_name(class),
+            Some("torch.nn.Module" | "torch.nn.modules.Module" | "torch.nn.modules.module.Module")
+        )
+    }
+
     /// Accept the shortest unambiguous spelling a client can supply.
     ///
     /// Args:
@@ -859,7 +1006,10 @@ impl View {
             return Ok(name.into());
         }
         let suffix = format!(".{name}");
-        let mut found = self.defs.keys().filter(|n| n.ends_with(&suffix));
+        let mut found = self
+            .defs
+            .keys()
+            .filter(|n| n.ends_with(&suffix) || unscoped(n) == name);
         let id = found.next().ok_or_else(|| format!("unknown unit {name}"))?;
         if found.next().is_some() {
             return Err(format!("ambiguous unit {name}, include the module"));
@@ -982,9 +1132,10 @@ impl View {
         let shared = Arc::ptr_eq(&self.defs, &old.defs);
         let ids: Set<_> = if shared {
             self.files
-                .iter()
-                .filter(|(p, f)| f.hash != old.files[*p].hash)
-                .flat_map(|(_, f)| f.facts.units.iter().map(|u| join(&f.module, &u.name)))
+                .values()
+                .zip(old.files.values())
+                .filter(|(f, prev)| !Arc::ptr_eq(f, prev) && f.hash != prev.hash)
+                .flat_map(|(f, _)| f.facts.units.iter().map(|u| join(&f.module, &u.name)))
                 .collect()
         } else {
             self.defs.keys().chain(old.defs.keys()).cloned().collect()
@@ -1080,8 +1231,8 @@ impl View {
         json!({"units":units,"bindings":bindings,"candidates":targets,
                "added_obligations":difference(self,old),"removed_obligations":difference(old,self)})
     }
-    /// Resolve a site's spelling without inferring a receiver. Imports start at
-    /// the linked module. Explicit paths use their language's namespace rules.
+    /// Resolve a site's spelling without inferring a receiver. Imports and
+    /// qualified literals start at the linked module, outside local scopes. Explicit paths use their language's namespace rules.
     ///
     /// Args:
     /// - `path`: Indexed path of the use.
@@ -1092,7 +1243,10 @@ impl View {
     /// Expanded ID or an unresolved spelling.
     fn direct(&self, path: &str, f: &File, s: &Site) -> String {
         let scope = f.facts.scope_name(s.scope);
-        if matches!(s.kind, SiteKind::Alias | SiteKind::Import) {
+        if matches!(
+            s.kind,
+            SiteKind::Alias | SiteKind::Import | SiteKind::NameInText
+        ) {
             self.expand(&relative(f, path, &s.expr))
         } else {
             self.resolve_name(f, scope, &s.expr, s.access == Access::Path)
@@ -1167,6 +1321,29 @@ impl View {
         )
     }
 
+    /// Check that a Python annotation describes an ordinary instance.
+    /// A protocol can admit a free function by its shape. An unknown base
+    /// might also supply a callable or an open-ended interface.
+    ///
+    /// Args:
+    /// - `ty`: One resolved candidate for a local value.
+    ///
+    /// Returns:
+    /// True for a simple built-in value or a concrete Python hierarchy
+    /// with no unresolved base or structural contract.
+    fn python_instance(&self, ty: &str) -> bool {
+        matches!(ty, "None" | "NoneType")
+            || python_builtin(ty)
+            || self.linearizations.get(ty).is_some_and(|order| {
+                order.iter().all(|c| {
+                    matches!(c.as_str(), "object" | "builtins.object")
+                        || (!self.protocols.contains(c)
+                            && self.bases.contains_key(c)
+                            && self.defs[c].0.ends_with(".py"))
+                })
+            })
+    }
+
     /// Decide whether one possible receiver can reach a changed implementation.
     /// Coverage requires a matching provider and an obligation to its declaration.
     ///
@@ -1182,6 +1359,23 @@ impl View {
         }
         let class = parent(target);
         let m = last(target);
+        // Built-ins may have user-defined subclasses. Without stubs, keep
+        // the use open if any provider of this method could be such a subclass.
+        if python_builtin(k)
+            && self.providers.get(class).is_some_and(|types| {
+                !types.is_empty()
+                    && types.iter().all(|ty| {
+                        self.python_instance(ty)
+                            && !python_builtin(ty)
+                            && self.ancestors(ty).iter().all(|base| !python_builtin(base))
+                    })
+            })
+        {
+            return (
+                "ruled_out",
+                format!("no provider of {class}.{m} inherits from {}", bare(k)),
+            );
+        }
         if k == types::BUDGET {
             return ("unknown", "receiver lookup budget exhausted".into());
         }
@@ -1270,29 +1464,24 @@ impl View {
                 names.extend(aliases.iter().map(String::as_str));
             }
         }
-        let module_call = m == "forward"
-            && self.ancestors(class).iter().any(|b| {
-                matches!(
-                    b.as_str(),
-                    "torch.nn.Module"
-                        | "torch.nn.modules.Module"
-                        | "torch.nn.modules.module.Module"
-                )
-            });
+        let module_call =
+            m == "forward" && self.ancestors(class).iter().any(|b| self.torch_module(b));
         let thread_start = m == "run"
             && self
                 .ancestors(class)
                 .iter()
-                .any(|b| b == "threading.Thread");
+                .any(|b| self.library_name(b) == Some("threading.Thread"));
+        let closing = match m {
+            "close" => Some("contextlib.closing"),
+            "aclose" => Some("contextlib.aclosing"),
+            _ => None,
+        };
         match m {
             "forward" if module_call => {
                 names.insert("__call__");
             }
             "run" if thread_start => {
                 names.insert("start");
-            }
-            "close" => {
-                names.insert("closing");
             }
             _ => {}
         }
@@ -1304,15 +1493,20 @@ impl View {
         for (function, member, _) in &self.idioms {
             if member == m {
                 names.insert(last(function));
-                if let Some(aliases) = self.spellings.get(function) {
-                    names.extend(aliases.iter().map(String::as_str));
+                for (id, aliases) in self.spellings.iter() {
+                    if id == function || unscoped(id) == function {
+                        names.extend(aliases.iter().map(String::as_str));
+                    }
                 }
             }
         }
-        if m == "close"
-            && let Some(aliases) = self.spellings.get("contextlib.closing")
-        {
-            names.extend(aliases.iter().map(String::as_str));
+        if let Some(wrapper) = closing {
+            names.insert(last(wrapper));
+            for (id, aliases) in self.spellings.iter() {
+                if unscoped(id) == wrapper {
+                    names.extend(aliases.iter().map(String::as_str));
+                }
+            }
         }
         let mut work = Set::new();
         for (i, f) in self.files.values().enumerate() {
@@ -1369,11 +1563,12 @@ impl View {
             {
                 continue;
             }
+            let closes_argument = closing.is_some() && closing == self.library_name(&direct);
             let possible_transfer = package_hit
                 && s.kind == SiteKind::Call
                 && self
                     .packages
-                    .contains_key(direct.split('.').next().unwrap_or(""))
+                    .contains_key(unscoped(&direct).split('.').next().unwrap_or(""))
                 && s.args.iter().any(|a| {
                     self.types(f, scope, a)
                         .iter()
@@ -1446,11 +1641,10 @@ impl View {
                 kind = SiteKind::Select;
                 ("reaches", "concrete value".into())
             } else if possible_transfer
-                && !self
-                    .idioms
-                    .iter()
-                    .any(|(fun, member, _)| member == m && fun == &direct)
-                && direct != "contextlib.closing"
+                && !self.idioms.iter().any(|(fun, member, _)| {
+                    member == m && (fun == &direct || fun == unscoped(&direct))
+                })
+                && !closes_argument
             {
                 kind = SiteKind::HandOver;
                 (
@@ -1473,18 +1667,15 @@ impl View {
                     ("unknown", "construction through value".into())
                 }
             } else if member_target {
-                let custom = self
-                    .idioms
-                    .iter()
-                    .find(|(fun, member, _)| member == m && fun == &direct);
+                let custom = self.idioms.iter().find(|(fun, member, _)| {
+                    member == m && (fun == &direct || fun == unscoped(&direct))
+                });
                 let operand = match (m, last(&s.expr), s.kind) {
                     (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
                         Some(index) => s.args.get(index).map(|a| a.as_str()),
                         None => recv,
                     },
-                    ("close", _, SiteKind::Call) if direct == "contextlib.closing" => {
-                        s.args.first().map(|a| a.as_str())
-                    }
+                    (_, _, SiteKind::Call) if closes_argument => s.args.first().map(|a| a.as_str()),
                     ("__getattribute__" | "__getattr__", _, SiteKind::Call)
                         if matches!(
                             direct.as_str(),
@@ -1532,14 +1723,10 @@ impl View {
                 for t in types {
                     let result = if module_call
                         && last(&s.expr) != "forward"
-                        && self.member(&t, "__call__").is_some_and(|d| {
-                            !matches!(
-                                parent(&d),
-                                "torch.nn.Module"
-                                    | "torch.nn.modules.Module"
-                                    | "torch.nn.modules.module.Module"
-                            )
-                        }) {
+                        && self
+                            .member(&t, "__call__")
+                            .is_some_and(|d| !self.torch_module(parent(&d)))
+                    {
                         (
                             "unknown",
                             "override of Module.__call__ may bypass forward".into(),
@@ -1597,10 +1784,37 @@ impl View {
             } else if self.defs.contains_key(&direct) && self.binding(f, scope, &s.expr).is_none() {
                 ("ruled_out", format!("resolves to {direct}"))
             } else {
-                (
-                    "unknown",
-                    format!("cannot establish destination of {}", s.expr),
-                )
+                // A parameter called `run` could hold the target function.
+                // Its *value type*, when concrete, can tell us otherwise.
+                let concrete = if unit.kind == "function"
+                    && unit.decorators.is_empty()
+                    && path.ends_with(".py")
+                    && self
+                        .defs
+                        .get(target)
+                        .is_some_and(|(p, _)| p.ends_with(".py"))
+                    && recv.is_none()
+                    && self.binding(f, scope, &s.expr).is_some()
+                {
+                    let evidence = self.evidence(f, scope, &s.expr);
+                    claims = evidence.claims;
+                    origins = evidence.origins;
+                    !evidence.types.is_empty()
+                        && evidence.types.iter().all(|ty| self.python_instance(ty))
+                } else {
+                    false
+                };
+                if concrete {
+                    (
+                        "ruled_out",
+                        "local value has an instance type incompatible with a free function".into(),
+                    )
+                } else {
+                    (
+                        "unknown",
+                        format!("cannot establish destination of {}", s.expr),
+                    )
+                }
             };
             let (answer, reason) = if present.is_none() && matches!(answer, "covered" | "reaches") {
                 (

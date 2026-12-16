@@ -113,6 +113,78 @@ def register(): return mylib.save
         self.assertEqual(result.answers(target, old=True, kind="call"), {"use.backup": "reaches"})
         self.assertEqual(result.answers(target, kind="call"), {"use.backup": "unknown"})
 
+    def test_missing_member_in_existing_module(self):
+        """A successful import of the module alone cannot explain a missing export."""
+        target = "lib.disk.save"
+        result = self.compare(
+            {
+                "lib/__init__.py": "from .disk import save",
+                "lib/disk.py": "def save(): pass",
+                "lib/cloud.py": "def load(): pass",
+                "use.py": "from lib import save as put\ndef backup(): put()",
+            },
+            {"lib/__init__.py": "from .cloud import save"},
+            [target],
+            gaps=["lib/__init__.py"],
+        )
+        gap = next(g for g in result.diff["coverage_gaps"] if g.get("name") == "lib.save")
+        self.assertEqual(gap["destination"], "lib.cloud.save")
+        self.assertIn(target, result.diff["candidates"])
+        self.assertEqual(result.answers(target, old=True, kind="call"), {"use.backup": "reaches"})
+        self.assertEqual(result.answers(target, kind="call"), {"use.backup": "unknown"})
+
+    def test_export_lost_without_import_edit(self):
+        """A named project must notice when the provider stops defining a public name."""
+        target = "main::lib.disk.save"
+        result = self.compare(
+            {
+                "lib/__init__.py": "from .disk import save, FORMAT",
+                "lib/disk.py": "FORMAT = 'json'\ndef save(): pass",
+                "use.py": "from lib import save\ndef backup(): save()",
+            },
+            {"lib/disk.py": "FORMAT = 'json'\ndef save_as(): pass"},
+            [target],
+            gaps=["lib/__init__.py"],
+            settings={"projects": [{"name": "main", "root": "."}]},
+        )
+        self.assertEqual([g["name"] for g in result.diff["coverage_gaps"]], ["main::lib.save"])
+        self.assertEqual(
+            result.answers(target, old=True, kind="call"), {"main::use.backup": "reaches"}
+        )
+
+    def test_exported_type_alias(self):
+        """Resolve an imported type alias in its defining module, outside the caller."""
+        implementation = "lib.disk.Writer.save"
+        source = "class Writer:\n    def save(self): pass\ntype Stores = list[Writer]"
+        result = self.compare(
+            {
+                "lib/__init__.py": "from .disk import Stores",
+                "lib/disk.py": source,
+                "use.py": "from lib import Stores as Group\ndef backup(g: Group): g[0].save()",
+            },
+            {"lib/disk.py": source.replace("pass", "return 1")},
+            [implementation],
+        )
+        self.assertEqual(result.answers(implementation, kind="call"), {"use.backup": "reaches"})
+
+    def test_wildcard_replacement(self):
+        """Leave a gap when a wildcard could redirect names beyond the known exports."""
+        target = "lib.disk.save"
+        result = self.compare(
+            {
+                "lib/__init__.py": "from .disk import save",
+                "lib/disk.py": "def save(): pass",
+                "lib/cloud.py": "def save(): pass",
+                "use.py": "from lib import save\ndef backup(): save()",
+            },
+            {"lib/__init__.py": "from .cloud import *"},
+            [target],
+            gaps=["lib/__init__.py"],
+        )
+        self.assertTrue(any("wildcard" in g["cause"] for g in result.diff["coverage_gaps"]))
+        self.assertEqual(result.answers(target, old=True, kind="call"), {"use.backup": "reaches"})
+        self.assertEqual(result.answers(target, kind="call"), {"use.backup": "unknown"})
+
     def test_broken_initializer(self):
         """The current parse gap must invalidate the callers of the old export."""
         target = "lib.disk.save"

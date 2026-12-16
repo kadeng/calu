@@ -6,8 +6,27 @@
 //! imports. Only explicitly configured dependency directories are read outside
 //! the checkout. Both disk scans and overlays use these rules.
 
-use super::{BTreeSet, File, Map, Path, PathBuf, Pool, Result, V, dependencies, json, module};
+use super::{
+    Arc, BTreeSet, Files, Map, Path, PathBuf, Pool, Result, V, dependencies, json, module,
+};
 use crate::protocol::Project;
+use codalu_core::{Facts, SiteKind};
+
+/// Select qualified literals that may name a local module or one supplied
+/// by a project dependency. A string never triggers an external file read.
+///
+/// Args:
+/// - `facts`: Syntax for one source or configuration file.
+///
+/// Returns:
+/// Qualified names in site order, without project prefixes.
+fn text_names(facts: &Facts) -> impl Iterator<Item = &str> {
+    facts
+        .sites
+        .iter()
+        .filter(|s| s.kind == SiteKind::NameInText)
+        .map(|s| s.expr.as_str())
+}
 
 /// One checkout-relative import root and the project and source kind it assigns to files.
 struct Root {
@@ -177,6 +196,65 @@ impl Layout {
             && (self.projects.is_empty() || self.roots.iter().any(|r| overlaps(&r.path)))
     }
 
+    /// Keep import destinations across edits that cannot affect lookup. The
+    /// same path still has the same module name and root kind. Reuse requires
+    /// the same module set, import spellings and exports. A disk refresh must
+    /// also rediscover external dependencies, even if no project file changed.
+    ///
+    /// Args:
+    /// - `files`: Sources to update with the previous links on success.
+    /// - `previous`: Linked files from the base, under the same settings.
+    /// - `overlay`: Whether external files already read by the base stay fixed.
+    /// - `settings`: Open options including shared declaration directories.
+    ///
+    /// Returns:
+    /// True after restoring links. False leaves the input unchanged for full linking.
+    pub(super) fn restore_links(
+        &self,
+        files: &mut Files,
+        previous: &Files,
+        overlay: bool,
+        settings: &V,
+    ) -> bool {
+        if files.len() != previous.len()
+            || !overlay
+                && (!settings["search_roots"].is_null()
+                    || self.projects.values().any(|p| !p.search_roots.is_empty()))
+        {
+            return false;
+        }
+        let mut changed = Vec::new();
+        for ((path, file), (old_path, old)) in files.iter().zip(previous) {
+            if path != old_path {
+                return false;
+            }
+            if Arc::ptr_eq(file, old) {
+                continue;
+            }
+            let (a, b) = (&file.facts, &old.facts);
+            if a.imports != b.imports
+                || a.alternatives != b.alternatives
+                || a.specifiers != b.specifiers
+                || a.exports != b.exports
+                || a.export_all != b.export_all
+                || !dependencies::import_sites(file).eq(dependencies::import_sites(old))
+                || !self.projects.is_empty() && !text_names(a).eq(text_names(b))
+            {
+                return false;
+            }
+            changed.push(old_path);
+        }
+        for path in changed {
+            let file = Arc::make_mut(files.get_mut(path).unwrap());
+            let old = &previous[path];
+            file.module.clone_from(&old.module);
+            file.is_test = old.is_test;
+            file.links.clone_from(&old.links);
+            file.star_exports.clone_from(&old.star_exports);
+        }
+        true
+    }
+
     /// Assign module names and test status and load reachable Python
     /// declarations. Keep source paths checkout-relative. Relative dependency
     /// directories start at their project or, for shared roots, at the checkout.
@@ -195,7 +273,7 @@ impl Layout {
         &self,
         checkout: &Path,
         s: &V,
-        files: &mut Map<String, File>,
+        files: &mut Files,
         gaps: &mut Vec<V>,
         pool: &Pool,
     ) -> Result<()> {
@@ -213,6 +291,7 @@ impl Layout {
                     .unwrap()
                     .to_str()
                     .unwrap();
+                let file = Arc::make_mut(file);
                 file.module = module(rel);
                 file.is_test = root.test;
             }
@@ -226,13 +305,13 @@ impl Layout {
         if self.projects.is_empty() {
             return dependencies::python(files, &shared, gaps, pool);
         }
-        let mut groups: Map<String, Map<String, File>> = Map::new();
+        let mut groups: Map<String, Files> = Map::new();
         for (path, mut file) in std::mem::take(files) {
             let (name, path) = if let Some(dep) = path.strip_prefix("@deps/") {
                 let Some((name, rel)) = dep.split_once('/') else {
                     continue;
                 };
-                file.module = module(rel);
+                Arc::make_mut(&mut file).module = module(rel);
                 (name.to_owned(), format!("@deps/{rel}"))
             } else {
                 let root = self
@@ -242,8 +321,8 @@ impl Layout {
                     .ok_or("file outside project roots")?;
                 (root.project.clone(), path)
             };
-            file.links.clear();
-            file.star_exports.clear();
+            Arc::make_mut(&mut file).links.clear();
+            Arc::make_mut(&mut file).star_exports.clear();
             groups.entry(name).or_default().insert(path, file);
         }
         let available: Map<_, _> = groups
@@ -289,7 +368,7 @@ impl Layout {
                 })
             }));
             for (path, mut file) in group {
-                file.module = format!("{name}::{}", file.module);
+                Arc::make_mut(&mut file).module = format!("{name}::{}", file.module);
                 let key = if let Some(dep) = path.strip_prefix("@deps/") {
                     format!("@deps/{name}/{dep}")
                 } else {
@@ -301,14 +380,14 @@ impl Layout {
         Ok(())
     }
 
-    /// Bind absolute imports after module discovery. Prefer existing links
+    /// Bind absolute imports and qualified literals after module discovery. Prefer existing links
     /// and local modules, then try declared dependencies. Leave relative
     /// imports to the language adapter.
     ///
     /// Args:
     /// - `files`: Files to update with qualified destinations. Ambiguous links are cleared.
     /// - `gaps`: Receives a diagnostic per ambiguous project import.
-    pub(super) fn link(&self, files: &mut Map<String, File>, gaps: &mut Vec<V>) {
+    pub(super) fn link(&self, files: &mut Files, gaps: &mut Vec<V>) {
         if self.projects.is_empty() {
             return;
         }
@@ -323,6 +402,7 @@ impl Layout {
             }
         }
         for (path, f) in files.iter_mut() {
+            let f = Arc::make_mut(f);
             let Some((name, _)) = f.module.split_once("::") else {
                 continue;
             };
@@ -331,7 +411,9 @@ impl Layout {
                 .facts
                 .imports
                 .values()
-                .chain(f.facts.alternatives.values().flatten());
+                .chain(f.facts.alternatives.values().flatten())
+                .map(String::as_str)
+                .chain(text_names(&f.facts));
             for raw in imports {
                 if raw.starts_with('.') || f.links.contains_key(raw) || raw.is_empty() {
                     continue;
@@ -342,11 +424,11 @@ impl Layout {
                     .filter(|p| modules.get(*p).is_some_and(|ms| contains_module(ms, raw)))
                     .collect::<Vec<_>>();
                 if local {
-                    f.links.insert(raw.clone(), format!("{name}::{raw}"));
+                    f.links.insert(raw.to_owned(), format!("{name}::{raw}"));
                 } else if let [other] = candidates.as_slice() {
-                    f.links.insert(raw.clone(), format!("{other}::{raw}"));
+                    f.links.insert(raw.to_owned(), format!("{other}::{raw}"));
                 } else if candidates.len() > 1 {
-                    f.links.insert(raw.clone(), String::new());
+                    f.links.insert(raw.to_owned(), String::new());
                     gaps.push(json!({"path":path,"name":raw,"cause":"ambiguous project import","projects":candidates}));
                 }
             }
