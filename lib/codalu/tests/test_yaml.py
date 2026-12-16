@@ -51,9 +51,11 @@ nested: {job: !job app.run}
             ["app.run"],
         )
         uses = report.sites("app.run", kind="name_in_text")
-        self.assertEqual([s["line"] for s in uses], [1, 1, 4])
-        self.assertEqual([s["answer"] for s in uses], ["reaches"] * 3)
-        self.assertEqual([s["key_path"] for s in uses], ["items[1]", "items[2]", "nested.job"])
+        self.assertEqual([s["line"] for s in uses], [1, 1, 1, 4])
+        self.assertEqual([s["answer"] for s in uses], ["reaches"] * 4)
+        self.assertEqual(
+            [s["key_path"] for s in uses], ["items[1]", "items[2]", "items[3]", "nested.job"]
+        )
 
     def test_interpolation_and_aliases(self):
         """Keep a scalar anchor usable, but disclose unresolved Hydra expressions."""

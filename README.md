@@ -11,6 +11,11 @@ judge every step before it runs. Enable or disable these features during a sessi
    that you write. They can work in addition to Claude Code's auto mode.
 - **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
    that each function does what it says and says what it does, no surprises allowed.
+   When a function's contract changes, even callers you haven't edited may need another
+   review. We're building [Codalu](lib/codalu/README.md), a Calu subproject, to speed up
+   that part of [code honesty](CODE_HONESTY_EXPLAINER.md). Its main job is to **find
+   callers** and explain which ones the change can affect. You can also build and use
+   it on its own. Calu still uses its existing reference search for enforcement.
 - Calu can **improve security**. The checkers can enforce your rules about data and destinations,
    and Calu can refuse to run code that hides what it does.
 - Calu can be a **multi-agent system**. A session continues when no client is attached, and

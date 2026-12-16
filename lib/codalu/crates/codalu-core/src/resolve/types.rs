@@ -192,7 +192,7 @@ impl Lookup<'_> {
             let Some((path, _)) = self.view.defs.get(&file.module) else {
                 return;
             };
-            let item = json!({"path":path,"name":name,"cause":reason,"start":offset});
+            let item = json!({"path":path,"content_hash":file.hash,"name":name,"cause":reason,"start":offset});
             if !info.origins.contains(&item) {
                 info.origins.push(item);
             }
@@ -254,6 +254,14 @@ impl Lookup<'_> {
         };
         let mut out = vec![];
         for signature in signatures {
+            if matches!(last(&signature.returns), "Any" | "any" | "unknown") {
+                self.origin(
+                    file,
+                    &u.name,
+                    "imprecise return annotation",
+                    Some(signature.start),
+                );
+            }
             out.extend(self.annotation(file, &u.name, &signature.returns, depth + 1));
         }
         out

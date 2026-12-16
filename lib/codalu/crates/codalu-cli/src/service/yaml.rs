@@ -6,7 +6,8 @@
 //! A Hydra target needs its siblings too, including keys written after it.
 //! Attach those argument names when the containing mapping ends.
 
-use codalu_core::{Facts, SiteKind, join};
+use super::config;
+use codalu_core::{Facts, join};
 use saphyr_parser::{Event, Parser, Span};
 use std::collections::BTreeMap;
 
@@ -184,7 +185,22 @@ pub(super) fn extract(text: &str) -> Facts {
             None => (String::new(), false),
             Some(parent) => match parent.child(scalar) {
                 Ok(Some(child)) => child,
-                Ok(None) => continue,
+                Ok(None) => {
+                    if let Some(key) = scalar
+                        && key.contains(['.', ':'])
+                        && let Some((start, end)) = range(text, &positions, span, key)
+                    {
+                        config::scalar(
+                            &mut facts,
+                            text,
+                            start as usize..end as usize,
+                            key,
+                            &join(&parent.path, key),
+                            false,
+                        );
+                    }
+                    continue;
+                }
                 Err(cause) => return Facts::broken(text, cause),
             },
         };
@@ -196,12 +212,7 @@ pub(super) fn extract(text: &str) -> Facts {
             facts.gaps.push(format!("unresolved target at {path}"));
         }
         if let Some(value) = scalar {
-            let value = value.trim();
-            if value.is_empty() || value.contains("${") || value.contains(char::is_whitespace) {
-                continue;
-            }
-            let qualified = value.contains(['.', ':']);
-            if !qualified && !target {
+            if !target && !value.contains(['.', ':']) {
                 continue;
             }
             let Some((start, end)) = range(text, &positions, span, value) else {
@@ -210,20 +221,23 @@ pub(super) fn extract(text: &str) -> Facts {
                     .push(format!("invalid scalar location at {path}"));
                 continue;
             };
+            let first = facts.sites.len();
+            config::scalar(
+                &mut facts,
+                text,
+                start as usize..end as usize,
+                value,
+                &path,
+                target,
+            );
             if target
                 && let Some(Frame {
                     children: Collection::Mapping { targets, .. },
                     ..
                 }) = stack.last_mut()
             {
-                targets.push(facts.sites.len());
+                targets.extend(first..facts.sites.len());
             }
-            let kind = if qualified {
-                SiteKind::NameInText
-            } else {
-                SiteKind::Lookup
-            };
-            facts.site(0, start, end, kind, &value.replace(':', "."), vec![path]);
         } else if !matches!(event, Event::Alias(_)) {
             if stack.len() == 128 {
                 return Facts::broken(text, "YAML nesting limit exceeded".into());

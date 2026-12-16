@@ -17,6 +17,7 @@ codalu-core.workspace = true
 codalu-rust.workspace = true
 blake3 = "1"
 saphyr-parser = "0.0.6"
+roxmltree = "0.21"
 codalu-python.workspace = true
 codalu-typescript.workspace = true
 ignore.workspace = true

@@ -43,6 +43,17 @@ impl Indirect {
             ..Self::default()
         };
         for file in view.files.values() {
+            for (local, export) in &file.facts.python_exports {
+                let id = join(&file.module, local);
+                let name = format!(
+                    "{} {} {:?} {}",
+                    export.library,
+                    parent(&id),
+                    export.operation,
+                    export.name
+                );
+                result.bindings.entry(name).or_default().insert(id);
+            }
             for (table, items) in &file.facts.callback_tables {
                 let id = join(&file.module, table);
                 for (key, raw) in items {

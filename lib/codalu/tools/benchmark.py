@@ -35,6 +35,8 @@ EXTENSIONS = {
     ".rs",
     ".yml",
     ".yaml",
+    ".json",
+    ".xml",
 }
 
 

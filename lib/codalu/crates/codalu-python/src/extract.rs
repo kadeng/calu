@@ -8,7 +8,7 @@
 //! Keep imports and uncertain expressions as spellings. Resolving them needs
 //! the rest of the checkout and may give different answers after an edit.
 
-use codalu_core::{Facts, Scope, SiteKind, Unit, join};
+use codalu_core::{Facts, LintKind, Scope, SiteKind, Unit, join};
 use ruff_python_ast::{
     self as ast, Expr, ExprContext, Stmt,
     visitor::{self, Visitor},
@@ -492,9 +492,11 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     } else if let Some(a) = p.annotation() {
                         self.src(a).to_string()
                     } else {
-                        self.f
-                            .lint
-                            .push((p.start().to_u32(), format!("missing annotation for {n}")));
+                        self.f.lint.push((
+                            p.start().to_u32(),
+                            LintKind::Boundary,
+                            format!("missing annotation for {n}"),
+                        ));
                         "?".into()
                     };
                     params.push((n.to_string(), ty.clone()));
@@ -502,6 +504,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 if d.returns.is_none() {
                     self.f.lint.push((
                         d.name.start().to_u32(),
+                        LintKind::Boundary,
                         format!("missing return annotation for {name}"),
                     ));
                 }
@@ -773,9 +776,11 @@ impl<'a> Visitor<'a> for Collector<'_> {
                             self.site(l, SiteKind::Lookup, l.value.to_str(), vec![]);
                         }
                     } else if !matches!(c.arguments.args.first(), Some(Expr::StringLiteral(_))) {
-                        self.f
-                            .lint
-                            .push((e.start().to_u32(), "computed attribute name".into()));
+                        self.f.lint.push((
+                            e.start().to_u32(),
+                            LintKind::DynamicLookup,
+                            "computed attribute name".into(),
+                        ));
                     }
                 }
                 if let Expr::Attribute(a) = c.func.as_ref() {

@@ -62,6 +62,16 @@ pub struct Project {
     pub depends_on: Vec<String>,
 }
 
+/// Scope of short-name searches in configuration files.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum ConfigNames {
+    /// Keep qualified names, source paths and short names in recognized lookup slots.
+    Lookups,
+    /// Keep only qualified names and source paths.
+    Qualified,
+}
+
 /// A configured call that may invoke a member. The zero-based argument
 /// selects its receiver. With no argument index use the call's own receiver.
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -123,6 +133,8 @@ enum Command {
         test_roots: Option<Vec<String>>,
         /// Checkout files or directory trees omitted from discovery and overlays.
         exclude: Option<Vec<String>>,
+        /// How to search config files. Defaults to "lookups". Code use sites are unaffected.
+        config_names: Option<ConfigNames>,
         /// Named import namespaces, each with its own source, test and dependency roots.
         projects: Option<Vec<Project>>,
         /// Qualified wrappers trusted to preserve declared return types.

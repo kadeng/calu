@@ -8,7 +8,7 @@
 //! Module specifiers are linked only after the worker knows which files exist.
 //! All positions here refer to the same decoded source buffer.
 
-use codalu_core::{Facts, Scope, SiteKind, Unit, join};
+use codalu_core::{Facts, LintKind, Scope, SiteKind, Unit, join};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -53,6 +53,7 @@ pub fn extract(text: &str, path: &Path) -> Facts {
         owner: 0,
         scope: Scope::Unit(0),
         scoping: analysis.semantic.scoping(),
+        typed: mode.is_typescript(),
         access: None,
     };
     v.visit_program(&parsed.program);
@@ -77,6 +78,7 @@ struct Collector<'s> {
     owner: usize,
     scope: Scope,
     scoping: &'s Scoping,
+    typed: bool,
     access: Option<(Span, Mutation)>,
 }
 impl<'s> Collector<'s> {
@@ -247,6 +249,8 @@ impl<'s> Collector<'s> {
 
     /// Bind formal parameters for use in the body. Preserve written parameter
     /// and result types on named units and expose parameter properties as fields.
+    /// Require annotations at named TypeScript boundaries. Omit these checks
+    /// for JavaScript and for anonymous callbacks with contextual types.
     ///
     /// Args:
     /// - `params`: Formal parameters with patterns, modifiers and annotations.
@@ -260,22 +264,51 @@ impl<'s> Collector<'s> {
         id: Option<usize>,
         class: &str,
     ) {
-        for param in &params.items {
-            let name = self.src(param.pattern.span());
-            let ty = param
-                .type_annotation
-                .as_ref()
-                .map_or("?", |a| self.src(a.type_annotation.span()));
+        let regular = params.items.iter().map(|p| {
+            (
+                p.pattern.span(),
+                p.type_annotation.as_deref(),
+                p.accessibility.is_some() || p.readonly,
+            )
+        });
+        let rest = params
+            .rest
+            .iter()
+            .map(|p| (p.rest.argument.span(), p.type_annotation.as_deref(), false));
+        for (span, annotation, property) in regular.chain(rest) {
+            let name = self.src(span);
+            let ty = annotation.map_or("?", |a| self.src(a.type_annotation.span()));
             self.f.bind(self.name(name), ty.into());
             if let Some(i) = id {
                 self.f.units[i].params.push((name.into(), ty.into()));
-                if (param.accessibility.is_some() || param.readonly) && !class.is_empty() {
+                if property && !class.is_empty() {
                     self.f.bind(join(class, name), ty.into());
+                }
+                if self.typed && annotation.is_none() {
+                    self.f.lint.push((
+                        span.start,
+                        LintKind::Boundary,
+                        format!("missing annotation for {name}"),
+                    ));
                 }
             }
         }
-        if let (Some(i), Some(ret)) = (id, returns) {
-            self.f.units[i].returns = self.src(ret.type_annotation.span()).into();
+        if let Some(i) = id {
+            if let Some(ret) = returns {
+                self.f.units[i].returns = self.src(ret.type_annotation.span()).into();
+            } else {
+                let unit = &self.f.units[i];
+                if self.typed
+                    && unit.kind != "set"
+                    && !(unit.kind == "method" && unit.name.ends_with(".constructor"))
+                {
+                    self.f.lint.push((
+                        params.span.end,
+                        LintKind::Boundary,
+                        format!("missing return annotation for {}", unit.name),
+                    ));
+                }
+            }
         }
     }
 
@@ -969,9 +1002,11 @@ impl<'a> Visit<'a> for Collector<'_> {
                 &join(self.src(x.object.span()), name.value.as_str().unwrap_or("")),
             );
         } else {
-            self.f
-                .lint
-                .push((x.span.start, "computed member name".into()));
+            self.f.lint.push((
+                x.span.start,
+                LintKind::DynamicLookup,
+                "computed member name".into(),
+            ));
         }
         walk::walk_computed_member_expression(self, x);
     }

@@ -9,6 +9,7 @@
 //! roots. It neither writes project files nor runs the code it indexes.
 //! The CLI writes JSON results to stdout. Parser diagnostics may reach stderr.
 
+mod config;
 mod dependencies;
 mod layout;
 mod yaml;
@@ -62,11 +63,13 @@ fn supported(p: &Path) -> bool {
                 | "cjs"
                 | "yaml"
                 | "yml"
+                | "json"
+                | "xml"
         )
     )
 }
 /// Name a file before assigning its project prefix. Package initializers
-/// name their parent directory. Rust uses the crate mapping. YAML uses
+/// name their parent directory. Rust uses the crate mapping. Configuration uses
 /// a separate namespace so app.yaml cannot obscure app.py.
 ///
 /// Args:
@@ -75,7 +78,7 @@ fn supported(p: &Path) -> bool {
 /// Returns:
 /// Dotted import name, file stem or configuration ID.
 fn module(p: &str) -> String {
-    if p.ends_with(".yaml") || p.ends_with(".yml") {
+    if config::supported(p) {
         return format!("@config/{p}");
     }
     if p.ends_with(".rs") {
@@ -146,7 +149,9 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         } else if let Ok(text) = std::str::from_utf8(data) {
             if path.ends_with(".rs") {
                 codalu_rust::extract(text)
-            } else if path.ends_with(".yaml") || path.ends_with(".yml") {
+            } else if path.ends_with(".xml") {
+                config::xml(text)
+            } else if config::supported(path) {
                 yaml::extract(text)
             } else {
                 codalu_typescript::extract(text, Path::new(path))
@@ -290,7 +295,7 @@ impl Snapshot {
             }
             (
                 path,
-                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"test_roots":p["test_roots"],"projects":p["projects"],"exclude":p["exclude"],"preserving_decorators":p["preserving_decorators"],"idioms":p["idioms"],"packages":p["packages"]}),
+                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"test_roots":p["test_roots"],"projects":p["projects"],"exclude":p["exclude"],"config_names":p["config_names"],"preserving_decorators":p["preserving_decorators"],"idioms":p["idioms"],"packages":p["packages"]}),
             )
         };
         let layout = Arc::new(layout::Layout::parse(&settings)?);
@@ -477,6 +482,8 @@ impl Snapshot {
         };
         timings.insert("index", index_start.elapsed().as_micros());
         timings.extend(&index.timings);
+        index.checkout.clone_from(&root);
+        index.qualified_config_names = settings["config_names"] == "qualified";
         index.idioms.clear();
         if !settings["packages"].is_null() {
             index.packages =
@@ -647,7 +654,7 @@ impl Server {
             "outline" => {
                 let path = string(p, "path")?;
                 let f = v.files.get(path).ok_or("unknown file")?;
-                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
+                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"python_exports":f.facts.python_exports,"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
             }
             "bindings" => {
                 let name = p.get("target").map(|_| target()).transpose()?;

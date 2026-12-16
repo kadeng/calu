@@ -10,6 +10,8 @@
 //! Use one project root per crate. A parse error leaves word hits and a
 //! coverage gap for the current text.
 
+mod pyo3;
+
 use codalu_core::{Access, Facts, Scope, SiteKind, Unit, join};
 use proc_macro2::{Span, TokenTree};
 use std::collections::BTreeMap;
@@ -72,9 +74,11 @@ pub fn extract(source: &str) -> Facts {
         module: String::new(),
         class: String::new(),
         contract: None,
+        python_methods: false,
         bases: BTreeMap::new(),
     };
     c.visit_file(&file);
+    pyo3::constructors(&mut c.f);
     for u in &mut c.f.units {
         if u.kind == "class"
             && let Some(mut parents) = c.bases.remove(&u.name)
@@ -96,6 +100,7 @@ struct Collector<'s> {
     module: String,
     class: String,
     contract: Option<String>,
+    python_methods: bool,
     bases: BTreeMap<String, Vec<String>>,
 }
 
@@ -406,7 +411,7 @@ impl<'s> Collector<'s> {
         } else {
             None
         };
-        self.f.define(
+        let index = self.f.define(
             Unit {
                 name,
                 kind,
@@ -419,7 +424,9 @@ impl<'s> Collector<'s> {
                 ..Default::default()
             },
             self.source,
-        )
+        );
+        pyo3::record(&mut self.f, index, attrs, self.python_methods);
+        index
     }
     /// Keep function-body uses under their own review unit and bind parameters
     /// in that scope. A nested function inside a method remains a free function.
@@ -485,8 +492,8 @@ impl<'s> Collector<'s> {
     }
 
     /// Record named imports and re-exports. A grouped `self` binds the parent
-    /// module unless renamed. Skip globs. Treat bare paths outside the standard
-    /// libraries as crate-local.
+    /// module unless renamed. Skip globs. Keep bare paths distinct from
+    /// explicit `crate::` references until a view supplies the dependency names.
     ///
     /// Args:
     /// - `prefix`: Dotted prefix shared by the remaining leaves.
@@ -515,11 +522,6 @@ impl<'s> Collector<'s> {
         }
         let dst = if full.starts_with("super.") || full.starts_with("self.") {
             self.relative(&full)
-        } else if !matches!(
-            full.split('.').next(),
-            Some("crate" | "std" | "core" | "alloc")
-        ) {
-            join("crate", &full)
         } else {
             full
         };
@@ -697,11 +699,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         let old = std::mem::replace(&mut self.class, name);
         let before = std::mem::replace(&mut self.contract, contract);
+        let methods = std::mem::replace(
+            &mut self.python_methods,
+            x.attrs.iter().any(|a| pyo3::is(a, "pymethods")),
+        );
         for item in &x.items {
             self.visit_impl_item(item);
         }
         self.class = old;
         self.contract = before;
+        self.python_methods = methods;
     }
     /// Give a free or nested function responsibility for uses in its body.
     ///

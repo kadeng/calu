@@ -127,6 +127,8 @@ pub enum SiteKind {
     HandOver,
     /// Qualified name written in a string or configuration.
     NameInText,
+    /// Source file selected by a path in a configuration file. It may use only part of the file.
+    SourcePath,
     /// Literal spelling used in a dynamic lookup.
     Lookup,
     /// Word candidate from a file that failed to parse.
@@ -158,6 +160,45 @@ pub struct Site {
     pub args: ThinVec<CompactString>,
 }
 
+/// What the parser can diagnose before import and receiver lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LintKind {
+    /// A named function or method lacks a required input or result type.
+    Boundary,
+    /// A computed property or attribute cannot be found by searching a spelling.
+    DynamicLookup,
+}
+
+/// How Python can use a declaration supplied by an extension library.
+/// A matching name alone never proves that Python loaded this extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PythonOperation {
+    /// A class can be imported, passed as a value or called.
+    Class,
+    /// A free function, bound method or associated function.
+    Callable,
+    /// Calling the class can invoke this method.
+    Constructor,
+    /// Reading a property can invoke this method.
+    Getter,
+    /// Writing a property can invoke this method.
+    Setter,
+}
+
+/// A public spelling declared by a binding library in another language.
+/// Retain the library for the caller who needs to check the registration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PythonExport {
+    /// Library whose source convention produced this candidate.
+    pub library: &'static str,
+    /// Final Python identifier, including any rename. Constructors use the class name.
+    pub name: String,
+    /// Which kinds of uses to look for in Python.
+    pub operation: PythonOperation,
+}
+
 /// Syntax retained for one decoded file. Keys for local declarations include
 /// the lexical scope and omit the module. Keep the tables together because
 /// scopes, sites and owners refer to each other by index.
@@ -179,6 +220,8 @@ pub struct Facts {
     pub specifiers: BTreeMap<String, (String, String)>,
     /// Names the adapter saw exported explicitly.
     pub exports: BTreeSet<String>,
+    /// File-local declaration ID to a possible spelling in Python clients.
+    pub python_exports: BTreeMap<String, PythonExport>,
     /// Module specifiers from wildcard re-exports in source order.
     pub export_all: Vec<String>,
     /// Possible import targets when one spelling has several bindings.
@@ -211,8 +254,8 @@ pub struct Facts {
     pub claims: BTreeMap<String, u32>,
     /// Reasons this file can't support a complete answer, even when no sites match.
     pub gaps: Vec<String>,
-    /// Pairs of byte offset and diagnostic text from the adapter.
-    pub lint: Vec<(u32, String)>,
+    /// Start byte, category and diagnostic text supplied by the adapter.
+    pub lint: Vec<(u32, LintKind, String)>,
 }
 
 /// Build one qualified name without introducing empty components.
@@ -398,7 +441,7 @@ impl Facts {
         }
     }
     /// Register one possible use so reverse lookups can find it by its final
-    /// spelling. The owner supplies the initial lookup scope. Adapters can
+    /// spelling or source filename. The owner supplies the initial lookup scope. Adapters can
     /// refine the scope and access form on the appended site.
     ///
     /// Args:
@@ -418,7 +461,11 @@ impl Facts {
         args: Vec<String>,
     ) {
         self.uses
-            .entry(resolve::last(expr).into())
+            .entry(if kind == SiteKind::SourcePath {
+                expr.rsplit('/').next().unwrap_or(expr).into()
+            } else {
+                resolve::last(expr).into()
+            })
             .or_default()
             .push(self.sites.len() as u32);
         self.sites.push(Site {

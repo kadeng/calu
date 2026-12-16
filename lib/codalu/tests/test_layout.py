@@ -165,6 +165,92 @@ class Layout(Scenario):
         )
         self.assert_calls(r, target, [("a::crate.run", "reaches"), ("b::crate.run", "ruled_out")])
 
+    def test_rust_workspace(self):
+        """Keep a library, its binary, a client crate and an integration test distinct.
+
+        The library re-exports a function under the same name as a module.
+        The binary declares its own function with that spelling. Every
+        qualified call must still follow the right import or crate root.
+        """
+        files = {
+            "file-io/src/lib.rs": "mod load; pub use load::{load, Options};",
+            "file-io/src/load.rs": "pub struct Options; pub fn load() {}",
+            "file-io/src/main.rs": """
+use file_io::load as read;
+fn load() {}
+fn main() { read(); crate::load(); }
+""",
+            "file-io/tests/load.rs": "use file_io::load; fn check() { load(); }",
+            "app/src/lib.rs": """
+use file_io::{load as fetch, Options};
+fn run() { fetch(); file_io::load(); }
+""",
+            "other/src/lib.rs": "fn run() { file_io::load(); }",
+        }
+        target = "file-io::crate.load.load"
+        binary = "file-io::binary.load"
+        r = self.compare(
+            files,
+            {"file-io/src/load.rs": files["file-io/src/load.rs"].replace("{}", "{ return; }")},
+            [target, binary],
+            settings={
+                "projects": [
+                    project("file-io"),
+                    project("app", depends_on=["file-io"]),
+                    project("other"),
+                ]
+            },
+            inspect=["app::crate.run"],
+        )
+        self.assertCountEqual(
+            [h["owner"] for h in r.sites(target, kind="call", answer="reaches")],
+            [
+                "file-io::binary.main",
+                "file-io::tests.load.check",
+                "app::crate.run",
+                "app::crate.run",
+            ],
+        )
+        self.assertTrue(r.sites(target, owner="other::crate.run", answer="unknown"))
+        self.assertEqual(
+            [s["expression"] for s in r.sites(binary, kind="call", answer="reaches")],
+            ["crate.load"],
+        )
+
+    def test_nested_rust_reexport(self):
+        """Resolve a bare child import relative to mod.rs before looking at the crate root."""
+        files = {
+            "io/src/lib.rs": "mod join; pub mod reports;",
+            "io/src/join.rs": "pub fn merge() {}",
+            "io/src/reports/mod.rs": "mod join; pub use join::merge;",
+            "io/src/reports/join.rs": "pub fn merge() {}",
+            "io/tests/check.rs": "use io::reports::merge; fn test() { merge(); }",
+        }
+        target = "io::crate.reports.join.merge"
+        top = "io::crate.join.merge"
+        r = self.compare(
+            files,
+            {"io/src/reports/mod.rs": "mod join; pub use crate::join::merge;"},
+            [target, top],
+            settings={"projects": [project("io")]},
+        )
+        for name, old in [(target, True), (top, False)]:
+            self.assertTrue(r.sites(name, old=old, owner="io::tests.check.test", answer="reaches"))
+            self.assertTrue(
+                r.sites(name, old=not old, owner="io::tests.check.test", answer="ruled_out")
+            )
+            self.assertIn(name, r.diff["candidates"])
+
+    def test_remove_rust_library(self):
+        """The remaining main.rs becomes the crate root even on an incremental refresh."""
+        r = self.compare(
+            {"lib.rs": "pub fn run() {}", "main.rs": "fn run() {} fn main() { crate::run(); }"},
+            {"lib.rs": None},
+            ["crate.run", "binary.run"],
+        )
+        self.assertTrue(r.sites("binary.run", old=True, owner="binary.main", answer="reaches"))
+        self.assertTrue(r.sites("crate.run", owner="crate.main", answer="reaches"))
+
     def test_project_stubs(self):
         """Two projects can depend on different versions of the same external package."""
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
