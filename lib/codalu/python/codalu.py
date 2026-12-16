@@ -19,6 +19,7 @@ import tempfile
 from collections import defaultdict
 from contextlib import contextmanager, suppress
 from functools import lru_cache
+from inspect import CO_NEWLOCALS
 from pathlib import Path
 from threading import Timer
 
@@ -311,7 +312,8 @@ def observations(root, view, source_roots=()):
     """Trace test calls in this thread for later comparison with one snapshot.
 
     Install a profile callback for the duration of the context. Ignore
-    external frames when choosing the nearest project caller. Attribute a
+    external frames when choosing the nearest project caller. Include calls
+    made while loading a module, such as decorators and defaults. Attribute a
     lambda or comprehension to its enclosing definition, keeping the line
     inside the expression. Remove the callback on exit. No arguments or
     locals are saved. Callers run their own tests and must ensure they
@@ -324,8 +326,9 @@ def observations(root, view, source_roots=()):
             module names are relative to the checkout.
 
     Yields:
-        A live list of distinct caller, target and one-based line records. An
-        unobserved edge can still occur in another execution.
+        A live list of distinct caller, target and one-based line records.
+        When available, include the instruction's end_line and zero-based
+        UTF-8 byte columns (column to end_column, exclusive).
 
     Raises:
         RuntimeError: Another profiler is active on this thread.
@@ -366,12 +369,17 @@ def observations(root, view, source_roots=()):
 
         Args:
             code: Python code object entering a call or on the calling stack.
-            caller: Allow calls inside anonymous expressions to belong to
-                their lexical owner even when it has already returned.
+            caller: Include module code and give anonymous expressions their
+                lexical owner even when that function has already returned.
 
         Returns:
             Qualified project ID, or None for external and unnamed frames.
         """
+        if not caller and not code.co_flags & CO_NEWLOCALS:
+            # Defining a class runs its body but doesn't call its constructor.
+            return None
+        if caller and code.co_name == "<module>":
+            return module_name(code.co_filename)
         name = code.co_qualname.replace(".<locals>.", ".")
         if code.co_name.startswith("<"):
             if not caller or ".<" not in name:
@@ -380,11 +388,24 @@ def observations(root, view, source_roots=()):
         module = module_name(code.co_filename)
         return module + "." + name if module else None
 
+    @lru_cache(maxsize=2048)
+    def positions(code):
+        """Decode the source ranges once per profiled CPython code object.
+
+        Args:
+            code: Caller code object, including inline cache instructions.
+
+        Returns:
+            A tuple of (line, last line, start column, end column) records
+            indexed by two-byte code unit. Missing positions contain None.
+        """
+        return tuple(code.co_positions())
+
     def profile(frame, event, arg):
         """Record a distinct call from the nearest identifiable project frame.
 
         Append to this trace only on a Python call event with both endpoints
-        inside the project. The same line and endpoint pair appear once.
+        inside the project. Count repeated calls at the same position once.
 
         Args:
             frame: Python frame entering or leaving a function.
@@ -397,10 +418,19 @@ def observations(root, view, source_roots=()):
         while caller and not (owner := symbol(caller.f_code, caller=True)):
             caller = caller.f_back
         if caller:
-            edge = (owner, target, caller.f_lineno)
+            line, last, column, end = caller.f_lineno, None, None, None
+            if sys.implementation.name == "cpython" and caller.f_lasti >= 0:
+                ranges = positions(caller.f_code)
+                index = caller.f_lasti // 2
+                if index < len(ranges) and None not in ranges[index]:
+                    line, last, column, end = ranges[index]
+            edge = (owner, target, line, last, column, end)
             if edge not in seen:
                 seen.add(edge)
-                rows.append(dict(view=view, owner=owner, target=target, line=caller.f_lineno))
+                row = dict(view=view, owner=owner, target=target, line=line)
+                if column is not None:
+                    row.update(column=column, end_line=last, end_column=end)
+                rows.append(row)
 
     sys.setprofile(profile)
     try:
@@ -409,20 +439,74 @@ def observations(root, view, source_roots=()):
         sys.setprofile(None)
 
 
+def _trace_answer(row, sites, declarations):
+    """Check that the executed use would lead to review or a binding check.
+
+    Args:
+        row: One runtime call with a line and optional expression range.
+        sites: Candidate uses for this caller and target in the traced view.
+        declarations: Contracts with witnesses for this target in that view.
+
+    Returns:
+        A matching static answer or None. An exclusion at the observed
+        position is a failure even when another candidate overlaps it.
+        Without a column the same rule applies to the whole line.
+    """
+    line = row["line"]
+    last = row.get("end_line", line)
+    candidates = [s for s in sites if s["line"] <= last and line <= s["end_line"]]
+    if "column" in row and any("column" in s for s in candidates):
+        start = (line, row["column"])
+        exact = [s for s in candidates if (s["line"], s.get("column")) == start]
+        if "end_column" in row:
+            stop = (last, row["end_column"])
+            # A coroutine begins running at "await f()", so the profiler
+            # includes "await " while the indexed call begins at f.
+            same_end = [
+                s
+                for s in candidates
+                if (s["end_line"], s.get("end_column")) == stop
+                and (s["line"], s["column"]) >= start
+            ]
+            # C functions like max() can call a Python key function. The
+            # instruction spans max(..., key=f), the static reference just f.
+            callbacks = [
+                s
+                for s in candidates
+                if s["kind"] in {"reference", "select", "implicit"}
+                and start <= (s["line"], s["column"])
+                and (s["end_line"], s["end_column"]) <= stop
+            ]
+            exact = [s for s in exact if s in same_end] or same_end or exact or callbacks
+        # The decorator's source range includes @, but its execution may
+        # point just after @. Context managers can point to the with keyword.
+        candidates = exact or [s for s in candidates if s["kind"] in {"implicit", "decorate"}]
+    if any(s["answer"] == "ruled_out" for s in candidates):
+        return None
+    answers = {
+        s["answer"]
+        for s in candidates
+        if (s["answer"] == "covered" and s.get("declaration") in declarations)
+        or (s["answer"] in {"unknown", "reaches"} and s.get("review") is True)
+    }
+    return next((a for a in ("reaches", "covered", "unknown") if a in answers), None)
+
+
 def compare_observations(worker, view, rows):
     """Check a trace against independent static answers in the same view.
 
     Query once per distinct target, sending no observations. Callers must
     restrict their sample to the indexed scope and check gaps separately.
-    An ordinary call needs a matching caller and line. A covered call also
-    needs its declaration's obligation. Convention methods such as __len__
+    An ordinary call needs a matching caller and position. Count unknown
+    calls only when the owner would be reviewed. A covered call needs its
+    declaration's live obligation. Convention methods such as __len__
     have no call sites by design. Check their explicit convention witness
     and that the caller exists in this view, then count them separately.
 
     Args:
         worker: Running worker that owns the view.
         view: ID of the snapshot under test.
-        rows: Iterable of observations with view, owner, target and line.
+        rows: Observations with view, owner, target, line and optional range.
 
     Yields:
         Pairs of (observation, match) grouped by target. A match is
@@ -447,7 +531,7 @@ def compare_observations(worker, view, rows):
         obligations = [
             o for o in result["obligations"] if o["view"] == view and o["implementation"] == target
         ]
-        declarations = {o["declaration"] for o in obligations}
+        declarations = {o["declaration"] for o in obligations if o["witnesses"]}
         convention = any(w["kind"] == "convention" for o in obligations for w in o["witnesses"])
         sites = defaultdict(list)
         for site in result["sites"]:
@@ -460,13 +544,7 @@ def compare_observations(worker, view, rows):
                 yield row, None
                 continue
             owner = row["owner"]
-            answers = {
-                site["answer"]
-                for site in sites.get(owner, ())
-                if site["line"] <= row["line"] <= site["end_line"]
-                and (site["answer"] != "covered" or site.get("declaration") in declarations)
-            }
-            match = next((a for a in ("reaches", "covered", "unknown") if a in answers), None)
+            match = _trace_answer(row, sites.get(owner, ()), declarations)
             if convention and not sites:
                 if owner not in known_owners:
                     try:

@@ -5,6 +5,7 @@
 //! a reviewer can see where the two types met. A matching method name on
 //! an unrelated class supplies no evidence by itself.
 
+use super::indirect;
 use super::{File, Map, Set, Site, SiteKind, View, Witness, bare, last, parent, types};
 use rayon::prelude::*;
 
@@ -83,6 +84,74 @@ fn bound_offset(view: &View, method: &str) -> usize {
 }
 
 impl View {
+    /// Map the parameters of a generated Python initializer to structural contracts.
+    /// Merge dataclass fields from the oldest base forward. A subclass changes
+    /// a field's annotation in place. Resolve each type in its declaring file.
+    ///
+    /// Args:
+    /// - `id`: Qualified class being constructed, possibly an undecorated subclass.
+    /// - `role_names`: Spellings of roles, type aliases and type parameters.
+    /// - `slots`: Parameter index to extend. Keyword-only fields use usize::MAX
+    ///   so a positional argument can never match them.
+    fn generated_slots(&self, id: &str, role_names: &Set<String>, slots: &mut Slots) {
+        let Some((base, _)) = indirect::generated_initializer(self, id) else {
+            return;
+        };
+        let mut fields = Vec::new();
+        let mut indices = Map::new();
+        for class in self.ancestors(&base).iter().rev() {
+            let Some(record) = indirect::dataclass(self, class) else {
+                continue;
+            };
+            let (path, i) = &self.defs[class];
+            let file = &self.files[path];
+            let scope = &file.facts.units[*i].name;
+            let mut named = record.keyword_only;
+            for field in file
+                .facts
+                .constructor_fields
+                .get(scope)
+                .into_iter()
+                .flatten()
+            {
+                let ty = field.annotation.trim_matches(['\'', '"']);
+                if last(ty) == "KW_ONLY" {
+                    named = true;
+                    continue;
+                }
+                let slot = (field, file, scope, field.keyword_only.unwrap_or(named));
+                if let Some(&index) = indices.get(&field.name) {
+                    fields[index] = slot;
+                } else {
+                    indices.insert(&field.name, fields.len());
+                    fields.push(slot);
+                }
+            }
+        }
+        let mut position = 0;
+        for (field, file, scope, named) in fields {
+            let mut ty = field.annotation.trim_matches(['\'', '"']);
+            if !field.init || last(bare(ty)) == "ClassVar" {
+                continue;
+            }
+            if let Some((name, inner)) = types::generic(ty)
+                && last(name) == "InitVar"
+            {
+                ty = inner;
+            }
+            let index = if named { usize::MAX } else { position };
+            position += usize::from(!named);
+            if mentions(ty, role_names) {
+                for slot in self.declared(file, scope, ty) {
+                    slots
+                        .entry(id.to_owned())
+                        .or_default()
+                        .push((index, field.name.clone(), slot));
+                }
+            }
+        }
+    }
+
     /// Identify parameters that may accept a structural contract, including overloads.
     ///
     /// Args:
@@ -95,6 +164,9 @@ impl View {
         for (id, (p, i)) in self.defs.iter() {
             let file = &self.files[p];
             let unit = &file.facts.units[*i];
+            if unit.kind == "class" && (p.ends_with(".py") || p.ends_with(".pyi")) {
+                self.generated_slots(id, role_names, &mut slots);
+            }
             for signature in std::iter::once(unit).chain(&unit.overloads) {
                 for (position, (name, ty)) in signature.params.iter().enumerate() {
                     if mentions(ty, role_names) {
@@ -133,9 +205,12 @@ impl View {
         slots: &Slots,
         limited: &mut bool,
     ) -> Vec<(String, &'a str)> {
-        let id = self.resolve(f, scope, &site.expr);
+        let id = self.callee(f, scope, &site.expr);
         let mut calls = vec![];
         if self.bases.contains_key(&id) {
+            if slots.contains_key(&id) {
+                calls.push((id.clone(), 0));
+            }
             for name in ["__init__", "constructor", "__new__"] {
                 if let Some(method) = self.member(&id, name) {
                     calls.push((method.clone(), bound_offset(self, &method)));
@@ -279,7 +354,10 @@ impl View {
                             })
                             .map(|ty| (ty, s.expr.as_str()))
                             .collect(),
-                        SiteKind::Call if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
+                        SiteKind::Call
+                            if !s.args.is_empty()
+                                && calls.contains(super::calls::spelling(&s.expr)) =>
+                        {
                             self.arguments(f, scope, s, &slots, &mut limited)
                         }
                         _ => continue,
