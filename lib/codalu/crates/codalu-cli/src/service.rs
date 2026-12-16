@@ -751,13 +751,16 @@ impl Server {
                 }
                 let mut causes = Map::new();
                 let mut owners = BTreeSet::new();
-                for s in &sites {
+                for s in &mut sites {
+                    let review = (s["answer"] == "unknown" || s["answer"] == "reaches")
+                        && s["review"] != false;
+                    s["review"] = json!(review);
                     if s["answer"] == "unknown" {
                         *causes
                             .entry(s["reason"].as_str().unwrap_or_default())
                             .or_insert(0usize) += 1;
                     }
-                    if s["answer"] == "unknown" || s["answer"] == "reaches" {
+                    if review {
                         owners.insert(s["owner"].to_string());
                     }
                 }

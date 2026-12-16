@@ -251,6 +251,47 @@ class Worker:
         return data
 
 
+def conflict_unit(changes, obligation):
+    """Find one place to report a confirmed conflict after a single edit.
+
+    The reviewer decides whether the agreement broke. Pass the change that
+    introduced the conflict, even if an unrelated edit happened later.
+    A changed implementation or declaration can break an existing agreement.
+    The first use can also establish a requirement neither endpoint used to
+    have. An extra use of an existing agreement doesn't move a finding there.
+
+    Args:
+        changes: The worker's changes reply for the edit under review.
+        obligation: One current impact obligation, or a row of added_obligations.
+
+    Returns:
+        A single changed unit ID if the evidence identifies one candidate.
+        None means keep one finding on the agreement and check the edit
+        history. Two snapshots can't order changes within a batch.
+
+    Raises:
+        ValueError: The evidence belongs to a different view.
+    """
+    if obligation.get("view", changes["view"]) != changes["view"]:
+        raise ValueError("obligation belongs to a different view")
+    endpoints = ("implementation", "declaration")
+    candidates = {obligation[key] for key in endpoints}
+    if any(
+        all(added[key] == obligation[key] for key in endpoints)
+        for added in changes["added_obligations"]
+    ):
+        for witness in obligation["witnesses"]:
+            if witness["kind"] == "inheritance":
+                candidates.add(witness["class"])
+            elif witness["kind"] == "hand_over":
+                location = witness["location"]
+                candidates.add(location.get("on_definition", location["owner"]))
+                if "callee" in location:
+                    candidates.add(location["callee"])
+    candidates.intersection_update(unit["id"] for unit in changes["units"])
+    return candidates.pop() if len(candidates) == 1 else None
+
+
 def _raise_io(error):
     """Abort a package scan if a directory couldn't be inspected.
 

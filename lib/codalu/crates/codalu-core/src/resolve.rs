@@ -10,6 +10,7 @@
 //! and witness indices must all belong to this view. Rebuild or refresh the
 //! view before querying edited files.
 
+mod calls;
 mod exports;
 mod indirect;
 mod python_exports;
@@ -59,6 +60,25 @@ enum Witness {
     /// Position in the sorted path list and index in that file's sites.
     Transfer { file: usize, site: usize },
 }
+/// Decide which question the evidence supports. A use can require compatible
+/// behavior at the point of use without the class making a general promise.
+///
+/// Args:
+/// - `witnesses`: Nonempty evidence for one implementation and declaration.
+///
+/// Returns:
+/// `compatibility` for use alone and `conformance` when an explicit contract also applies.
+fn check_kind(witnesses: &[Witness]) -> &'static str {
+    if witnesses
+        .iter()
+        .all(|w| matches!(w, Witness::Transfer { .. }))
+    {
+        "compatibility"
+    } else {
+        "conformance"
+    }
+}
+
 /// One entry per (implementation, declaration), regardless of the number of witnesses.
 type Obligations = Map<(String, String), Vec<Witness>>;
 
@@ -92,7 +112,8 @@ pub struct View {
     pub bases: Arc<Map<String, Vec<String>>>,
     linearizations: Arc<Map<String, Vec<String>>>,
     obligations: Arc<Obligations>,
-    unresolved: Set<String>,
+    /// Actual sites that supplied a value of unknown type to a protocol.
+    unresolved: Arc<Map<String, Set<Witness>>>,
     providers: Arc<Map<String, Set<String>>>,
     protocols: Set<String>,
     /// Additional decorators trusted to preserve a function's declared return type.
@@ -306,6 +327,10 @@ impl View {
                     let (a, b) = (&previous.facts, &file.facts);
                     if !a.gaps.is_empty()
                         || !b.gaps.is_empty()
+                        || self
+                            .gaps
+                            .iter()
+                            .any(|gap| gap["path"] == *path && gap.get("start").is_some())
                         || a.imports != b.imports
                         || a.alternatives != b.alternatives
                         || a.exports != b.exports
@@ -344,11 +369,20 @@ impl View {
                                 && !s.args.is_empty()
                                 && self.transfer_names.contains(last(&s.expr))
                     };
-                    a.sites.iter().enumerate().filter(relevant).eq(b
-                        .sites
-                        .iter()
-                        .enumerate()
-                        .filter(relevant))
+                    // Witnesses store site indices. Byte offsets and lines
+                    // come from the queried file, so blank lines can move.
+                    let mut next = b.sites.iter().enumerate().filter(relevant);
+                    a.sites.iter().enumerate().filter(relevant).all(|(i, x)| {
+                        next.next().is_some_and(|(j, y)| {
+                            i == j
+                                && x.owner == y.owner
+                                && a.scope_name(x.scope) == b.scope_name(y.scope)
+                                && x.kind == y.kind
+                                && x.expr == y.expr
+                                && x.access == y.access
+                                && x.args == y.args
+                        })
+                    }) && next.next().is_none()
                 });
         if !reusable {
             let mut view = Self::build(files, gaps, self.preserving_decorators.clone());
@@ -423,7 +457,7 @@ impl View {
             bases: Arc::default(),
             linearizations: Arc::default(),
             obligations: Arc::default(),
-            unresolved: Set::new(),
+            unresolved: Arc::default(),
             providers: Arc::default(),
             protocols: Set::new(),
             preserving_decorators,
@@ -843,10 +877,21 @@ impl View {
         }
         loop {
             let mut expand = false;
-            for (t, r, _) in &transfers {
+            for (t, r, witness) in &transfers {
                 let from = providers.get(t).cloned().unwrap_or_default();
-                if from.is_empty() || self.unresolved.contains(t) {
-                    expand |= self.unresolved.insert(r.clone());
+                // Trace the uncertainty back to where the value entered the
+                // contract. A later consumer can rely on its declared type.
+                let mut origins = self.unresolved.get(t).cloned().unwrap_or_default();
+                if from.is_empty() && !roles.contains_key(t) {
+                    origins.insert(witness.clone());
+                }
+                if !origins.is_empty() {
+                    let entries = Arc::make_mut(&mut self.unresolved)
+                        .entry(r.clone())
+                        .or_default();
+                    let old = entries.len();
+                    entries.extend(origins);
+                    expand |= entries.len() != old;
                 }
                 for c in from {
                     expand |= providers.entry(r.clone()).or_default().insert(c);
@@ -859,11 +904,19 @@ impl View {
         for (t, r, witness) in transfers {
             for k in providers.get(&t).into_iter().flatten() {
                 for m in &roles[&r] {
-                    if let Some(id) = self.member(k, m) {
-                        let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
-                        if id != decl {
-                            obs.entry((id, decl)).or_default().push(witness.clone());
-                        }
+                    let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
+                    let id = if let Some(id) = self.member(k, m) {
+                        id
+                    } else if self.protocols.contains(&r) && !self.protocols.contains(k) {
+                        // Removing the last implementation doesn't remove its
+                        // callers' requirement. Ask about the supplying class.
+                        // A field or a dynamic hook could still satisfy it.
+                        k.clone()
+                    } else {
+                        continue;
+                    };
+                    if id != decl {
+                        obs.entry((id, decl)).or_default().push(witness.clone());
                     }
                 }
             }
@@ -950,12 +1003,20 @@ impl View {
     /// - `site`: Site index in that file. Both indices must be valid or indexing panics.
     ///
     /// Returns:
-    /// The reported location together with the expression that supplied the value.
+    /// The expression and its location. For a named call, include the callee
+    /// when known. A change to its parameter can bind an unchanged argument.
     fn transfer_location(&self, file: usize, site: usize) -> Value {
         let path = &self.paths[file];
-        let s = &self.files[path].facts.sites[site];
+        let f = &self.files[path];
+        let s = &f.facts.sites[site];
         let mut location = self.location(path, s);
         location["expression"] = json!(s.expr);
+        if s.kind == SiteKind::Call {
+            let callee = self.direct(path, f, s);
+            if self.defs.contains_key(&callee) {
+                location["callee"] = json!(callee);
+            }
+        }
         location
     }
 
@@ -969,6 +1030,7 @@ impl View {
     ///
     /// Returns:
     /// JSON with both endpoints, documentation presence and the supporting sites.
+    /// If the member can't be found, identify its class and the unresolved name.
     fn obligation(&self, i: &str, d: &str, witnesses: &[Witness]) -> Value {
         let w=witnesses.iter().map(|w|match w {
             Witness::Inheritance(c)=>{
@@ -980,8 +1042,12 @@ impl View {
             Witness::External=>json!({"kind":"external_trait","path":self.defs[i].0}),
             Witness::Transfer{file,site}=>json!({"kind":SiteKind::HandOver,"location":self.transfer_location(*file,*site)}),
         }).collect::<Vec<_>>();
-        json!({"implementation":i,"declaration":d,
-               "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w})
+        let mut result = json!({"implementation":i,"declaration":d,"check":check_kind(witnesses),
+               "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w});
+        if self.bases.contains_key(i) && check_kind(witnesses) == "compatibility" {
+            result["unresolved_member"] = json!(last(d));
+        }
+        result
     }
     /// List the contracts to inspect when either endpoint changes.
     ///
@@ -1142,11 +1208,17 @@ impl View {
             }
         }
         targets.retain(|id| old.defs.contains_key(id) || self.defs.contains_key(id));
-        // A moved or removed witness doesn't invalidate a surviving obligation.
+        // Moving a witness preserves the question. Dropping an explicit
+        // promise while a structural use remains changes the question.
         let difference = |view: &View, other: &View| {
             view.obligations
                 .iter()
-                .filter(|(pair, _)| !other.obligations.contains_key(*pair))
+                .filter(|(pair, witnesses)| {
+                    other
+                        .obligations
+                        .get(*pair)
+                        .is_none_or(|before| check_kind(before) != check_kind(witnesses))
+                })
                 .map(|((i, d), w)| view.obligation(i, d, w))
                 .collect::<Vec<_>>()
         };
@@ -1184,7 +1256,7 @@ impl View {
     /// Returns:
     /// True only when every known provider and base can be checked and lacks it.
     fn lacks(&self, k: &str, m: &str) -> bool {
-        if self.unresolved.contains(k) || self.protocols.contains(k) {
+        if self.unresolved.contains_key(k) || self.protocols.contains(k) {
             return false;
         }
         self.providers.get(k).is_some_and(|providers| {
@@ -1274,7 +1346,9 @@ impl View {
     /// - `target`: Qualified member being investigated.
     ///
     /// Returns:
-    /// Answer and explanation. For `covered`, the explanation is the declaration ID.
+    /// Answer and explanation. For `covered` and the internal `via_declaration`
+    /// case the explanation is a declaration ID. The latter becomes an
+    /// `unknown` site with no caller review unless another receiver wins.
     fn dispatch(&self, k: &str, target: &str) -> (&'static str, String) {
         if matches!(k, "None" | "null" | "undefined" | "NoneType") {
             return ("ruled_out", "null receiver".into());
@@ -1334,17 +1408,14 @@ impl View {
         if possible && self.obligations.contains_key(&(target.into(), id.clone())) {
             return ("covered", id);
         }
-        if self.unresolved.contains(k) || possible {
+        if possible {
             return ("unknown", format!("possible provider of {id}"));
         }
         if self.protocols.contains(k) || matches!(k, "typing.Callable" | "collections.abc.Callable")
         {
-            // Callers outside this checkout and indirect assignments can
-            // supply an implementation without leaving a typed hand-over.
-            return (
-                "unknown",
-                format!("no witnessed binding through open contract {id}"),
-            );
+            // The call relies on this declaration. A shared spelling alone
+            // doesn't give the reviewer a question about its implementation.
+            return ("via_declaration", id);
         }
         if target
             .strip_prefix(&id)
@@ -1389,9 +1460,10 @@ impl View {
             return out;
         }
         let ctor = matches!(m, "__init__" | "__new__" | "constructor");
-        let select = self.obligations.keys().any(|(i, d)| {
-            i == target && (selectors || self.unit(d).is_none_or(|u| u.doc.is_empty()))
-        });
+        let select = unit.kind != "class"
+            && self.obligations.keys().any(|(i, d)| {
+                i == target && (selectors || self.unit(d).is_none_or(|u| u.doc.is_empty()))
+            });
         let mut names = Set::from([m]);
         let mut classes = Set::new();
         if ctor || select {
@@ -1439,6 +1511,7 @@ impl View {
             }
             _ => {}
         }
+        let callable = m == "__call__" || module_call;
         let implicit = module_call
             || matches!(
                 m,
@@ -1506,9 +1579,25 @@ impl View {
             self.bases.contains_key(class) && self.packages.values().any(|names| names.contains(m));
         if implicit || select || unit.kind == "module" || ctor || package_hit {
             for (i, f) in self.files.values().enumerate() {
+                if !f.review {
+                    continue;
+                }
+                let path = &self.paths[i];
+                let python = path.ends_with(".py") || path.ends_with(".pyi");
+                let value_call = callable && python;
+                let attributes = implicit && !callable && python;
+                let constructor = ctor && (m == "constructor" || python);
                 for (j, s) in f.facts.sites.iter().enumerate() {
-                    if (implicit || ctor || package_hit) && s.kind == SiteKind::Call
-                        || implicit
+                    if s.kind == SiteKind::Call
+                        && (attributes
+                            || package_hit
+                            || value_call && (module_call || calls::accepts(unit, s))
+                            || constructor
+                                && (m == "constructor" && s.expr == "super"
+                                    || self
+                                        .binding(f, f.facts.scope_name(s.scope), &s.expr)
+                                        .is_some()))
+                        || attributes
                             && matches!(s.kind, SiteKind::Read | SiteKind::Write | SiteKind::Delete)
                         || select && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
                         || unit.kind == "module"
@@ -1730,13 +1819,23 @@ impl View {
                     "unknown",
                     format!("dependency {direct} may invoke {m} on an argument"),
                 )
-            } else if ctor && s.kind == SiteKind::Call && s.expr == "super" {
-                kind = SiteKind::Construct;
-                self.super_dispatch(&join(&f.module, parent(scope)), target)
-            } else if ctor && s.kind == SiteKind::Call && self.binding(f, scope, &s.expr).is_some()
+            } else if m == "constructor"
+                && s.kind == SiteKind::Call
+                && s.expr == "super"
+                && !path.ends_with(".py")
             {
                 kind = SiteKind::Construct;
-                if self.types(f, scope, &s.expr).iter().any(|t| {
+                self.super_dispatch(&join(&f.module, parent(scope)), target)
+            } else if ctor
+                && s.kind == SiteKind::Call
+                && let Some((_, bindings)) = self.binding(f, scope, &s.expr)
+            {
+                kind = SiteKind::Construct;
+                let types = self.types(f, scope, &s.expr);
+                if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
+                    continue;
+                }
+                if types.iter().any(|t| {
                     t == &format!("type[{class}]")
                         || t == &format!("Type[{class}]")
                         || s.expr == "cls" && t == class
@@ -1753,6 +1852,25 @@ impl View {
             {
                 kind = SiteKind::Construct;
                 ("unknown", format!("unresolved constructor {direct}"))
+            } else if path.ends_with(".py")
+                && s.kind == SiteKind::Call
+                && self.standard_call(f, scope, &s.expr, &direct)
+                && !self
+                    .idioms
+                    .iter()
+                    .any(|(fun, member, _)| member == m && fun == &direct)
+                && !matches!(
+                    m,
+                    "__getattr__" | "__getattribute__" | "__setattr__" | "__delattr__"
+                )
+            {
+                if !names.contains(last(&s.expr)) {
+                    continue;
+                }
+                (
+                    "ruled_out",
+                    format!("Python standard library call {direct}"),
+                )
             } else if member_target {
                 let custom = self.idioms.iter().find(|(fun, member, _)| {
                     member == m && (fun == &direct || fun == unscoped(&direct))
@@ -1792,8 +1910,18 @@ impl View {
                         recv
                     }
                     ("__call__" | "forward", _, SiteKind::Call)
-                        if (m == "__call__" || module_call) && !self.defs.contains_key(&direct) =>
+                        if callable
+                            && !self.defs.contains_key(&direct)
+                            && path.ends_with(".py") =>
                     {
+                        if let Some(receiver) = recv {
+                            let types = self.types(f, scope, receiver);
+                            if !types.is_empty()
+                                && types.iter().all(|t| self.bound_method(t, last(&s.expr)))
+                            {
+                                continue;
+                            }
+                        }
                         Some(s.expr.as_str())
                     }
                     _ => continue,
@@ -1850,7 +1978,7 @@ impl View {
                         inferred = Some(k);
                     }
                 }
-                if best.0 == "covered"
+                if matches!(best.0, "covered" | "via_declaration")
                     && let Some(guards) = f.facts.guards.get(&(s.owner, x.to_string()))
                 {
                     for guard in guards {
@@ -1880,21 +2008,28 @@ impl View {
                         .defs
                         .get(target)
                         .is_some_and(|(p, _)| p.ends_with(".py"))
-                    && recv.is_none()
-                    && self.binding(f, scope, &s.expr).is_some()
+                    && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
                 {
-                    let evidence = self.evidence(f, scope, &s.expr);
+                    let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
                     claims = evidence.claims;
                     origins = evidence.origins;
                     !evidence.types.is_empty()
-                        && evidence.types.iter().all(|ty| self.python_instance(ty))
+                        && evidence.types.iter().all(|ty| match recv {
+                            Some(_) => self.bound_method(ty, last(&s.expr)),
+                            None => self.python_instance(ty),
+                        })
                 } else {
                     false
                 };
                 if concrete {
                     (
                         "ruled_out",
-                        "local value has an instance type incompatible with a free function".into(),
+                        if recv.is_some() {
+                            "receiver selects a bound method"
+                        } else {
+                            "local value has an instance type incompatible with a free function"
+                        }
+                        .into(),
                     )
                 } else {
                     (
@@ -1914,8 +2049,15 @@ impl View {
             let mut row = self.location(path, s);
             row["target"] = json!(target);
             row["kind"] = json!(kind);
-            row["answer"] = json!(answer);
-            row["reason"] = json!(reason);
+            if answer == "via_declaration" {
+                row["answer"] = json!("unknown");
+                row["review"] = json!(false);
+                row["declaration"] = json!(reason);
+                row["reason"] = json!(format!("relies on {reason} with no binding to {target}"));
+            } else {
+                row["answer"] = json!(answer);
+                row["reason"] = json!(reason);
+            }
             row["expression"] = json!(s.expr);
             if let Some(ty) = inferred {
                 row["type_hint"] = json!(ty);
@@ -1941,6 +2083,9 @@ impl View {
                 row["owner"] = json!({"path":path,"key_path":s.args[0]});
             }
             out.push(row);
+        }
+        if member_target && present.is_some() {
+            self.uncertain_inputs(target, &mut out);
         }
         if select {
             for ((implementation, decl), witnesses) in self.obligations.iter() {
@@ -1973,6 +2118,47 @@ impl View {
             }
         }
         out
+    }
+    /// Point reviewers at values of unknown type supplied to a contract.
+    /// One such expression can feed many typed consumers. Report it once
+    /// per target and role, even when the value passed through other roles.
+    ///
+    /// Args:
+    /// - `target`: Method whose changed behavior could affect a hand-over.
+    /// - `out`: Impact rows to extend with uncertain hand-overs in review scope.
+    fn uncertain_inputs(&self, target: &str, out: &mut Vec<Value>) {
+        let m = last(target);
+        for (role, origins) in self.unresolved.iter() {
+            let decl = if matches!(
+                role.as_str(),
+                "typing.Callable" | "collections.abc.Callable"
+            ) && m == "__call__"
+            {
+                join(role, m)
+            } else if let Some(id) = self.corresponding(role, target) {
+                id
+            } else {
+                continue;
+            };
+            if decl == target {
+                continue;
+            }
+            for origin in origins {
+                let Witness::Transfer { file, site } = origin else {
+                    continue;
+                };
+                if !self.files[&self.paths[*file]].review {
+                    continue;
+                }
+                let mut row = self.transfer_location(*file, *site);
+                row["target"] = json!(target);
+                row["kind"] = json!(SiteKind::HandOver);
+                row["answer"] = json!("unknown");
+                row["declaration"] = json!(decl);
+                row["reason"] = json!(format!("unresolved value supplied for {decl}"));
+                out.push(row);
+            }
+        }
     }
     /// Find definitions to read when reviewing a caller. An explicit module
     /// path never dispatches on a same-named value. Indirect dispatch can be missing.
@@ -2156,12 +2342,14 @@ fn linearize(
 /// - `s`: One site's answer for a single possible receiver.
 ///
 /// Returns:
-/// A priority from 3 to 0 in the order `reaches`, `unknown`, `covered`, other.
+/// A priority from 4 to 0. A caller that only relies on a structural
+/// declaration ranks below a witnessed use and above a proven exclusion.
 fn rank(s: &str) -> u8 {
     match s {
-        "reaches" => 3,
-        "unknown" => 2,
-        "covered" => 1,
+        "reaches" => 4,
+        "unknown" => 3,
+        "covered" => 2,
+        "via_declaration" => 1,
         _ => 0,
     }
 }

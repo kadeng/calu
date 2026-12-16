@@ -213,11 +213,10 @@ impl<'s> Collector<'s> {
     ///
     /// Args:
     /// - `id`: Index of a declaration, or `None` for a local expression scope.
-    /// - `offset`: Start byte distinguishing anonymous scopes.
     ///
     /// Returns:
     /// The previous owner and scope to restore when leaving the body.
-    fn enter(&mut self, id: Option<usize>, offset: u32) -> (usize, Scope) {
+    fn enter(&mut self, id: Option<usize>) -> (usize, Scope) {
         let previous = (self.owner, self.scope);
         if let Some(i) = id {
             self.scope = Scope::Unit(i as u32);
@@ -225,7 +224,7 @@ impl<'s> Collector<'s> {
                 self.owner = i;
             }
         } else {
-            self.scope = self.f.local_scope(&self.name(""), offset);
+            self.scope = self.f.local_scope(&self.name(""));
         }
         previous
     }
@@ -339,7 +338,7 @@ impl<'s> Collector<'s> {
                 x.body.is_none(),
             )
         });
-        let before = self.enter(id, span.start);
+        let before = self.enter(id);
         if matches!(kind, "method" | "get" | "set") {
             self.f.bind(self.name("this"), class.clone());
         }
@@ -361,7 +360,7 @@ impl<'s> Collector<'s> {
     /// - `name`: Variable name for a named arrow, absent for an inline callback.
     fn arrow(&mut self, x: &ArrowFunctionExpression, span: Span, name: Option<&str>) {
         let id = name.map(|n| self.define(span, n, "function", x.body.span().start, vec![], false));
-        let before = self.enter(id, span.start);
+        let before = self.enter(id);
         self.bounds(x.type_parameters.as_deref());
         self.signature(&x.params, x.return_type.as_deref(), id, "");
         self.visit_formal_parameters(&x.params);
@@ -640,7 +639,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(base) = &x.heritage {
             self.visit_expression(&base.expression);
         }
-        let before = self.enter(Some(idx), x.span.start);
+        let before = self.enter(Some(idx));
         self.bounds(x.type_parameters.as_deref());
         self.visit_class_body(&x.body);
         (self.owner, self.scope) = before;
@@ -665,7 +664,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             bases,
             false,
         );
-        let before = self.enter(Some(idx), x.span.start);
+        let before = self.enter(Some(idx));
         self.bounds(x.type_parameters.as_deref());
         self.visit_ts_interface_body(&x.body);
         (self.owner, self.scope) = before;
@@ -692,7 +691,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             vec![],
             false,
         );
-        let before = self.enter(Some(id), x.span.start);
+        let before = self.enter(Some(id));
         self.signature(&x.params, x.return_type.as_deref(), Some(id), "");
         (self.owner, self.scope) = before;
     }
@@ -846,7 +845,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Iteration statement with a declaration or existing target.
     fn visit_for_of_statement(&mut self, x: &ForOfStatement<'a>) {
         self.visit_expression(&x.right);
-        let previous = self.enter(None, x.span.start);
+        let previous = self.enter(None);
         if let ForStatementLeft::VariableDeclaration(decl) = &x.left {
             for d in &decl.declarations {
                 self.f.bind(

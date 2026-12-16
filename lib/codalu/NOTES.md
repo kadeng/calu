@@ -277,3 +277,18 @@ even if its documentation says it does. Calu's default honesty rules now count
 the class name as part of the operation's name. The example in §4.4 uses
 `RemoteLoggingComparator` so the change affects the caller's honesty even
 when the comparator itself is honest.
+
+## 2026-12-16, structural compatibility
+
+The owner clarified what happens if `Circle.draw` used to satisfy
+`Drawable.draw` by coincidence. Losing that compatibility can justify a
+warning. It doesn't by itself make either unit dishonest. A promise in the
+documentation of `Drawable`, `Shape` or `Circle` counts. The checker should
+suggest a test that uses a shape as a drawable when only prose records the
+relationship.
+
+Once the project actually passes a `Shape` as a `Drawable`, incompatible
+behavior in one of the shapes breaks the project's agreement. Flag the
+edit that broke it once. There could be hundreds of uses. The project can
+fix the shapes or stop using them as drawables, provided there isn't a
+separate promise that still requires compatibility.

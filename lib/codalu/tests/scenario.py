@@ -5,6 +5,7 @@ builds the pair of views in a different way. Only the runtime tests explicitly
 execute a fixture.
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -222,14 +223,23 @@ class Scenario(unittest.TestCase):
                     ]
                     self.assertEqual(actual, result.bindings[old]["coverage_gaps"])
         self.assertEqual(report["counts"], Counter(s["answer"] for s in report["sites"]))
+        self.assertEqual(
+            report["review_owners"],
+            len({json.dumps(s["owner"], sort_keys=True) for s in report["sites"] if s["review"]}),
+        )
         obligations = set()
         for o in report["obligations"]:
+            self.assertIn(o["check"], {"compatibility", "conformance"})
             pair = (o["view"], o["implementation"], o["declaration"])
             self.assertNotIn(pair, obligations)
             self.assertTrue(o["witnesses"])
             obligations.add(pair)
         for s in report["sites"]:
             self.assertIn(s["answer"], {"ruled_out", "unknown", "reaches", "covered"})
+            if s["answer"] == "unknown" and not s["review"]:
+                self.assertTrue(s["declaration"])
+            else:
+                self.assertEqual(s["review"], s["answer"] in {"reaches", "unknown"})
             self.assertTrue(s["reason"])
             source = versions[s["view"]][s["path"]].encode()
             self.assertGreaterEqual(s["start"], 0)

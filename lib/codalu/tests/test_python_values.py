@@ -10,6 +10,125 @@ from scenario import Scenario
 class Values(Scenario):
     """Guard against exclusions that are only true of one possible value."""
 
+    def test_value_call_candidates(self):
+        """Recognize ordinary calls without losing shadowed names or callable properties."""
+        source = """from typing import Any
+class Logger:
+    def __call__(self, msg, *, detail=None): pass
+class Writer:
+    def log(self, msg): pass
+    @property
+    def logger(self) -> Logger: return Logger()
+def standard(values: list[int]):
+    values.append(1)
+    return len(values), str(values)
+def local(len: Logger): len("event", detail=1)
+def display(writer: Writer):
+    writer.log("ok")
+    writer.logger("ok", detail=1)
+def uncertain(fn: Any, extra):
+    fn()
+    fn("hello")
+    fn("hello", detail=42)
+    fn(1, 2, 3)
+    fn(*extra)
+    fn(**extra)
+"""
+        target = "app.Logger.__call__"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("detail=None", "detail")}, [target]
+        )
+        for old in (True, False):
+            self.assertEqual(r.sites(target, owner="app.standard", old=old), [])
+            self.assertEqual(r.answers(target, expression="len", old=old), {"app.local": "reaches"})
+            self.assertEqual(r.sites(target, expression="writer.log", old=old), [])
+            self.assertEqual(
+                r.answers(target, expression="writer.logger", old=old), {"app.display": "reaches"}
+            )
+            calls = r.sites(target, expression="fn", old=old)
+            self.assertEqual(len(calls), 4 if old else 3)
+            self.assertEqual({s["answer"] for s in calls}, {"unknown"})
+
+    def test_rebound_and_wrapped_calls(self):
+        """An import alias and a wrapper with a different arity can both supply a functor."""
+        source = """from api import notify as print
+class Log:
+    @wrap
+    def __call__(self, message): pass
+def main(f):
+    print()
+    f()
+    f(1, 2)
+"""
+        target = "app.Log.__call__"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("pass", "return 1")}, [target]
+        )
+        self.assert_calls(r, target, [("app.main", "unknown")] * 3)
+
+    def test_construction_through_values(self):
+        """Calling an ordinary instance differs from invoking a factory or a class value."""
+        source = """from typing import Callable
+class Log:
+    def __init__(self): pass
+class Action:
+    def __call__(self): return 1
+class Child(Action):
+    def __call__(self): return super().__call__()
+def run(action: Action, make: Callable[[], Log], other):
+    action()
+    make()
+    other()
+    cls = Log
+    cls()
+"""
+        target = "app.Log.__init__"
+        r = self.compare({"app.py": source}, {"app.py": source.replace("pass", "return")}, [target])
+        self.assertEqual(
+            {s["expression"] for s in r.sites(target, kind="construct")}, {"make", "other", "cls"}
+        )
+
+    def test_bound_method_or_function(self):
+        """A dictionary method can't be the project function. A callback field still can."""
+        source = """def get(key): return key
+class Box:
+    def get(self, key): return key
+class Callback:
+    def __init__(self): self.get = get
+def load(a: dict, b: Box, c: Callback, d):
+    return a.get(1), b.get(1), c.get(1), d.get(1)
+"""
+        target = "app.get"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("return key", "return 0", 1)}, [target]
+        )
+        self.assertEqual(
+            {s["expression"]: s["answer"] for s in r.sites(target, kind="call")},
+            {"a.get": "ruled_out", "b.get": "ruled_out", "c.get": "unknown", "d.get": "unknown"},
+        )
+
+    def test_recursive_assignment(self):
+        """A cycle keeps other assignments visible. Moved witnesses use the new line."""
+        source = """from typing import Protocol
+class Sink(Protocol):
+    def send(self): ...
+class Writer:
+    def send(self): pass
+def use(sink: Sink): sink.send()
+def run(writer: Writer):
+    writer = writer.copy()
+    use(writer)
+    writer.send()
+"""
+        target = "app.Writer.send"
+        r = self.compare({"app.py": source}, {"app.py": "\n\n" + source}, [target])
+        for old in (True, False):
+            self.assertEqual(
+                r.answers(target, expression="writer.send", old=old), {"app.run": "reaches"}
+            )
+            (row,) = r.bindings[old]["obligations"]
+            self.assertEqual(row["witnesses"][0]["location"]["line"], 9 if old else 11)
+
     def test_transfer_depth(self):
         """A deep container must leave a gap and preserve a simpler hand-over in the same file."""
         deep = "list[" * 14 + "Sink" + "]" * 14

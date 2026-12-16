@@ -59,10 +59,8 @@ R5. **Supertypes and protocols count.** Replaced by R38 on 2026-12-15. It said: 
 blast radius.
 
 R38. **An override conforms to what it overrides.** This holds inside the project as it
-does for third-party declarations (R35). A method that no longer conforms is the finding,
-and the callers through the supertype are not in the blast radius. For a protocol this is
-harder to enforce, because the class does not guarantee conformance. A class that is used
-as the protocol or duck type is bound by it (R36).
+does for third-party declarations (R35). Check an override once against the declaration.
+Callers through the supertype rely on that agreement. For structural protocols see R36.
 
 R6. **Receivers of unknown type count.** A call `unk.draw()` on an object whose type is not
 known is a candidate for judging again.
@@ -110,8 +108,17 @@ calu has to know which mandatory contracts apply to a piece of code, and it cons
 dishonest that does not conform. Honesty cannot be restored by changing the third-party
 contract. The code has to change.
 
-R36. **A duck-typed protocol binds by use.** Not every class with a `close` method has to
-conform to `Closeable`. A class has to once an instance of it is passed as a `Closeable`.
+R36. **A duck-typed protocol binds by use or promise.** Passing a `Shape` as a
+`Drawable` commits each shape that can arrive there to the contract. A promise in the
+documentation of either type or a base also counts. When only prose records that
+relationship, suggest a unit test that exercises the behavior through the protocol.
+Losing coincidental compatibility can warrant a warning. Without a use or a promise
+it isn't a failure of honesty.
+
+Honesty is a property of the project. If a change breaks the agreement, flag the edit
+that broke it once, even if the project uses shapes as drawables in hundreds of places.
+Restoring compatibility or removing all the uses that require it can settle the finding.
+Any independent promises still have to hold.
 
 R39. **Dependencies that state no expectation.** Two cases are in scope: a dependency
 whose parameter has no type and that calls a method on the object it gets, and a unit that

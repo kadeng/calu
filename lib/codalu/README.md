@@ -94,11 +94,18 @@ Compare the two versions with `changes` and you'll see both destinations
 as candidates, even if neither function changed. Ask `impact` about both
 to see which clients used the old one and which now use the new one.
 
-A protocol or interface needs a different check. If we see someone pass a
-`Circle` to a parameter typed as `Drawable`, we can check `Circle.draw`
-against `Drawable.draw` once. If we don't see that assignment, the call
-`d.draw()` on a `Drawable` stays `unknown` for `Circle.draw`. A generated
-constructor or a caller outside the project could still supply a circle.
+Suppose `render(d: Drawable)` calls `d.draw()`. If we pass a `Shape`
+to `render`, every kind of shape we can pass there must keep the promises
+in `Drawable.draw`. If `Circle.draw` starts erasing the canvas, check that
+promise once. Even if 300 callers pass a shape, one example is enough
+to explain the conflict. We can fix the implementation or stop passing
+incompatible shapes. A separate promise that every shape is drawable
+would still need to hold.
+
+What if there's another class with a method called `draw`? The name
+alone doesn't commit that class to anything in `Drawable`. We can leave
+`render` alone when that method changes. A change to `Drawable.draw`
+itself is a reason to read `render` again.
 
 ## Language and library support
 
@@ -251,7 +258,7 @@ it. You can tell whether a missing re-export was broken by the edit or repaired.
 | --- | --- |
 | `reaches` | Read the unit named by `owner` against the changed contract. |
 | `covered` | Check the matching obligation before setting this caller aside. |
-| `unknown` | Inspect the expression. The reason explains what codalu couldn't establish. |
+| `unknown` | Inspect the expression when `review` is true. The reason explains what Codalu couldn't establish. |
 | `ruled_out` | Check the reason if you expected this caller to be affected. |
 
 For example, if `Shape.draw` promises to draw without changing the canvas size,
@@ -259,6 +266,45 @@ check that `Circle.draw` still keeps that promise. That's an obligation. If the
 change concerns something the promise leaves open, pass `"selectors": true` to
 `impact` to find code that picked the implementation. The worker never makes
 the judgement for you.
+
+`review` tells you whether to look at the caller itself for this target.
+`review_owners` counts distinct callers across the batch. The counts by
+answer include every site, even those you can set aside. For example,
+an unobserved implementation might reach `d.draw()` in a function that
+accepts a `Drawable`. Codalu records `unknown` and `review: false` with the
+declaration the function relies on. If a value of unknown type enters
+the function, look for a `hand_over` site with `review: true` at the input.
+
+### One finding for a broken agreement
+
+For each obligation, `check` says what evidence Codalu found.
+`conformance` means there's a declared relationship or language
+convention. `compatibility` means the project actually uses a value
+in that role. **Both bind.** If Codalu can't find the required method,
+`implementation` names the class and `unresolved_member` names the method.
+Check for a dynamically supplied implementation before drawing conclusions.
+
+When a reviewer confirms a conflict, report it on the edit that broke
+the agreement. That might be the first use, a new requirement or a change
+to the implementation. The Python client's `conflict_unit(changes, obligation)`
+suggests a unit for a single edit. If it returns `None`, keep one finding
+on the agreement and check the edit history. File timestamps and the order
+of results don't tell us which edit came last.
+
+Codalu doesn't interpret prose. A docstring saying “Every Shape is a
+Drawable” is a promise a reviewer should check. A test can make the
+relationship visible to the index and check the behavior at the same time.
+
+```python
+def test_shape_preserves_drawing() -> None:
+    shape: Shape = Circle()
+    canvas = ["previous"]
+    render(shape, canvas)
+    assert canvas == ["previous", "circle"]
+```
+
+The annotation tells Codalu to check the whole `Shape` family. This test
+executes only the `Circle` case. Add cases for the other shapes you rely on.
 
 Names include the module. You can shorten a name to a unique suffix.
 Use `codalu query outline python '{"path":"codalu.py"}'` to see local names.
