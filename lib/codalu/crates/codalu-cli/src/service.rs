@@ -11,8 +11,9 @@
 
 mod dependencies;
 mod layout;
+mod yaml;
 use codalu_core::{
-    Facts, digest,
+    Facts, SiteKind, digest,
     resolve::{File, View},
 };
 use rayon::prelude::*;
@@ -38,61 +39,6 @@ const LIMITS: &[&str] = &[
     "unsupported languages and macros",
 ];
 
-/// Find Hydra `_target_` entries and sibling argument names in YAML.
-/// Keep unresolved interpolations as gaps. Syntax failures use current
-/// word hits. Searching the source for decoded scalar text can misplace
-/// repeated or escaped values.
-///
-/// Args:
-/// - `text`: Decoded YAML document.
-///
-/// Returns:
-/// A module with target sites and gaps, or word hits on a parse error.
-fn yaml(text: &str) -> Facts {
-    /// Collect targets below a value. Key paths include sequence indices.
-    /// Use the cursor as a search hint for the next textual occurrence.
-    ///
-    /// Args:
-    /// - `f`: Destination for target sites and gaps.
-    /// - `v`: Current mapping, sequence or scalar.
-    /// - `path`: Parent key path, empty at the document root.
-    /// - `text`: Original decoded document.
-    /// - `cursor`: Byte from which to search for the next scalar.
-    fn visit(f: &mut Facts, v: &V, path: &str, text: &str, cursor: &mut usize) {
-        if let Some(obj) = v.as_object() {
-            for (k, x) in obj {
-                let key = codalu_core::join(path, k);
-                if k == "_target_" {
-                    let target = x.as_str().unwrap_or("");
-                    if target.is_empty() || target.contains("${") {
-                        f.gaps.push(format!("unresolved target at {key}"));
-                    }
-                    let start = text[*cursor..].find(target).map_or(0, |i| *cursor + i);
-                    let end = start + target.len();
-                    *cursor = end;
-                    let mut args = vec![key.clone()];
-                    args.extend(obj.keys().filter(|n| !n.starts_with('_')).cloned());
-                    f.site(0, start as u32, end as u32, "name_in_text", target, args);
-                } else if obj.contains_key("_target_")
-                    && x.as_str().is_some_and(|s| s.contains("${"))
-                {
-                    f.gaps.push(format!("interpolation at {key}"));
-                }
-                visit(f, x, &key, text, cursor);
-            }
-        } else if let Some(array) = v.as_array() {
-            for (i, x) in array.iter().enumerate() {
-                visit(f, x, &format!("{path}[{i}]"), text, cursor);
-            }
-        }
-    }
-    let mut f = Facts::new(text);
-    match serde_yaml_ng::from_str(text) {
-        Ok(v) => visit(&mut f, &v, "", text, &mut 0),
-        Err(e) => return Facts::broken(text, e.to_string()),
-    }
-    f
-}
 /// Select files eligible for indexing before opening them.
 ///
 /// Args:
@@ -120,14 +66,18 @@ fn supported(p: &Path) -> bool {
     )
 }
 /// Name a file before assigning its project prefix. Package initializers
-/// name their parent directory. Rust uses the crate mapping.
+/// name their parent directory. Rust uses the crate mapping. YAML uses
+/// a separate namespace so app.yaml cannot obscure app.py.
 ///
 /// Args:
 /// - `p`: Path relative to the applicable import root.
 ///
 /// Returns:
-/// Dotted import name or file stem.
+/// Dotted import name, file stem or configuration ID.
 fn module(p: &str) -> String {
+    if p.ends_with(".yaml") || p.ends_with(".yml") {
+        return format!("@config/{p}");
+    }
     if p.ends_with(".rs") {
         return codalu_rust::module(p);
     }
@@ -197,7 +147,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
             if path.ends_with(".rs") {
                 codalu_rust::extract(text)
             } else if path.ends_with(".yaml") || path.ends_with(".yml") {
-                yaml(text)
+                yaml::extract(text)
             } else {
                 codalu_typescript::extract(text, Path::new(path))
             }
@@ -568,10 +518,16 @@ impl Server {
                     gaps.push(json!({"path":path,"cause":cause}));
                 }
                 for s in &file.facts.sites {
-                    if s.kind == "lookup" {
+                    if s.kind == SiteKind::Lookup {
                         names.insert(s.expr.to_string());
-                    } else if matches!(s.kind, "call" | "read" | "write" | "delete" | "implicit")
-                        && let Some((_, n)) = s.expr.rsplit_once('.')
+                    } else if matches!(
+                        s.kind,
+                        SiteKind::Call
+                            | SiteKind::Read
+                            | SiteKind::Write
+                            | SiteKind::Delete
+                            | SiteKind::Implicit
+                    ) && let Some((_, n)) = s.expr.rsplit_once('.')
                     {
                         names.insert(n.to_owned());
                     }
@@ -780,7 +736,9 @@ impl Server {
 /// Run a one-shot command or a line-oriented stdio worker. Schema prints
 /// the request schema. Serve reads stdin until EOF, flushing replies to
 /// stdout. Other commands index the requested files and print JSON.
-/// Indexing can read dependency directories outside the checkout.
+/// Indexing can read dependency directories outside the checkout. The first
+/// command other than schema initializes the process-wide Rayon pool. It
+/// uses at most eight threads unless RAYON_NUM_THREADS is set.
 ///
 /// Args:
 /// - `args`: Command-line arguments after the executable name.
@@ -795,6 +753,15 @@ pub fn run(args: &[String]) -> Result<()> {
             serde_json::to_string_pretty(&schemars::schema_for!(crate::protocol::Request)).unwrap()
         );
         return Ok(());
+    }
+    // Each parser thread can retain scratch space between files. On Calu's
+    // sources, 24 threads cost about 15 MiB more than eight and save 80 ms.
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(available.min(8))
+            .build_global()
+            .map_err(|e| format!("cannot start indexing threads: {e}"))?;
     }
     let mut server = Server::default();
     if args == ["serve"] {
