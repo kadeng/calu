@@ -413,13 +413,13 @@ impl<'s> Collector<'s> {
     /// Dotted lookup spelling for static keys, or normalized expression text.
     fn callee(&self, expr: &Expression) -> String {
         match expr {
+            Expression::StaticMemberExpression(x) => {
+                join(&self.callee(&x.object), x.property.name.as_str())
+            }
             Expression::ComputedMemberExpression(x)
-                if matches!(x.expression, Expression::StringLiteral(_)) =>
+                if let Expression::StringLiteral(name) = &x.expression =>
             {
-                join(
-                    self.src(x.object.span()),
-                    self.src(x.expression.span()).trim_matches(['"', '\'']),
-                )
+                join(&self.callee(&x.object), name.value.as_str().unwrap_or(""))
             }
             _ => self.src(expr.span()).replace("?.", "."),
         }
@@ -987,7 +987,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Member expression with a statically named property.
     fn visit_static_member_expression(&mut self, x: &StaticMemberExpression<'a>) {
-        self.member(x.span, &self.src(x.span).replace("?.", "."));
+        self.member(
+            x.span,
+            &join(&self.callee(&x.object), x.property.name.as_str()),
+        );
         self.visit_expression(&x.object);
     }
     /// Treat literal string keys as named accesses. Leave a diagnostic for
@@ -999,7 +1002,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Expression::StringLiteral(name) = &x.expression {
             self.member(
                 x.span,
-                &join(self.src(x.object.span()), name.value.as_str().unwrap_or("")),
+                &join(&self.callee(&x.object), name.value.as_str().unwrap_or("")),
             );
         } else {
             self.f.lint.push((

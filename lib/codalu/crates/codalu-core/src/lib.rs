@@ -201,6 +201,21 @@ pub struct PythonExport {
     pub operation: PythonOperation,
 }
 
+/// An implementation whose type is declared elsewhere. Imports in the
+/// implementation's scope determine both the receiver and the contract.
+/// A block with no methods can still supply a trait's default behavior.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ImplBlock {
+    /// File-local namespace containing the block.
+    pub scope: String,
+    /// Written type path before resolving imports.
+    pub receiver: String,
+    /// Trait path, absent for inherent methods.
+    pub contract: Option<String>,
+    /// Indices of the methods in this file's unit table.
+    pub methods: Vec<usize>,
+}
+
 /// Syntax retained for one decoded file. Keys for local declarations include
 /// the lexical scope and omit the module. Keep the tables together because
 /// scopes, sites and owners refer to each other by index.
@@ -226,6 +241,8 @@ pub struct Facts {
     pub python_exports: BTreeMap<String, PythonExport>,
     /// Method IDs to external declarations. These obligations don't replace caller lookup.
     pub external_contracts: BTreeMap<String, String>,
+    /// Blocks to attach after linking this file's imports.
+    pub impl_blocks: Vec<ImplBlock>,
     /// Module specifiers from wildcard re-exports in source order.
     pub export_all: Vec<String>,
     /// Possible import targets when one spelling has several bindings.

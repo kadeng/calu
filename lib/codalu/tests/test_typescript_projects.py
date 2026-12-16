@@ -91,7 +91,7 @@ function run() { relay(new Ball()) }
         )
         for name in ("Blue", "Ball"):
             self.assert_calls(result, f"app.{name}.draw", [("app.render", "covered")])
-        self.assert_calls(result, "app.Other.draw", [("app.render", "ruled_out")])
+        self.assert_calls(result, "app.Other.draw", [("app.render", "unknown")])
 
     def test_storage(self):
         """The declared type of a field, result or array creates a witness."""

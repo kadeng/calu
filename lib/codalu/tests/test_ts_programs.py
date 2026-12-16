@@ -290,7 +290,7 @@ export function release(b: Buffer) { finish(b) }
         for p in providers:
             self.assert_calls(review, p, [("ports.finish", "unknown")], old=True)
             self.assert_calls(review, p, [("ports.finish", "covered")])
-        self.assert_calls(review, "devices.Idle.flush", [("ports.finish", "ruled_out")])
+        self.assert_calls(review, "devices.Idle.flush", [("ports.finish", "unknown")])
 
     def test_unknown_hand_over(self):
         """An any-valued witness prevents excluding unrelated-looking providers."""
@@ -348,7 +348,7 @@ function show() { draw(new Canvas()) }
             [(target, "view.Renderer.paint")],
         )
         self.assert_calls(review, target, [("view.draw", "covered")], old=True)
-        self.assert_calls(review, target, [("view.draw", "ruled_out")])
+        self.assert_calls(review, target, [("view.draw", "unknown")])
 
     def test_class_implements_via_inherited_method(self):
         """A derived class can promise an interface using a method inherited unchanged."""

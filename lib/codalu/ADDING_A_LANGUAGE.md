@@ -192,15 +192,23 @@ metadata or `tsconfig` path mappings.
 Structural interfaces need evidence. Two classes can both have `close`.
 Passing one of them to a parameter typed as `Closeable` can bind its
 `close` to the interface. A matching method name on the other class
-establishes nothing. See [the structural cases](tests/test_typescript_projects.py).
+creates no obligation. It also doesn't rule out the call. A generated
+constructor or an assignment through a callback can supply the second
+class without a visible hand-over. Check both the [obligations](tests/test_typescript_projects.py)
+and the [cases where we must keep a caller](tests/test_exclusions.py).
 
 ### Rust
 
 [The Rust visitor](crates/codalu-rust/src/lib.rs) uses `syn` and
 `proc_macro2` spans. It represents structs and traits as classes, collects
 explicit implementations and attaches their bases after the walk. An
-`impl` can precede its type. This pass pairs declarations in the same
-file. It doesn't load a Cargo workspace or expand macros. A call inside
+`impl` can precede its type. When they live in separate files,
+[`link_impls`](crates/codalu-core/src/resolve/exports.rs) resolves the
+type and trait in the module containing the implementation. Keep the
+source ID for the method so the reviewer can find its body. Test moving
+a block across files without touching the call sites.
+
+Codalu doesn't load a Cargo workspace or expand macros. A call inside
 `assert!(save())` still leaves a `macro` site for `save`. Keep it
 `unknown`, since `stringify!(save())` contains the same tokens and
 doesn't make the call.

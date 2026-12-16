@@ -4,6 +4,7 @@
 //! file's UTF-8 contents. A trait and a struct both appear as classes in the
 //! shared index. An explicit `impl Trait for Type` adds a base to a matching
 //! type definition in the same file, even when the impl comes first.
+//! Other impl blocks keep their type names for resolution in the linked view.
 //!
 //! We index names in macro input as uncertain uses. We don't expand macros, evaluate
 //! `cfg`, infer the crate graph or check whether the program compiles.
@@ -14,7 +15,7 @@ mod attributes;
 mod pyo3;
 mod traits;
 
-use codalu_core::{Access, Facts, Scope, SiteKind, Unit, join};
+use codalu_core::{Access, Facts, ImplBlock, Scope, SiteKind, Unit, join};
 use proc_macro2::{Span, TokenTree};
 use std::collections::BTreeMap;
 use syn::{
@@ -77,19 +78,30 @@ pub fn extract(source: &str) -> Facts {
         class: String::new(),
         contract: None,
         python_methods: false,
-        bases: BTreeMap::new(),
         implementations: vec![],
     };
     c.visit_file(&file);
     pyo3::constructors(&mut c.f);
     traits::contracts(&mut c.f, c.implementations);
-    for u in &mut c.f.units {
-        if u.kind == "class"
-            && let Some(mut parents) = c.bases.remove(&u.name)
-        {
-            u.bases.append(&mut parents);
+    let local: BTreeMap<_, _> =
+        c.f.units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.kind == "class")
+            .map(|(i, u)| (u.name.clone(), i))
+            .collect();
+    c.f.impl_blocks.retain(|block| {
+        let Some(&i) = local.get(&join(&block.scope, &block.receiver)) else {
+            return true;
+        };
+        if let Some(contract) = &block.contract {
+            let bases = &mut c.f.units[i].bases;
+            if !bases.contains(contract) {
+                bases.push(contract.clone());
+            }
         }
-    }
+        false
+    });
     c.f.finish(source)
 }
 
@@ -105,7 +117,6 @@ struct Collector<'s> {
     class: String,
     contract: Option<String>,
     python_methods: bool,
-    bases: BTreeMap<String, Vec<String>>,
     implementations: Vec<(usize, String, String)>,
 }
 
@@ -670,27 +681,33 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Inherent or trait implementation block.
     fn visit_item_impl(&mut self, x: &ast::ItemImpl) {
-        let name = if let Type::Path(p) = x.self_ty.as_ref() {
-            self.name(&self.path(&p.path))
-        } else {
+        let Type::Path(p) = x.self_ty.as_ref() else {
             return;
         };
+        let receiver = self.path(&p.path);
+        let scope = self.f.scope_name(self.scope).to_owned();
+        let name = join(&scope, &receiver);
         let contract = x.trait_.as_ref().map(|(_, p, _)| self.path(p));
-        if let Some(parent) = &contract {
-            let parents = self.bases.entry(name.clone()).or_default();
-            if !parents.contains(parent) {
-                parents.push(parent.clone());
-            }
-        }
         let old = std::mem::replace(&mut self.class, name);
         let before = std::mem::replace(&mut self.contract, contract);
         let methods = std::mem::replace(
             &mut self.python_methods,
             x.attrs.iter().any(|a| pyo3::is(a, "pymethods")),
         );
+        let mut indices = Vec::new();
         for item in &x.items {
+            let index = self.f.units.len();
             self.visit_impl_item(item);
+            if matches!(item, ast::ImplItem::Fn(_)) && self.f.units.len() > index {
+                indices.push(index);
+            }
         }
+        self.f.impl_blocks.push(ImplBlock {
+            scope,
+            receiver,
+            contract: self.contract.clone(),
+            methods: indices,
+        });
         self.class = old;
         self.contract = before;
         self.python_methods = methods;

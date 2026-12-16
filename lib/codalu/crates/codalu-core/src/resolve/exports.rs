@@ -42,6 +42,17 @@ pub(super) fn collect(
             // destination in the reverse index, but never use it as proof.
             alternatives.insert(key.clone(), vec![std::mem::take(&mut dest)]);
         }
+        if (path.ends_with(".py") || path.ends_with(".pyi"))
+            && f.units.iter().any(|u| u.name == *name)
+        {
+            // A fallback definition can share the name of an optional import.
+            // Source order alone doesn't tell us which branch ran.
+            let options = alternatives.entry(key.clone()).or_default();
+            if !dest.is_empty() {
+                options.push(std::mem::take(&mut dest));
+            }
+            options.push(key.clone());
+        }
         aliases.insert(key, dest);
     }
 
@@ -78,6 +89,45 @@ pub(super) fn collect(
 }
 
 impl View {
+    /// Attach out-of-line Rust implementations to the type named in the block.
+    /// For `use types::Circle as Shape`, callers may name `Circle::draw` while
+    /// the unit containing the code is still `render.Shape.draw`. Preserve
+    /// both names so edits, caller lookup and obligations agree on that unit.
+    /// Leave an unresolved external receiver unlinked.
+    pub(super) fn link_impls(&mut self) {
+        for (path, file) in &self.files {
+            for block in &file.facts.impl_blocks {
+                let class = self.resolve_name(file, &block.scope, &block.receiver, true);
+                if !self.bases.contains_key(&class) {
+                    continue;
+                }
+                if let Some(raw) = &block.contract {
+                    let contract = self.resolve_name(file, &block.scope, raw, true);
+                    let bases = Arc::make_mut(&mut self.bases).get_mut(&class).unwrap();
+                    if !bases.contains(&contract) {
+                        bases.push(contract);
+                    }
+                }
+                for &index in &block.methods {
+                    let method = &file.facts.units[index];
+                    let id = join(&file.module, &method.name);
+                    let member = join(&class, last(&method.name));
+                    if id == member {
+                        continue;
+                    }
+                    Arc::make_mut(&mut self.impl_owners).insert(id.clone(), class.clone());
+                    if self.defs.contains_key(&member) || self.aliases.contains_key(&member) {
+                        self.gaps.push(json!({"path":path, "name":member,
+                            "cause":"multiple Rust implementations with the same member name"}));
+                        Arc::make_mut(&mut self.aliases).insert(member, String::new());
+                    } else {
+                        Arc::make_mut(&mut self.aliases).insert(member, id);
+                    }
+                }
+            }
+        }
+    }
+
     /// Build the reverse spelling index and report unresolvable public names.
     /// Keep the endpoints of conditional bindings so a later edit to just
     /// one branch can trigger a review.
@@ -288,17 +338,24 @@ impl View {
             if seen.len() > 1024 {
                 return (result, true);
             }
+            if self.impl_owners.contains_key(&n) {
+                result.insert(n);
+                continue;
+            }
             let mut prefix = n.as_str();
             loop {
                 if let Some(dest) = self.aliases.get(prefix) {
                     if self.rust_module_prefix(prefix, &n) {
                         result.insert(n);
                     } else if let Some(options) = alternatives.get(prefix) {
-                        queue.extend(
-                            options
-                                .iter()
-                                .map(|o| format!("{}{}", o, &n[prefix.len()..])),
-                        );
+                        for choice in options {
+                            if choice == prefix {
+                                // The local definition is itself a terminal choice.
+                                result.insert(n.clone());
+                            } else {
+                                queue.push(format!("{}{}", choice, &n[prefix.len()..]));
+                            }
+                        }
                     } else if !dest.is_empty() {
                         queue.push(format!("{}{}", dest, &n[prefix.len()..]));
                     }
@@ -336,6 +393,11 @@ impl View {
     fn bounded_expansion(&self, n: &str) -> Option<String> {
         let mut cur = n.to_string();
         for _ in 0..32 {
+            // Its lexical parent may import the receiver under a different
+            // name. Rewriting that prefix here would return to the type path.
+            if self.impl_owners.contains_key(&cur) {
+                return Some(cur);
+            }
             let mut key = cur.as_str();
             loop {
                 if let Some(a) = self.aliases.get(key) {
