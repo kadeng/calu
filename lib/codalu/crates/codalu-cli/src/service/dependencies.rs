@@ -6,7 +6,7 @@
 //! become review sites. The worker reads source and never imports it.
 
 use super::{File, Map, Path, PathBuf, Pool, Result, V, json, parse};
-use codalu_core::resolve::relative;
+use codalu_core::{SiteKind, resolve::relative};
 use std::collections::BTreeSet;
 
 /// Identify module candidates needed for lookup. `import a.b` binds `a`
@@ -22,7 +22,7 @@ fn imports<'a>(path: &'a str, file: &'a File) -> impl Iterator<Item = String> + 
     file.facts
         .sites
         .iter()
-        .filter(|s| matches!(s.kind, "import" | "alias"))
+        .filter(|s| matches!(s.kind, SiteKind::Import | SiteKind::Alias))
         .map(|s| relative(file, path, &s.expr))
 }
 

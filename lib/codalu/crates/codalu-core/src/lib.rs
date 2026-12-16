@@ -9,8 +9,10 @@
 //! must keep offsets and table indices within `u32`. The core reads no files
 //! and never executes the code it describes.
 
+use compact_str::CompactString;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use thin_vec::ThinVec;
 pub mod resolve;
 
 /// Identify a byte sequence independently of its file name.
@@ -85,6 +87,52 @@ pub enum Access {
     Method,
 }
 
+/// Operation recorded by an adapter or established during lookup.
+/// Keep the kind separate from the answer. For example, a reference
+/// and a call can both reach the same target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteKind {
+    /// Explicit call before resolving constructors or callback idioms.
+    Call,
+    /// Use of a constructor, identified during resolution.
+    Construct,
+    /// A value used without a direct call, such as a callback argument.
+    Reference,
+    /// A simple name used as the receiver of a separate member operation.
+    Receiver,
+    /// Value read from a member, including a getter.
+    Read,
+    /// Value assigned to a member, including a setter.
+    Write,
+    /// Member removal, possibly invoking a deleter.
+    Delete,
+    /// Application of a decorator to a definition.
+    Decorate,
+    /// Import or re-export that can run a module.
+    Import,
+    /// Import under another name, retained for reverse lookup.
+    Alias,
+    /// Operation that can invoke a member indirectly, such as entering a context.
+    Implicit,
+    /// Initial assignment to a declared slot. Supplies structural evidence.
+    Assign,
+    /// Write to an existing slot whose type must be looked up.
+    Store,
+    /// Returned value offered to a declared result type.
+    Return,
+    /// Choice of a concrete implementation, reported on request or for open contracts.
+    Select,
+    /// Value passed to a dependency that may use it through a callback.
+    HandOver,
+    /// Qualified name written in a string or configuration.
+    NameInText,
+    /// Literal spelling used in a dynamic lookup.
+    Lookup,
+    /// Word candidate from a file that failed to parse.
+    Text,
+}
+
 /// One possible use. Its destination can differ between views and may remain
 /// unknown in both.
 #[derive(Debug, PartialEq)]
@@ -100,12 +148,12 @@ pub struct Site {
     /// First byte after that expression or token.
     pub end: u32,
     /// Operation such as `call`, `read`, `store`, `return` or a fallback `text` hit.
-    pub kind: &'static str,
+    pub kind: SiteKind,
     /// Lookup expression, possibly normalized by the adapter.
-    pub expr: compact_str::CompactString,
+    pub expr: CompactString,
     /// Call arguments in source order. For a typed assignment or return, element
     /// zero holds the expected type. A store uses that slot for its destination.
-    pub args: Vec<String>,
+    pub args: ThinVec<CompactString>,
 }
 
 /// Syntax retained for one decoded file. Keys for local declarations include
@@ -116,7 +164,7 @@ pub struct Facts {
     /// Offsets of LF bytes. Count preceding entries to get a zero-based line.
     pub newlines: Vec<u32>,
     /// Final spelling to indices in `sites`, in insertion order.
-    pub uses: std::collections::HashMap<String, Vec<u32>>,
+    pub uses: std::collections::HashMap<CompactString, ThinVec<u32>>,
     /// Module at index zero, then each declaration before its children.
     pub units: Vec<Unit>,
     /// Candidate uses, including implicit operations and unresolved text hits.
@@ -212,6 +260,10 @@ impl Facts {
             hash.update(&text.as_bytes()[start..unit.end as usize]);
             self.units[i].hash = hash.finalize().to_hex().to_string();
         }
+        // Most files live for the entire session. Drop spare capacity
+        // left by the last growth of the two largest per-file arrays.
+        self.sites.shrink_to_fit();
+        self.units.shrink_to_fit();
         self
     }
 
@@ -333,12 +385,12 @@ impl Facts {
         owner: usize,
         start: u32,
         end: u32,
-        kind: &'static str,
+        kind: SiteKind,
         expr: &str,
         args: Vec<String>,
     ) {
         self.uses
-            .entry(resolve::last(expr).to_string())
+            .entry(resolve::last(expr).into())
             .or_default()
             .push(self.sites.len() as u32);
         self.sites.push(Site {
@@ -349,7 +401,7 @@ impl Facts {
             end,
             kind,
             expr: expr.into(),
-            args,
+            args: args.into_iter().map(CompactString::from).collect(),
         });
     }
     /// Give a nested expression its own bindings without creating a review unit.
@@ -398,7 +450,14 @@ impl Facts {
             .filter(|s| !s.is_empty())
         {
             let pos = (word.as_ptr() as usize - text.as_ptr() as usize) as u32;
-            f.site(0, pos, pos + word.len() as u32, "text", word, vec![]);
+            f.site(
+                0,
+                pos,
+                pos + word.len() as u32,
+                SiteKind::Text,
+                word,
+                vec![],
+            );
         }
         f
     }

@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 rayon.workspace = true
 blake3 = "1"
-compact_str = {version="0.10",features=["serde"]}
+compact_str = { version = "0.10", features = ["serde"] }
+thin-vec = "0.2"
 serde.workspace = true
 serde_json.workspace = true

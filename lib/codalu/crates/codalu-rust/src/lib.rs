@@ -10,7 +10,7 @@
 //! Use one project root per crate. A parse error leaves word hits and a
 //! coverage gap for the current text.
 
-use codalu_core::{Access, Facts, Scope, Unit, join};
+use codalu_core::{Access, Facts, Scope, SiteKind, Unit, join};
 use proc_macro2::Span;
 use std::collections::BTreeMap;
 use syn::{
@@ -210,7 +210,7 @@ impl<'s> Collector<'s> {
     /// - `kind`: Operation observed at this site.
     /// - `name`: Normalized lookup spelling.
     /// - `args`: Arguments in call order, empty for other uses.
-    fn site(&mut self, span: Span, kind: &'static str, name: &str, args: Vec<String>) {
+    fn site(&mut self, span: Span, kind: SiteKind, name: &str, args: Vec<String>) {
         let range = span.byte_range();
         self.f.site(
             self.owner,
@@ -528,7 +528,11 @@ impl<'s> Collector<'s> {
         self.f.alias(self.name(&local), dst.clone());
         self.site(
             tree.span(),
-            if alias { "alias" } else { "import" },
+            if alias {
+                SiteKind::Alias
+            } else {
+                SiteKind::Import
+            },
             &dst,
             vec![],
         );
@@ -732,7 +736,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_expr_call(&mut self, x: &ast::ExprCall) {
         self.site(
             x.span(),
-            "call",
+            SiteKind::Call,
             &self.value(&x.func),
             x.args.iter().map(|a| self.value(a)).collect(),
         );
@@ -753,7 +757,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_expr_method_call(&mut self, x: &ast::ExprMethodCall) {
         self.site(
             x.span(),
-            "call",
+            SiteKind::Call,
             &join(&self.value(&x.receiver), &id(&x.method)),
             x.args.iter().map(|a| self.value(a)).collect(),
         );
@@ -769,7 +773,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Struct literal including any update expression.
     fn visit_expr_struct(&mut self, x: &ast::ExprStruct) {
-        self.site(x.span(), "call", &self.path(&x.path), vec![]);
+        self.site(x.span(), SiteKind::Call, &self.path(&x.path), vec![]);
         self.qualify(&x.path);
         visit::visit_expr_struct(self, x);
     }
@@ -779,7 +783,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Path expression, for example a function supplied as a callback.
     fn visit_expr_path(&mut self, x: &ast::ExprPath) {
-        self.site(x.span(), "reference", &self.path(&x.path), vec![]);
+        self.site(x.span(), SiteKind::Reference, &self.path(&x.path), vec![]);
         self.qualify(&x.path);
     }
     /// Index field access and any nested uses in its base. The adapter currently
@@ -790,7 +794,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_expr_field(&mut self, x: &ast::ExprField) {
         self.site(
             x.span(),
-            "read",
+            SiteKind::Read,
             &self.src(x.span()).replace("::", "."),
             vec![],
         );
@@ -852,7 +856,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let ast::Lit::Str(l) = &x.lit {
             let text = l.value();
             if (text.contains("::") || text.contains('.')) && !text.contains(char::is_whitespace) {
-                self.site(l.span(), "name_in_text", &text.replace("::", "."), vec![]);
+                self.site(
+                    l.span(),
+                    SiteKind::NameInText,
+                    &text.replace("::", "."),
+                    vec![],
+                );
             }
         }
     }

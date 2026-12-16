@@ -5,7 +5,7 @@
 //! a reviewer can see where the two types met. A matching method name on
 //! an unrelated class supplies no evidence by itself.
 
-use super::{File, Map, Set, Site, View, Witness, bare, last, parent, types};
+use super::{File, Map, Set, Site, SiteKind, View, Witness, bare, last, parent, types};
 use rayon::prelude::*;
 
 /// Qualified protocol or callable type to the member names its providers owe.
@@ -164,7 +164,7 @@ impl View {
                 });
                 if let Some(arg) = named.or_else(|| {
                     pos.checked_sub(skip)
-                        .and_then(|i| site.args.get(i).map(String::as_str))
+                        .and_then(|i| site.args.get(i).map(|a| a.as_str()))
                         .filter(|a| {
                             !a.split_once('=').is_some_and(|(key, value)| {
                                 !value.starts_with(['=', '>'])
@@ -235,18 +235,18 @@ impl View {
                 for (site, s) in f.facts.sites.iter().enumerate() {
                     let scope = f.facts.scope_name(s.scope);
                     let slots = match s.kind {
-                        "assign" | "return" if mentions(&s.args[0], &names) => self
+                        SiteKind::Assign | SiteKind::Return if mentions(&s.args[0], &names) => self
                             .declared(f, scope, &s.args[0])
                             .into_iter()
                             .map(|ty| (ty, s.expr.as_str()))
                             .collect(),
-                        "store" => self
+                        SiteKind::Store => self
                             .types(f, scope, &s.args[0])
                             .into_iter()
                             .filter(|ty| roles.contains_key(bare(ty)) || mentions(ty, &names))
                             .map(|ty| (ty, s.expr.as_str()))
                             .collect(),
-                        "call" if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
+                        SiteKind::Call if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
                             self.arguments(f, scope, s, &slots)
                         }
                         _ => continue,

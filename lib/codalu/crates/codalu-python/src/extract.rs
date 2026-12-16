@@ -8,7 +8,7 @@
 //! Keep imports and uncertain expressions as spellings. Resolving them needs
 //! the rest of the checkout and may give different answers after an edit.
 
-use codalu_core::{Facts, Scope, Unit, join};
+use codalu_core::{Facts, Scope, SiteKind, Unit, join};
 use ruff_python_ast::{
     self as ast, Expr, ExprContext, Stmt,
     visitor::{self, Visitor},
@@ -180,7 +180,7 @@ impl<'s> Collector<'s> {
     /// - `k`: Operation such as `call`, `read` or `implicit`.
     /// - `name`: Spelling to resolve, including any implied protocol method.
     /// - `args`: Written arguments, or the type or destination of a hand-over.
-    fn site(&mut self, e: &impl Ranged, k: &'static str, name: &str, args: Vec<String>) {
+    fn site(&mut self, e: &impl Ranged, k: SiteKind, name: &str, args: Vec<String>) {
         self.f.site(
             self.owner,
             e.start().to_u32(),
@@ -282,7 +282,7 @@ impl<'s> Collector<'s> {
     /// - `e`: Base expression before a member access.
     fn receiver(&mut self, e: &Expr) {
         if matches!(e, Expr::Name(_)) {
-            self.site(e, "receiver", self.src(e), vec![]);
+            self.site(e, SiteKind::Receiver, self.src(e), vec![]);
         } else {
             self.visit_expr(e);
         }
@@ -341,14 +341,14 @@ impl<'s> Collector<'s> {
             self.f.bind(key.clone(), self.src(a).into());
             if let Some(v) = source {
                 self.f.claims.insert(key.clone(), a.start().to_u32());
-                self.site(t, "assign", v, vec![self.src(a).into()]);
+                self.site(t, SiteKind::Assign, v, vec![self.src(a).into()]);
             }
         }
         if let Some(v) = source {
             if annotation.is_none()
                 && (!matches!(t, Expr::Name(_)) || self.f.types.contains_key(&key))
             {
-                self.site(t, "store", v, vec![dest.into()]);
+                self.site(t, SiteKind::Store, v, vec![dest.into()]);
             }
             if annotation.is_none()
                 || matches!(value,Some(Expr::Call(call)) if self.src(call.func.as_ref()).rsplit('.').next().is_some_and(|s|s.starts_with(char::is_uppercase)))
@@ -505,9 +505,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     self.site(
                         a,
                         if a.asname.is_some() {
-                            "alias"
+                            SiteKind::Alias
                         } else {
-                            "import"
+                            SiteKind::Import
                         },
                         &dst,
                         vec![],
@@ -523,7 +523,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         .as_ref()
                         .map_or((first, first), |n| (n.as_str(), a.name.as_str()));
                     self.f.alias(self.name(n), dst.into());
-                    self.site(a, "import", a.name.as_str(), vec![]);
+                    self.site(a, SiteKind::Import, a.name.as_str(), vec![]);
                 }
                 return;
             }
@@ -535,7 +535,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
             Stmt::AugAssign(a) => {
                 // The in-place operation reads the old value before writing it back.
                 if let Expr::Attribute(attr) = a.target.as_ref() {
-                    self.site(attr, "read", self.src(attr), vec![]);
+                    self.site(attr, SiteKind::Read, self.src(attr), vec![]);
                 }
             }
             Stmt::AnnAssign(a) => {
@@ -569,7 +569,12 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 if let Some(v) = &r.value {
                     let ret = self.f.units[self.scope].returns.clone();
                     if !ret.is_empty() {
-                        self.site(v.as_ref(), "return", self.src(v.as_ref()), vec![ret]);
+                        self.site(
+                            v.as_ref(),
+                            SiteKind::Return,
+                            self.src(v.as_ref()),
+                            vec![ret],
+                        );
                     }
                 }
             }
@@ -581,7 +586,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     } else {
                         ["__enter__", "__exit__"]
                     } {
-                        self.site(item, "implicit", &join(name, m), vec![]);
+                        self.site(item, SiteKind::Implicit, &join(name, m), vec![]);
                     }
                     if let Some(t) = &item.optional_vars {
                         self.f.bind(
@@ -609,7 +614,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// - `d`: Decorator evaluated in the defining context.
     fn visit_decorator(&mut self, d: &'a ast::Decorator) {
         if matches!(d.expression, Expr::Name(_) | Expr::Attribute(_)) {
-            self.site(d, "decorate", self.src(&d.expression), vec![]);
+            self.site(d, SiteKind::Decorate, self.src(&d.expression), vec![]);
         } else {
             self.visit_expr(&d.expression);
         }
@@ -683,7 +688,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .map(|x| self.src(x).into())
                     .chain(c.arguments.keywords.iter().map(|k| self.src(k).into()))
                     .collect();
-                self.site(e, "call", fun, args);
+                self.site(e, SiteKind::Call, fun, args);
                 if fun == "isinstance"
                     && let [value, ty] = c.arguments.args.as_slice()
                 {
@@ -703,7 +708,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 {
                     if let Some(Expr::StringLiteral(l)) = c.arguments.args.get(1) {
                         if !l.value.to_str().contains('.') {
-                            self.site(l, "lookup", l.value.to_str(), vec![]);
+                            self.site(l, SiteKind::Lookup, l.value.to_str(), vec![]);
                         }
                     } else if !matches!(c.arguments.args.first(), Some(Expr::StringLiteral(_))) {
                         self.f
@@ -721,29 +726,31 @@ impl<'a> Visitor<'a> for Collector<'_> {
             }
             Expr::Attribute(a) => {
                 let kind = match a.ctx {
-                    ExprContext::Store => "write",
-                    ExprContext::Del => "delete",
-                    _ => "read",
+                    ExprContext::Store => SiteKind::Write,
+                    ExprContext::Del => SiteKind::Delete,
+                    _ => SiteKind::Read,
                 };
                 self.site(e, kind, text, vec![]);
                 self.receiver(&a.value);
                 return;
             }
-            Expr::Name(n) if n.ctx == ExprContext::Load => self.site(e, "reference", text, vec![]),
+            Expr::Name(n) if n.ctx == ExprContext::Load => {
+                self.site(e, SiteKind::Reference, text, vec![])
+            }
             Expr::StringLiteral(l)
                 if l.value.to_str().contains('.')
                     && !l.value.to_str().contains(char::is_whitespace) =>
             {
                 self.site(
                     e,
-                    "name_in_text",
+                    SiteKind::NameInText,
                     &l.value.to_str().replace(':', "."),
                     vec![],
                 )
             }
             Expr::Await(a) => self.site(
                 e,
-                "implicit",
+                SiteKind::Implicit,
                 &join(self.src(a.value.as_ref()), "__await__"),
                 vec![],
             ),

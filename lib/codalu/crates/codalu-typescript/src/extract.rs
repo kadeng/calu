@@ -8,7 +8,7 @@
 //! Module specifiers are linked only after the worker knows which files exist.
 //! All positions here refer to the same decoded source buffer.
 
-use codalu_core::{Facts, Scope, Unit, join};
+use codalu_core::{Facts, Scope, SiteKind, Unit, join};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -59,6 +59,15 @@ pub fn extract(text: &str, path: &Path) -> Facts {
     v.f.finish(text)
 }
 
+/// How a surrounding expression uses its exact property target.
+/// Compound updates can trigger both accessors on the same object.
+#[derive(Clone, Copy)]
+enum Mutation {
+    Assign,
+    Update,
+    Delete,
+}
+
 /// Walk one parsed file with separate review and lookup scopes. Use Oxc's
 /// reference information to suppress type-only uses. A temporary access
 /// mode applies to the exact target of an assignment, update or deletion.
@@ -68,7 +77,7 @@ struct Collector<'s> {
     owner: usize,
     scope: Scope,
     scoping: &'s Scoping,
-    access: Option<(Span, &'static str)>,
+    access: Option<(Span, Mutation)>,
 }
 impl<'s> Collector<'s> {
     /// Recover exact syntax without guessing where a repeated name came from.
@@ -99,7 +108,7 @@ impl<'s> Collector<'s> {
     /// - `kind`: Operation being indexed.
     /// - `expr`: Lookup expression after syntax normalization.
     /// - `args`: Arguments or type evidence for this operation.
-    fn site(&mut self, s: Span, kind: &'static str, expr: &str, args: Vec<String>) {
+    fn site(&mut self, s: Span, kind: SiteKind, expr: &str, args: Vec<String>) {
         self.f.site(self.owner, s.start, s.end, kind, expr, args);
         self.f.sites.last_mut().unwrap().scope = self.scope;
     }
@@ -341,7 +350,7 @@ impl<'s> Collector<'s> {
     fn returned(&mut self, span: Span, i: usize) {
         let ty = self.f.units[i].returns.clone();
         if !ty.is_empty() {
-            self.site(span, "return", self.src(span), vec![ty]);
+            self.site(span, SiteKind::Return, self.src(span), vec![ty]);
         }
     }
 
@@ -407,15 +416,18 @@ impl<'s> Collector<'s> {
     /// - `span`: Member span to compare with the surrounding assignment or update.
     /// - `expr`: Normalized member access expression.
     fn member(&mut self, span: Span, expr: &str) {
-        let kind = self
+        match self
             .access
             .filter(|(target, _)| *target == span)
-            .map_or("read", |(_, kind)| kind);
-        if kind == "update" {
-            self.site(span, "read", expr, vec![]);
-            self.site(span, "write", expr, vec![]);
-        } else {
-            self.site(span, kind, expr, vec![]);
+            .map(|(_, op)| op)
+        {
+            Some(Mutation::Assign) => self.site(span, SiteKind::Write, expr, vec![]),
+            Some(Mutation::Delete) => self.site(span, SiteKind::Delete, expr, vec![]),
+            Some(Mutation::Update) => {
+                self.site(span, SiteKind::Read, expr, vec![]);
+                self.site(span, SiteKind::Write, expr, vec![]);
+            }
+            None => self.site(span, SiteKind::Read, expr, vec![]),
         }
     }
 }
@@ -431,7 +443,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let runtime = x.import_kind != ImportOrExportKind::Type;
         if runtime && x.specifiers.as_ref().is_none_or(|s| s.is_empty()) {
             let link = self.link(source, "");
-            self.site(x.span, "import", &link, vec![]);
+            self.site(x.span, SiteKind::Import, &link, vec![]);
         }
         for sp in x.specifiers.iter().flatten() {
             let (local, name, is_value) = match sp {
@@ -451,9 +463,9 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.f.alias(self.name(local), link.clone());
             if runtime && is_value {
                 let kind = if !name.is_empty() && name != "default" && name != local {
-                    "alias"
+                    SiteKind::Alias
                 } else {
-                    "import"
+                    SiteKind::Import
                 };
                 self.site(sp.span(), kind, &link, vec![]);
             }
@@ -478,7 +490,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             {
                 self.site(
                     sp.span,
-                    if name == exported { "import" } else { "alias" },
+                    if name == exported {
+                        SiteKind::Import
+                    } else {
+                        SiteKind::Alias
+                    },
                     &dest,
                     vec![],
                 );
@@ -503,7 +519,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             if x.export_kind != ImportOrExportKind::Type
                 && sp.export_kind != ImportOrExportKind::Type
             {
-                self.site(sp.span, "reference", name, vec![]);
+                self.site(sp.span, SiteKind::Reference, name, vec![]);
             }
         }
     }
@@ -522,7 +538,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.f.export_all.push(from.clone());
         }
         if x.export_kind != ImportOrExportKind::Type {
-            self.site(x.span, "import", &from, vec![]);
+            self.site(x.span, SiteKind::Import, &from, vec![]);
         }
     }
     /// Connect `default` to a named class, function or identifier. Give an
@@ -677,7 +693,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             let ty = self.src(ty.type_annotation.span());
             self.f.bind(key, ty.into());
             if let Some(init) = &x.value {
-                self.site(x.span, "assign", self.src(init.span()), vec![ty.into()]);
+                self.site(
+                    x.span,
+                    SiteKind::Assign,
+                    self.src(init.span()),
+                    vec![ty.into()],
+                );
             }
         } else if let Some(init) = &x.value {
             self.f.bind(key, format!("={}", self.src(init.span())));
@@ -699,7 +720,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         if matches!(x.expression, Expression::CallExpression(_)) {
             self.visit_expression(&x.expression);
         } else {
-            self.site(x.span, "decorate", self.src(x.expression.span()), vec![]);
+            self.site(
+                x.span,
+                SiteKind::Decorate,
+                self.src(x.expression.span()),
+                vec![],
+            );
         }
     }
     /// Give a named declaration its own review unit and an anonymous callback
@@ -737,7 +763,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             let ty = self.src(a.type_annotation.span());
             self.f.bind(key.clone(), ty.into());
             if let Some(expr) = &x.init {
-                self.site(x.span, "assign", self.src(expr.span()), vec![ty.into()]);
+                self.site(
+                    x.span,
+                    SiteKind::Assign,
+                    self.src(expr.span()),
+                    vec![ty.into()],
+                );
                 self.f.claims.insert(key.clone(), a.span.start);
             }
         }
@@ -806,7 +837,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_call_expression(&mut self, x: &CallExpression<'a>) {
         self.site(
             x.span,
-            "call",
+            SiteKind::Call,
             &self.callee(&x.callee),
             x.arguments
                 .iter()
@@ -826,7 +857,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_new_expression(&mut self, x: &NewExpression<'a>) {
         self.site(
             x.span,
-            "call",
+            SiteKind::Call,
             &self.callee(&x.callee),
             x.arguments
                 .iter()
@@ -881,15 +912,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.name(dest)
         };
         if dest.contains('.') || self.f.types.contains_key(&key) {
-            self.site(x.span, "store", src, vec![dest.into()]);
+            self.site(x.span, SiteKind::Store, src, vec![dest.into()]);
         }
         self.f.bind(key, format!("={}\0{src}", self.name("")));
         let old = self.access.replace((
             x.left.span(),
             if x.operator.is_assign() {
-                "write"
+                Mutation::Assign
             } else {
-                "update"
+                Mutation::Update
             },
         ));
         self.visit_assignment_target(&x.left);
@@ -902,7 +933,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Prefix or postfix increment or decrement.
     fn visit_update_expression(&mut self, x: &UpdateExpression<'a>) {
-        let old = self.access.replace((x.argument.span(), "update"));
+        let old = self.access.replace((x.argument.span(), Mutation::Update));
         walk::walk_update_expression(self, x);
         self.access = old;
     }
@@ -913,7 +944,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Unary expression, possibly `delete`.
     fn visit_unary_expression(&mut self, x: &UnaryExpression<'a>) {
         if x.operator.as_str() == "delete" {
-            let old = self.access.replace((x.argument.span(), "delete"));
+            let old = self.access.replace((x.argument.span(), Mutation::Delete));
             self.visit_expression(&x.argument);
             self.access = old;
         } else {
@@ -959,7 +990,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 return;
             }
         }
-        self.site(x.span, "reference", x.name.as_str(), vec![]);
+        self.site(x.span, SiteKind::Reference, x.name.as_str(), vec![]);
     }
     /// Index a component reference once per JSX element and collect uses in
     /// its attributes. A lowercase standalone tag is treated as intrinsic.
@@ -969,7 +1000,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_jsx_opening_element(&mut self, x: &JSXOpeningElement<'a>) {
         let tag = self.src(x.name.span());
         if tag.contains('.') || tag.starts_with(char::is_uppercase) {
-            self.site(x.name.span(), "reference", tag, vec![]);
+            self.site(x.name.span(), SiteKind::Reference, tag, vec![]);
         }
         for a in &x.attributes {
             self.visit_jsx_attribute_item(a);
@@ -996,7 +1027,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             && s.contains('.')
             && !s.contains(char::is_whitespace)
         {
-            self.site(x.span, "name_in_text", &s.replace(':', "."), vec![]);
+            self.site(x.span, SiteKind::NameInText, &s.replace(':', "."), vec![]);
         }
     }
 }

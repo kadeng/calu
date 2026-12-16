@@ -12,7 +12,7 @@
 
 mod transfers;
 mod types;
-use crate::{Access, Facts, Site, Unit, join};
+use crate::{Access, Facts, Site, SiteKind, Unit, join};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap as Map, BTreeSet as Set},
@@ -207,10 +207,10 @@ impl View {
                     return false;
                 }
                 let relevant = |(_, s): &(usize, &Site)| {
-                    s.kind == "store"
-                        || matches!(s.kind, "assign" | "return")
+                    s.kind == SiteKind::Store
+                        || matches!(s.kind, SiteKind::Assign | SiteKind::Return)
                             && transfers::mentions(&s.args[0], &self.role_names)
-                        || s.kind == "call"
+                        || s.kind == SiteKind::Call
                             && !s.args.is_empty()
                             && self.transfer_names.contains(last(&s.expr))
                 };
@@ -908,7 +908,7 @@ impl View {
                 json!({"kind":"inheritance","class":c,"path":path,"content_hash":self.files[path].hash,"start":u.start,"end":u.end})
             }
             Witness::Convention=>json!({"kind":"convention","path":self.defs[i].0}),
-            Witness::Transfer{file,site}=>json!({"kind":"hand_over","location":self.transfer_location(*file,*site)}),
+            Witness::Transfer{file,site}=>json!({"kind":SiteKind::HandOver,"location":self.transfer_location(*file,*site)}),
         }).collect::<Vec<_>>();
         json!({"implementation":i,"declaration":d,
                "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w})
@@ -1092,7 +1092,7 @@ impl View {
     /// Expanded ID or an unresolved spelling.
     fn direct(&self, path: &str, f: &File, s: &Site) -> String {
         let scope = f.facts.scope_name(s.scope);
-        if matches!(s.kind, "alias" | "import") {
+        if matches!(s.kind, SiteKind::Alias | SiteKind::Import) {
             self.expand(&relative(f, path, &s.expr))
         } else {
             self.resolve_name(f, scope, &s.expr, s.access == Access::Path)
@@ -1216,6 +1216,8 @@ impl View {
     /// Find review sites in this view. Query both directions for a change and
     /// keep each row with its source version. Language conventions contribute
     /// obligations separately. Rust module paths stay distinct from method calls.
+    /// A class selected by configuration keeps its textual location and
+    /// key path even when the requested target is the constructor.
     ///
     /// Args:
     /// - `target`: Exact target ID present in at least one view.
@@ -1325,10 +1327,12 @@ impl View {
         if implicit || select || unit.kind == "module" || ctor || package_hit {
             for (i, f) in self.files.values().enumerate() {
                 for (j, s) in f.facts.sites.iter().enumerate() {
-                    if (implicit || ctor || package_hit) && s.kind == "call"
-                        || implicit && matches!(s.kind, "read" | "write" | "delete")
-                        || select && matches!(s.kind, "reference" | "read")
-                        || unit.kind == "module" && matches!(s.kind, "import" | "alias")
+                    if (implicit || ctor || package_hit) && s.kind == SiteKind::Call
+                        || implicit
+                            && matches!(s.kind, SiteKind::Read | SiteKind::Write | SiteKind::Delete)
+                        || select && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
+                        || unit.kind == "module"
+                            && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
                     {
                         work.insert((i, j));
                     }
@@ -1343,12 +1347,15 @@ impl View {
             }
             let s = &f.facts.sites[j];
             let scope = f.facts.scope_name(s.scope);
-            if matches!(s.kind, "assign" | "store" | "return") {
+            if matches!(
+                s.kind,
+                SiteKind::Assign | SiteKind::Store | SiteKind::Return
+            ) {
                 continue;
             }
             let direct = self.direct(path, f, s);
-            let mut kind = if s.kind == "receiver" {
-                "reference"
+            let mut kind = if s.kind == SiteKind::Receiver {
+                SiteKind::Reference
             } else {
                 s.kind
             };
@@ -1356,14 +1363,14 @@ impl View {
             let mut claims = vec![];
             let mut origins = vec![];
             let mut inferred = None;
-            if (unit.kind == "set" && kind != "write")
-                || (unit.kind == "delete" && kind != "delete")
-                || (unit.kind == "get" && matches!(kind, "write" | "delete"))
+            if (unit.kind == "set" && kind != SiteKind::Write)
+                || (unit.kind == "delete" && kind != SiteKind::Delete)
+                || (unit.kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
             {
                 continue;
             }
             let possible_transfer = package_hit
-                && s.kind == "call"
+                && s.kind == SiteKind::Call
                 && self
                     .packages
                     .contains_key(direct.split('.').next().unwrap_or(""))
@@ -1372,10 +1379,10 @@ impl View {
                         .iter()
                         .any(|t| self.dispatch(t, target).0 != "ruled_out")
                 });
-            let (answer, reason) = if s.kind == "text" || s.kind == "lookup" {
+            let (answer, reason) = if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
                 ("unknown", "text candidate".into())
             } else if unit.kind == "module" {
-                if !matches!(s.kind, "import" | "alias") {
+                if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
                     continue;
                 }
                 let raw = relative(f, path, &s.expr);
@@ -1389,24 +1396,30 @@ impl View {
                     continue;
                 }
                 ("reaches", "import executes module".into())
-            } else if s.kind == "import" {
+            } else if s.kind == SiteKind::Import {
                 continue;
             } else if direct == target
                 || target
                     .strip_prefix(&direct)
                     .is_some_and(|tail| tail.starts_with('#'))
             {
-                if kind == "alias" {
-                    kind = "import";
+                if kind == SiteKind::Alias {
+                    kind = SiteKind::Import;
                 }
-                if unit.kind == "class" && kind == "call" {
-                    kind = "construct";
+                if unit.kind == "class" && kind == SiteKind::Call {
+                    kind = SiteKind::Construct;
                 }
                 ("reaches", direct)
             } else if classes.contains(direct.as_str())
-                && (!ctor || matches!(s.kind, "call" | "name_in_text"))
+                && (!ctor || matches!(s.kind, SiteKind::Call | SiteKind::NameInText))
             {
-                kind = if ctor { "construct" } else { "select" };
+                if s.kind != SiteKind::NameInText {
+                    kind = if ctor {
+                        SiteKind::Construct
+                    } else {
+                        SiteKind::Select
+                    };
+                }
                 ("reaches", direct)
             } else if s.access == Access::Path && self.defs.contains_key(&direct) {
                 ("ruled_out", format!("qualified path resolves to {direct}"))
@@ -1421,16 +1434,16 @@ impl View {
                     "ruled_out",
                     "Rust method syntax cannot call a free function".into(),
                 )
-            } else if s.kind == "name_in_text" {
+            } else if s.kind == SiteKind::NameInText {
                 continue;
             } else if select
-                && matches!(s.kind, "reference" | "read")
+                && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
                 && self
                     .types(f, scope, &s.expr)
                     .iter()
                     .any(|k| classes.contains(k.as_str()))
             {
-                kind = "select";
+                kind = SiteKind::Select;
                 ("reaches", "concrete value".into())
             } else if possible_transfer
                 && !self
@@ -1439,16 +1452,17 @@ impl View {
                     .any(|(fun, member, _)| member == m && fun == &direct)
                 && direct != "contextlib.closing"
             {
-                kind = "hand_over";
+                kind = SiteKind::HandOver;
                 (
                     "unknown",
                     format!("dependency {direct} may invoke {m} on an argument"),
                 )
-            } else if ctor && s.kind == "call" && s.expr == "super" {
-                kind = "construct";
+            } else if ctor && s.kind == SiteKind::Call && s.expr == "super" {
+                kind = SiteKind::Construct;
                 self.super_dispatch(&join(&f.module, parent(scope)), target)
-            } else if ctor && s.kind == "call" && self.binding(f, scope, &s.expr).is_some() {
-                kind = "construct";
+            } else if ctor && s.kind == SiteKind::Call && self.binding(f, scope, &s.expr).is_some()
+            {
+                kind = SiteKind::Construct;
                 if self.types(f, scope, &s.expr).iter().any(|t| {
                     t == &format!("type[{class}]")
                         || t == &format!("Type[{class}]")
@@ -1464,42 +1478,42 @@ impl View {
                     .iter()
                     .find(|(fun, member, _)| member == m && fun == &direct);
                 let operand = match (m, last(&s.expr), s.kind) {
-                    (_, _, "call") if custom.is_some() => match custom.unwrap().2 {
-                        Some(index) => s.args.get(index).map(String::as_str),
+                    (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
+                        Some(index) => s.args.get(index).map(|a| a.as_str()),
                         None => recv,
                     },
-                    ("close", _, "call") if direct == "contextlib.closing" => {
-                        s.args.first().map(String::as_str)
+                    ("close", _, SiteKind::Call) if direct == "contextlib.closing" => {
+                        s.args.first().map(|a| a.as_str())
                     }
-                    ("__getattribute__" | "__getattr__", _, "call")
+                    ("__getattribute__" | "__getattr__", _, SiteKind::Call)
                         if matches!(
                             direct.as_str(),
                             "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
                         ) =>
                     {
-                        s.args.first().map(String::as_str)
+                        s.args.first().map(|a| a.as_str())
                     }
-                    ("__setattr__", _, "call")
+                    ("__setattr__", _, SiteKind::Call)
                         if matches!(direct.as_str(), "setattr" | "builtins.setattr") =>
                     {
-                        s.args.first().map(String::as_str)
+                        s.args.first().map(|a| a.as_str())
                     }
-                    ("__delattr__", _, "call")
+                    ("__delattr__", _, SiteKind::Call)
                         if matches!(direct.as_str(), "delattr" | "builtins.delattr") =>
                     {
-                        s.args.first().map(String::as_str)
+                        s.args.first().map(|a| a.as_str())
                     }
-                    ("__getattr__" | "__getattribute__", _, "read" | "call")
-                    | ("__setattr__", _, "write")
-                    | ("__delattr__", _, "delete") => recv,
-                    ("forward", "__call__", "call") if module_call => recv,
-                    ("run", "start", "call") if thread_start => recv,
+                    ("__getattr__" | "__getattribute__", _, SiteKind::Read | SiteKind::Call)
+                    | ("__setattr__", _, SiteKind::Write)
+                    | ("__delattr__", _, SiteKind::Delete) => recv,
+                    ("forward", "__call__", SiteKind::Call) if module_call => recv,
+                    ("run", "start", SiteKind::Call) if thread_start => recv,
                     (_, n, _)
                         if n == m || self.spellings.get(target).is_some_and(|a| a.contains(n)) =>
                     {
                         recv
                     }
-                    ("__call__" | "forward", _, "call")
+                    ("__call__" | "forward", _, SiteKind::Call)
                         if (m == "__call__" || module_call) && !self.defs.contains_key(&direct) =>
                     {
                         Some(s.expr.as_str())
@@ -1615,7 +1629,7 @@ impl View {
             if answer == "covered" {
                 row["declaration"] = json!(reason);
             }
-            if !s.args.is_empty() && matches!(s.kind, "name_in_text") {
+            if !s.args.is_empty() && matches!(s.kind, SiteKind::NameInText | SiteKind::Lookup) {
                 row["key_path"] = json!(s.args[0]);
                 row["arguments"] = json!(s.args[1..]);
                 row["owner"] = json!({"path":path,"key_path":s.args[0]});
@@ -1645,7 +1659,7 @@ impl View {
                         continue;
                     }
                     row["target"] = json!(target);
-                    row["kind"] = json!("select");
+                    row["kind"] = json!(SiteKind::Select);
                     row["answer"] = json!("reaches");
                     row["reason"] = json!(format!("hand-over to {decl}"));
                     out.push(row);
@@ -1670,7 +1684,12 @@ impl View {
         let f = &self.files[p];
         let mut results = vec![];
         for s in &f.facts.sites {
-            if s.owner != *i || !matches!(s.kind, "call" | "read" | "decorate" | "implicit") {
+            if s.owner != *i
+                || !matches!(
+                    s.kind,
+                    SiteKind::Call | SiteKind::Read | SiteKind::Decorate | SiteKind::Implicit
+                )
+            {
                 continue;
             }
             let mut ids = Set::new();
@@ -1710,7 +1729,7 @@ impl View {
                 result.push(json!({"path":path,"start":offset,"message":format!("check declared type of {key}")}));
             }
             for s in &f.facts.sites {
-                if s.kind == "call"
+                if s.kind == SiteKind::Call
                     && let Some((x, m)) = s.expr.rsplit_once('.')
                     && names.contains(m)
                     && self

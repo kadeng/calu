@@ -50,6 +50,8 @@ top level start at that checkout.
 Linux memory figures in `parse-check` and the benchmark are optional. The
 index doesn't use `/proc`. The Unix refresh optimization also works with
 macOS file metadata. On other platforms the worker rereads the source bytes.
+Indexing uses up to eight threads by default to limit memory use. Set
+`RAYON_NUM_THREADS` to choose a different count.
 
 ## Projects in one checkout
 
