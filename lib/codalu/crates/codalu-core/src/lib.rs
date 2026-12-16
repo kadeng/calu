@@ -52,6 +52,10 @@ pub struct Unit {
     pub convention: Option<String>,
     /// Parameter names and type spellings in declaration order. A type can be empty.
     pub params: Vec<(String, String)>,
+    /// Minimum and maximum written arguments for a bound invocation. Absent
+    /// for variadic or wrapped signatures and when the adapter can't tell.
+    #[serde(skip)]
+    pub bound_arity: Option<(u32, u32)>,
     /// Written decorators. An unfamiliar wrapper can invalidate the declared result type.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
@@ -506,14 +510,14 @@ impl Facts {
     ///
     /// Args:
     /// - `parent`: Lexical name containing the expression.
-    /// - `offset`: Start byte used to distinguish siblings.
     ///
     /// Returns:
-    /// Fresh scope index valid only in these facts.
-    pub fn local_scope(&mut self, parent: &str, offset: u32) -> Scope {
+    /// Fresh index valid in these facts. Numbering follows syntax order so
+    /// whitespace edits don't rename every local and invalidate lookup tables.
+    pub fn local_scope(&mut self, parent: &str) -> Scope {
         let index = self.local_scopes.len();
         self.local_scopes
-            .push(join(parent, &format!("<local@{offset}>")));
+            .push(join(parent, &format!("<local@{index}>")));
         Scope::Local(index as u32)
     }
 

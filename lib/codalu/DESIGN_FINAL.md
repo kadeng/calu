@@ -87,10 +87,10 @@ callers then depend on the outcome of that check.
               ▼                            ▼                            ▼
          [ conforms ]                 [ violates ]                   [ open ]
               │                            │                            │
-   covered sites need no        dishonesty finding on C.m     D.m leaves this behavior open
-   review                       (must fix code if D is        (e.g. Callable, Task.run).
-                                third-party or stdlib, R35)   Still check what D.m DOES
-                                                              promise, AND review selectors
+   covered sites need no        one finding on the edit       D.m leaves this behavior open
+   review                       that broke the agreement      (e.g. Callable, Task.run).
+                                (see R35 and R36)             Check what D.m promises
+                                                              and review selectors
                                                               (places that chose/passed C).
 ```
 
@@ -99,7 +99,11 @@ callers then depend on the outcome of that check.
 Every site in a reply includes:
 
 - **Answer:** `reaches`, `covered`, `unknown`, or `ruled_out` (exact definitions below).
-- **Kind:** `call`, `construct`, `reference`, `decorate`, `select`, `import`, `name_in_text`.
+- **Kind:** e.g. `call`, `construct`, `reference`, `decorate`, `select`, `import`, `name_in_text`,
+  `hand_over`.
+- **Review:** `review` tells Calu whether to inspect the owner for this target. Separate
+  checks on obligations and coverage gaps still apply. `review_owners` counts distinct
+  owners with at least one such site across the batch.
 - **Location:** checkout-relative path, file content hash, and byte range.
 - **Owner:** the unit that actually executes the site.
   - Normal statements inside a function/method belong to that function/method.
@@ -114,19 +118,28 @@ Every site in a reply includes:
 |---|---|---|
 | `reaches` | Site uses the target, and the target is the declaration the author saw. | Re-judge the owning unit. |
 | `covered` | Site can dispatch to the target, but sees another declaration `D.m` (e.g. `Shape.draw`). | Skip the site **only if** the obligation `C.m <= D.m` holds. |
-| `unknown` | `codalu` can't prove either way. | Send the site to a model (or optional type tool in §8). |
+| `unknown` | `codalu` can't prove either way. | Review the site unless it relies only on a known declaration with no evidence binding this target (§4.2). |
 | `ruled_out` | Proven impossible to run the target. | Do nothing; keep the recorded reason. |
 
 **Obligations:** Each unique `(impl_unit, decl_unit)` pair is emitted once with how it
 arose (§4.3), its witness locations, and whether `decl_unit` has any documentation. Many
 sites can reference the same obligation ID. A missing verdict never discharges an
-obligation — it stays pending until `calu` judges it.
+obligation. It stays pending until `calu` judges it. The `check` field distinguishes
+an explicit contract (`conformance`) from one established solely by use
+(`compatibility`). Both require a verdict.
 
 Calu returns `violates` if the implementation breaks a promise. For a third-party
 or language contract, the implementation must change. Otherwise Calu returns
 `conforms` if the promise covers the change, or `open` if the implementation
 keeps the promise but the change concerns behavior the declaration leaves open.
 In the latter case, review the selectors (§4.4).
+
+For example, if a project passes a `Shape` to `render(d: Drawable)` and
+`Circle.draw` starts breaking a promise of `Drawable.draw`, the project has an
+honesty problem even if both methods describe themselves accurately. Report it
+once on the edit that broke the agreement. Cite a use that demonstrates the
+problem. All affected shapes must meet the promise or the project must stop
+using incompatible shapes in that role. An independent promise still holds.
 
 **Coverage gaps & limits:** Every query reply names the view(s) it ran on, the **active
 limits** (§10) that apply to the result, and a **`coverage_gaps`** list for anything
@@ -193,6 +206,12 @@ A few important mechanics here:
   overrides and the implementations bound to it by hand-over, even in unchanged files.
   `changes` also reports new and removed obligations when a parameter, field or return
   type changes. A new obligation needs a verdict even if neither endpoint changed.
+- Calu keeps the edit order. A finding belongs on the last change that introduced
+  the conflict, which can be the new use, the declaration or the implementation.
+  A later unrelated edit doesn't move it. Where the order is unknown, keep the
+  conflict on the pair until Calu can locate the edit. The Python client offers
+  `conflict_unit(changes, obligation)` for a single edit. Recheck after a repair
+  on either side or the removal of the last use.
 - One batch covers **one hop** (`R41`). If a caller's own contract later changes when the
   agent fixes it, the next batch picks up the next hop.
 - Before accepting a result, `calu` checks again that the view is current. An edit can
@@ -258,6 +277,7 @@ Decision table for each member `K` of a receiver's declared type:
          │
          ├── runs(K, m) == D.m (another definition)
          │     ├── some class in holds(K) runs C.m ─────────► covered (C.m <= D.m)
+         │     ├── K is an open protocol or interface ──────► unknown (review: false)
          │     └── no class in holds(K) runs C.m   ─────────► ruled_out
          │
          └── K has no m
@@ -269,20 +289,23 @@ Decision table for each member `K` of a receiver's declared type:
 Exact rules for combining and refining this table:
 
 - **Unions:** take the strongest answer across members in the order
-  `reaches > unknown > covered > ruled_out`, and keep the obligations from all `covered`
-  members.
+  `reaches > unknown (review) > covered > unknown (declaration only) > ruled_out`,
+  and keep the obligations from all `covered` members.
 - **Type variables:** evaluate using the upper bound; no bound gives `unknown`.
 - **Concrete-class narrowing (fixes a subtle `R38` trap):** Suppose `preview(x: Shape)`
   checks `if isinstance(x, Circle): x.draw()` and promises *"local preview only"*. Even if
   `Circle.draw` still conforms to `Shape.draw`, `preview` specifically relied on `Circle`!
-  So if the table yields `covered`, but the owning unit narrows `e` to `C` (via
+  So if the table yields `covered` or a declaration-only `unknown`, but the owning
+  unit narrows `e` to `C` (via
   `x: Shape = Circle()`, `isinstance(x, Circle)`, `instanceof`, a class pattern, or a cast),
   upgrade the answer to **`reaches`**. If there's a narrowing check `codalu` can't parse,
   return **`unknown`**.
-- **Unresolved protocol hand-overs (`Any -> P`):** Because `holds(P)` only knows about
-  typed hand-overs, if *any* value of `unknown`/`Any` type is handed over as protocol `P`,
-  and `C` has `P`'s member names, then a call on `P` returns **`unknown`** rather than
-  `ruled_out`. That ensures `Any` slows analysis down instead of hiding sites (`R25`).
+- **Open protocols.** Without a known provider, a call through `P.m` still
+  might reach `C.m`. Record `unknown` with `declaration: P.m` and `review: false`.
+  The caller can rely on the declaration. If an `Any` or unknown value enters
+  a `P` slot, report the input as a `hand_over` with `unknown` and `review: true`
+  for the matching member. Review that input once even when many callers use
+  the value. A direct call on `Any` still needs review (`R25`).
 - **`super().m()`:** Inside a method of `A`, `super().m()` reaches the next definition in
   `A`'s lookup order. If some multiple-inheritance subclass in the project puts another
   class defining `m` after `A` in its MRO, return **`unknown`** for that other definition.
@@ -295,6 +318,7 @@ Sanity-check table for target `Circle.draw`:
 | `Shape` | `covered` (`Circle.draw <= Shape.draw`) |
 | `Shape` inside `if isinstance(x, Circle):` | `reaches` |
 | `Drawable` (with `Circle` handed over as `Drawable`) | `covered` (`Circle.draw <= Drawable.draw`) |
+| `Drawable` (no known use or declaration binds `Circle`) | `unknown`, `review: false` |
 | `Square \| None` (no class inherits both `Square` & `Circle`) | `ruled_out` |
 | Dependency `Base` (read, has no `export`) for `MyModel(Base).export` | `reaches` |
 | Dependency type whose declaration couldn't be read | `unknown` (+ gap) |
@@ -314,10 +338,17 @@ Key edge cases:
   happen to satisfy `Closeable.close` without restating every requirement in its own
   docstring. A subclass `SubPool.close` checked only against `BasePool.close` could then
   silently violate `Closeable.close`. Binding subclasses directly to `P` closes that gap.
-- **No accidental binding (`R36`):** Merely having a `.close()` method does *not* bind a
-  class to `Closeable` until it's inherited from or handed over as `Closeable`.
+- **No accidental binding (`R36`).** Two methods named `close` create no obligation.
+  Losing apparent compatibility can warrant a warning. A promise in documentation
+  next to a class, a base or a protocol does bind. Calu reads that prose and can
+  suggest a test that passes a value of the promised type through the interface
+  and asserts the behavior. Codalu indexes the typed use in the test.
 - **Witness lifetime:** A hand-over obligation lasts as long as at least one witness exists.
-  `changes(old, new)` reports obligations that appeared or disappeared.
+  `changes(old, new)` reports obligations that appeared or disappeared. Switching
+  between `compatibility` and `conformance` replaces the old check. If a method
+  disappears while a protocol use remains, report the class as `implementation`
+  with `unresolved_member` naming the required method. A dynamic implementation
+  could still satisfy it.
 - **Unresolved hand-overs:** Passing `Any`/`unknown` into a `P`-typed slot is recorded as
   an unresolved hand-over under `P` (used by §4.2). Carry that uncertainty through
   protocol-to-protocol hand-overs too. Stop revisiting a protocol when no new
@@ -569,7 +600,8 @@ cancellations return JSON-RPC errors — never an empty success list.
    | Scenario | Must produce |
    |---|---|
    | `upload_key` changes, `sync` untouched | `sync` reviewed — even if `sync` is dead code (`R4`) |
-   | Override conforms, then violates base | `covered` with one obligation; violation flagged on override; never `ruled_out` |
+   | Override conforms, then violates base | `covered` with one obligation. Flag the change that broke it, even with hundreds of callers. |
+   | Shape loses accidental compatibility, then someone passes a Shape as a Drawable | No obligation from the name alone. A new use binds the family. A confirmed violation belongs on the edit that introduced the use. |
    | `RemoteLoggingComparator.__call__` sends whole strings instead of lengths | Find `report` via its selector (`select`). `my_sort` stays honest. |
    | `ByLength.__call__` documents and uploads strings | Calu flags the surprising behavior given the class name, even if the class declaration didn't change. |
    | `apply(f, x)` calls its parameter `f` | The parameter name alone cannot justify `ruled_out`. |

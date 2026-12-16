@@ -386,8 +386,24 @@ impl<'s> Collector<'s> {
             if annotation.is_none()
                 || matches!(value,Some(Expr::Call(call)) if self.src(call.func.as_ref()).rsplit('.').next().is_some_and(|s|s.starts_with(char::is_uppercase)))
             {
+                // A literal has the same type after a change from 0 to 1.
+                // Don't keep its spelling in a deferred binding.
+                let literal = match value {
+                    Some(Expr::NumberLiteral(n)) => Some(match n.value {
+                        ast::Number::Int(_) => "builtins.int",
+                        ast::Number::Float(_) => "builtins.float",
+                        ast::Number::Complex { .. } => "builtins.complex",
+                    }),
+                    Some(Expr::StringLiteral(_) | Expr::FString(_)) => Some("builtins.str"),
+                    Some(Expr::BytesLiteral(_)) => Some("builtins.bytes"),
+                    Some(Expr::BooleanLiteral(_)) => Some("builtins.bool"),
+                    Some(Expr::NoneLiteral(_)) => Some("None"),
+                    _ => None,
+                };
                 // Resolve a field's initializer where its local parameters are visible.
-                let source = if dest.starts_with("self.") {
+                let source = if let Some(ty) = literal {
+                    ty.to_owned()
+                } else if dest.starts_with("self.") {
                     format!("={}\0{v}", self.f.units[self.scope].name)
                 } else {
                     format!("={v}")
@@ -520,6 +536,22 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     };
                     params.push((n.to_string(), ty.clone()));
                 }
+                // Python passes the instance implicitly for a plain bound
+                // method. A wrapper can accept a different argument list.
+                let bound_arity = (kind == "method"
+                    && decorators.is_empty()
+                    && d.parameters.vararg.is_none()
+                    && d.parameters.kwarg.is_none()
+                    && !params.is_empty())
+                .then(|| {
+                    let required = d
+                        .parameters
+                        .iter()
+                        .skip(1)
+                        .filter(|p| p.default().is_none())
+                        .count();
+                    (required as u32, (params.len() - 1) as u32)
+                });
                 if d.returns.is_none() {
                     self.f.lint.push((
                         d.name.start().to_u32(),
@@ -544,6 +576,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                             None
                         },
                         params,
+                        bound_arity,
                         decorators,
                         overload,
                         ..Default::default()
@@ -611,7 +644,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
             Stmt::AugAssign(a) => {
                 // The in-place operation reads the old value before writing it back.
                 if let Expr::Attribute(attr) = a.target.as_ref() {
-                    self.site(attr, SiteKind::Read, self.src(attr), vec![]);
+                    self.site(attr, SiteKind::Read, &self.access(&a.target), vec![]);
                 }
             }
             Stmt::AnnAssign(a) => {
@@ -732,7 +765,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
             Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_) => {
                 let outer = self.local;
                 let prefix = self.name("");
-                self.local = Some(self.f.local_scope(&prefix, e.start().to_u32()));
+                self.local = Some(self.f.local_scope(&prefix));
                 visitor::walk_expr(self, e);
                 self.local = outer;
                 return;
@@ -747,7 +780,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 }
                 let outer = self.local;
                 let prefix = self.name("");
-                self.local = Some(self.f.local_scope(&prefix, lambda.start().to_u32()));
+                self.local = Some(self.f.local_scope(&prefix));
                 if let Some(params) = &lambda.parameters {
                     for p in params.iter() {
                         self.f.bind(self.name(p.name().as_str()), "?".into());

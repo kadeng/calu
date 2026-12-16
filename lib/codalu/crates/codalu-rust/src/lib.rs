@@ -829,9 +829,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_expr_for_loop(&mut self, x: &ast::ExprForLoop) {
         self.visit_expr(&x.expr);
         let old = self.scope;
-        self.scope = self
-            .f
-            .local_scope(&self.name(""), x.span().byte_range().start as u32);
+        self.scope = self.f.local_scope(&self.name(""));
         self.bind_pattern(&x.pat, &format!("={}#iter", self.value(&x.expr)));
         self.visit_block(&x.body);
         self.scope = old;
@@ -843,9 +841,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Closure expression including parameters and body.
     fn visit_expr_closure(&mut self, x: &ast::ExprClosure) {
         let old = self.scope;
-        self.scope = self
-            .f
-            .local_scope(&self.name(""), x.span().byte_range().start as u32);
+        self.scope = self.f.local_scope(&self.name(""));
         for pat in &x.inputs {
             self.bind_pattern(pat, "?");
         }

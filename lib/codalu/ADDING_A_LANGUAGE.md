@@ -194,8 +194,19 @@ Passing one of them to a parameter typed as `Closeable` can bind its
 `close` to the interface. A matching method name on the other class
 creates no obligation. It also doesn't rule out the call. A generated
 constructor or an assignment through a callback can supply the second
-class without a visible hand-over. Check both the [obligations](tests/test_typescript_projects.py)
-and the [cases where we must keep a caller](tests/test_exclusions.py).
+class without a visible hand-over. A call through the interface stays
+`unknown` with `review: false` for a class with no known relationship.
+If the input has unknown type, keep its origin for review. Check both the
+[obligations](tests/test_typescript_projects.py) and the
+[cases where we must keep a caller](tests/test_exclusions.py).
+
+Test what happens when a project starts relying on that relationship.
+[The Shape example](tests/test_protocol_evidence.py) passes a value
+typed as `Shape` to a parameter typed as `Drawable`. The obligation
+extends to every subclass. Even 300 such uses give one question about
+`Circle.draw` and `Drawable.draw`. Keep the witnesses so the reviewer
+can cite one and locate the edit that introduced a conflict. Delete the
+method while leaving the uses in place. The class must still supply it.
 
 ### Rust
 
@@ -304,8 +315,9 @@ For a change to `Circle.draw`, test these four outcomes separately.
 | A known unrelated type calls its own `draw` | `ruled_out` with the reason the target can't run |
 | A receiver has no useful type or an unknown branch | `unknown` with the cause and any available origin |
 
-Across alternatives the order is `reaches`, `unknown`, `covered`, then
-`ruled_out`. Keep the obligations even when another arm wins. Test a caller
+Across alternatives the order is `reaches`, `unknown` needing review,
+`covered`, `unknown` relying only on a declaration, then `ruled_out`.
+Keep the obligations even when another arm wins. Test a caller
 that explicitly narrows `Shape` to `Circle`. It may rely on the concrete
 implementation, so it needs review. With `selectors=True`, also check the
 code that chose `Circle` for an open contract.

@@ -175,10 +175,13 @@ pub(super) struct Evidence {
 struct Lookup<'a> {
     view: &'a View,
     remaining: usize,
+    // Borrow the keys in this snapshot's immutable binding tables. A value
+    // like `rest = rest.strip()` can re-enter its own union of assignments.
+    active: Vec<&'a String>,
     evidence: Option<&'a mut Evidence>,
 }
 
-impl Lookup<'_> {
+impl<'a> Lookup<'a> {
     /// Keep a distinct explanation for an uncertain lookup when tracing is enabled.
     /// Skip files without an indexed module.
     ///
@@ -281,7 +284,7 @@ impl Lookup<'_> {
     ///
     /// Returns:
     /// Candidate types, possibly unknown or budget-limited. An empty literal can yield none.
-    fn infer(&mut self, f: &File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
+    fn infer(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
         }
@@ -332,6 +335,11 @@ impl Lookup<'_> {
             return out;
         }
         if let Some((key, values)) = self.view.binding(f, scope, e) {
+            if self.active.iter().any(|&k| std::ptr::eq(k, key)) {
+                self.origin(f, key, "recursive value assignment", None);
+                return unknown();
+            }
+            self.active.push(key);
             if let Some(info) = &mut self.evidence
                 && let Some(start) = f.facts.claims.get(key)
                 && let Some((path, _)) = self.view.defs.get(&f.module)
@@ -357,6 +365,7 @@ impl Lookup<'_> {
                     out.extend(self.annotation(f, parent(key), value, depth + 1));
                 }
             }
+            self.active.pop();
             return out;
         }
         if let Some(("", values)) = suffix(e, '[', ']') {
@@ -665,6 +674,7 @@ impl View {
         Lookup {
             view: self,
             remaining: 128,
+            active: Vec::new(),
             evidence: None,
         }
         .annotation(f, scope, ty, 0)
@@ -683,6 +693,7 @@ impl View {
         let mut lookup = Lookup {
             view: self,
             remaining: 128,
+            active: Vec::new(),
             evidence: None,
         };
         lookup.infer(f, scope, expr, 0)
@@ -702,6 +713,7 @@ impl View {
         let mut lookup = Lookup {
             view: self,
             remaining: 128,
+            active: Vec::new(),
             evidence: Some(&mut info),
         };
         info.types = lookup.infer(f, scope, expr, 0);
