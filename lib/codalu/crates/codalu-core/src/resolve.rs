@@ -85,6 +85,8 @@ pub struct View {
     /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
     pub defs: Arc<Map<String, (String, usize)>>,
     aliases: Arc<Map<String, String>>,
+    /// Source-qualified implementation method to its imported receiver type.
+    impl_owners: Arc<Map<String, String>>,
     indirect: Arc<indirect::Indirect>,
     /// Direct bases in lookup order after resolving imports and reducing Rust supertraits.
     pub bases: Arc<Map<String, Vec<String>>>,
@@ -309,6 +311,7 @@ impl View {
                         || a.exports != b.exports
                         || a.python_exports != b.python_exports
                         || a.external_contracts != b.external_contracts
+                        || a.impl_blocks != b.impl_blocks
                         || a.export_all != b.export_all
                         || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
@@ -359,6 +362,7 @@ impl View {
             gaps: self.gaps.clone(),
             defs: self.defs.clone(),
             aliases: self.aliases.clone(),
+            impl_owners: self.impl_owners.clone(),
             indirect: self.indirect.clone(),
             bases: self.bases.clone(),
             linearizations: self.linearizations.clone(),
@@ -414,6 +418,7 @@ impl View {
             gaps,
             defs: Arc::new(defs),
             aliases: Arc::new(aliases),
+            impl_owners: Arc::default(),
             indirect: Arc::default(),
             bases: Arc::default(),
             linearizations: Arc::default(),
@@ -432,8 +437,6 @@ impl View {
             checkout: std::path::PathBuf::new(),
             qualified_config_names: false,
         };
-        let conditional = v.index_exports(&alternatives);
-        v.timings.insert("tables", now.elapsed().as_micros());
         for (n, (p, i)) in v.defs.iter() {
             let f = &v.files[p];
             let u = &f.facts.units[*i];
@@ -446,6 +449,9 @@ impl View {
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
         }
+        v.link_impls();
+        let conditional = v.index_exports(&alternatives);
+        v.timings.insert("tables", now.elapsed().as_micros());
         // Rust impl blocks are unordered. A supertrait may be implemented
         // before or after its subtrait. Keep it once, via that subtrait.
         let mut reduced = Map::new();
@@ -482,6 +488,19 @@ impl View {
         v.timings.insert("obligations", timer.elapsed().as_micros());
         v
     }
+    /// Return the type that supplies a method. An out-of-line implementation
+    /// keeps its source ID even if the receiver was imported under another name.
+    ///
+    /// Args:
+    /// - `id`: Source-qualified declaration ID.
+    ///
+    /// Returns:
+    /// Linked receiver type or the lexical parent for an ordinary declaration.
+    fn declaring_type<'a>(&'a self, id: &'a str) -> &'a str {
+        self.impl_owners
+            .get(id)
+            .map_or_else(|| parent(id), String::as_str)
+    }
     /// Look up an indexed declaration without suffix matching or alias expansion.
     ///
     /// Args:
@@ -504,7 +523,9 @@ impl View {
         let Some((p, _)) = self.defs.get(id) else {
             return Value::Null;
         };
-        let enclosing = self.unit(parent(id)).filter(|u| u.kind == "class");
+        let enclosing = self
+            .unit(self.declaring_type(id))
+            .filter(|u| u.kind == "class");
         json!({"id":id,"path":p,"content_hash":self.files[p].hash,"unit":self.unit(id),"enclosing_class":enclosing})
     }
     /// Find the next lexical scope. Python methods skip enclosing class
@@ -755,20 +776,20 @@ impl View {
                     .push(Witness::Convention);
                 continue;
             }
-            if !self.bases.contains_key(parent(n)) {
+            let c = self.declaring_type(n);
+            if !self.bases.contains_key(c) {
                 continue;
             }
             let m = last(n);
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
             }
-            let c = parent(n);
             if self.protocols.contains(c) {
                 roles.entry(c.into()).or_default().insert(m.into());
             }
             for base in self.ancestors(c).into_iter().skip(1) {
                 if let Some(d) = self.corresponding(&base, n)
-                    && parent(&d) == base
+                    && self.declaring_type(&d) == base
                 {
                     obs.entry((n.clone(), d))
                         .or_default()
@@ -1258,7 +1279,7 @@ impl View {
         if matches!(k, "None" | "null" | "undefined" | "NoneType") {
             return ("ruled_out", "null receiver".into());
         }
-        let class = parent(target);
+        let class = self.declaring_type(target);
         let m = last(target);
         // Built-ins may have user-defined subclasses. Without stubs, keep
         // the use open if any provider of this method could be such a subclass.
@@ -1300,11 +1321,36 @@ impl View {
             }
             return ("unknown", format!("unresolved member on {k}"));
         };
+        if self
+            .defs
+            .get(target)
+            .is_some_and(|(path, _)| path.ends_with(".rs"))
+            && self.obligations.contains_key(&(id.clone(), target.into()))
+        {
+            // In Rust, a concrete receiver can select a trait method by
+            // name. Its call depends on the declaration as well as the body.
+            return ("reaches", format!("{id} implements {target}"));
+        }
         if possible && self.obligations.contains_key(&(target.into(), id.clone())) {
             return ("covered", id);
         }
         if self.unresolved.contains(k) || possible {
             return ("unknown", format!("possible provider of {id}"));
+        }
+        if self.protocols.contains(k) || matches!(k, "typing.Callable" | "collections.abc.Callable")
+        {
+            // Callers outside this checkout and indirect assignments can
+            // supply an implementation without leaving a typed hand-over.
+            return (
+                "unknown",
+                format!("no witnessed binding through open contract {id}"),
+            );
+        }
+        if target
+            .strip_prefix(&id)
+            .is_some_and(|suffix| suffix.starts_with('#'))
+        {
+            return ("unknown", format!("multiple definitions of {id}"));
         }
         ("ruled_out", format!("different member {id}"))
     }
@@ -1336,7 +1382,7 @@ impl View {
             return out;
         };
         let m = last(target);
-        let class = parent(target);
+        let class = if present.is_some() { self } else { other }.declaring_type(target);
         let member_target =
             self.bases.contains_key(class) || present.is_none() && other.bases.contains_key(class);
         if unit.convention.is_some() {
@@ -1641,7 +1687,16 @@ impl View {
                 }
                 ("reaches", direct)
             } else if s.access == Access::Path && self.defs.contains_key(&direct) {
-                ("ruled_out", format!("qualified path resolves to {direct}"))
+                if self
+                    .obligations
+                    .contains_key(&(target.into(), direct.clone()))
+                {
+                    // Trait::method(receiver) names the declaration. It does
+                    // not select the default body over an implementation.
+                    ("covered", direct)
+                } else {
+                    ("ruled_out", format!("qualified path resolves to {direct}"))
+                }
             } else if s.access == Access::Method
                 && unit.kind == "function"
                 && self

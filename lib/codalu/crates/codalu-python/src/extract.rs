@@ -155,6 +155,20 @@ impl<'s> Collector<'s> {
     fn src(&self, node: &impl Ranged) -> &'s str {
         &self.text[node.range()]
     }
+    /// Build a lookup spelling from the parsed member names. Whitespace,
+    /// comments and line continuations after a dot have no part in the name.
+    ///
+    /// Args:
+    /// - `expr`: Attribute chain or the expression at its root.
+    ///
+    /// Returns:
+    /// Dotted names with the original text for a non-attribute receiver.
+    fn access(&self, expr: &Expr) -> String {
+        match expr {
+            Expr::Attribute(a) => join(&self.access(&a.value), a.attr.as_str()),
+            _ => self.src(expr).to_owned(),
+        }
+    }
     /// Determine which names are visible at the current expression.
     ///
     /// Returns:
@@ -482,6 +496,11 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 let mut params = vec![];
                 for p in d.parameters.iter() {
                     if let Some(e) = p.default() {
+                        // A default is supplied in the defining scope, even if
+                        // nobody in this view calls the function explicitly.
+                        if let Some(a) = p.annotation() {
+                            self.site(e, SiteKind::Assign, self.src(e), vec![self.src(a).into()]);
+                        }
                         self.visit_expr(e);
                     }
                     let n = p.name().as_str();
@@ -672,7 +691,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// - `d`: Decorator evaluated in the defining context.
     fn visit_decorator(&mut self, d: &'a ast::Decorator) {
         if matches!(d.expression, Expr::Name(_) | Expr::Attribute(_)) {
-            self.site(d, SiteKind::Decorate, self.src(&d.expression), vec![]);
+            self.site(d, SiteKind::Decorate, &self.access(&d.expression), vec![]);
         } else {
             self.visit_expr(&d.expression);
         }
@@ -739,7 +758,8 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 return;
             }
             Expr::Call(c) => {
-                let fun = self.src(c.func.as_ref());
+                let spelling = self.access(&c.func);
+                let fun = spelling.as_str();
                 let args = c
                     .arguments
                     .args
@@ -797,7 +817,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     ExprContext::Del => SiteKind::Delete,
                     _ => SiteKind::Read,
                 };
-                self.site(e, kind, text, vec![]);
+                self.site(e, kind, &self.access(e), vec![]);
                 self.receiver(&a.value);
                 return;
             }

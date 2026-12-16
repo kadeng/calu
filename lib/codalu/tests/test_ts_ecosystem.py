@@ -539,7 +539,7 @@ export function dispatch(sender: Sender) { sender.send("go") }
             settings={"judgement": ["app.ts"]},
         )
         self.assert_calls(review, target, [("app.dispatch", "covered")])
-        self.assert_calls(review, other, [("app.dispatch", "ruled_out")])
+        self.assert_calls(review, other, [("app.dispatch", "unknown")])
         (row,) = [o for o in review.bindings[False]["obligations"] if o["implementation"] == target]
         self.assertTrue(row["declaration"].endswith(".Sender.send"))
         self.assertTrue(row["documented"])
@@ -565,7 +565,7 @@ export function makeQueue() { return new Queue(new Upload()) }
         review = self.change(files, "tasks.ts", "new Upload()", "new Preview()", a, b)
         for old, chosen, other in ((True, a, b), (False, b, a)):
             self.assert_calls(review, chosen, [("tasks.Queue.tick", "covered")], old=old)
-            self.assert_calls(review, other, [("tasks.Queue.tick", "ruled_out")], old=old)
+            self.assert_calls(review, other, [("tasks.Queue.tick", "unknown")], old=old)
             self.assertEqual(review.obligations(old=old), {(chosen, "tasks.Task.run")})
 
     def test_strategy_collection(self):
@@ -588,7 +588,7 @@ export function pipeline(row:string) {
         review = self.change(files, "renderer.ts", "new Trim()", "new Lower()", first, second)
         for old, chosen, other in ((True, first, second), (False, second, first)):
             self.assert_calls(review, chosen, [("renderer.pipeline", "covered")], old=old)
-            self.assert_calls(review, other, [("renderer.pipeline", "ruled_out")], old=old)
+            self.assert_calls(review, other, [("renderer.pipeline", "unknown")], old=old)
             self.assertEqual(review.obligations(old=old), {(chosen, "renderer.Filter.apply")})
 
     def test_reexported_strategy_choice(self):
@@ -612,7 +612,7 @@ export function backup() { return flush(new Store()) }
         for old, chosen, other in ((True, a, b), (False, b, a)):
             self.assertEqual(review.obligations(old=old), {(chosen, "app.Writer.write")})
             self.assert_calls(review, chosen, [("app.flush", "covered")], old=old)
-            self.assert_calls(review, other, [("app.flush", "ruled_out")], old=old)
+            self.assert_calls(review, other, [("app.flush", "unknown")], old=old)
 
     def test_factory_result_from_declaration(self):
         """A library's declared return can reach an app method through another module."""

@@ -94,6 +94,12 @@ Compare the two versions with `changes` and you'll see both destinations
 as candidates, even if neither function changed. Ask `impact` about both
 to see which clients used the old one and which now use the new one.
 
+A protocol or interface needs a different check. If we see someone pass a
+`Circle` to a parameter typed as `Drawable`, we can check `Circle.draw`
+against `Drawable.draw` once. If we don't see that assignment, the call
+`d.draw()` on a `Drawable` stays `unknown` for `Circle.draw`. A generated
+constructor or a caller outside the project could still supply a circle.
+
 ## Language and library support
 
 | Source | What to try |
@@ -394,8 +400,10 @@ Rust adapters and shows how to test a new one. This checkout also has the
 
 Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. Glob
 imports, custom build targets, path overrides on inline modules and files
-compiled under more than one module name need particular care. It pairs
-trait implementations with types in the same file. TypeScript resolution
+compiled under more than one module name need particular care. A Rust
+`impl` can live in a different file from its type. Codalu follows imports
+to link them and keeps the method's ID in the file that defines it. Several
+traits with the same method name can still be ambiguous. TypeScript resolution
 uses the files in the view and doesn't read package metadata or tsconfig
 paths. A name computed at runtime, an arbitrary wrapper or a callback
 stored and invoked later can escape the search. Generic types, overloads

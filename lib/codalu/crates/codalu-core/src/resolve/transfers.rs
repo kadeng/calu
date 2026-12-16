@@ -211,7 +211,12 @@ impl View {
         // The spelling in a signature can name a type alias instead of
         // the protocol. Only the resolved type can establish a transfer.
         for file in self.files.values() {
-            for alias in file.facts.type_aliases.keys() {
+            for alias in file
+                .facts
+                .type_aliases
+                .keys()
+                .chain(file.facts.type_bounds.keys())
+            {
                 names.insert(last(alias).to_owned());
                 let id = crate::join(&file.module, alias);
                 names.extend(self.spellings.get(&id).into_iter().flatten().cloned());

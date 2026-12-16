@@ -497,7 +497,7 @@ def render(value: int):
             )
 
     def test_functor_protocol_unknown_argument(self):
-        """An untyped callback keeps the protocol call in review while the hand-over lasts."""
+        """Removing an untyped provider still leaves the callback open to other callers."""
         files = {
             "app.py": """from typing import Any, Protocol
 class Check(Protocol):
@@ -513,9 +513,7 @@ def configured(validator: Any): return filter_name(validator)
         self.assertEqual(
             result.answers(target, old=True, expression="check"), {"app.filter_name": "unknown"}
         )
-        self.assertEqual(
-            result.answers(target, expression="check"), {"app.filter_name": "ruled_out"}
-        )
+        self.assertEqual(result.answers(target, expression="check"), {"app.filter_name": "unknown"})
         for old in (True, False):
             self.assertNotIn((target, "app.Check.__call__"), result.obligations(old=old))
 
@@ -892,7 +890,7 @@ def initialize(): return configure(debug=Plain())
         self.assertIn((target, "engine.Render.label"), result.obligations())
         self.assertEqual(
             result.answers(target, old=True, expression="render.label"),
-            {"engine.configure": "ruled_out"},
+            {"engine.configure": "unknown"},
         )
         self.assertEqual(
             result.answers(target, expression="render.label"), {"engine.configure": "covered"}
