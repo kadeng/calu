@@ -1,6 +1,6 @@
 """Compare Python docstrings with declarations without importing the checked code.
 
-The tests read the client, tools and tests below this directory's parent.
+The tests read the client, tools, examples and tests below this directory's parent.
 They inspect real declarations, leaving example programs in strings alone.
 Reviewers still decide whether a description is useful and true.
 """
@@ -40,7 +40,7 @@ class Contracts(unittest.TestCase):
         Report file, line and the mismatched names on failure. Only the source
         text is parsed, so this test doesn't start workers or execute fixtures.
         """
-        for directory in ("python", "tests", "tools"):
+        for directory in ("python", "tests", "tools", "examples"):
             for path in sorted((ROOT / directory).rglob("*.py")):
                 if path.is_symlink():
                     continue

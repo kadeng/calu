@@ -341,6 +341,7 @@ impl View {
                         || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
                         || a.decorator_keywords != b.decorator_keywords
+                        || a.constructor_fields != b.constructor_fields
                         || a.callback_tables != b.callback_tables
                         || a.types != b.types
                         || a.type_bounds != b.type_bounds
@@ -367,7 +368,7 @@ impl View {
                                 && transfers::mentions(&s.args[0], &self.role_names)
                             || s.kind == SiteKind::Call
                                 && !s.args.is_empty()
-                                && self.transfer_names.contains(last(&s.expr))
+                                && self.transfer_names.contains(calls::spelling(&s.expr))
                     };
                     // Witnesses store site indices. Byte offsets and lines
                     // come from the queried file, so blank lines can move.
@@ -762,12 +763,24 @@ impl View {
     /// - `s`: Site belonging to this file and owner table.
     ///
     /// Returns:
-    /// JSON with the owner, file hash, byte range and inclusive one-based lines.
+    /// JSON with the owner, file hash, byte range, inclusive one-based lines
+    /// and zero-based UTF-8 byte columns. The end column is just past the use.
+    /// The range distinguishes calls with the same starting line or receiver.
     fn location(&self, path: &str, s: &Site) -> Value {
         let f = &self.files[path];
         let line = |offset| f.facts.newlines.partition_point(|n| *n < offset) + 1;
+        let first = line(s.start);
+        let last = line(s.end.saturating_sub(1));
+        let line_start = |n: usize| {
+            if n == 1 {
+                0
+            } else {
+                f.facts.newlines[n - 2] + 1
+            }
+        };
         let mut location = json!({"path":path,"content_hash":f.hash,"start":s.start,"end":s.end,
-            "line":line(s.start),"end_line":line(s.end.saturating_sub(1)),
+            "line":first,"column":s.start-line_start(first),
+            "end_line":last,"end_column":s.end-line_start(last),
             "owner":join(&f.module,&f.facts.units[s.owner].name)});
         if s.owner == 0
             && let Some(unit) = f
@@ -1242,6 +1255,8 @@ impl View {
             SiteKind::Alias | SiteKind::Import | SiteKind::NameInText | SiteKind::Text
         ) {
             self.expand(&relative(f, path, &s.expr))
+        } else if s.kind == SiteKind::Call && s.access != Access::Path {
+            self.callee(f, scope, &s.expr)
         } else {
             self.resolve_name(f, scope, &s.expr, s.access == Access::Path)
         }
@@ -1835,6 +1850,20 @@ impl View {
                 if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
                     continue;
                 }
+                // Only filter indirect calls to an ordinary class. A value
+                // declared as type[Base] might be a subclass with a different
+                // signature. An explicit class alias is useful evidence even
+                // when an edit made the call invalid.
+                if path.ends_with(".py")
+                    && !calls::accepts(unit, s)
+                    && last(&s.expr) != "cls"
+                    && types.iter().all(|t| {
+                        !classes.contains(t.as_str()) && !matches!(last(bare(t)), "type" | "Type")
+                    })
+                    && classes.iter().all(|c| self.plain_constructor(c))
+                {
+                    continue;
+                }
                 if types.iter().any(|t| {
                     t == &format!("type[{class}]")
                         || t == &format!("Type[{class}]")
@@ -1846,8 +1875,8 @@ impl View {
                 }
             } else if ctor
                 && s.kind == SiteKind::Call
-                && names.contains(last(&s.expr))
-                && last(&s.expr) != m
+                && names.contains(calls::spelling(&s.expr))
+                && calls::spelling(&s.expr) != m
                 && !self.defs.contains_key(&direct)
             {
                 kind = SiteKind::Construct;

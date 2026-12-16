@@ -10,6 +10,80 @@ from scenario import Scenario
 class Values(Scenario):
     """Guard against exclusions that are only true of one possible value."""
 
+    def test_parameterized_constructors(self):
+        """Follow a class subscription through an import, a call, and the result's method."""
+        files = {
+            "model.py": """from typing import Generic, Protocol, TypeVar
+class Receiver(Protocol):
+    def note(self, text: str) -> None: ...
+class Listener:
+    def note(self, text: str) -> None: pass
+class Queue[T]:
+    def __init__(self, listener: Receiver): self.sink = listener
+    def put(self, value: T): self.sink.note(str(value))
+T = TypeVar('T')
+class Box(Generic[T]):
+    def __init__(self, value: T): self.value = value
+    def put(self, value: T): self.value = value
+""",
+            "app.py": """import model
+from model import Queue as Work, Listener
+
+def build():
+    work = Work[dict[str, model.Box[int]]](Listener())
+    work.put({})
+    box = model.Box[int](1)
+    box.put(2)
+    return work
+""",
+        }
+        queue, box = "model.Queue.__init__", "model.Box.__init__"
+        listener, contract = "model.Listener.note", "model.Receiver.note"
+        edits = {"app.py": files["app.py"].replace("(Listener())", "(other)")}
+        r = self.compare(
+            files,
+            edits,
+            [queue, box, "model.Queue.put", "model.Box.put", listener],
+            inspect=["app.build"],
+        )
+        for old in (True, False):
+            for target, expr in [
+                (queue, "Work[dict[str, model.Box[int]]]"),
+                (box, "model.Box[int]"),
+            ]:
+                (site,) = r.sites(target, old=old, kind="construct", expression=expr)
+                self.assertEqual(site["answer"], "reaches")
+                self.assertEqual(site["owner"], "app.build")
+            for target, expr in [("model.Queue.put", "work.put"), ("model.Box.put", "box.put")]:
+                self.assertEqual(
+                    r.answers(target, expression=expr, old=old), {"app.build": "reaches"}
+                )
+        self.assertIn((listener, contract), r.obligations(old=True))
+        self.assertNotIn((listener, contract), r.obligations())
+        self.assertIn(
+            (listener, contract),
+            {(o["implementation"], o["declaration"]) for o in r.diff["removed_obligations"]},
+        )
+        definition_ids = {
+            d["id"] for c in r.callees["app.build"]["callees"] for d in c["definitions"]
+        }
+        self.assertTrue(
+            {"model.Queue", "model.Box", "model.Queue.put", "model.Box.put"} <= definition_ids
+        )
+
+    def test_class_subscription_hook(self):
+        """A class can supply another callable for C[T]. Keep its construction uncertain."""
+        before = """class Factory[T]:
+    def __class_getitem__(cls, ty): return alternate
+    def __init__(self): pass
+def make(): return Factory[int]()
+"""
+        target = "app.Factory.__init__"
+        r = self.compare(
+            {"app.py": before}, {"app.py": before.replace("pass", "self.ready = True")}, [target]
+        )
+        self.assertEqual(r.answers(target, kind="construct"), {"app.make": "unknown"})
+
     def test_value_call_candidates(self):
         """Recognize ordinary calls without losing shadowed names or callable properties."""
         source = """from typing import Any
@@ -65,6 +139,32 @@ def main(f):
             {"app.py": source}, {"app.py": source.replace("pass", "return 1")}, [target]
         )
         self.assert_calls(r, target, [("app.main", "unknown")] * 3)
+
+    def test_constructor_arity(self):
+        """Keep explicit class evidence, metaclasses, spreads and compatible factories."""
+        source = """class Pair:
+    def __init__(self, a, b): pass
+class Special(metaclass=Factory):
+    def __init__(self, a, b): pass
+def invoke(make, args, cls: type[Pair]):
+    make()
+    make(1)
+    make(1, b=2)
+    make(*args)
+    cls()
+    Alias = Pair
+    Alias()
+"""
+        pair, special = "app.Pair.__init__", "app.Special.__init__"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("a, b", "a, b=0")}, [pair, special]
+        )
+        for old, factories in [(True, 2), (False, 3)]:
+            self.assertCountEqual(
+                [s["expression"] for s in r.sites(pair, old=old, kind="construct")],
+                ["cls", "Alias"] + ["make"] * factories,
+            )
+            self.assertEqual(len(r.sites(special, old=old, expression="make")), 4)
 
     def test_construction_through_values(self):
         """Calling an ordinary instance differs from invoking a factory or a class value."""

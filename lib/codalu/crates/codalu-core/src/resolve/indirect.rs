@@ -76,16 +76,21 @@ impl Indirect {
         if view.defs.keys().any(|id| id.ends_with(".__post_init__")) {
             for class in view.bases.keys() {
                 if let Some(target) = view.member(class, "__post_init__")
-                    && let Some(definite) = generated_post_init(view, class)
+                    && let Some((base, options)) = generated_initializer(view, class)
+                    && view.member(&base, "__post_init__").is_some()
                 {
                     result
                         .bindings
                         .entry(format!("{class}().__post_init__"))
                         .or_default()
                         .insert(target.clone());
-                    result
-                        .hooks
-                        .insert(class.clone(), Hook { target, definite });
+                    result.hooks.insert(
+                        class.clone(),
+                        Hook {
+                            target,
+                            definite: options.definite,
+                        },
+                    );
                 }
             }
         }
@@ -124,46 +129,67 @@ impl Indirect {
     }
 }
 
-/// Check whether the effective initializer could call the class's post-init hook.
-/// A generated initializer can be inherited. It only calls the hook if the hook
-/// existed when that initializer was generated. An explicit initializer owns
-/// its calls and must be searched in its own body.
+/// Constructor options which affect how arguments reach annotated fields.
+pub(super) struct Dataclass {
+    /// Whether the decorator can generate an initializer.
+    pub init: bool,
+    /// Whether fields default to requiring a named argument.
+    pub keyword_only: bool,
+    /// Whether no unknown option or second decorator can change the initializer.
+    pub definite: bool,
+}
+
+/// Identify a standard dataclass decorator through imports in this view.
 ///
 /// Args:
 /// - `view`: Linked class and decorator definitions.
-/// - `class`: Constructed class with an indexed post-init method.
+/// - `class`: Qualified class ID to inspect, without walking its bases.
 ///
 /// Returns:
-/// Some(true) for a known generated call, Some(false) for a possible one,
-/// or None when no such call is evident.
-fn generated_post_init(view: &View, class: &str) -> Option<bool> {
+/// Options for a recognized dataclass, or None for an unrelated class.
+pub(super) fn dataclass(view: &View, class: &str) -> Option<Dataclass> {
+    let (path, index) = view.defs.get(class)?;
+    let file = &view.files[path];
+    let unit = &file.facts.units[*index];
+    for decorator in &unit.decorators {
+        let id = view.resolve(file, parent(&unit.name), decorator);
+        if view.library_name(&id) != Some("dataclasses.dataclass") {
+            continue;
+        }
+        let options = file
+            .facts
+            .decorator_keywords
+            .get(&(unit.name.clone(), decorator.clone()));
+        let init = options.and_then(|k| k.get("init")).map(String::as_str);
+        return Some(Dataclass {
+            init: init != Some("False"),
+            keyword_only: options.is_some_and(|k| k.get("kw_only").is_some_and(|v| v == "True")),
+            definite: matches!(init, None | Some("True"))
+                && !options.is_some_and(|k| k.contains_key(""))
+                && unit.decorators.len() == 1,
+        });
+    }
+    None
+}
+
+/// Find the class supplying a generated constructor, including inherited ones.
+/// A written initializer takes precedence over a generated one on a base.
+///
+/// Args:
+/// - `view`: Linked definitions and class lookup order.
+/// - `class`: Qualified ID of the class being constructed.
+///
+/// Returns:
+/// The generating class and its options, or None for a custom or unknown initializer.
+pub(super) fn generated_initializer(view: &View, class: &str) -> Option<(String, Dataclass)> {
     for base in view.ancestors(class) {
         if view.defs.contains_key(&join(&base, "__init__")) {
             return None;
         }
-        let Some((path, index)) = view.defs.get(&base) else {
-            continue;
-        };
-        let file = &view.files[path];
-        let unit = &file.facts.units[*index];
-        for decorator in &unit.decorators {
-            let id = view.resolve(file, parent(&unit.name), decorator);
-            if view.library_name(&id) != Some("dataclasses.dataclass") {
-                continue;
-            }
-            let options = file
-                .facts
-                .decorator_keywords
-                .get(&(unit.name.clone(), decorator.clone()));
-            let init = options.and_then(|k| k.get("init")).map(String::as_str);
-            if init == Some("False") {
-                continue;
-            }
-            view.member(&base, "__post_init__")?;
-            let definite = matches!(init, None | Some("True"))
-                && !options.is_some_and(|k| k.contains_key(""))
-                && unit.decorators.len() == 1;
-            return Some(definite);
+        if let Some(options) = dataclass(view, &base)
+            && options.init
+        {
+            return Some((base, options));
         }
     }
     None

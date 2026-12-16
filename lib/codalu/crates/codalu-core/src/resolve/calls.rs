@@ -4,7 +4,19 @@
 //! arguments and the callee's binding before looking up `__call__`.
 //! An imported spelling can be shadowed, and a `Callable` can be a class.
 
-use super::{File, Site, Unit, View, bare, last, python_builtin};
+use super::{File, Site, Unit, View, bare, last, parent, python_builtin, types};
+
+/// Find the spelling to use when looking for calls to a generic class.
+/// A subscription is only a candidate. It might read a callback from a table.
+///
+/// Args:
+/// - `expr`: Callee expression as recorded by an adapter.
+///
+/// Returns:
+/// Final component of the unsubscripted name, or the ordinary call spelling.
+pub(super) fn spelling(expr: &str) -> &str {
+    last(types::generic(expr).map_or(expr, |(name, _)| name))
+}
 
 /// Check whether an implicit call fits at least one possible signature.
 /// An unbounded signature or a spread argument keeps the call in scope.
@@ -141,6 +153,62 @@ fn standard(name: &str) -> bool {
 }
 
 impl View {
+    /// Check whether an indirect constructor call can use its written arity.
+    /// A decorator, custom metaclass or unresolved base might change the
+    /// arguments before the initializer sees them.
+    ///
+    /// Args:
+    /// - `class`: Qualified Python class whose initializer could run.
+    ///
+    /// Returns:
+    /// True only for a known, unwrapped hierarchy with ordinary class calls.
+    pub(super) fn plain_constructor(&self, class: &str) -> bool {
+        self.linearizations.get(class).is_some_and(|order| {
+            order.iter().all(|c| {
+                matches!(c.as_str(), "object" | "builtins.object" | "typing.Generic")
+                    || self.unit(c).is_some_and(|u| {
+                        u.decorators.is_empty() && !u.signature.contains("metaclass")
+                    })
+            })
+        })
+    }
+
+    /// Resolve a call to a Python generic such as `Queue[str]()`.
+    /// A class subscription can run custom code, so require a declared
+    /// generic and decline classes with a known subscription hook or metaclass.
+    ///
+    /// Args:
+    /// - `f`: Calling file, which determines how to resolve aliases.
+    /// - `scope`: File-local lexical scope of the call.
+    /// - `expr`: Callee expression, without the argument list.
+    ///
+    /// Returns:
+    /// Qualified class ID for an ordinary specialization, otherwise the
+    /// result of looking up the whole expression, possibly unresolved.
+    pub(super) fn callee(&self, f: &File, scope: &str, expr: &str) -> String {
+        if expr.ends_with(']')
+            && let Some((base, _)) = types::generic(expr)
+        {
+            let id = self.resolve(f, scope, base);
+            if let Some((path, index)) = self.defs.get(&id)
+                && (path.ends_with(".py") || path.ends_with(".pyi"))
+                && self.bases.contains_key(&id)
+            {
+                let facts = &self.files[path].facts;
+                let unit = &facts.units[*index];
+                let generic = facts.type_bounds.keys().any(|k| parent(k) == unit.name)
+                    || self.ancestors(&id).iter().any(|c| c == "typing.Generic");
+                if generic
+                    && !unit.signature.contains("metaclass")
+                    && self.member(&id, "__class_getitem__").is_none()
+                {
+                    return id;
+                }
+            }
+        }
+        self.resolve(f, scope, expr)
+    }
+
     /// Recognize a call to a standard Python function. For example a
     /// parameter named `len` may be a project functor, even if no function
     /// by that name is defined here.

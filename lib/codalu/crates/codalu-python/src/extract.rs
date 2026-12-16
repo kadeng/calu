@@ -8,7 +8,7 @@
 //! Keep imports and uncertain expressions as spellings. Resolving them needs
 //! the rest of the checkout and may give different answers after an edit.
 
-use codalu_core::{Facts, LintKind, Scope, SiteKind, Unit, join};
+use codalu_core::{ConstructorField, Facts, LintKind, Scope, SiteKind, Unit, join};
 use ruff_python_ast::{
     self as ast, Expr, ExprContext, Stmt,
     visitor::{self, Visitor},
@@ -301,6 +301,62 @@ impl<'s> Collector<'s> {
             self.visit_expr(e);
         }
     }
+    /// Remember an annotated field for a possible dataclass initializer.
+    /// Preserve declaration order and explicit constructor options. A
+    /// dataclasses.field call describes the default, not the stored value.
+    ///
+    /// Args:
+    /// - `name`: Simple field name in a decorated class.
+    /// - `annotation`: Field annotation as written in this file.
+    /// - `value`: Initializer expression, if one was supplied.
+    ///
+    /// Returns:
+    /// Default value expression for transfer analysis. A factory contributes
+    /// the result of calling it without arguments. No default yields None.
+    fn constructor_field(
+        &mut self,
+        name: &str,
+        annotation: &str,
+        value: Option<&Expr>,
+    ) -> Option<String> {
+        let mut field = ConstructorField {
+            name: name.into(),
+            annotation: annotation.into(),
+            init: true,
+            keyword_only: None,
+        };
+        let mut default = value.map(|v| self.src(v).to_owned());
+        if let Some(Expr::Call(call)) = value {
+            let callee = self.access(&call.func);
+            let (head, suffix) = callee.split_once('.').unwrap_or((&callee, ""));
+            if self
+                .f
+                .imports
+                .get(head)
+                .is_some_and(|path| join(path, suffix) == "dataclasses.field")
+            {
+                default = None;
+                for keyword in &call.arguments.keywords {
+                    let value = self.src(&keyword.value);
+                    match keyword.arg.as_ref().map(|n| n.as_str()) {
+                        Some("default") => default = Some(value.into()),
+                        Some("default_factory") => default = Some(format!("{value}()")),
+                        Some("init") => field.init = value != "False",
+                        Some("kw_only") => field.keyword_only = Some(value == "True"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let class = &self.f.units[self.scope].name;
+        self.f
+            .constructor_fields
+            .entry(class.clone())
+            .or_default()
+            .push(field);
+        default
+    }
+
     /// Associate a binding with the evidence available at assignment time.
     /// Keep fields assigned through `self` visible to other methods and retain
     /// the original scope for resolving their values. Record explicit claims
@@ -372,9 +428,18 @@ impl<'s> Collector<'s> {
         }
         if let Some(a) = annotation {
             self.f.bind(key.clone(), self.src(a).into());
-            if let Some(v) = source {
+            let class = &self.f.units[self.scope];
+            let initial = if class.kind == "class"
+                && !class.decorators.is_empty()
+                && matches!(t, Expr::Name(_))
+            {
+                self.constructor_field(dest, self.src(a), value)
+            } else {
+                source.map(str::to_owned)
+            };
+            if let Some(v) = initial {
                 self.f.claims.insert(key.clone(), a.start().to_u32());
-                self.site(t, SiteKind::Assign, v, vec![self.src(a).into()]);
+                self.site(t, SiteKind::Assign, &v, vec![self.src(a).into()]);
             }
         }
         if let Some(v) = source {
@@ -802,10 +867,16 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .collect();
                 self.site(e, SiteKind::Call, fun, args);
                 if let Expr::Subscript(subscript) = c.func.as_ref() {
-                    let table = self.src(subscript.value.as_ref());
+                    // Queue[str]() and handlers[key]() have the same syntax.
+                    // Index the base so a class lookup can find the first one.
+                    let base = self.access(&subscript.value);
+                    let index = self.f.sites.len() - 1;
                     self.f
-                        .indexed_calls
-                        .push((self.f.sites.len() - 1, table.into()));
+                        .uses
+                        .entry(codalu_core::resolve::last(&base).into())
+                        .or_default()
+                        .push(index as u32);
+                    self.f.indexed_calls.push((index, base));
                 }
                 if fun == "isinstance"
                     && let [value, ty] = c.arguments.args.as_slice()

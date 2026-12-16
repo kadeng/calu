@@ -68,8 +68,15 @@ def main():
     modules = [f"calu.{mod}" for group in suites.values() for mod in group]
     sources = ["src/" + m.replace(".", "/") + ".py" for m in modules]
     if options.expanded:
-        # The tests import ContextBuilder through the package's public name.
-        sources.extend(["src/calu/context/__init__.py", "src/calu/lazy.py"])
+        # These tests import ContextBuilder and SearchIndex through package
+        # exports. Omitting either initializer removes part of the call path.
+        sources.extend(
+            [
+                "src/calu/context/__init__.py",
+                "src/calu/lazy.py",
+                "src/calu/refindex/__init__.py",
+            ]
+        )
     for path in tests + sources:
         if not (root / path).is_file():
             parser.error(f"missing {root / path}")
@@ -96,7 +103,10 @@ def main():
             print("The indexed sources changed during the test run.")
             return 1
         calls = [
-            e for e in edges if e["target"].startswith(targets) and e["owner"].startswith(callers)
+            e
+            for e in edges
+            if e["target"].startswith(targets)
+            and (e["owner"].startswith(callers) or e["owner"] + "." in callers)
         ]
         counts = Counter()
         missed = []
@@ -108,7 +118,10 @@ def main():
         print(f"{len(calls)} observed calls to {len({e['target'] for e in calls})} targets")
         print(f"{dict(counts)}, {len(missed)} unexplained")
         for edge in missed:
-            print(f"{edge['owner']} line {edge['line']} -> {edge['target']}")
+            location = f"{edge['owner']} line {edge['line']}"
+            if "column" in edge:
+                location += f" column {edge['column']}"
+            print(f"{location} -> {edge['target']}")
         return int(not calls or bool(missed))
 
 

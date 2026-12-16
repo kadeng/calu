@@ -746,7 +746,16 @@ impl Server {
                     if !v.files[path].review {
                         continue;
                     }
-                    sites.push(json!({"view":id,"path":path,"content_hash":v.files[path].hash,"owner":owner,"target":observed,"answer":"reaches","kind":"trace","reason":"observed during a test run","line":observation["line"]}));
+                    let mut site = json!({"view":id,"path":path,"content_hash":v.files[path].hash,
+                        "owner":owner,"target":observed,"answer":"reaches","kind":"trace",
+                        "reason":"observed during a test run","line":observation["line"],
+                        "end_line":observation["line"]});
+                    for field in ["column", "end_line", "end_column"] {
+                        if let Some(value) = observation.get(field) {
+                            site[field] = value.clone();
+                        }
+                    }
+                    sites.push(site);
                     *counts.entry("reaches".into()).or_insert(0) += 1;
                 }
                 let mut causes = Map::new();

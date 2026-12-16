@@ -69,6 +69,20 @@ pub struct Unit {
     pub hash: String,
 }
 
+/// An annotated class field that might contribute to a generated constructor.
+/// A decorator is resolved only after linking imports in the whole view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstructorField {
+    /// Field name, also used by keyword arguments and subclass overrides.
+    pub name: String,
+    /// Annotation as written, including any InitVar or ClassVar wrapper.
+    pub annotation: String,
+    /// False for a field explicitly excluded from the generated signature.
+    pub init: bool,
+    /// Explicit keyword-only setting, or None to inherit the class default.
+    pub keyword_only: Option<bool>,
+}
+
 /// Index into the owning file. A lambda can introduce parameters without
 /// becoming a review unit of its own.
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
@@ -257,6 +271,9 @@ pub struct Facts {
     /// Class and decorator spellings to keyword arguments. An empty keyword
     /// means the decorator received a dictionary of options via **kwargs.
     pub decorator_keywords: BTreeMap<(String, String), BTreeMap<String, String>>,
+    /// Annotated fields of decorated classes in source order. Only classes
+    /// with a recognized constructor generator supply signature evidence.
+    pub constructor_fields: BTreeMap<String, Vec<ConstructorField>>,
     /// Module-level literal tables, with the key and callback spellings of
     /// each named entry. A mutation can change the target after registration.
     pub callback_tables: BTreeMap<String, Vec<(String, String)>>,

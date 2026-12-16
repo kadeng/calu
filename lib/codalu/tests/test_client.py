@@ -37,13 +37,77 @@ class ClientTests(unittest.TestCase):
         exec(compile(source, str(path), "exec"), namespace)
         with codalu.observations(self.root, view) as edges:
             namespace["sync"]()
-        self.assertEqual(edges, [dict(view=view, owner="app.sync", target="app.save", line=2)])
+        (observed,) = edges
+        self.assertEqual(
+            {k: observed[k] for k in ("view", "owner", "target", "line")},
+            dict(view=view, owner="app.sync", target="app.save", line=2),
+        )
         self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
         reply = self.call("impact", view=view, targets=["app.save"], observations=edges)
         self.assertEqual(reply["counts"], {"reaches": 2})
+        recorded = next(s for s in reply["sites"] if s["kind"] == "trace")
+        self.assertEqual(recorded.get("column"), observed.get("column"))
+        self.assertEqual(recorded["line"], recorded["end_line"])
         new = self.call("view", base=view, files={"app.py": source + "\n"})["view"]
         with self.assertRaises(ValueError):
             self.call("impact", view=new, targets=["app.save"], observations=edges)
+
+    def test_trace_needs_actual_review_or_a_witness(self):
+        """Trace a protocol call supplied by this test, outside the indexed project.
+
+        The temporary module contains no evidence for the pair. A non-review
+        row must fail the independent trace check. Repeat with an indexed use
+        so the very same dispatch can be explained by a live obligation.
+        """
+        path = self.root / "app.py"
+        source = (
+            "from typing import Protocol\n"
+            "class Drawable(Protocol):\n    def draw(self): ...\n"
+            "class Circle:\n    def draw(self): pass\n"
+            "def render(d: Drawable): d.draw()\n"
+        )
+        for suffix, expected in [("", None), ("render(Circle())\n", "covered")]:
+            path.write_text(source + suffix)
+            view = self.call("open", root=str(self.root))["view"]
+            namespace = {}
+            exec(compile(source + suffix, str(path), "exec"), namespace)
+            with codalu.observations(self.root, view) as edges:
+                namespace["render"](namespace["Circle"]())
+            (edge,) = edges
+            self.assertEqual(edge["owner"], "app.render")
+            self.assertEqual(
+                list(codalu.compare_observations(self.worker, view, edges)), [(edge, expected)]
+            )
+
+    def test_trace_separates_calls_on_one_line(self):
+        """Run a module with repeated calls after a multibyte character.
+
+        The temporary program calls a project decorator and the same function
+        twice. Check the byte columns where available. Simulate a bad exclusion
+        at one position to exercise the comparator independently of dispatch.
+        """
+        path = self.root / "app.py"
+        line = "é = save(), save()"
+        source = "def wrap(f): return f\n@wrap\ndef save(): pass\n" + line + "\n"
+        path.write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        with codalu.observations(self.root, view) as edges:
+            exec(compile(source, str(path), "exec"), {})
+        self.assertEqual({e["target"] for e in edges}, {"app.wrap", "app.save"})
+        self.assertEqual({e["owner"] for e in edges}, {"app"})
+        self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
+        calls = [e for e in edges if e["target"] == "app.save"]
+        sites = self.call("impact", view=view, targets=["app.save"])["sites"]
+        offsets = [line.encode().index(b"save"), line.encode().rindex(b"save")]
+        self.assertEqual([s["column"] for s in sites], offsets)
+        if "column" in calls[0]:
+            self.assertEqual([e["column"] for e in calls], offsets)
+        bad = [dict(sites[0], answer="unknown"), dict(sites[1], answer="ruled_out", review=False)]
+        self.assertEqual(
+            codalu._trace_answer(dict(line=4, column=offsets[0]), bad, set()), "unknown"
+        )
+        self.assertIsNone(codalu._trace_answer(dict(line=4, column=offsets[1]), bad, set()))
+        self.assertIsNone(codalu._trace_answer(dict(line=4), bad, set()))
 
     def test_trace_ignores_config_locations(self):
         """A Hydra reference is useful for review but can't explain a Python call."""

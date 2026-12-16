@@ -385,7 +385,11 @@ impl<'a> Lookup<'a> {
         }
         let call = suffix(e, '(', ')');
         let name = call.map_or(e, |p| p.0).trim_end_matches(['?', '.']);
-        let resolved = self.view.resolve(f, scope, name);
+        let resolved = if call.is_some() {
+            self.view.callee(f, scope, name)
+        } else {
+            self.view.resolve(f, scope, name)
+        };
         if let Some((_, args)) = call
             && matches!(
                 resolved.as_str(),

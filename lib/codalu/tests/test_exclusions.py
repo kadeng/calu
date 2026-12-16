@@ -17,6 +17,55 @@ class Circle:
 class StructuralDispatch(Scenario):
     """Distinguish an unwitnessed hand-over from an impossible dispatch."""
 
+    def test_dataclass_keeps_the_last_witness(self):
+        """Removing a direct call leaves the transfer through Frame's generated initializer."""
+        after = (
+            DRAWABLE
+            + """from dataclasses import dataclass
+@dataclass
+class Frame:
+    item: Drawable
+def show(d: Drawable): d.draw()
+def render(f: Frame): f.item.draw()
+def main(): render(Frame(Circle()))
+"""
+        )
+        target = "m.Circle.draw"
+        r = self.compare({"m.py": after + "show(Circle())\n"}, {"m.py": after}, [target])
+        self.assertEqual(r.diff["removed_obligations"], [])
+        for old, count in [(True, 2), (False, 1)]:
+            (obligation,) = r.bindings[old]["obligations"]
+            self.assertEqual(obligation["implementation"], target)
+            self.assertEqual(obligation["declaration"], "m.Drawable.draw")
+            self.assertEqual(len(obligation["witnesses"]), count)
+            self.assertEqual(
+                r.answers(target, old=old, kind="call"),
+                {"m.show": "covered", "m.render": "covered"},
+            )
+
+    def test_generated_fields_and_factory(self):
+        """Use inherited and keyword-only fields, then switch to a default factory.
+
+        An excluded field mustn't consume the first positional argument.
+        """
+        common = (
+            DRAWABLE
+            + """from dataclasses import dataclass as record, field
+@record
+class Base:
+    unused: int = field(init=False)
+    name: str
+@record
+class Frame(Base):
+"""
+        )
+        before = common + "    item: Drawable = field(kw_only=True)\nFrame('a', item=Circle())\n"
+        after = common + "    item: Drawable = field(default_factory=Circle)\nFrame('a')\n"
+        target = "m.Circle.draw"
+        r = self.compare({"m.py": before}, {"m.py": after}, [target])
+        for old in (True, False):
+            self.assertEqual(r.obligations(old=old), {(target, "m.Drawable.draw")})
+
     def test_indirect_inputs(self):
         """Generated constructors, untyped receivers and aliases can supply a protocol."""
         for code, expr in [

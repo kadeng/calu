@@ -110,6 +110,15 @@ struct Observation {
     target: String,
     /// One-based caller line where the trace observed the invocation.
     line: usize,
+    /// Zero-based UTF-8 byte column, if the runtime supplies source positions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    column: Option<usize>,
+    /// Last one-based line in the runtime expression, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_line: Option<usize>,
+    /// Exclusive zero-based UTF-8 byte column on the last line, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end_column: Option<usize>,
 }
 
 /// The method name determines the shape of `params`. Opening or deriving a
