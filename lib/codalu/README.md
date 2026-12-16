@@ -121,6 +121,31 @@ Some calls depend on conventions a parser alone won't tell you about.
   These matches stay `unknown` because a name doesn't prove which extension
   Python loaded or what it registered.
 
+### Rust traits, macros and attributes
+
+A search for `fmt` won't find `println!("{key}")`. For an explicit
+`impl Display for Key`, look under `bindings` for the obligation to
+`std.fmt.Display.fmt`. A `Debug` implementation on the same type
+gets a separate entry. The same rule applies to common operators,
+iteration, copying, conversions and `Drop`. An explicit
+`Future::poll` can do arbitrary work. Codalu reports its trait contract
+and looks for code that awaits a value of that type.
+
+Look for these cases in `impact`.
+
+- A field marked `#[serde(deserialize_with = "decimal_text")]` can call
+  `decimal_text`. Codalu reports a possible macro use owned by the
+  enclosing struct or enum. It also recognizes Serde's `default`,
+  `serialize_with`, `skip_serializing_if` and `with` paths.
+- A literal `#[path = "../helpers.rs"] mod support;` can redirect
+  `support::read()` to a file named `helpers.rs`. The file needs to be
+  in the indexed roots. A missing file gives a coverage gap.
+- `include_bytes!("parser.rs")` can depend on every byte of the file.
+  The site is an `include`, marked `unknown`. Codalu recognizes literal
+  paths in `include!`, `include_str!` and `include_bytes!`. A computed
+  `include!` path gives a gap because the generated source could contain
+  more callers.
+
 ### Configuration files
 
 A Hydra YAML entry such as the following can select a class without a
@@ -190,7 +215,11 @@ its project name if it differs from the directory. Codalu changes hyphens
 to underscores when matching a Rust import. When both `lib.rs` and
 `main.rs` are present, the library keeps the `crate` prefix and the binary
 uses `binary`. A Rust file `tests/check.rs` under a declared test root
-uses `tests.check`. In a Python extension project, set `judgement` to
+uses `tests.check`. Check `#[path]` in tests before limiting the source
+roots to `src`. Some tests compile helpers from `examples`. You can omit
+`source_roots` to include those files and keep `test_roots: ["tests"]`.
+
+In a Python extension project, set `judgement` to
 your Python source and test roots if you just want the Python callers.
 That saves you from reading unrelated Rust calls to methods named `new`.
 
@@ -363,7 +392,9 @@ Rust adapters and shows how to test a new one. This checkout also has the
 
 ## Current limits
 
-Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. It pairs
+Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. Glob
+imports, custom build targets, path overrides on inline modules and files
+compiled under more than one module name need particular care. It pairs
 trait implementations with types in the same file. TypeScript resolution
 uses the files in the view and doesn't read package metadata or tsconfig
 paths. A name computed at runtime, an arbitrary wrapper or a callback

@@ -51,6 +51,76 @@ fn identifier(part: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
 
+/// Split a scalar into maximal path or name tokens. Keeping adjacent
+/// components together prevents suffix matches on longer names.
+///
+/// Args:
+/// - `value`: Scalar or raw document to scan.
+///
+/// Returns:
+/// Nonempty slices of the original text in source order.
+fn tokens(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(|c: char| {
+            !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | ':' | '/' | '\\' | '-'))
+        })
+        .map(|s| s.trim_end_matches(['.', ':']))
+        .filter(|s| !s.is_empty())
+}
+
+/// Keep spelling evidence when a config parser can't supply key paths.
+/// Preserve qualified names as a unit so the strict mode can still locate
+/// a real match without admitting all occurrences of its final word.
+///
+/// Args:
+/// - `text`: The malformed configuration as it appears in the new view.
+/// - `cause`: Parser failure or unsupported feature to disclose.
+///
+/// Returns:
+/// Module-owned text and path candidates with a coverage gap. No candidate
+/// in this result can prove that the configuration actually uses a definition.
+pub(super) fn broken(text: &str, cause: String) -> Facts {
+    let mut facts = Facts::new(text);
+    facts.gaps.push(cause);
+    for token in tokens(text) {
+        let offset = token.as_ptr() as usize - text.as_ptr() as usize;
+        let before = facts.sites.len();
+        if token.contains(['.', ':']) {
+            scalar(
+                &mut facts,
+                text,
+                offset..offset + token.len(),
+                token,
+                "",
+                false,
+            );
+        }
+        if facts.sites.len() != before {
+            for site in &mut facts.sites[before..] {
+                if site.kind == SiteKind::NameInText {
+                    site.kind = SiteKind::Text;
+                }
+            }
+            continue;
+        }
+        for word in token
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|s| !s.is_empty())
+        {
+            let start = (word.as_ptr() as usize - text.as_ptr() as usize) as u32;
+            facts.site(
+                0,
+                start,
+                start + word.len() as u32,
+                SiteKind::Text,
+                word,
+                vec![],
+            );
+        }
+    }
+    facts
+}
+
 /// Add candidate sites for one decoded scalar. Look at both keys and values,
 /// including qualified names in larger strings. Do not index individual
 /// components of a longer name. Keep the spelling's exact range when possible,
@@ -94,9 +164,8 @@ pub(super) fn scalar(
             );
         }
     };
-    if source_path(value) {
+    if value.contains(char::is_whitespace) && source_path(value) {
         record(value, SiteKind::SourcePath, &value.replace('\\', "/"));
-        return;
     }
     if lookup && identifier(value) {
         record(value, SiteKind::Lookup, value);
@@ -105,16 +174,12 @@ pub(super) fn scalar(
     if !value.contains(['.', ':']) {
         return;
     }
-    for token in value.split(|c: char| {
-        !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | ':' | '/' | '\\' | '-'))
-    }) {
-        let token = token.trim_end_matches(['.', ':']);
-        if token.is_empty() || !token.contains(['.', ':']) {
+    for token in tokens(value) {
+        if !token.contains(['.', ':']) {
             continue;
         }
         if source_path(token) {
             record(token, SiteKind::SourcePath, &token.replace('\\', "/"));
-            continue;
         }
         let name = token.replace("::", ".").replace(':', ".");
         if name.contains('.') && name.split('.').all(identifier) {
@@ -135,7 +200,7 @@ pub(super) fn scalar(
 pub(super) fn xml(text: &str) -> Facts {
     let doc = match roxmltree::Document::parse(text) {
         Ok(doc) => doc,
-        Err(error) => return Facts::broken(text, error.to_string()),
+        Err(error) => return broken(text, error.to_string()),
     };
     let mut facts = Facts::new(text);
     for node in doc.descendants().filter(|n| n.is_element()) {
@@ -146,7 +211,7 @@ pub(super) fn xml(text: &str) -> Facts {
             .take(129)
             .collect();
         if parts.len() > 128 {
-            return Facts::broken(text, "XML nesting limit exceeded".into());
+            return broken(text, "XML nesting limit exceeded".into());
         }
         parts.reverse();
         let path = parts.join("/");

@@ -1,0 +1,231 @@
+"""Exercise Rust attributes, generated callbacks and embedded file dependencies.
+
+All examples are parsed in disposable checkouts. No procedural macro runs.
+They check that literal evidence survives a change and ambiguous cases stay
+visible to the caller as gaps or uncertain sites.
+"""
+
+from scenario import Scenario
+
+
+class Attributes(Scenario):
+    """Verify uses spelled in macro attributes and their enclosing review units."""
+
+    def test_serde_callbacks(self):
+        """Keep every callback option distinct from a rename of a data field."""
+        src = """fn one() -> i32 { 1 }
+fn skip() {}
+fn write() {}
+fn read() {}
+mod wire { pub fn serialize() {} pub fn deserialize() {} }
+#[derive(Serialize, Deserialize)]
+struct Config {
+    #[serde(default = "one", skip_serializing_if = "skip")]
+    retries: i32,
+    #[serde(serialize_with = "write", deserialize_with = "read")]
+    id: String,
+    #[serde(with = "wire")]
+    data: Vec<u8>,
+    #[serde(rename = "one")]
+    label: String,
+}
+#[derive(Deserialize)]
+enum Mode { Custom { #[serde(default = "one")] attempts: i32 } }
+"""
+        names = ["one", "skip", "write", "read", "wire.serialize", "wire.deserialize"]
+        targets = ["crate." + name for name in names]
+        r = self.compare({"lib.rs": src}, {"lib.rs": src.replace("{ 1 }", "{ 2 }")}, targets)
+        for target in targets:
+            sites = r.sites(target, kind="macro", owner="crate.Config")
+            self.assertEqual(len(sites), 1, (target, sites))
+            self.assertEqual(sites[0]["answer"], "unknown")
+            self.assertIn("serde(", sites[0]["reason"])
+        self.assertTrue(r.sites("crate.one", owner="crate.Mode", answer="unknown"))
+
+    def test_module_redirect(self):
+        """An edit to a path can redirect a caller even when no function body changed."""
+        files = {
+            "main.rs": '#[path = "left.rs"] mod backend;\nfn run(){ backend::read(); }',
+            "left.rs": "pub fn read() {}",
+            "right.rs": "pub fn read() {}",
+        }
+        targets = ["crate.left.read", "crate.right.read"]
+        r = self.compare(files, {"main.rs": files["main.rs"].replace("left", "right")}, targets)
+        for name, old in zip(targets, [True, False], strict=True):
+            self.assertIn(name, r.diff["candidates"])
+            self.assertTrue(r.sites(name, old=old, owner="crate.run", answer="reaches"))
+            self.assertTrue(r.sites(name, old=not old, owner="crate.run", answer="ruled_out"))
+
+    def test_path_into_another_project(self):
+        """Resolve an explicit test helper even without a Cargo dependency."""
+        tgt = "shared::tests.data.read"
+        files = {
+            "shared/tests/data/mod.rs": "pub fn read() {}",
+            "app/tests/load.rs": (
+                '#[path="../../shared/tests/data/mod.rs"] mod sample;\n'
+                "use sample::read;\nfn run(){ read(); }"
+            ),
+        }
+        r = self.compare(
+            files,
+            {"shared/tests/data/mod.rs": "pub fn read() { return; }"},
+            [tgt],
+            settings={
+                "projects": [
+                    {"name": name, "root": name, "source_roots": [], "test_roots": ["tests"]}
+                    for name in ["shared", "app"]
+                ]
+            },
+        )
+        self.assertTrue(r.sites(tgt, owner="app::tests.load.run", answer="reaches"))
+
+    def test_inline_module_path(self):
+        """Nested inline module paths start in the directory of their file module."""
+        tgt = "crate.api.test.stub.send"
+        files = {
+            "lib.rs": "mod api;",
+            "api.rs": 'mod test { #[path="stub.rs"] mod mock; fn run(){ mock::send(); } }',
+            "api/test/stub.rs": "pub fn send() {}",
+        }
+        r = self.compare(files, {"api/test/stub.rs": "pub fn send() { return; }"}, [tgt])
+        self.assertTrue(r.sites(tgt, owner="crate.api.test.run", answer="reaches"))
+
+    def test_missing_module(self):
+        """A missing module path produces a gap which a newly added overlay file can fill."""
+        path = "helpers/stub.rs"
+        tgt = "crate.helpers.stub.run"
+        r = self.compare(
+            {"lib.rs": f'#[path="{path}"] mod backend; fn test() {{ backend::run(); }}'},
+            {path: "pub fn run() {}"},
+            [tgt],
+            gaps=["lib.rs"],
+        )
+        self.assertFalse(r.bindings[False]["coverage_gaps"])
+        self.assertTrue(r.sites(tgt, owner="crate.test", answer="reaches"))
+
+
+class TraitUses(Scenario):
+    """Check inferred obligations where Rust syntax omits the method name."""
+
+    def test_formatting_with_imported_names(self):
+        """Two fmt implementations on one type must keep distinct obligations."""
+        src = """struct Key;
+impl Pretty for Key {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+impl std::fmt::Debug for Key {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+use std::fmt::Display as Pretty;
+fn show(k: Key) { println!("{k}: {k:?}"); }
+"""
+        first, second = "crate.Key.fmt", "crate.Key.fmt#2"
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, [first, second])
+        self.assertIn((first, "std.fmt.Display.fmt"), r.obligations())
+        self.assertIn((second, "std.fmt.Debug.fmt"), r.obligations())
+        for target in (first, second):
+            self.assertFalse(r.sites(target))
+
+    def test_local_trait(self):
+        """A local Clone should still have callers and a project declaration."""
+        src = """trait Clone { fn clone(&self); }
+struct Mark;
+impl Clone for Mark { fn clone(&self) {} }
+fn run(x: Mark) { x.clone(); }
+"""
+        target = "crate.Mark.clone"
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, [target])
+        self.assertIn((target, "crate.Clone.clone"), r.obligations())
+        self.assertNotIn((target, "std.clone.Clone.clone"), r.obligations())
+        self.assertTrue(r.sites(target, owner="crate.run", answer="reaches"))
+
+    def test_operator_and_conversion(self):
+        """Keep arithmetic and fallible conversion obligations without explicit method calls."""
+        src = """use core::ops::Add;
+struct Key(u32);
+impl Add for Key {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
+}
+impl TryFrom<i32> for Key {
+    type Error = ();
+    fn try_from(value: i32) -> Result<Self, ()> { Ok(Key(value as u32)) }
+}
+fn make(a: Key, b: i32) -> Result<Key, ()> { Ok(a + b.try_into()?) }
+"""
+        expected = {
+            "crate.Key.add": "std.ops.Add.add",
+            "crate.Key.try_from": "std.convert.TryFrom.try_from",
+        }
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, list(expected))
+        self.assertTrue(set(expected.items()) <= r.obligations())
+        for name in expected:
+            self.assertFalse(r.sites(name, owner="crate.make"))
+
+    def test_future(self):
+        """Awaiting a declared future can execute its poll body despite the external obligation."""
+        src = """use std::future::Future;
+struct Job;
+impl Future for Job {
+    type Output = ();
+    fn poll(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        std::task::Poll::Ready(())
+    }
+}
+async fn run(job: Job) { job.await; }
+"""
+        target = "crate.Job.poll"
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, [target])
+        self.assertIn((target, "std.future.Future.poll"), r.obligations())
+        self.assertTrue(
+            r.sites(target, kind="implicit", owner="crate.run", answer="reaches"), r.impact
+        )
+
+    def test_external_trait(self):
+        """A known library contract can matter alongside direct calls to the method."""
+        src = """use serde::Serialize;
+struct Amount;
+impl Serialize for Amount {
+    fn serialize(&self) {}
+}
+fn explicit(a: Amount) { a.serialize(); }
+"""
+        target = "crate.Amount.serialize"
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, [target])
+        self.assertIn((target, "serde.Serialize.serialize"), r.obligations())
+        self.assertTrue(r.sites(target, owner="crate.explicit", answer="reaches"))
+
+
+class IncludedFiles(Scenario):
+    """Separate the contents of an embedded file from a reference to a declaration."""
+
+    def test_includes(self):
+        """Both code and data includes depend on a file. Their effects are uncertain."""
+        src = """include!("util.rs");
+const SRC: &str = include_str!("util.rs");
+const DATA: &[u8] = include_bytes!("util.rs");
+"""
+        target = "crate.util.help"
+        r = self.compare(
+            {"src/lib.rs": src, "src/util.rs": "fn help() {}"},
+            {"src/util.rs": "fn help() { return; }"},
+            [target],
+        )
+        self.assertEqual(
+            [s["line"] for s in r.sites(target, kind="include", answer="unknown")], [1, 2, 3]
+        )
+        for site in r.sites(target, kind="include"):
+            self.assertEqual(site["owner"], "crate")
+            self.assertIn("src/util.rs", site["reason"])
+
+    def test_computed_or_missing_code(self):
+        """Flag unresolved code includes, even when another module has the requested name."""
+        src = 'include!(concat!(env!("OUT_DIR"), "/generated.rs"));'
+        r = self.compare(
+            {"lib.rs": src, "model.rs": "pub fn run() {}"},
+            {"lib.rs": 'include!("missing.rs");'},
+            ["crate.model.run"],
+            gaps=["lib.rs"],
+        )
+        self.assertIn("computed", r.bindings[True]["coverage_gaps"][0]["cause"])
+        self.assertIn("not indexed", r.bindings[False]["coverage_gaps"][0]["cause"])

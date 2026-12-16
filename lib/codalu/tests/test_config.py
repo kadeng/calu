@@ -126,6 +126,21 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
         )
         self.assertFalse(r.sites("lib::" + TARGET, path="site/c.xml"))
 
+    def test_qualified_matches_in_broken_text(self):
+        """Retain an exact dotted name while editing, even under the strict short-name policy."""
+        text = f'["get", "other.get", "{TARGET}"'
+        r = self.compare(
+            {PATH: SOURCE, "data.json": text},
+            {"data.json": text + "]"},
+            [TARGET],
+            settings={"config_names": "qualified"},
+            gaps=["data.json"],
+        )
+        (unfinished,) = r.sites(TARGET, path="data.json", old=True)
+        self.assertEqual(unfinished["expression"], TARGET)
+        self.assertEqual(unfinished["answer"], "unknown")
+        self.assertTrue(r.sites(TARGET, path="data.json", answer="reaches"))
+
     def test_broken_and_repaired(self):
         """Expose malformed documents as gaps. Never reuse a previous qualified match as proof."""
         for config, text in [("bad.json", '["' + TARGET + '"'), ("bad.xml", "<job>" + TARGET)]:

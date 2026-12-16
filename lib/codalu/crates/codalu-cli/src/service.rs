@@ -12,6 +12,7 @@
 mod config;
 mod dependencies;
 mod layout;
+mod rust;
 mod yaml;
 use codalu_core::{
     Facts, SiteKind, digest,
@@ -435,7 +436,7 @@ impl Snapshot {
             for (path, cause) in codalu_typescript::link_modules(&mut files) {
                 gaps.push(json!({"path":path,"cause":cause}));
             }
-            layout.link(&mut files, &mut gaps);
+            layout.link(&root, &mut files, &mut gaps);
         }
         let links_complete = gaps.is_empty();
         timings.insert("link", link_start.elapsed().as_micros());

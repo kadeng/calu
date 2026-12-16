@@ -10,7 +10,9 @@
 //! Use one project root per crate. A parse error leaves word hits and a
 //! coverage gap for the current text.
 
+mod attributes;
 mod pyo3;
+mod traits;
 
 use codalu_core::{Access, Facts, Scope, SiteKind, Unit, join};
 use proc_macro2::{Span, TokenTree};
@@ -76,9 +78,11 @@ pub fn extract(source: &str) -> Facts {
         contract: None,
         python_methods: false,
         bases: BTreeMap::new(),
+        implementations: vec![],
     };
     c.visit_file(&file);
     pyo3::constructors(&mut c.f);
+    traits::contracts(&mut c.f, c.implementations);
     for u in &mut c.f.units {
         if u.kind == "class"
             && let Some(mut parents) = c.bases.remove(&u.name)
@@ -102,6 +106,7 @@ struct Collector<'s> {
     contract: Option<String>,
     python_methods: bool,
     bases: BTreeMap<String, Vec<String>>,
+    implementations: Vec<(usize, String, String)>,
 }
 
 /// Read documentation without evaluating attribute expressions.
@@ -151,39 +156,6 @@ fn path_name(p: &ast::Path) -> String {
         .map(|s| id(&s.ident))
         .collect::<Vec<_>>()
         .join(".")
-}
-
-/// Recognize trait contracts with conventional spellings. An unrelated
-/// local trait with the same spelling may also match before linking.
-///
-/// Args:
-/// - `name`: Dotted explicit trait name.
-///
-/// Returns:
-/// Canonical standard-library name, or `None` for other traits.
-fn standard_trait(name: &str) -> Option<&'static str> {
-    Some(
-        match name.trim_start_matches("core.").trim_start_matches("std.") {
-            "Iterator" | "iter.Iterator" => "std.iter.Iterator",
-            "IntoIterator" | "iter.IntoIterator" => "std.iter.IntoIterator",
-            "Drop" | "ops.Drop" => "std.ops.Drop",
-            "Clone" | "clone.Clone" => "std.clone.Clone",
-            "From" | "convert.From" => "std.convert.From",
-            "Into" | "convert.Into" => "std.convert.Into",
-            "Default" | "default.Default" => "std.default.Default",
-            "PartialEq" | "cmp.PartialEq" => "std.cmp.PartialEq",
-            "Ord" | "cmp.Ord" => "std.cmp.Ord",
-            "PartialOrd" | "cmp.PartialOrd" => "std.cmp.PartialOrd",
-            "fmt.Display" => "std.fmt.Display",
-            "fmt.Debug" => "std.fmt.Debug",
-            "ops.Index" => "std.ops.Index",
-            "ops.IndexMut" => "std.ops.IndexMut",
-            "ops.Deref" => "std.ops.Deref",
-            "ops.DerefMut" => "std.ops.DerefMut",
-            "hash.Hash" => "std.hash.Hash",
-            _ => return None,
-        },
-    )
 }
 
 impl<'s> Collector<'s> {
@@ -403,14 +375,6 @@ impl<'s> Collector<'s> {
     ) -> usize {
         let range = span.byte_range();
         let signature = self.source[range.start..end].trim().into();
-        let convention = if kind == "method" {
-            self.contract
-                .as_deref()
-                .and_then(standard_trait)
-                .map(|t| join(t, name.rsplit('.').next().unwrap_or("")))
-        } else {
-            None
-        };
         let index = self.f.define(
             Unit {
                 name,
@@ -420,11 +384,16 @@ impl<'s> Collector<'s> {
                 signature,
                 doc: docs(attrs),
                 bases,
-                convention,
                 ..Default::default()
             },
             self.source,
         );
+        if kind == "method"
+            && let Some(contract) = &self.contract
+        {
+            self.implementations
+                .push((index, self.module.clone(), contract.clone()));
+        }
         pyo3::record(&mut self.f, index, attrs, self.python_methods);
         index
     }
@@ -581,15 +550,22 @@ impl<'s> Collector<'s> {
 
 impl<'a> Visit<'a> for Collector<'_> {
     /// Index an inline module and its nested declarations under their own name.
-    /// External module declarations leave discovery to the checkout reader.
+    /// A literal path on an external module becomes an import for the worker
+    /// to link against the files in its current snapshot.
     ///
     /// Args:
     /// - `x`: Module item with or without an inline body.
     fn visit_item_mod(&mut self, x: &ast::ItemMod) {
+        let name = self.name(&id(&x.ident));
         let Some((_, items)) = &x.content else {
+            attributes::module_file(&mut self.f, self.owner, &self.module, name, &x.attrs);
             return;
         };
-        let name = self.name(&id(&x.ident));
+        if x.attrs.iter().any(|a| a.path().is_ident("path")) {
+            self.f
+                .gaps
+                .push(format!("path override on inline Rust module {name}"));
+        }
         let i = self.declaration(
             x.span(),
             name.clone(),
@@ -631,7 +607,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Named, tuple or unit struct declaration.
     fn visit_item_struct(&mut self, x: &ast::ItemStruct) {
         let name = self.name(&id(&x.ident));
-        self.declaration(
+        let index = self.declaration(
             x.span(),
             name.clone(),
             "class",
@@ -639,7 +615,9 @@ impl<'a> Visit<'a> for Collector<'_> {
             x.span().byte_range().end,
             vec![],
         );
+        attributes::serde(&mut self.f, index, &x.attrs);
         for (i, field) in x.fields.iter().enumerate() {
+            attributes::serde(&mut self.f, index, &field.attrs);
             let n = field.ident.as_ref().map_or_else(|| i.to_string(), id);
             self.f.bind(join(&name, &n), self.ty(&field.ty));
         }
@@ -649,7 +627,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Enum declaration, including any associated data.
     fn visit_item_enum(&mut self, x: &ast::ItemEnum) {
-        self.declaration(
+        let index = self.declaration(
             x.span(),
             self.name(&id(&x.ident)),
             "class",
@@ -657,6 +635,13 @@ impl<'a> Visit<'a> for Collector<'_> {
             x.span().byte_range().end,
             vec![],
         );
+        attributes::serde(&mut self.f, index, &x.attrs);
+        for variant in &x.variants {
+            attributes::serde(&mut self.f, index, &variant.attrs);
+            for field in &variant.fields {
+                attributes::serde(&mut self.f, index, &field.attrs);
+            }
+        }
     }
     /// Index a trait's methods under its name and record supertrait obligations.
     ///
@@ -850,14 +835,49 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.body);
         self.scope = old;
     }
+    /// Retain the operand of an await and the implicit IntoFuture and
+    /// Future operations it can trigger. The operand is still evaluated
+    /// once by the visitor, including calls that created the future.
+    ///
+    /// Args:
+    /// - `x`: Await expression, including its operand.
+    fn visit_expr_await(&mut self, x: &ast::ExprAwait) {
+        let value = self.value(&x.base);
+        for method in ["into_future", "poll"] {
+            self.site(x.span(), SiteKind::Implicit, &join(&value, method), vec![]);
+        }
+        self.visit_expr(&x.base);
+    }
+
     /// Keep word hits inside unexpanded macro inputs for review. Walk
     /// balanced token groups without interpreting the macro language.
     /// Identifiers and literal words are candidates, including inside a
-    /// macro definition. Comments and punctuation supply no names.
+    /// macro definition. A literal include path also names the source file
+    /// whose contents are embedded. A computed code include leaves a gap.
     ///
     /// Args:
     /// - `node`: Invocation or definition in the current review unit.
     fn visit_macro(&mut self, node: &ast::Macro) {
+        let name = path_name(&node.path);
+        let builtin = name
+            .strip_prefix("std.")
+            .or_else(|| name.strip_prefix("core."))
+            .unwrap_or(&name);
+        if matches!(builtin, "include" | "include_str" | "include_bytes") {
+            if let Ok(literal) = node.parse_body::<ast::LitStr>() {
+                self.site(
+                    literal.span(),
+                    SiteKind::Include,
+                    &literal.value(),
+                    vec![builtin.into()],
+                );
+            } else if builtin == "include" {
+                self.f.gaps.push(format!(
+                    "computed Rust include at line {}",
+                    node.span().start().line
+                ));
+            }
+        }
         let mut pending = vec![node.tokens.clone().into_iter()];
         while let Some(tokens) = pending.last_mut() {
             match tokens.next() {

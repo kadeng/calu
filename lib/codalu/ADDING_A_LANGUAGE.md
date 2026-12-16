@@ -214,6 +214,17 @@ for module trees, trait objects, generic bounds and closure scopes. The
 shared transfer pass skips Rust files because explicit trait implementations
 supply the relationship.
 
+Try a crate where a function and a module share a name, and a library
+with both a binary and an integration test. Trace the roots and explicit
+`#[path]` imports through [Rust file linking](crates/codalu-cli/src/service/rust.rs).
+Check that a missing module or a computed `include!` path leaves a gap.
+For `#[serde(default = "one")]`, the only client of `one` might be a
+generated deserializer. [Attribute lookup](crates/codalu-rust/src/attributes.rs)
+keeps the literal as a possible callback. Compare that with a field
+rename, which selects a data key. The [Rust binding tests](tests/test_rust_bindings.py)
+also show why a local trait called `Clone` needs different treatment from
+a standard trait imported under an alias.
+
 ## Cross-language bindings
 
 If a project ships an extension, look at how clients actually import it.
