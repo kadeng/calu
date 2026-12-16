@@ -121,6 +121,13 @@ class ClientTests(unittest.TestCase):
                 self.assertTrue(outline["units"] or outline["coverage_gaps"])
                 self.call("release", view=view)
 
+    def test_package_scan_with_wildcard(self):
+        """Scan attribute spellings even when the project can't resolve wildcard exports."""
+        (self.root / "module.py").write_text("from vendor import *\nobj.save()")
+        self.assertEqual(self.worker.scan_package(self.root, self.root / "cache"), ["save"])
+        project = self.worker.call("open", root=str(self.root))
+        self.assertTrue(any("wildcard" in g["cause"] for g in project["coverage_gaps"]))
+
     def test_package_cache(self):
         """Discard corrupt entries and rescan an equal-size rewrite."""
         cache = self.root / "cache"

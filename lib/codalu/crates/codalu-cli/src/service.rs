@@ -14,7 +14,7 @@ mod layout;
 mod yaml;
 use codalu_core::{
     Facts, SiteKind, digest,
-    resolve::{File, View},
+    resolve::{File, Files, View},
 };
 use rayon::prelude::*;
 use serde_json::{Value as V, json};
@@ -116,7 +116,7 @@ fn dialect(path: &str) -> String {
 ///
 /// Returns:
 /// The indexed file with content identity and any syntax gaps.
-fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool) -> File {
+fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &Pool) -> Arc<File> {
     let hash = digest(data);
     if let Some(old) = old
         && old.hash == hash
@@ -127,7 +127,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
     if !pool.is_empty()
         && let Some(facts) = pool.get(&(dialect(path), hash.clone()))
     {
-        return File {
+        return Arc::new(File {
             module: module(path),
             links: Map::new(),
             star_exports: Map::new(),
@@ -135,7 +135,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
             review,
             facts: facts.clone(),
             hash,
-        };
+        });
     }
     let facts = std::panic::catch_unwind(|| {
         if python {
@@ -156,7 +156,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
         }
     })
     .unwrap_or_else(|_| Facts::broken(&String::from_utf8_lossy(data), "parser panic".into()));
-    File {
+    Arc::new(File {
         module: module(path),
         links: Map::new(),
         star_exports: Map::new(),
@@ -164,7 +164,7 @@ fn parse(path: &str, data: &[u8], old: Option<&File>, review: bool, pool: &Pool)
         review,
         facts: Arc::new(facts),
         hash,
-    }
+    })
 }
 /// Metadata used to decide when a disk read can be skipped. An overlay
 /// has no stamp for an edited path, even if the file exists on disk.
@@ -208,6 +208,10 @@ struct Snapshot {
     settings: V,
     id: String,
     index: Arc<View>,
+    links_complete: bool,
+    /// Digest of each (path, content hash), in the same order as the file map.
+    file_ids: Vec<[u8; 32]>,
+    timings: Map<&'static str, u128>,
     elapsed: u128,
 }
 /// Check a required string parameter before using it.
@@ -224,6 +228,38 @@ fn string<'a>(p: &'a V, key: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("missing string {key}"))
 }
 impl Snapshot {
+    /// Derive the file portion of a view ID in path order. Reuse the individual
+    /// digests of shared files so an edit doesn't need to fetch every content
+    /// hash from memory. A move changes the digest even with identical bytes.
+    ///
+    /// Args:
+    /// - `files`: Sources and dependency declarations after linking.
+    /// - `base`: Optional snapshot for reusing digests of unmodified paths.
+    ///
+    /// Returns:
+    /// One fixed-size digest for each path and its exact file hash.
+    fn file_ids(files: &Files, base: Option<&Self>) -> Vec<[u8; 32]> {
+        let mut old = base
+            .into_iter()
+            .flat_map(|s| s.index.files.iter().zip(&s.file_ids));
+        files
+            .iter()
+            .map(|(path, file)| {
+                if let Some(((before, prev), digest)) = old.next()
+                    && path == before
+                    && Arc::ptr_eq(file, prev)
+                {
+                    return *digest;
+                }
+                let mut h = blake3::Hasher::new();
+                h.update(&(path.len() as u64).to_le_bytes());
+                h.update(path.as_bytes());
+                h.update(file.hash.as_bytes());
+                *h.finalize().as_bytes()
+            })
+            .collect()
+    }
+
     /// Open, refresh or overlay a checkout without changing the base.
     /// Disk scans include hidden and ignored files but skip Git metadata and
     /// symlinks. An overlay changes only the supplied sources in memory.
@@ -240,6 +276,7 @@ impl Snapshot {
     /// Per-file read and parse failures remain visible as coverage gaps.
     fn read(p: &V, base: Option<&Self>, pool: &Pool) -> Result<(String, Self)> {
         let start = Instant::now();
+        let mut timings = Map::new();
         let mut scanned = SystemTime::now();
         let mut stamps = Map::new();
         let (root, settings) = if let Some(v) = base {
@@ -258,6 +295,7 @@ impl Snapshot {
         };
         let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
+        let mut read_start = start;
         let mut files = if let Some(overlay) = p.get("files").filter(|_| base.is_some()) {
             let previous = base.ok_or("overlay requires base")?;
             let mut files = previous.index.files.clone();
@@ -328,6 +366,8 @@ impl Snapshot {
                     _ => {}
                 }
             }
+            timings.insert("walk", start.elapsed().as_micros());
+            read_start = Instant::now();
             let rows: Vec<_> = paths
                 .into_par_iter()
                 .map(|path| {
@@ -373,16 +413,32 @@ impl Snapshot {
             }
             files
         };
-        layout.prepare(&root, &settings, &mut files, &mut gaps, pool)?;
+        timings.insert("read_and_parse", read_start.elapsed().as_micros());
+        let link_start = Instant::now();
+        let reused = gaps.is_empty()
+            && base.is_some_and(|previous| {
+                previous.links_complete
+                    && layout.restore_links(
+                        &mut files,
+                        &previous.index.files,
+                        p.get("files").is_some(),
+                        &settings,
+                    )
+            });
+        if !reused {
+            layout.prepare(&root, &settings, &mut files, &mut gaps, pool)?;
+            codalu_typescript::link_modules(&mut files);
+            layout.link(&mut files, &mut gaps);
+        }
+        let links_complete = gaps.is_empty();
+        timings.insert("link", link_start.elapsed().as_micros());
+        let hash_start = Instant::now();
         let mut hasher = blake3::Hasher::new();
         hasher.update(json!([root, settings, gaps]).to_string().as_bytes());
-        for (path, f) in &files {
-            hasher
-                .update(&(path.len() as u64).to_le_bytes())
-                .update(path.as_bytes())
-                .update(f.hash.as_bytes());
-        }
+        let file_ids = Self::file_ids(&files, base);
+        hasher.update(file_ids.as_flattened());
         let id = hasher.finalize().to_hex().to_string();
+        timings.insert("identity", hash_start.elapsed().as_micros());
         if let Some(previous) = base
             && previous.id == id
         {
@@ -395,36 +451,15 @@ impl Snapshot {
                     root,
                     settings,
                     index: previous.index.clone(),
+                    links_complete,
+                    file_ids,
+                    timings,
                     elapsed: start.elapsed().as_micros(),
                 },
             ));
         }
-        // A body edit cannot redirect an import. Reuse per-file links unless
-        // the module set, specifiers or exported names changed.
-        let relink = base.is_none_or(|old| {
-            old.index.files.len() != files.len()
-                || files.iter().any(|(path, f)| {
-                    old.index.files.get(path).is_none_or(|prev| {
-                        prev.module != f.module
-                            || f.hash != prev.hash
-                                && (prev.facts.specifiers != f.facts.specifiers
-                                    || prev.facts.exports != f.facts.exports
-                                    || prev.facts.export_all != f.facts.export_all)
-                    })
-                })
-        });
-        if relink || !settings["projects"].is_null() {
-            codalu_typescript::link_modules(&mut files);
-        } else if let Some(old) = base {
-            for (path, f) in &mut files {
-                if f.hash != old.index.files[path].hash {
-                    f.links = old.index.files[path].links.clone();
-                    f.star_exports = old.index.files[path].star_exports.clone();
-                }
-            }
-        }
-        layout.link(&mut files, &mut gaps);
-        let mut index = match base {
+        let index_start = Instant::now();
+        let mut index = match base.filter(|s| s.links_complete) {
             Some(previous) => previous.index.refresh(files, gaps),
             None => View::build(
                 files,
@@ -438,6 +473,8 @@ impl Snapshot {
                     .collect(),
             ),
         };
+        timings.insert("index", index_start.elapsed().as_micros());
+        timings.extend(&index.timings);
         index.idioms.clear();
         if !settings["packages"].is_null() {
             index.packages =
@@ -461,6 +498,9 @@ impl Snapshot {
                 root,
                 settings,
                 index: Arc::new(index),
+                links_complete,
+                file_ids,
+                timings,
                 elapsed: start.elapsed().as_micros(),
             },
         ))
@@ -550,7 +590,7 @@ impl Server {
                 }
             }
             let (id, v) = Snapshot::read(p, base, &pool)?;
-            let result = json!({"view":id,"files":v.index.files.len(),"units":v.index.defs.len(),"build_us":v.elapsed,"coverage_gaps":v.index.gaps,"limits":LIMITS});
+            let result = json!({"view":id,"files":v.index.files.len(),"units":v.index.defs.len(),"build_us":v.elapsed,"timings_us":v.timings,"coverage_gaps":v.index.gaps,"limits":LIMITS});
             *self.handles.entry(id.clone()).or_default() += 1;
             // The same immutable facts may now have fresher disk stamps.
             // A synthetic overlay must not replace an equivalent disk scan.
@@ -720,7 +760,7 @@ impl Server {
         data["limits"] = json!(LIMITS);
         data["coverage_gaps"] = json!(v.gaps);
         if method == "stats" {
-            data["timings_us"] = json!(v.timings);
+            data["timings_us"] = json!(snap.timings);
         }
         if old != id {
             data["old"] = json!(old);

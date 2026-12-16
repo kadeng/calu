@@ -827,7 +827,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.scope = self
             .f
             .local_scope(&self.name(""), x.span().byte_range().start as u32);
-        self.bind_pattern(&x.pat, &format!("={}#0", self.value(&x.expr)));
+        self.bind_pattern(&x.pat, &format!("={}#iter", self.value(&x.expr)));
         self.visit_block(&x.body);
         self.scope = old;
     }

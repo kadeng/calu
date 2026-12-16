@@ -114,9 +114,19 @@ def timed(worker, method, **params):
     info = {k: result.pop(k) for k in ("query_us", "build_us", "timings_us") if k in result}
     summary = {
         k: result[k]
-        for k in ("counts", "review_owners", "files", "units", "obligations")
+        for k in (
+            "counts",
+            "unknown_causes",
+            "review_owners",
+            "files",
+            "units",
+            "sites",
+            "obligations",
+        )
         if isinstance(result.get(k), (dict, int))
     }
+    if isinstance(result.get("obligations"), list):
+        summary["obligations"] = len(result["obligations"])
     print(
         json.dumps(
             dict(
@@ -179,7 +189,7 @@ def edits(unit, source):
     """Prepare independent edits of one definition without modifying any files.
 
     Include a same-size documentation change when its literal text can be
-    located. The rename changes the first matching name in the header.
+    located. The rename changes the function identifier in the header.
     The last edit leaves an unmatched opening parenthesis at EOF.
 
     Args:
@@ -202,12 +212,13 @@ def edits(unit, source):
                 "same_size",
                 source[:letter] + source[letter : letter + 1].swapcase() + source[letter + 1 :],
             )
-    name = unit["name"].split(".")[-1].encode()
+    name = unit["name"].split(".")[-1].partition("#")[0].encode()
     signature = unit["signature"].encode()
     header = source.find(signature, start, end)
-    if header < 0 or name not in signature:
+    match = re.search(rb"(?<![\w$])" + re.escape(name) + rb"(?=\s*[\[(<])", signature)
+    if header < 0 or not match:
         raise ValueError("choose a named function with its own signature")
-    at = header + signature.index(name)
+    at = header + match.start()
     yield "rename", source[:at] + b"renamed_" + source[at:]
     yield "broken", source + b"\nunfinished(\n"
 
@@ -303,6 +314,8 @@ def main():
     p.add_argument("--repeat", type=int, default=5)
     p.add_argument("--binary", default=os.getenv("CODALU", HERE / "target/release/codalu"))
     args = p.parse_args()
+    if args.repeat < 1:
+        p.error("--repeat must be positive")
     with tempfile.TemporaryDirectory(prefix="codalu-measure-") as tmp:
         root = Path(tmp)
         src = args.root.resolve(strict=True)

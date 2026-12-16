@@ -188,6 +188,9 @@ pub struct Facts {
     pub types: BTreeMap<String, Vec<String>>,
     /// Upper bound of each type parameter by scoped name.
     pub type_bounds: BTreeMap<String, String>,
+    /// Explicit type aliases, resolved in their declaring scope. A generic
+    /// alias without support for substitution has the value `?`.
+    pub type_aliases: BTreeMap<String, String>,
     /// Types selected by tests or patterns, keyed by (owner index, operand).
     pub guards: BTreeMap<(usize, String), Vec<String>>,
     /// Classes with an index signature or fallback for missing members.

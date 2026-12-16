@@ -141,8 +141,8 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
         }
         "dict" | "Dict" | "Mapping" | "MutableMapping" | "Map" | "Record" => usize::from(subscript),
         "list" | "List" | "Sequence" | "tuple" | "Tuple" | "Set" | "set" | "frozenset"
-        | "Iterable" | "Iterator" | "Generator" | "AsyncIterator" | "AsyncIterable" | "Array"
-        | "ReadonlyArray" | "Vec" | "Option" | "Result" => 0,
+        | "Iterable" | "Iterator" | "Generator" | "AsyncIterator" | "AsyncIterable"
+        | "AsyncGenerator" | "Array" | "ReadonlyArray" | "Vec" | "Option" | "Result" => 0,
         _ => return unknown(),
     };
     items.get(field).map_or_else(unknown, |value| {
@@ -200,7 +200,8 @@ impl Lookup<'_> {
     }
 
     /// Determine a result using the declaration's own imports. A class supplies
-    /// its class name. A getter supplies a result even without a call. Unknown
+    /// its class name. A getter supplies a result even without a call. A contextlib
+    /// generator wrapper exposes its yielded value through a context manager. Unknown
     /// wrappers and absent result annotations can contribute diagnostic origins.
     ///
     /// Args:
@@ -221,6 +222,22 @@ impl Lookup<'_> {
         }
         if !called && u.kind != "get" {
             return unknown();
+        }
+        if let [decorator] = u.decorators.as_slice() {
+            let id = self.view.resolve(file, parent(&u.name), decorator);
+            let context = match self.view.library_name(&id) {
+                Some("contextlib.contextmanager") => Some("typing.ContextManager"),
+                Some("contextlib.asynccontextmanager") => Some("typing.AsyncContextManager"),
+                _ => None,
+            };
+            if let Some(manager) = context {
+                return self
+                    .annotation(file, &u.name, &u.returns, depth + 1)
+                    .iter()
+                    .flat_map(|ty| element(ty, None, false))
+                    .map(|item| format!("{manager}[{item}]"))
+                    .collect();
+            }
         }
         if !self.view.preserves_result(file, u) {
             self.origin(file, &u.name, "unrecognized decorator", Some(u.start));
@@ -250,7 +267,8 @@ impl Lookup<'_> {
     /// Args:
     /// - `f`: File containing the expression.
     /// - `scope`: Local scope for unqualified names.
-    /// - `expr`: Source or normalized expression, e.g. `items#0` for a projection.
+    /// - `expr`: Source or normalized expression. `items#0` selects the first slot,
+    ///   `items#iter` or `items#aiter` any item of the corresponding iteration.
     /// - `depth`: Current depth, initially zero.
     ///
     /// Returns:
@@ -285,20 +303,22 @@ impl Lookup<'_> {
                 .unwrap_or_else(unknown);
         }
         if let Some((inner, index)) = e.rsplit_once('#')
-            && let Ok(i) = index.parse::<usize>()
+            && (index.parse::<usize>().is_ok() || matches!(index, "iter" | "aiter"))
         {
+            let operation = if index == "aiter" {
+                "__aiter__"
+            } else {
+                "__iter__"
+            };
+            let position = index.parse().ok();
             let mut out = vec![];
             for ty in self.infer(f, scope, inner, depth + 1) {
-                if let Some(method) = self
-                    .view
-                    .member(&ty, "__iter__")
-                    .or_else(|| self.view.member(&ty, "__aiter__"))
-                {
+                if let Some(method) = self.view.member(&ty, operation) {
                     for iter in self.result(&method, true, depth + 1) {
                         out.extend(element(&iter, None, false));
                     }
                 } else {
-                    out.extend(element(&ty, Some(i), false));
+                    out.extend(element(&ty, position, false));
                 }
             }
             return out;
@@ -358,9 +378,25 @@ impl Lookup<'_> {
             return self.infer(f, scope, parts(args, ',')[0], depth + 1);
         }
         if let Some((_, args)) = call
-            && matches!(resolved.as_str(), "copy.copy" | "copy.deepcopy")
+            && let Some(closing @ ("contextlib.closing" | "contextlib.aclosing")) =
+                self.view.library_name(&resolved)
         {
-            let method = if resolved == "copy.copy" {
+            let manager = if closing == "contextlib.closing" {
+                "typing.ContextManager"
+            } else {
+                "typing.AsyncContextManager"
+            };
+            return self
+                .infer(f, scope, parts(args, ',')[0], depth + 1)
+                .into_iter()
+                .map(|ty| format!("{manager}[{ty}]"))
+                .collect();
+        }
+        if let Some((_, args)) = call
+            && let Some(copy) = self.view.library_name(&resolved)
+            && matches!(copy, "copy.copy" | "copy.deepcopy")
+        {
+            let method = if copy == "copy.copy" {
                 "__copy__"
             } else {
                 "__deepcopy__"
@@ -381,7 +417,10 @@ impl Lookup<'_> {
             return self.result(&resolved, call.is_some(), depth);
         }
         if let Some((_, args)) = call
-            && matches!(resolved.as_str(), "typing.cast" | "cast")
+            && matches!(
+                self.view.library_name(&resolved),
+                Some("typing.cast" | "cast")
+            )
         {
             return self.annotation(f, scope, parts(args, ',')[0], depth + 1);
         }
@@ -405,7 +444,36 @@ impl Lookup<'_> {
                     continue;
                 }
                 if let Some(id) = self.view.member(&k, m) {
-                    out.extend(self.result(&id, call.is_some(), depth));
+                    for ty in self.result(&id, call.is_some(), depth) {
+                        out.push(
+                            if matches!(ty.as_str(), "typing.Self" | "typing_extensions.Self") {
+                                k.clone()
+                            } else {
+                                ty
+                            },
+                        );
+                    }
+                } else if call.is_some()
+                    && let Some((base, args)) = generic(&k)
+                    && matches!(
+                        (self.view.library_name(base), m),
+                        (
+                            Some("typing.ContextManager" | "contextlib.AbstractContextManager"),
+                            "__enter__"
+                        ) | (
+                            Some(
+                                "typing.AsyncContextManager"
+                                    | "contextlib.AbstractAsyncContextManager"
+                            ),
+                            "__aenter__"
+                        )
+                    )
+                {
+                    out.extend(
+                        parts(parts(args, ',')[0], '|')
+                            .into_iter()
+                            .map(str::to_owned),
+                    );
                 } else if let Some((base, args)) = generic(&k)
                     && call.is_some()
                     && matches!(last(base), "dict" | "Dict" | "Mapping" | "MutableMapping")
@@ -520,7 +588,16 @@ impl Lookup<'_> {
             }
             at = parent(at);
         }
-        vec![self.view.resolve(f, scope, bare(ty))]
+        let resolved = self.view.resolve(f, scope, bare(ty));
+        if let Some((path, i)) = self.view.defs.get(parent(&resolved)) {
+            let declaring = &self.view.files[path];
+            let scope = &declaring.facts.units[*i].name;
+            let key = join(scope, last(&resolved));
+            if let Some(value) = declaring.facts.type_aliases.get(&key) {
+                return self.annotation(declaring, scope, value, depth + 1);
+            }
+        }
+        vec![resolved]
     }
 }
 

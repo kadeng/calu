@@ -5,9 +5,25 @@
 //! paths. Their declarations participate in lookup, but their uses don't
 //! become review sites. The worker reads source and never imports it.
 
-use super::{File, Map, Path, PathBuf, Pool, Result, V, json, parse};
+use super::{Arc, File, Files, Map, Path, PathBuf, Pool, Result, V, json, parse};
 use codalu_core::{SiteKind, resolve::relative};
 use std::collections::BTreeSet;
+
+/// Return the import paths relevant to declaration discovery. An edit
+/// that only moves an import within the file doesn't change its spelling.
+///
+/// Args:
+/// - `file`: Source whose syntax to inspect, before or after linking.
+///
+/// Returns:
+/// An iterator over the adapter's raw import and alias spellings, in site order.
+pub(super) fn import_sites(file: &File) -> impl Iterator<Item = &str> {
+    file.facts
+        .sites
+        .iter()
+        .filter(|s| matches!(s.kind, SiteKind::Import | SiteKind::Alias))
+        .map(|s| s.expr.as_str())
+}
 
 /// Identify module candidates needed for lookup. `import a.b` binds `a`
 /// but can require reading the declarations of `a.b` as well.
@@ -19,11 +35,7 @@ use std::collections::BTreeSet;
 /// Returns:
 /// Import spellings resolved relative to the file. Repetitions and symbols are possible.
 fn imports<'a>(path: &'a str, file: &'a File) -> impl Iterator<Item = String> + 'a {
-    file.facts
-        .sites
-        .iter()
-        .filter(|s| matches!(s.kind, SiteKind::Import | SiteKind::Alias))
-        .map(|s| relative(file, path, &s.expr))
+    import_sites(file).map(|name| relative(file, path, name))
 }
 
 /// Locate and read the preferred Python declaration for one import.
@@ -40,7 +52,7 @@ fn python_source(
     roots: &[PathBuf],
     name: &str,
     pool: &Pool,
-) -> std::io::Result<Option<(String, File)>> {
+) -> std::io::Result<Option<(String, Arc<File>)>> {
     let leaf = name.replace('.', "/");
     for dir in roots {
         for suffix in [".pyi", "/__init__.pyi", ".py", "/__init__.py"] {
@@ -55,7 +67,7 @@ fn python_source(
             let data = std::fs::read(canonical)?;
             let path = format!("@deps/{leaf}{suffix}");
             let mut file = parse(&path, &data, None, false, pool);
-            file.module = name.to_owned();
+            Arc::make_mut(&mut file).module = name.to_owned();
             return Ok(Some((path, file)));
         }
     }
@@ -77,7 +89,7 @@ fn python_source(
 /// Returns:
 /// Success, or an error when a configured search directory can't be resolved.
 pub(super) fn python(
-    files: &mut Map<String, File>,
+    files: &mut Files,
     settings: &V,
     gaps: &mut Vec<V>,
     pool: &Pool,

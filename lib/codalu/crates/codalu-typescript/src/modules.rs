@@ -4,12 +4,13 @@
 //! could still find it. Give Oxc only the indexed paths and their parent
 //! directories so its answers depend on the selected view.
 
-use codalu_core::{join, resolve::File};
+use codalu_core::{join, resolve::Files};
 use oxc_resolver::{FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric};
 use std::{
     collections::{BTreeMap as Map, BTreeSet as Set},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// An in-memory directory tree that answers existence checks but exposes no file contents.
@@ -111,7 +112,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 ///
 /// Args:
 /// - `files`: Complete file map to update with per-view links and inherited exports.
-pub fn link_modules(files: &mut Map<String, File>) {
+pub fn link_modules(files: &mut Files) {
     if !files.values().any(|f| !f.facts.specifiers.is_empty()) {
         return;
     }
@@ -159,6 +160,7 @@ pub fn link_modules(files: &mut Map<String, File>) {
         if file.facts.specifiers.is_empty() {
             continue;
         }
+        let file = Arc::make_mut(file);
         file.links.clear();
         file.star_exports.clear();
         let full = root.join(path);
@@ -179,6 +181,7 @@ pub fn link_modules(files: &mut Map<String, File>) {
             .values_mut()
             .filter(|f| !f.facts.export_all.is_empty())
         {
+            let file = Arc::make_mut(file);
             for raw in &file.facts.export_all {
                 let Some(target) = file.links.get(raw) else {
                     continue;

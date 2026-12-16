@@ -821,7 +821,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             for d in &decl.declarations {
                 self.f.bind(
                     self.name(self.src(d.id.span())),
-                    format!("={}#0", self.src(x.right.span())),
+                    format!("={}#iter", self.src(x.right.span())),
                 );
             }
         }
@@ -1017,14 +1017,14 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `_type`: Type syntax, intentionally skipped by the value visitor.
     fn visit_ts_type(&mut self, _type: &TSType<'a>) {}
-    /// Keep whitespace-free dotted text as a possible qualified reference,
+    /// Keep whitespace-free qualified text as a possible reference,
     /// normalizing a colon separator. Ignore other strings.
     ///
     /// Args:
     /// - `x`: String literal encountered in expression syntax.
     fn visit_string_literal(&mut self, x: &StringLiteral<'a>) {
         if let Some(s) = x.value.as_str()
-            && s.contains('.')
+            && s.contains(['.', ':'])
             && !s.contains(char::is_whitespace)
         {
             self.site(x.span, SiteKind::NameInText, &s.replace(':', "."), vec![]);

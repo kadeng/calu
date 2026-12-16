@@ -175,6 +175,127 @@ class Layout(Scenario):
             )
             self.assertEqual(r.obligations(), {("a::main.Local.run", "a::vendor.Base.run")})
 
+    def test_text_names(self):
+        """A qualified string names a module even if a local variable shadows its name.
+
+        The YAML loader and a project using a dependent library see the
+        same import paths in all four versions of the temporary checkout.
+        """
+        target = "lib::app.run"
+        files = {
+            "lib/src/app.py": "def run(): pass",
+            "app/src/conf.yml": "task: {_target_: app:run}",
+            "app/src/client.py": 'def entry(app): return "app:run"',
+            "app/src/style.ts": 'export function entry(app: string) { return "app:run" }',
+            "other/src/app.py": "def run(): pass",
+            "other/src/conf.yml": "task: {_target_: app.run}",
+        }
+        result = self.compare(
+            files,
+            {"lib/src/app.py": "def run(): return 1"},
+            [target],
+            settings={
+                "projects": [project("app", depends_on=["lib"]), project("lib"), project("other")]
+            },
+        )
+        self.assertEqual(
+            sorted(s["path"] for s in result.sites(target, kind="name_in_text", answer="reaches")),
+            ["app/src/client.py", "app/src/conf.yml", "app/src/style.ts"],
+        )
+
+    def test_project_library_contracts(self):
+        """Recognize library idioms after qualifying the stub with a project name."""
+        source = """from torch.nn import Module
+from contextlib import closing as managed
+from copy import copy as clone
+class Model(Module):
+    def forward(self, x): return x
+    def close(self): pass
+def predict(m: Model, x):
+    other = clone(m)
+    with managed(other):
+        return other(x)
+"""
+        forward = "app::main.Model.forward"
+        close = "app::main.Model.close"
+        files = {
+            "app/src/main.py": source,
+            "app/stubs/torch/nn/__init__.pyi": (
+                "class Module:\n    def forward(self, x): ...\n    def __call__(self, *args): ..."
+            ),
+            "app/stubs/contextlib.pyi": "def closing(obj): ...",
+            "app/stubs/copy.pyi": "def copy(obj): ...",
+        }
+        result = self.compare(
+            files,
+            {"app/src/main.py": source.replace("return x", "return x + 1")},
+            [forward, close],
+            settings={"projects": [project("app", search_roots=["stubs"])]},
+        )
+        self.assertEqual(
+            result.answers(forward, expression="other"), {"app::main.predict": "reaches"}
+        )
+        self.assertEqual(
+            result.answers(close, expression="managed"), {"app::main.predict": "reaches"}
+        )
+
+    def test_qualified_suffix(self):
+        """The unprefixed module and name suffice only when they are unique."""
+        write_files(self.root, {"a/src/main.py": "def run(): pass"})
+        with Worker(BINARY) as worker:
+            first = worker.call("open", root=str(self.root), projects=[project("a"), project("b")])
+            found = worker.call("unit", view=first["view"], target="main.run")
+            self.assertEqual(found["definition"]["id"], "a::main.run")
+            second = worker.call(
+                "view", base=first["view"], files={"b/src/main.py": "def run(): pass"}
+            )
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                worker.call("unit", view=second["view"], target="main.run")
+
+    def test_dependency_refresh(self):
+        """A disk refresh must notice a changed stub even after a body-only overlay.
+
+        Write two versions of the stub in a temporary directory. The overlay
+        keeps the declaration seen by its base. A disk scan must reread it.
+        """
+        app = "from vendor import Base\nclass Local(Base):\n    def run(self): pass"
+        main = "app/src/main.py"
+        stub = "app/stubs/vendor.pyi"
+        write_files(self.root, {main: app, stub: "class Base:\n    def run(self): ..."})
+        with Worker(BINARY) as worker:
+            before = worker.call(
+                "open", root=str(self.root), projects=[project("app", search_roots=["stubs"])]
+            )["view"]
+            write_files(self.root, {stub: "class Base:\n    def fly(self): ..."})
+            overlay = worker.call("view", base=before, files={main: app + "\n"})["view"]
+            write_files(self.root, {main: app + "\n"})
+            disk = worker.call("view", base=overlay)["view"]
+            for view, expected in ((before, 1), (overlay, 1), (disk, 0)):
+                rows = worker.call("bindings", view=view, target="app::main.Local.run")
+                self.assertEqual(len(rows["obligations"]), expected)
+
+    def test_imported_submodule_changes(self):
+        """Switching the imported submodule must invalidate links even if both bind vendor."""
+        app = "import vendor.first\ndef show(): vendor.first.run()"
+        files = {
+            "app/src/main.py": app,
+            "app/stubs/vendor/__init__.pyi": "",
+            "app/stubs/vendor/first.pyi": "def run(): ...",
+            "app/stubs/vendor/second.pyi": "def run(): ...",
+        }
+        original = "app::vendor.first.run"
+        replacement = "app::vendor.second.run"
+        result = self.compare(
+            files,
+            {"app/src/main.py": app.replace("first", "second")},
+            [original, replacement],
+            settings={"projects": [project("app", search_roots=["stubs"])]},
+        )
+        self.assertEqual(
+            result.answers(original, old=True, kind="call"), {"app::main.show": "reaches"}
+        )
+        self.assertEqual(result.answers(replacement, kind="call"), {"app::main.show": "reaches"})
+
     def test_nested_project(self):
         """A more specific root wins. Exclusions apply to overlays as well as disk scans."""
         write_files(

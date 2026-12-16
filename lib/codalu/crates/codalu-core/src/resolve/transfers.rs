@@ -195,6 +195,15 @@ impl View {
             names.insert(last(role).to_owned());
             names.extend(self.spellings.get(role).into_iter().flatten().cloned());
         }
+        // The spelling in a signature can name a type alias instead of
+        // the protocol. Only the resolved type can establish a transfer.
+        for file in self.files.values() {
+            for alias in file.facts.type_aliases.keys() {
+                names.insert(last(alias).to_owned());
+                let id = crate::join(&file.module, alias);
+                names.extend(self.spellings.get(&id).into_iter().flatten().cloned());
+            }
+        }
         let slots = self.parameter_slots(&names);
         let mut calls: Set<String> = ["append", "push", "add", "extend", "insert", "set"]
             .into_iter()

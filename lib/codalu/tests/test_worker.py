@@ -249,7 +249,7 @@ def set_value(c:Cart): c.amount = 0
         self.assertEqual(self.impact(v, "choose")[0]["on_definition"], "main.run")
 
     def test_dynamic_slots(self):
-        """Keep dynamic slots and qualified strings while ignoring ordinary prose."""
+        """Both app:save and app.save name the function. Bare prose still doesn't."""
         source = """def save(): pass
 def test(module, monkeypatch):
     monkeypatch.setattr(module, "save", lambda: None)
@@ -262,7 +262,7 @@ def test(module, monkeypatch):
         sites = self.impact(view, "app.save")
         self.assertEqual(
             [(s["line"], s["answer"]) for s in sites],
-            [(3, "unknown"), (4, "unknown"), (7, "reaches")],
+            [(3, "unknown"), (4, "unknown"), (6, "reaches"), (7, "reaches")],
         )
 
     def test_claim(self):
