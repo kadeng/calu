@@ -238,6 +238,13 @@ Open `target/doc/codalu/index.html` for the worker or
 `target/doc/codalu_core/index.html` for name resolution. Each language
 adapter has its own crate documentation.
 
+## Adding a language
+
+[Adding a language to Codalu](ADDING_A_LANGUAGE.md) follows a re-export edit
+from the parser through caller lookup. It compares the Python, TypeScript and
+Rust adapters and shows how to test a new one. This checkout also has the
+`codalu-add-language` skill for Codex, Claude and Antigravity.
+
 ## Current limits
 
 Rust support covers common module paths, explicit trait implementations,

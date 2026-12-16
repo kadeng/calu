@@ -26,6 +26,17 @@ def project(name, **settings):
 class Layout(Scenario):
     """Check that disk, overlay and restarted views resolve the same projects."""
 
+    def test_exact_bytes(self):
+        """Preserve CRLF and multibyte characters between disk and overlay snapshots."""
+        source = 'def save(): return 1\r\ndef run(): print("mañana"); save()\r\n'
+        edited = source.replace("mañana", "明日")
+        result = self.compare({"app.py": source}, {"app.py": edited}, ["app.save"])
+        self.assertEqual(result.diff["candidates"], ["app.run"])
+        for old, contents in [(True, source), (False, edited)]:
+            (site,) = result.sites("app.save", old=old, kind="call", answer="reaches")
+            self.assertEqual(site["start"], contents.encode().rindex(b"save()"))
+            self.assertEqual(site["line"], 2)
+
     def test_checkout_relative_options(self):
         """Resolve stubs from the checkout and include all callers under a dot root.
 
