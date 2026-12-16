@@ -1,6 +1,6 @@
 ---
 name: codalu-add-language
-description: Add or extend programming language support in Codalu. Use for parser selection, Rust adapters, module and type resolution, and tests of which callers a code change affects.
+description: Add or extend programming language support in Codalu. Use for parser selection, Rust adapters, module and type resolution, cross-language bindings and tests of which callers a code change affects.
 ---
 
 # Add a language to Codalu
@@ -29,6 +29,13 @@ Check how the language actually dispatches a call. If a compiler or native
 analyzer can answer a hard type question, measure it on a small example before
 building inference. Keep the worker read-only. It must be able to inspect a
 checkout without running its build, macros, plugins or tests.
+
+Check for common binding libraries in mixed-language projects. They may
+deserve a small rule of their own. With PyO3, a Rust `PyModel::new` can
+appear in Python as `native.Model()`. Search for the exported name and
+its aliases. Compare against independent text hits in the calling
+language. Keep a match based on spelling alone `unknown`. See
+[the binding example](../../../lib/codalu/ADDING_A_LANGUAGE.md#cross-language-bindings).
 
 ## Build one case all the way through
 

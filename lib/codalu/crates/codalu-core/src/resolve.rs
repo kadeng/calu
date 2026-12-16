@@ -12,9 +12,10 @@
 
 mod exports;
 mod indirect;
+mod python_exports;
 mod transfers;
 mod types;
-use crate::{Access, Facts, Site, SiteKind, Unit, join};
+use crate::{Access, Facts, LintKind, Site, SiteKind, Unit, join};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap as Map, BTreeSet as Set},
@@ -69,6 +70,10 @@ pub struct View {
     pub idioms: Vec<(String, String, Option<usize>)>,
     /// Top-level dependency name to possible member names from package scans.
     pub packages: Map<String, Set<String>>,
+    /// Root for comparing absolute source paths in configuration. Never opened by the resolver.
+    pub checkout: std::path::PathBuf,
+    /// Ignore short names even in designated configuration lookup fields.
+    pub qualified_config_names: bool,
     /// Elapsed microseconds at build checkpoints. Some intervals overlap.
     pub timings: Map<&'static str, u128>,
     /// Files in path order, including declaration-only dependencies.
@@ -148,6 +153,15 @@ pub fn relative(file: &File, path: &str, raw: &str) -> String {
     }
     let count = raw.len() - raw.trim_start_matches('.').len();
     if count == 0 {
+        if path.ends_with(".rs") && !raw.is_empty() {
+            let (head, tail) = raw.split_once('.').unwrap_or((raw, ""));
+            if let Some(root) = file.links.get(head) {
+                return join(root, tail);
+            }
+            if !matches!(head, "std" | "core" | "alloc" | "crate") {
+                return join(file.links.get("crate").map_or("crate", String::as_str), raw);
+            }
+        }
         return raw.into();
     }
     let mut root = file.module.as_str();
@@ -159,6 +173,37 @@ pub fn relative(file: &File, path: &str, raw: &str) -> String {
     }
     join(root, raw.trim_start_matches('.'))
 }
+/// Compare a config path with a definition file without consulting the filesystem.
+/// Relative references can start at the checkout or the config's directory.
+///
+/// Args:
+/// - `root`: Canonical checkout directory, or empty for an in-memory view.
+/// - `config`: Checkout-relative file containing the reference.
+/// - `literal`: Source path from the configuration with slash separators.
+/// - `source`: Checkout-relative path of the definition.
+///
+/// Returns:
+/// True for a lexical match after removing dot components. Symlinks are never followed.
+fn source_matches(root: &std::path::Path, config: &str, literal: &str, source: &str) -> bool {
+    use std::path::{Component, Path};
+    let directory = Path::new(config).parent().unwrap_or(Path::new(""));
+    [root.to_owned(), root.join(directory)].iter().any(|base| {
+        let mut path = std::path::PathBuf::new();
+        for part in base.join(literal).components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !path.pop() {
+                        return false;
+                    }
+                }
+                _ => path.push(part),
+            }
+        }
+        path == root.join(source)
+    })
+}
+
 /// Extract the part of a type spelling used to look up a base class.
 ///
 /// Args:
@@ -254,6 +299,7 @@ impl View {
                         || a.imports != b.imports
                         || a.alternatives != b.alternatives
                         || a.exports != b.exports
+                        || a.python_exports != b.python_exports
                         || a.export_all != b.export_all
                         || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
@@ -293,7 +339,10 @@ impl View {
                         .filter(relevant))
                 });
         if !reusable {
-            return Self::build(files, gaps, self.preserving_decorators.clone());
+            let mut view = Self::build(files, gaps, self.preserving_decorators.clone());
+            view.checkout.clone_from(&self.checkout);
+            view.qualified_config_names = self.qualified_config_names;
+            return view;
         }
         Self {
             files,
@@ -315,6 +364,8 @@ impl View {
             paths: self.paths.clone(),
             idioms: self.idioms.clone(),
             packages: self.packages.clone(),
+            checkout: self.checkout.clone(),
+            qualified_config_names: self.qualified_config_names,
         }
     }
 
@@ -369,6 +420,8 @@ impl View {
             timings: Map::new(),
             idioms: vec![],
             packages: Map::new(),
+            checkout: std::path::PathBuf::new(),
+            qualified_config_names: false,
         };
         let conditional = v.index_exports(&alternatives);
         v.timings.insert("tables", now.elapsed().as_micros());
@@ -499,10 +552,10 @@ impl View {
         {
             return self.expand(&relative(f, path, n));
         }
-        if n.starts_with("crate.")
-            && let Some((project, _)) = f.module.split_once("::")
+        if let Some(rest) = n.strip_prefix("crate.")
+            && let Some(root) = f.links.get("crate")
         {
-            return self.expand(&format!("{project}::{n}"));
+            return self.expand(&join(root, rest));
         }
         let first = n.split('.').next().unwrap_or("");
         loop {
@@ -520,6 +573,12 @@ impl View {
                 break;
             }
             scope = self.outer(f, scope);
+        }
+        if f.links.contains_key("crate")
+            && let Some(root) = f.links.get(first)
+            && let Some((_, suffix)) = n.split_once('.')
+        {
+            return self.expand(&join(root, suffix));
         }
         if self.defs.contains_key(n) {
             n.into()
@@ -1348,6 +1407,11 @@ impl View {
             .iter()
             .filter_map(|(id, callbacks)| callbacks.contains(target).then_some(id.as_str()))
             .collect();
+        let python = self.python_names(target, other);
+        let sources: Set<_> = [self, other]
+            .into_iter()
+            .filter_map(|view| view.defs.get(target).map(|(path, _)| path.as_str()))
+            .collect();
         let mut indexed = Map::new();
         let mut work = Set::new();
         for (i, f) in self.files.values().enumerate() {
@@ -1361,10 +1425,20 @@ impl View {
                     }
                 }
             }
-            for n in &names {
-                if let Some(entries) = f.facts.uses.get(*n) {
+            let mut search = |n: &str| {
+                if let Some(entries) = f.facts.uses.get(n) {
                     work.extend(entries.iter().map(|j| (i, *j as usize)));
                 }
+            };
+            if unscoped(&f.module).starts_with("@config/") {
+                for source in &sources {
+                    search(source.rsplit('/').next().unwrap_or(source));
+                }
+            }
+            if let Some(public) = python.in_file(&self.paths[i]) {
+                public.for_each(search);
+            } else {
+                names.iter().copied().for_each(&mut search);
             }
         }
         let package_hit =
@@ -1425,11 +1499,56 @@ impl View {
                         .iter()
                         .any(|t| self.dispatch(t, target).0 != "ruled_out")
                 });
-            let (answer, reason) = if s.kind == SiteKind::Macro {
+            let config = unscoped(&f.module).starts_with("@config/");
+            let (answer, reason) = if s.kind == SiteKind::SourcePath {
+                let Some(source) = sources
+                    .iter()
+                    .find(|source| source_matches(&self.checkout, path, &s.expr, source))
+                else {
+                    continue;
+                };
+                (
+                    "unknown",
+                    format!("configuration names source file {source}"),
+                )
+            } else if config
+                && self.qualified_config_names
+                && matches!(s.kind, SiteKind::Lookup | SiteKind::Text)
+            {
+                continue;
+            } else if python.in_file(path).is_some() {
+                let Some((export, operation)) = python.candidate(&s.expr, &direct, s.kind) else {
+                    continue;
+                };
+                kind = operation;
+                if self
+                    .defs
+                    .get(&direct)
+                    .is_some_and(|(p, _)| p.ends_with(".py"))
+                    && self.binding(f, scope, &s.expr).is_none()
+                    && !matches!(
+                        s.kind,
+                        SiteKind::Text | SiteKind::Lookup | SiteKind::NameInText
+                    )
+                {
+                    (
+                        "ruled_out",
+                        format!("resolves to Python definition {direct}"),
+                    )
+                } else {
+                    (
+                        "unknown",
+                        format!(
+                            "possible {} export {} in Python",
+                            export.library, export.name
+                        ),
+                    )
+                }
+            } else if s.kind == SiteKind::Macro {
                 ("unknown", "name in unexpanded macro input".into())
             } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
                 ("unknown", "text candidate".into())
-            } else if unit.kind == "module" {
+            } else if unit.kind == "module" && s.kind != SiteKind::NameInText {
                 if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
                     continue;
                 }
@@ -1717,7 +1836,12 @@ impl View {
             if answer == "covered" {
                 row["declaration"] = json!(reason);
             }
-            if !s.args.is_empty() && matches!(s.kind, SiteKind::NameInText | SiteKind::Lookup) {
+            if !s.args.is_empty()
+                && matches!(
+                    s.kind,
+                    SiteKind::NameInText | SiteKind::Lookup | SiteKind::SourcePath
+                )
+            {
                 row["key_path"] = json!(s.args[0]);
                 row["arguments"] = json!(s.args[1..]);
                 row["owner"] = json!({"path":path,"key_path":s.args[0]});
@@ -1814,35 +1938,67 @@ impl View {
         }
         results
     }
-    /// Identify source annotations and receiver lookups that merit inspection.
+    /// Ask for missing boundary types and suggest where an annotation could
+    /// resolve a call to a project member. When the receiver comes from a
+    /// factory, include the missing declaration in the factory's file.
     ///
     /// Returns:
-    /// Diagnostics for reviewable files, including adapter warnings, explicit
-    /// type claims and unknown receivers for indexed member names.
+    /// Errors for required boundary annotations, warnings for computed lookups
+    /// and type claims, and suggestions for uncertain member calls in review
+    /// scope. Origins can be in a declaration-only file.
     pub fn lint(&self) -> Vec<Value> {
         let mut result = vec![];
-        let names: Set<_> = self.defs.keys().map(|n| last(n)).collect();
+        let names: Set<_> = self
+            .defs
+            .iter()
+            .filter(|(_, (path, _))| !path.starts_with("@deps/"))
+            .map(|(name, _)| last(name))
+            .collect();
         for (path, f) in &self.files {
             if !f.review {
                 continue;
             }
-            for (offset, msg) in &f.facts.lint {
-                result.push(json!({"path":path,"start":offset,"message":msg}));
+            for (offset, kind, msg) in &f.facts.lint {
+                let severity = if *kind == LintKind::Boundary {
+                    "error"
+                } else {
+                    "warning"
+                };
+                result.push(json!({"path":path,"content_hash":f.hash,"start":offset,
+                    "kind":kind,"severity":severity,"message":msg}));
             }
             for (key, offset) in &f.facts.claims {
-                result.push(json!({"path":path,"start":offset,"message":format!("check declared type of {key}")}));
+                result.push(json!({"path":path,"content_hash":f.hash,"start":offset,
+                    "kind":"type_claim","severity":"warning","message":format!("check declared type of {key}")}));
             }
             for s in &f.facts.sites {
-                if s.kind == SiteKind::Call
-                    && let Some((x, m)) = s.expr.rsplit_once('.')
-                    && names.contains(m)
-                    && self
-                        .types(f, f.facts.scope_name(s.scope), x)
-                        .iter()
-                        .any(|k| !self.bases.contains_key(k))
-                {
-                    result.push(json!({"site":self.location(path,s),"message":format!("unknown receiver {x} for {m}")}));
+                if s.kind != SiteKind::Call || s.access == Access::Path {
+                    continue;
                 }
+                let Some((x, m)) = s.expr.rsplit_once('.') else {
+                    continue;
+                };
+                if !names.contains(m) || self.defs.contains_key(&self.direct(path, f, s)) {
+                    continue;
+                }
+                let evidence = self.evidence(f, f.facts.scope_name(s.scope), x);
+                if !evidence.types.iter().any(|k| {
+                    !self.bases.contains_key(k)
+                        && !matches!(k.as_str(), "None" | "NoneType" | "null" | "undefined")
+                        && !(path.ends_with(".py") && python_builtin(k))
+                }) {
+                    continue;
+                }
+                let mut message = format!("unknown receiver {x} for {m}");
+                if let Some(origin) = evidence.origins.first() {
+                    message.push_str(&format!(
+                        " ({}, {})",
+                        origin["name"].as_str().unwrap_or_default(),
+                        origin["cause"].as_str().unwrap_or_default()
+                    ));
+                }
+                result.push(json!({"site":self.location(path,s),"kind":"receiver",
+                    "severity":"suggestion","origins":evidence.origins,"message":message}));
             }
         }
         result

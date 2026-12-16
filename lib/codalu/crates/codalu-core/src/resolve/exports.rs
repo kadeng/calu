@@ -247,6 +247,23 @@ impl View {
         }
     }
 
+    /// Keep Rust module paths separate from values. A crate can define a
+    /// module `load` and re-export `load::load` as a function called `load`.
+    /// Rewriting the module prefix as a function would expand it forever.
+    ///
+    /// Args:
+    /// - `prefix`: Alias that is also a prefix of the spelling being resolved.
+    /// - `name`: Complete spelling, possibly the alias itself.
+    ///
+    /// Returns:
+    /// True when another path component follows an indexed Rust module.
+    fn rust_module_prefix(&self, prefix: &str, name: &str) -> bool {
+        prefix.len() < name.len()
+            && self.defs.get(prefix).is_some_and(|(path, i)| {
+                path.ends_with(".rs") && self.files[path].facts.units[*i].kind == "module"
+            })
+    }
+
     /// Find search spellings even when re-export resolution can't select a
     /// unique branch. These names can expand a search but can't prove dispatch.
     ///
@@ -274,7 +291,9 @@ impl View {
             let mut prefix = n.as_str();
             loop {
                 if let Some(dest) = self.aliases.get(prefix) {
-                    if let Some(options) = alternatives.get(prefix) {
+                    if self.rust_module_prefix(prefix, &n) {
+                        result.insert(n);
+                    } else if let Some(options) = alternatives.get(prefix) {
                         queue.extend(
                             options
                                 .iter()
@@ -320,7 +339,8 @@ impl View {
             let mut key = cur.as_str();
             loop {
                 if let Some(a) = self.aliases.get(key) {
-                    if a == key && self.defs.contains_key(key) {
+                    if self.rust_module_prefix(key, &cur) || a == key && self.defs.contains_key(key)
+                    {
                         return Some(cur);
                     }
                     if a.is_empty() || a == key {

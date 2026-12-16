@@ -1,16 +1,18 @@
 # Fast code lookups for calu
 
-Suppose you change `Circle.draw`. Which functions should you read again?
-A search for `draw` finds every other shape too. A search for `Circle` misses
-the function that takes a `Shape` and calls `shape.draw()`.
+Codalu finds callers. We're building it as part of Calu to speed up code
+honesty checks, and you can use it on its own to review a change.
 
-codalu reads Python, TypeScript, JavaScript and Rust source and reports where
-a change might matter. It also finds places where one method has to keep
-another method's promise. You decide whether it still does.
+Suppose `save` used to write to disk and now sends the data to a server.
+The docstring on `save` is up to date. What about the caller that still
+promises “your data stays on this machine”? Nobody touched that file, so
+you won't see it in the diff.
 
-You can use codalu on its own. It can still miss callers.
-Keep your existing checks in place. The [design](DESIGN_FINAL.md) describes
-the intended coverage and the tests we need before relying on exclusions.
+Ask `codalu impact` about `save`. It gives you the places worth reading,
+the function or module responsible for each one, and the evidence behind
+each answer. A reviewer still has to decide whether the promise holds.
+Codalu can miss callers, so Calu still uses its existing reference search
+for enforcement.
 
 ## Try it
 
@@ -53,6 +55,101 @@ macOS file metadata. On other platforms the worker rereads the source bytes.
 Indexing uses up to eight threads by default to limit memory use. Set
 `RAYON_NUM_THREADS` to choose a different count.
 
+## How we find callers
+
+Start with a full-text search for `get`. If you changed `ParserConfig.get`,
+you'd like to keep `config.get("encoding")` and explain away
+`headers.get("Accept")`. Both look the same until you know what `config`
+and `headers` refer to.
+
+Codalu does the search in two steps.
+
+1. **Find possible uses by spelling.** The worker indexes the names in
+   source expressions so repeated queries don't have to grep the checkout.
+   It searches both versions of an edit and follows aliases. For example,
+   `from storage import save as publish` puts `publish()` on the list for
+   `save`. It also looks for calls that don't spell the method name at all,
+   such as `model(batch)` for a PyTorch `forward` method.
+2. **Explain away unrelated uses.** If we can show that `headers` belongs
+   to an unrelated class with its own `get`, the result says `ruled_out`
+   and gives the reason. If we can't tell what `headers` is, the site
+   stays `unknown` for review. You can inspect both answers.
+
+The index doesn't return every line a raw grep would find. In valid source
+it looks for uses, so a comment or a parameter annotation alone won't
+produce a caller. If a file won't parse, Codalu searches the current text
+for words and reports a coverage gap. It can't explain away a hit using
+yesterday's parse. Files outside the supported formats need a separate
+search.
+
+A tricky case is a package that changes just one line in `__init__.py`.
+
+```diff
+-from .local import save
++from .remote import save
+```
+
+A client that imports `save` from the package still calls it the same way.
+Compare the two versions with `changes` and you'll see both destinations
+as candidates, even if neither function changed. Ask `impact` about both
+to see which clients used the old one and which now use the new one.
+
+## Language and library support
+
+| Source | What to try |
+| --- | --- |
+| Python and `.pyi` stubs | Follow imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, check the function that chose `score`. A callable object can lead to its `__call__` method. |
+| TypeScript and JavaScript, including TSX and JSX | Follow relative imports and barrel exports. Look for an object passed to a function expecting an interface. The object's method can owe the interface its contract even without an `implements` clause. |
+| Rust | Look up a grouped `use`, a renamed import, an explicit trait implementation or a call through a trait object. A name in `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
+
+Some calls depend on conventions a parser alone won't tell you about.
+
+- **Python protocols.** For `len(x)`, iteration, context managers and
+  `copy.copy(x)`, check the implementation's obligation to the corresponding
+  Python convention. Codalu can report that obligation once instead of
+  listing every loop or `with` statement.
+- **PyTorch.** If `model` is a known `torch.nn.Module` subclass, a call
+  like `model(batch)` can reach `forward`. An override of `__call__` can
+  change the route. A call to `register_forward_hook` tells you which
+  callback was registered. It doesn't tell you which hooks are still
+  installed when a particular batch runs.
+- **PyO3.** A Rust `#[pyclass(name = "Model")]` on `PyModel` means we
+  should look for `native.Model()` when either the class or its `#[new]`
+  constructor changes. Codalu also reads names on `#[pyfunction]` and
+  `#[pymethods]`, follows Python import aliases and separates getter reads
+  from setter writes. Look at `python_exports` in the Rust file's `outline`.
+  These matches stay `unknown` because a name doesn't prove which extension
+  Python loaded or what it registered.
+
+### Configuration files
+
+A Hydra YAML entry such as the following can select a class without a
+single Python import in the client.
+
+```yaml
+parser:
+  _target_: com.codalu.ParserConfig
+  encoding: utf-8
+```
+
+The answer includes `parser._target_` and the argument name `encoding`.
+Codalu flags unresolved interpolations. It doesn't run Hydra or compose
+OmegaConf configurations.
+
+In YAML, JSON and XML, `com.codalu.ParserConfig.get` can match a project
+definition in an ordinary key or value, even outside `_target_`. A bare
+`get` in an ordinary field is ignored. By default, `config_names` is
+`"lookups"`, so a short name in an explicit lookup slot such as
+`_target_: get` is still a candidate. Set `"config_names": "qualified"`
+in `open` to skip those short names too. Python's `getattr(obj, "get")`
+still counts in either mode.
+
+An absolute source path or a path relative to the checkout or config
+directory gives a `source_path` site. Its answer is `unknown`. A path can
+identify a file without saying which function it uses. Codalu compares
+paths with files already in the index and never follows a config path
+to read another file.
+
 ## Projects in one checkout
 
 Suppose two services both import `store` from their own `src/store.py`. Give
@@ -85,6 +182,17 @@ and dependency paths are relative to that project. Dependency paths can also
 be absolute. Source and test roots both serve as import roots. If you omit
 `source_roots`, the whole project is included. Give each Rust crate its own
 project so that its `crate` paths resolve locally.
+
+For a Rust workspace, pass the crates each project imports in `depends_on`.
+If project `cli` depends on `file-io`, a call to `file_io::read()` in
+`cli` can reach `file-io::crate.read`. Use the crate's import name as
+its project name if it differs from the directory. Codalu changes hyphens
+to underscores when matching a Rust import. When both `lib.rs` and
+`main.rs` are present, the library keeps the `crate` prefix and the binary
+uses `binary`. A Rust file `tests/check.rs` under a declared test root
+uses `tests.check`. In a Python extension project, set `judgement` to
+your Python source and test roots if you just want the Python callers.
+That saves you from reading unrelated Rust calls to methods named `new`.
 
 The longest matching root owns a file. Two projects can't claim the same root.
 For Python imports, codalu looks in the importing project first and then in
@@ -255,22 +363,16 @@ Rust adapters and shows how to test a new one. This checkout also has the
 
 ## Current limits
 
-Rust support covers common module paths, explicit trait implementations,
-bounds and calls through trait objects. Names in macro inputs appear as
-`unknown` word matches. Codalu doesn't expand macros or load a Cargo
-workspace. TypeScript resolution uses the files in the view and doesn't
-read package metadata or tsconfig paths. Dynamic dispatch, aliases, decorators,
-overloads, generics, module resolution and dependency callbacks all have cases
-the current implementation can't follow. YAML support focuses on Hydra
-`_target_` entries. The worker shares unchanged syntax facts with the base view.
-It reuses lookup tables for simple body edits. Changes to declarations, imports
-or hand-overs can still require a full rebuild.
+Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. It pairs
+trait implementations with types in the same file. TypeScript resolution
+uses the files in the view and doesn't read package metadata or tsconfig
+paths. A name computed at runtime, an arbitrary wrapper or a callback
+stored and invoked later can escape the search. Generic types, overloads
+and assignments across branches can leave several possible answers.
 
-For a PyTorch `nn.Module`, a call like `model(x)` normally reaches `forward`.
-A custom `__call__` can change that. A reference to a hook passed to
-`register_forward_hook` identifies the code that installed it. Which hooks
-are still installed when a particular call runs depends on runtime state.
-codalu doesn't infer that set.
+The worker shares unchanged syntax with the base view and reuses lookup
+tables for simple body edits. Changes to declarations, imports or the
+places where values pass to an interface can still require a full rebuild.
 
 ## License
 

@@ -277,6 +277,17 @@ impl Layout {
         gaps: &mut Vec<V>,
         pool: &Pool,
     ) -> Result<()> {
+        let binaries: BTreeSet<_> = files
+            .keys()
+            .filter(|path| {
+                let Some(dir) = path.strip_suffix("main.rs") else {
+                    return false;
+                };
+                (dir.is_empty() || dir.ends_with('/'))
+                    && files.contains_key(&format!("{dir}lib.rs"))
+            })
+            .cloned()
+            .collect();
         for (path, file) in files.iter_mut() {
             if path.starts_with("@deps/") {
                 continue;
@@ -294,6 +305,19 @@ impl Layout {
                 let file = Arc::make_mut(file);
                 file.module = module(rel);
                 file.is_test = root.test;
+            } else if path.ends_with(".rs") {
+                Arc::make_mut(file).module = module(path);
+            }
+            if path.ends_with(".rs") {
+                let file = Arc::make_mut(file);
+                if file.is_test {
+                    file.module = format!(
+                        "tests.{}",
+                        file.module.strip_prefix("crate.").unwrap_or(&file.module)
+                    );
+                } else if file.module == "crate" && binaries.contains(path) {
+                    file.module = "binary".into();
+                }
             }
         }
         let mut shared = s.clone();
@@ -380,6 +404,71 @@ impl Layout {
         Ok(())
     }
 
+    /// Give Rust files local and external crate roots without inspecting a Cargo
+    /// manifest. A binary next to a library and each integration test have
+    /// their own `crate::` root. The import name of a project is its name
+    /// with hyphens replaced by underscores.
+    ///
+    /// Args:
+    /// - `files`: Files whose modules already include their project prefix.
+    /// - `gaps`: Receives collisions between normalized crate names.
+    fn link_rust(&self, files: &mut Files, gaps: &mut Vec<V>) {
+        let modules: BTreeSet<_> = files
+            .iter()
+            .filter(|(path, _)| path.ends_with(".rs"))
+            .map(|(_, f)| f.module.clone())
+            .collect();
+        for (path, file) in files.iter_mut().filter(|(path, _)| path.ends_with(".rs")) {
+            let f = Arc::make_mut(file);
+            let (project, module) = f.module.split_once("::").unwrap_or(("", &f.module));
+            let local = if f.is_test {
+                f.module.as_str()
+            } else {
+                f.module.split('.').next().unwrap()
+            };
+            f.links.clear();
+            f.links.insert("crate".into(), local.to_owned());
+            // Within a nested module, `use child::save` can name a file
+            // immediately below it. Prefer that path to a root-level module.
+            for raw in f
+                .facts
+                .imports
+                .values()
+                .chain(f.facts.alternatives.values().flatten())
+            {
+                let Some((head, _)) = raw.split_once('.') else {
+                    continue;
+                };
+                if head.is_empty() || matches!(head, "crate" | "std" | "core" | "alloc") {
+                    continue;
+                }
+                let child = format!("{}.{head}", f.module);
+                if modules.contains(&child) {
+                    f.links.insert(head.to_owned(), child);
+                }
+            }
+            let Some(settings) = self.projects.get(project) else {
+                continue;
+            };
+            for name in settings
+                .depends_on
+                .iter()
+                .chain((module == "binary" || f.is_test).then_some(&settings.name))
+            {
+                let root = format!("{name}::crate");
+                if !modules.contains(&root) {
+                    continue;
+                }
+                let key = name.replace('-', "_");
+                let existing = f.links.entry(key.clone()).or_insert_with(|| root.clone());
+                if *existing != root {
+                    existing.clear();
+                    gaps.push(json!({"path":path,"name":key,"cause":"ambiguous crate import"}));
+                }
+            }
+        }
+    }
+
     /// Bind absolute imports and qualified literals after module discovery. Prefer existing links
     /// and local modules, then try declared dependencies. Leave relative
     /// imports to the language adapter.
@@ -388,6 +477,7 @@ impl Layout {
     /// - `files`: Files to update with qualified destinations. Ambiguous links are cleared.
     /// - `gaps`: Receives a diagnostic per ambiguous project import.
     pub(super) fn link(&self, files: &mut Files, gaps: &mut Vec<V>) {
+        self.link_rust(files, gaps);
         if self.projects.is_empty() {
             return;
         }
@@ -402,6 +492,9 @@ impl Layout {
             }
         }
         for (path, f) in files.iter_mut() {
+            if path.ends_with(".rs") {
+                continue;
+            }
             let f = Arc::make_mut(f);
             let Some((name, _)) = f.module.split_once("::") else {
                 continue;

@@ -214,6 +214,59 @@ for module trees, trait objects, generic bounds and closure scopes. The
 shared transfer pass skips Rust files because explicit trait implementations
 supply the relationship.
 
+## Cross-language bindings
+
+If a project ships an extension, look at how clients actually import it.
+Search the calling language for a few exported names, then compare the
+file and line of each use with `impact`. A missing call can be a binding
+library convention that neither parser knows.
+
+For example, which two Rust units should a reviewer check for the call
+to `Train()` below?
+
+```rust
+#[pyclass(name = "Model")]
+struct PyModel;
+
+#[pymethods]
+impl PyModel {
+    #[new]
+    fn create() -> Self { PyModel }
+}
+```
+
+```python
+from native import Model as Train
+
+def fit():
+    return Train()
+```
+
+A search for either `PyModel` or `create` misses the caller. PyO3 gives
+the class the Python name `Model` and uses `create` as its constructor.
+The Python import gives the same class a third name. Check that both
+the class and the constructor report `fit` as a possible caller. See
+[the PyO3 adapter](crates/codalu-rust/src/pyo3.rs) and
+[its mixed-language tests](tests/test_pyo3.py). The attributes alone
+don't tell us which binary Python loaded or whether
+it registered this class. Keep the sites `unknown` and say why.
+
+Consider a library-specific rule when several projects use the same
+convention and you can read it from source. Put the syntax in the
+adapter for the implementation language. Pass the public spelling,
+client language and operation to the lookup code. Don't give a
+Python-only name to unrelated Rust uses. Treat code generated at
+build time as a limit unless you have evidence in the indexed files.
+
+Test at least one public rename, an import alias, a constructor with
+a different name, and separate property reads and writes. Include
+unrelated code with the same name, a library client that loads its
+module dynamically and an edit that removes an export. Compare both
+views. If an export change leaves the implementation untouched,
+`changes` still needs to nominate it. Check a real project against an
+independent list of call sites. Counting matches alone can hide a miss
+when an unrelated caller has the same spelling.
+
 ## How to tell whether a lookup is right
 
 Follow one call in both versions. Use `outline` to verify the module, local
