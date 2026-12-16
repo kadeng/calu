@@ -15,15 +15,24 @@ class LibraryProjects(Scenario):
     """Read library contracts from separate search roots and limit reviews to the app."""
 
     def project(self, source, change, targets, *, libraries, paths=None, **settings):
-        """Return results for an application edit under a fixed set of library declarations.
+        """Check an application edit in four fresh workers with fixed, synthetic libraries.
+
+        Write the application and dependency files to separate temporary trees.
+        The workers parse both sets without executing them.
 
         Args:
-            source: Original main.py.
-            change: Unique old and new fragments in main.py.
+            source: Original main.py text.
+            change: Unique old fragment and its replacement in main.py.
             targets: Qualified application units to check.
-            libraries: Relative stub or source paths in a temporary dependency directory.
-            paths: Other application modules or configuration files.
-            settings: Additional worker options such as idioms and package scans.
+            libraries: Relative paths mapped to library source or stub text.
+            paths: Optional additional application files by relative path.
+            settings: Extra open parameters, including idioms and package scans.
+
+        Returns:
+            Review with both versions and their contract evidence.
+
+        Raises:
+            AssertionError: The edit wasn't unique or the indexing modes disagreed.
         """
         deps = Path(self.enterContext(tempfile.TemporaryDirectory()))
         write_files(deps, libraries)

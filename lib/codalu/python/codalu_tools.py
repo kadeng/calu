@@ -1,7 +1,10 @@
-"""Optional Python review tools. Neither helper edits the checkout.
+"""Optional checks for Python review. Neither helper edits a checkout.
 
-The language server probe starts an external executable on a temporary copy.
-Use it only with a trusted tool and sources that may be shared with that tool.
+Both helpers verify that their input matches a live worker view. The
+annotation suggestion uses an in-memory overlay. The type probe writes a
+temporary source tree and starts the requested language server with the
+caller's environment. Only use an executable and inputs you trust together.
+Importing this module has no process or filesystem side effects.
 """
 
 import ast
@@ -16,7 +19,23 @@ from pathlib import Path
 
 
 def _matches(worker, view, files):
-    """Return whether these replacements preserve the view and have no gaps."""
+    """Check whether the supplied buffers describe the requested snapshot.
+
+    Acquire a temporary overlay for comparison and release it even on a mismatch.
+
+    Args:
+        worker: Running codalu client.
+        view: Live handle for the proposed source contents.
+        files: Relative paths mapped to replacement source text.
+
+    Returns:
+        True if the overlay preserves the content ID and has no coverage gaps.
+
+    Raises:
+        ValueError: The worker rejected the view or paths.
+        RuntimeError: The worker stopped or timed out.
+        OSError: Communication with the worker failed.
+    """
     check = worker.call("view", base=view, files=files)
     try:
         return check["view"] == view and not check["coverage_gaps"]
@@ -25,15 +44,27 @@ def _matches(worker, view, files):
 
 
 def suggest_none_returns(worker, view, path, source):
-    """Try return annotations on a Python overlay and re-run the worker's linter.
+    """Propose narrow return annotations for review without writing any files.
 
-    Limit suggestions to undecorated functions with simple single-line headers,
-    no explicit return or yield and a concrete body. Check the original bytes
-    and that the new overlay parses and removes exactly the expected diagnostics.
-    A reviewer still needs to check the intended contract.
+    Consider undecorated functions with single-line headers and a body
+    without explicit returns, yields, raises, pass or ellipses. Verify the
+    starting contents against the view. Accept a temporary overlay only if
+    it parses and the lint message counts change by exactly one missing
+    return annotation per edit. This doesn't check the intended semantics.
+
+    Args:
+        worker: Running codalu client used to verify both snapshots.
+        view: Live ID of the original checkout.
+        path: Checkout-relative name of a .py file.
+        source: Complete UTF-8 source as text, preserving the original line endings.
 
     Returns:
-        Replacement file text, or None for stale input or an unverified edit.
+        Replacement text, or None for stale input, no candidates or failed checks.
+
+    Raises:
+        ValueError: The worker rejected the supplied path or view.
+        RuntimeError: The worker stopped or timed out.
+        OSError: A worker pipe failed.
     """
     if not path.endswith(".py") or not _matches(worker, view, {path: source}):
         return None
@@ -85,33 +116,79 @@ def suggest_none_returns(worker, view, path, source):
 
 
 async def _hover(executable, directory, path, position):
-    """Return hover information from a temporary language server.
+    """Ask a local Python language server for one hover result.
 
-    Start the server in a separate process group and terminate that group on exit.
+    Start the executable on stdio with the temporary project as its
+    working directory. Send the document's entire UTF-8 text. On exit
+    or cancellation, stop the process group on POSIX and the direct child
+    elsewhere, then reap the server. The caller supplies a time limit.
+
+    Args:
+        executable: Trusted language-server command accepting --stdio.
+        directory: Absolute temporary project root.
+        path: Absolute path of the copied Python file.
+        position: Zero-based LSP line and UTF-16 character offset.
+
+    Returns:
+        The server's hover result, or None for an error or missing result.
+
+    Raises:
+        OSError: A file, process or pipe operation failed.
+        ValueError: The server returned a malformed message.
+        asyncio.IncompleteReadError: The server stopped before the reply was complete.
     """
     process = await asyncio.create_subprocess_exec(
         executable,
         "--stdio",
         cwd=directory,
-        start_new_session=True,
+        start_new_session=os.name == "posix",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
 
     async def send(**fields):
-        """Write a framed JSON-RPC message."""
+        """Write and flush one length-prefixed UTF-8 message on the server's stdin.
+
+        Args:
+            fields: JSON-compatible fields. The helper supplies jsonrpc.
+
+        Raises:
+            OSError: The server's input pipe failed.
+            TypeError: A field wasn't JSON-compatible.
+        """
         data = json.dumps(dict(jsonrpc="2.0", **fields)).encode()
         process.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
         await process.stdin.drain()
 
     async def request(number, method, params):
-        """Return the response and decline optional server requests."""
+        """Wait for one reply, ignoring notifications and declining server requests.
+
+        Only one request can be outstanding on this connection.
+
+        Args:
+            number: Integer request ID for matching the reply.
+            method: Language Server Protocol method name.
+            params: JSON-compatible parameter object.
+
+        Returns:
+            The reply's result, or None when absent.
+
+        Raises:
+            OSError: A pipe operation failed.
+            ValueError: An invalid frame or JSON payload was received.
+            asyncio.IncompleteReadError: The server closed its output mid-message.
+        """
         await send(id=number, method=method, params=params)
         while True:
             headers = await process.stdout.readuntil(b"\r\n\r\n")
-            size = int(re.search(rb"(?i)content-length:\s*(\d+)", headers)[1])
+            length = re.search(rb"(?i)content-length:\s*(\d+)", headers)
+            if not length:
+                raise ValueError("language server omitted Content-Length")
+            size = int(length[1])
             reply = json.loads(await process.stdout.readexactly(size))
+            if not isinstance(reply, dict):
+                raise ValueError("expected a JSON-RPC object from the language server")
             if "method" in reply and "id" in reply:
                 await send(id=reply["id"], error=dict(code=-32601, message="unsupported"))
             elif reply.get("id") == number:
@@ -135,19 +212,37 @@ async def _hover(executable, directory, path, position):
     finally:
         process.stdin.close()
         with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
         await process.wait()
 
 
 async def probe_type(worker, view, files, site, executable="basedpyright-langserver", seconds=10):
-    """Ask basedpyright about one simple receiver on a matching Python view.
+    """Find a candidate type for a simple receiver the index couldn't resolve.
 
-    Supply the complete mapping of relative Python paths to UTF-8 text. The
-    temporary tree contains just those sources. Only a simple variable hover
-    can produce a hint. The worker retains the original unknown answer.
+    Check the complete source mapping against the worker, write just those
+    files into a temporary directory and ask the trusted language server
+    about one variable. The result is a suggestion. Applying it to a query
+    requires an explicit type hint for this view and site.
+
+    Args:
+        worker: Running codalu client used to verify the supplied contents.
+        view: Live view ID associated with the unresolved use.
+        files: Complete map of relative .py or .pyi paths to UTF-8 source text.
+        site: An unknown impact row with its path, expression, view and byte offset.
+        executable: Server path or command. Defaults to basedpyright-langserver.
+        seconds: Time limit for the server exchange in seconds. Defaults to ten.
 
     Returns:
-        A type spelling for manual comparison or None on a mismatch or failure.
+        A type spelling or None for mismatches, unsupported sites, failed probes
+        and server timeouts. The indexed answer is unchanged.
+
+    Raises:
+        ValueError: The worker rejected the view or overlay.
+        OSError: Communication with the worker failed.
+        RuntimeError: The worker stopped or timed out.
     """
     if site.get("answer") != "unknown" or site.get("view") != view:
         return None
@@ -183,5 +278,13 @@ async def probe_type(worker, view, files, site, executable="basedpyright-langser
             text = result["contents"]["value"]
             match = re.search(r"\b" + re.escape(receiver) + r": ([\w.]+)\s*(?:\n|$)", text)
             return match[1] if match and match[1] not in {"Any", "Unknown"} else None
-    except (OSError, TimeoutError, ValueError, KeyError, TypeError, asyncio.IncompleteReadError):
+    except (
+        OSError,
+        TimeoutError,
+        ValueError,
+        KeyError,
+        TypeError,
+        asyncio.IncompleteReadError,
+        asyncio.LimitOverrunError,
+    ):
         return None

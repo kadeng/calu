@@ -16,7 +16,14 @@ TARGET = "drawing.Circle.draw"
 
 
 def redraw(text):
-    """Return the same module after a change to the meaning of Circle.draw."""
+    """Change the canvas guarantee in the example without editing its callers.
+
+    Args:
+        text: Original drawing module with Circle.draw's documentation.
+
+    Returns:
+        Text with all copies of the fixture's circle promise replaced.
+    """
     return text.replace("Draw a circle.", "Draw on a new canvas.")
 
 
@@ -24,7 +31,15 @@ class PythonProjects(Scenario):
     """Review calls whose meaning can change without an edit to the caller."""
 
     def drawing(self, body, **options):
-        """Return the paired results of changing Circle.draw under a fixed caller."""
+        """Run the four temporary indexing modes for a change to Circle.draw.
+
+        Args:
+            body: Python source appended to the drawing module in both versions.
+            options: Extra checks or view settings passed to Scenario.compare.
+
+        Returns:
+            Paired results for the original and edited Python module.
+        """
         source = DRAWING + body
         return self.compare(
             {"drawing.py": source}, {"drawing.py": redraw(source)}, [TARGET], **options

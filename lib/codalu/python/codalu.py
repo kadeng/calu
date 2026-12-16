@@ -1,7 +1,13 @@
-"""Standard-library client for the codalu worker, with optional test tracing and scan caching.
+"""Look up code through one local codalu process using only the standard library.
 
-The worker only reads source files. scan_package writes its cache in the caller's
-chosen directory. Tracing observes the calling thread during an explicit context.
+A view handle belongs to the worker that issued it. Keep the previous view
+until you've compared it with the edit and release each handle once.
+If the process dies, reopen the checkout and reconstruct any old contents
+you need. An empty answer from a healthy worker is different from a failure.
+
+The worker reads configured source and dependency trees. Only scan_package
+writes a cache. The optional observations context profiles the calling thread
+while your own test runs. Importing this module starts no process or profiler.
 """
 
 import hashlib
@@ -17,13 +23,25 @@ from threading import Timer
 
 
 class Worker:
-    """Start one codalu process and exchange synchronous requests over pipes.
+    """Own one synchronous JSON-RPC session and its live views.
 
-    Use as a context manager to close both pipes and wait for the child.
+    Use a context manager to close the pipes and reap the child. Send one
+    request at a time. The worker inherits this process's environment, current
+    directory and stderr. Use a trusted executable and pass only directories
+    it should read. The client doesn't retry a failed command.
     """
 
     def __init__(self, executable="codalu", request_seconds=60):
-        """Start the named binary in serve mode. Kill it if a request exceeds the deadline."""
+        """Start the worker in serve mode with private stdin and stdout pipes.
+
+        Args:
+            executable: Executable path or command resolved on PATH. Defaults to codalu.
+            request_seconds: Wall-clock limit per request in seconds, 60 by default.
+                A timeout kills the worker and invalidates all its views.
+
+        Raises:
+            OSError: The executable couldn't be started.
+        """
         self.request_seconds = request_seconds
         self.child = subprocess.Popen(
             [executable, "serve"],
@@ -35,11 +53,25 @@ class Worker:
         self.sequence = 0
 
     def __enter__(self):
-        """Return the running worker."""
+        """Use the process started at construction without acquiring a new view.
+
+        Returns:
+            This worker, ready for one request at a time.
+        """
         return self
 
     def __exit__(self, *exc):
-        """Close the pipes and reap the worker, killing a stalled child after five seconds."""
+        """Close the pipes, wait up to five seconds, then kill and reap a stalled worker.
+
+        Any exception from the context body continues to the caller after cleanup.
+
+        Args:
+            exc: Exception type, exception and traceback from the context manager.
+
+        Raises:
+            subprocess.TimeoutExpired: The worker needed forceful shutdown.
+            OSError: Closing a pipe or stopping the worker failed.
+        """
         try:
             with suppress(BrokenPipeError):
                 self.child.stdin.close()
@@ -51,14 +83,24 @@ class Worker:
             self.child.stdout.close()
 
     def call(self, method, **params):
-        """Send one request. A timeout kills the worker and invalidates every handle.
+        """Send one request and wait for its matching reply.
+
+        The method determines what the worker reads and which handles it holds.
+        Opening or deriving a view acquires a handle even if the ID is unchanged.
+        Release each acquisition once. A timeout kills the process and invalidates
+        every handle. Don't issue concurrent requests on the same worker.
+
+        Args:
+            method: Worker method name, such as open, view, impact or release.
+            params: JSON-compatible keyword arguments for that method.
 
         Returns:
-            The result object. Callers must inspect coverage_gaps.
+            The method's result object. Check coverage_gaps before relying on a query.
 
         Raises:
-            RuntimeError: The worker timed out, stopped or replied to another request.
-            ValueError: The worker rejected the request or returned invalid JSON.
+            RuntimeError: The worker stopped, timed out or sent a mismatched reply.
+            ValueError: The request was rejected or the response wasn't valid JSON.
+            TypeError: An argument couldn't be encoded as JSON.
             OSError: The worker's pipes failed.
         """
         timer = Timer(self.request_seconds, self.child.kill)
@@ -70,10 +112,21 @@ class Worker:
             timer.join()
 
     def call_or_gap(self, method, **params):
-        """Return a result or a process-level coverage gap for a tracking client.
+        """Preserve a failed lookup as a coverage gap a review client can act on.
 
-        On failure the response has no sites field. Reopen the checkout with a
-        new worker and fall back to broad review if the old view is unavailable.
+        This has the same effects as call. If the worker died, start a new one
+        and reopen the checkout before using any further handles.
+
+        Args:
+            method: Worker method name.
+            params: JSON-compatible keyword arguments for that method.
+
+        Returns:
+            The normal result, or just coverage_gaps with scope worker on a failed
+            exchange. A failure never yields an empty list of sites.
+
+        Raises:
+            TypeError: A parameter couldn't be encoded as JSON.
         """
         try:
             return self.call(method, **params)
@@ -81,13 +134,21 @@ class Worker:
             return {"coverage_gaps": [{"cause": str(error), "method": method, "scope": "worker"}]}
 
     def _exchange(self, method, params):
-        """Write one line to the process and validate its reply.
+        """Advance the sequence number and exchange one line with the child.
+
+        The caller owns timeout enforcement and exclusive use of both pipes.
+
+        Args:
+            method: JSON-RPC method name.
+            params: Dictionary of JSON-compatible parameters.
 
         Returns:
-            The result field of the matching response.
+            The result object for this exact sequence number.
 
         Raises:
-            RuntimeError: The worker stopped or replied to another request.
+            OSError: A pipe operation failed.
+            RuntimeError: No matching JSON-RPC result arrived.
+            TypeError: A parameter couldn't be encoded as JSON.
             ValueError: The worker rejected the request or returned invalid JSON.
         """
         self.sequence += 1
@@ -98,23 +159,37 @@ class Worker:
         if not line:
             raise RuntimeError("codalu stopped without replying")
         reply = json.loads(line)
-        if reply.get("id") != self.sequence or reply.get("jsonrpc") != "2.0":
+        if (
+            not isinstance(reply, dict)
+            or reply.get("id") != self.sequence
+            or reply.get("jsonrpc") != "2.0"
+        ):
             raise RuntimeError("unexpected response from codalu")
         if "error" in reply:
             raise ValueError(reply["error"])
+        if not isinstance(reply.get("result"), dict):
+            raise RuntimeError("missing result object from codalu")
         return reply["result"]
 
     def scan_package(self, directory, cache):
-        """Read a package's sources and cache its own attribute names in cache.
+        """Find names a dependency may use on objects passed into it.
 
-        The key includes relative paths, bytes and scanner revision. Only cache
-        successful scans. Callers should scan stable installed packages.
+        Read regular Python, JavaScript and TypeScript source below the package,
+        skipping symlinks and Git metadata. Hash paths and bytes on every call.
+        On a cache miss, send UTF-8 source to the worker in batches and atomically
+        replace the entry only after a complete scan. No package code runs.
+
+        Args:
+            directory: Root of a stable installed package or source tree.
+            cache: Trusted directory for JSON entries, created on the first successful miss.
 
         Returns:
-            A sorted list of attribute names used in the package.
+            Sorted distinct attribute spellings. A hit alone doesn't prove a callback.
 
         Raises:
-            ValueError: No source was found or the worker reported a gap.
+            ValueError: No sources, invalid UTF-8, changed input or a worker gap.
+            OSError: Directory traversal, cache access or worker communication failed.
+            RuntimeError: The worker stopped or timed out.
         """
         directory, cache = Path(directory).resolve(), Path(cache)
         key = hashlib.sha256(b"codalu-attributes-v2")
@@ -123,20 +198,25 @@ class Worker:
             dirs[:] = sorted(d for d in dirs if d != ".git")
             for name in sorted(names):
                 path = Path(root, name)
-                if path.is_symlink() or path.suffix not in (
-                    ".py",
-                    ".pyi",
-                    ".ts",
-                    ".tsx",
-                    ".js",
-                    ".jsx",
-                    ".mts",
-                    ".cts",
-                    ".cjs",
-                    ".mjs",
+                if (
+                    path.is_symlink()
+                    or not path.is_file()
+                    or path.suffix
+                    not in (
+                        ".py",
+                        ".pyi",
+                        ".ts",
+                        ".tsx",
+                        ".js",
+                        ".jsx",
+                        ".mts",
+                        ".cts",
+                        ".cjs",
+                        ".mjs",
+                    )
                 ):
                     continue
-                rel = str(path.relative_to(directory))
+                rel = path.relative_to(directory).as_posix()
                 digest = hashlib.sha256(path.read_bytes()).digest()
                 files.append((rel, digest))
                 key.update(rel.encode() + b"\0")
@@ -171,21 +251,40 @@ class Worker:
 
 
 def _raise_io(error):
-    """Propagate a directory read failure instead of accepting an incomplete scan."""
+    """Abort a package scan if a directory couldn't be inspected.
+
+    A partial list must never become a reusable cache entry.
+
+    Args:
+        error: Filesystem failure supplied by os.walk.
+
+    Raises:
+        OSError: The original directory traversal error.
+    """
     raise error
 
 
 @contextmanager
 def observations(root, view, source_roots=()):
-    """Yield a list of positive Python call edges for a single project snapshot.
+    """Trace test calls in this thread for later comparison with one snapshot.
 
-    Install a profile hook on the current thread and restore it on exit.
-    Use the same import root as the worker. Calls through libraries are
-    attributed to the nearest project frame. No arguments or locals are saved.
-    A missing observation never rules out a call. Use only on permitted test runs.
+    Install a profile callback for the duration of the context. Ignore
+    external frames when choosing the nearest project caller. Remove the
+    callback on exit. No arguments or locals are saved. Callers run their
+    own tests and must ensure they match the named view.
+
+    Args:
+        root: Checkout directory used to identify project frames.
+        view: Worker ID for the contents under test, copied onto each observation.
+        source_roots: Relative import roots, longest prefix first. With none,
+            module names are relative to the checkout.
+
+    Yields:
+        A live list of distinct caller, target and one-based line records. An
+        unobserved edge can still occur in another execution.
 
     Raises:
-        RuntimeError: Another profile hook is already installed.
+        RuntimeError: Another profiler is active on this thread.
     """
     root = Path(root).resolve()
     prefixes = sorted(map(Path, source_roots), key=lambda p: len(p.parts), reverse=True)
@@ -195,7 +294,16 @@ def observations(root, view, source_roots=()):
 
     @lru_cache(maxsize=8192)
     def symbol(code):
-        """Return the worker unit name or None for an external frame."""
+        """Translate a code object's filename and qualified name to a project ID.
+
+        Resolve the source path on disk and cache results for this trace only.
+
+        Args:
+            code: Python code object from the current frame or an ancestor.
+
+        Returns:
+            A dotted name or None for synthetic, relative or external frames.
+        """
         if code.co_name.startswith("<") or not os.path.isabs(code.co_filename):
             return None
         try:
@@ -210,7 +318,16 @@ def observations(root, view, source_roots=()):
         return module + "." + code.co_qualname.replace(".<locals>.", ".")
 
     def profile(frame, event, arg):
-        """Append a distinct project edge at entry to a Python function."""
+        """Record a distinct call from the nearest identifiable project frame.
+
+        Append to this trace only on a Python call event with both endpoints
+        inside the project. The same line and endpoint pair appear once.
+
+        Args:
+            frame: Python frame entering or leaving a function.
+            event: Event type from sys.setprofile.
+            arg: Profiler payload. Ignored to avoid collecting runtime values.
+        """
         if event != "call" or not (target := symbol(frame.f_code)):
             return
         caller = frame.f_back
@@ -230,13 +347,25 @@ def observations(root, view, source_roots=()):
 
 
 def missing_edges(worker, view, rows):
-    """Check independent observations against static answers before importing them.
+    """Find observed calls the static answers fail to account for.
 
-    Match the caller and line. A covered call needs an active obligation.
-    No trace data goes to the worker.
+    Ask the worker about each target without sending any observations.
+    A match needs the same view, caller and line. Unknown results count
+    as candidates. Coverage needs an active obligation. An exclusion
+    alone can't explain an observed call.
+
+    Args:
+        worker: Running worker that owns the view.
+        view: View ID the test ran against.
+        rows: Reusable collection of observations from that test.
 
     Yields:
-        Each unaccounted caller/target pair or missing definition.
+        Each unexplained observation, or one missing-definition diagnostic
+        for a target the worker rejected.
+
+    Raises:
+        RuntimeError: The worker stopped or timed out.
+        OSError: Communication with the worker failed.
     """
     for target in sorted({r["target"] for r in rows}):
         try:

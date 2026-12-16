@@ -1,6 +1,12 @@
-//! The TypeScript and JavaScript adapter of codalu.
+//! TypeScript, JavaScript and JSX support for codalu.
 //!
-//! Check syntax and collect declarations and uses for a checkout.
+//! A file can import `./store.js` while the only file in the checkout is
+//! `store.ts`. Use [extract()] to record what the file says, then [link_modules]
+//! on the complete view to decide which file supplies that import. Repeat
+//! linking when files are added or removed, including unsaved edits.
+//!
+//! [check] is a separate syntax survey. No function in this crate opens a
+//! project file, executes JavaScript or invokes a compiler process.
 
 mod extract;
 mod modules;
@@ -38,30 +44,26 @@ pub struct Checked {
     pub definitions: Vec<String>,
 }
 
-/// Says whether the extension of a path is one that [`check`] parses.
+/// Decide whether the syntax adapter recognizes this filename without opening it.
 ///
 /// Args:
-///     path: The path of a file.
+/// - `path`: Source path with extension and any declaration-file suffix.
 ///
 /// Returns:
-///     True for the extensions of TypeScript and JavaScript that the parser knows.
+/// True if Oxc can determine the dialect from the path.
 pub fn handles(path: &Path) -> bool {
     SourceType::from_path(path).is_ok()
 }
 
-/// Parses one TypeScript or JavaScript file and reports its syntax problems and definitions.
-///
-/// The extension of `path` selects the dialect: `.ts`, `.tsx`, `.d.ts`, `.mts`, `.cts`,
-/// `.js`, `.jsx`, `.mjs`, `.cjs`. A JavaScript file is parsed with JSX on whatever its
-/// extension is, because packages ship JSX in `.js` files. Checks that the parser leaves to
-/// semantic analysis are not made, so some invalid files have no problems here.
+/// Survey syntax and top-level names in one buffer. Allow JSX in JavaScript.
+/// Recovered names can explain a parse failure but don't establish dispatch.
 ///
 /// Args:
-///     source: The text of the file.
-///     path: The path of the file; only its extension is read.
+/// - `source`: UTF-8 JavaScript or TypeScript source.
+/// - `path`: Path used only to choose the dialect.
 ///
 /// Returns:
-///     The problems and definitions, or `None` if the extension is not known.
+/// Diagnostics, fatal status and names, or `None` for an unsupported extension.
 pub fn check(source: &str, path: &Path) -> Option<Checked> {
     let mut source_type = SourceType::from_path(path).ok()?;
     if source_type.is_javascript() {
@@ -90,11 +92,12 @@ pub fn check(source: &str, path: &Path) -> Option<Checked> {
     })
 }
 
-/// Adds the names that one statement declares to `out`.
+/// Include declarations exposed through export syntax. Give anonymous default
+/// functions and classes the survey name `default`.
 ///
 /// Args:
-///     statement: A statement at the top level or inside a namespace.
-///     out: The list of names; the names of this statement are appended.
+/// - `statement`: Top-level or namespace statement.
+/// - `out`: Receives the names this statement contributes in source order.
 fn collect_statement(statement: &Statement<'_>, out: &mut Vec<String>) {
     match statement {
         Statement::ExportDeclaration(export) => collect_declaration(&export.declaration, out),
@@ -130,15 +133,12 @@ fn collect_statement(statement: &Statement<'_>, out: &mut Vec<String>) {
     }
 }
 
-/// Adds the names that one declaration declares to `out`.
-///
-/// A namespace and a `declare module "name"` add their own name and the names declared
-/// inside them. `declare global` adds the names declared inside it. A variable declaration
-/// adds nothing.
+/// Keep survey names for functions, classes, interfaces, aliases, enums and
+/// namespaces. Omit variables and individual class members.
 ///
 /// Args:
-///     declaration: The declaration.
-///     out: The list of names; the names of this declaration are appended.
+/// - `declaration`: Declaration in a module or namespace.
+/// - `out`: Accumulates bare declaration names, including nested namespace contents.
 fn collect_declaration(declaration: &Declaration<'_>, out: &mut Vec<String>) {
     match declaration {
         Declaration::FunctionDeclaration(function) => {
@@ -182,21 +182,23 @@ fn collect_declaration(declaration: &Declaration<'_>, out: &mut Vec<String>) {
     }
 }
 
-/// Adds the names that the statements of a namespace body declare to `out`.
+/// Include declarations inside an ambient module or namespace in the survey.
 ///
 /// Args:
-///     block: The body of a namespace, of a module declaration or of `declare global`.
-///     out: The list of names; the names of the block are appended.
+/// - `block`: Module block containing statements to inspect.
+/// - `out`: Receives the names in declaration order.
 fn collect_block(block: &TSModuleBlock<'_>, out: &mut Vec<String>) {
     for statement in &block.body {
         collect_statement(statement, out);
     }
 }
 
+/// Verify dialect selection and syntax diagnostics using memory buffers only.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check that a valid module lists the class, function and interface without a separate method.
     #[test]
     fn valid_code_has_no_problems_and_lists_its_definitions() {
         let source =
@@ -206,12 +208,14 @@ mod tests {
         assert_eq!(checked.definitions, ["A", "f", "I"]);
     }
 
+    /// Ensure an unfinished function produces a diagnostic for a supported filename.
     #[test]
     fn a_syntax_error_is_reported() {
         let checked = check("function f( {\n", Path::new("a.ts")).unwrap();
         assert!(!checked.problems.is_empty());
     }
 
+    /// Verify that JSX in a `.js` buffer keeps the enclosing component in the outline.
     #[test]
     fn jsx_in_a_js_file_is_parsed() {
         let checked = check(
@@ -223,6 +227,7 @@ mod tests {
         assert_eq!(checked.definitions, ["App"]);
     }
 
+    /// Check that a Python path is declined and a TypeScript declaration path is recognized.
     #[test]
     fn an_unknown_extension_is_not_handled() {
         assert!(check("x", Path::new("a.py")).is_none());

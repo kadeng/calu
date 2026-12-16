@@ -1,7 +1,5 @@
-//! Python as real projects write it, in one text: the forms that codalu's adapter has to
-//! read to find definitions, imports, types and call sites. The parser has to accept all of
-//! it and has to find every definition. The texts are kept in this file and not as `.py`
-//! files, so that the linters of the repository do not read them.
+//! Exercise the Python syntax survey with in-memory modules, stubs and an
+//! unfinished edit. The snippets are parsed but never imported or executed.
 
 use codalu_python::{Kind, check};
 
@@ -164,6 +162,8 @@ class Half:
 def after(): ...
 "#;
 
+/// Require every class and function in the example in source order, including
+/// nested declarations, overloads and property accessors, without diagnostics.
 #[test]
 fn a_realistic_module_parses_clean_and_gives_every_definition() {
     let checked = check(MODULE, Kind::Module);
@@ -198,6 +198,7 @@ fn a_realistic_module_parses_clean_and_gives_every_definition() {
     );
 }
 
+/// Check that stub syntax retains both overload signatures and the surrounding class.
 #[test]
 fn a_stub_file_parses_clean() {
     let checked = check(STUB, Kind::Stub);
@@ -208,6 +209,8 @@ fn a_stub_file_parses_clean() {
     );
 }
 
+/// Verify that an unterminated call reports a syntax error while the survey
+/// still identifies declarations on both sides of the edit.
 #[test]
 fn a_half_written_file_still_gives_the_definitions_around_the_error() {
     let checked = check(HALF_WRITTEN, Kind::Module);

@@ -326,6 +326,7 @@ impl Snapshot {
                     .components()
                     .all(|c| matches!(c, Component::Normal(_)))
                     || !supported(Path::new(path))
+                    || cfg!(windows) && path.contains('\\')
                     || path.starts_with("@deps/")
                     || path.split('/').any(|p| matches!(p, "" | ".git" | "."))
                     || !layout.includes(Path::new(path), false)
@@ -365,7 +366,13 @@ impl Snapshot {
                             .unwrap()
                             .to_str()
                             .ok_or("non-UTF8 path")?;
-                        paths.push(path.to_string());
+                        // All client-visible keys use '/' so a disk scan and an
+                        // editor overlay agree on the identity of the same file.
+                        paths.push(if cfg!(windows) {
+                            path.replace('\\', "/")
+                        } else {
+                            path.to_owned()
+                        });
                     }
                     Err(e) => gaps.push(json!({"io":e.to_string()})),
                     _ => {}

@@ -29,8 +29,11 @@ enum Id {
 /// a result, so clients should include an ID when acquiring view handles.
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct Request {
+    /// Wire protocol version. Send the string `2.0`.
     jsonrpc: Version,
+    /// Correlation ID. Omit only for a notification that needs no reply.
     id: Option<Id>,
+    /// Method name and its method-specific `params` object.
     #[serde(flatten)]
     command: Command,
 }
@@ -63,8 +66,11 @@ pub struct Project {
 /// selects its receiver. With no argument index use the call's own receiver.
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Idiom {
+    /// Qualified function name after import resolution.
     function: String,
+    /// Bare member the function may call on the selected value.
     member: String,
+    /// Zero-based argument position. Omit for the call's receiver.
     argument: Option<usize>,
 }
 
@@ -72,9 +78,13 @@ struct Idiom {
 /// Only the matching view, file and start byte can use this claim.
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct TypeHint {
+    /// View ID whose exact contents the external tool inspected.
     view: String,
+    /// Checkout-relative file containing the unknown use.
     path: String,
+    /// First UTF-8 byte of the indexed expression, counting from zero.
     start: u32,
+    /// Candidate type name, resolved in the expression's lexical scope.
     receiver_type: String,
 }
 
@@ -82,9 +92,13 @@ struct TypeHint {
 /// one-based. Observations add positive evidence and never exclude other sites.
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Observation {
+    /// Current view ID for the code that actually ran.
     view: String,
+    /// Qualified caller ID from the trace.
     owner: String,
+    /// Qualified ID of the invoked implementation.
     target: String,
+    /// One-based caller line where the trace observed the invocation.
     line: usize,
 }
 
@@ -97,23 +111,37 @@ enum Command {
     Scan { files: BTreeMap<String, String> },
     /// Read a checkout and its configured dependency roots and acquire the resulting view.
     Open {
+        /// Checkout directory. Relative paths start at the worker's working directory.
         root: String,
+        /// Checkout paths to index, including files used only to resolve other code.
         analysis: Option<Vec<String>>,
+        /// Limit reported callers and lint diagnostics to these checkout paths.
         judgement: Option<Vec<String>>,
+        /// Standalone import roots, relative to the checkout. Use `projects` for several namespaces.
         source_roots: Option<Vec<String>>,
+        /// Standalone import roots whose files are classified as tests.
         test_roots: Option<Vec<String>>,
+        /// Checkout files or directory trees omitted from discovery and overlays.
         exclude: Option<Vec<String>>,
+        /// Named import namespaces, each with its own source, test and dependency roots.
         projects: Option<Vec<Project>>,
+        /// Qualified wrappers trusted to preserve declared return types.
         preserving_decorators: Option<Vec<String>>,
+        /// Shared Python declaration directories, absolute or checkout-relative.
         search_roots: Option<Vec<String>>,
+        /// Additional calls with known argument or receiver dispatch.
         idioms: Option<Vec<Idiom>>,
+        /// Import name to possible attribute spellings from the dependency scan.
         packages: Option<BTreeMap<String, Vec<String>>>,
     },
     /// Acquire a snapshot with the base's settings. With `files`, replace
     /// whole buffers or delete paths mapped to null. Omit it to reread disk.
     View {
+        /// Live handle supplying the checkout, settings and unchanged contents.
         base: String,
+        /// Reread every indexed checkout file during a disk refresh. Defaults to false.
         full_hash: Option<bool>,
+        /// Checkout-relative paths mapped to complete replacement text or null for deletion.
         files: Option<BTreeMap<String, Option<String>>>,
     },
     /// Drop one handle. The last release invalidates the view ID.
@@ -123,12 +151,18 @@ enum Command {
     /// Classify uses of each target in the requested views. The current
     /// view can also be supplied as `new`. Each site identifies its view.
     Impact {
+        /// Current snapshot ID. The worker also accepts `new` here.
         #[serde(alias = "new")]
         view: String,
+        /// Previous snapshot of the same checkout. Omit to query just the current view.
         old: Option<String>,
+        /// Qualified unit IDs or suffixes unique across the supplied views.
         targets: Vec<String>,
+        /// Include implementation choices even for documented declarations. Defaults to false.
         selectors: Option<bool>,
+        /// Calls observed in the current view. These only add positive sites.
         observations: Option<Vec<Observation>>,
+        /// Candidate receiver types restricted to one version and exact use site.
         type_hints: Option<Vec<TypeHint>>,
     },
     /// Report file, unit, site and obligation counts and indexing times.
@@ -145,8 +179,11 @@ enum Command {
     Callees { view: String, target: String },
     /// List obligations, optionally restricted to an endpoint and a witness file.
     Bindings {
+        /// Live view whose obligations to inspect.
         view: String,
+        /// Return pairs with this unit at either endpoint.
         target: Option<String>,
+        /// Require at least one supporting witness in this file.
         path: Option<String>,
     },
     /// List a file's units in source order with its module, project and root kind.

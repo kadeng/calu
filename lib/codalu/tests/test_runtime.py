@@ -137,10 +137,17 @@ class TraceRecall(unittest.TestCase):
         self.worker = self.enterContext(Worker(BINARY))
 
     def snapshot(self, name, body):
-        """Write an embedded test program to the temporary directory and index it.
+        """Write the embedded fixture to this test's temporary directory and index it.
+
+        Args:
+            name: Relative filename selecting the language.
+            body: Complete program source. Indexing alone doesn't run it.
 
         Returns:
             The view ID to attach to independent observations.
+
+        Raises:
+            AssertionError: Indexing the fixture left a coverage gap.
         """
         (self.root / name).write_text(body)
         result = self.worker.call("open", root=str(self.root))

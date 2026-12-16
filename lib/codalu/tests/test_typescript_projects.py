@@ -19,7 +19,15 @@ class TypeScriptProjects(Scenario):
     """Check structural dispatch, code run at import time and TypeScript syntax."""
 
     def drawing(self, body, **options):
-        """Return results for an implementation change under fixed TypeScript callers."""
+        """Run all four temporary indexing modes for a change to Circle.draw's JSDoc.
+
+        Args:
+            body: TypeScript appended to the example in both versions.
+            options: Extra checks or view settings passed to Scenario.compare.
+
+        Returns:
+            Paired results for the original and edited TypeScript module.
+        """
         source = BASE + body
         return self.compare(
             {"drawing.ts": source},

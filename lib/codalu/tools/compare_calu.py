@@ -7,7 +7,6 @@ an unrelated name. Keep those locations in the report for manual inspection.
 
 import json
 import os
-import resource
 import sys
 import time
 from pathlib import Path
@@ -23,7 +22,14 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 def main():
-    """Print JSON records for lookup cost and differences at file and line level."""
+    """Compare three process-identity lookups in the current Calu checkout.
+
+    Read src and tests through Git, Calu's search index and a local codalu
+    worker. Refresh an in-memory edit without writing to the checkout.
+    Print JSON with lookup times, counts, gaps and unmatched file and line
+    locations. On macOS and Linux include peak child memory in KiB. The
+    differences are leads to inspect and don't cause a failing exit.
+    """
     search = SearchIndex(
         ROOT, memo=SearchMemo(), left_out=lambda p, _: not p.startswith(("src/", "tests/"))
     )
@@ -66,7 +72,11 @@ def main():
                     )
                 )
             )
-    print(json.dumps(dict(child_peak_rss=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)))
+    if sys.platform in {"linux", "darwin"}:
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        print(json.dumps(dict(child_peak_kib=peak // 1024 if sys.platform == "darwin" else peak)))
 
 
 if __name__ == "__main__":

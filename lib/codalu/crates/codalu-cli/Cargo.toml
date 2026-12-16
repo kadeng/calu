@@ -1,6 +1,6 @@
 [package]
 name = "codalu-cli"
-description = "The command line of codalu"
+description = "Standalone code lookup and JSON-RPC worker for codalu"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -22,11 +22,28 @@ class Resolution(unittest.TestCase):
         self.empty = self.call("open", root=root)["view"]
 
     def view(self, files, base=None):
-        """Return a view with complete replacement contents for the supplied paths."""
+        """Apply complete replacements or deletions in memory using the test worker.
+
+        Args:
+            files: Relative file paths mapped to text or None for deletion.
+            base: Prior view ID, defaulting to the empty checkout.
+
+        Returns:
+            Acquired ID for the overlaid snapshot.
+        """
         return self.call("view", base=base or self.empty, files=files)["view"]
 
     def sites(self, view, target, **options):
-        """Return the impact sites for one target, retaining exclusions for inspection."""
+        """Ask the test worker about a single target without filtering exclusions.
+
+        Args:
+            view: Current view ID.
+            target: Qualified definition under review.
+            options: Additional impact settings, such as the old view ID.
+
+        Returns:
+            Site rows for the requested views.
+        """
         return self.call("impact", view=view, targets=[target], **options)["sites"]
 
     def test_one_sided_target(self):

@@ -11,7 +11,15 @@ from scenario import BINARY, Scenario, Worker, write_files
 
 
 def project(name, **settings):
-    """Return a project with import roots under its own directory."""
+    """Describe a synthetic project with its own source and test directories.
+
+    Args:
+        name: Both the project ID and its checkout-relative directory.
+        settings: Other project settings, such as dependencies or search roots.
+
+    Returns:
+        Configuration for open with src and tests as the import roots.
+    """
     return dict(name=name, root=name, source_roots=["src"], test_roots=["tests"], **settings)
 
 

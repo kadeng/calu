@@ -624,6 +624,7 @@ impl View {
     }
 }
 
+/// Check expression parsing and type projections without reading a checkout.
 #[cfg(test)]
 mod tests {
     use super::*;

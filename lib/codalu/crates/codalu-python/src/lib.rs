@@ -1,6 +1,12 @@
-//! The Python adapter of codalu.
+//! Python source and stub support for codalu.
 //!
-//! Decode source, check syntax and extract definitions, uses and local type evidence.
+//! Start with [decode] so all positions refer to the same UTF-8 text. Use
+//! [check] for a syntax survey or [extract()] for the review index. A survey
+//! can show names recovered from a broken file. The index instead retains
+//! current word hits and a gap until that file parses.
+//!
+//! These functions operate on the supplied buffer. They don't read imports,
+//! load a Python interpreter or evaluate the program.
 
 mod extract;
 pub use extract::extract;
@@ -54,24 +60,16 @@ pub enum DecodeError {
     MarkContradictsDeclaration(String),
 }
 
-/// Turns the bytes of a Python file into text, as PEP 263 says.
-///
-/// The encoding that the file declares in a comment of its first two lines decides. Without
-/// a declaration the file is UTF-8. codalu decodes UTF-8, ASCII and Latin-1. A byte order
-/// mark at the start is dropped.
+/// Decode Python source before calculating any offsets. A recognized
+/// encoding declaration takes precedence even when the bytes are also
+/// valid UTF-8. Accept UTF-8, ASCII and Latin-1 and strip a UTF-8 BOM.
 ///
 /// Args:
-///     bytes: The content of the file.
+/// - `bytes`: Original file bytes, including any byte order mark.
 ///
 /// Returns:
-///     The text, borrowed from `bytes` where no conversion was needed.
-///
-/// Errors:
-///     [`DecodeError::NotUtf8`] if the file is UTF-8 or ASCII by its declaration, or has
-///     none, and its bytes are not valid for that.
-///     [`DecodeError::UnknownEncoding`] if the declared encoding is another one.
-///     [`DecodeError::MarkContradictsDeclaration`] if the file has a byte order mark and
-///     declares an encoding other than UTF-8.
+/// Decoded text, borrowed if no conversion is needed. A [DecodeError]
+/// distinguishes invalid bytes, unknown codecs and contradictory declarations.
 pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
     let (bytes, marked) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
         Some(rest) => (rest, true),
@@ -107,16 +105,14 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
     }
 }
 
-/// Finds the encoding that the first two lines of a Python file declare (PEP 263).
-///
-/// A declaration is a line that holds only a comment with `coding:` or `coding=` and a
-/// name. The second line counts only if the first is blank or a comment.
+/// Identify a coding comment in the first two lines. Ignore the second
+/// line if the first contains code.
 ///
 /// Args:
-///     bytes: The content of the file, without a byte order mark.
+/// - `bytes`: Undecoded file contents after removing any byte order mark.
 ///
 /// Returns:
-///     The declared name as written, or `None` if there is no declaration.
+/// Declared encoding as written, or `None` if no supported comment form matches.
 fn declared_encoding(bytes: &[u8]) -> Option<String> {
     for line in bytes.split(|&b| b == b'\n').take(2) {
         let content = line.trim_ascii_start();
@@ -151,32 +147,29 @@ fn declared_encoding(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Finds the first place of `needle` in `haystack`.
+/// Locate a byte sequence without needing to know the file's encoding.
 ///
 /// Args:
-///     haystack: The bytes to search.
-///     needle: The bytes to find; not empty.
+/// - `haystack`: Bytes to search.
+/// - `needle`: Nonempty marker. Passing an empty marker panics.
 ///
 /// Returns:
-///     The index of the first match, or `None`.
+/// Zero-based offset of its first occurrence or `None`.
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
-/// Parses one Python file and reports its syntax problems and its definitions.
-///
-/// The parser recovers from errors, so a file with problems still gives definitions. The
-/// target version is the newest Python the parser knows; syntax of a preview version is
-/// reported in [`Checked::unsupported`].
+/// Measure syntax coverage with Ruff's newest supported Python version.
+/// A recovered outline helps diagnose broken input but can't prove a use is absent.
 ///
 /// Args:
-///     source: The text of the file.
-///     kind: Whether the file is a module or a stub.
+/// - `source`: Decoded Python buffer.
+/// - `kind`: Module or stub grammar.
 ///
 /// Returns:
-///     The problems, the unsupported syntax and the names of the definitions.
+/// Syntax errors, version diagnostics and recovered class and function names.
 pub fn check(source: &str, kind: Kind) -> Checked {
     let source_type = match kind {
         Kind::Module => PySourceType::Python,
@@ -213,7 +206,7 @@ pub fn check(source: &str, kind: Kind) -> Checked {
     }
 }
 
-/// Collects the names of function and class definitions of a syntax tree.
+/// Names recovered for the syntax survey, including declarations nested inside others.
 #[derive(Default)]
 struct Definitions {
     /// The names found so far, in the order of the text.
@@ -221,7 +214,10 @@ struct Definitions {
 }
 
 impl<'a> StatementVisitor<'a> for Definitions {
-    /// Records the name of a function or class definition and goes on into its body.
+    /// Keep bare class and function names in source order, including nested ones.
+    ///
+    /// Args:
+    /// - `stmt`: Statement and its child statements from the recovered tree.
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(function) => self.found.push(function.name.to_string()),
@@ -232,10 +228,12 @@ impl<'a> StatementVisitor<'a> for Definitions {
     }
 }
 
+/// Check syntax recovery and decoding with in-memory examples only.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check that a valid in-memory module reports both top-level names and a method in order.
     #[test]
     fn valid_code_has_no_problems_and_lists_its_definitions() {
         let checked = check(
@@ -246,6 +244,7 @@ mod tests {
         assert_eq!(checked.definitions, ["A", "m", "f"]);
     }
 
+    /// Check that a later syntax error doesn't erase a valid earlier definition from the survey.
     #[test]
     fn the_parser_recovers_after_an_error() {
         let checked = check("def a(): ...\n\nx = (1,\n\ndef b(): ...\n", Kind::Module);
@@ -253,17 +252,20 @@ mod tests {
         assert!(checked.definitions.contains(&"a".to_owned()));
     }
 
+    /// Check that the UTF-8 marker contributes no characters or offsets to the decoded text.
     #[test]
     fn utf8_with_a_byte_order_mark_is_decoded() {
         assert_eq!(decode(b"\xef\xbb\xbfx = 1\n").unwrap(), "x = 1\n");
     }
 
+    /// Check that a coding comment permits a Latin-1 byte that UTF-8 alone would reject.
     #[test]
     fn latin1_is_decoded_when_declared() {
         let text = decode(b"# -*- coding: latin-1 -*-\ns = '\xe9'\n").unwrap();
         assert!(text.contains('\u{e9}'));
     }
 
+    /// Distinguish invalid default UTF-8 from a declared codec the adapter doesn't support.
     #[test]
     fn other_bytes_without_a_declaration_are_refused() {
         assert_eq!(decode(b"s = '\xe9'\n"), Err(DecodeError::NotUtf8));
@@ -273,6 +275,7 @@ mod tests {
         );
     }
 
+    /// Verify that even valid UTF-8 bytes obey a different or misspelled encoding declaration.
     #[test]
     fn the_declaration_decides_also_for_bytes_that_are_valid_utf8() {
         // "\xc3\xa9" is one character in UTF-8 and two in Latin-1.
@@ -284,6 +287,7 @@ mod tests {
         );
     }
 
+    /// Accept a declaration after a shebang but ignore one in a string or after a statement.
     #[test]
     fn a_declaration_needs_a_comment_line_before_any_code() {
         assert!(decode(b"x = '# coding: latin-1'\n").is_ok());
@@ -294,6 +298,7 @@ mod tests {
         assert!(decode(b"#!/usr/bin/python\n# coding: latin-1\ns = '\xe9'\n").is_ok());
     }
 
+    /// Reject a UTF-8 marker paired with a Latin-1 declaration and identify the conflict.
     #[test]
     fn a_byte_order_mark_contradicts_a_declaration_of_another_encoding() {
         assert_eq!(

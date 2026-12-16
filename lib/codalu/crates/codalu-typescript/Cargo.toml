@@ -1,6 +1,6 @@
 [package]
 name = "codalu-typescript"
-description = "The TypeScript and JavaScript adapter of codalu"
+description = "JavaScript and TypeScript syntax and module resolution for codalu"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
