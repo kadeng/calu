@@ -129,6 +129,8 @@ pub enum SiteKind {
     NameInText,
     /// Source file selected by a path in a configuration file. It may use only part of the file.
     SourcePath,
+    /// A macro that embeds another file as code, text or bytes.
+    Include,
     /// Literal spelling used in a dynamic lookup.
     Lookup,
     /// Word candidate from a file that failed to parse.
@@ -222,6 +224,8 @@ pub struct Facts {
     pub exports: BTreeSet<String>,
     /// File-local declaration ID to a possible spelling in Python clients.
     pub python_exports: BTreeMap<String, PythonExport>,
+    /// Method IDs to external declarations. These obligations don't replace caller lookup.
+    pub external_contracts: BTreeMap<String, String>,
     /// Module specifiers from wildcard re-exports in source order.
     pub export_all: Vec<String>,
     /// Possible import targets when one spelling has several bindings.
@@ -461,11 +465,13 @@ impl Facts {
         args: Vec<String>,
     ) {
         self.uses
-            .entry(if kind == SiteKind::SourcePath {
-                expr.rsplit('/').next().unwrap_or(expr).into()
-            } else {
-                resolve::last(expr).into()
-            })
+            .entry(
+                if matches!(kind, SiteKind::SourcePath | SiteKind::Include) {
+                    expr.rsplit('/').next().unwrap_or(expr).into()
+                } else {
+                    resolve::last(expr).into()
+                },
+            )
             .or_default()
             .push(self.sites.len() as u32);
         self.sites.push(Site {

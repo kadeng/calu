@@ -174,7 +174,11 @@ class ClientTests(unittest.TestCase):
         for path, text in {
             "x.py": "class Tree:\n    def draw(self): return self.枝.draw('🍃')",
             "x.ts": "class Tree { draw() { this.枝.draw('🍃'); } }",
+            "x.tsx": "function Tree() { return <Branch label='🍃'/> }",
+            "x.rs": 'fn draw(x: &Tree) { assert!(x.枝.draw("🍃")); }',
             "x.yaml": "tree:\n  _target_: garden.Tree\n  title: 🍃",
+            "x.json": '{"tree":"garden.Tree", "title":"🍃"}',
+            "x.xml": '<tree class="garden.Tree">🍃</tree>',
         }.items():
             for n in range(len(text) + 1):
                 snapshot = self.call("view", base=base, files={path: text[:n]})

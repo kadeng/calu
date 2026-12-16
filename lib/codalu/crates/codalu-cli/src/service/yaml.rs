@@ -158,7 +158,7 @@ pub(super) fn extract(text: &str) -> Facts {
     for entry in Parser::new_from_str(text) {
         let (event, span) = match entry {
             Ok(event) => event,
-            Err(error) => return Facts::broken(text, error.to_string()),
+            Err(error) => return config::broken(text, error.to_string()),
         };
         let scalar = match &event {
             Event::DocumentStart(_) => {
@@ -201,7 +201,7 @@ pub(super) fn extract(text: &str) -> Facts {
                     }
                     continue;
                 }
-                Err(cause) => return Facts::broken(text, cause),
+                Err(cause) => return config::broken(text, cause),
             },
         };
         if target
@@ -240,7 +240,7 @@ pub(super) fn extract(text: &str) -> Facts {
             }
         } else if !matches!(event, Event::Alias(_)) {
             if stack.len() == 128 {
-                return Facts::broken(text, "YAML nesting limit exceeded".into());
+                return config::broken(text, "YAML nesting limit exceeded".into());
             }
             let children = if matches!(event, Event::SequenceStart(..)) {
                 Collection::Sequence { next: 0 }

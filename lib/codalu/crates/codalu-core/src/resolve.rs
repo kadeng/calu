@@ -54,6 +54,8 @@ enum Witness {
     Inheritance(String),
     /// The adapter recognized a language-wide promise on this implementation.
     Convention,
+    /// Explicit implementation of a known external trait whose callers also need review.
+    External,
     /// Position in the sorted path list and index in that file's sites.
     Transfer { file: usize, site: usize },
 }
@@ -173,34 +175,40 @@ pub fn relative(file: &File, path: &str, raw: &str) -> String {
     }
     join(root, raw.trim_start_matches('.'))
 }
-/// Compare a config path with a definition file without consulting the filesystem.
-/// Relative references can start at the checkout or the config's directory.
+/// Resolve a literal path against an indexed directory without accessing
+/// the filesystem. A path may refer to an overlay that exists only in memory.
 ///
 /// Args:
-/// - `root`: Canonical checkout directory, or empty for an in-memory view.
-/// - `config`: Checkout-relative file containing the reference.
-/// - `literal`: Source path from the configuration with slash separators.
-/// - `source`: Checkout-relative path of the definition.
+/// - `root`: Canonical checkout path, or empty for an in-memory view.
+/// - `directory`: Checkout-relative directory containing the reference.
+/// - `literal`: Absolute or relative path from the referencing file.
 ///
 /// Returns:
-/// True for a lexical match after removing dot components. Symlinks are never followed.
-fn source_matches(root: &std::path::Path, config: &str, literal: &str, source: &str) -> bool {
-    use std::path::{Component, Path};
-    let directory = Path::new(config).parent().unwrap_or(Path::new(""));
-    [root.to_owned(), root.join(directory)].iter().any(|base| {
-        let mut path = std::path::PathBuf::new();
-        for part in base.join(literal).components() {
-            match part {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if !path.pop() {
-                        return false;
-                    }
+/// A slash-separated checkout key, or `None` for paths outside the root or
+/// unrepresentable in UTF-8. No symlinks are followed.
+pub fn indexed_path(
+    root: &std::path::Path,
+    directory: &std::path::Path,
+    literal: &str,
+) -> Option<String> {
+    use std::path::Component;
+    let mut path = std::path::PathBuf::new();
+    for part in root.join(directory).join(literal).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !path.pop() {
+                    return None;
                 }
-                _ => path.push(part),
             }
+            _ => path.push(part),
         }
-        path == root.join(source)
+    }
+    let key = path.strip_prefix(root).ok()?.to_str()?;
+    Some(if cfg!(windows) {
+        key.replace('\\', "/")
+    } else {
+        key.to_owned()
     })
 }
 
@@ -300,6 +308,7 @@ impl View {
                         || a.alternatives != b.alternatives
                         || a.exports != b.exports
                         || a.python_exports != b.python_exports
+                        || a.external_contracts != b.external_contracts
                         || a.export_all != b.export_all
                         || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
@@ -735,16 +744,21 @@ impl View {
         );
         for (n, (path, i)) in self.defs.iter() {
             let u = &self.files[path].facts.units[*i];
-            if !self.bases.contains_key(parent(n)) {
-                continue;
+            if let Some(contract) = self.files[path].facts.external_contracts.get(&u.name) {
+                obs.entry((n.clone(), contract.clone()))
+                    .or_default()
+                    .push(Witness::External);
             }
-            let m = last(n);
             if let Some(contract) = &u.convention {
                 obs.entry((n.clone(), contract.clone()))
                     .or_default()
                     .push(Witness::Convention);
                 continue;
             }
+            if !self.bases.contains_key(parent(n)) {
+                continue;
+            }
+            let m = last(n);
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
             }
@@ -942,6 +956,7 @@ impl View {
                 json!({"kind":"inheritance","class":c,"path":path,"content_hash":self.files[path].hash,"start":u.start,"end":u.end})
             }
             Witness::Convention=>json!({"kind":"convention","path":self.defs[i].0}),
+            Witness::External=>json!({"kind":"external_trait","path":self.defs[i].0}),
             Witness::Transfer{file,site}=>json!({"kind":SiteKind::HandOver,"location":self.transfer_location(*file,*site)}),
         }).collect::<Vec<_>>();
         json!({"implementation":i,"declaration":d,
@@ -1131,7 +1146,7 @@ impl View {
         let scope = f.facts.scope_name(s.scope);
         if matches!(
             s.kind,
-            SiteKind::Alias | SiteKind::Import | SiteKind::NameInText
+            SiteKind::Alias | SiteKind::Import | SiteKind::NameInText | SiteKind::Text
         ) {
             self.expand(&relative(f, path, &s.expr))
         } else {
@@ -1324,7 +1339,7 @@ impl View {
         let class = parent(target);
         let member_target =
             self.bases.contains_key(class) || present.is_none() && other.bases.contains_key(class);
-        if unit.convention.is_some() && member_target {
+        if unit.convention.is_some() {
             return out;
         }
         let ctor = matches!(m, "__init__" | "__new__" | "constructor");
@@ -1430,7 +1445,7 @@ impl View {
                     work.extend(entries.iter().map(|j| (i, *j as usize)));
                 }
             };
-            if unscoped(&f.module).starts_with("@config/") {
+            if unscoped(&f.module).starts_with("@config/") || self.paths[i].ends_with(".rs") {
                 for source in &sources {
                     search(source.rsplit('/').next().unwrap_or(source));
                 }
@@ -1500,20 +1515,32 @@ impl View {
                         .any(|t| self.dispatch(t, target).0 != "ruled_out")
                 });
             let config = unscoped(&f.module).starts_with("@config/");
-            let (answer, reason) = if s.kind == SiteKind::SourcePath {
-                let Some(source) = sources
-                    .iter()
-                    .find(|source| source_matches(&self.checkout, path, &s.expr, source))
-                else {
-                    continue;
+            let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
+                use std::path::Path;
+                let directory = Path::new(path).parent().unwrap_or(Path::new(""));
+                let found = indexed_path(&self.checkout, directory, &s.expr)
+                    .filter(|p| sources.contains(p.as_str()))
+                    .or_else(|| {
+                        if config {
+                            indexed_path(&self.checkout, Path::new(""), &s.expr)
+                                .filter(|p| sources.contains(p.as_str()))
+                        } else {
+                            None
+                        }
+                    });
+                let Some(source) = found else { continue };
+                let reason = if s.kind == SiteKind::Include {
+                    format!("{}! embeds {source}", s.args[0])
+                } else {
+                    format!("configuration names source file {source}")
                 };
-                (
-                    "unknown",
-                    format!("configuration names source file {source}"),
-                )
+                ("unknown", reason)
             } else if config
                 && self.qualified_config_names
-                && matches!(s.kind, SiteKind::Lookup | SiteKind::Text)
+                && (s.kind == SiteKind::Lookup
+                    || s.kind == SiteKind::Text
+                        && (!s.expr.contains('.')
+                            || direct != target && !classes.contains(direct.as_str())))
             {
                 continue;
             } else if python.in_file(path).is_some() {
@@ -1545,7 +1572,11 @@ impl View {
                     )
                 }
             } else if s.kind == SiteKind::Macro {
-                ("unknown", "name in unexpanded macro input".into())
+                let reason = s.args.first().map_or_else(
+                    || "name in unexpanded macro input".to_owned(),
+                    |source| format!("possible callback in #[{source}]"),
+                );
+                ("unknown", reason)
             } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
                 ("unknown", "text candidate".into())
             } else if unit.kind == "module" && s.kind != SiteKind::NameInText {
@@ -1562,7 +1593,15 @@ impl View {
                 {
                     continue;
                 }
-                ("reaches", "import executes module".into())
+                (
+                    "reaches",
+                    if path.ends_with(".rs") {
+                        "Rust import names module"
+                    } else {
+                        "import executes module"
+                    }
+                    .into(),
+                )
             } else if s.kind == SiteKind::Import {
                 continue;
             } else if let Some(table) = indexed.get(&(i, j)) {

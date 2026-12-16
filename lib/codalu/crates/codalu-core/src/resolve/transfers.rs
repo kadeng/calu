@@ -36,25 +36,34 @@ pub(super) fn mentions(text: &str, names: &Set<String>) -> bool {
 /// - `roles`: Known contracts and required operations.
 /// - `pairs`: Set receiving distinct provider and role pairs.
 /// - `depth`: Number of container layers already entered. Stop projecting at twelve.
+///
+/// Returns:
+/// True when the depth or type lookup budget stopped part of the search.
+/// Pairs already found remain usable.
 fn match_types(
     expected: &str,
     given: &str,
     roles: &Roles,
     pairs: &mut Set<(String, String)>,
     depth: usize,
-) {
+) -> bool {
+    let mut limited = expected.contains(types::BUDGET) || given.contains(types::BUDGET);
     if roles.contains_key(expected) {
         pairs.insert((given.to_owned(), expected.to_owned()));
-    } else if depth < 12 && types::generic(expected).is_some() {
+    } else if types::generic(expected).is_some() {
+        if depth >= 12 {
+            return true;
+        }
         for slot in types::element(expected, None, true) {
             if slot == "?" {
                 continue;
             }
             for value in types::element(given, None, true) {
-                match_types(&slot, &value, roles, pairs, depth + 1);
+                limited |= match_types(&slot, &value, roles, pairs, depth + 1);
             }
         }
     }
+    limited
 }
 
 /// Account for the receiver that a bound call supplies implicitly.
@@ -112,6 +121,7 @@ impl View {
     /// - `scope`: Lexical scope of the call.
     /// - `site`: Call expression and argument list.
     /// - `slots`: Parameters qualified in their declaring scopes.
+    /// - `limited`: Set to true if resolving a receiver exhausts the type budget.
     ///
     /// Returns:
     /// Expected types paired with supplied expressions. Omit unmatched parameters.
@@ -121,6 +131,7 @@ impl View {
         scope: &str,
         site: &'a Site,
         slots: &Slots,
+        limited: &mut bool,
     ) -> Vec<(String, &'a str)> {
         let id = self.resolve(f, scope, &site.expr);
         let mut calls = vec![];
@@ -136,6 +147,7 @@ impl View {
         let mut pairs = vec![];
         if let Some((receiver, m)) = site.expr.rsplit_once('.') {
             for class in self.types(f, scope, receiver) {
+                *limited |= class.contains(types::BUDGET);
                 if let Some(method) = self.member(&class, m) {
                     calls.push((method.clone(), bound_offset(self, &method)));
                 }
@@ -183,6 +195,7 @@ impl View {
     /// Forwarding a value already typed as that role doesn't select a provider.
     /// Scan project code in parallel, omitting external declarations and Rust
     /// impls. Retain the spelling filters needed to validate later refreshes.
+    /// Report the first location where a budget limited the search in each file.
     ///
     /// Args:
     /// - `roles`: Indexed structural contracts and the members each requires.
@@ -238,11 +251,13 @@ impl View {
             .map(|(file, path)| {
                 let f = &self.files[path];
                 let mut transfers = vec![];
+                let mut gap = None;
                 if path.starts_with("@deps/") || path.ends_with(".rs") {
-                    return transfers;
+                    return (transfers, gap);
                 }
                 for (site, s) in f.facts.sites.iter().enumerate() {
                     let scope = f.facts.scope_name(s.scope);
+                    let mut limited = false;
                     let slots = match s.kind {
                         SiteKind::Assign | SiteKind::Return if mentions(&s.args[0], &names) => self
                             .declared(f, scope, &s.args[0])
@@ -252,21 +267,30 @@ impl View {
                         SiteKind::Store => self
                             .types(f, scope, &s.args[0])
                             .into_iter()
-                            .filter(|ty| roles.contains_key(bare(ty)) || mentions(ty, &names))
+                            .filter(|ty| {
+                                ty.contains(types::BUDGET)
+                                    || roles.contains_key(bare(ty))
+                                    || mentions(ty, &names)
+                            })
                             .map(|ty| (ty, s.expr.as_str()))
                             .collect(),
                         SiteKind::Call if !s.args.is_empty() && calls.contains(last(&s.expr)) => {
-                            self.arguments(f, scope, s, &slots)
+                            self.arguments(f, scope, s, &slots, &mut limited)
                         }
                         _ => continue,
                     };
                     let mut pairs = Set::new();
                     for (expected, arg) in slots {
+                        limited |= expected.contains(types::BUDGET);
                         if roles.contains_key(&expected) || types::generic(&expected).is_some() {
                             for given in self.types(f, scope, arg) {
-                                match_types(&expected, &given, roles, &mut pairs, 0);
+                                limited |= match_types(&expected, &given, roles, &mut pairs, 0);
                             }
                         }
+                    }
+                    if limited && gap.is_none() {
+                        gap = Some(serde_json::json!({"path":path, "start":s.start,
+                            "cause":"structural hand-over lookup budget exhausted"}));
                     }
                     for (provider, role) in pairs {
                         // Forwarding a value already declared as P doesn't select
@@ -276,9 +300,14 @@ impl View {
                         }
                     }
                 }
-                transfers
+                (transfers, gap)
             })
             .collect();
-        per_file.into_iter().flatten().collect()
+        let mut result = vec![];
+        for (pairs, gap) in per_file {
+            result.extend(pairs);
+            self.gaps.extend(gap);
+        }
+        result
     }
 }

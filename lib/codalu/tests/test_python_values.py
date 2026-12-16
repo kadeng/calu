@@ -10,6 +10,31 @@ from scenario import Scenario
 class Values(Scenario):
     """Guard against exclusions that are only true of one possible value."""
 
+    def test_transfer_depth(self):
+        """A deep container must leave a gap and preserve a simpler hand-over in the same file."""
+        deep = "list[" * 14 + "Sink" + "]" * 14
+        template = """from typing import Protocol
+class Sink(Protocol):
+    def emit(self): ...
+class Writer:
+    def emit(self): pass
+class Logger:
+    def emit(self): pass
+def ordinary(x: Sink): pass
+def install(xs: DEPTH): pass
+ordinary(Writer())
+def start(items: GIVEN): install(items)
+"""
+        before = template.replace("DEPTH", deep).replace("GIVEN", deep.replace("Sink", "Logger"))
+        after = template.replace("DEPTH", "list[Sink]").replace("GIVEN", "list[Logger]")
+        r = self.compare(
+            {"app.py": before}, {"app.py": after}, ["app.Logger.emit"], gaps=["app.py"]
+        )
+        self.assertIn("budget", r.bindings[True]["coverage_gaps"][0]["cause"])
+        self.assertEqual(r.bindings[False]["coverage_gaps"], [])
+        self.assertIn(("app.Writer.emit", "app.Sink.emit"), r.obligations(old=True))
+        self.assertIn(("app.Logger.emit", "app.Sink.emit"), r.obligations())
+
     def test_dataclass_post_init(self):
         """Follow generated initializers, including inherited ones, through an alias."""
         source = """from dataclasses import dataclass as record
