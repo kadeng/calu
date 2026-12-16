@@ -131,6 +131,8 @@ pub enum SiteKind {
     Lookup,
     /// Word candidate from a file that failed to parse.
     Text,
+    /// Word in unexpanded macro input. The token alone can't establish dispatch.
+    Macro,
 }
 
 /// One possible use. Its destination can differ between views and may remain
@@ -181,8 +183,9 @@ pub struct Facts {
     pub export_all: Vec<String>,
     /// Possible import targets when one spelling has several bindings.
     pub alternatives: BTreeMap<String, Vec<String>>,
-    /// Simple assignments that may forward a reference under another name.
-    pub value_aliases: BTreeMap<String, String>,
+    /// Simple assignments that may forward a reference. Different branches
+    /// can give one name several possible destinations.
+    pub value_aliases: BTreeMap<String, Vec<String>>,
     /// Class and decorator spellings to keyword arguments. An empty keyword
     /// means the decorator received a dictionary of options via **kwargs.
     pub decorator_keywords: BTreeMap<(String, String), BTreeMap<String, String>>,
@@ -356,6 +359,19 @@ impl Facts {
             }
         }
     }
+    /// Remember a value alias without deciding which branch assigned it.
+    /// Keep the first occurrence of each destination for later resolution.
+    ///
+    /// Args:
+    /// - `name`: New name in its file-relative scope.
+    /// - `source`: Spelling of the value or type being aliased in that scope.
+    pub fn alias_value(&mut self, name: String, source: String) {
+        let entries = self.value_aliases.entry(name).or_default();
+        if !entries.contains(&source) {
+            entries.push(source);
+        }
+    }
+
     /// Retain a possible narrowing for the whole unit. A guard alone can't
     /// exclude uses elsewhere in the same unit.
     ///

@@ -383,7 +383,7 @@ impl<'s> Collector<'s> {
             if matches!(value, Some(Expr::Name(_) | Expr::Attribute(_)))
                 && matches!(self.f.units[self.scope].kind, "module" | "class")
             {
-                self.f.value_aliases.insert(key, v.into());
+                self.f.alias_value(key, v.into());
             }
         }
     }

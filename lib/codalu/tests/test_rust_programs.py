@@ -65,6 +65,46 @@ class RustProgram(Scenario):
 class RustNames(RustProgram):
     """Look up definitions through crate paths, imports, lexical scopes and edits."""
 
+    def test_macro_inputs(self):
+        """Keep words in nested token groups and literals without asserting a macro runs them."""
+        source = """fn save() -> bool { true }
+macro_rules! persist { () => { save() } }
+fn run() {
+    assert!((save()));
+    let _ignored = stringify!(save);
+    let _literal = format!("🍌 save");
+    let _comment = stringify!(/* save */ local);
+    let _prose = "save";
+    persist!();
+}
+"""
+        target = "crate.save"
+        result = self.change(source, "true", "false", target)
+        sites = result.sites(target)
+        self.assertEqual(
+            [(s["line"], s["owner"], s["answer"], s["kind"]) for s in sites],
+            [(2, "crate", "unknown", "macro")]
+            + [(line, "crate.run", "unknown", "macro") for line in (4, 5, 6)],
+        )
+        for site in sites:
+            span = source.replace("true", "false").encode()[site["start"] : site["end"]]
+            self.assertEqual(span, b"save")
+
+    def test_macro_alias(self):
+        """A macro can consume a renamed import even when the target name is absent."""
+        target = "crate.store.save"
+        result = self.compare(
+            {
+                "src/store.rs": "pub fn save() -> i32 { 1 }",
+                "src/lib.rs": (
+                    "mod store; use store::save as send;\nfn run(){ assert_eq!(send(), 1); }"
+                ),
+            },
+            {"src/store.rs": "pub fn save() -> i32 { 2 }"},
+            [target],
+        )
+        self.assertEqual(result.answers(target, kind="macro"), {"crate.run": "unknown"})
+
     def test_dead_and_transitive_callers(self):
         """A dormant direct caller counts. Its own caller is a separate review hop."""
         source = """/// Round down to the nearest whole hour.

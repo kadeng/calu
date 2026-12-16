@@ -10,6 +10,7 @@
 //! and witness indices must all belong to this view. Rebuild or refresh the
 //! view before querying edited files.
 
+mod exports;
 mod indirect;
 mod transfers;
 mod types;
@@ -252,6 +253,9 @@ impl View {
                         || !b.gaps.is_empty()
                         || a.imports != b.imports
                         || a.alternatives != b.alternatives
+                        || a.exports != b.exports
+                        || a.export_all != b.export_all
+                        || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
                         || a.decorator_keywords != b.decorator_keywords
                         || a.callback_tables != b.callback_tables
@@ -343,53 +347,7 @@ impl View {
                     gaps.push(json!({"path":path,"cause":"duplicate definition","id":id}));
                 }
             }
-            for (name, dest) in &file.star_exports {
-                aliases.insert(join(&file.module, name), dest.clone());
-            }
-            for (name, raw) in &f.imports {
-                let key = join(&file.module, name);
-                let mut dest = relative(file, path, raw);
-                if let Some(options) = f.alternatives.get(name) {
-                    alternatives.insert(
-                        key.clone(),
-                        options
-                            .iter()
-                            .map(|raw| relative(file, path, raw))
-                            .collect::<Vec<_>>(),
-                    );
-                } else if f.types.contains_key(name) {
-                    // An assignment can replace an imported name. Retain its original
-                    // destination in the reverse index, but never use it as proof.
-                    alternatives.insert(key.clone(), vec![std::mem::take(&mut dest)]);
-                }
-                aliases.insert(key, dest);
-            }
-            for (name, raw) in &f.value_aliases {
-                let key = join(&file.module, name);
-                let scope = parent(name);
-                let local = join(scope, raw.split('.').next().unwrap_or(raw));
-                let reference = if !scope.is_empty()
-                    && (f.units.iter().any(|u| u.name == local)
-                        || f.imports.contains_key(&local)
-                        || f.value_aliases.contains_key(&local))
-                {
-                    join(scope, raw)
-                } else {
-                    raw.clone()
-                };
-                let dest = join(&file.module, &reference);
-                if f.types
-                    .get(name)
-                    .is_some_and(|values| values.iter().filter(|t| t.starts_with('=')).count() > 1)
-                    || aliases.contains_key(&key)
-                {
-                    let options = alternatives.entry(key.clone()).or_default();
-                    options.push(dest);
-                    aliases.insert(key, String::new());
-                } else {
-                    aliases.insert(key, dest);
-                }
-            }
+            exports::collect(path, file, &mut aliases, &mut alternatives);
         }
         let mut v = Self {
             files,
@@ -412,23 +370,7 @@ impl View {
             idioms: vec![],
             packages: Map::new(),
         };
-        for key in v.aliases.keys() {
-            let dest = v.expand(key);
-            let choices = if dest == "?" {
-                v.alias_choices(key, &alternatives)
-            } else {
-                Set::from([dest])
-            };
-            for dest in choices {
-                if last(key) != last(&dest) {
-                    Arc::make_mut(&mut v.spellings)
-                        .entry(dest)
-                        .or_default()
-                        .insert(last(key).to_owned());
-                }
-            }
-        }
-        v.check_package_exports();
+        let conditional = v.index_exports(&alternatives);
         v.timings.insert("tables", now.elapsed().as_micros());
         for (n, (p, i)) in v.defs.iter() {
             let f = &v.files[p];
@@ -472,61 +414,12 @@ impl View {
             }
         }
         v.linearizations = Arc::new(orders);
-        v.indirect = Arc::new(indirect::Indirect::collect(&v));
+        v.indirect = Arc::new(indirect::Indirect::collect(&v, conditional));
         let timer = std::time::Instant::now();
         v.collect_obligations();
         v.timings.insert("obligations", timer.elapsed().as_micros());
         v
     }
-    /// Flag Python wildcard imports and package bindings that a known module cannot supply.
-    /// Discovery already reports missing modules. Here the module exists
-    /// but the imported name may have been removed by an independent edit.
-    /// Constants and fields need no callable unit to remain valid exports.
-    fn check_package_exports(&mut self) {
-        for (path, file) in &self.files {
-            // Resolving public names requires knowing what a wildcard
-            // provides. Scanning a package for attribute spellings doesn't.
-            if (path.ends_with(".py") || path.ends_with(".pyi"))
-                && file.facts.imports.contains_key("*")
-            {
-                self.gaps
-                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
-            }
-            if path.starts_with("@deps/")
-                || !matches!(
-                    path.rsplit('/').next(),
-                    Some("__init__.py" | "__init__.pyi")
-                )
-            {
-                continue;
-            }
-            for name in file.facts.imports.keys() {
-                if name == "*" || name.contains('.') {
-                    continue;
-                }
-                let public = join(&file.module, name);
-                let destination = self.expand(&public);
-                if self.defs.contains_key(&destination) {
-                    continue;
-                }
-                if destination != "?" {
-                    let Some((provider, _)) = self.defs.get(parent(&destination)) else {
-                        continue;
-                    };
-                    let facts = &self.files[provider].facts;
-                    if facts.types.contains_key(last(&destination))
-                        || facts.type_aliases.contains_key(last(&destination))
-                    {
-                        continue;
-                    }
-                }
-                self.gaps
-                    .push(json!({"path":path,"name":public,"destination":destination,
-                    "cause":"unresolved package export"}));
-            }
-        }
-    }
-
     /// Look up an indexed declaration without suffix matching or alias expansion.
     ///
     /// Args:
@@ -551,81 +444,6 @@ impl View {
         };
         let enclosing = self.unit(parent(id)).filter(|u| u.kind == "class");
         json!({"id":id,"path":p,"content_hash":self.files[p].hash,"unit":self.unit(id),"enclosing_class":enclosing})
-    }
-    /// Find search spellings even when re-export resolution can't select a
-    /// unique branch. These names can expand a search but can't prove dispatch.
-    ///
-    /// Args:
-    /// - `id`: Qualified name to expand.
-    /// - `alternatives`: Possible destinations for ambiguous bindings.
-    ///
-    /// Returns:
-    /// Distinct terminal spellings found within 1,024 visited names.
-    fn alias_choices(&self, id: &str, alternatives: &Map<String, Vec<String>>) -> Set<String> {
-        let mut queue = vec![id.to_owned()];
-        let mut seen = Set::new();
-        let mut result = Set::new();
-        while let Some(n) = queue.pop() {
-            if !seen.insert(n.clone()) {
-                continue;
-            }
-            if seen.len() > 1024 {
-                break;
-            }
-            let mut prefix = n.as_str();
-            loop {
-                if let Some(dest) = self.aliases.get(prefix) {
-                    if let Some(options) = alternatives.get(prefix) {
-                        queue.extend(
-                            options
-                                .iter()
-                                .map(|o| format!("{}{}", o, &n[prefix.len()..])),
-                        );
-                    } else if !dest.is_empty() {
-                        queue.push(format!("{}{}", dest, &n[prefix.len()..]));
-                    }
-                    break;
-                }
-                if !prefix.contains('.') {
-                    result.insert(n);
-                    break;
-                }
-                prefix = parent(prefix);
-            }
-        }
-        result
-    }
-
-    /// Resolve re-exports and renamed modules, preserving any unbound suffix.
-    /// The longest alias prefix takes precedence at each step.
-    ///
-    /// Args:
-    /// - `n`: Name in the view's qualified namespace.
-    ///
-    /// Returns:
-    /// Terminal spelling, possibly external, or `?` after ambiguity or 32 rewrites.
-    fn expand(&self, n: &str) -> String {
-        let mut cur = n.to_string();
-        for _ in 0..32 {
-            let mut key = cur.as_str();
-            loop {
-                if let Some(a) = self.aliases.get(key) {
-                    if a == key && self.defs.contains_key(key) {
-                        return cur;
-                    }
-                    if a.is_empty() || a == key {
-                        return "?".into();
-                    }
-                    cur = format!("{}{}", a, &cur[key.len()..]);
-                    break;
-                }
-                if !key.contains('.') {
-                    return cur;
-                }
-                key = parent(key);
-            }
-        }
-        "?".into()
     }
     /// Find the next lexical scope. Python methods skip enclosing class
     /// namespaces because a method doesn't close over its class attributes.
@@ -1607,7 +1425,9 @@ impl View {
                         .iter()
                         .any(|t| self.dispatch(t, target).0 != "ruled_out")
                 });
-            let (answer, reason) = if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
+            let (answer, reason) = if s.kind == SiteKind::Macro {
+                ("unknown", "name in unexpanded macro input".into())
+            } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
                 ("unknown", "text candidate".into())
             } else if unit.kind == "module" {
                 if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {

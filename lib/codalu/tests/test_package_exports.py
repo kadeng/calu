@@ -10,6 +10,177 @@ from scenario import Scenario
 class PackageExports(Scenario):
     """Follow the public name across both views, including unresolved replacements."""
 
+    def test_missing_forwarding_module(self):
+        """A consumed public name in an ordinary module needs a provider too."""
+        before = {
+            "local.py": "def save(): pass",
+            "facade.py": "from local import save as send",
+            "app.py": "from facade import send as publish\ndef run(): publish()",
+        }
+        target = "local.save"
+        result = self.compare(
+            before,
+            {"facade.py": "from missing import save as send"},
+            [target],
+            gaps=["facade.py"],
+        )
+        self.assert_calls(result, target, [("app.run", "reaches")], old=True)
+        self.assert_calls(result, target, [("app.run", "unknown")])
+        for reply in [result.diff, result.impact]:
+            (gap,) = reply["coverage_gaps"]
+            self.assertEqual(gap["view"], reply["view"])
+            self.assertEqual((gap["name"], gap["destination"]), ("facade.send", "missing.save"))
+
+    def test_local_field_initializer(self):
+        """Assigning an imported value to a class field doesn't expose the import."""
+        source = "import os\nfrom math import nan\nclass Reading:\n    value: float = nan"
+        result = self.compare(
+            {
+                "sensor.py": source,
+                "app.py": (
+                    "import sensor\ndef sample(): return sensor.Reading()\n"
+                    "def test_reading(patch): patch.setattr(sensor.os, 'getcwd', lambda: '/')"
+                ),
+            },
+            {"sensor.py": source.replace("value:", "last:")},
+            ["sensor.Reading"],
+        )
+        self.assertEqual(result.diff["coverage_gaps"], [])
+
+    def test_use_through_module(self):
+        """An attribute lookup on an imported module also consumes its forwarded name."""
+        result = self.compare(
+            {
+                "local.py": "def save(): pass",
+                "facade.py": "from local import save as send",
+                "app.py": "import facade as api\ndef run(): api.send()",
+            },
+            {"facade.py": "from missing import save as send"},
+            ["local.save"],
+            gaps=["facade.py"],
+        )
+        self.assert_calls(result, "local.save", [("app.run", "reaches")], old=True)
+        self.assert_calls(result, "local.save", [("app.run", "unknown")])
+
+    def test_repair_missing_forwarded_name(self):
+        """The old view keeps its gap even after the new provider supplies the export."""
+        before = {
+            "local.py": "def load(): pass",
+            "facade.py": "from local import save as send",
+            "app.py": "from facade import send as publish\ndef run(): publish()",
+        }
+        target = "local.save"
+        result = self.compare(
+            before,
+            {"local.py": "def load(): pass\ndef save(): pass"},
+            [target],
+            gaps=["facade.py"],
+        )
+        self.assert_calls(result, target, [("app.run", "reaches")])
+        self.assertEqual(result.bindings[False]["coverage_gaps"], [])
+        for reply in [result.diff, result.impact]:
+            (gap,) = reply["coverage_gaps"]
+            self.assertEqual(gap["view"], reply["old"])
+
+    def test_conditional_value_reexport(self):
+        """Swapping one branch of a value alias changes its possible public destinations."""
+        source = """from store import local, disk, remote
+if flag:
+    send = local
+else:
+    send = disk
+"""
+        local, disk, remote = "store.local", "store.disk", "store.remote"
+        result = self.compare(
+            {
+                "store.py": "def local(): pass\ndef disk(): pass\ndef remote(): pass",
+                "facade.py": source,
+                "app.py": "from facade import send as publish\ndef run(): publish()",
+            },
+            {"facade.py": source.replace("send = disk", "send = remote")},
+            [local, disk, remote],
+        )
+        self.assertTrue({disk, remote} <= set(result.diff["candidates"]))
+        self.assertIn({"name": "facade.send", "old": disk, "new": None}, result.diff["bindings"])
+        self.assertIn({"name": "app.publish", "old": None, "new": remote}, result.diff["bindings"])
+        for target, old in [(local, True), (local, False), (disk, True), (remote, False)]:
+            self.assert_calls(result, target, [("app.run", "unknown")], old=old)
+
+    def test_alias_limit(self):
+        """A long alias chain keeps a word candidate and reports the exhausted search."""
+        aliases = "\n".join(f"a{i + 1} = a{i}" for i in range(36))
+        source = f"def save(): pass\na0 = save\n{aliases}\ndef run(): a36()"
+        result = self.compare(
+            {"app.py": source},
+            {"app.py": source.replace("pass", "return 1")},
+            ["app.save"],
+            gaps=["app.py"],
+        )
+        self.assert_calls(result, "app.save", [("app.run", "unknown")])
+        self.assertTrue(
+            any(
+                g.get("name") == "app.a36" and "budget" in g["cause"]
+                for g in result.impact["coverage_gaps"]
+            )
+        )
+
+    def test_missing_typescript_reexport(self):
+        """Include the barrel and the previous caller when the new file doesn't exist."""
+        before = {
+            "local.ts": "export function save() {}",
+            "barrel.ts": 'export {save as send} from "./local.js"',
+            "app.ts": 'import {send as publish} from "./barrel"; function run() { publish() }',
+        }
+        target = "local.save"
+        result = self.compare(
+            before,
+            {"barrel.ts": 'export {save as send} from "./missing.js"'},
+            [target],
+            gaps=["barrel.ts"],
+        )
+        self.assert_calls(result, target, [("app.run", "reaches")], old=True)
+        self.assert_calls(result, target, [("app.run", "unknown")])
+        self.assertIn(target, result.diff["candidates"])
+        (gap,) = result.diff["coverage_gaps"]
+        self.assertEqual(gap["view"], result.diff["view"])
+        self.assertIn("./missing.js", gap["cause"])
+
+    def test_private_typescript_export(self):
+        """Removing export can strand a forwarded name even when the function remains."""
+        source = "export function save() {}"
+        before = {
+            "local.ts": source,
+            "barrel.ts": 'import {save} from "./local"; export {save as send}',
+            "app.ts": 'import {send} from "./barrel"; function run() { send() }',
+        }
+        target = "local.save"
+        result = self.compare(
+            before,
+            {"local.ts": source.removeprefix("export ")},
+            [target],
+            gaps=["barrel.ts"],
+        )
+        self.assert_calls(result, target, [("app.run", "reaches")], old=True)
+        self.assert_calls(result, target, [("app.run", "unknown")])
+        self.assertIn(target, result.diff["candidates"])
+
+    def test_lost_star_export(self):
+        """Deleting a wildcard provider leaves a gap in the re-exporting module."""
+        target = "local.save"
+        result = self.compare(
+            {
+                "local.ts": "export function save() {}",
+                "barrel.ts": 'export * from "./local.js"',
+                "app.ts": 'import {save} from "./barrel"; function run() { save() }',
+            },
+            {"local.ts": None},
+            [target],
+            gaps=["barrel.ts"],
+        )
+        self.assert_calls(result, target, [("app.run", "reaches")], old=True)
+        self.assert_calls(result, target, [("app.run", "unknown")])
+        self.assertIn(target, result.diff["candidates"])
+
     def test_redirect_save(self):
         """Keep the old and new endpoints, even through a second package or value alias."""
         old, new = "mylib.local.save", "lylib.remote.save"

@@ -107,14 +107,19 @@ fn strings(values: &[&str]) -> Vec<String> {
 /// extensions. Explicit exports override wildcard names. A wildcard
 /// doesn't forward `default`, and conflicting destinations stay ambiguous.
 ///
-/// Unresolved imports keep an external spelling. No package metadata or
-/// TypeScript configuration is read and the shared syntax remains unchanged.
+/// Unresolved imports keep an external spelling. A relative re-export
+/// that points to a private or missing name cannot prove a binding.
+/// No package metadata or TypeScript configuration is read and the
+/// shared syntax remains unchanged.
 ///
 /// Args:
 /// - `files`: Complete file map to update with per-view links and inherited exports.
-pub fn link_modules(files: &mut Files) {
+///
+/// Returns:
+/// A path and diagnostic for each unresolved relative re-export or ambiguous wildcard.
+pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     if !files.values().any(|f| !f.facts.specifiers.is_empty()) {
-        return;
+        return vec![];
     }
     // Oxc expects absolute paths, even in a synthetic filesystem.
     let root = Path::new(if cfg!(windows) { "C:/" } else { "/" });
@@ -208,4 +213,53 @@ pub fn link_modules(files: &mut Files) {
             }
         }
     }
+    // Wait for the transitive wildcard names before checking named exports.
+    // A barrel can forward a name it got through another barrel.
+    let mut gaps = vec![];
+    for (path, file) in files.iter_mut() {
+        if file.facts.specifiers.is_empty() {
+            continue;
+        }
+        let file = Arc::make_mut(file);
+        let mut public = Set::new();
+        for exported in &file.facts.exports {
+            for local in std::iter::once(exported)
+                .chain(file.facts.value_aliases.get(exported).into_iter().flatten())
+            {
+                if let Some(raw) = file.facts.imports.get(local) {
+                    public.insert(raw);
+                }
+            }
+        }
+        public.extend(&file.facts.export_all);
+        for raw in public {
+            let Some((source, name)) = file.facts.specifiers.get(raw) else {
+                continue;
+            };
+            if !source.starts_with('.') {
+                continue;
+            }
+            let Some(dest) = file.links.get_mut(raw) else {
+                continue;
+            };
+            let module = if name.is_empty() {
+                dest.as_str()
+            } else {
+                dest.rsplit_once('.').map_or("", |p| p.0)
+            };
+            if !exports
+                .get(module)
+                .is_some_and(|names| name.is_empty() || names.contains(name))
+            {
+                gaps.push((path.clone(), format!("unresolved relative re-export {raw}")));
+                dest.clear();
+            }
+        }
+        for (name, dest) in &file.star_exports {
+            if dest.is_empty() {
+                gaps.push((path.clone(), format!("ambiguous wildcard re-export {name}")));
+            }
+        }
+    }
+    gaps
 }

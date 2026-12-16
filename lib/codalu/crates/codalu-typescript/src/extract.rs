@@ -512,9 +512,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             let exported = self.src(sp.exported.span());
             self.f.exports.insert(exported.into());
             if exported != name {
-                self.f
-                    .value_aliases
-                    .insert(self.name(exported), name.into());
+                self.f.alias_value(self.name(exported), name.into());
             }
             if x.export_kind != ImportOrExportKind::Type
                 && sp.export_kind != ImportOrExportKind::Type
@@ -547,6 +545,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Default export and its declaration or expression.
     fn visit_export_default_declaration(&mut self, x: &ExportDefaultDeclaration<'a>) {
+        self.f.exports.insert("default".into());
         let name = match &x.declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
                 f.id.as_ref().map(|i| i.name.as_str())
@@ -558,9 +557,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             _ => None,
         };
         if let Some(name) = name {
-            self.f
-                .value_aliases
-                .insert(self.name("default"), name.into());
+            self.f.alias_value(self.name("default"), name.into());
         }
         if let ExportDefaultDeclarationKind::FunctionDeclaration(f) = &x.declaration
             && f.id.is_none()
@@ -786,7 +783,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 Expression::Identifier(_) | Expression::StaticMemberExpression(_)
                     if self.owner == 0 =>
                 {
-                    self.f.value_aliases.insert(key.clone(), raw.into());
+                    self.f.alias_value(key.clone(), raw.into());
                 }
                 _ => {}
             }
