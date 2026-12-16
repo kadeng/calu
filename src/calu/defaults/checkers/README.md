@@ -20,7 +20,8 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 The command, edit, changeset and subagent-result checkers hold **your project's rules and
 nothing else**. General safety -- destructive commands, secrets, data leaving the machine --
 is judged by Claude Code's auto mode classifier, and the instructions say so in one sentence.
-The shipped `command.md` therefore contains no rule, and `edit.md` one, about mannered prose.
+The shipped `command.md` therefore contains no rule. The edit checker can comment on
+mannered prose, a concrete compatibility risk or a promise worth testing.
 `changeset.md` and `subagent-result.md` contain the few rules that no classifier can apply
 (an incomplete commit, a subagent's result that grows the task).
 

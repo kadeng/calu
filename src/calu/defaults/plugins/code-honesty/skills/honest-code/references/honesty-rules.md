@@ -99,6 +99,19 @@ beyond defining the module's units (it prints, writes, sends, starts something, 
 state outside the module) must be named in the module's documentation, and a module that
 imports it has that effect too.
 
+## Protocols and interfaces
+
+If the project passes a `Shape` where a `Drawable` is required, every shape that can
+arrive there must keep `Drawable`'s promises. Passing only a `Circle` doesn't commit
+unrelated shapes. Inheritance and promises in nearby documentation also count.
+Two types having a method called `draw` is no promise, even if they used to behave alike.
+
+If a change breaks that agreement, report the conflict once on the edit that broke it.
+It might have changed the implementation, changed the promise or introduced the use.
+Cite one example. The project can restore compatibility or stop relying on it wherever
+it doesn't hold. Check any independent promises that remain. Don't mark every caller
+or guess the order of edits. A possible mismatch alone is no finding.
+
 ## Tests
 
 A test is a unit. Its name and documentation say what it checks. It must also describe every
