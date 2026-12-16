@@ -39,10 +39,20 @@ EXTENSIONS = {
 
 
 def copy_sources(source, dest):
-    """Copy regular source files, preserving timestamps and skipping symlinks and Git data.
+    """Make a disposable copy for destructive edits.
+
+    Create directories and copy supported regular files with timestamps.
+    Skip symlinks and Git metadata.
+
+    Args:
+        source: Project directory to walk without running project code.
+        dest: Writable, empty directory outside the source tree.
 
     Returns:
-        Total lines copied, including files outside any requested analysis scope.
+        LF count across copied files, including files outside the requested scope.
+
+    Raises:
+        OSError: A selected file couldn't be read or copied.
     """
     lines = 0
     for root, dirs, files in os.walk(source):
@@ -59,7 +69,19 @@ def copy_sources(source, dest):
 
 
 def memory(worker):
-    """Return the worker's current and peak resident memory in KiB on Linux."""
+    """Sample memory usage for the worker without requiring a platform package.
+
+    Args:
+        worker: Running codalu client whose process to inspect.
+
+    Returns:
+        Current and peak resident memory in KiB on Linux, otherwise an empty map.
+
+    Raises:
+        OSError: Process metadata disappeared or couldn't be read.
+    """
+    if sys.platform != "linux":
+        return {}
     status = Path("/proc", str(worker.child.pid), "status")
     if not status.is_file():
         return {}
@@ -71,10 +93,20 @@ def memory(worker):
 
 
 def timed(worker, method, **params):
-    """Run one request and print the worker and end-to-end times in microseconds.
+    """Send a request and print aggregate results, memory and timings as one JSON line.
+
+    Args:
+        worker: Running codalu client.
+        method: Method to measure, with its ordinary side effects on worker handles.
+        params: Parameters to forward to the method.
 
     Returns:
-        Response without the variable timing fields.
+        Response with machine-dependent timing fields removed for comparison.
+
+    Raises:
+        ValueError: The worker rejected the input.
+        RuntimeError: The worker stopped or timed out.
+        OSError: A pipe, process status read or output operation failed.
     """
     start = time.perf_counter_ns()
     result = worker.call(method, **params)
@@ -102,10 +134,26 @@ def timed(worker, method, **params):
 
 
 def check_review(worker, before, after, target, caller, extra):
-    """Check the binding change, old caller and active evidence behind each covered site.
+    """Verify both the change and the review evidence on a pair of snapshots.
+
+    Print aggregate timings for changes and impact. A covered site must
+    have an active obligation in the same view.
+
+    Args:
+        worker: Running worker that owns the handles.
+        before: Original snapshot ID.
+        after: Edited snapshot ID.
+        target: Qualified definition expected among change candidates.
+        caller: Optional known caller that must reach the target in the original view.
+        extra: Additional targets for the impact request.
 
     Returns:
-        Responses to compare with an independently built pair.
+        Change and impact responses with timing fields removed.
+
+    Raises:
+        AssertionError: The target, caller or supporting obligation was missing.
+        ValueError: The worker rejected the query.
+        RuntimeError: The worker stopped or timed out.
     """
     changes = timed(worker, "changes", old=before, new=after)
     assert target in changes["candidates"], (target, "absent from changes")
@@ -128,17 +176,26 @@ def check_review(worker, before, after, target, caller, extra):
 
 
 def edits(unit, source):
-    """Produce an equal-size contract edit, a rename and a syntax error from one definition.
+    """Prepare independent edits of one definition without modifying any files.
 
-    The target must be a named function with documentation in the same source file.
+    Include a same-size documentation change when its literal text can be
+    located. The rename changes the first matching name in the header.
+    The last edit leaves an unmatched opening parenthesis at EOF.
+
+    Args:
+        unit: Worker outline entry for a named function.
+        source: Original file bytes matching the unit's UTF-8 ranges.
 
     Yields:
-        Trial name and the complete edited bytes.
+        Trial label and full replacement bytes relative to the original source.
+
+    Raises:
+        ValueError: The signature or its name couldn't be located.
     """
     start, end = unit["start"], unit["end"]
     doc = unit["doc"].splitlines()
     if doc:
-        word = next((line.strip().encode() for line in doc if re.search("[A-Za-z]", line)), None)
+        word = next((line.strip().encode() for line in doc if re.search(r"[A-Za-z]", line)), None)
         if word and (pos := source.find(word, start, end)) >= 0:
             letter = pos + re.search(rb"[A-Za-z]", word).start()
             yield (
@@ -156,7 +213,23 @@ def edits(unit, source):
 
 
 def benchmark(args, root):
-    """Exercise a temporary project, including overlay, disk, restart and restoration."""
+    """Check a disposable project's snapshots across overlay, refresh and restart.
+
+    Start local workers, print aggregate results as JSON lines, and replace
+    the target file in the temporary tree. Preserve its modification time
+    during each edit. Restore the original bytes on each successful trial.
+    A failed assertion may leave the disposable copy edited.
+
+    Args:
+        args: Parsed CLI options including worker, target, caller and scope.
+        root: Private copy to modify, never the user's checkout.
+
+    Raises:
+        AssertionError: Snapshots disagree or a known use wasn't explained.
+        ValueError: The target or settings are unsuitable for this run.
+        RuntimeError: The worker stopped or timed out.
+        OSError: A worker or filesystem operation failed.
+    """
     settings = json.loads(args.settings)
     with Worker(args.binary, request_seconds=180) as worker:
         opened = timed(worker, "open", root=str(root), **settings)
@@ -215,7 +288,12 @@ def benchmark(args, root):
 
 
 def main():
-    """Parse the requested project and run the benchmark in a disposable checkout."""
+    """Measure a project selected on the command line without changing its files.
+
+    Create and remove a temporary copy of supported sources. Run the requested
+    worker on it and print JSON lines with sizes, timings and verification
+    results. An invalid invocation or failed comparison exits with an error.
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("target", help="qualified name of the function to edit")

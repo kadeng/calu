@@ -1,5 +1,9 @@
-//! Resolve JS and TS specifiers against the current view. Oxc sees the
-//! in-memory file names, including unsaved buffers, and never opens a project.
+//! Resolve ECMAScript imports against one snapshot.
+//!
+//! If an overlay deletes a source file, a resolver that reads the checkout
+//! could still find it. Give Oxc only the indexed paths and their parent
+//! directories so its answers depend on the selected view.
+
 use codalu_core::{join, resolve::File};
 use oxc_resolver::{FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric};
 use std::{
@@ -8,46 +12,111 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// An in-memory directory tree that answers existence checks but exposes no file contents.
 #[derive(Default)]
 struct Paths(Map<PathBuf, FileMetadata>);
 
 impl FileSystem for Paths {
+    /// Create the resolver's isolated filesystem.
+    ///
+    /// Returns:
+    /// An empty metadata table with no access to the host filesystem.
     fn new() -> Self {
         Self::default()
     }
-    fn read(&self, _: &Path) -> io::Result<Vec<u8>> {
+    /// Prevent the resolver from reading files outside the snapshot or
+    /// consulting unindexed package metadata.
+    ///
+    /// Args:
+    /// - `_path`: Requested filename, ignored even for a known entry.
+    ///
+    /// Returns:
+    /// A `NotFound` I/O error for every byte-content request.
+    fn read(&self, _path: &Path) -> io::Result<Vec<u8>> {
         Err(io::ErrorKind::NotFound.into())
     }
-    fn read_to_string(&self, _: &Path) -> io::Result<String> {
+    /// Keep text files such as `package.json` outside this metadata-only model.
+    ///
+    /// Args:
+    /// - `_path`: Requested filename, ignored.
+    ///
+    /// Returns:
+    /// A `NotFound` I/O error for every text request.
+    fn read_to_string(&self, _path: &Path) -> io::Result<String> {
         Err(io::ErrorKind::NotFound.into())
     }
+    /// Answer file and directory probes using only this view.
+    ///
+    /// Args:
+    /// - `path`: Absolute path inside the synthetic root.
+    ///
+    /// Returns:
+    /// Stored metadata or `NotFound` if the view has no such path.
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         self.0
             .get(path)
             .copied()
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
+    /// Make link-aware probes agree with ordinary lookup because this view has no symlinks.
+    ///
+    /// Args:
+    /// - `path`: Absolute path inside the synthetic root.
+    ///
+    /// Returns:
+    /// The same metadata or missing-path error as `metadata`.
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         self.metadata(path)
     }
-    fn read_link(&self, _: &Path) -> Result<PathBuf, ResolveError> {
+    /// Decline all link traversal without consulting the host filesystem.
+    ///
+    /// Args:
+    /// - `_path`: Requested link path, ignored.
+    ///
+    /// Returns:
+    /// A `NotFound` resolver error for every request.
+    fn read_link(&self, _path: &Path) -> Result<PathBuf, ResolveError> {
         Err(io::Error::from(io::ErrorKind::NotFound).into())
     }
+    /// Keep resolution in the virtual root and require an indexed path.
+    ///
+    /// Args:
+    /// - `path`: Absolute candidate path from the resolver.
+    ///
+    /// Returns:
+    /// The same path if present, or `NotFound` if absent.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         self.metadata(path).map(|_| path.to_owned())
     }
 }
 
+/// Supply the owned extension lists required by the resolver without changing priority.
+///
+/// Args:
+/// - `values`: Suffixes in search order.
+///
+/// Returns:
+/// Owned copies in the same order.
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| s.to_string()).collect()
 }
 
-/// Link one view. A barrel inherits only names the source module exported.
-/// Two star exports with different destinations leave the name ambiguous.
+/// Resolve module specifiers and wildcard re-exports against exactly the
+/// paths in the view. Prefer TypeScript source for emitted JavaScript
+/// extensions. Explicit exports override wildcard names. A wildcard
+/// doesn't forward `default`, and conflicting destinations stay ambiguous.
+///
+/// Unresolved imports keep an external spelling. No package metadata or
+/// TypeScript configuration is read and the shared syntax remains unchanged.
+///
+/// Args:
+/// - `files`: Complete file map to update with per-view links and inherited exports.
 pub fn link_modules(files: &mut Map<String, File>) {
     if !files.values().any(|f| !f.facts.specifiers.is_empty()) {
         return;
     }
+    // Oxc expects absolute paths, even in a synthetic filesystem.
+    let root = Path::new(if cfg!(windows) { "C:/" } else { "/" });
     let mut paths = Paths::default();
     let mut modules = Map::new();
     let mut exports = Map::new();
@@ -55,7 +124,7 @@ pub fn link_modules(files: &mut Map<String, File>) {
         if !crate::handles(Path::new(path)) {
             continue;
         }
-        let full = Path::new("/").join(path);
+        let full = root.join(path);
         for dir in full.ancestors().skip(1) {
             paths
                 .0
@@ -92,8 +161,8 @@ pub fn link_modules(files: &mut Map<String, File>) {
         }
         file.links.clear();
         file.star_exports.clear();
-        let full = Path::new("/").join(path);
-        let dir = full.parent().unwrap_or(Path::new("/"));
+        let full = root.join(path);
+        let dir = full.parent().unwrap_or(root);
         for (raw, (source, name)) in &file.facts.specifiers {
             let target = resolver
                 .resolve(dir, source)

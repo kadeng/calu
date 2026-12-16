@@ -39,7 +39,14 @@ def write_files(root, files):
 
 
 def stable(result):
-    """Return the semantic part of a worker reply without machine-dependent timings."""
+    """Remove elapsed timings before comparing results across processes.
+
+    Args:
+        result: Worker result dictionary. The original is left untouched.
+
+    Returns:
+        A shallow copy without query, build or stage timings.
+    """
     return {k: v for k, v in result.items() if k not in {"query_us", "build_us", "timings_us"}}
 
 
@@ -56,7 +63,16 @@ class Review:
     outlines: dict
 
     def sites(self, target, *, old=False, **conditions):
-        """Return sites matching a target, version and exact response fields."""
+        """Select sites from one snapshot for a precise assertion.
+
+        Args:
+            target: Qualified target ID.
+            old: Select the original snapshot instead of the edited one.
+            conditions: Additional response fields that must match exactly.
+
+        Returns:
+            All matching rows in worker order, including repeated uses.
+        """
         version = self.impact["old" if old else "view"]
         return [
             s
@@ -67,16 +83,37 @@ class Review:
         ]
 
     def answers(self, target, **conditions):
-        """Return answers by owner for cases with one call per function."""
+        """Summarize cases with one use per caller.
+
+        Args:
+            target: Qualified target ID.
+            conditions: Version and exact field filters passed to sites.
+
+        Returns:
+            Last matching answer per owner. Use sites to inspect repeated calls.
+        """
         return {s["owner"]: s["answer"] for s in self.sites(target, **conditions)}
 
     def obligations(self, *, old=False):
-        """Return all active obligations as pairs of qualified names."""
+        """Ignore witness multiplicity when checking active contracts.
+
+        Args:
+            old: Select the original bindings. Defaults to the edited snapshot.
+
+        Returns:
+            Set of implementation and declaration ID pairs.
+        """
         return {(b["implementation"], b["declaration"]) for b in self.bindings[old]["obligations"]}
 
 
 class Scenario(unittest.TestCase):
-    """Verify a two-version project against several independent indexing paths."""
+    """Check that the same edit yields the same evidence in four indexing modes.
+
+    Every test receives a temporary checkout. Each comparison writes only
+    its fixture files and runs four local worker processes. Neither the
+    worker nor this harness executes those files. Failures can display
+    synthetic source, locations and worker responses.
+    """
 
     def setUp(self):
         """Create an isolated checkout and arrange for deletion after this test."""

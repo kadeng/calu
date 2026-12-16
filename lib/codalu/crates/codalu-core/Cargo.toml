@@ -1,5 +1,6 @@
 [package]
 name = "codalu-core"
+description = "Immutable code indexes, name resolution and contract dependencies for codalu"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -127,13 +127,13 @@ struct Options {
     stack_mb: usize,
 }
 
-/// Dispatch the process arguments. Print help, a parser survey or JSON to
-/// stdout, and errors to stderr. The selected command can read source trees
-/// and dependency directories. Only `parse-check --jsonl` writes a report file.
+/// Dispatch process arguments. Print help, a parser survey or JSON to stdout
+/// and command errors to stderr. Commands can read checkout and dependency
+/// files. Only `parse-check --jsonl` writes a report file.
 ///
-/// Exit with 2 for usage and command failures. Syntax problems in a survey
-/// and individual JSON-RPC request errors are report data and don't by
-/// themselves cause a nonzero exit.
+/// Returns:
+/// Exit code 0 for completed commands, including surveys with parse failures,
+/// and 2 for usage or command failures.
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.split_first() {
@@ -168,9 +168,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// Interpret arguments after `parse-check`, applying the defaults in the
-/// usage text. Reject unknown options, missing or malformed values and an
-/// empty path list. Path existence is checked during discovery.
+/// Interpret the survey options without inspecting the paths on disk.
+///
+/// Args:
+/// - `arguments`: Arguments after `parse-check`.
+///
+/// Returns:
+/// Options with defaults applied, or a diagnostic for bad flags, values or missing paths.
 fn parse_options(arguments: &[String]) -> Result<Options, String> {
     let mut options = Options {
         paths: Vec::new(),
@@ -212,14 +216,26 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Parse a nonnegative option value that fits in `usize`. On failure
-/// include the option name and supplied spelling in the diagnostic.
+/// Check a numeric survey option before configuring workers or the report.
+///
+/// Args:
+/// - `text`: Value supplied on the command line.
+/// - `name`: Flag to mention in a diagnostic.
+///
+/// Returns:
+/// Nonnegative integer fitting in `usize`, or an error naming the flag and value.
 fn number(text: &str, name: &str) -> Result<usize, String> {
     text.parse()
         .map_err(|_| format!("{name} needs a number, got {text:?}"))
 }
 
-/// Select a parser by case-sensitive extension, or return `None` to skip this path.
+/// Select the parser without opening the file.
+///
+/// Args:
+/// - `path`: Path to classify by its case-sensitive extension.
+///
+/// Returns:
+/// A language adapter, or `None` to omit the file from this survey.
 fn language_of(path: &Path) -> Option<Language> {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("py" | "pyi") => Some(Language::Python),
@@ -231,10 +247,15 @@ fn language_of(path: &Path) -> Option<Language> {
     }
 }
 
-/// Find the unique regular files to survey, sorted by path. Walk the
-/// requested trees without following nested symlinks. Apply the language
-/// filter and, by default, the walker's hidden and ignored file filters.
-/// Directory traversal errors are skipped, so totals cover discovered files only.
+/// Discover regular files without following nested symlinks. Hidden and
+/// ignored paths are filtered by default. Traversal errors are skipped,
+/// so totals cover discovered files only.
+///
+/// Args:
+/// - `options`: Input paths, language filter and ignore policy.
+///
+/// Returns:
+/// Unique file paths with their adapters, sorted by path.
 fn collect(options: &Options) -> Vec<(PathBuf, Language)> {
     let mut files = Vec::new();
     for root in &options.paths {
@@ -259,8 +280,14 @@ fn collect(options: &Options) -> Vec<(PathBuf, Language)> {
     files
 }
 
-/// Convert a byte position to a one-based line, treating positions past
-/// the buffer as EOF and counting LF as the line terminator.
+/// Locate a parser diagnostic in the original decoded text.
+///
+/// Args:
+/// - `text`: Decoded source with LF line terminators.
+/// - `offset`: Byte position, clamped to the end of the source.
+///
+/// Returns:
+/// One-based line number, capped at `u32::MAX`.
 fn line_of(text: &str, offset: u32) -> u32 {
     let end = (offset as usize).min(text.len());
     let feeds = text.as_bytes()[..end]
@@ -270,9 +297,16 @@ fn line_of(text: &str, offset: u32) -> u32 {
     u32::try_from(feeds).unwrap_or(u32::MAX).saturating_add(1)
 }
 
-/// Read one source file and measure decoding and parsing. Preserve read
-/// errors, syntax problems and unwinding parser panics as records so the
-/// rest of the survey can continue. A stack overflow can abort the process.
+/// Read one file and measure decoding and parsing. Record read errors,
+/// syntax failures and unwinding panics so the rest of the survey can
+/// continue. A stack overflow can still abort the process.
+///
+/// Args:
+/// - `path`: Source file to read.
+/// - `language`: Adapter chosen for the file.
+///
+/// Returns:
+/// File size, line count, timing and parser outcome for the survey.
 fn check_file(path: &Path, language: Language) -> Record {
     let mut record = Record {
         path: path.display().to_string(),
@@ -338,10 +372,16 @@ struct Parsed {
     definitions: usize,
 }
 
-/// Decode the supplied bytes and check syntax in the dialect selected by
-/// language and path. Keep at most three diagnostics. Python distinguishes
-/// unsupported versions from syntax errors. A Rust error ends that file's
-/// parse. No path is opened and no source code is run.
+/// Check a memory buffer in its source dialect. Keep version warnings
+/// separate from syntax errors. No project code runs.
+///
+/// Args:
+/// - `bytes`: Unmodified file contents.
+/// - `path`: Path selecting a dialect, never opened here.
+/// - `language`: Adapter selected by the survey.
+///
+/// Returns:
+/// Outcome, declaration count and up to three diagnostics.
 fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
     let undecodable = |message: String| Parsed {
         outcome: Outcome::Undecodable,
@@ -434,22 +474,29 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
     }
 }
 
-/// Read the process high-water mark in KiB from Linux `/proc/self/status`.
-/// Omit this measurement if the file or number isn't available.
+/// Read this process's memory high-water mark from Linux `/proc/self/status`.
+///
+/// Returns:
+/// Peak resident memory in KiB, or `None` if unavailable.
 fn peak_memory_kib() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let status = fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Measure syntax coverage over the selected files using a local worker
-/// pool. Temporarily silence the process-wide panic hook while workers
-/// record parser failures. Print aggregate timings, peak memory when
-/// available, slowest filenames and selected diagnostics to stdout.
+/// Measure syntax coverage with a local worker pool. Temporarily silence
+/// the process-wide panic hook while recording parser failures. Print
+/// timings, peak memory when available, filenames and selected diagnostics
+/// to stdout. Replace the optional JSONL file with one record per file.
 ///
-/// If requested, replace the JSONL file with one record per file. Return
-/// an error when workers can't start or the report can't be written.
-/// Individual parser failures count as results.
+/// Args:
+/// - `options`: Source selection, thread settings and output options.
+///
+/// Returns:
+/// Success even on individual parse failures, or an error starting workers or writing the file.
 fn parse_check(options: &Options) -> Result<(), String> {
     let files = collect(options);
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(options.stack_mb * 1024 * 1024);

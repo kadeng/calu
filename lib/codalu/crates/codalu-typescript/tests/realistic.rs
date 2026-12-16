@@ -1,7 +1,5 @@
-//! TypeScript as real projects write it, in one text: the forms that codalu's adapter has
-//! to read to find definitions, imports, types and call sites. The parser has to accept all
-//! of it and has to find every declaration. The texts are kept in this file and not as
-//! `.ts` files, so that the tools of the repository do not read them.
+//! Exercise the TypeScript syntax survey with in-memory TS and TSX modules.
+//! No project files, packages or JavaScript runtime are involved.
 
 use std::path::Path;
 
@@ -121,6 +119,8 @@ export class Half {
 export function after() {}
 "#;
 
+/// Require namespace contents, overloads and ordinary declarations in source
+/// order with no parse errors in the module fixture.
 #[test]
 fn a_realistic_module_parses_clean_and_gives_every_declaration() {
     let checked = check(MODULE, Path::new("module.ts")).unwrap();
@@ -152,6 +152,7 @@ fn a_realistic_module_parses_clean_and_gives_every_declaration() {
     );
 }
 
+/// Check that TSX syntax produces one top-level component named `App`.
 #[test]
 fn a_component_with_jsx_parses_clean() {
     let checked = check(COMPONENT, Path::new("app.tsx")).unwrap();
@@ -159,8 +160,8 @@ fn a_component_with_jsx_parses_clean() {
     assert_eq!(checked.definitions, ["App"]);
 }
 
-/// This test records a limit: for a file with a syntax error the parser returns no tree, so
-/// codalu gets no declaration from it, not even those before the error.
+/// Verify that this unfinished call causes a fatal parse error and leaves the
+/// survey without declarations, including those before the edit.
 #[test]
 fn a_half_written_file_gives_no_declarations() {
     let checked = check(HALF_WRITTEN, Path::new("half.ts")).unwrap();

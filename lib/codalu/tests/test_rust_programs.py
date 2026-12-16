@@ -128,13 +128,21 @@ pub fn call() -> i32 {
         method = "crate.client.Other.encode"
         owner = "crate.client.call"
         review = self.compare(
-            files, {"src/codec.rs": "pub fn encode() -> i32 { 2 }"}, [target, method], inspect=[owner]
+            files,
+            {"src/codec.rs": "pub fn encode() -> i32 { 2 }"},
+            [target, method],
+            inspect=[owner],
         )
-        for name, expected in [(target, ["reaches", "ruled_out"]), (method, ["ruled_out", "reaches"])]:
+        for name, expected in [
+            (target, ["reaches", "ruled_out"]),
+            (method, ["ruled_out", "reaches"]),
+        ]:
             calls = review.sites(name, owner=owner, kind="call")
             self.assertEqual([site["answer"] for site in calls], expected)
         callees = review.callees[owner]["callees"]
-        self.assertEqual([[d["id"] for d in site["definitions"]] for site in callees], [[target], [method]])
+        self.assertEqual(
+            [[d["id"] for d in site["definitions"]] for site in callees], [[target], [method]]
+        )
 
     def test_grouped_use_with_module_alias(self):
         """Both a renamed function and a renamed module expose the same function."""

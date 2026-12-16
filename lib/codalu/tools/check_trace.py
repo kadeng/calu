@@ -21,7 +21,22 @@ SOURCE = "src/calu/machine.py"
 
 
 def main():
-    """Return the test exit status or fail when a project edge is missing."""
+    """Run the Calu process-identity unit tests with current-thread profiling.
+
+    Read the working tree and launch a local codalu worker and in-process
+    pytest. Pytest can write its cache and print test diagnostics. Report
+    index gaps, call counts and the names and lines of unexplained calls.
+    The worker receives the target names without the expected call sites.
+
+    Returns:
+        Pytest's failure code, 1 on a gap, empty sample or unexplained edge,
+        or 0 when all selected observed calls are accounted for.
+
+    Raises:
+        RuntimeError: The worker or profiler couldn't complete the check.
+        OSError: Starting or communicating with the worker failed.
+        ValueError: The worker rejected a request.
+    """
     with Worker(BINARY) as worker:
         snapshot = worker.call(
             "open", root=str(ROOT), analysis=[SOURCE, TEST], source_roots=["src"]

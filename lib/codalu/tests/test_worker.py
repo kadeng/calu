@@ -1,4 +1,9 @@
-"""Exercise the built worker against temporary checkouts. No model or database is used."""
+"""Test the raw JSON-RPC interface with local workers and temporary files.
+
+The programs in strings are inputs to the index. No fixture is imported.
+Each test writes only in a temporary checkout and can display fixture names,
+sites or worker errors on failure.
+"""
 
 import json
 import os
@@ -50,13 +55,31 @@ class Worker(unittest.TestCase):
         self.addCleanup(self.stop, self.proc)
 
     def stop(self, proc):
-        """Close both pipes and wait for process exit."""
+        """Close the command pipe and reap the given worker before closing its output.
+
+        Args:
+            proc: Child process created by start.
+
+        Raises:
+            subprocess.TimeoutExpired: The worker didn't exit within five seconds.
+        """
         proc.stdin.close()
         proc.wait(timeout=5)
         proc.stdout.close()
 
     def ask(self, method, **params):
-        """Return a successful JSON-RPC result or fail the test."""
+        """Exchange one JSON-RPC message with the current test worker.
+
+        Args:
+            method: Method name.
+            params: Parameters sent as the request object.
+
+        Returns:
+            Successful result payload.
+
+        Raises:
+            AssertionError: The worker returned an error response.
+        """
         self.proc.stdin.write(
             json.dumps(dict(id=1, jsonrpc="2.0", method=method, params=params)) + "\n"
         )
@@ -66,7 +89,16 @@ class Worker(unittest.TestCase):
         return reply["result"]
 
     def checkout(self, **files):
-        """Return a fresh disk view ID after writing the fixture sources."""
+        """Index fixture files on disk with the current test worker.
+
+        Write sources under the temporary root, keeping earlier files unless replaced.
+
+        Args:
+            files: Relative paths and complete text to create or replace.
+
+        Returns:
+            ID of the acquired disk snapshot.
+        """
         for name, text in files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,7 +106,16 @@ class Worker(unittest.TestCase):
         return self.ask("open", root=str(self.root))["view"]
 
     def impact(self, view, target, **options):
-        """Return all use sites for one definition."""
+        """Inspect the worker's classification of one target.
+
+        Args:
+            view: Current test snapshot ID.
+            target: Qualified ID or unambiguous suffix.
+            options: Optional impact parameters, including an older view.
+
+        Returns:
+            Site rows for the requested snapshots, including exclusions.
+        """
         return self.ask("impact", view=view, targets=[target], **options)["sites"]
 
     def test_dispatch(self):

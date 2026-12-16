@@ -32,15 +32,39 @@ CASES = [
 
 
 def source(revision, path):
-    """Return a tracked UTF-8 blob from Calu without checking out the commit."""
+    """Read a tracked source file through git show without changing the checkout.
+
+    Args:
+        revision: Local Calu revision to inspect.
+        path: File path relative to the historical src directory.
+
+    Returns:
+        Source text with the subprocess's newline decoding.
+
+    Raises:
+        subprocess.CalledProcessError: Git couldn't resolve the revision or path.
+        OSError: Git couldn't be started.
+    """
     return subprocess.check_output(["git", "show", f"{revision}:src/{path}"], cwd=HERE, text=True)
 
 
 def check(rev, edited, caller, target, expected):
-    """Query both versions in a temporary directory and print the result.
+    """Replay an edit on a temporary two-file checkout using Git and codalu.
+
+    Only the edited path changes. Print revision, target, site counts and
+    timing after verifying the expected callers in both versions.
+
+    Args:
+        rev: Commit containing the edit. Its first parent supplies the old files.
+        edited: Changed path relative to src.
+        caller: Unchanged caller path relative to src.
+        target: Qualified module or definition to inspect.
+        expected: Caller IDs required to reach the target on both sides.
 
     Raises:
-        AssertionError: The worker missed an expected caller.
+        AssertionError: An expected caller was missing in at least one view.
+        subprocess.CalledProcessError: Git or codalu returned an error.
+        OSError: A file or subprocess operation failed.
     """
     with tempfile.TemporaryDirectory() as tmp:
         for path in (edited, caller):

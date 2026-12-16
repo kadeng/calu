@@ -1,6 +1,6 @@
 [package]
 name = "codalu-python"
-description = "The Python adapter of codalu"
+description = "Python source decoding, declarations and use sites for codalu"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

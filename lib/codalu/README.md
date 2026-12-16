@@ -43,6 +43,14 @@ directory. By default codalu reads every supported file under the root, includin
 hidden and ignored files. It skips `.git` and doesn't follow symlinks. A local
 virtual environment or `node_modules` can easily dwarf the rest of the project.
 
+Use `/` between path components in JSON requests, including on Windows.
+The checkout root itself is a native path. Relative `search_roots` at the
+top level start at that checkout.
+
+Linux memory figures in `parse-check` and the benchmark are optional. The
+index doesn't use `/proc`. The Unix refresh optimization also works with
+macOS file metadata. On other platforms the worker rereads the source bytes.
+
 ## Projects in one checkout
 
 Suppose two services both import `store` from their own `src/store.py`. Give
@@ -216,6 +224,17 @@ line. `python tools/compare_calu.py` compares three targets with Calu's word
 search and prints timings and unmatched locations. Set `CODALU_TYPE_SERVER`
 to the absolute path of `basedpyright-langserver` to include its success and
 timeout cases in the client tests.
+
+For the API contracts, including private helpers, build the local docs.
+
+```sh
+cargo doc --workspace --no-deps --document-private-items
+python3 -m pydoc ./python/codalu.py
+```
+
+Open `target/doc/codalu/index.html` for the worker or
+`target/doc/codalu_core/index.html` for name resolution. Each language
+adapter has its own crate documentation.
 
 ## Current limits
 

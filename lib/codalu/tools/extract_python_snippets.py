@@ -38,7 +38,7 @@ def snippets_of(source: bytes) -> set[str]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(source)
-    except SyntaxError, ValueError, RecursionError, MemoryError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return set()
     found: set[str] = set()
     parser = doctest.DocTestParser()
