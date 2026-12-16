@@ -10,6 +10,127 @@ from scenario import Scenario
 class Values(Scenario):
     """Guard against exclusions that are only true of one possible value."""
 
+    def test_dataclass_post_init(self):
+        """Follow generated initializers, including inherited ones, through an alias."""
+        source = """from dataclasses import dataclass as record
+@record(frozen=True)
+class Record:
+    number: int
+    def __post_init__(self): pass
+class Child(Record): pass
+@record(frozen=True, init=False)
+class Inherited(Record): pass
+@record(frozen=True)
+class Own(Record):
+    def __init__(self): pass
+"""
+        use = """from entry import Record as Row, Child, Inherited, Own
+def direct(): return Row(1)
+def inherited(): return Child(1)
+def disabled_subclass(): return Inherited(1)
+def manual(): return Own()
+"""
+        target = "entry.Record.__post_init__"
+        result = self.compare(
+            {"entry.py": source, "app.py": use},
+            {"entry.py": source.replace("frozen=True", "frozen=True, init=False", 1)},
+            [target],
+            inspect=["app.direct"],
+        )
+        self.assertEqual(
+            result.answers(target, old=True, kind="implicit"),
+            {
+                "app.direct": "reaches",
+                "app.inherited": "reaches",
+                "app.disabled_subclass": "reaches",
+            },
+        )
+        self.assertEqual(result.sites(target, kind="implicit"), [])
+        self.assertIn(target, result.diff["candidates"])
+        self.assertIn(
+            {"name": "entry.Record().__post_init__", "old": target, "new": None},
+            result.diff["bindings"],
+        )
+        (row,) = result.callees["app.direct"]["callees"]
+        self.assertEqual([d["id"] for d in row["definitions"]], ["entry.Record"])
+
+    def test_dataclass_decorator_lookup(self):
+        """Distinguish a real decorator with a runtime flag from a same-named local one."""
+        source = """import dataclasses
+def dataclass(c): return c
+@dataclass
+class Local:
+    def __post_init__(self): pass
+@dataclasses.dataclass(init=ENABLED)
+class Item:
+    def __post_init__(self): pass
+def local(): return Local()
+def make(): return Item()
+"""
+        target, local = "app.Item.__post_init__", "app.Local.__post_init__"
+        result = self.compare(
+            {"app.py": source},
+            {"app.py": source.replace("init=ENABLED", "slots=True")},
+            [target, local],
+            inspect=["app.make"],
+        )
+        self.assertEqual(result.sites(local, kind="implicit"), [])
+        self.assertEqual(result.answers(target, old=True, kind="implicit"), {"app.make": "unknown"})
+        self.assertEqual(result.answers(target, kind="implicit"), {"app.make": "reaches"})
+        (call,) = result.callees["app.make"]["callees"]
+        self.assertEqual({d["id"] for d in call["definitions"]}, {"app.Item", target})
+
+    def test_callback_table(self):
+        """Keep registrations and indirect uses separate when an entry changes target."""
+        lib = """def local(): pass
+def remote(): pass
+def backup(): pass
+"""
+        table = """from storage import local as save, remote, backup
+actions: dict = {"save": save, "backup": backup}
+"""
+        use = """import menu
+from menu import actions as choices
+def by_name(name): return menu.actions[name]()
+def by_alias(): return choices["save"]()
+def shadow(choices): return choices["save"]()
+def other(): return other_table["save"]()
+"""
+        local, remote, backup = "storage.local", "storage.remote", "storage.backup"
+        result = self.compare(
+            {"storage.py": lib, "menu.py": table, "app.py": use},
+            {"menu.py": table.replace('"save": save', '"save": remote')},
+            [local, remote, backup],
+            inspect=["app.by_name"],
+        )
+        self.assertIn(
+            {"name": 'menu.actions["save"]', "old": local, "new": remote},
+            result.diff["bindings"],
+        )
+        self.assertTrue({local, remote} <= set(result.diff["candidates"]))
+        possible = [("app.by_name", "unknown"), ("app.by_alias", "unknown")]
+        self.assert_calls(result, local, possible, old=True)
+        self.assert_calls(result, local, [])
+        self.assert_calls(result, remote, possible)
+        self.assert_calls(result, remote, [], old=True)
+        self.assert_calls(result, backup, possible)
+        self.assertEqual(result.answers(remote, kind="reference"), {"menu": "reaches"})
+        calls = result.callees["app.by_name"]["callees"]
+        (row,) = [c for c in calls if c["expression"] == "menu.actions[name]"]
+        self.assertEqual({d["id"] for d in row["definitions"]}, {remote, backup})
+
+    def test_unresolved_constructor(self):
+        """An unindexed facade may supply the class, so construction stays a candidate."""
+        source = "class Store:\n    def __init__(self): pass"
+        use = "from external import Store\ndef setup(): return Store()"
+        target = "storage.Store.__init__"
+        result = self.compare(
+            {"storage.py": source, "app.py": use},
+            {"storage.py": source.replace("pass", "self.ready = True")},
+            [target],
+        )
+        self.assertEqual(result.answers(target, kind="construct"), {"app.setup": "unknown"})
+
     def test_contextmanager_results(self):
         """The name after as has the yield type, even with an aliased decorator."""
         source = """from contextlib import contextmanager as managed, asynccontextmanager

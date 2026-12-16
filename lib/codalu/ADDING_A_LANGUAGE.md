@@ -161,6 +161,16 @@ can connect `model(x)` to a PyTorch module's `forward`. An override of
 outcome. Keep that uncertainty visible. A library name alone is weak
 evidence when a local declaration shadows it.
 
+Two examples came from tracing Calu's tests. A dataclass constructor can
+call `__post_init__` on a subclass, even if the subclass has no decorator.
+The generated initializer has to know about the hook when it is created.
+A manual initializer controls its own calls. In `SCENARIOS[name]()`, the
+literal dictionary supplies possible callbacks, but the contents can
+change. [The resolver](crates/codalu-core/src/resolve/indirect.rs) keeps
+those calls as `unknown` and the registrations as separate references.
+Test both endpoints. An edit can redirect a callback without changing its
+definition or the function that invokes it.
+
 ### TypeScript and JavaScript
 
 [The Oxc visitor](crates/codalu-typescript/src/extract.rs) uses lexical

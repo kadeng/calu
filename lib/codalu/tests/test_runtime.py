@@ -167,6 +167,41 @@ class TraceRecall(unittest.TestCase):
         )
         self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
 
+    def test_generated_and_indexed_calls(self):
+        """Trace a generated dataclass hook and calls through a mutable registry."""
+        body = """from dataclasses import dataclass as record
+@record(frozen=True)
+class Item:
+    index: int
+    def __post_init__(self): assert self.index >= 0
+class Child(Item): pass
+@record(frozen=True)
+class Manual(Item):
+    def __init__(self): pass
+def first(): return 1
+def second(): return 2
+choices = {"one": first, "two": second}
+def make(key): return Child(choices[key]())
+def skip(): return Manual()
+"""
+        view = self.snapshot("registry.py", body)
+        namespace = {"__name__": __name__}
+        exec(compile(body, str(self.root / "registry.py"), "exec"), namespace)
+        with observations(self.root, view) as edges:
+            for key in ("one", "two"):
+                namespace["make"](key)
+            namespace["skip"]()
+        self.assertEqual(
+            {(edge["owner"], edge["target"]) for edge in edges},
+            {
+                ("registry.make", "registry.first"),
+                ("registry.make", "registry.second"),
+                ("registry.make", "registry.Item.__post_init__"),
+                ("registry.skip", "registry.Manual.__init__"),
+            },
+        )
+        self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable")
     def test_node_calls(self):
         """Execute the TypeScript fixture in Node and check the six recorded calls."""

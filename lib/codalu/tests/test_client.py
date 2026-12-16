@@ -45,6 +45,68 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("impact", view=new, targets=["app.save"], observations=edges)
 
+    def test_trace_ignores_config_locations(self):
+        """A Hydra reference is useful for review but can't explain a Python call."""
+        (self.root / "app.py").write_text("def save(): pass\ndef run(): save()\n")
+        (self.root / "task.yaml").write_text("task:\n  _target_: app.save\n")
+        view = self.call("open", root=str(self.root))["view"]
+        edge = dict(view=view, owner="app.run", target="app.save", line=2)
+        wrong = dict(edge, owner="app.save")
+        self.assertEqual(list(codalu.missing_edges(self.worker, view, [edge, wrong])), [wrong])
+
+    def test_trace_expression_owners(self):
+        """Retain the actual call line in a generator and an escaped lambda."""
+        path = self.root / "app.py"
+        source = (
+            "def save(): return 1\n"
+            "def total():\n"
+            "    return sum(\n"
+            "        save() for _ in range(3)\n"
+            "    )\n"
+            "def make():\n"
+            "    return lambda: save()\n"
+        )
+        path.write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        namespace = {}
+        exec(compile(source, str(path), "exec"), namespace)
+        callback = namespace["make"]()
+        with codalu.observations(self.root, view) as edges:
+            self.assertEqual(namespace["total"](), 3)
+            self.assertEqual(callback(), 1)
+        self.assertEqual(
+            [(e["owner"], e["line"]) for e in edges], [("app.total", 4), ("app.make", 7)]
+        )
+        self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
+
+    def test_trace_convention(self):
+        """A live convention can explain len, but can't excuse a stale or unrelated edge."""
+        path = self.root / "app.py"
+        source = (
+            "class Buffer:\n"
+            "    def __len__(self): return 0\n"
+            "def size(buf): return len(buf)\n"
+            "def unused(): pass\n"
+        )
+        path.write_text(source)
+        view = self.call("open", root=str(self.root))["view"]
+        namespace = {}
+        exec(compile(source, str(path), "exec"), namespace)
+        with codalu.observations(self.root, view) as edges:
+            namespace["size"](namespace["Buffer"]())
+        (edge,) = edges
+        self.assertEqual(edge["target"], "app.Buffer.__len__")
+        self.assertEqual(
+            list(codalu.compare_observations(self.worker, view, edges)), [(edge, "convention")]
+        )
+        wrong = [
+            dict(edge, view="stale"),
+            dict(edge, target="app.unknown"),
+            dict(edge, target="app.unused"),
+            dict(edge, owner="app.nonexistent"),
+        ]
+        self.assertCountEqual(list(codalu.missing_edges(self.worker, view, wrong)), wrong)
+
     def test_lost_worker(self):
         """Never convert a stopped worker to an empty list of callers."""
         self.worker.child.kill()

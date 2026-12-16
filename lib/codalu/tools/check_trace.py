@@ -1,64 +1,114 @@
-"""Compare calls observed in Calu's process identity tests with static results.
+"""Compare a trusted Calu test run with the callers Codalu finds in source.
 
-Run with the Calu test environment. The trace stays in memory. No observed
-edges are sent to the worker. A missed caller or failed test fails the script.
+Run this script in Calu's test environment. It imports the selected checkout,
+runs pytest and retains the trace in memory. The worker sees the target names
+but never receives the expected callers or observations.
 """
 
+import argparse
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
 HERE = Path(__file__).resolve().parents[1]
-ROOT = HERE.parents[1]
 BINARY = os.getenv("CODALU", HERE / "target/release/codalu")
 sys.path.insert(0, str(HERE / "python"))
-from codalu import Worker, missing_edges, observations  # ruff: ignore[module-import-not-at-top-of-file]
+from codalu import Worker, compare_observations, observations  # ruff: ignore[module-import-not-at-top-of-file]
 
-TEST = "tests/unit/test_machine.py"
-SOURCE = "src/calu/machine.py"
+# Each entry names a test file and the implementations it exercises. Select
+# endpoints across the whole group so calls between implementations count too.
+SUITES = {
+    "machine": ("machine",),
+    "unit_ledger": ("unit_ledger",),
+    "unit_texts": ("unit_texts",),
+    "tui_model": ("tui.model", "tui.scenarios", "tui.fake", "tui.capabilities"),
+    "model_choice": ("model_choice",),
+    "dirty_files": ("dirty_files",),
+    "honesty_graph": ("honesty_graph",),
+    "refindex_combined": (
+        "refindex.combined",
+        "refindex.judge",
+        "refindex.model",
+        "refindex.search",
+    ),
+    "context_limits": ("context.builder", "context.turns"),
+}
 
 
 def main():
-    """Run the Calu process-identity unit tests with current-thread profiling.
+    """Profile the process identity tests or a larger selection of unit tests.
 
-    Read the working tree and launch a local codalu worker and in-process
-    pytest. Pytest can write its cache and print test diagnostics. Report
-    index gaps, call counts and the names and lines of unexplained calls.
-    The worker receives the target names without the expected call sites.
+    Read the checkout named by --root (the parent Calu tree by default).
+    Add its source directory to the import path and run pytest in this
+    process, including normal test fixtures and cache writes. --expanded
+    exercises all nine test files. Only calls between the selected callers
+    and implementations in this thread contribute to the result. Print
+    counts by static answer and list each unexplained caller and line.
 
     Returns:
-        Pytest's failure code, 1 on a gap, empty sample or unexplained edge,
-        or 0 when all selected observed calls are accounted for.
+        Pytest's failure code, 1 on a gap, changed input, empty sample or
+        unexplained edge, or 0 when the selected calls are accounted for.
 
     Raises:
         RuntimeError: The worker or profiler couldn't complete the check.
         OSError: Starting or communicating with the worker failed.
         ValueError: The worker rejected a request.
+        SystemExit: Help was requested or a required file is missing.
     """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=HERE.parents[1], help="trusted Calu checkout")
+    parser.add_argument("--expanded", action="store_true", help="trace all nine unit test files")
+    options = parser.parse_args()
+    root = options.root.resolve()
+    suites = SUITES if options.expanded else {"machine": SUITES["machine"]}
+    tests = [f"tests/unit/test_{name}.py" for name in suites]
+    modules = [f"calu.{mod}" for group in suites.values() for mod in group]
+    sources = ["src/" + m.replace(".", "/") + ".py" for m in modules]
+    if options.expanded:
+        # The tests import ContextBuilder through the package's public name.
+        sources.extend(["src/calu/context/__init__.py", "src/calu/lazy.py"])
+    for path in tests + sources:
+        if not (root / path).is_file():
+            parser.error(f"missing {root / path}")
+    targets = tuple(m + "." for m in modules)
+    callers = targets + tuple(path[:-3].replace("/", ".") + "." for path in tests)
+    sys.path.insert(0, str(root / "src"))
     with Worker(BINARY) as worker:
         snapshot = worker.call(
-            "open", root=str(ROOT), analysis=[SOURCE, TEST], source_roots=["src"]
+            "open", root=str(root), analysis=sources + tests, source_roots=["src"]
         )
         if snapshot["coverage_gaps"]:
             print(snapshot["coverage_gaps"])
             return 1
         view = snapshot["view"]
-        with observations(ROOT, view, source_roots=["src"]) as edges:
-            status = pytest.main(["-q", str(ROOT / TEST)])
+        with observations(root, view, source_roots=["src"]) as edges:
+            status = pytest.main(
+                ["-q", "-m", "not live and not browser and not db and not fuzz"]
+                + [str(root / path) for path in tests]
+            )
         if status:
             return status
+        after = worker.call("view", base=view, full_hash=True)
+        if after["view"] != view or after["coverage_gaps"]:
+            print("The indexed sources changed during the test run.")
+            return 1
         calls = [
-            e
-            for e in edges
-            if e["target"].startswith("calu.machine.")
-            and e["owner"].startswith(("tests.unit.test_machine.test_", "calu.machine."))
+            e for e in edges if e["target"].startswith(targets) and e["owner"].startswith(callers)
         ]
-        missed = list(missing_edges(worker, view, calls))
-        print(f"{len(calls)} observed calls, {len(missed)} unexplained")
+        counts = Counter()
+        missed = []
+        for edge, match in compare_observations(worker, view, calls):
+            if match is None:
+                missed.append(edge)
+            else:
+                counts[match] += 1
+        print(f"{len(calls)} observed calls to {len({e['target'] for e in calls})} targets")
+        print(f"{dict(counts)}, {len(missed)} unexplained")
         for edge in missed:
-            print(edge)
+            print(f"{edge['owner']} line {edge['line']} -> {edge['target']}")
         return int(not calls or bool(missed))
 
 
