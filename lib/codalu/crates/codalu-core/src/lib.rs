@@ -183,6 +183,15 @@ pub struct Facts {
     pub alternatives: BTreeMap<String, Vec<String>>,
     /// Simple assignments that may forward a reference under another name.
     pub value_aliases: BTreeMap<String, String>,
+    /// Class and decorator spellings to keyword arguments. An empty keyword
+    /// means the decorator received a dictionary of options via **kwargs.
+    pub decorator_keywords: BTreeMap<(String, String), BTreeMap<String, String>>,
+    /// Module-level literal tables, with the key and callback spellings of
+    /// each named entry. A mutation can change the target after registration.
+    pub callback_tables: BTreeMap<String, Vec<(String, String)>>,
+    /// Calls through a subscript, paired with the table expression before
+    /// the brackets. The index refers to the call in `sites`.
+    pub indexed_calls: Vec<(usize, String)>,
     /// Candidate types by scoped name. `?` means unknown. A leading `=` records
     /// a value to resolve later, optionally preceded by its scope and a NUL.
     pub types: BTreeMap<String, Vec<String>>,

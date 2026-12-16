@@ -191,9 +191,13 @@ as an ordinary user who can read the files you intend to inspect.
 The optional client has two more tools. `Worker.scan_package(directory, cache)`
 writes a content-keyed list of attribute names to a cache you choose. Pass the
 list back in `packages`, keyed by import name. `codalu.observations(root, view)`
-records Python calls in the current thread during a test. Compare them with
-`codalu.missing_edges` before passing the observations to `impact`. A test run
-only tells you about calls it made.
+records Python calls in the current thread during a test. Run
+`codalu.compare_observations(worker, view, rows)` before passing the observations
+to `impact`. Each pair contains the observation and the static answer that
+explains it. A `convention` match means there's an obligation for an operation
+like `len` for which the design deliberately skips individual sites.
+`None` means the call is unexplained. Use `codalu.missing_edges` to see just
+those calls. Check gaps separately. A test only tells you about calls it made.
 
 `python/codalu_tools.py` has two optional experiments for Python.
 `suggest_none_returns` tries a narrow set of return annotations in an overlay.
@@ -222,7 +226,9 @@ without executing the old code.
 
 With Calu's development environment active, `python tools/check_trace.py`
 traces the process identity tests and compares observed calls by owner and
-line. `python tools/compare_calu.py` compares three targets with Calu's word
+line. Use `--expanded` for nine unit test files. You can pass `--root` to
+select another trusted Calu checkout. The script runs those tests locally.
+`python tools/compare_calu.py` compares three targets with Calu's word
 search and prints timings and unmatched locations. Set `CODALU_TYPE_SERVER`
 to the absolute path of `basedpyright-langserver` to include its success and
 timeout cases in the client tests.

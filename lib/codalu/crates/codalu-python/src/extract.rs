@@ -316,6 +316,25 @@ impl<'s> Collector<'s> {
             self.name(dest)
         };
         let source = value.map(|e| self.src(e));
+        if self.scope == 0
+            && matches!(t, Expr::Name(_))
+            && let Some(Expr::Dict(dict)) = value
+        {
+            // Keep the ordinary reference at registration even when we
+            // can also find a later call through this table.
+            for item in &dict.items {
+                if let Some(index) = &item.key
+                    && matches!(item.value, Expr::Name(_) | Expr::Attribute(_))
+                {
+                    let entry = (self.src(index).into(), self.src(&item.value).into());
+                    self.f
+                        .callback_tables
+                        .entry(key.clone())
+                        .or_default()
+                        .push(entry);
+                }
+            }
+        }
         if let Some(Expr::Call(call)) = value
             && matches!(self.src(call.func.as_ref()), "TypeVar" | "typing.TypeVar")
         {
@@ -386,9 +405,33 @@ impl<'a> Visitor<'a> for Collector<'_> {
     fn visit_stmt(&mut self, s: &'a Stmt) {
         match s {
             Stmt::ClassDef(c) => {
-                self.type_params(&self.name(c.name.as_str()), c.type_params.as_deref());
+                let name = self.name(c.name.as_str());
+                self.type_params(&name, c.type_params.as_deref());
+                let mut decorators = vec![];
                 for d in &c.decorator_list {
                     self.visit_decorator(d);
+                    let decorator = match &d.expression {
+                        Expr::Call(call) => {
+                            let fun = self.src(call.func.as_ref());
+                            if !call.arguments.keywords.is_empty() {
+                                let options = call
+                                    .arguments
+                                    .keywords
+                                    .iter()
+                                    .map(|k| {
+                                        let arg = k.arg.as_ref().map_or("", |a| a.as_str());
+                                        (arg.into(), self.src(&k.value).into())
+                                    })
+                                    .collect();
+                                self.f
+                                    .decorator_keywords
+                                    .insert((name.clone(), fun.into()), options);
+                            }
+                            fun
+                        }
+                        expr => self.src(expr),
+                    };
+                    decorators.push(decorator.into());
                 }
                 let bases = if let Some(a) = &c.arguments {
                     self.visit_arguments(a);
@@ -399,8 +442,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 self.enter(
                     s,
                     Unit {
-                        name: self.name(c.name.as_str()),
+                        name,
                         kind: "class",
+                        decorators,
                         bases,
                         ..Default::default()
                     },
@@ -701,6 +745,12 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .chain(c.arguments.keywords.iter().map(|k| self.src(k).into()))
                     .collect();
                 self.site(e, SiteKind::Call, fun, args);
+                if let Expr::Subscript(subscript) = c.func.as_ref() {
+                    let table = self.src(subscript.value.as_ref());
+                    self.f
+                        .indexed_calls
+                        .push((self.f.sites.len() - 1, table.into()));
+                }
                 if fun == "isinstance"
                     && let [value, ty] = c.arguments.args.as_slice()
                 {

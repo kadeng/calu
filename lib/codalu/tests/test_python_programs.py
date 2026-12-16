@@ -32,7 +32,7 @@ class PythonPrograms(Scenario):
         return self.compare(files, {path: changed}, targets, **options)
 
     def test_function_registry(self):
-        """Review the code that puts a function into a dispatch table."""
+        """Review both registrations and flag the call through the known literal table."""
         files = {
             "encoders.py": "def decimal(n: int) -> str: return str(n)",
             "ui.py": """from encoders import decimal
@@ -47,7 +47,9 @@ def display(value, kind): return FORMATS[kind](value)
             result.answers(target, kind="reference"),
             {"ui": "reaches", "ui.register": "reaches"},
         )
-        self.assertFalse(result.sites(target, owner="ui.display"))
+        self.assert_calls(result, target, [("ui.display", "unknown")])
+        (call,) = result.sites(target, owner="ui.display")
+        self.assertIn("ui.FORMATS", call["reason"])
 
     def test_returned_callback(self):
         """Selecting a different function changes one factory and leaves its user alone."""

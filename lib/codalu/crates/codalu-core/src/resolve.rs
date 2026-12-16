@@ -10,6 +10,7 @@
 //! and witness indices must all belong to this view. Rebuild or refresh the
 //! view before querying edited files.
 
+mod indirect;
 mod transfers;
 mod types;
 use crate::{Access, Facts, Site, SiteKind, Unit, join};
@@ -76,6 +77,7 @@ pub struct View {
     /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
     pub defs: Arc<Map<String, (String, usize)>>,
     aliases: Arc<Map<String, String>>,
+    indirect: Arc<indirect::Indirect>,
     /// Direct bases in lookup order after resolving imports and reducing Rust supertraits.
     pub bases: Arc<Map<String, Vec<String>>>,
     linearizations: Arc<Map<String, Vec<String>>>,
@@ -251,6 +253,8 @@ impl View {
                         || a.imports != b.imports
                         || a.alternatives != b.alternatives
                         || a.value_aliases != b.value_aliases
+                        || a.decorator_keywords != b.decorator_keywords
+                        || a.callback_tables != b.callback_tables
                         || a.types != b.types
                         || a.type_bounds != b.type_bounds
                         || a.type_aliases != b.type_aliases
@@ -293,6 +297,7 @@ impl View {
             gaps: self.gaps.clone(),
             defs: self.defs.clone(),
             aliases: self.aliases.clone(),
+            indirect: self.indirect.clone(),
             bases: self.bases.clone(),
             linearizations: self.linearizations.clone(),
             obligations: self.obligations.clone(),
@@ -391,6 +396,7 @@ impl View {
             gaps,
             defs: Arc::new(defs),
             aliases: Arc::new(aliases),
+            indirect: Arc::default(),
             bases: Arc::default(),
             linearizations: Arc::default(),
             obligations: Arc::default(),
@@ -466,6 +472,7 @@ impl View {
             }
         }
         v.linearizations = Arc::new(orders);
+        v.indirect = Arc::new(indirect::Indirect::collect(&v));
         let timer = std::time::Instant::now();
         v.collect_obligations();
         v.timings.insert("obligations", timer.elapsed().as_micros());
@@ -1147,6 +1154,8 @@ impl View {
             }
         }
         if !shared {
+            self.indirect
+                .changes(&old.indirect, &mut bindings, &mut targets);
             let mut swapped = vec![];
             for n in self
                 .aliases
@@ -1456,7 +1465,14 @@ impl View {
                 }
             }
         }
-        for dest in classes.iter().copied().chain([target]) {
+        let hooks: Set<_> = self
+            .indirect
+            .hooks
+            .iter()
+            .filter_map(|(id, hook)| (hook.target == target).then_some(id.as_str()))
+            .collect();
+        names.extend(hooks.iter().map(|id| last(id)));
+        for dest in classes.iter().chain(&hooks).copied().chain([target]) {
             if let Some(aliases) = other.spellings.get(dest) {
                 names.extend(aliases.iter().map(String::as_str));
             }
@@ -1508,8 +1524,25 @@ impl View {
                 }
             }
         }
+        let tables: Set<_> = self
+            .indirect
+            .tables
+            .iter()
+            .filter_map(|(id, callbacks)| callbacks.contains(target).then_some(id.as_str()))
+            .collect();
+        let mut indexed = Map::new();
         let mut work = Set::new();
         for (i, f) in self.files.values().enumerate() {
+            if !tables.is_empty() {
+                for (j, raw) in &f.facts.indexed_calls {
+                    let scope = f.facts.scope_name(f.facts.sites[*j].scope);
+                    let table = self.resolve(f, scope, raw);
+                    if tables.contains(table.as_str()) {
+                        indexed.insert((i, *j), table);
+                        work.insert((i, *j));
+                    }
+                }
+            }
             for n in &names {
                 if let Some(entries) = f.facts.uses.get(*n) {
                     work.extend(entries.iter().map(|j| (i, *j as usize)));
@@ -1593,6 +1626,19 @@ impl View {
                 ("reaches", "import executes module".into())
             } else if s.kind == SiteKind::Import {
                 continue;
+            } else if let Some(table) = indexed.get(&(i, j)) {
+                (
+                    "unknown",
+                    format!("callback registered in mutable table {table}"),
+                )
+            } else if s.kind == SiteKind::Call && hooks.contains(direct.as_str()) {
+                kind = SiteKind::Implicit;
+                let answer = if self.indirect.hooks[&direct].definite {
+                    "reaches"
+                } else {
+                    "unknown"
+                };
+                (answer, format!("dataclass initializer of {direct}"))
             } else if direct == target
                 || target
                     .strip_prefix(&direct)
@@ -1666,6 +1712,14 @@ impl View {
                 } else {
                     ("unknown", "construction through value".into())
                 }
+            } else if ctor
+                && s.kind == SiteKind::Call
+                && names.contains(last(&s.expr))
+                && last(&s.expr) != m
+                && !self.defs.contains_key(&direct)
+            {
+                kind = SiteKind::Construct;
+                ("unknown", format!("unresolved constructor {direct}"))
             } else if member_target {
                 let custom = self.idioms.iter().find(|(fun, member, _)| {
                     member == m && (fun == &direct || fun == unscoped(&direct))
@@ -1897,7 +1951,7 @@ impl View {
         };
         let f = &self.files[p];
         let mut results = vec![];
-        for s in &f.facts.sites {
+        for (index, s) in f.facts.sites.iter().enumerate() {
             if s.owner != *i
                 || !matches!(
                     s.kind,
@@ -1908,6 +1962,22 @@ impl View {
             }
             let mut ids = Set::new();
             let d = self.direct(p, f, s);
+            if s.kind == SiteKind::Call {
+                if let Some(hook) = self.indirect.hooks.get(&d) {
+                    ids.insert(hook.target.clone());
+                }
+                if let Ok(slot) = f
+                    .facts
+                    .indexed_calls
+                    .binary_search_by_key(&index, |(j, _)| *j)
+                {
+                    let raw = &f.facts.indexed_calls[slot].1;
+                    let table = self.resolve(f, f.facts.scope_name(s.scope), raw);
+                    if let Some(callbacks) = self.indirect.tables.get(&table) {
+                        ids.extend(callbacks.iter().cloned());
+                    }
+                }
+            }
             if self.defs.contains_key(&d) {
                 ids.insert(d);
             }

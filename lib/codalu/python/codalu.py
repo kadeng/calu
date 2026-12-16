@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections import defaultdict
 from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
@@ -269,9 +270,11 @@ def observations(root, view, source_roots=()):
     """Trace test calls in this thread for later comparison with one snapshot.
 
     Install a profile callback for the duration of the context. Ignore
-    external frames when choosing the nearest project caller. Remove the
-    callback on exit. No arguments or locals are saved. Callers run their
-    own tests and must ensure they match the named view.
+    external frames when choosing the nearest project caller. Attribute a
+    lambda or comprehension to its enclosing definition, keeping the line
+    inside the expression. Remove the callback on exit. No arguments or
+    locals are saved. Callers run their own tests and must ensure they
+    match the named view.
 
     Args:
         root: Checkout directory used to identify project frames.
@@ -293,29 +296,48 @@ def observations(root, view, source_roots=()):
     rows, seen = [], set()
 
     @lru_cache(maxsize=8192)
-    def symbol(code):
-        """Translate a code object's filename and qualified name to a project ID.
+    def module_name(filename):
+        """Find a Python module in the checkout without importing it.
 
-        Resolve the source path on disk and cache results for this trace only.
+        Cache path resolution once per spelling during the trace.
 
         Args:
-            code: Python code object from the current frame or an ancestor.
+            filename: Filename stored on a code object.
 
         Returns:
-            A dotted name or None for synthetic, relative or external frames.
+            Dotted import name, or None for relative and external paths.
         """
-        if code.co_name.startswith("<") or not os.path.isabs(code.co_filename):
+        if not os.path.isabs(filename):
             return None
         try:
-            path = Path(code.co_filename).resolve().relative_to(root)
+            path = Path(filename).resolve().relative_to(root)
         except ValueError:
             return None
         for prefix in prefixes:
             if path.is_relative_to(prefix):
                 path = path.relative_to(prefix)
                 break
-        module = ".".join(path.with_suffix("").parts).removesuffix(".__init__")
-        return module + "." + code.co_qualname.replace(".<locals>.", ".")
+        return ".".join(path.with_suffix("").parts).removesuffix(".__init__")
+
+    @lru_cache(maxsize=8192)
+    def symbol(code, caller=False):
+        """Map a frame to the unit that the Python adapter can name.
+
+        Args:
+            code: Python code object entering a call or on the calling stack.
+            caller: Allow calls inside anonymous expressions to belong to
+                their lexical owner even when it has already returned.
+
+        Returns:
+            Qualified project ID, or None for external and unnamed frames.
+        """
+        name = code.co_qualname.replace(".<locals>.", ".")
+        if code.co_name.startswith("<"):
+            if not caller or ".<" not in name:
+                return None
+            name = name.partition(".<")[0]
+        module = module_name(code.co_filename)
+        return module + "." + name if module else None
 
     def profile(frame, event, arg):
         """Record a distinct call from the nearest identifiable project frame.
@@ -331,7 +353,7 @@ def observations(root, view, source_roots=()):
         if event != "call" or not (target := symbol(frame.f_code)):
             return
         caller = frame.f_back
-        while caller and not (owner := symbol(caller.f_code)):
+        while caller and not (owner := symbol(caller.f_code, caller=True)):
             caller = caller.f_back
         if caller:
             edge = (owner, target, caller.f_lineno)
@@ -346,46 +368,93 @@ def observations(root, view, source_roots=()):
         sys.setprofile(None)
 
 
-def missing_edges(worker, view, rows):
-    """Find observed calls the static answers fail to account for.
+def compare_observations(worker, view, rows):
+    """Check a trace against independent static answers in the same view.
 
-    Ask the worker about each target without sending any observations.
-    A match needs the same view, caller and line. Unknown results count
-    as candidates. Coverage needs an active obligation. An exclusion
-    alone can't explain an observed call.
+    Query once per distinct target, sending no observations. Callers must
+    restrict their sample to the indexed scope and check gaps separately.
+    An ordinary call needs a matching caller and line. A covered call also
+    needs its declaration's obligation. Convention methods such as __len__
+    have no call sites by design. Check their explicit convention witness
+    and that the caller exists in this view, then count them separately.
 
     Args:
         worker: Running worker that owns the view.
-        view: View ID the test ran against.
-        rows: Reusable collection of observations from that test.
+        view: ID of the snapshot under test.
+        rows: Iterable of observations with view, owner, target and line.
 
     Yields:
-        Each unexplained observation, or one missing-definition diagnostic
-        for a target the worker rejected.
+        Pairs of (observation, match) grouped by target. A match is
+        reaches, covered, unknown or convention. None means unexplained,
+        including a stale view, missing target or excluded caller.
 
     Raises:
         RuntimeError: The worker stopped or timed out.
         OSError: Communication with the worker failed.
     """
-    for target in sorted({r["target"] for r in rows}):
+    by_target = defaultdict(list)
+    for row in rows:
+        by_target[row["target"]].append(row)
+    known_owners = {}
+    for target, calls in sorted(by_target.items()):
         try:
             result = worker.call("impact", view=view, targets=[target])
         except ValueError:
-            yield {"target": target, "reason": "definition unavailable"}
+            for row in calls:
+                yield row, None
             continue
-        declarations = {
-            o["declaration"] for o in result["obligations"] if o["implementation"] == target
-        }
-        for row in rows:
-            if row["target"] != target:
+        obligations = [
+            o for o in result["obligations"] if o["view"] == view and o["implementation"] == target
+        ]
+        declarations = {o["declaration"] for o in obligations}
+        convention = any(w["kind"] == "convention" for o in obligations for w in o["witnesses"])
+        sites = defaultdict(list)
+        for site in result["sites"]:
+            # Configuration locations have structured owners. A Python
+            # stack frame can only match a code unit.
+            if site["view"] == view and site["target"] == target and isinstance(site["owner"], str):
+                sites[site["owner"]].append(site)
+        for row in calls:
+            if row["view"] != view:
+                yield row, None
                 continue
-            if row["view"] != view or not any(
-                s["owner"] == row["owner"]
-                and s["line"] <= row["line"] <= s["end_line"]
-                and (
-                    s["answer"] in {"reaches", "unknown"}
-                    or (s["answer"] == "covered" and s["declaration"] in declarations)
-                )
-                for s in result["sites"]
-            ):
-                yield row
+            owner = row["owner"]
+            answers = {
+                site["answer"]
+                for site in sites.get(owner, ())
+                if site["line"] <= row["line"] <= site["end_line"]
+                and (site["answer"] != "covered" or site.get("declaration") in declarations)
+            }
+            match = next((a for a in ("reaches", "covered", "unknown") if a in answers), None)
+            if convention and not sites:
+                if owner not in known_owners:
+                    try:
+                        worker.call("unit", view=view, target=owner)
+                    except ValueError:
+                        known_owners[owner] = False
+                    else:
+                        known_owners[owner] = True
+                if known_owners[owner]:
+                    match = "convention"
+            yield row, match
+
+
+def missing_edges(worker, view, rows):
+    """Find observed calls the static answers fail to account for.
+
+    Args:
+        worker: Running worker that owns the view.
+        view: View ID the test ran against.
+        rows: Iterable of observations from that test.
+
+    Yields:
+        Each original observation that compare_observations couldn't match.
+        No observations are sent to the worker.
+
+    Raises:
+        RuntimeError: The worker stopped or timed out.
+        OSError: Communication with the worker failed.
+    """
+    for row, match in compare_observations(worker, view, rows):
+        if match is None:
+            yield row
