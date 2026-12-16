@@ -13,6 +13,8 @@ matching rule the answer is PASS.
    ("Three defects the tests found: …", "The defect a gap found."). Test: "These are" or
    "This is" in front makes it a proper sentence. Suggest subject and verb: "The tests found
    three defects: …".
+- On PASS/ALLOW, warn in `comment` about likely protocol mismatches. For compatibility
+  promised only in prose, suggest testing the behavior through the interface.
 
 # Test triggers
 
