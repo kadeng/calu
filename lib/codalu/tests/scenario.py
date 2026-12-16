@@ -22,6 +22,9 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 def write_files(root, files):
     """Replace or delete fixture files, keeping timestamps to exercise fast refresh.
 
+    Preserve the exact UTF-8 bytes, including any CRLF sequences, so disk
+    refresh and overlay offsets have to agree on every platform.
+
     Args:
         root: This test's empty or partially populated temporary checkout.
         files: Relative paths to source text, or None for deletions.
@@ -33,7 +36,7 @@ def write_files(root, files):
             continue
         path.parent.mkdir(exist_ok=True, parents=True)
         stamp = path.stat().st_mtime_ns if path.exists() else None
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))
         if stamp is not None:
             os.utime(path, ns=(stamp, stamp))
 
@@ -164,7 +167,7 @@ class Scenario(unittest.TestCase):
                     if mode == "overlay":
                         new = call("view", base=old, files=edits)["view"]
                         for name, text in before.items():
-                            self.assertEqual((self.root / name).read_text(), text)
+                            self.assertEqual((self.root / name).read_bytes(), text.encode("utf-8"))
                         for name in edits.keys() - before.keys():
                             self.assertFalse((self.root / name).exists())
                     else:
