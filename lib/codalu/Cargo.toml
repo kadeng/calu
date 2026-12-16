@@ -15,8 +15,8 @@ codalu-python = { path = "crates/codalu-python" }
 codalu-rust = { path = "crates/codalu-rust" }
 codalu-typescript = { path = "crates/codalu-typescript" }
 
-# The parsers. Their interfaces change between releases, so the versions are exact and each
-# is used by one crate only (DESIGN.md, T5).
+# Pin parser versions because their interfaces change between releases.
+# Each language adapter keeps its parser API local.
 ruff_python_parser = { version = "=0.0.24", features = ["stacker"] }
 ruff_python_ast = "=0.0.24"
 ruff_text_size = "=0.0.24"

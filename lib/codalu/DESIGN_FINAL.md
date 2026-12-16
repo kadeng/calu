@@ -1,12 +1,10 @@
 # codalu — Final Design Spec
 
-> **Status** — The owner approved the six decisions in §12 on 2026-12-15.
-> This is the design to implement. Only the parser benchmark (`codalu parse-check`)
-> exists so far. Stage 0 is next.
->
-> **Background docs** — `DESIGN.md` §2 holds the owner's requirements (R38 supersedes
-> R5). `DESIGN.md` §5.7 has the parser benchmarks. This is a clean-room spec (`R24`)
-> and intentionally ignores `calu`'s current reference-search code.
+> The owner approved the six decisions in §12 on 2026-12-15.
+> The [requirements](REQUIREMENTS.md) use the same R numbers as this document.
+> R38 supersedes R5. The [original notes](NOTES.md) explain how the idea developed.
+> We designed Codalu independently of Calu's existing reference search (R24).
+> See the [README](README.md) for what works today.
 
 ---
 
@@ -649,14 +647,14 @@ in that scope.
 
 ## Appendix: What changed across drafts
 
-This spec follows `DESIGN_V4_NEON.md`. V3 combined the two-view design and staged
-implementation from `CODEX_DESIGN_V2.md` with the four site answers, lookup rules
-and RPC shapes from `NEON_DESIGN_V2.md`.
+The earlier drafts and reviews are in Git history at `a84b94ec`. They introduced
+the two-view design, staged implementation, four site answers, lookup rules
+and RPC shapes.
 
-The Codex review in `DESIGN_V3.md` §15 recommended searching both views in `impact`,
-checking conformance under `open` and reporting applicable limits in each reply.
-Neon's fourth draft added transitive protocol hand-overs, class-object references
-as selectors and aliased imports as sites.
+The reviews led us to search both views in `impact`, check conformance under
+`open` and report applicable limits in each reply. They also added transitive
+protocol hand-overs, class-object references as selectors and aliased imports
+as sites.
 
 The final review clarified the refresh window, both directions of obligation
 checks and the handling of calls through parameters. The owner also asked Calu

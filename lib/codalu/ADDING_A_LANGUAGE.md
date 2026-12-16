@@ -67,7 +67,7 @@ raw bytes -> decode -> parse -> Facts for one file
 
 | Task | Where to start | What to check |
 | --- | --- | --- |
-| Pick a parser | [Workspace](Cargo.toml), [design requirements](DESIGN.md) R19, R30 and R45 | Try the grammar on real files and half-written edits. Check spans, dialects, memory and failure behavior. Use a Rust parser, keep the adapter under MIT and avoid Affero dependencies. If you need compiler help, measure it on a point query with the exact overlay contents. |
+| Pick a parser | [Workspace](Cargo.toml), [requirements](REQUIREMENTS.md) R19, R30 and R45 | Try the grammar on real files and half-written edits. Check spans, dialects, memory and failure behavior. Use a Rust parser, keep the adapter under MIT and avoid Affero dependencies. If you need compiler help, measure it on a point query with the exact overlay contents. |
 | Add the crate | `crates/codalu-<language>/Cargo.toml`, workspace `members` and `workspace.dependencies`, [CLI dependencies](crates/codalu-cli/Cargo.toml) | Depend on `codalu-core`. Keep parser types private to the adapter. Pin the parser version as the other crates do. Run Cargo to update `Cargo.lock` before testing with `--locked`. |
 | Survey parsing | [main.rs](crates/codalu-cli/src/main.rs) | Update help, `Language`, `parse_options`, `language_of`, `parse` and the language list in `parse_check`. Use `check` for the survey. Verify `codalu --help` and `codalu parse-check --only LANG PATH`. |
 | Index files | [service.rs](crates/codalu-cli/src/service.rs) | Wire `supported`, `dialect`, `module` and `parse`. A new extension otherwise risks falling through to TypeScript. Test a real disk open and a file created only in an overlay. |
@@ -288,7 +288,7 @@ Finally run [benchmark.py](tools/benchmark.py) on a disposable copy of a
 real project with a known caller. It copies supported files and changes only
 its copy. Measure cold indexing, unchanged refresh, overlay and disk edits,
 common and uncommon names, peak memory where available, unknown causes,
-gaps and distinct review owners. Compare with R42 in [DESIGN.md](DESIGN.md).
+gaps and distinct review owners. Compare with R42 in [the requirements](REQUIREMENTS.md).
 Report which tools and dialects actually ran, including skips. An adapter
 can be useful for tracking while the enforcement gate in
 [the design](DESIGN_FINAL.md) remains open.
