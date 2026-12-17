@@ -184,13 +184,12 @@ Now that Python is solid and verified on Calu, the next wave of non-Python suppo
     915,550 sites — cold open **2.98 s** (~399 MB peak RSS), 4 gaps, 974 obligations,
     96 pending protocol matches across 21 protocols; single-file overlays **8.9–10.7 ms**,
     PyO3 cross-language `impact` **4.5 ms**, `callees` **0.9–1.6 ms**.
-- [ ] **Implicit duck-typing & missing-contract scan ([DESIGN_FINAL.md](DESIGN_FINAL.md) §8):**
-  - Add a read-only `duck_types(view, path?, include_external?, min_members?)` query
-    grouping untyped/`Any` receiver member calls and attribute reads by `(owner, receiver)`
-    and root `origin` (including non-project/stdlib calls like `obj.close()`).
-  - Cross-reference observed member sets against `protocol_roles` (`matching_protocols`)
-    and concrete project classes (`matching_classes`), and rank high-fan-out unannotated
-    origins so an LLM can introduce `Protocol`s or type annotations where most valuable.
+- [x] **Implicit duck-typing & missing-contract scan ([DESIGN_FINAL.md](DESIGN_FINAL.md) §8, [duck_types.rs](crates/codalu-core/src/resolve/duck_types.rs)):**
+  - Added read-only `duck_types(view, path?, include_external?, min_members?)` query
+    (and `codalu duck_types ROOT` CLI shorthand) grouping untyped/`Any`/factory-derived
+    receiver calls and attribute reads by `(owner, receiver)` and fan-out-ranked `origins`.
+  - Cross-references observed member sets against `protocol_roles` (`matching_protocols`)
+    and concrete project classes (`matching_classes`), parallelized across files with Rayon.
 - [ ] **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
   measured evaluation of `probe_type` / `suggest_none_returns`.
 
