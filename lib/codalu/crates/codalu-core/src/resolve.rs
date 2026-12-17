@@ -143,6 +143,22 @@ pub struct View {
     role_names: Set<String>,
     paths: Arc<Vec<String>>,
 }
+/// Check whether a resolved declaration ID matches `target`, including
+/// numbered conditional definitions such as `Class.method#2`.
+///
+/// Args:
+/// - `id`: Resolved member or definition ID.
+/// - `target`: Target ID being queried, possibly with a `#N` suffix.
+///
+/// Returns:
+/// True if `id` equals `target` or is the unnumbered base of `target`.
+fn matches_target(id: &str, target: &str) -> bool {
+    id == target
+        || target
+            .strip_prefix(id)
+            .is_some_and(|suffix| suffix.starts_with('#'))
+}
+
 /// Use the same lookup spelling for repeated definitions such as a getter and setter.
 ///
 /// Args:
@@ -526,6 +542,28 @@ impl View {
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
         }
+        // Promote assigned generic class aliases such as `StrQueue = ChangeQueue[str]`
+        // into value aliases so importing and calling `StrQueue()` resolves to `ChangeQueue`.
+        let mut generic_aliases = vec![];
+        for file in v.files.values() {
+            for (name, rhs) in &file.facts.type_aliases {
+                if !file.facts.types.contains_key(name) {
+                    continue;
+                }
+                if let Some((base, _)) = types::generic(rhs) {
+                    let class_id = v.resolve(file, parent(name), base);
+                    if v.bases.contains_key(&class_id) {
+                        let key = join(&file.module, name);
+                        if !v.aliases.contains_key(&key) {
+                            generic_aliases.push((key, class_id));
+                        }
+                    }
+                }
+            }
+        }
+        if !generic_aliases.is_empty() {
+            Arc::make_mut(&mut v.aliases).extend(generic_aliases);
+        }
         v.link_impls();
         let conditional = v.index_exports(&alternatives);
         v.timings.insert("tables", now.elapsed().as_micros());
@@ -718,6 +756,48 @@ impl View {
             }
             scope = self.outer(f, scope);
         }
+    }
+    /// Look up a local binding or an attribute stored on `self` within the
+    /// enclosing class hierarchy.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: Local lexical scope at the site.
+    /// - `expr`: Local name or `self.<field>` expression.
+    ///
+    /// Returns:
+    /// Matching binding key and its recorded type/initializer entries, if any.
+    fn value_binding<'a>(
+        &'a self,
+        f: &'a File,
+        scope: &str,
+        expr: &str,
+    ) -> Option<(&'a String, &'a Vec<String>)> {
+        if let Some(pair) = self.binding(f, scope, expr) {
+            return Some(pair);
+        }
+        if let Some(field) = expr.strip_prefix("self.")
+            && !field.contains('.')
+        {
+            let class_local = parent(scope);
+            if !class_local.is_empty() {
+                let class_id = join(&f.module, class_local);
+                for owner in self.ancestors(&class_id).iter() {
+                    if let Some((path, i)) = self.defs.get(owner) {
+                        let owner_file = &self.files[path];
+                        let owner_name = &owner_file.facts.units[*i].name;
+                        if let Some(pair) = owner_file
+                            .facts
+                            .types
+                            .get_key_value(&join(owner_name, field))
+                        {
+                            return Some(pair);
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
     /// Determine member precedence. When a C3 order isn't available,
     /// fall back to left-to-right depth-first order with duplicates removed.
@@ -1378,13 +1458,16 @@ impl View {
                 .map(|base| join(base, last(target)))
                 .find(|id| self.defs.contains_key(id))
         };
-        if select(class).as_deref() == Some(target) {
+        if select(class)
+            .as_deref()
+            .is_some_and(|id| matches_target(id, target))
+        {
             return ("reaches", "next declaration in lookup order".into());
         }
         if self.providers.get(class).is_none_or(|providers| {
             providers
                 .iter()
-                .any(|c| select(c).is_none_or(|id| id == target))
+                .any(|c| select(c).is_none_or(|id| matches_target(&id, target)))
         }) {
             return ("unknown", "cooperative super".into());
         }
@@ -1459,9 +1542,10 @@ impl View {
             return ("reaches", target.into());
         }
         let possible = self.providers.get(k).is_some_and(|providers| {
-            providers
-                .iter()
-                .any(|n| self.corresponding(n, target).as_deref() == Some(target))
+            providers.iter().any(|n| {
+                self.corresponding(n, target)
+                    .is_some_and(|c| matches_target(&c, target))
+            })
         });
         let Some(id) = id else {
             if possible && self.bases.contains_key(k) {
@@ -1472,6 +1556,12 @@ impl View {
             }
             return ("unknown", format!("unresolved member on {k}"));
         };
+        if target
+            .strip_prefix(&id)
+            .is_some_and(|suffix| suffix.starts_with('#'))
+        {
+            return ("unknown", format!("multiple definitions of {id}"));
+        }
         if self
             .defs
             .get(target)
@@ -1503,12 +1593,6 @@ impl View {
                 return ("unknown", format!("dynamic class {class} may satisfy {k}"));
             }
             return ("ruled_out", format!("{class} does not match protocol {k}"));
-        }
-        if target
-            .strip_prefix(&id)
-            .is_some_and(|suffix| suffix.starts_with('#'))
-        {
-            return ("unknown", format!("multiple definitions of {id}"));
         }
         ("ruled_out", format!("different member {id}"))
     }
@@ -1672,7 +1756,10 @@ impl View {
         if ctor || select {
             let hierarchy = if present.is_some() { self } else { other };
             for c in hierarchy.bases.keys() {
-                if hierarchy.corresponding(c, target).as_deref() == Some(target) {
+                if hierarchy
+                    .corresponding(c, target)
+                    .is_some_and(|id| matches_target(&id, target))
+                {
                     names.insert(last(c));
                     classes.insert(c.as_str());
                 }
@@ -1861,7 +1948,7 @@ impl View {
                                         || f.facts.imports.contains_key("*"))
                                 || constructor
                                     && (m == "constructor" && s.expr == "super"
-                                        || self.binding(f, site_scope, &s.expr).is_some()))
+                                        || self.value_binding(f, site_scope, &s.expr).is_some()))
                             || attributes
                                 && matches!(
                                     s.kind,
@@ -2032,10 +2119,18 @@ impl View {
                         kind = SiteKind::Construct;
                         ("reaches", format!("metaclass construction of {direct}"))
                     } else if classes.contains(direct.as_str())
-                        && (!ctor || matches!(s.kind, SiteKind::Call | SiteKind::NameInText))
+                        && (!ctor
+                            || matches!(
+                                s.kind,
+                                SiteKind::Call
+                                    | SiteKind::NameInText
+                                    | SiteKind::Reference
+                                    | SiteKind::Read
+                                    | SiteKind::Decorate
+                            ))
                     {
                         if s.kind != SiteKind::NameInText {
-                            kind = if ctor {
+                            kind = if ctor && s.kind == SiteKind::Call {
                                 SiteKind::Construct
                             } else if s.kind == SiteKind::Decorate {
                                 SiteKind::Decorate
@@ -2086,7 +2181,7 @@ impl View {
                         self.super_dispatch(&join(&f.module, parent(scope)), target)
                     } else if ctor
                         && s.kind == SiteKind::Call
-                        && let Some((_, bindings)) = self.binding(f, scope, &s.expr)
+                        && let Some((_, bindings)) = self.value_binding(f, scope, &s.expr)
                     {
                         kind = SiteKind::Construct;
                         let types = self.types_cached(&mut query_cache, f, scope, &s.expr);
@@ -2109,9 +2204,11 @@ impl View {
                             continue;
                         }
                         if types.iter().any(|t| {
-                            t == &format!("type[{class}]")
-                                || t == &format!("Type[{class}]")
-                                || s.expr == "cls" && t == class
+                            classes.iter().any(|c| {
+                                t == &format!("type[{c}]")
+                                    || t == &format!("Type[{c}]")
+                                    || s.expr == "cls" && t == c
+                            })
                         }) {
                             ("reaches", "declared class value".into())
                         } else {
@@ -2203,37 +2300,46 @@ impl View {
                         claims = evidence.claims;
                         origins = evidence.origins;
                         let mut best = ("unknown", "no receiver information".into());
-                        let mut first = true;
-                        for t in types {
-                            let result = if module_call
-                                && last(&s.expr) != "forward"
-                                && self
-                                    .member(&t, "__call__")
-                                    .is_some_and(|d| !self.torch_module(parent(&d)))
-                            {
-                                (
-                                    "unknown",
-                                    "override of Module.__call__ may bypass forward".into(),
-                                )
-                            } else if last(&s.expr) != m
-                                && self
-                                    .spellings
-                                    .get(target)
-                                    .is_some_and(|a| a.contains(last(&s.expr)))
-                            {
-                                match self.member(&t, last(&s.expr)) {
-                                    Some(id) if id == target => {
-                                        ("reaches", format!("member alias of {id}"))
+                        let null_only = (path.ends_with(".py") || path.ends_with(".pyi"))
+                            && !types.is_empty()
+                            && types
+                                .iter()
+                                .all(|t| matches!(t.as_str(), "None" | "NoneType"));
+                        if null_only {
+                            best = ("unknown", "null-only receiver evidence".into());
+                        } else {
+                            let mut first = true;
+                            for t in types {
+                                let result = if module_call
+                                    && last(&s.expr) != "forward"
+                                    && self
+                                        .member(&t, "__call__")
+                                        .is_some_and(|d| !self.torch_module(parent(&d)))
+                                {
+                                    (
+                                        "unknown",
+                                        "override of Module.__call__ may bypass forward".into(),
+                                    )
+                                } else if last(&s.expr) != m
+                                    && self
+                                        .spellings
+                                        .get(target)
+                                        .is_some_and(|a| a.contains(last(&s.expr)))
+                                {
+                                    match self.member(&t, last(&s.expr)) {
+                                        Some(id) if id == target => {
+                                            ("reaches", format!("member alias of {id}"))
+                                        }
+                                        _ => ("unknown", "ambiguous member alias".into()),
                                     }
-                                    _ => ("unknown", "ambiguous member alias".into()),
+                                } else {
+                                    self.dispatch(&t, target)
+                                };
+                                if first || rank(result.0) > rank(best.0) {
+                                    best = result;
                                 }
-                            } else {
-                                self.dispatch(&t, target)
-                            };
-                            if first || rank(result.0) > rank(best.0) {
-                                best = result;
+                                first = false;
                             }
-                            first = false;
                         }
                         if best.0 == "covered"
                             && let Some(guards) = f.facts.guards.get(&(s.owner, x.to_string()))
@@ -2274,6 +2380,10 @@ impl View {
                             claims = evidence.claims;
                             origins = evidence.origins;
                             !evidence.types.is_empty()
+                                && !evidence
+                                    .types
+                                    .iter()
+                                    .all(|ty| matches!(ty.as_str(), "None" | "NoneType"))
                                 && evidence.types.iter().all(|ty| match recv {
                                     Some(_) => self.bound_method(ty, last(&s.expr)),
                                     None => self.python_instance(ty),

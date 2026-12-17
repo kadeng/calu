@@ -15,6 +15,7 @@ use ruff_python_ast::{
 };
 use ruff_python_parser::{ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
+use std::collections::BTreeSet;
 
 /// Recognize operations whose language-wide contract replaces per-call review.
 /// Context managers, attribute hooks and functors still need individual uses.
@@ -126,11 +127,72 @@ pub fn extract(text: &str, stub: bool) -> Facts {
         scope: 0,
         owner: 0,
         local: None,
+        scope_stack: vec![0],
+        global_vars: vec![BTreeSet::new()],
+        nonlocal_vars: vec![BTreeSet::new()],
     };
     if let ast::Mod::Module(m) = parsed.syntax() {
         v.body(&m.body);
     }
     v.f.finish(text)
+}
+
+/// Collect `global` and `nonlocal` declarations belonging to the current
+/// Python block without descending into nested classes or functions.
+///
+/// Args:
+/// - `stmts`: Statements in the current block or control-flow suite.
+/// - `globals`: Accumulator for names declared `global` in this scope.
+/// - `nonlocals`: Accumulator for names declared `nonlocal` in this scope.
+fn collect_scope_decls(
+    stmts: &[Stmt],
+    globals: &mut BTreeSet<String>,
+    nonlocals: &mut BTreeSet<String>,
+) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Global(g) => {
+                for id in &g.names {
+                    globals.insert(id.as_str().to_owned());
+                }
+            }
+            Stmt::Nonlocal(n) => {
+                for id in &n.names {
+                    nonlocals.insert(id.as_str().to_owned());
+                }
+            }
+            Stmt::If(s) => {
+                collect_scope_decls(&s.body, globals, nonlocals);
+                for clause in &s.elif_else_clauses {
+                    collect_scope_decls(&clause.body, globals, nonlocals);
+                }
+            }
+            Stmt::For(s) => {
+                collect_scope_decls(&s.body, globals, nonlocals);
+                collect_scope_decls(&s.orelse, globals, nonlocals);
+            }
+            Stmt::While(s) => {
+                collect_scope_decls(&s.body, globals, nonlocals);
+                collect_scope_decls(&s.orelse, globals, nonlocals);
+            }
+            Stmt::With(s) => collect_scope_decls(&s.body, globals, nonlocals),
+            Stmt::Try(s) => {
+                collect_scope_decls(&s.body, globals, nonlocals);
+                for h in &s.handlers {
+                    let ast::ExceptHandler::ExceptHandler(h) = h;
+                    collect_scope_decls(&h.body, globals, nonlocals);
+                }
+                collect_scope_decls(&s.orelse, globals, nonlocals);
+                collect_scope_decls(&s.finalbody, globals, nonlocals);
+            }
+            Stmt::Match(s) => {
+                for case in &s.cases {
+                    collect_scope_decls(&case.body, globals, nonlocals);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// One file's declaration, execution and expression contexts. Visiting a
@@ -142,6 +204,9 @@ struct Collector<'s> {
     scope: usize,
     owner: usize,
     local: Option<Scope>,
+    scope_stack: Vec<usize>,
+    global_vars: Vec<BTreeSet<String>>,
+    nonlocal_vars: Vec<BTreeSet<String>>,
 }
 
 impl<'s> Collector<'s> {
@@ -186,6 +251,45 @@ impl<'s> Collector<'s> {
     fn name(&self, n: &str) -> String {
         join(self.f.scope_name(self.lexical()), n)
     }
+    /// Resolve where an assignment to a bare name stores its binding, honoring
+    /// `global` and `nonlocal` declarations in the enclosing block.
+    ///
+    /// Args:
+    /// - `bare`: Unqualified target identifier.
+    ///
+    /// Returns:
+    /// Pair of the target binding key and whether it writes across scopes
+    /// (requiring the RHS to remember the current lexical scope).
+    fn binding_target(&self, bare: &str) -> (String, bool) {
+        if self.local.is_none() {
+            if self.global_vars.last().is_some_and(|s| s.contains(bare)) {
+                return (bare.to_owned(), true);
+            }
+            if self.nonlocal_vars.last().is_some_and(|s| s.contains(bare)) {
+                let enclosing_fns: Vec<usize> = self
+                    .scope_stack
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .copied()
+                    .filter(|&idx| idx != 0 && self.f.units[idx].kind != "class")
+                    .collect();
+                let target_scope = enclosing_fns
+                    .iter()
+                    .copied()
+                    .find(|&idx| {
+                        let unit = &self.f.units[idx];
+                        self.f.types.contains_key(&join(&unit.name, bare))
+                            || unit.params.iter().any(|(p, _)| p == bare)
+                    })
+                    .or_else(|| enclosing_fns.first().copied());
+                if let Some(idx) = target_scope {
+                    return (join(&self.f.units[idx].name, bare), true);
+                }
+            }
+        }
+        (self.name(bare), false)
+    }
     /// Attribute a use to the unit whose execution can trigger it, retaining
     /// the separate lexical scope needed for resolution.
     ///
@@ -217,6 +321,9 @@ impl<'s> Collector<'s> {
         {
             self.f.units[self.scope].doc = s.value.to_str().into();
             start = 1;
+        }
+        if let (Some(g), Some(n)) = (self.global_vars.last_mut(), self.nonlocal_vars.last_mut()) {
+            collect_scope_decls(&body[start..], g, n);
         }
         self.visit_body(&body[start..]);
     }
@@ -306,7 +413,13 @@ impl<'s> Collector<'s> {
                     .insert(join(&unit.name, param), vec![ty.clone()]);
             }
         }
+        self.scope_stack.push(self.scope);
+        self.global_vars.push(BTreeSet::new());
+        self.nonlocal_vars.push(BTreeSet::new());
         self.body(body);
+        self.scope_stack.pop();
+        self.global_vars.pop();
+        self.nonlocal_vars.pop();
         (self.scope, self.owner) = parent;
     }
     /// Record upper bounds of inline type variables. Unbounded parameters
@@ -342,7 +455,15 @@ impl<'s> Collector<'s> {
                     self.unpack(el, &format!("{value}#{i}"));
                 }
             }
-            Expr::Name(_) => self.f.bind(self.name(self.src(dest)), format!("={value}")),
+            Expr::Name(_) => {
+                let (key, cross_scope) = self.binding_target(self.src(dest));
+                let rhs = if cross_scope {
+                    format!("={}\0{value}", self.f.scope_name(self.lexical()))
+                } else {
+                    format!("={value}")
+                };
+                self.f.bind(key, rhs);
+            }
             _ => {}
         }
     }
@@ -432,16 +553,21 @@ impl<'s> Collector<'s> {
             }
             return;
         }
-        let key = if let Some(field) = dest.strip_prefix("self.") {
-            join(
-                self.f.units[self.scope]
-                    .name
-                    .rsplit_once('.')
-                    .map_or("", |p| p.0),
-                field,
+        let (key, cross_scope) = if let Some(field) = dest.strip_prefix("self.") {
+            (
+                join(
+                    self.f.units[self.scope]
+                        .name
+                        .rsplit_once('.')
+                        .map_or("", |p| p.0),
+                    field,
+                ),
+                true,
             )
+        } else if matches!(t, Expr::Name(_)) {
+            self.binding_target(dest)
         } else {
-            self.name(dest)
+            (self.name(dest), false)
         };
         let source = value.map(|e| self.src(e));
         if self.scope == 0
@@ -518,20 +644,28 @@ impl<'s> Collector<'s> {
                     Some(Expr::NoneLiteral(_)) => Some("None"),
                     _ => None,
                 };
-                // Resolve a field's initializer where its local parameters are visible.
+                // Resolve a field or global/nonlocal initializer where its local parameters are visible.
                 let source = if let Some(ty) = literal {
                     ty.to_owned()
-                } else if dest.starts_with("self.") {
-                    format!("={}\0{v}", self.f.units[self.scope].name)
+                } else if cross_scope {
+                    format!("={}\0{v}", self.f.scope_name(self.lexical()))
                 } else {
                     format!("={v}")
                 };
                 self.f.bind(key.clone(), source);
             }
-            if matches!(value, Some(Expr::Name(_) | Expr::Attribute(_)))
-                && matches!(self.f.units[self.scope].kind, "module" | "class")
-            {
-                self.f.alias_value(key, v.into());
+            if matches!(self.f.units[self.scope].kind, "module" | "class") {
+                if matches!(value, Some(Expr::Name(_) | Expr::Attribute(_))) {
+                    self.f.alias_value(key, v.into());
+                } else if let Some(Expr::Subscript(sub)) = value
+                    && matches!(sub.value.as_ref(), Expr::Name(_) | Expr::Attribute(_))
+                    && !matches!(
+                        sub.slice.as_ref(),
+                        Expr::StringLiteral(_) | Expr::NumberLiteral(_) | Expr::BytesLiteral(_)
+                    )
+                {
+                    self.f.type_aliases.insert(key, v.into());
+                }
             }
         }
     }

@@ -582,3 +582,112 @@ def either(d: dict | Store): return d.get("item")
             self.assertIn(
                 result.answers(cache, kind="call")[owner], {"reaches", "unknown", "covered"}
             )
+
+    def test_builtin_subclass_property_keeps_free_function(self):
+        """A dict subclass replacing get prevents ruling out dict.get for a free function."""
+        source = """def get(key): return key
+class HookDict(dict):
+    @property
+    def get(self): return get
+def fetch(d: dict): return d.get("k")
+"""
+        target = "app.get"
+        result = self.compare(
+            {"app.py": source},
+            {"app.py": source.replace("return key", "return 0")},
+            [target],
+        )
+        self.assertEqual(result.answers(target, kind="call"), {"app.fetch": "unknown"})
+
+    def test_class_as_value_and_generic_alias_constructors(self):
+        """Track self.cls(), higher-order class values, import None fallbacks and generic aliases."""
+        files = {
+            "types_mod.py": """from typing import Generic, TypeVar
+T = TypeVar("T")
+class ChangeQueue(Generic[T]):
+    def __init__(self, x=0): pass
+    def push(self, item): pass
+StrQueue = ChangeQueue[str]
+class Mailer:
+    def send(self): pass
+MailerList = list[Mailer]
+""",
+            "app.py": """from collections import defaultdict
+from dataclasses import dataclass, field
+from functools import partial
+from types_mod import ChangeQueue, StrQueue, MailerList
+
+class Point:
+    def __init__(self, x=0): pass
+    @staticmethod
+    def helper(): return 1
+
+class Factory:
+    def __init__(self, cls: type[Point]):
+        self.cls: type[Point] = cls
+    def make(self):
+        return self.cls(1)
+
+@dataclass
+class Box:
+    item: Point = field(default_factory=Point)
+
+def higher_order(rows):
+    a = list(map(Point, rows))
+    b = partial(Point, 5)
+    c = defaultdict(Point)
+    d = Point.helper()
+    return a, b, c, d
+
+def optional_fallback(flag: bool):
+    cls = None
+    if flag:
+        from types_mod import ChangeQueue as cls
+    return cls()
+
+def use_aliases(xs: MailerList):
+    q = StrQueue(1)
+    q.push("a")
+    return xs[0].send()
+""",
+        }
+        point_init = "app.Point.__init__"
+        queue_init = "types_mod.ChangeQueue.__init__"
+        mailer_send = "types_mod.Mailer.send"
+        result = self.compare(
+            files,
+            {"types_mod.py": files["types_mod.py"].replace("pass", "return None")},
+            [point_init, queue_init, mailer_send],
+        )
+        self.assertEqual(
+            result.answers(point_init, expression="self.cls", kind="construct"),
+            {"app.Factory.make": "reaches"},
+        )
+        select_owners = result.answers(point_init, expression="Point", kind="select")
+        self.assertEqual(select_owners.get("app.higher_order"), "reaches")
+        self.assertEqual(select_owners.get("app"), "reaches")
+        # Accessing Point.helper() is a Receiver site, not a constructor selection:
+        # higher_order has exactly 3 select sites (map, partial, defaultdict), not 4.
+        self.assertEqual(
+            len(
+                [
+                    s
+                    for s in result.sites(point_init, expression="Point", kind="select")
+                    if s["owner"] == "app.higher_order"
+                ]
+            ),
+            3,
+        )
+        self.assertEqual(result.sites(point_init, expression="Point", kind="reference"), [])
+        self.assertEqual(
+            result.answers(queue_init, expression="StrQueue", kind="construct"),
+            {"app.use_aliases": "reaches"},
+        )
+        self.assertEqual(
+            result.answers(queue_init, expression="cls", kind="construct"),
+            {"app.optional_fallback": "unknown"},
+        )
+        self.assertEqual(
+            result.answers(mailer_send, expression="xs[0].send", kind="call"),
+            {"app.use_aliases": "reaches"},
+        )

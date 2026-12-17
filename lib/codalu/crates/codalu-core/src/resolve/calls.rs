@@ -159,6 +159,12 @@ impl View {
                     .iter()
                     .skip(1)
                     .any(|base| bare(base) == target_base || last(bare(base)) == b)
+                    && (self.member(c, name).is_some()
+                        || self.defs.get(c).is_some_and(|(path, i)| {
+                            let f = &self.files[path].facts;
+                            let cls = &f.units[*i].name;
+                            f.dynamic.contains(cls) || f.types.contains_key(&super::join(cls, name))
+                        }))
             });
             return !shadowed;
         }
@@ -220,6 +226,9 @@ impl View {
         last(expr) != "cls"
             && !bindings.iter().any(|v| v.starts_with('='))
             && !types.is_empty()
+            && !types
+                .iter()
+                .all(|ty| matches!(ty.as_str(), "None" | "NoneType"))
             && types.iter().all(|ty| {
                 self.python_instance(ty)
                     && !self
