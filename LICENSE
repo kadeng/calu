@@ -19,7 +19,10 @@ verbatim text follows below. Read this notice first:
     derivative works and their licensing under other terms are not limited in any way, and
     no attribution, marking or notice is required.
 
-  - LICENSE.md explains all of this in plain language. The clarifications and the exception
+  - Exception: the Codalu subproject under lib/codalu/ is not under the GPL. It is licensed
+    separately under the MIT License; see lib/codalu/LICENSE for its full terms.
+
+  - LICENSE.md explains all of this in plain language. The clarifications and the exceptions
     stated there and in this notice apply together with the GPL text below.
 
 ----------------------------------------------------------------------------------------------

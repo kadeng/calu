@@ -1,9 +1,9 @@
 # License
 
 Calu is free software under the **GNU General Public License, version 2**. [LICENSE](LICENSE)
-holds a short notice with these clarifications in its own words, and the exception for the checker
-instructions, followed by the GPL's verbatim text; this file explains in plain language what
-it covers, because the GPL is often read as saying more than it does.
+holds a short notice with these clarifications in its own words, and the exceptions for the
+checker instructions and `lib/codalu/`, followed by the GPL's verbatim text; this file explains
+in plain language what it covers, because the GPL is often read as saying more than it does.
 
 ## What it covers
 
@@ -65,6 +65,15 @@ yours to do anything with — keep it private, ship it inside a closed source pr
 under any licence, or sell it. There is nothing to carry and nobody to ask. The same holds, more
 obviously, for instructions you wrote yourself, which were never Calu's to license.
 
+## Codalu (`lib/codalu/`) is under the MIT License
+
+The standalone indexing subproject under [`lib/codalu/`](lib/codalu) is not licensed under the
+GPL. It is licensed separately under the **MIT License** ([`lib/codalu/LICENSE`](lib/codalu/LICENSE)).
+You can copy, modify, embed, or distribute `lib/codalu/` on its own — including inside closed
+source or permissively licensed software — under the MIT terms without triggering the GPL. This
+exception applies only to `lib/codalu/`; the rest of Calu's source code remains under the GNU
+General Public License, version 2.
+
 ## No warranty
 
 **Calu comes with no warranty and no guarantees of any kind. It is provided as is, free of
@@ -100,8 +109,9 @@ certified policy, and nobody warrants what a model does with them.
 | ship Calu, or a fork or modified version of it | GPL-2.0 applies: pass on the source under the same licence |
 | embed Calu's source in another program you distribute | GPL-2.0 applies to that program |
 | copy or modify Calu's shipped checker instructions | nothing is required of you: those texts are in the public domain (above) |
+| use, modify, embed, or distribute `lib/codalu/` | the MIT License applies ([lib/codalu/LICENSE](lib/codalu/LICENSE)), not GPL-2.0 |
 
-This file is written for readers. Its clarifications and the public-domain dedication of the
-checker instructions apply together with the GPL, as the notice at the top of
-[LICENSE](LICENSE) says; for Calu's own source code the GPL's text is what governs. A lawyer is
-who to ask about your own case.
+This file is written for readers. Its clarifications, the public-domain dedication of the
+checker instructions, and the MIT exception for `lib/codalu/` apply together with the GPL, as
+the notice at the top of [LICENSE](LICENSE) says; for the rest of Calu's own source code the
+GPL's text is what governs. A lawyer is who to ask about your own case.

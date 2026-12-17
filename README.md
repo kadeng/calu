@@ -596,7 +596,9 @@ Run "Extensions: Install from VSIX…" in VSCode 1.106 or newer and choose `calu
 Calu itself is licensed under GPL-2.0 ([LICENSE](LICENSE)). The licence says nothing
 about what you build with Calu. Your repository can be closed, commercial or under any
 licence, and the code that you write with Calu's help is yours. The checker instructions
-that ship with Calu are in the public domain as far as the law allows.
-[LICENSE.md](LICENSE.md) has the wording.
+that ship with Calu are in the public domain as far as the law allows, and the
+[Codalu](lib/codalu/README.md) subproject under `lib/codalu/` is licensed separately
+under the [MIT License](lib/codalu/LICENSE) rather than the GPL. [LICENSE.md](LICENSE.md)
+has the wording.
 
 Calu comes with **no warranty of any kind**.

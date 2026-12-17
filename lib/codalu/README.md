@@ -1,7 +1,11 @@
 # Fast code lookups for Calu
 
-Codalu is a standalone indexing core for Python, TypeScript, JavaScript, and
-Rust. Its main job is answering **"what calls this?"** (`impact`) — finding
+Codalu is a standalone, language-extensible indexing core for codebases in
+general. It currently supports Python, TypeScript, JavaScript, and Rust, along
+with cross-language bindings (such as PyO3) and configuration files (YAML,
+JSON, and XML — including Hydra `_target_` references) that can refer to
+functions, classes, or methods in the codebase and therefore must be taken into
+account. Its main job is answering **"what calls this?"** (`impact`) — finding
 every unchanged caller, alias, re-export, or config reference that could rely
 on a changed function, method, or class. Alongside caller lookup, it also
 provides:
@@ -233,6 +237,10 @@ even though the test only executes `Circle`, so add test cases for any other
 shapes you rely on.
 
 ## Language and library support
+
+Codalu's indexing core is language-agnostic and extended through language
+adapters (see [Adding a language](#adding-a-language)). The current adapters,
+cross-language bindings, and config scanners cover:
 
 | Source | Examples of supported lookups |
 | --- | --- |
