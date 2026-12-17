@@ -863,3 +863,118 @@ def predict(m: Model, x):
             [(s["owner"], s["answer"]) for s in r.sites("app::crate.has_stub.stub.send")],
             [("app::crate.has_stub.go", "reaches")],
         )
+
+    def test_cli_layout_and_overlay_regressions(self):
+        """Cover Rust submodules, 2-hop #[path], inline mods, symlinks, and TS overlay parity."""
+        files = {
+            "src/lib.rs": (
+                "pub mod config;\n"
+                "mod a {\n"
+                "    mod child { pub fn f() {} }\n"
+                "    use child::f;\n"
+                "    pub fn run_a() { f(); }\n"
+                "}\n"
+                "mod b {\n"
+                "    mod child { pub fn f() {} }\n"
+                "    use child::f;\n"
+                "    pub fn run_b() { f(); }\n"
+                "}\n"
+            ),
+            "src/config.rs": "pub fn load() -> u32 { 1 }\n",
+            "src/main.rs": (
+                "mod cli;\n"
+                "fn main() { let _ = crate::cli::go(); }\n"
+            ),
+            "src/cli.rs": "pub fn go() -> u32 { 2 }\n",
+            "src/bin/tool.rs": (
+                '#[path = "../shared.rs"]\n'
+                "mod shared;\n"
+                "pub fn tool_fn() {}\n"
+                "fn main() { shared::run(); }\n"
+            ),
+            "src/shared.rs": (
+                '#[path = "leaf.rs"]\n'
+                "mod leaf;\n"
+                "pub fn run() { leaf::go(); }\n"
+            ),
+            "src/leaf.rs": "pub fn go() { super::super::tool_fn(); crate::tool_fn(); }\n",
+            "src/bin/worker/main.rs": "mod sub;\nfn main() {}\n",
+            "src/bin/worker/sub/main.rs": "pub fn nested() {}\n",
+            "tsconfig.json": json.dumps({"compilerOptions": {"target": "ES2020"}}),
+            "settings.json": json.dumps({"port": 8080}),
+            "b.ts": "export function foo(): number { return 1 }\n",
+            "a.ts": 'export * from "./b"\nexport function callA(): number { return 0 }\n',
+            "use_a.ts": (
+                'import { foo } from "./a"\n'
+                "export function callFoo(): number { return foo() }\n"
+            ),
+        }
+        r = self.compare(
+            files,
+            {
+                "src/config.rs": "pub fn load() -> u32 { 2 }\n",
+                # Live overlay adds local `export function foo()` shadowing `export * from "./b"`.
+                "a.ts": 'export * from "./b"\nexport function foo(): number { return 9 }\n',
+            },
+            [
+                "crate.config.load",
+                "binary.cli.go",
+                "bin.tool.tool_fn",
+                "crate.a.child.f",
+                "crate.b.child.f",
+                "b.foo",
+            ],
+            outline=["src/bin/worker/sub/main.rs"],
+        )
+        # `src/config.rs` stays under `crate`; `src/cli.rs` moves to `binary`.
+        self.assertEqual(r.sites("binary.cli.go", answer="reaches")[0]["owner"], "binary.main")
+        # 2-hop `#[path]` from `bin/tool.rs` resolves `super::super::tool_fn` and `crate::tool_fn`.
+        tool_hits = [
+            (s["owner"], s["answer"])
+            for s in r.sites("bin.tool.tool_fn", answer="reaches")
+        ]
+        self.assertEqual(len(tool_hits), 2)
+        # Disjoint inline `mod a` / `mod b` `use child::f;` resolve with zero ambiguity gaps.
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("crate.a.child.f")],
+            [("crate.a.run_a", "reaches"), ("crate.b.run_b", "ruled_out")],
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("crate.b.child.f")],
+            [("crate.a.run_a", "ruled_out"), ("crate.b.run_b", "reaches")],
+        )
+        # Nested `src/bin/worker/sub/main.rs` stays `bin.worker.sub.main`.
+        worker_outline = r.outlines["src/bin/worker/sub/main.rs"]
+        self.assertEqual(worker_outline["module"], "bin.worker.sub.main")
+        self.assertIn("nested", {u["name"] for u in worker_outline["units"]})
+        # TS overlay shadowing parity: `use_a.callFoo` reaches `b.foo` before, ruled out after.
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("b.foo", old=True)],
+            [("use_a.callFoo", "reaches")],
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("b.foo")],
+            [("use_a.callFoo", "ruled_out")],
+        )
+        # Skipped symlink in a checkout does not break subsequent incremental refresh.
+        with tempfile.TemporaryDirectory() as sym_dir, Worker(BINARY) as w:
+            sym_root = Path(sym_dir)
+            (sym_root / "app.py").write_text("def run(): return 1\n")
+            (sym_root / "use.py").write_text("from app import run\ndef go(): return run()\n")
+            os.symlink(sym_root / "app.py", sym_root / "link.py")
+            v1 = w.call("open", root=sym_dir)
+            self.assertTrue(
+                any(g.get("cause") == "symlink skipped" for g in v1["coverage_gaps"])
+            )
+            v2 = w.call(
+                "view",
+                base=v1["view"],
+                files={"app.py": "def run(): return 2\n"},
+            )
+            self.assertEqual(
+                [
+                    (s["owner"], s["answer"])
+                    for s in w.call("impact", view=v2["view"], targets=["app.run"])["sites"]
+                ],
+                [("use.go", "reaches")],
+            )

@@ -1099,7 +1099,7 @@ impl Server {
             "outline" => {
                 let path = string(p, "path")?;
                 let f = v.files.get(path).ok_or("unknown file")?;
-                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"python_exports":v.file_python_exports(path),"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
+                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":v.outline_units(path),"python_exports":v.file_python_exports(path),"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
             }
             "bindings" => {
                 let name = p

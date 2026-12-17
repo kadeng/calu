@@ -1253,6 +1253,38 @@ impl View {
         }
         json!({"id":id,"path":p,"content_hash":self.files[p].hash,"unit":unit_json,"enclosing_class":enclosing})
     }
+    /// Serialize the review units of one indexed file with post-link `kind` and
+    /// `convention` refinements applied (matching [`View::describe`]).
+    ///
+    /// Args:
+    /// - `path`: Checkout-relative path present in `self.files`.
+    ///
+    /// Returns:
+    /// JSON array elements for every unit in `path`, or an empty vector if absent.
+    pub fn outline_units(&self, path: &str) -> Vec<Value> {
+        let Some(f) = self.files.get(path) else {
+            return Vec::new();
+        };
+        f.facts
+            .units
+            .iter()
+            .map(|u| {
+                let id = join(&f.module, &u.name);
+                let mut unit_json = json!(u);
+                if let Some(obj) = unit_json.as_object_mut() {
+                    if let Some(&kind) = self.resolved_kinds.get(&id) {
+                        obj.insert("kind".into(), json!(kind));
+                    }
+                    if let Some(conv) = self.resolved_conventions.get(&id)
+                        && !obj.contains_key("convention")
+                    {
+                        obj.insert("convention".into(), json!(conv));
+                    }
+                }
+                unit_json
+            })
+            .collect()
+    }
     /// Walk one step outward in lexical scope.
     ///
     /// In Python (LEGB), methods and nested functions inside a class body do not close

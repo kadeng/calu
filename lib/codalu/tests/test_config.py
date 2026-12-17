@@ -407,3 +407,24 @@ class ProtocolAndCli(unittest.TestCase):
                 {u["id"] for u in diff["units"]},
                 {"app", "app.renamed", "app.run"},
             )
+
+    def test_single_token_source_path_sub_span_and_cli_full_hash(self):
+        """Strip `:42` from single-token source paths and honor `full_hash` in CLI queries."""
+        yaml_text = "entry: app.py:42\n"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, {"app.py": "def run(): return 1\n", "cfg.yaml": yaml_text})
+            with Worker(BINARY) as w:
+                v = w.call("open", root=str(root))["view"]
+                sites = w.call("impact", view=v, targets=["app.run"])["sites"]
+            hits = [s for s in sites if s["path"] == "cfg.yaml" and s["kind"] == "source_path"]
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(yaml_text[hits[0]["start"] : hits[0]["end"]], "app.py")
+
+            stats = json.loads(
+                subprocess.check_output(
+                    [BINARY, "query", "stats", str(root), json.dumps({"full_hash": True})],
+                    text=True,
+                )
+            )
+            self.assertEqual(stats["files"], 2)

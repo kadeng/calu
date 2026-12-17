@@ -116,7 +116,7 @@ export function drain(job: Local, pending: Upload[]) {
         )
 
     def test_unannotated_callback_shadowing(self):
-        """Unannotated callback params shadow outer bindings (inferring collection elements or staying unknown)."""
+        """Unannotated callback params shadow outer bindings and infer collection elements."""
         review = self.jobs("""
 export function drain(job: Local, pending: Upload[], run: (cb: (x: any) => void) => void) {
     pending.forEach(job => job.send())
@@ -880,3 +880,112 @@ export function negative({ close }: Other): void { close() }
             [("app.viaNs", "reaches")],
             kinds=("call", "read"),
         )
+
+    def test_ts_ir_and_ast_regressions(self):
+        """Cover shadowed re-exports, static accessors, block scopes, CJS chains, and TS writes."""
+        files = {
+            "other.ts": "export function run(): number { return 1 }\n",
+            "mid.ts": """function run(): number { return 2 }
+export { run } from "./other"
+export function localCall(): number { return run() }
+""",
+            "consumer.ts": """import * as mid from "./mid"
+export function extCall(): number { return mid.run() }
+""",
+            "blocks.ts": """export class Circle { draw(): void {} }
+export class Square { draw(): void {} }
+export interface Props { room: Circle }
+export function testScopes(flag: boolean, props: Props): void {
+    const t = new Circle()
+    if (flag) {
+        let t = new Square()
+        t.draw()
+    }
+    t.draw()
+    const { room }: { room: Circle } = props
+    room.draw()
+}
+""",
+            "comments.ts": """export interface Named {
+    /** Name. */
+    name(): string
+}
+// do not export
+// codalu: implements Named
+class Hidden {
+    name(): string { return "x" }
+}
+export function useHidden(h: Hidden): string { return h.name() }
+""",
+            "accessors.ts": """export class Cfg {
+    static get mode(): string { return "a" }
+    static set mode(_v: string) {}
+    val: number = 0
+}
+export function mutate(c: Cfg): void {
+    c.val! = 1
+}
+""",
+            "leaf.cjs": """function leafFn() { return 1 }
+function helperFn() { return 2 }
+module.exports = leafFn
+module.exports.helper = helperFn
+""",
+            "chain.cjs": """module.exports = require("./leaf")
+""",
+            "cjs_use.cjs": """const leaf = require("./chain")
+function runLeaf() { return leaf() }
+function runHelper() { return leaf.helper() }
+module.exports = { runLeaf, runHelper }
+""",
+        }
+        review = self.compare(
+            files,
+            {"other.ts": "export function run(): number { return 3 }\n"},
+            [
+                "other.run",
+                "mid.run",
+                "blocks.Circle.draw",
+                "blocks.Square.draw",
+                "leaf.leafFn",
+                "leaf.helperFn",
+            ],
+            outline=["accessors.ts"],
+        )
+        # Local `mid.localCall` reaches `mid.run`; external `consumer.extCall` reaches `other.run`.
+        self.assert_calls(
+            review,
+            "other.run",
+            [("consumer.extCall", "reaches"), ("mid.localCall", "ruled_out")],
+        )
+        self.assert_calls(
+            review,
+            "mid.run",
+            [("consumer.extCall", "ruled_out"), ("mid.localCall", "reaches")],
+        )
+        # Block-scope `let t = new Square()` stays isolated; `{ room }: { room: Circle }` resolves.
+        circle_hits = [
+            (s["expression"], s["answer"])
+            for s in review.sites("blocks.Circle.draw", owner="blocks.testScopes")
+        ]
+        self.assertEqual(circle_hits.count(("t.draw", "reaches")), 1)
+        self.assertEqual(circle_hits.count(("t.draw", "ruled_out")), 1)
+        self.assertIn(("room.draw", "reaches"), circle_hits)
+        square_hits = [
+            (s["expression"], s["answer"])
+            for s in review.sites("blocks.Square.draw", owner="blocks.testScopes")
+        ]
+        self.assertEqual(square_hits.count(("t.draw", "reaches")), 1)
+        self.assertEqual(square_hits.count(("t.draw", "ruled_out")), 1)
+        # `// do not export` must not strip `// codalu: implements Named`.
+        obs = review.obligations()
+        self.assertIn(("comments.Hidden.name", "comments.Named.name"), obs)
+        # `static get mode` / `static set mode` preserve accessor kinds; `c.val! = 1` emits Write.
+        outline = {
+            (u["name"], u["kind"]) for u in review.outlines["accessors.ts"]["units"]
+        }
+        self.assertIn(("Cfg.mode", "get"), outline)
+        self.assertIn(("Cfg.mode#2", "set"), outline)
+        # Chained CJS `module.exports = require("./leaf")` + callable with attached `.helper`.
+        self.assert_calls(review, "leaf.leafFn", [("cjs_use.runLeaf", "reaches")])
+        self.assert_calls(review, "leaf.helperFn", [("cjs_use.runHelper", "reaches")])

@@ -1189,3 +1189,78 @@ impl<T: Render + Clone> Helper for T { fn help(&self) {} }
             },
             review.diff["bindings"],
         )
+
+    def test_rust_postlink_traits_and_patterns_regressions(self):
+        """Cover late Box shadowing, cross-file traits, Err(e), typed structs, and fn tags."""
+        files = {
+            "src/lib.rs": """mod reexp;
+pub struct Inner;
+impl Inner { pub fn touch(&self) {} }
+pub struct OkVal;
+impl OkVal { pub fn report(&self) {} }
+pub struct ErrVal;
+impl ErrVal { pub fn report(&self) {} }
+pub struct Boxed { pub item: Inner }
+pub fn use_late_box() {
+    let b = Box::new(Inner);
+    b.touch();
+}
+pub struct Box(Inner);
+impl Box {
+    pub fn new(v: Inner) -> Self { Box(v) }
+    pub fn touch(&self) {}
+}
+pub struct Showable;
+impl reexp::Display for Showable {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+pub fn use_err(res: Result<OkVal, ErrVal>) {
+    if let Err(e) = res {
+        e.report();
+    }
+}
+pub fn use_typed_struct(b: Boxed) {
+    let Boxed { item }: Boxed = b;
+    item.touch();
+}
+pub trait Run { fn run(&self); }
+impl Run for fn(u32) { fn run(&self) {} }
+impl Run for fn(u64) { fn run(&self) {} }
+""",
+            "src/reexp.rs": "pub use std::fmt::Display;\n",
+        }
+        review = self.compare(
+            files,
+            {"src/lib.rs": files["src/lib.rs"] + "\npub fn noop() {}\n"},
+            [
+                "crate.Inner.touch",
+                "crate.Box.touch",
+                "crate.ErrVal.report",
+                "crate.OkVal.report",
+                "crate.Showable.fmt",
+            ],
+            gaps=["src/lib.rs"],
+            outline=["src/lib.rs"],
+        )
+        # Late-declared `struct Box` must NOT be unwrapped to `Inner`.
+        self.assert_calls(
+            review,
+            "crate.Box.touch",
+            [("crate.use_late_box", "reaches"), ("crate.use_typed_struct", "ruled_out")],
+        )
+        self.assert_calls(
+            review,
+            "crate.Inner.touch",
+            [("crate.use_late_box", "ruled_out"), ("crate.use_typed_struct", "reaches")],
+        )
+        # Cross-file `pub use std::fmt::Display` classifies as a `std.fmt.Display.fmt` convention.
+        self.assertIn(("crate.Showable.fmt", "std.fmt.Display.fmt"), review.obligations())
+        # `Err(e)` unwraps the 2nd type arg of `Result<OkVal, ErrVal>`.
+        self.assert_calls(review, "crate.ErrVal.report", [("crate.use_err", "reaches")])
+        self.assert_calls(review, "crate.OkVal.report", [("crate.use_err", "ruled_out")])
+        # Distinct `fn(u32)` and `fn(u64)` impls receive distinct non-colliding unit names.
+        unit_names = {
+            u["name"] for u in review.outlines["src/lib.rs"]["units"]
+        }
+        self.assertIn("@fn_u32_ret_unit.run", unit_names)
+        self.assertIn("@fn_u64_ret_unit.run", unit_names)

@@ -1142,7 +1142,12 @@ impl View {
                     && matches!(self.dispatch(t, plan.target).0, "reaches" | "covered")
             });
             if has_indexed_hit {
-                types.retain(|t| t == "?" || self.bases.contains_key(t));
+                types.retain(|t| {
+                    t == "?"
+                        || (self.bases.contains_key(t)
+                            && !(self.unit(t).is_some_and(|u| u.is_trait)
+                                && self.member(t, m).is_none()))
+                });
             } else if types.iter().any(|t| t != "?" && !is_rust_marker(t)) {
                 types.retain(|t| !is_rust_marker(t));
             }
