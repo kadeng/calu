@@ -848,7 +848,14 @@ impl<'a> Lookup<'a> {
                     info.claims.push(item);
                 }
             }
-            return self.annotation(f, scope, parts(args, ',')[0], depth + 1);
+            let call_args = parts(args, ',');
+            let target_ty = call_args
+                .iter()
+                .find_map(|a| a.trim().strip_prefix("typ=").map(str::trim))
+                .or_else(|| call_args.first().copied())
+                .unwrap_or("")
+                .trim_matches(['\'', '"']);
+            return self.annotation(f, scope, target_ty, depth + 1);
         }
         if f.language.is_rust()
             && let Some((_, args)) = call
