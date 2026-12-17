@@ -373,7 +373,7 @@ class BaseVal:
     def val(self) -> int: return 1
 
 class ReverseVal(BaseVal):
-    @val.setter
+    @BaseVal.val.setter
     def val(self, v: int) -> None: pass
     @property
     def val(self) -> int: return super().val

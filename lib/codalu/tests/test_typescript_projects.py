@@ -4,7 +4,10 @@ Each test writes fixture files into a temporary directory and runs four local
 ``codalu`` workers without compiling or executing TypeScript.
 """
 
-from scenario import Scenario
+import tempfile
+from pathlib import Path
+
+from scenario import BINARY, Scenario, Worker, write_files
 
 BASE = """class Shape {
     /** Draw on the selected canvas. */
@@ -634,3 +637,121 @@ class MultilineGeneric {
             },
         )
         self.assertEqual(result.bindings[False]["protocol_matches"], [])
+
+    def test_non_tsconfig_extends_overlay_and_broken_base(self):
+        """Non-tsconfig extends work across overlays and broken extended bases report gaps."""
+        files = {
+            "tsconfig.json": '{"compilerOptions": {}}',
+            "base.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}',
+            "src/mod.ts": "export function save(): void {}",
+            "app.ts": 'import { save } from "@/mod"\nexport function run(): void { save() }',
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, files)
+            with Worker(BINARY) as client:
+                v0 = client.call("open", root=str(root))["view"]
+                extended_tsconfig = '{"extends": "./base.json"}'
+                overlay = client.call(
+                    "view", base=v0, files={"tsconfig.json": extended_tsconfig}
+                )
+                self.assertEqual(overlay["coverage_gaps"], [])
+                files_disk = dict(files)
+                files_disk["tsconfig.json"] = extended_tsconfig
+                write_files(root, files_disk)
+                cold = client.call("open", root=str(root))
+                self.assertEqual(cold["coverage_gaps"], [])
+                self.assertEqual(overlay["view"], cold["view"])
+                imp = client.call(
+                    "impact", old=v0, new=overlay["view"], targets=["src.mod.save"]
+                )
+                ans = {
+                    (s["view"], s["owner"]): s["answer"]
+                    for s in imp["sites"]
+                    if s["kind"] == "call"
+                }
+                self.assertEqual(ans[overlay["view"], "app.run"], "reaches")
+
+        broken_files = {
+            "tsconfig.json": '{"extends": "./bad_base.json"}',
+            "bad_base.json": "{broken",
+            "app.ts": "export function ok(): void {}",
+        }
+        res_broken = self.compare(
+            broken_files,
+            {"app.ts": "export function ok(): void { return }"},
+            ["app.ok"],
+            gaps=["tsconfig.json"],
+        )
+        self.assertEqual(res_broken.answers("app.ok"), {})
+        self.assertIn("invalid tsconfig", res_broken.bindings[False]["coverage_gaps"][0]["cause"])
+
+    def test_optional_interface_reverse_accessors_promise_union_and_alias_implement(self):
+        """Optional interfaces, set-before-get accessors, Promise unions, and alias comments."""
+        source = """export interface Hooks { onClose?(): void }
+// codalu: implements Hooks
+export class HookImpl { onClose(): void {} }
+export class DirectImpl { onClose(): void {} }
+export function stop(h: Hooks): void { h.onClose?.() }
+export function boot(): void { stop(new DirectImpl()) }
+
+export interface HasVal { val: number }
+export class RevVal {
+    set val(_v: number) {}
+    get val(): number { return 1 }
+}
+export function readVal(h: HasVal): number { return h.val }
+
+export class Uploaded { open(): void {} }
+export class Local { open(): void {} }
+async function getOpt(): Promise<Uploaded | null> { return new Uploaded() }
+async function getEither(c: boolean): Promise<Uploaded | Local> {
+    return c ? new Uploaded() : new Local()
+}
+export async function usePromises(c: boolean): Promise<void> {
+    (await getOpt())?.open();
+    (await getEither(c)).open();
+}
+
+export interface Alpha { run(): void }
+export type AlphaAlias = Alpha
+// codalu: implements AlphaAlias
+export class ViaAlias { run(): void {} }
+"""
+        r = self.compare(
+            {"app.ts": source},
+            {"app.ts": source.replace("return 1", "return 2")},
+            [
+                "app.HookImpl.onClose",
+                "app.DirectImpl.onClose",
+                "app.RevVal.val#2",
+                "app.Uploaded.open",
+                "app.Local.open",
+                "app.ViaAlias.run",
+            ],
+        )
+        obligations = {
+            (o["implementation"], o["declaration"], o["check"])
+            for o in r.bindings[False]["obligations"]
+        }
+        self.assertIn(("app.HookImpl.onClose", "app.Hooks.onClose", "conformance"), obligations)
+        self.assertIn(
+            ("app.DirectImpl.onClose", "app.Hooks.onClose", "compatibility"), obligations
+        )
+        self.assertIn(("app.RevVal.val#2", "app.HasVal.val", "potential"), obligations)
+        self.assertIn(("app.ViaAlias.run", "app.Alpha.run", "conformance"), obligations)
+        self.assertEqual(r.answers("app.HookImpl.onClose", kind="call"), {"app.stop": "covered"})
+        self.assertEqual(
+            r.answers("app.DirectImpl.onClose", kind="call"), {"app.stop": "covered"}
+        )
+        self.assertEqual(r.answers("app.RevVal.val#2", kind="read"), {"app.readVal": "covered"})
+        self.assertEqual(
+            sorted(
+                (s["expression"], s["answer"]) for s in r.sites("app.Uploaded.open", kind="call")
+            ),
+            [("await getEither(c).open", "reaches"), ("await getOpt().open", "reaches")],
+        )
+        self.assertEqual(
+            sorted((s["expression"], s["answer"]) for s in r.sites("app.Local.open", kind="call")),
+            [("await getEither(c).open", "reaches"), ("await getOpt().open", "ruled_out")],
+        )

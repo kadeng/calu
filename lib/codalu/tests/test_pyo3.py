@@ -382,3 +382,68 @@ impl PyBuf {
         self.assertIn(("crate.PyBuf.__len__", "convention.__len__"), obs)
         self.assertIn(("crate.PyBuf.__getitem__", "convention.__getitem__"), obs)
         self.assertIn(("crate.PyBuf.__str__", "convention.__str__"), obs)
+
+    def test_indirect_ctor_typed_call_and_pymodule_export_alias(self):
+        """Track indirect PyO3 #[new] constructors, typed __call__, and #[pymodule_export]."""
+        src = """#[pyclass(name = "Model", module = "native")]
+pub struct PyModel;
+#[pymethods]
+impl PyModel {
+    #[new]
+    fn create() -> Self { PyModel }
+    #[pyo3(name = "__call__")]
+    fn invoke(&self, _x: &str) -> u32 { 1 }
+}
+fn helper() -> u32 { 2 }
+#[pymodule]
+mod ext {
+    #[pymodule_export]
+    use crate::helper as exported_helper;
+}
+"""
+        caller = """from native import Model
+from ext import exported_helper
+def run_factory(fn): return fn()
+def pass_model(): return run_factory(Model)
+def local_alias(lib):
+    cls = lib.Model
+    return cls()
+def typed_cls(cls: type[Model]): return cls()
+def call_typed(m: Model): return m("x")
+def use_exp(): return exported_helper()
+"""
+        r = self.compare(
+            {"lib.rs": src, "client.py": caller},
+            {"lib.rs": src.replace("{ 1 }", "{ 3 }")},
+            ["crate.PyModel.create", "crate.PyModel.invoke", "crate.helper"],
+        )
+        self.assertEqual(
+            {
+                (s["owner"], s["kind"], s["answer"])
+                for s in r.sites("crate.PyModel.create", path="client.py")
+            },
+            {
+                ("client.pass_model", "select", "unknown"),
+                ("client.local_alias", "construct", "unknown"),
+                ("client.typed_cls", "construct", "unknown"),
+            },
+        )
+        self.assertEqual(
+            {
+                (s["owner"], s["kind"], s["answer"])
+                for s in r.sites("crate.PyModel.invoke", path="client.py")
+            },
+            {
+                ("client", "import", "unknown"),
+                ("client.pass_model", "reference", "unknown"),
+                ("client.local_alias", "read", "unknown"),
+                ("client.call_typed", "call", "unknown"),
+            },
+        )
+        self.assertEqual(
+            {
+                (s["owner"], s["kind"], s["answer"])
+                for s in r.sites("crate.helper", path="client.py")
+            },
+            {("client.use_exp", "call", "unknown")},
+        )

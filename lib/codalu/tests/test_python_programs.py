@@ -981,7 +981,8 @@ def outer_walrus(items: list[Circle]):
             "shapes.py": """class Circle:
     def draw(self): return 1
 """,
-            "app.py": """from builtins import property as prop
+            "app.py": """import builtins
+from builtins import property as prop
 import functools as ft
 from functools import cached_property as cp
 from typing import Protocol
@@ -1002,6 +1003,10 @@ class CachedAlias:
 
 class AliasedProp:
     @prop
+    def item(self) -> Circle: return Circle()
+
+class BuiltinProp:
+    @builtins.property
     def item(self) -> Circle: return Circle()
 
 class FunctionalBox:
@@ -1025,8 +1030,8 @@ class App:
     @router.setter
     def setter(self): return 2
 
-def read_cached(a: CachedDirect, b: CachedAlias):
-    return a.item.draw(), b.item.draw()
+def read_cached(a: CachedDirect, b: CachedAlias, c: AliasedProp, d: BuiltinProp):
+    return a.item.draw(), b.item.draw(), c.item.draw(), d.item.draw()
 
 def read_proto(h: HasItem):
     return h.item
@@ -1058,7 +1063,7 @@ def run_app(a: App):
         )
         self.assertEqual(
             len(result.sites("shapes.Circle.draw", owner="app.read_cached", kind="call")),
-            2,
+            4,
         )
         self.assertEqual(
             result.answers("app.FunctionalBox.item", kind="write"),
@@ -1087,6 +1092,7 @@ def run_app(a: App):
                 ("app.CachedDirect.item", "app.HasItem.item"),
                 ("app.CachedAlias.item", "app.HasItem.item"),
                 ("app.AliasedProp.item", "app.HasItem.item"),
+                ("app.BuiltinProp.item", "app.HasItem.item"),
                 ("base.BaseProp.item", "app.HasItem.item"),
             },
         )

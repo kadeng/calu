@@ -872,9 +872,8 @@ impl View {
         if !generic_aliases.is_empty() {
             Arc::make_mut(&mut v.aliases).extend(generic_aliases);
         }
-        v.link_impls();
-        let conditional = v.index_exports(&alternatives);
-        // Populate expanded glob targets (`use foo::*;` -> `"foo.*"`).
+        // Populate expanded Rust glob targets (`use foo::*;` -> `"foo.*"`) before
+        // `link_impls` so cross-file `impl Trait for Type` blocks resolve through globs.
         for (path, file) in &v.files {
             if !path.ends_with(".rs") {
                 continue;
@@ -907,6 +906,8 @@ impl View {
                 }
             }
         }
+        v.link_impls();
+        let conditional = v.index_exports(&alternatives);
         v.timings.insert("tables", now.elapsed().as_micros());
         // Rust `impl` blocks can appear in any order across files, so a type implementing
         // both `Super` and `Sub: Super` can end up with `bases = [Super, Sub]`. That order
@@ -2756,11 +2757,17 @@ impl View {
             || has_member_alias
             || present.is_none()
                 && (other.bases.contains_key(class) || other.impl_contracts.contains_key(target));
-        let pyo3_ctor = self
+        let pyo3_export = self
             .python_export(target)
+            .or_else(|| other.python_export(target));
+        let pyo3_ctor = pyo3_export
+            .as_ref()
             .is_some_and(|e| e.operation == crate::PythonOperation::Constructor);
+        let pyo3_callable = pyo3_export.as_ref().is_some_and(|e| {
+            e.operation == crate::PythonOperation::Callable && e.name == "__call__"
+        });
         let ctor = matches!(m, "__init__" | "__new__" | "constructor") || pyo3_ctor;
-        let is_call_op = m == "__call__" && member_target;
+        let is_call_op = (m == "__call__" || pyo3_callable) && member_target;
         let select = is_call_op
             || (unit.kind != "class"
                 && self.obligations.keys().any(|(i, d)| {
@@ -2882,8 +2889,9 @@ impl View {
             }
             _ => {}
         }
-        let callable = m == "__call__" || module_call;
+        let callable = is_call_op || m == "__call__" || module_call;
         let implicit = module_call
+            || is_call_op
             || matches!(
                 m,
                 "__call__" | "__getattr__" | "__getattribute__" | "__setattr__" | "__delattr__"
@@ -3164,8 +3172,9 @@ impl View {
             {
                 ctx.recv
             }
-            ("__call__" | "forward", _, SiteKind::Call)
-                if plan.callable
+            (_, _, SiteKind::Call)
+                if (matches!(m, "__call__" | "forward") || plan.is_call_op)
+                    && plan.callable
                     && !self.defs.contains_key(ctx.direct)
                     && ctx.path.ends_with(".py") =>
             {
@@ -3945,16 +3954,21 @@ impl View {
             }
             let pyo3_match = !plan.python.class_names().is_empty()
                 && (types.iter().any(|t| {
-                    plan.python.class_names().contains(last(bare(t)))
-                        || matches!(self.classify_type_wrapper(t, &plan.classes), (_, true))
-                        || types::generic(t).is_some_and(|(_, a)| {
-                            types::parts(a, '|')
+                    matches!(self.classify_type_wrapper(t, &plan.classes), (_, true))
+                        || types::generic(t).is_some_and(|(base, a)| {
+                            let lib = self.library_name(base).unwrap_or(base);
+                            matches!(
+                                lib,
+                                "type" | "builtins.type" | "typing.Type" | "typing_extensions.Type"
+                            ) && types::parts(a, '|')
                                 .into_iter()
                                 .any(|arm| plan.python.class_names().contains(last(bare(arm))))
                         })
-                }) || bindings
-                    .iter()
-                    .any(|b| plan.python.spellings().any(|sp| b.contains(sp))));
+                        || ((last(&s.expr) == "cls" || bindings.iter().any(|b| b.starts_with('=')))
+                            && plan.python.class_names().contains(last(bare(t))))
+                }) || bindings.iter().any(|b| {
+                    b.starts_with('=') && plan.python.spellings().any(|sp| b.contains(sp))
+                }));
             if !plan.python.class_names().is_empty() {
                 if pyo3_match || shadowed_import {
                     (
