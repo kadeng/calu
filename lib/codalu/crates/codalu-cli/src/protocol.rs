@@ -15,6 +15,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Version of Codalu's own protocol, printed by `codalu protocol-version`.
+///
+/// Raise it with every change to the requests, to the replies, or to the
+/// meaning of either. The schema of `codalu schema` describes requests only,
+/// so a changed reply shape is visible to a caller through this number alone.
+pub const PROTOCOL_VERSION: u32 = 1;
+
 /// JSON-RPC protocol version accepted by the worker (always `"2.0"`).
 #[derive(Deserialize, Serialize, JsonSchema)]
 enum Version {

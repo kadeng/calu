@@ -1,0 +1,1102 @@
+# Integrating Codalu into Calu
+
+> Status: concept for review, 2026-12-17. Nothing in this document is built.
+> Codalu's own spec is [DESIGN_FINAL.md](DESIGN_FINAL.md); its status is [TODO.md](TODO.md).
+> This document replaces [CALU_TODO.md](CALU_TODO.md) as the Calu-side plan.
+
+Calu doesn't use Codalu at all today. The only Calu code that knows about it is an adapter
+sketch, `src/calu/refindex/codalu.py`, which nothing but its own test imports. This document
+says what we remove from Calu first, what we keep, and how we wire Codalu in so that it
+ends up deciding which code gets judged again after an edit.
+
+Sections 1 and 2 are background for a reviewer who can't see the repository. The plan
+starts in section 3.
+
+---
+
+## 1. What a reviewer needs to know about Calu
+
+### 1.1 Code honesty in three paragraphs
+
+Calu supervises Claude Code sessions. One of its checks is **code honesty**: can you tell
+from a unit's name, signature and doc comment what it does? A **unit** is a function,
+method or class, plus each file's top-level code. Those three things together are the
+unit's **contract**. A checker model judges units and leaves a **mark** on a dishonest one;
+depending on `honesty.mode` (`off`, `track`, `enforce-commit`, `enforce`) open marks block
+nothing, block a commit, or block every command that runs project code.
+
+The part this document is about: when an edit changes the contract of `save()`, the diff
+can look fine while the promise of an unchanged caller `backup()` just became false. So
+after a contract change Calu has to find the units that use the changed unit and judge them
+again ("to judge again" units, `RecheckUnit` in `src/calu/honesty.py`). Finding those users
+is the job we want to hand to Codalu.
+
+There are two review styles (`honesty.judging`). With `"edits"` the checker judges each edit
+at the gate. With `"units"` (the default) changed files are reviewed in the background, one
+model task per changed unit, driven by a queue (`src/calu/change_queue.py`) and a ledger
+(`src/calu/unit_ledger.py`) that remembers for each unit the text it was judged honest at
+and the text its users were judged against.
+
+### 1.2 How Calu finds the users of a changed unit today
+
+Everything goes through one function, `_judge_dependents` in `src/calu/session/dependents.py`,
+and one interface, `ReferenceIndex` in `src/calu/refindex/model.py`:
+
+```python
+class ReferenceIndex(Protocol):
+    async def referrers(self, unit: Unit) -> Referrers: ...   # never raises
+
+Referrers(referrers: places confirmed, unclear: places undecided,
+          dismissed: int, complete: bool, problem: str)
+```
+
+The index in use is `CombinedIndex(search, fast, judge)`, three stages in a row:
+
+```
+  SearchIndex            word search over the checkout's files; every hit is "unclear"
+       │
+       ▼
+  NavigatorIndex         a language server (basedpyright, tsserver, rust-analyzer, ...)
+  (the "fast" stage)     confirms a hit or explains it away. It may dismiss a hit only
+       │                 when the server reported that it has read the whole project.
+       ▼
+  MatchJudge             a small model sees 12 lines around each leftover hit and answers
+                         yes / no / unsure
+```
+
+Whatever is confirmed or still unclear is mapped to its enclosing unit and recorded with
+`HonestyState.add_recheck`. If the index fails or runs past `honesty.dependents_timeout_s`
+(120 s), Calu retries with the word search alone and every hit counts. That fallback is the
+safety net we keep.
+
+The language server does a second job. Per-unit review needs each file's outline (which
+lines belong to which unit) for two contents of the file: the present one and the last
+settled one. Today both come from the server's `documentSymbol` request
+(`NavigatorIndex.outline_of`). Without a server the file is judged whole.
+
+Where a contract change is detected: for Python, Calu parses the edit itself
+(`calu.dependents.contract_changes`); for other languages and in per-unit review the
+checker model says whether a contract changed.
+
+### 1.3 What this fork has that upstream Calu doesn't
+
+The branch that this is in is ahead of origin,
+the adapter sketch and its test are identical to upstream. The fork's additions that matter
+here:
+
+| Addition | What it does | Fate under this plan |
+|---|---|---|
+| `calu.session` package | The 12,900-line `session.py` became a package: a state class in `core.py` and topic modules of plain functions that take the session (`dependents.py`, `review_runs.py`, `honesty_gate.py`, `honesty_states.py`, ...). | Kept. It's what makes the cleanup in section 4 tractable: the index wiring sits in one module. |
+| `honesty.review.stop` | You can stop a running honesty review; a stopped review verifies nothing, and Calu starts none by itself until you ask. | Kept. Codalu requests made on behalf of a review must be cancellable the same way. |
+| Over-budget task is "unsure" | An honesty task that exceeds `honesty.reviewer_request_limit` (now 50) twice is recorded as unsure and no longer fails the whole review. | Kept. |
+| Old mark's reason | A recorded reason describes the code as it was; a "dishonest" answer whose reason calls the code honest goes back to the model once. | Kept. |
+| Read tools log each call | The checkers' file tools write tool, arguments, answer length and duration to the debug log. | Kept, and the new Codalu-backed tools (section 6.7) log the same way. |
+| Language-server client fixes | A server under another OS user is told no process to watch; a server that died is started again with a warning. | Kept. The type oracle (section 7) uses this client. |
+| `honesty.unconfined_project_servers` | A server from the project's own tool folder runs without a sandbox where bubblewrap can't start, as the session's user and without Calu's keys. | Kept for the type oracle's server. |
+| `honesty.warm_language_servers` | Starts the main checkout's servers in the background at session start so the first review doesn't wait. | Deprecated in its present form; replaced by opening the Codalu view at session start (section 4). |
+| Edit checker rule on language servers | The edit checker escalates an edit that looks designed to break a language server or its setup. | Kept and extended to the Codalu binary and its configuration. |
+| Checkers' AWS credentials as root | Under `calu serve --user`, checker models resolve root's AWS credentials as root. | Kept. The protocol oracle and the site sweep are checker-model calls and go the same way. |
+| Branch `feature/code-index` (not merged) | A call graph per unit built from a language server's call hierarchy: `src/calu/codeindex/`, plus `LspNavigator.units`, `callees`, `hover`, `hold` and a URI-to-path cache. | The index is superseded by Codalu and won't be merged. Four pieces are salvaged for the type oracle: `hover`, `hold`, the path cache, and the measurements. |
+
+Numbers from that branch are worth keeping in mind as the baseline Codalu replaces. With
+basedpyright on Calu's `src/calu` (260 files), a full build of the call graph took 25 s, a
+first "who calls this" question took 25 ms in the median and up to 13 s, and a refresh
+after an edit took 2 to 3 s (2 s of it a fixed settle wait). Callers from that index
+matched the server's `references` on 400 sampled units with nothing missing.
+
+---
+
+## 2. What Codalu brings
+
+Codalu is a Rust worker (`codalu serve`, JSON-RPC over stdio) that parses Python,
+TypeScript/JavaScript and Rust itself, plus YAML/JSON/XML config references such as Hydra
+`_target_`. It needs no language server and no model. Three properties matter for Calu.
+
+**Four answers per site, with a reason.** For a changed unit it lists every place that
+might use it and classifies each one:
+
+| Answer | Meaning | What Calu does |
+|---|---|---|
+| `reaches` | The site uses the target. | Judge the owning unit again. |
+| `covered` | The site can dispatch to the target but sees another declaration, e.g. a base method or protocol. | Skip the site while the obligation `impl <= declaration` holds a passing verdict. |
+| `unknown` | Codalu can't prove either way. | Triage it (section 6.5); never drop it. |
+| `ruled_out` | Proven to refer to something else. | Nothing; the reason is kept for audit. |
+
+Every reply also carries `coverage_gaps` (a parse error, a missing dependency, a budget cap)
+and the active `limits`. A reply with a gap is incomplete, whatever its site list says.
+
+**Two views.** A view is an immutable snapshot of a checkout. `changes(old, new)` reports
+changed units, changed bindings, obligations that appeared or disappeared, and protocol
+matches and unmatches. `impact` searches both views. That catches edits a present-only index
+can't see: a re-export that now points elsewhere, a swapped base class, stacked edits
+`A -> B -> C` while `B` is still under review.
+
+**Obligations instead of fan-out.** If a hundred callers hold a `Shape` and `Circle.draw`
+changes, Codalu doesn't send a hundred callers to review. It emits one obligation,
+`Circle.draw <= Shape.draw`, to be judged once.
+
+What we measured on Calu itself on 2026-12-17 (release build, `src` and `tests`, 520 files,
+10,920 units, the built JavaScript bundle excluded):
+
+| Operation | Time |
+|---|---|
+| Cold open | 0.22 s |
+| `callees`, `unit` | 0.5 ms |
+| `impact` for one target | 21 ms median, 139 ms worst of 300 |
+| View with one added function (a declaration change, so a full rebuild) | 133 ms |
+| `changes(old, new)` | 36 ms |
+| Disk refresh, nothing changed | 4 ms |
+
+Codalu's Rust tests and its 449 Python scenario tests pass on this checkout.
+
+The numbers that shape this plan come from asking `impact` for 300 random functions and
+methods of `src/calu`:
+
+| | |
+|---|---|
+| Targets where Codalu's answer needs no further triage (no owner that is only `unknown`) | 207 of 300 |
+| Owners to review per target (`reaches` or `covered`) | 2.0 mean, 1 median |
+| Owners that are only `unknown`, per target | 11.7 mean, 0 median, 299 worst |
+| Sites: `reaches` / `covered` / `ruled_out` / `unknown` | 682 / 26 / 2,560 / 6,322 |
+| Coverage gaps | 0 |
+
+| Cause of `unknown` | Sites |
+|---|---|
+| `construction through value` (a constructor reached through a class value, `cls(...)`) | 2,699 |
+| `cannot establish destination of <expr>` | 2,191 |
+| `unresolved member on ?` (untyped receiver) | 588 |
+| `unresolved member on <type>` | 581 |
+| `cooperative super` | 262 |
+
+So Codalu settles two thirds of the targets outright, and the rest has a heavy tail. If we
+sent every `unknown` owner to a full honesty review we'd spend more model calls than today.
+That's why the triage in section 6.5 is part of the core plan and not a later extra: one
+grep-style listing of all a target's `unknown` sites, judged by a model in one call, with
+the type oracle of section 7 in front of it where a server is available.
+
+---
+
+## 3. Duck typing, and why Codalu needs an LLM's verdict
+
+This is the piece that's easy to get wrong, so here it is with an example.
+
+```python
+class Drawable(Protocol):
+    def draw(self) -> None: ...        # "Draw on the local canvas."
+
+class Circle:                          # no base class
+    def draw(self) -> None: ...        # <-- its contract changes
+
+class Deck:                            # a deck of cards
+    def draw(self) -> None: ...        # takes the top card
+
+def render(d: Drawable) -> None:
+    d.draw()
+```
+
+`Circle.draw` changes. Does `render` have to be judged again? At runtime `d.draw()` may well
+run `Circle.draw`, since nothing in the code says which classes get passed as a `Drawable`.
+A language server can't tell you either: `Circle` never names `Drawable`. The classic ways
+out are both bad. Chasing every value through assignments, containers and wrappers to find
+out what reaches `render` is a dataflow engine nobody finishes. Treating every `x.draw()`
+on a protocol-typed receiver as `unknown` floods the reviewer.
+
+Codalu does something smaller. When it builds a view it checks every class against every
+named protocol: does the class have all the protocol's methods with call signatures that
+fit? That's a **structural match**, and it's cheap. `Circle` matches `Drawable`. So does
+`Deck`, by coincidence. Which match is meant is a question about intent, and intent is what
+a language model reads well: *is a `Deck` supposed to be a `Drawable`?* One question per
+`(class, protocol)` pair, asked once, cached.
+
+```
+                 structural match (C, P) found in a view
+                                │
+                                ▼
+                 ┌───────────────────────────────┐
+                 │  pending   (protocol_matches) │   sites on P-typed receivers: covered,
+                 └───────┬───────────────┬───────┘   pending the verdict
+          oracle: "bound"│               │oracle: "unrelated"
+                         ▼               ▼
+        ┌────────────────────┐   ┌──────────────────────┐
+        │ bound              │   │ excluded             │
+        │ declared_bindings  │   │ excluded_bindings    │
+        │ obligation         │   │ sites on P-typed     │
+        │ C.m <= P.m,        │   │ receivers: ruled_out │
+        │ judged once        │   │ for C                │
+        └─────────┬──────────┘   └──────────┬───────────┘
+                  │ C stops matching P      │ a direct typed hand-over of a C
+                  ▼ (protocol_unmatches)    ▼ as a P appears
+        ┌────────────────────┐   ┌──────────────────────┐
+        │ unbound: review    │   │ bound again; the     │
+        │ what still relies  │   │ hand-over is the     │
+        │ on C as a P        │   │ witness              │
+        └────────────────────┘   └──────────────────────┘
+```
+
+The states and transitions, exactly:
+
+- **Pending.** `changes`, `impact` and `bindings` list the pair in `protocol_matches` with
+  the matched methods. A site `d.draw()` on a `Drawable` receiver is `covered` for
+  `Circle.draw`, pending the verdict. Nothing is skipped on the strength of a pending match.
+- **Bound.** Calu passes `(Circle, Drawable)` in `declared_bindings` on `open`/`view`.
+  `Circle` and its subclasses are now bound to every member of `Drawable`, and each
+  `Circle.m <= Drawable.m` is an obligation Calu judges once. All the `d.draw()` sites are
+  `covered` by it. A binding also exists without the oracle when the class inherits from the
+  protocol, carries `# codalu: implements Drawable`, or a value declared as `Circle` is
+  passed directly where a `Drawable` is declared (a **direct hand-over**).
+- **Excluded.** Calu passes `(Deck, Drawable)` in `excluded_bindings`. Sites on
+  `Drawable` receivers are `ruled_out` for `Deck.draw`. A direct hand-over of a `Deck` as a
+  `Drawable` overrides the exclusion, so a wrong "unrelated" verdict is corrected by the code
+  itself the moment the code contradicts it.
+- **Unbound.** If `Circle` deletes or renames `draw`, or changes its signature so it no
+  longer fits, `changes(old, new)` reports `protocol_unmatches(Circle, Drawable)`. For a
+  bound or pending pair that's a real event: something may still pass circles as drawables.
+  Calu runs one focused review of where `Circle` values go. For an excluded pair it's noise
+  and is dropped.
+
+Why this is the right trade: duck typing costs one model question per pair instead of one
+per call site, and the answer is a durable fact about the design that we can show to a
+person and that the code can overrule. On Calu's own `src` Codalu reports 263 obligations
+and **19 pending matches**, for example `MemoryArcStore` against `ArcStore`. Nineteen
+questions settle duck typing for the project.
+
+Three things stay out on purpose. Anonymous `Callable[...]` never matches structurally,
+because it has no domain contract and would match hundreds of functions. Empty marker
+protocols and classes that only define `__getattr__` don't auto-match. A receiver typed
+`Any` stays `unknown`.
+
+Codalu can't place the model call itself and shouldn't: it's a read-only worker with no
+network and no keys. **Calu asks.** Section 6.4 specifies the oracle.
+
+---
+
+## 4. What goes, what stays
+
+We clean up before we build, so we don't end up with three ways to find a caller. The rule
+for the cut: the word search and its judge stay as the enforcing fallback and as the
+baseline that shadow mode compares against. The language server stops being a reference
+index; its client stays as the type oracle's transport.
+
+### 4.1 Removed
+
+| What | Where | Why |
+|---|---|---|
+| `NavigatorIndex` as a reference index: `find`, `resolve_blocking`, `_bases`, `_lines_of`, `units_around`, `warm`, `outline_of`, the readiness rule that lets a server dismiss a place | `src/calu/refindex/navigator.py` | Codalu's `impact` replaces confirm-or-dismiss, with reasons and gaps instead of a per-server readiness heuristic. `_bases` alone cost 33.7 s for one `__init__`. |
+| `CodeNavigator.references`, `implementations`, `symbols` and their `LspNavigator` code | `navigator.py`, `lsp.py` | Only the reference index used them. Codalu's design rules out a server's `references` list as evidence. |
+| The fast stage wiring: `_navigator_for`, `_server_for`, `_warm_servers`, `_warn_unconfined` as used for references, the session fields `_navigators*` | `src/calu/session/dependents.py`, `core.py` | Replaced by the Codalu service (section 6.1). |
+| `honesty.warm_language_servers`, `honesty.dependents_navigator`, `honesty.dependents_navigator_auto` | `src/calu/config.py` | They configure the removed stage. |
+| `CbmIndex` | `src/calu/refindex/cbm.py`, its test and fake | Already unused in production. |
+| Python-only contract parsing at the gate for command changes: `_follow_command_changes` | `session/dependents.py` | `changes(old, new)` reports changed contracts for every language Codalu parses. `change-review-design.md` section 10 already slated it to go. |
+| The plan D343 / requirement 112 implementation route (`code-index-design.md`, branch `feature/code-index`) | records, branch | Codalu answers the same questions faster and with before/after. The requirement itself stands; Codalu is how we meet it. |
+
+### 4.2 Kept
+
+| What | Role from now on |
+|---|---|
+| `ReferenceIndex`, `Unit`, `Place`, `Referrers` (`refindex/model.py`) | The interface of the fallback and of the shadow comparison. Section 6.3 says why the Codalu path doesn't go through it. |
+| `SearchIndex` (`refindex/search.py`) | Baseline for shadow mode, and the fallback whenever Codalu times out, crashes, has no facts for a file, or doesn't parse the language. |
+| `MatchJudge` and `JudgeCache` (`refindex/judge.py`) | Judge for the fallback's word-search hits. Codalu's `unknown` sites don't go through it: they get the sweep (section 6.5), which may later replace it for the fallback too. |
+| `CombinedIndex` (`refindex/combined.py`) | Shrinks to search plus judge when `NavigatorIndex` goes; nothing fills its `fast` slot, because `_judge_dependents` calls the Codalu service directly (section 6.3). |
+| `launch.py` (bubblewrap confinement, clean environment) | Starts `codalu serve` and the type oracle's server. |
+| `LspClient`, a slimmed `LspNavigator` (start, readiness, `hold`, `hover`, `definitions`), `servers.py` discovery | Transport for the pointwise type oracle only (section 7). |
+| `honesty.language_servers`, `honesty.unconfined_project_servers` | Name and permit the type oracle's server. |
+| `HonestyState`, `RecheckUnit`, `add_recheck`, `UnitLedger`, `ChangeQueue`, `unit_texts`, `UnitReviewer`, `HonestyReviewer` | Unchanged. They consume "these units, because of this change" and don't care who found the units. |
+| `_judge_dependents` | Stays the single entry point; its inside changes. |
+| `calu.dependents.contract_changes` (Python AST) at the edit gate | Stays for now: the gate needs an answer before the write, and it works. Revisit once overlay views serve the gate (section 6.2). |
+| `calu.callees` (Python AST) | Stays until `callees` from Codalu feeds the honesty graph and the task text (section 6.7), then goes. |
+
+### 4.3 Changed
+
+- **Outlines** come from Codalu's `outline` on the old and the new view, not from a
+  language server. This is the first production use of Codalu and the lowest-risk one: an
+  outline can't hide a caller. `OutlineUnit` moves from `navigator.py` to `unit_texts.py`.
+- **Two more users of `NavigatorIndex`** move to Codalu before it's deleted. The honesty
+  graph gets its index from `_navigator_for` (`session/honesty_states.py`); it takes callers
+  from the service instead. `calu.dependents` maps a word-search hit in a non-Python file to
+  its enclosing unit with `units_around`; it takes the unit from Codalu's `outline`, whose
+  entries carry `line` and `end_line`. Otherwise the fallback would lose its unit names for
+  TypeScript and Rust.
+- **`calu doctor` and the start-up warnings** report the Codalu binary first (found, version,
+  mode) and the language servers only as the type oracle's optional helpers.
+- **The edit checker's rule** on breaking a language server also covers the Codalu binary,
+  its settings and inline `# codalu: implements` comments added to dodge a review.
+
+### 4.4 A regression we accept, and its limit
+
+For languages Codalu doesn't parse yet (Kotlin, Java, C#, C and C++, Go), removing the
+language-server stage means hits go from "confirmed or dismissed by a server" back to "word
+search plus judge", and files in those languages are judged whole because no outline
+exists. That's slower and noisier, never less safe: the search over-reports. The fix is a
+Codalu adapter per language, which may itself sit on a native tool or language server
+behind Codalu's adapter interface (DESIGN_FINAL.md section 8). We don't keep or rebuild the old
+stage in Calu for them: one code path is worth more than interim precision in languages
+we'll cover properly later.
+
+### 4.5 Cleanup order
+
+1. Delete `cbm.py`, its test and fake.
+2. Move `OutlineUnit` to `unit_texts.py`.
+3. Land the Codalu service and switch outlines, the honesty graph and the
+   fallback's enclosing units to it (phases 1 and 3 in section 8).
+4. Only then delete `NavigatorIndex`, the three settings and the server warm-up, in one
+   commit with their tests (`test_refindex_per_checkout.py` shrinks, `test_refindex_lsp.py`
+   keeps the client tests).
+
+Steps 1 and 2 are safe today. Step 4 waits for step 3 so that per-unit review never loses
+its outline source in between.
+
+---
+
+## 5. Target picture
+
+```
+ session (one per conversation)                 per checkout or worktree
+ ───────────────────────────────                ─────────────────────────────────────────
+  edit gate ──┐                                  CodaluService
+  unit review ┼──► _judge_dependents ──────────►   worker: codalu serve (confined,
+  human saves ┘        │                                   as the session's user)
+                       │                           ViewLedger:  judged ──► present
+                       │                           scopes, exclusions, search roots
+                       │                           protocol verdicts (bound / unrelated)
+                       │
+                       │   changes(judged, present) ──► changed contracts, bindings,
+                       │                                obligations, matches, unmatches
+                       │   impact(judged, present, targets) ──► sites + obligations + gaps
+                       ▼
+               ┌───────────────┐   reaches ───────────────────────────► add_recheck
+               │  site triage  │   covered ──► add_recheck, until an obligation verdict
+               │  (6.5)        │               discharges it (6.6, built later)
+               │               │   unknown ──► sweep ──► add_recheck
+               └───────────────┘   ruled_out ─► audit log only
+                       │
+                       │  timeout, crash, a file without facts, unsupported language
+                       ▼
+               SearchIndex + MatchJudge   (the fallback: every surviving hit counts)
+```
+
+The core is two new components, `CodaluService` and `ViewLedger`, plus the sweep. With
+those three Calu can enforce on Codalu's answers. `ProtocolOracle`, `ObligationLedger` and
+`TypeOracle` only make the result cheaper: without them a `covered` site is reviewed like a
+`reaches` site and an `unknown` site goes to the sweep. So they're built after `enforce`,
+and only where the shadow log shows they pay (section 8).
+
+---
+
+## 6. The design
+
+### 6.1 `CodaluService`: one worker per checkout
+
+Lives in `src/calu/codalu/service.py` (the adapter sketch `refindex/codalu.py` is its
+starting point and moves there). It owns the worker process and is the only code that talks
+JSON-RPC.
+
+- **One worker per checkout** of a session, keyed like honesty state is today (the main
+  checkout and each worktree the session touched). Codalu shares per-file facts by content
+  hash inside a worker, not across workers, so we take the memory cost (about 95 MB for
+  Calu) in exchange for crash isolation between worktrees. Sessions of one `calu serve`
+  process that work in the same checkout share the worker.
+- **Start.** Through `calu.refindex.launch.confined`: as the session's OS user, never root,
+  without Calu's keys, inside bubblewrap when it's available. The binary is the one named
+  by `honesty.codalu.binary`, else the one shipped in the wheel. Nothing else is searched:
+  not `$CODALU`, not `PATH`, not the checkout. That's less code than a search order, and
+  it keeps a stray or agent-written `codalu` on the path from answering for us.
+- **Version handshake.** `schema` is a subcommand of the binary, not a JSON-RPC method, and
+  it describes requests only. So before the first start the service runs `codalu schema`
+  once as a confined one-shot process and compares its hash, and it compares a protocol
+  version number that Codalu has to add (section 9), because a changed reply shape leaves
+  the schema hash unchanged. A mismatch switches Codalu off for the session with one
+  warning. Calu never guesses at a different protocol.
+- **Scopes.** `open` gets what Calu already computes for honesty:
+
+  | Codalu parameter | From |
+  |---|---|
+  | `analysis` | Exactly the files the word search reads, from one function both use (`SearchIndex` lists them with `git ls-files --cached --others --exclude-standard`). |
+  | `judgement` | The files honesty judges: `analysis` minus `honesty.excluded_paths`, `generated_paths`, `excluded_extensions`. |
+  | `source_roots`, `test_roots` | Detected from the project layout (`src/`, `pyproject.toml`, `tsconfig.json`, Cargo workspaces). |
+  | `search_roots` | The project's virtual environment `site-packages`, when present. |
+
+  Sharing the file list has a reason beyond less code. If Codalu's scope came from its
+  own heuristics, a file could fall out of it (a `git init` in a subfolder, an edited
+  ignore rule) and Codalu would report no gap, because it never knew the file. With one
+  list the fallback and Codalu can't disagree about what the project is, and the sketch's
+  `discover_excludes` isn't needed. Built bundles are excluded with the existing
+  `honesty.excluded_paths`: without that, Calu's own minified
+  `src/calu/web/static/pane/pane.js` shows up as `unknown` owners in almost every query.
+  If the file list or the roots differ between the judged and the present view, the whole
+  batch goes to the fallback.
+- **Failure rule.** A timeout (60 s per request), a crash or a JSON-RPC error all mean the
+  same thing to the caller: *this answer is incomplete*, and the batch goes to the
+  fallback. Coverage gaps are handled per file (section 6.3).
+  The service never returns an empty success. After a crash or a timeout it restarts the
+  worker and raises a **generation number**. Views die with the worker, so each session's
+  `ViewLedger` rebuilds its views when it sees a new generation (section 6.2). A session
+  switches its checkout to the fallback for the rest of the run after two failures of its
+  own requests; a neighbour's failure doesn't count.
+- **Cancellation.** The worker is synchronous (one request line, one reply line) and may be
+  shared, so a stopped review (`honesty.review.stop`) doesn't kill it. The caller stops
+  waiting and the reply is discarded when it arrives. Requests take 21 to 139 ms, so that
+  costs nothing. Only the request timeout kills the worker.
+
+### 6.2 `ViewLedger`: which state is "old"
+
+Codalu compares two views; Calu has to say which two. The honesty state already has the
+right notion: the **settled content** of each file, the content at which all its units were
+last judged. So:
+
+```
+  judged view   = the checkout with every file at its settled content
+  present view  = the checkout on disk now (or with an overlay, at the edit gate)
+```
+
+- At session start: `open` gives the present view. The judged view is derived from it with
+  an overlay `view(base=present, files={path: judged_text})` for the files whose settled
+  content differs from disk. For a clean checkout both are the same view.
+- **The judged text of a path** is one function, because the honesty state doesn't keep
+  every settled text. `HonestyState.settled` holds hashes; the text is kept in
+  `_settled_text` only while the file differs from it, and `settle_moved` drops texts
+  beyond `texts_kept`. So the function returns the kept settled text, else the baseline
+  text from the trusted commit when its hash is the settled one, else "absent" (`null` in
+  the overlay) for a file with no earlier content. If the settled hash is known and no text
+  with that hash can be had, the batch is incomplete and goes to the fallback. The ledger
+  keeps its own map from path to the hash it put into the view: Codalu's `content_hash`
+  isn't the file's SHA-256, so the two can't be compared.
+- **Outlines don't go through the ledger.** Per-unit review outlines the exact two texts
+  the review read (`file.text`, `file.earlier` in `_unit_plans`), which needn't be the disk
+  content. It mints one throwaway overlay view with those texts, takes both outlines and
+  releases it.
+- **With `honesty.judging = "edits"`** nothing settles, so the judged view would never
+  advance and `changes` would grow for the whole session. In that setting `changes` isn't
+  used: `impact` runs on the contract changes the gate found, against the present view.
+- After a review settles files: the ledger mints a new judged view by overlaying those
+  files' new settled contents on the old judged view, and releases the old one.
+- **A file's settled content enters the judged view only after a batch whose delta
+  included that content was applied**, by Codalu or by the fallback. The ledger keeps one
+  flag per file for this. Without it there's a silent miss: a file whose only change is a
+  re-export or a base-class swap settles as soon as its units are judged honest, and if
+  the batch for that binding change was dropped or timed out meanwhile, the next
+  `changes(judged, present)` is empty and the callers are never asked for.
+- After a write: `view(base=present)` refreshes from disk (4 ms when little changed).
+- At the edit gate, before the write: `view(base=present, files={path: text_after})` gives
+  the view the edit would produce, without touching disk.
+- After a worker restart (a new generation): the ledger rebuilds both views the same way
+  as at session start.
+  The settled contents come from the honesty state, so nothing depends on the worker's
+  memory. This is why Codalu's persistent cache isn't a prerequisite.
+- Stacked edits `A -> B -> C` are handled by construction: the judged view stays at `A`
+  until a review settles something.
+- Before a result is applied, the caller asks the ledger whether the present view is still
+  current. If a write arrived meanwhile, the result is dropped and the batch runs again.
+  This is the same rule per-unit review follows today.
+- Before a commit is certified under `enforce-commit` or `enforce`, the refresh uses
+  `full_hash: true`.
+
+### 6.3 Inside `_judge_dependents`
+
+Today the function takes contract changes and asks an index for referrers, one unit at a
+time. With Codalu a batch looks like this:
+
+```
+ 1. present = ledger.present(checkout)        judged = ledger.judged(checkout)
+ 2. delta   = changes(judged, present)
+ 3. targets = contract changes Calu already holds        (the gate's, the checker's)
+            ∪ delta's changed units whose contract parts differ
+            ∪ delta's changed bindings                   (re-export, base class, param type)
+ 4. Calu decides which changed contracts changed in meaning (existing checker question);
+    changed bindings skip this step and always count
+ 5. reply   = impact(old=judged, view=present, targets)
+ 6. files without facts  ──►  word search on those files, hits added   (rule below)
+ 7. triage reply.sites                                   (6.5)
+ 8. add_recheck(...) for the owners that survive triage
+ 9. mark the delta's files as applied in the ledger      (6.2)
+```
+
+Once the oracle and the obligation ledger exist, step 7 also feeds them the reply's
+obligations, matches and unmatches (sections 6.4 and 6.6).
+
+Rules that keep this honest:
+
+- **One hop.** A batch never follows callers of callers. If judging a caller changes the
+  caller's own contract, the next batch picks that up. That's Calu's present rule too
+  (`UnitLedger.to_follow`).
+- **Targets Codalu doesn't know** (a file it can't parse, a language without an adapter)
+  go to the fallback. The decision is per target, so a Kotlin file in a Python project
+  doesn't switch the project to word search.
+- **Gaps are handled per file.** Nobody can know that a file Codalu couldn't read is
+  unrelated to a target: the agent leaves files half-written all the time, and a shell
+  script or a TOML file can name a Python function. So for every file in scope that Codalu
+  has no facts for (a parse error, a language without an adapter), Calu runs the word
+  search for the targets' names on those files only and adds the hits to the batch. A gap
+  that names no file (`path: null`) sends the whole batch to the fallback. The files
+  without facts are the files a gap names plus the files of the shared list that Codalu
+  didn't index: a file in a language without an adapter produces no gap, Codalu just
+  skips it. A gap path that starts with `@deps/` names a dependency's declaration outside
+  the checkout and takes no word search. This replaces the sketch's
+  `_is_blocking_gap`, which guesses from the gap's text.
+- **Decorators.** A site of kind `decorate` carries `on_definition`. The unit to judge
+  again is the decorated one, since the decorator's new behaviour applies to every call of
+  it, and also the module's import-time code that owns the site.
+- **Config owners.** A Hydra `_target_` site has no code unit; its owner is `(file, key
+  path)`. Calu records the config file's top-level unit for review and shows the key path in
+  the task.
+- **The interface grows.** `ReferenceIndex.referrers` returns places. Triage needs the
+  answer, reason, kind, owner and expression span of each site, so `_judge_dependents` calls
+  the service directly when Codalu is active and uses `ReferenceIndex` only for the
+  fallback and for shadow comparison.
+
+### 6.4 `ProtocolOracle`: asking the model whether a class is meant to be a protocol
+
+A new checker agent, in `src/calu/checkers/protocol_oracle.py`, with shipped instructions
+`defaults/checkers/system/protocol-oracle.md`. It runs on the reviewer's model
+(`honesty.reviewer_model`) through the same bounded-run path as the other checkers.
+
+**When it's asked.** Whenever `changes`, `impact` or `bindings` returns a pair in
+`protocol_matches` that has no cached verdict. Pairs are batched (up to 8 per request) and
+asked in the background; a batch in flight doesn't block a review, because a pending match
+already makes its sites `covered`-pending, which Calu reviews like `reaches` (below).
+
+**What it sees**, per pair, fetched with `unit` from the view:
+
+- the protocol: name, doc comment, each required method's signature and doc comment;
+- the class: name, bases, doc comment, and for each matched method its signature and doc
+  comment (not the bodies);
+- up to three places where the protocol is used as a parameter or field type, with the
+  owner's signature and doc comment, so the model sees what role the protocol plays;
+- up to three places where the class is constructed.
+
+**What it answers**, as structured output:
+
+```
+verdict: "bound" | "unrelated" | "unsure"
+reason:  one sentence, shown to people and stored
+```
+
+The question is about intent: *would the authors pass an instance of this class where this
+protocol is asked for?* It is not "do the signatures fit" (Codalu already established
+that) and not "is the implementation correct" (that's the obligation's conformance check).
+
+**How verdicts are applied.**
+
+| Verdict | Effect |
+|---|---|
+| `bound` | Added to `declared_bindings`. The obligations `C.m <= P.m` appear and go to the `ObligationLedger`. |
+| `unrelated` | Added to `excluded_bindings` only once exclusions are switched on (see the asymmetry below). Until then the pair stays pending. |
+| `unsure`, an error, a timeout | The pair stays pending. Pending never rules anything out. |
+
+**The asymmetry.** A wrong `bound` costs one unnecessary conformance check. A wrong
+`unrelated` turns sites into `ruled_out` and can hide a caller. So the two verdicts don't
+get the same trust:
+
+- `bound` is applied from the first day the oracle runs.
+- `unrelated` is recorded and counted, and applied only when `honesty.codalu.exclusions` is
+  on. That setting starts off and is switched on per project after shadow data shows no
+  caller hidden by an exclusion. The sketch already has this switch ("off until oracle
+  validated").
+- Codalu's own backstop stays: a direct typed hand-over of a `C` as a `P` binds the pair
+  whatever the cache says.
+- You can see and overturn every verdict. From the first phase that has the oracle,
+  `calu codalu verdicts` lists them with their reasons and sets or clears one; the editor's
+  honesty view gets the same later. `# codalu: implements P` in the source overrides an
+  `unrelated` permanently.
+
+**Asking the coding agent instead (optional, off by default).** The session's main agent
+wrote the code and often knows the intent better than a reviewer model reading two
+docstrings. So `honesty.codalu.oracle_asks_agent` can route a pending pair to the agent as a
+question in its next turn, with a small tool to answer `bound` or `unrelated` plus a reason.
+The catch is that the agent is the party being checked: an agent that wants a caller left
+alone could answer `unrelated`. So an agent's answer is treated like the agent's code, not
+like a verdict. `bound` is applied (it only adds checks). `unrelated` from the agent is
+recorded as a claim and goes to the reviewer model with the agent's reason attached; only
+the reviewer's agreement makes it an exclusion. We build this after the plain oracle works,
+if at all. The reviewer then reads the checked party's own reason, which is acceptable
+under the aim stated in section 6.9 and is the reason the option stays off by default.
+
+**Cache.** Table `protocol_verdicts` in Calu's database, keyed by project and
+`(provider class id, protocol id)`, storing the verdict, the reason, the model, and the
+content hashes of the class's and the protocol's defining files at the time. An entry is
+valid while both hashes still match what the view reports for the pair; `changes` naming
+either unit as changed, or a `protocol_unmatch` for the provider, invalidates it. Verdicts
+are per project, shared by its checkouts and worktrees, and survive sessions. That's what
+keeps the count at "19 for Calu" and not "19 per session".
+
+**Pending matches during a review.** While a pair is pending, a `covered` site that depends
+on it is not skipped and doesn't go to the sweep either: its owner is reviewed, like a
+`reaches` site. Codalu has shown that the site can dispatch to the target, so there's
+nothing for the sweep to dismiss, and a sweep that reads `d.draw()` on a `Drawable` would
+be tempted to say "that's `Drawable.draw`, not `Circle.draw`". That would be an
+`unrelated` verdict on two lines of context, without the gate exclusions have. This is
+also how Calu treats every `covered` site before the oracle exists.
+
+**Unmatches.** For a `protocol_unmatch(C, P)` whose pair was `bound` or pending, Calu
+records one "to judge again" entry on the class `C` with the cause "no longer fits `P`",
+and the review task for it gets the selectors of `C` (where it's constructed, passed,
+stored) from `impact(..., selectors=true)`. For an `unrelated` pair the unmatch only
+invalidates the cache entry.
+
+### 6.5 Site triage: what happens to `unknown`
+
+The measurement in section 2 says a third of the targets carry `unknown` owners, sometimes
+hundreds. Two steps run in order, and neither may drop a site without a recorded reason.
+
+```
+  unknown sites of one target
+        │
+        ▼
+  (a) drop what's decided anyway                     free
+        │
+        ▼
+  (b) the sweep: ONE listing of all remaining        one model call per target,
+      sites, grep-style, judged in one go            whatever the number of sites
+        │   dismissed groups ──► recorded with the model's reason
+        ▼   everything else
+  owner goes to add_recheck
+```
+
+- **(a)** An owner with any `reaches` or `covered` site is reviewed anyway, so its
+  `unknown` sites need no triage.
+- **(b)** is the part that makes hundreds of sites affordable.
+- **Annotations are trusted the way Codalu trusts them.** A `ruled_out` that rests on an
+  unchecked annotation or a cast stays `ruled_out`; Codalu marks it with a claim, `lint`
+  lists the claims, and the shadow log counts how many dismissals rest on one. Treating
+  them all as `unknown` would push most typed code into the sweep.
+
+If the type oracle of section 7 is built, it runs between (a) and (b).
+
+**The sweep.** Think of what you do yourself after changing a method that's used in two
+hundred places: you don't open two hundred files. You grep, skim the result, and most of it
+falls away in groups: "these are all `dict.get`", "these are the socket's `connect`", "this
+block is the one I have to look at". The context you need for that is a couple of lines per
+hit and the name of the function the hit sits in. So that's what the model gets, all at
+once:
+
+```
+Target: calu.db.connection.open_stored
+  async def open_stored(url: str, role: str = "user") -> Db
+  "Open the stored database with the login of `role`. ..."
+Changed: now also runs pending migrations when role is "db-admin".
+
+── cannot establish destination of <x>.connect ── 9 sites ─────────────────────────
+src/calu/cli.py · _server_peer(path: Path) -> int | None
+  [s1]  3581-    probe_socket = socket.socket(socket.AF_UNIX)
+        3582:    probe_socket.connect(str(path))
+        3583-    return peer_uid(probe_socket)
+src/calu/ide/question_engine.py · open_session(options) -> Session
+  [s2]   88-    client = ClaudeSDKClient(options)
+         89:    await client.connect()
+         90-    return Session(client)
+...
+── unresolved member on ? ── 3 sites ──────────────────────────────────────────────
+...
+```
+
+How the listing is built:
+
+- **Grouped** by Codalu's cause with the expression normalised (`<x>.connect`), then by
+  file, then by owner. Each owner is named once with its signature line, so the model knows
+  which unit a hit belongs to without opening the file.
+- **Two lines either side** of each site, with the site's own line marked. Hits whose context windows overlap share one block.
+- **Every site has an id** (`s1`, `s2`, ...). Ids are how the model refers to sites and how
+  Calu maps the answer back.
+- **The target's contract, before and now**, sits on top, with the checker's one-line
+  statement of what changed in meaning. Without that the model can't tell which uses matter.
+
+What the model answers, as structured output:
+
+```
+dismiss:  [ { sites: ["s1", "s4-s9"], reason: "socket and SDK client connect, not open_stored" }, ... ]
+```
+
+- **Whatever isn't dismissed is kept.** The model never has to list what it keeps, and a
+  site it overlooks stays in review. An empty answer keeps everything. There's one
+  request and no round for more context: a site the model can't decide from the listing
+  is kept.
+- **The only ground for a dismissal is identity**: the code at this site doesn't use the
+  target. "It uses the target but this change doesn't affect it" is the reviewer's
+  question about the owner, not the sweep's, and it would make a dismissal depend on the
+  change. The header still shows what changed so the model knows which member or
+  behaviour to look for.
+- **A dismissal needs a reason**, stated once per group and recorded with every site in it.
+- The sweep runs on the reviewer's model (`honesty.reviewer_model`), not the small judge
+  model. It's one call that decides for many sites, so it should be the stronger model.
+
+Size. Two hundred sites at five lines each is about a thousand lines, which fits one
+request comfortably. If a listing passes 200,000 characters, it's split along its cause groups and then along directories into several
+requests that each see the full target header. Sites are never dropped to make it fit. Only
+past a hard bound of 5,000 sites for one target does Calu stop: it records the target as
+"users not established" and the affected files go to the next whole review, which is what
+the fallback does today when a search returns too many hits. That record is an open state
+that blocks certifying a commit, like a mark, so inflating the site count buys nothing.
+
+Keeping it honest:
+
+- **Cache, in memory only.** Dismissals are remembered for one pair of judged and present
+  view, so a batch that runs again after a dropped result doesn't ask twice. Nothing is
+  stored across views: a dismissal can rest on context outside the site's file, which no
+  key of ours would capture.
+- **Audit in shadow mode.** Every dismissed owner is compared with what the word search
+  found, and a small sample of sites that both the sweep and the search's judge dismissed
+  goes to the reviewer model with the whole file. The second part matters because errors
+  the two judges share are invisible to the comparison.
+- **No dismissal by position.** The model must dismiss by what the code at the site is, as
+  its reason shows. The instructions say so, and a reason that only says "unlikely" or
+  "too many" doesn't count: Calu keeps those sites.
+
+Two follow-ups this opens:
+
+- The same listing is a better judge for the **fallback's word-search hits** than ten
+  sites per request. Once the sweep has shadow numbers, `MatchJudge` can be replaced by it
+  there too.
+- **`construction through value`** is the largest cause on Calu (2,699 sites, from
+  `cls(...)` and factories). Most of those sites are the same few generic construction
+  helpers hit by every constructor, which a sweep dismisses or keeps in one group. It still
+  wants a fix in Codalu, since the type of the class value is often known.
+
+### 6.6 `ObligationLedger`: judging `impl <= declaration` once
+
+A `covered` site may be skipped only while its obligation holds a passing verdict. Calu has
+no such notion yet; the closest thing is the honesty checker's protocol-mismatch warning.
+
+- **Store.** Table `obligations` in the database: `(implementation unit, declaration unit)`,
+  the `check` kind Codalu reported (`conformance`, `compatibility`, `potential`), the
+  verdict (`conforms`, `violates`, `open`, or none), and the content hashes of both units'
+  own texts at the verdict.
+- **When one is judged.** When it appears in `changes`, when either endpoint's contract
+  changes, and when a `covered` site relies on one that has no valid verdict.
+- **Who judges.** A new task kind in the per-unit reviewer (`UnitTask` with both contracts
+  and the implementation's own text): *does the implementation keep what the declaration
+  promises?* Three answers, as in Codalu's spec. `violates` leaves a mark on the unit whose
+  edit broke the agreement; Codalu's `conflict_unit(changes, obligation)` names it when
+  that's unambiguous, otherwise the mark goes on the implementation. `open` means the
+  declaration doesn't speak to the changed behaviour, so Calu asks `impact` again with
+  `selectors: true` and reviews the units that chose this implementation.
+- **No verdict, no discharge.** A missing, stale or `unsure` verdict means the owners of
+  the `covered` sites that lean on it are reviewed, like `reaches`. They never go to the
+  sweep (section 6.4 says why).
+- **Undocumented declarations.** Codalu returns selectors automatically when the
+  declaration has no documentation at all, because a bare signature promises nothing.
+- **Conventions.** For `__eq__`, `__hash__` and friends Codalu emits a convention
+  obligation and no sites. Calu doesn't store those; the honesty checker already judges
+  surprising special methods on the unit itself.
+
+This is the largest new piece of review behaviour. In principle it's where cost drops the
+most, since a base-class method with a hundred callers costs one check. On Calu's own code
+we don't have the number to back that: the sample had 26 `covered` sites against 682
+`reaches`. So the ledger and the oracle are built after `enforce`, when the shadow log
+shows how many reviewed owners were `covered` on a real project.
+
+### 6.7 What the reviewer gets from Codalu
+
+This section isn't part of the core and comes after `enforce` (phase 6). Outlines are the
+exception: they're phase 3.
+
+Per-unit review exists so the checker doesn't read whole files. Three things it asks for
+today by reading and grepping come straight from the view:
+
+| Reviewer need | Source |
+|---|---|
+| The contracts of what a unit calls | `callees(view, unit)`: signature and doc comment of each resolved definition. Calu puts them in the task text up front. |
+| A unit's own contract and text | `unit(view, id)` plus the own text from the outline. |
+| A file's outline | `outline(view, path)`. |
+
+They also become read tools of the checkers (`contract_of`, `callees_of`, `callers_of`,
+`outline`) in `src/calu/checkers/tools.py`, logged like the existing ones. `callers_of`
+returns Codalu's sites with their answers, so the model sees `unknown` as unknown. Once
+these feed the honesty graph too, `calu.callees` goes.
+
+### 6.8 Modes and settings
+
+One setting decides how much Codalu is trusted. Every step up is a decision per project.
+
+| `honesty.codalu.mode` | Outlines | Users of a changed unit |
+|---|---|---|
+| `off` | none: files are judged whole | search + judge |
+| `shadow` | Codalu | search + judge **enforces**, unchanged; Codalu runs beside it and every difference is logged |
+| `enforce` | Codalu | Codalu, with the fallback on failures and for files without facts |
+
+`off` is also what a session gets when the binary is missing or the handshake fails. There
+are two settings, `honesty.codalu.mode` and `honesty.codalu.binary`. The sweep's sizes and
+the request timeout are constants until a project needs another value.
+`honesty.codalu.exclusions` arrives with the protocol oracle.
+
+In shadow mode Codalu touches nothing in the enforcing path. In particular it isn't put
+into `CombinedIndex`'s `fast` slot, where the sketch's `resolve()` would dismiss hits; the
+sketch's `compare_indexes` runs beside the unchanged search and judge.
+
+**Shadow log.** One row per target in a database table `codalu_shadow`: target, both
+referrer sets as `(path, line)`, the sets' differences split into "search only, Codalu
+ruled out", "search only, Codalu omitted", "search only, sweep dismissed" and "Codalu
+only", Codalu's answer counts and `unknown` causes, coverage gaps, pending matches, both
+latencies, and what the reviewer then decided about each owner.
+
+**What a miss is.** A miss is a true user of the target that Codalu or the sweep dropped
+without a gap, whatever the reviewer then said about its honesty. Counting only owners
+the reviewer marked dishonest would prove little, because rechecked callers are rarely
+dishonest and "no miss in 200" would hold even with a few percent of users dropped. So
+every row where the search's judge confirmed a site and Codalu or the sweep dropped it is
+looked at and explained: either the judge was wrong, or it's a miss.
+
+**When to switch to `enforce`**, per project and language. These are what we look at, not
+a fixed bar. `calu codalu shadow` prints them; whoever owns the project decides, and the
+switch is one setting that can be turned back.
+
+1. No miss in the shadow log, ideally over 200 or more changed contracts from live
+   sessions, and no unexplained row.
+2. Codalu's runtime trace check passes on the project's test suite where one exists.
+3. The measured reviewer workload (owners judged per changed contract, model calls per
+   batch) is lower than the search's. If it isn't, enforcing gains nothing.
+
+### 6.9 `doctor`, packaging, security
+
+- **Packaging.** The wheel ships a prebuilt `codalu` binary per platform (manylinux x86_64
+  and aarch64 first) under `calu/_bin/`, the only place looked at besides the setting.
+  `install.sh` and the dev container build it with the pinned toolchain
+  (`rust-toolchain.toml`, 1.98.1) when no prebuilt binary fits. A development checkout
+  points `honesty.codalu.binary` at `lib/codalu/target/release/codalu`. The build in
+  `install.sh` comes first; the prebuilt wheels are needed once a project outside this
+  repository enforces.
+- **`calu doctor`** reports: binary found and where, schema match, a cold open of the
+  directory with its time, file and unit counts, coverage gaps by cause, and which of the
+  project's languages Codalu parses. Start-up warnings name a missing binary only when the
+  mode needs it.
+- **Security, and what we don't aim for.** The worker reads agent-written code, so it runs
+  as the session's user, confined, without keys, and writes nothing. Calu passes it only
+  checkout-relative paths and never follows a path from a reply outside the checkout.
+  That part protects Calu and isn't negotiable. The answers are a different matter. We
+  don't try to make honesty proof against a malicious agent. Static analysis can't be:
+  reflection, or a function name put together from strings, defeats it. Such an agent
+  would also have to hide its reasoning and its edits from the other checkers and from
+  Claude's auto-mode classifier. The aim is that getting a change past review takes
+  deliberate thought, and that a careless agent never does it by accident. So the agent's
+  levers on Codalu's answers (inline `# codalu: implements` comments, annotations that
+  claim more than is known, edits to ignore rules and exclusion settings, a misleading
+  comment next to a call site) get one rule in the edit checker's instructions and counts
+  in the shadow log, and no machinery of their own.
+
+---
+
+## 7. The pointwise type oracle
+
+Codalu deliberately isn't a type checker. Where it can't establish the type of an
+expression it says `unknown`, and on Calu that's about 1,170 sites in our sample for
+untyped or partly typed receivers alone, plus an unknown share of the 2,191 "cannot
+establish destination" sites. A real type checker knows many of these. DESIGN_FINAL.md
+section 8 allows exactly one use of it: ask for the **type of an individual expression**,
+on the same contents as the view, and feed the answer into Codalu's own rules like a
+declared type. Never use the tool's `references` list, and never let the tool decide the
+answer.
+
+An earlier `probe_type` did this by copying the project and cold-starting basedpyright for
+each expression; it was removed from Codalu for that reason. The design here uses one
+long-lived server per checkout and language.
+
+```
+  unknown site                        TypeOracle (in Calu)                 Codalu
+  ─────────────                       ────────────────────                 ──────
+  path, content_hash,   ──────────►   1. server holds the file with
+  receiver span                          the view's text for that path
+                                      2. hover + typeDefinition at the
+                                         receiver's last token
+                                      3. map each named type to a      ──► unit(view, location)
+                                         Codalu type id                ◄── id, or "not in view"
+                                      4. hint = {path, content_hash,
+                                         start, end, types | external}
+                                                    │
+                                                    ▼
+                                      impact(..., type_hints=[...])    ──► re-classifies those
+                                                                           sites by its own
+                                                                           rules (DESIGN §4.2)
+```
+
+**The component.** `src/calu/codalu/type_oracle.py`. It uses the kept `LspClient` and the
+slimmed `LspNavigator` with two requests: `hover` (already written on `feature/code-index`,
+5 ms on Python) and `typeDefinition` (new, same shape as `definitions`). Server discovery,
+confinement and the dead-server restart are the existing code.
+
+**Same contents.** The server reads the disk; the view may be an overlay or lag a write.
+So for each file the oracle touches it sends the view's text with `didOpen` (`hold`), asks
+its questions, and releases the file. It asks only for sites whose `content_hash` equals
+the hash of the text it holds. Other files of the project are whatever the server has read
+from disk; if the present view differs from disk in any file (an overlay at the edit gate),
+the oracle doesn't run for that batch.
+
+**What counts as an answer.** The oracle is strict about what it turns into a hint:
+
+| Server says | Hint |
+|---|---|
+| A class, or a union of classes, each of which `typeDefinition` locates in the checkout | The Codalu ids of those classes. |
+| A class from a dependency | `external`, with its qualified name. Codalu treats it like any dependency type: it never rules out by itself. |
+| `Any`, `Unknown`, a partially unknown type, a type variable without a bound, a hover with no type, an error, a timeout over 200 ms | No hint. The site stays `unknown`. |
+| The server isn't ready (hasn't reported reading the project) | No hints at all in this batch. |
+
+**What Codalu does with a hint.** It treats it as the declared type of that expression and
+runs the member rules of DESIGN_FINAL.md section 4.2. So a hint can produce `reaches`,
+`covered` with an obligation, or `ruled_out`, and each answer that rests on a hint carries
+`claim: "type_tool"` with the hint's location, the way unchecked annotations are carried
+today. A hint may confirm and never dismiss: a `ruled_out` that rests on a hint counts as
+`unknown` and goes to the sweep (section 6.5). An annotation is code a reviewer has read;
+a hint is the output of a second tool whose completeness we can't check, so it gets less
+trust, and one rule is simpler than a switch for it. What the oracle buys is `reaches` and `covered` for sites
+that would otherwise sit in the sweep, and a sweep listing where the hinted type can be
+shown next to the site.
+
+**What has to change in Codalu.** `impact` takes no types from outside today. It needs one
+new optional parameter, `type_hints`, a list of `{path, content_hash, start, end, types}`;
+a hint whose hash or span doesn't match a site in the view is rejected with an error, not
+ignored. Codalu's TODO removed an earlier `Impact.type_hints`; this brings back the input
+side only.
+
+**Cost and order.** Sites are grouped by file so each file is held once. A batch is capped
+at 400 sites and 5 s; what's over the cap stays `unknown` and goes on to the sweep.
+
+**Why not ask the server what the call refers to?** It would be simpler, and it's what
+Calu's removed stage did. But then the server's resolution, not Codalu's rules, decides the
+answer, and we'd be back to trusting a tool whose completeness we can only guess from a
+readiness heuristic. Asking for a type keeps one set of rules, and Codalu's `covered` and
+obligation logic applies to hinted sites too.
+
+**When we build it.** Last, and only on data. The sweep costs one model call per target
+whatever the number of sites, so hints save a call only when they clear every `unknown`
+site of a target. The firm share is the 588 "unresolved member on ?" sites, 9% of the
+sample; the 581 "on <type>" sites already have a type. We look again after Codalu's fix
+for `construction through value` (43% of `unknown`) and with the sweep's numbers. If
+untyped receivers then still dominate the targets the sweep can't clear, the oracle is
+worth it for Python; for TypeScript and Rust, where the code is typed, it may never be.
+Until that decision the language-server client stays in the tree, tested but unused.
+That's a cost: about 1,700 lines we'd delete if the answer turns out to be no.
+
+---
+
+## 8. Phases
+
+Each phase ends with something measurable and leaves Calu working.
+
+| Phase | Content | Done when |
+|---|---|---|
+| **0. Cleanup, part one** | Delete `CbmIndex`. Move `OutlineUnit`. Mark D343's route superseded in the records. | Suite green. |
+| **1. Service** | `CodaluService`, `ViewLedger` with the judged-text function, the shared file list, the two settings, `doctor`, handshake, failure and generation handling. The binary is built by `install.sh` or named in the setting. | Unit tests with a scripted worker; a live test opens Calu's checkout; kill-the-worker tests show an incomplete answer, never an empty one. |
+| **2. Shadow log** | `compare_indexes` beside the unchanged search and judge in `_judge_dependents`; the shadow table; `calu codalu shadow`. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. |
+| **3. Outlines** | Per-unit review takes outlines from a throwaway view of the two texts it read. The honesty graph and the fallback's enclosing units move to Codalu. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. |
+| **0b. Cleanup, part two** | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. | Suite green; `shadow` is the default where the binary is present. |
+| **4. Sweep** | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
+| **5. Enforce** | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
+| **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
+
+Phases 2 and 3 are independent and can be built in parallel. Nothing in phase 6 is needed
+for soundness, which is why it can wait for numbers.
+
+---
+
+## 9. What Codalu itself has to change
+
+Kept short on purpose; each item is a small, separate change in `lib/codalu`.
+
+Needed for the core:
+
+1. A protocol version number, reported by the binary, that changes with any change to
+   requests, replies or their meaning (section 6.1).
+2. Every coverage gap names the file it's about, or says that it names none (section 6.3).
+3. A `construction through value` fix or a narrower cause, after measuring (section 6.5).
+
+Needed only for phase 6:
+
+4. `protocol_matches` entries carry the protocol's and the class's defining-file hashes, so
+   the verdict cache needs no extra `unit` calls for its key.
+5. For the type oracle: `impact` accepts `type_hints`; `unknown` sites carry the
+   receiver's span separately from the whole expression's; and a lookup from a source
+   location to a unit id, which `unit` doesn't offer today (it takes a target only).
+6. DESIGN_FINAL.md section 7 says one worker per OS user; it should say one per checkout.
+7. Later, not needed for this plan: the persistent cache, and adapters for more languages.
+
+---
+
+## 10. Risks and decisions
+
+**Risks**
+
+- **The tail of `unknown`.** If the sweep doesn't bring the tail down, `enforce` costs more
+  than the search. The workload comparison in section 6.8 exists so we find that out in shadow mode.
+- **A wrong `unrelated`.** Mitigated by keeping exclusions off by default, by the direct
+  hand-over backstop, and by showing verdicts to people. Not eliminated.
+- **Two processes disagree about file contents.** The type oracle's server reads disk,
+  Codalu reads views. The same-contents rule in section 7 is strict for that reason, and it
+  will make the oracle skip batches during fast edit sequences.
+- **Memory.** One worker per checkout at about 95 MB each for a project of Calu's size, and
+  about 400 MB for a 1,500-file polyglot repository. A session with five worktrees of a
+  large project needs a limit; the service should close the worker of a checkout that's
+  been idle.
+- **Soundness reviews of Codalu aren't closed.** Two earlier reviews
+  (`agent/records/notes/codalu-neon-review.md` and its follow-ups) found heuristics used as
+  proof for `ruled_out`. Codalu's TODO lists fixes; this plan trusts none of them without
+  shadow data.
+
+**Decided by the owner (2026-12-17)**
+
+| Question | Decision |
+|---|---|
+| Where the model call for a protocol verdict is placed | Calu asks and hands verdicts to Codalu as bindings. Codalu stays without network and keys. |
+| How far the cleanup goes | The word search and its judge stay as fallback and shadow baseline; the language-server reference stage goes. |
+| Languages without a Codalu adapter | They get the fallback and whole-file judging until an adapter exists. `NavigatorIndex` isn't kept for them. |
+| Workers | One per checkout or worktree. |
+| Seeing and overriding verdicts | A CLI list first, the editor's view later. Letting the coding agent answer is an option with the limits in section 6.4. |
+| Evidence before `enforce` | No fixed number. Ideally 200 changed contracts and no miss; the project's owner decides. |
+| Packaging | A prebuilt binary in the wheel, a build with the pinned toolchain as fallback. |
+| Many `unknown` sites | One grep-style listing per target, judged in one model call (section 6.5). |
+| Pace | Everything here is reversible in git, so the build doesn't stop between phases for a verdict. Whoever builds judges when a phase is good enough and goes on. |
+
+| Threat model | Honesty isn't meant to be proof against a malicious agent (section 6.9). It has to make getting past review take deliberate thought. |
+
+---
+
+## Appendix: review round 1 (2026-12-17)
+
+Four reviewers read the concept for soundness, security, simplicity and implementability.
+Each finding was weighed against what it costs in speed, complexity and work. The body
+above already has the accepted ones; this is the record of what was decided.
+
+**Accepted**
+
+| Finding | Change |
+|---|---|
+| The sweep could dismiss `covered` sites that Codalu proved can dispatch to the target | An undischarged `covered` site is reviewed like `reaches` and never enters the sweep (6.4, 6.6). |
+| The judged view could advance past a change whose batch never applied | A file enters the judged view only after a batch covering it was applied (6.2). |
+| "A gap in an unrelated file" has no sound meaning | Per-file rule: word search on the files without facts (6.3). Removes `_is_blocking_gap`. |
+| A miss defined by the honesty verdict proves little | A miss is a dropped true user; every confirmed-then-dropped row is explained (6.8). |
+| A stored sweep verdict rests on context its key doesn't capture | The cache is in memory for one view pair; no table (6.5). |
+| The sweep judged two questions at once | Dismissal on identity only (6.5). |
+| Codalu's scope came from its own heuristics | One file list shared with the word search (6.1). Removes `discover_excludes`. |
+| The settled text isn't always kept; `judging = "edits"` never settles | The judged-text function, throwaway views for outlines, no `changes` under "edits" (6.2). |
+| Shadow mode put Codalu into the enforcing path | Codalu runs beside the unchanged search and judge (6.8). |
+| Kill-to-cancel breaks a shared worker | Discard the reply; a generation number; own failures only (6.1). |
+| `schema` isn't a JSON-RPC method and covers requests only | One-shot `codalu schema` plus a protocol version (6.1, 9). |
+| Two users of `NavigatorIndex` were missing from the cleanup | The honesty graph and the fallback's enclosing units move to Codalu (4.3). |
+| Four modes, ten settings | Three modes, two settings (6.8). |
+| The oracle, the obligation ledger, reviewer tools, the type oracle and wheels were built before data | They move behind `enforce`; shadow logging and the sweep move forward (8). |
+| The sweep's `look` round, hint-based exclusions, the binary search order | Removed. |
+
+**Noted, not taken**
+
+| Finding | Why not |
+|---|---|
+| Delete the language-server client now, with the type oracle | The owner asked for the type oracle in the design. The cost of keeping the client is stated in section 7, and it goes if the data says no. |
+| Use the sweep as the one judge for the fallback from the start | Shadow mode needs an unchanged baseline to compare against. It's the planned follow-up once the sweep has numbers. |
+| Apply a sweep dismissal only when the owner's file equals its trusted baseline | Guards against a planted comment next to a call site. Outside the threat model, and a false comment is itself judged by the honesty review of that edit. |
+| Count every `ruled_out` that rests on an annotation or cast as `unknown` | Would push most typed code into the sweep. The shadow log counts claim-based dismissals instead. |
+| Refuse a binary the agent's user can write | Outside the threat model. |
+| Remove the option that lets the coding agent answer a protocol question | The owner raised it; it stays optional, off, and unbuilt for now. |
+| A parse gap made on purpose, a site count inflated past 5,000 | Covered without new parts: files without facts get the word search, and "users not established" blocks certification. |
+| An idle limit for workers; overlay views at the edit gate | Not needed until a session with many worktrees, or the gate, shows otherwise. |
+
+---
+
+## Appendix: how the numbers were taken
+
+- Machine: the development host of this fork; Codalu built with `cargo build --locked
+  --release` on Rust 1.98.1.
+- Open, query and view timings: `python/codalu.py`'s `Worker` against the repository root
+  with `analysis=["src","tests"]`, `source_roots=["src"]`,
+  `exclude=["src/calu/web/static"]`.
+- The 300-target sample: every function and method in `outline` of the tracked `.py` files
+  under `src/calu` (4,378), 300 drawn with `random.seed(7)`, one `impact` call each with
+  `judgement=["src"]`. "Owners only unknown" counts owners with an `unknown` site and no
+  `reaches` or `covered` site for that target.
+- Protocol matches and obligations: `bindings(view)` on `analysis=["src"]`.
+- Language-server baseline: branch `feature/code-index`, its design note section 13.

@@ -1243,11 +1243,14 @@ impl Server {
     }
 }
 /// Execute a `codalu` subcommand other than `parse-check`:
-/// `schema`, `serve`, `stats`, `lint`, `duck_types`, `impact`, or `query`.
+/// `schema`, `protocol-version`, `serve`, `stats`, `lint`, `duck_types`,
+/// `impact`, or `query`.
 ///
 /// - `schema`: prints the pretty-printed JSON Schema for
 ///   [`crate::protocol::Request`] to stdout and returns without initializing
 ///   Rayon or reading disk.
+/// - `protocol-version`: prints [`crate::protocol::PROTOCOL_VERSION`] and a
+///   newline to stdout and returns without initializing Rayon or reading disk.
 /// - All other subcommands initialize the process-wide Rayon pool to at most 8
 ///   threads unless `RAYON_NUM_THREADS` is set in the environment.
 /// - `serve`: reads one JSON-RPC 2.0 request per line from stdin until EOF,
@@ -1277,6 +1280,10 @@ pub fn run(args: &[String]) -> Result<()> {
             "{}",
             serde_json::to_string_pretty(&schemars::schema_for!(crate::protocol::Request)).unwrap()
         );
+        return Ok(());
+    }
+    if args == ["protocol-version"] {
+        println!("{}", crate::protocol::PROTOCOL_VERSION);
         return Ok(());
     }
     // Each parser thread can retain scratch space between files. On Calu's
@@ -1334,7 +1341,7 @@ pub fn run(args: &[String]) -> Result<()> {
         [m,r,t @ ..] if m=="impact" && !t.is_empty() => ("impact",r,json!({"targets":t})),
         [q,m,r] if q=="query" => (m.as_str(),r,json!({})),
         [q,m,r,p] if q=="query" => (m.as_str(),r,serde_json::from_str(p).map_err(|e|format!("{e}"))?),
-        _=>return Err("expected serve, schema, stats ROOT, lint ROOT, duck_types ROOT, impact ROOT TARGET... or query METHOD ROOT [JSON_PARAMS]".into())
+        _=>return Err("expected serve, schema, protocol-version, stats ROOT, lint ROOT, duck_types ROOT, impact ROOT TARGET... or query METHOD ROOT [JSON_PARAMS]".into())
     };
     let (open_params, view_params, mut query_params) =
         crate::protocol::validate_cli_query(method, root, &params)?;
