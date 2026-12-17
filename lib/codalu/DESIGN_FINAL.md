@@ -117,16 +117,17 @@ Every site in a reply includes:
 | Answer | Meaning | What `calu` does |
 |---|---|---|
 | `reaches` | Site uses the target, and the target is the declaration the author saw. | Re-judge the owning unit. |
-| `covered` | Site can dispatch to the target, but sees another declaration `D.m` (e.g. `Shape.draw`). | Skip the site **only if** the obligation `C.m <= D.m` holds. |
-| `unknown` | `codalu` can't prove either way. | Review the site unless it relies only on a known declaration with no evidence binding this target (§4.2). |
-| `ruled_out` | Proven impossible to run the target. | Do nothing; keep the recorded reason. |
+| `covered` | Site can dispatch to the target, but sees another declaration `D.m` (e.g. `Shape.draw`). | Skip the site **only if** the obligation `C.m <= D.m` (or its pending structural match) is resolved. |
+| `unknown` | `codalu` can't prove either way. | Send to an LLM — either directly, or via a bulk prefilter that hands a small model many `unknown` sites with a few lines of context each to keep only plausible matches. |
+| `ruled_out` | Proven impossible to run the target (or explicitly excluded by a cached `unrelated` protocol verdict). | Do nothing; keep the recorded reason. |
 
-**Obligations:** Each unique `(impl_unit, decl_unit)` pair is emitted once with how it
-arose (§4.3), its witness locations, and whether `decl_unit` has any documentation. Many
-sites can reference the same obligation ID. A missing verdict never discharges an
-obligation. It stays pending until `calu` judges it. The `check` field distinguishes
-an explicit contract (`conformance`) from one established solely by use
-(`compatibility`). Both require a verdict.
+**Obligations & protocol matches:** Each unique `(impl_unit, decl_unit)` pair is emitted
+once with how it arose (§4.3), its witness locations, and whether `decl_unit` has any
+documentation. Many sites can reference the same obligation ID. A missing verdict never
+discharges an obligation — it stays pending until `calu` judges it. The `check` field
+distinguishes an explicit contract (`conformance`), a direct typed use (`compatibility`),
+and an unjudged structural match (`potential`, surfaced in `protocol_matches` for a
+single LLM oracle check).
 
 Calu returns `violates` if the implementation breaks a promise. For a third-party
 or language contract, the implementation must change. Otherwise Calu returns
@@ -178,15 +179,20 @@ So `codalu` works on **immutable views**, and every batch compares two of them:
               ◄── changed/added/removed units (old & new contracts)
                   + changed bindings (old & new declarations)
                   + appeared / disappeared obligations
+                  + protocol_matches (new unjudged structural matches)
+                  + protocol_unmatches (types that stopped matching a protocol)
                                     │
-  2. calu judges which contracts and changed bindings actually changed in meaning (R41)
+  2. calu judges which contracts and changed bindings changed in meaning (R41),
+     asks its LLM oracle once for any new protocol_matches (caching bound vs. unrelated),
+     and triggers a consistency review for any protocol_unmatch
                                     │
   3. calu ──► impact(old, new, targets) ──► codalu
               ◄── sites (searched across BOTH views for old & new spellings)
-                  + obligations to re-judge
+                  + obligations to re-judge + pending protocol_matches
                   + coverage_gaps + active limits
                                     │
-  4. calu checks the view, then queues reviews / obligations (one hop only)
+  4. calu checks the view, bulk-prefilters or reviews unknown sites,
+     and queues reviews / obligations (one hop only)
 ```
 
 A few important mechanics here:
@@ -259,9 +265,10 @@ Each language adapter provides three primitives:
   `__getattr__` or TS index signatures (`[k: string]: any`) do **not** count as defining
   `m`; a class with one is marked **dynamic**.
 - **`holds(T)`** — the set of project classes a value of type `T` can actually be at
-  runtime: `T` plus its subclasses. For a protocol/interface `P`, this includes classes
-  inheriting from `P`, classes handed over as `P`, and **transitively** classes in
-  `holds(P2)` where a narrower protocol `P2` is handed over as `P`.
+  runtime: `T` plus its subclasses. For a named protocol/interface `P`, this includes
+  classes inheriting from `P`, classes bound via `declared_bindings` or an inline binding
+  comment, classes handed over directly as `P`, and classes that structurally match `P`
+  and haven't been marked `unrelated` in `excluded_bindings` (plus their subclasses).
 - **`lacks(K, m)`** — true iff no value declared as `K` can possibly run *any* `m`: `K` is
   null/primitive, `K` is final without `m`, or all members of `K` are known, no class in
   `holds(K)` defines `m`, and none of them is dynamic.
@@ -276,8 +283,9 @@ Decision table for each member `K` of a receiver's declared type:
          ├── runs(K, m) == C.m ─────────────────────────────► reaches
          │
          ├── runs(K, m) == D.m (another definition)
-         │     ├── some class in holds(K) runs C.m ─────────► covered (C.m <= D.m)
-         │     ├── K is an open protocol or interface ──────► unknown (review: false)
+         │     ├── C is bound to K (or subclass of K) ──────► covered (obligation: C.m <= D.m)
+         │     ├── K is a named protocol, (C, K) is an
+         │     │   unjudged structural match ───────────────► covered (pending protocol_match (C, K))
          │     └── no class in holds(K) runs C.m   ─────────► ruled_out
          │
          └── K has no m
@@ -289,23 +297,27 @@ Decision table for each member `K` of a receiver's declared type:
 Exact rules for combining and refining this table:
 
 - **Unions:** take the strongest answer across members in the order
-  `reaches > unknown (review) > covered > unknown (declaration only) > ruled_out`,
-  and keep the obligations from all `covered` members.
+  `reaches > unknown > covered > ruled_out`, and keep the obligations / pending
+  `protocol_matches` from all `covered` members.
 - **Type variables:** evaluate using the upper bound; no bound gives `unknown`.
 - **Concrete-class narrowing (fixes a subtle `R38` trap):** Suppose `preview(x: Shape)`
   checks `if isinstance(x, Circle): x.draw()` and promises *"local preview only"*. Even if
   `Circle.draw` still conforms to `Shape.draw`, `preview` specifically relied on `Circle`!
-  So if the table yields `covered` or a declaration-only `unknown`, but the owning
-  unit narrows `e` to `C` (via
+  So if the table yields `covered`, but the owning unit narrows `e` to `C` (via
   `x: Shape = Circle()`, `isinstance(x, Circle)`, `instanceof`, a class pattern, or a cast),
   upgrade the answer to **`reaches`**. If there's a narrowing check `codalu` can't parse,
   return **`unknown`**.
-- **Open protocols.** Without a known provider, a call through `P.m` still
-  might reach `C.m`. Record `unknown` with `declaration: P.m` and `review: false`.
-  The caller can rely on the declaration. If an `Any` or unknown value enters
-  a `P` slot, report the input as a `hand_over` with `unknown` and `review: true`
-  for the matching member. Review that input once even when many callers use
-  the value. A direct call on `Any` still needs review (`R25`).
+- **Named protocols & oracle verdicts (`R36`):** Every `unknown` site goes to an LLM —
+  there is no `unknown` with `review: false`. For a receiver typed as a named protocol `P`:
+  - If `(C, P)` is **bound** (inheritance, inline comment, `declared_bindings`, or a direct
+    typed hand-over), `d.m()` is `covered` by the obligation `C.m <= P.m`.
+  - If `(C, P)` is an **unjudged structural match**, `d.m()` is `covered` and the reply
+    includes `(C, P)` in `protocol_matches` so `calu` asks its LLM oracle once (*"Is `C` a
+    `P`?"*) instead of reviewing every `d.m()` call site.
+  - If `calu` already cached `(C, P)` as `unrelated` in `excluded_bindings` (and there is no
+    explicit witness), or if `C` doesn't structurally match `P` (and isn't dynamic or
+    explicitly bound), `d.m()` is `ruled_out` with that reason.
+  - Direct calls on `Any` or untyped receivers still return `unknown` (`R25`).
 - **`super().m()`:** Inside a method of `A`, `super().m()` reaches the next definition in
   `A`'s lookup order. If some multiple-inheritance subclass in the project puts another
   class defining `m` after `A` in its MRO, return **`unknown`** for that other definition.
@@ -317,20 +329,52 @@ Sanity-check table for target `Circle.draw`:
 | `Circle`, or a subclass inheriting `draw` | `reaches` |
 | `Shape` | `covered` (`Circle.draw <= Shape.draw`) |
 | `Shape` inside `if isinstance(x, Circle):` | `reaches` |
-| `Drawable` (with `Circle` handed over as `Drawable`) | `covered` (`Circle.draw <= Drawable.draw`) |
-| `Drawable` (no known use or declaration binds `Circle`) | `unknown`, `review: false` |
+| `Drawable` (`Circle` bound by inheritance, comment, `declared_bindings`, or direct hand-over) | `covered` (`Circle.draw <= Drawable.draw`) |
+| `Drawable` (`Circle` structurally matches `Drawable`, not yet judged by oracle) | `covered` + pending `protocol_match(Circle, Drawable)` |
+| `Drawable` (`Deck` marked `unrelated` in `excluded_bindings`, no explicit witness) | `ruled_out` (`excluded_protocol`) |
 | `Square \| None` (no class inherits both `Square` & `Circle`) | `ruled_out` |
 | Dependency `Base` (read, has no `export`) for `MyModel(Base).export` | `reaches` |
 | Dependency type whose declaration couldn't be read | `unknown` (+ gap) |
 | `Any` | `unknown` |
 
-### 4.3 How obligations arise
+### 4.3 How obligations arise & structural protocol matching
+
+Rather than chasing every indirect dataflow path in a dynamic language (local aliases,
+untyped wrappers, `yield`, container mutations, nested configs), `codalu` combines four
+simple syntactic sources with `calu`'s LLM oracle:
 
 | Source | Rule | Witness |
 |---|---|---|
 | **Inheritance** | Class `X` runs `I.m` and a class later in `X`'s MRO declares `D.m` (project class, dependency class per `R35`, or protocol listed as a base). Includes mixins: `X(Circle, Other)` binds `Circle.draw` to `Other.draw`. | The class definition |
-| **Hand-over (`R36`)** | A value of declared type `T` goes where protocol/interface `P` is expected (call arg, assignment, field, return, standard container element). For every member `m` of `P`, `runs(K, m)` for `T` **and every subclass of `T`** (and transitively for `holds(T)` if `T` is a protocol) is bound to `P.m`. | The hand-over site |
+| **Declared binding (`R36`)** | Caller passes `(T, P)` in `declared_bindings` (from `calu`'s cached LLM oracle verdicts), or code carries an inline binding comment (e.g. `# codalu: implements Drawable`). Binds `T` and all subclasses of `T` to every member of `P`. | `"declared"` or comment location |
+| **Direct hand-over (`R36`)** | High-confidence direct typed use: a value of declared type `T` passed directly into a `P`-typed parameter, annotated assignment, field, return, or dataclass constructor. Binds `T` and its subclasses to `P` (acting as a direct backstop even if `(T, P)` was previously marked `unrelated`). | The hand-over site |
+| **Structural match (`R36`)** | For any named protocol `P` with at least one method, class `C` is a `potential_match` if `C` (via its MRO) defines every required method of `P` with a relaxed-compatible call signature and `(C, P)` is neither already bound nor in `excluded_bindings`. | `"structural"` (pending oracle verdict) |
 | **Convention (`R31`, `R44`)** | `m` is a language-convention special method (`__hash__`, `__eq__`, etc.). | Adapter's convention table |
+
+**Relaxed structural signature matching:** `codalu` intentionally avoids full subtyping
+(return-type covariance/narrowing, generic variance) to stay simple:
+
+- Every required method name of `P` must exist on `C` (or its MRO).
+- Return annotations are ignored (narrowing `list | tuple` to `list` is valid and shouldn't
+  require a type checker).
+- If either `P.m` or `C.m` has `*args` or `**kwargs`, treat the parameters as compatible.
+- Otherwise, `C.m` matches if it can accept `P.m`'s positional argument count and required
+  keyword parameter names (extra optional parameters with defaults on `C.m` are fine).
+- **Exclusions from structural matching:**
+  - **Anonymous `Callable[[...], ...]`:** Has no domain contract and matches hundreds of
+    unrelated functions. Keep `Callable` handled by direct references (§4.1) and selectors
+    (§4.4), not structural matching. (A *named* `Protocol` with `__call__`, like
+    `class Formatter(Protocol): def __call__(...)`, *does* participate in structural matching.)
+  - **Empty / marker protocols** (0 required methods) and **`__getattr__`-only dynamic
+    classes** don't auto-match every class/protocol; they bind only via explicit
+    inheritance, comments, `declared_bindings`, or direct hand-overs.
+
+**Protocol unmatch (`R36`):** When `C` structurally matched `P` in `old` and stops
+matching `P` in `new` (a required method was removed/renamed or its signature changed
+incompatibly), `changes(old, new)` emits a `protocol_unmatch(C, P)` event. If `(C, P)` was
+`bound` (or unjudged), `calu` triggers a focused consistency review (e.g., an agentic
+search checking whether anything still relies on `C` as `P`). If `(C, P)` was already
+cached as `unrelated` and had no explicit witness, `calu` can ignore the unmatch.
 
 Key edge cases:
 
@@ -338,21 +382,11 @@ Key edge cases:
   happen to satisfy `Closeable.close` without restating every requirement in its own
   docstring. A subclass `SubPool.close` checked only against `BasePool.close` could then
   silently violate `Closeable.close`. Binding subclasses directly to `P` closes that gap.
-- **No accidental binding (`R36`).** Two methods named `close` create no obligation.
-  Losing apparent compatibility can warrant a warning. A promise in documentation
-  next to a class, a base or a protocol does bind. Calu reads that prose and can
-  suggest a test that passes a value of the promised type through the interface
-  and asserts the behavior. Codalu indexes the typed use in the test.
-- **Witness lifetime:** A hand-over obligation lasts as long as at least one witness exists.
-  `changes(old, new)` reports obligations that appeared or disappeared. Switching
-  between `compatibility` and `conformance` replaces the old check. If a method
-  disappears while a protocol use remains, report the class as `implementation`
-  with `unresolved_member` naming the required method. A dynamic implementation
-  could still satisfy it.
-- **Unresolved hand-overs:** Passing `Any`/`unknown` into a `P`-typed slot is recorded as
-  an unresolved hand-over under `P` (used by §4.2). Carry that uncertainty through
-  protocol-to-protocol hand-overs too. Stop revisiting a protocol when no new
-  providers or unresolved hand-overs reach it.
+- **Witness lifetime:** A bound obligation lasts as long as at least one explicit witness
+  (inheritance, `declared_bindings`, inline comment, or direct hand-over) exists.
+  `changes(old, new)` reports appeared/disappeared obligations alongside
+  `protocol_matches` and `protocol_unmatches`. If a required method disappears on a bound
+  class, emit both the `protocol_unmatch` and an obligation entry naming `unresolved_member`.
 - **Constructors (`__init__`, `constructor`):** *Not* bound by inheritance — subclasses
   legitimately change constructor signatures. A polymorphic class-value call (`cls(...)` or
   `factory()` with `factory: type[Shape]`) yields `reaches` for `Shape`'s constructor and
@@ -399,18 +433,28 @@ For any obligation on `C.m`, `codalu` can return **selectors** — sites with an
 - units that reference the class object `C` itself (e.g. `register(NightlyTask)`,
   `HANDLERS = [RemoteLoggingComparator]`).
 
-`codalu` returns selectors in two cases:
-1. **Automatically** when the declaration `D.m` has **no documentation at all** (a bare
+`codalu` returns selectors in three cases:
+1. **Always for `__call__` (Operations):** A callable class represents an operation (just
+   like a `Runnable`, `Thread`, or PyTorch `Module`). A function taking an anonymous
+   callable already documents that it invokes whatever callable it was given; the unit
+   that instantiates, passes, returns, or references `C` is responsible for honesty. So
+   for `C.__call__`, `codalu` reports selectors (construction, typed passes/returns/stores,
+   class references, callable decorators `@C`, metaclasses) plus calls on receivers typed
+   as `C`, a subclass, or a bound named `Protocol` (including typed imported globals like
+   `from app.ui import console; console("hi")`). It does **not** scan every anonymous
+   untyped `f(...)` call across the repo.
+2. **Automatically** when the declaration `D.m` has **no documentation at all** (a bare
    signature promises nothing about side effects).
-2. **On request**, after `calu` judges a documented obligation as `open` (remembering that
+3. **On request**, after `calu` judges a documented obligation as `open` (remembering that
    `open` still requires `C.m` to conform to whatever `D.m` *does* promise).
 
 ### 4.5 Implicit syntax, accessors, and overloads
 
-- **Syntactic-form special methods (`R44`):** `__call__`, `__enter__`/`__exit__` (and async
-  variants), attribute hooks (`__getattr__`, etc.), `__await__`, and constructors have no
-  universal behavior contract. Each adapter maps them to the syntax forms that trigger them
-  (e.g. value call `x(...)` for `__call__`), and §4.2 decides by the operand's type.
+- **Syntactic-form special methods (`R44`):** `__enter__`/`__exit__` (and async variants),
+  attribute hooks (`__getattr__`, etc.), `__await__`, and constructors have no universal
+  behavior contract; each adapter maps them to the syntax forms that trigger them, and
+  §4.2 decides by the operand's type. `__call__` follows the Operation rule in §4.4
+  (selectors + typed receivers, no repo-wide scan of untyped calls).
 - **Convention special methods (`R44`):** equality, hashing, ordering, string conversion,
   truthiness, `len`, copying, destructors, indexing, iteration, `in`, arithmetic. `codalu`
   emits a convention obligation and no sites; `calu`'s honesty checkers catch weird behavior
@@ -517,10 +561,11 @@ Deferred until Python tracking is proven, with three fixes baked in from review:
     • import chains, runs(), holds(), receiver types, hand-over witnesses
 ```
 
-- **Hand-over lookup:** Walked on demand from `member -> protocols declaring member ->
-  params/fields/returns of those protocols -> call/assignment sites`. No dedicated
-  hand-over index until measurements show it's slow. If a search hits its budget cap,
-  return partial results + a `coverage_gap`.
+- **Protocol & hand-over lookup:** Keep a lightweight per-view table of named protocols
+  and their required method signatures, matched structurally against project classes on
+  view build (fast: `O(classes × protocols)`). Direct hand-overs check only explicit typed
+  call/assignment/return/dataclass sites — no sprawling indirect dataflow engine. If a
+  search hits its budget cap, return partial results + a `coverage_gap`.
 - **Scope:** `calu` explicitly passes both **analysis scope** (files readable to resolve
   imports/types) and **judgement scope** (files subject to honesty review). A file excluded
   from review can still resolve imports. `codalu` does not infer scope from `.gitignore`,
@@ -556,11 +601,11 @@ process** (`codalu serve`), and **native Rust parsers** per language (`ruff_pyth
 
 | Method | Purpose |
 |---|---|
-| `open`, `view`, `release` | Register checkout (scope + search roots); mint disk or overlay views; free old views. |
-| `changes(old, new)` | Changed/added/removed units (old & new contract parts), changed bindings, obligation diffs. |
-| `impact(old, new, targets)` | Batched sites (4-way answers), obligations, gaps, active limits; selectors on request. |
+| `open`, `view`, `release` | Register checkout (scope, search roots, optional `declared_bindings` and `excluded_bindings`); mint disk or overlay views; free old views. |
+| `changes(old, new)` | Changed/added/removed units (old & new contract parts), changed bindings, obligation diffs, new `protocol_matches`, and `protocol_unmatches`. |
+| `impact(old, new, targets)` | Batched sites (4-way answers), obligations, pending `protocol_matches`, gaps, active limits; selectors on request. |
 | `unit`, `outline`, `types` | Single unit contract/span; file outline; project type list & hierarchy. |
-| `bindings` | Obligations of a unit, or obligations established by a file. |
+| `bindings` | Obligations and structural protocol matches of a unit, or bindings established by a file. |
 | `callees` | Definitions called inside a unit, with their contract parts (§12, item 4). |
 | `lint`, `stats` | Missing-annotation/claim diagnostics; counts by answer & cause, timings, limits. |
 
@@ -601,7 +646,7 @@ cancellations return JSON-RPC errors — never an empty success list.
    |---|---|
    | `upload_key` changes, `sync` untouched | `sync` reviewed — even if `sync` is dead code (`R4`) |
    | Override conforms, then violates base | `covered` with one obligation. Flag the change that broke it, even with hundreds of callers. |
-   | Shape loses accidental compatibility, then someone passes a Shape as a Drawable | No obligation from the name alone. A new use binds the family. A confirmed violation belongs on the edit that introduced the use. |
+   | `Deck` structurally matches `Drawable`, oracle marks it `unrelated`; `Circle` matches `Drawable`, oracle marks it `bound`, then `Circle` deletes `draw` | `Deck` emits one `protocol_match`, then becomes `ruled_out` once in `excluded_bindings`. `Circle` emits one obligation once in `declared_bindings`, then emits `protocol_unmatch(Circle, Drawable)` when `draw` is deleted. |
    | `RemoteLoggingComparator.__call__` sends whole strings instead of lengths | Find `report` via its selector (`select`). `my_sort` stays honest. |
    | `ByLength.__call__` documents and uploads strings | Calu flags the surprising behavior given the class name, even if the class declaration didn't change. |
    | `apply(f, x)` calls its parameter `f` | The parameter name alone cannot justify `ruled_out`. |
@@ -638,6 +683,9 @@ These are accepted boundaries (`R26`, `R29`), not coverage gaps:
 - Until Stage 4: dependency functions that invoke a member on a passed object without either
   declaring a protocol parameter or appearing in the idiom table.
 - A wrong annotation/claim that `calu` reviewed and accepted (`R33`).
+- Anonymous untyped calls (`f(...)`) to a functor's `__call__`: covered via the functor's
+  selectors (where it is constructed, passed, returned, or referenced) and typed calls
+  (§4.4), not by scanning every untyped call in the repo.
 
 ---
 
@@ -674,6 +722,25 @@ in that scope.
    construction through a class value separately.
 6. **Two views (§3).** Calu supplies the last-judged contents, the analysis and
    judgement scopes, and the dependency search roots.
+7. **Python first (2026-12-17, §11).** Get Python sound, fast, refactored, and validated
+   against Calu before continuing work on TypeScript, Rust, PyO3, or other languages.
+8. **Structural protocol matching + LLM oracle (2026-12-17, §4.2, §4.3).** Maintain named
+   protocols' method names and relaxed call signatures; surface unjudged structural
+   matches (`protocol_matches`) for a one-time LLM oracle decision in Calu, accept
+   caller-supplied `declared_bindings` / `excluded_bindings` plus inline binding comments,
+   and emit `protocol_unmatch` when a class stops matching a protocol. Drop `unknown` +
+   `review: false` so every `unknown` goes to an LLM (which Calu can bulk-prefilter with
+   a few lines of context per site). Keep anonymous `Callable` separate from named
+   protocols.
+9. **Core simplification (2026-12-17).** Refactor `codalu-core` to strip accumulated
+   resolver complexity (structured `Site` fields, split candidate generation from
+   classification, per-query memoization, simple direct hand-overs only).
+10. **Operations & selector-first `__call__` (2026-12-17, §4.4, §4.5).** A class with
+    `__call__` is an Operation (like a `Runnable`, `Thread`, or PyTorch `Module`). Functions
+    taking anonymous callables already document that they invoke whatever they're given, so
+    `C.__call__` reports selectors (instantiation, typed pass/return/store, class
+    references, callable decorators, metaclasses) and typed receiver calls — never a
+    repo-wide scan of every anonymous untyped `f(...)` call.
 
 ---
 
@@ -684,9 +751,8 @@ the two-view design, staged implementation, four site answers, lookup rules
 and RPC shapes.
 
 The reviews led us to search both views in `impact`, check conformance under
-`open` and report applicable limits in each reply. They also added transitive
-protocol hand-overs, class-object references as selectors and aliased imports
-as sites.
+`open` and report applicable limits in each reply. They also added class-object
+references as selectors and aliased imports as sites.
 
 The final review clarified the refresh window, both directions of obligation
 checks and the handling of calls through parameters. The owner also asked Calu
@@ -694,5 +760,7 @@ to judge the class name when an object represents an operation (§4.4).
 
 Deliberately dropped from earlier drafts: opaque dependency exclusions, marking base-class
 calls `ruled_out`, treating bare prose words as `unknown` sites, using stale TS ASTs on
-parse errors, transitive per-package attribute scans, and forcing a language server as a
-mandatory Layer 2 before measuring Stage 0–1.
+parse errors, transitive per-package attribute scans, forcing a language server as a
+mandatory Layer 2 before measuring Stage 0–1, chasing indirect protocol hand-overs via
+custom dataflow heuristics, splitting `unknown` into `review: true` vs. `review: false`,
+and scanning every anonymous untyped call in the repo for `__call__`.

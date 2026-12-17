@@ -108,14 +108,18 @@ calu has to know which mandatory contracts apply to a piece of code, and it cons
 dishonest that does not conform. Honesty cannot be restored by changing the third-party
 contract. The code has to change.
 
-R36. **A duck-typed protocol binds by use or promise.** Passing a `Shape` as a
-`Drawable` commits each shape that can arrive there to the contract. A promise in the
-documentation of either type or a base also counts. When only prose records that
-relationship, suggest a unit test that exercises the behavior through the protocol.
-Losing coincidental compatibility can warrant a warning. Without a use or a promise
-it isn't a failure of honesty.
+R36. **Structural protocol matching with an LLM oracle.** Codalu tracks each named
+protocol's required method names and relaxed call signatures (positional arity and
+keyword parameter names, ignoring return-type variance). When a type structurally matches
+a protocol without an explicit relationship (inheritance, direct typed use, or an inline
+binding comment), Calu asks its LLM oracle once whether the type is meant to satisfy that
+protocol (reading the implementation, docstrings, and comments) and caches the verdict
+(`bound` or `unrelated`) rather than reviewing every call site or chasing complex
+indirect dataflow. Codalu accepts explicit caller-supplied bindings (and exclusions) as
+well as inline comment syntax. When a type ceases to match a protocol it previously
+matched, Codalu emits a `protocol_unmatch` event so Calu can run a consistency review.
 
-Honesty is a property of the project. If a change breaks the agreement, flag the edit
+Honesty is a property of the project. If a change breaks a bound agreement, flag the edit
 that broke it once, even if the project uses shapes as drawables in hundreds of places.
 Restoring compatibility or removing all the uses that require it can settle the finding.
 Any independent promises still have to hold.

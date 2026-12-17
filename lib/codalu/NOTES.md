@@ -292,3 +292,35 @@ behavior in one of the shapes breaks the project's agreement. Flag the
 edit that broke it once. There could be hundreds of uses. The project can
 fix the shapes or stop using them as drawables, provided there isn't a
 separate promise that still requires compatibility.
+
+## 2026-12-17, priorities, structural protocol matching, and simplifications
+
+After the second set of independent reviews, the owner set these directions:
+
+- **Python first.** Fix Python soundness, performance, and Calu integration first.
+  Freeze new TypeScript, Rust, and PyO3 feature work until Python works reliably.
+- **Refactor `codalu-core` for simplicity.** Simplicity is a secondary design goal;
+  clean up accumulated complexity in the resolver instead of patching around it.
+- **Structural protocol matching + LLM oracle (superseding indirect hand-over chasing).**
+  Instead of chasing indirect dataflow patterns to guess whether a class is used as a
+  `Protocol`, Codalu maintains each named `Protocol`'s method names and relaxed call
+  signatures (positional arity and keyword parameter names, ignoring return-type variance).
+  When a class structurally matches a protocol without an explicit binding, Calu asks its
+  LLM oracle once (*"Is `Deck` a `Drawable`?"*) and caches `bound` vs. `unrelated`, passing
+  those verdicts back to Codalu. Support explicit caller-supplied bindings and an inline
+  comment syntax for declaring intent directly in code. When a class stops matching a
+  protocol it previously matched, Codalu emits a `protocol_unmatch` event so Calu can run
+  a consistency review. Keep anonymous `Callable` separate from named `Protocol`s.
+- **Every `unknown` goes to an LLM.** Drop the `unknown` + `review: false` split. Calu
+  can speed up large batches of `unknown` sites by bulk-prefiltering them (sending many
+  candidate locations with a few lines of surrounding context to a small model to decide
+  which ones might actually matter).
+- **Callable objects (`__call__`) are Operations — selector-first, no anonymous call scan.**
+  A class implementing `__call__` represents an operation (like a `Runnable`, `Thread`, or
+  PyTorch `Module`). A function that accepts an anonymous callable already has to document
+  that it invokes whatever callable it was given, so the caller that instantiates, passes,
+  or returns the operation by that type is responsible for honesty. When `__call__`
+  changes, Codalu reports selectors (instantiation, typed pass/return/store, class
+  references, callable decorators, metaclasses) and typed receiver calls (including typed
+  imported globals and bound named `Protocol`s) — it does **not** scan every anonymous
+  untyped `f(...)` call across the repo.
