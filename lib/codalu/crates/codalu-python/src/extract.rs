@@ -23,7 +23,7 @@ use ruff_python_ast::{
 };
 use ruff_python_parser::{ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Parse one decoded Python buffer into file-local [`Facts`] without reading
 /// imported files or executing Python.
@@ -64,6 +64,8 @@ pub fn extract(text: &str, stub: bool) -> Facts {
         global_vars: vec![BTreeSet::new()],
         nonlocal_vars: vec![BTreeSet::new()],
         bound_vars: vec![BTreeSet::new()],
+        non_import_locals: vec![BTreeSet::new()],
+        scanned_imports: vec![BTreeMap::new()],
         property_names: BTreeSet::new(),
     };
     if let ast::Mod::Module(m) = parsed.syntax() {
@@ -109,12 +111,16 @@ struct ScopeDeclScanner {
     nonlocals: BTreeSet<String>,
     /// Identifiers lexically bound anywhere in the scanned block (before removing `globals`/`nonlocals`).
     locals: BTreeSet<String>,
+    /// Non-import identifiers bound by definitions, assignments, loops, or patterns in this block.
+    non_import_locals: BTreeSet<String>,
+    /// Pre-scanned import targets keyed by local alias so late-in-block imports resolve cleanly.
+    imports: BTreeMap<String, Vec<String>>,
 }
 
 impl<'a> Visitor<'a> for ScopeDeclScanner {
-    /// Collect `global`/`nonlocal` declarations and local bindings in statements,
-    /// visiting outer expressions of nested `def`/`class` headers without entering
-    /// their bodies.
+    /// Collect `global`/`nonlocal` declarations, pre-scanned imports, and local
+    /// bindings in statements, visiting outer expressions of nested `def`/`class`
+    /// headers without entering their bodies.
     ///
     /// Args:
     /// - `stmt`: Statement in the scanned body or a nested control-flow block.
@@ -134,6 +140,7 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             }
             Stmt::FunctionDef(d) => {
                 self.locals.insert(d.name.to_string());
+                self.non_import_locals.insert(d.name.to_string());
                 for dec in &d.decorator_list {
                     self.visit_decorator(dec);
                 }
@@ -146,6 +153,7 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             }
             Stmt::ClassDef(c) => {
                 self.locals.insert(c.name.to_string());
+                self.non_import_locals.insert(c.name.to_string());
                 for dec in &c.decorator_list {
                     self.visit_decorator(dec);
                 }
@@ -156,19 +164,38 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             }
             Stmt::Import(i) => {
                 for a in &i.names {
-                    let bound = a
+                    let first = a.name.as_str().split('.').next().unwrap();
+                    let (bound, dst) = a
                         .asname
                         .as_ref()
-                        .map_or_else(|| a.name.split('.').next().unwrap(), |n| n.as_str());
+                        .map_or((first, first), |n| (n.as_str(), a.name.as_str()));
                     self.locals.insert(bound.to_owned());
+                    let entry = self.imports.entry(bound.to_owned()).or_default();
+                    if !entry.iter().any(|s| s == dst) {
+                        entry.push(dst.to_owned());
+                    }
                 }
                 return;
             }
             Stmt::ImportFrom(i) => {
+                let module = format!(
+                    "{}{}",
+                    ".".repeat(i.level as usize),
+                    i.module.as_ref().map_or("", |m| m.as_str())
+                );
                 for a in &i.names {
                     if a.name.as_str() != "*" {
-                        self.locals
-                            .insert(a.asname.as_ref().unwrap_or(&a.name).as_str().to_owned());
+                        let bound = a.asname.as_ref().unwrap_or(&a.name).as_str();
+                        let dst = format!(
+                            "{module}{}{}",
+                            if module.ends_with('.') { "" } else { "." },
+                            a.name
+                        );
+                        self.locals.insert(bound.to_owned());
+                        let entry = self.imports.entry(bound.to_owned()).or_default();
+                        if !entry.iter().any(|s| s == &dst) {
+                            entry.push(dst);
+                        }
                     }
                 }
                 return;
@@ -176,17 +203,20 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             Stmt::TypeAlias(a) => {
                 if let Expr::Name(n) = a.name.as_ref() {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
                 return;
             }
             Stmt::Assign(a) => {
                 for t in &a.targets {
                     collect_target_names(t, &mut self.locals);
+                    collect_target_names(t, &mut self.non_import_locals);
                 }
             }
             Stmt::AnnAssign(a) => {
                 if let Expr::Name(n) = a.target.as_ref() {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
                 if let Some(v) = &a.value {
                     self.visit_expr(v);
@@ -196,20 +226,26 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             Stmt::AugAssign(a) => {
                 if let Expr::Name(n) = a.target.as_ref() {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
             }
             Stmt::Delete(d) => {
                 for t in &d.targets {
                     if let Expr::Name(n) = t {
                         self.locals.insert(n.id.to_string());
+                        self.non_import_locals.insert(n.id.to_string());
                     }
                 }
             }
-            Stmt::For(s) => collect_target_names(&s.target, &mut self.locals),
+            Stmt::For(s) => {
+                collect_target_names(&s.target, &mut self.locals);
+                collect_target_names(&s.target, &mut self.non_import_locals);
+            }
             Stmt::With(s) => {
                 for item in &s.items {
                     if let Some(t) = &item.optional_vars {
                         collect_target_names(t, &mut self.locals);
+                        collect_target_names(t, &mut self.non_import_locals);
                     }
                 }
             }
@@ -218,6 +254,7 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
                     let ast::ExceptHandler::ExceptHandler(eh) = h;
                     if let Some(n) = &eh.name {
                         self.locals.insert(n.id.to_string());
+                        self.non_import_locals.insert(n.id.to_string());
                     }
                 }
             }
@@ -246,6 +283,7 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             Expr::Named(named) => {
                 if let Expr::Name(n) = named.target.as_ref() {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
             }
             _ => {}
@@ -262,16 +300,19 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
             Pattern::MatchAs(a) => {
                 if let Some(n) = &a.name {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
             }
             Pattern::MatchMapping(m) => {
                 if let Some(n) = &m.rest {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
             }
             Pattern::MatchStar(s) => {
                 if let Some(n) = &s.name {
                     self.locals.insert(n.id.to_string());
+                    self.non_import_locals.insert(n.id.to_string());
                 }
             }
             _ => {}
@@ -280,33 +321,51 @@ impl<'a> Visitor<'a> for ScopeDeclScanner {
     }
 }
 
-/// Pre-scan a statement block for `global`, `nonlocal`, and local bindings.
+/// Pre-scan a statement block for `global`, `nonlocal`, local bindings, and imports.
 ///
 /// Python applies `global`, `nonlocal`, and local variable bindings across the
 /// entire enclosing function or class body regardless of statement order, while
 /// never leaking across nested `def`, `class`, or `lambda` boundaries.
 /// Collecting them before visiting statements lets [`Collector::binding_target`]
-/// route assignments and multi-level `nonlocal` writes to the right scope.
+/// route assignments and multi-level `nonlocal` writes to the right scope and lets
+/// [`Collector::resolve_dotted_from`] resolve late-in-file imports without losing
+/// shadowing detection for late definitions or assignments.
 ///
 /// Args:
 /// - `stmts`: Statements in the current body.
 /// - `globals`: Set updated with every identifier declared `global` in this scope.
 /// - `nonlocals`: Set updated with every identifier declared `nonlocal` in this scope.
 /// - `locals`: Set updated with every identifier lexically bound in this scope.
+/// - `non_import_locals`: Set updated with non-import bindings in this scope.
+/// - `imports`: Map updated with pre-scanned import destinations in this scope.
 fn collect_scope_decls(
     stmts: &[Stmt],
     globals: &mut BTreeSet<String>,
     nonlocals: &mut BTreeSet<String>,
     locals: &mut BTreeSet<String>,
+    non_import_locals: &mut BTreeSet<String>,
+    imports: &mut BTreeMap<String, Vec<String>>,
 ) {
     let mut scanner = ScopeDeclScanner::default();
     scanner.visit_body(stmts);
     scanner
         .locals
         .retain(|name| !scanner.globals.contains(name) && !scanner.nonlocals.contains(name));
+    scanner
+        .non_import_locals
+        .retain(|name| !scanner.globals.contains(name) && !scanner.nonlocals.contains(name));
     globals.extend(scanner.globals);
     nonlocals.extend(scanner.nonlocals);
     locals.extend(scanner.locals);
+    non_import_locals.extend(scanner.non_import_locals);
+    for (name, targets) in scanner.imports {
+        let entry = imports.entry(name).or_default();
+        for target in targets {
+            if !entry.contains(&target) {
+                entry.push(target);
+            }
+        }
+    }
 }
 
 /// Map a Python literal expression to its qualified builtin type spelling so
@@ -411,6 +470,10 @@ struct Collector<'s> {
     nonlocal_vars: Vec<BTreeSet<String>>,
     /// Per-unit pre-scanned local bindings matching `scope_stack`.
     bound_vars: Vec<BTreeSet<String>>,
+    /// Per-unit pre-scanned non-import bindings matching `scope_stack`.
+    non_import_locals: Vec<BTreeSet<String>>,
+    /// Per-unit pre-scanned import destinations matching `scope_stack`.
+    scanned_imports: Vec<BTreeMap<String, Vec<String>>>,
     /// Class-level `x = property(...)` bindings recognized as properties for `@x.setter`/`@x.deleter`.
     property_names: BTreeSet<String>,
 }
@@ -543,19 +606,28 @@ impl<'s> Collector<'s> {
                 }
             }
         }
+        let mut jump_to_module = false;
         for pos in (0..scope_len).rev() {
+            if jump_to_module && pos > 0 {
+                continue;
+            }
             let idx = self.scope_stack[pos];
             if pos + 1 < scope_len && self.f.units[idx].kind == "class" {
                 continue;
             }
             if pos > 0 && self.global_vars[pos].contains(head) {
+                jump_to_module = true;
                 continue;
             }
             let scope_name = &self.f.units[idx].name;
             let local_key = join(scope_name, head);
             let has_unit = self.f.units.iter().any(|u| u.name == local_key);
             let has_type = self.f.types.contains_key(&local_key);
-            if self.f.imports.contains_key(&local_key) && !has_unit && !has_type {
+            let shadowed_later = self.f.units[idx].kind != "class"
+                && self.non_import_locals[pos].contains(head)
+                && !self.nonlocal_vars[pos].contains(head);
+            if self.f.imports.contains_key(&local_key) && !has_unit && !has_type && !shadowed_later
+            {
                 if let Some(alts) = self.f.alternatives.get(&local_key) {
                     return alts.iter().map(|d| join(d, suffix)).collect();
                 }
@@ -567,7 +639,16 @@ impl<'s> Collector<'s> {
                 return vec![];
             }
             if !has_unit
+                && !has_type
+                && !shadowed_later
+                && let Some(targets) = self.scanned_imports[pos].get(head)
+                && !targets.is_empty()
+            {
+                return targets.iter().map(|d| join(d, suffix)).collect();
+            }
+            if !has_unit
                 && !self.f.imports.contains_key(&local_key)
+                && !self.scanned_imports[pos].contains_key(head)
                 && let Some(branches) = self.f.value_aliases.get(&local_key)
                 && branches.len() == 1
                 && self
@@ -577,7 +658,7 @@ impl<'s> Collector<'s> {
                     .is_none_or(|vals| vals.iter().filter(|t| t.starts_with('=')).count() <= 1)
             {
                 let target = join(&branches[0], suffix);
-                return self.resolve_dotted_from(&target, scope_len, depth + 1);
+                return self.resolve_dotted_from(&target, pos + 1, depth + 1);
             }
             let bound_here = self.f.units[idx].kind != "class"
                 && self.bound_vars[pos].contains(head)
@@ -644,6 +725,64 @@ impl<'s> Collector<'s> {
         }
         (self.name(bare), false)
     }
+    /// Check whether a method's first-parameter annotation (`self` or `cls`) refers
+    /// to `class_name` rather than a foreign type (such as `self: Circle` on a mixin).
+    ///
+    /// Accepts the full file-local class name (`Outer.Inner`), bare class name
+    /// (`Inner`), quoted forward references (`"Box"`), generic instantiations
+    /// (`Box[T]`), `Self`/`typing.Self`, and—for `@classmethod`—`type[...]` /
+    /// `typing.Type[...]` wrappers around any of those.
+    ///
+    /// Args:
+    /// - `first_ty`: Recorded type spelling of the method's first parameter.
+    /// - `class_name`: Enclosing class unit name (`Box` or `Outer.Inner`).
+    /// - `is_classmethod`: `true` when checking a `cls` receiver on a classmethod.
+    /// - `pos`: Index of the method in `self.scope_stack` for resolving `Self`/`Type`.
+    ///
+    /// Returns:
+    /// `true` when `first_ty` names `class_name` (or its class object for `is_classmethod`).
+    fn receiver_matches_class(
+        &self,
+        first_ty: &str,
+        class_name: &str,
+        is_classmethod: bool,
+        pos: usize,
+    ) -> bool {
+        let ty = first_ty.trim().trim_matches(['\'', '"']).trim();
+        let short = class_name.rsplit('.').next().unwrap_or(class_name);
+        let matches_instance = |raw: &str| -> bool {
+            let clean = raw.trim().trim_matches(['\'', '"']).trim();
+            let base = clean.split('[').next().unwrap_or(clean).trim();
+            if base == class_name || base == short {
+                return true;
+            }
+            let syms = self.resolve_dotted_from(base, pos, 0);
+            !syms.is_empty()
+                && syms
+                    .iter()
+                    .all(|s| matches!(s.as_str(), "typing.Self" | "typing_extensions.Self"))
+        };
+        if !is_classmethod {
+            return matches_instance(ty);
+        }
+        if let Some((outer, rest)) = ty.split_once('[')
+            && let Some(inner) = rest.strip_suffix(']')
+        {
+            let outer = outer.trim();
+            let syms = self.resolve_dotted_from(outer, pos, 0);
+            if !syms.is_empty()
+                && syms.iter().all(|s| {
+                    matches!(
+                        s.as_str(),
+                        "builtins.type" | "typing.Type" | "typing_extensions.Type"
+                    )
+                })
+            {
+                return matches_instance(inner);
+            }
+        }
+        matches_instance(ty)
+    }
     /// Resolve `self.<field>` or `cls.<field>` to the owning enclosing class field key
     /// when inside a class method, `@classmethod`, or nested function inside one.
     ///
@@ -684,32 +823,31 @@ impl<'s> Collector<'s> {
             let parent_unit = &self.f.units[parent_idx];
             if parent_unit.kind == "class" {
                 let is_static = unit.decorators.iter().any(|dec| {
-                    self.resolve_dotted_from(dec, pos, 0)
-                        .iter()
-                        .any(|s| s == "builtins.staticmethod")
+                    let syms = self.resolve_dotted_from(dec, pos, 0);
+                    !syms.is_empty() && syms.iter().all(|s| s == "builtins.staticmethod")
                 });
-                if is_static {
-                    if unit.params.iter().any(|(p, _)| p == base_name) {
+                if !is_static {
+                    let is_classmethod = unit.decorators.iter().any(|dec| {
+                        let syms = self.resolve_dotted_from(dec, pos, 0);
+                        !syms.is_empty() && syms.iter().all(|s| s == "builtins.classmethod")
+                    }) || matches!(
+                        unit.name.rsplit('.').next().unwrap_or(""),
+                        "__new__" | "__init_subclass__" | "__class_getitem__"
+                    );
+                    if let Some((first_param, first_ty)) = unit.params.first()
+                        && first_param == base_name
+                        && (base_name == "self" || is_classmethod)
+                    {
+                        if self.receiver_matches_class(
+                            first_ty,
+                            &parent_unit.name,
+                            is_classmethod,
+                            pos,
+                        ) {
+                            return Some(join(&parent_unit.name, attr.attr.as_str()));
+                        }
                         return None;
                     }
-                    continue;
-                }
-                let is_classmethod = unit.decorators.iter().any(|dec| {
-                    self.resolve_dotted_from(dec, pos, 0)
-                        .iter()
-                        .any(|s| s == "builtins.classmethod")
-                }) || matches!(
-                    unit.name.rsplit('.').next().unwrap_or(""),
-                    "__new__" | "__init_subclass__" | "__class_getitem__"
-                );
-                if let Some((first_param, first_ty)) = unit.params.first()
-                    && first_param == base_name
-                    && (base_name == "self" || is_classmethod)
-                {
-                    if first_ty == &parent_unit.name {
-                        return Some(join(&parent_unit.name, attr.attr.as_str()));
-                    }
-                    return None;
                 }
             }
             if unit.params.iter().any(|(p, _)| p == base_name)
@@ -833,12 +971,14 @@ impl<'s> Collector<'s> {
             self.f.units[self.scope].doc = s.value.to_str().into();
             start = 1;
         }
-        if let (Some(g), Some(n), Some(b)) = (
+        if let (Some(g), Some(n), Some(b), Some(ni), Some(imp)) = (
             self.global_vars.last_mut(),
             self.nonlocal_vars.last_mut(),
             self.bound_vars.last_mut(),
+            self.non_import_locals.last_mut(),
+            self.scanned_imports.last_mut(),
         ) {
-            collect_scope_decls(&body[start..], g, n, b);
+            collect_scope_decls(&body[start..], g, n, b, ni, imp);
         }
         self.visit_body(&body[start..]);
     }
@@ -948,11 +1088,15 @@ impl<'s> Collector<'s> {
         self.global_vars.push(BTreeSet::new());
         self.nonlocal_vars.push(BTreeSet::new());
         self.bound_vars.push(BTreeSet::new());
+        self.non_import_locals.push(BTreeSet::new());
+        self.scanned_imports.push(BTreeMap::new());
         self.body(body);
         self.scope_stack.pop();
         self.global_vars.pop();
         self.nonlocal_vars.pop();
         self.bound_vars.pop();
+        self.non_import_locals.pop();
+        self.scanned_imports.pop();
         (self.scope, self.owner) = parent;
     }
     /// Record PEP 695 inline `TypeVar` upper bounds (`def f[T: Bound]`,
@@ -1038,33 +1182,40 @@ impl<'s> Collector<'s> {
                 if rhs.len() >= sp + after {
                     for (i, el) in elts.iter().enumerate() {
                         if i < sp {
-                            self.unpack(el, Some(&rhs[i]), self.src(&rhs[i]));
+                            self.unpack(el, Some(&rhs[i]), &self.access(&rhs[i]));
                         } else if i == sp {
                             if let Expr::Starred(s) = el {
                                 let mid = &rhs[sp..rhs.len() - after];
-                                let slice_expr = if mid.is_empty() {
-                                    "list[?]".to_owned()
+                                if mid.is_empty() {
+                                    if let Some((key, taint_unknown)) =
+                                        self.target_binding(&s.value, false)
+                                    {
+                                        if taint_unknown {
+                                            self.f.bind(key.clone(), "?".into());
+                                        }
+                                        self.f.bind(key, "list[?]".into());
+                                    }
                                 } else {
-                                    format!(
+                                    let slice_expr = format!(
                                         "[{}]",
                                         mid.iter()
-                                            .map(|e| self.src(e))
+                                            .map(|e| self.access(e))
                                             .collect::<Vec<_>>()
                                             .join(", ")
-                                    )
-                                };
-                                self.unpack(&s.value, None, &slice_expr);
+                                    );
+                                    self.unpack(&s.value, None, &slice_expr);
+                                }
                             }
                         } else {
                             let rhs_idx = rhs.len() - (elts.len() - i);
-                            self.unpack(el, Some(&rhs[rhs_idx]), self.src(&rhs[rhs_idx]));
+                            self.unpack(el, Some(&rhs[rhs_idx]), &self.access(&rhs[rhs_idx]));
                         }
                     }
                     return;
                 }
             } else if rhs.len() == elts.len() {
                 for (el, r) in elts.iter().zip(rhs.iter()) {
-                    self.unpack(el, Some(r), self.src(r));
+                    self.unpack(el, Some(r), &self.access(r));
                 }
                 return;
             }
@@ -1137,10 +1288,7 @@ impl<'s> Collector<'s> {
         };
         let mut default = value.map(|v| self.src(v).to_owned());
         if let Some(Expr::Call(call)) = value
-            && self
-                .resolve_symbol(&call.func)
-                .iter()
-                .any(|s| s == "dataclasses.field")
+            && self.resolves_to(&call.func, &["dataclasses.field"])
         {
             default = None;
             for keyword in &call.arguments.keywords {
@@ -1163,18 +1311,21 @@ impl<'s> Collector<'s> {
         default
     }
 
-    /// Check whether `expr` resolves to any canonical symbol in `targets`.
+    /// Check whether every resolved candidate of `expr` matches a canonical symbol in `targets`.
+    ///
+    /// Requiring all candidates to match prevents conditional imports
+    /// (`if cond: from typing import cast else: from other import cast`) from
+    /// being unsoundly treated as guaranteed built-ins.
     ///
     /// Args:
     /// - `expr`: Identifier or attribute expression to resolve.
     /// - `targets`: Canonical target symbol names (`"typing.cast"`, etc.).
     ///
     /// Returns:
-    /// `true` when any resolved candidate of `expr` matches an entry in `targets`.
+    /// `true` when `expr` resolves to at least one candidate and every candidate is in `targets`.
     fn resolves_to(&self, expr: &Expr, targets: &[&str]) -> bool {
-        self.resolve_symbol(expr)
-            .iter()
-            .any(|s| targets.contains(&s.as_str()))
+        let syms = self.resolve_symbol(expr);
+        !syms.is_empty() && syms.iter().all(|s| targets.contains(&s.as_str()))
     }
     /// Emit `SiteKind::Lookup` for a dot-free string literal attribute argument, or
     /// `LintKind::DynamicLookup` when the attribute expression is missing or non-literal.
@@ -1211,26 +1362,6 @@ impl<'s> Collector<'s> {
                 .map(|k| &k.value)
         })
     }
-    /// Record an explicit `typing.cast(T, x)` expression binding and type claim if not
-    /// already claimed at the same type-argument byte offset.
-    ///
-    /// Args:
-    /// - `call_expr`: Complete `Expr::Call` AST node.
-    /// - `call`: Inner `ExprCall` payload of `call_expr`.
-    fn record_cast_expr(&mut self, call_expr: &Expr, call: &ast::ExprCall) {
-        if !self.resolves_to(&call.func, &["typing.cast", "typing_extensions.cast"]) {
-            return;
-        }
-        let Some(ty) = Self::cast_type_arg(call) else {
-            return;
-        };
-        let cast_key = self.name(self.src(call_expr));
-        self.f.bind(cast_key.clone(), self.type_expr_text(ty));
-        let ty_start = ty.start().to_u32();
-        if !self.f.claims.values().any(|&pos| pos == ty_start) {
-            self.f.claims.insert(cast_key, ty_start);
-        }
-    }
     /// Follow simple same-file `value_aliases` for a dotted expression (`alias.prop`).
     ///
     /// Args:
@@ -1259,23 +1390,23 @@ impl<'s> Collector<'s> {
         dotted.to_owned()
     }
     /// Check whether a decorator base (`prop` in `@prop.setter`) refers to a property
-    /// unit or functional `property(...)` binding in this file or an imported base class.
+    /// unit or functional `property(...)` binding defined in this file.
     ///
-    /// Never matches non-property objects like `@router.setter` or methods whose unit
-    /// kind is `"method"`/`"function"`.
+    /// Cross-file and inherited `@Base.prop.setter` descriptors are resolved post-link
+    /// in `codalu-core` once the class hierarchy is known, so this method never guesses
+    /// based on whether the base happens to be an imported object (avoiding false
+    /// positives like `@api.handler.setter`).
     ///
     /// Args:
     /// - `base`: Base expression before `.setter` / `.deleter` / `.getter`.
-    /// - `method_name`: Bare name of the decorated method.
     ///
     /// Returns:
-    /// `true` when `base` refers to a known or imported base property descriptor.
-    fn is_property_ref(&self, base: &Expr, method_name: &str) -> bool {
+    /// `true` when `base` refers to a known same-file property descriptor.
+    fn is_property_ref(&self, base: &Expr) -> bool {
         let Some(raw) = self.dotted_path(base) else {
             return false;
         };
         let path = self.expand_local_alias(&raw, 0);
-        let mut matched_local_unit = false;
         for pos in (0..self.scope_stack.len()).rev() {
             let idx = self.scope_stack[pos];
             if pos + 1 < self.scope_stack.len() && self.f.units[idx].kind == "class" {
@@ -1287,67 +1418,66 @@ impl<'s> Collector<'s> {
             }
             let prefix = format!("{candidate}#");
             for u in &self.f.units {
-                if u.name == candidate || u.name.starts_with(&prefix) {
-                    matched_local_unit = true;
-                    if matches!(u.kind, "get" | "set" | "delete") {
-                        return true;
-                    }
+                if (u.name == candidate || u.name.starts_with(&prefix))
+                    && matches!(u.kind, "get" | "set" | "delete")
+                {
+                    return true;
                 }
             }
-        }
-        if matched_local_unit {
-            return false;
-        }
-        if let Expr::Attribute(inner) = base
-            && inner.attr.as_str() == method_name
-            && let Some(owner_path) = self.dotted_path(&inner.value)
-        {
-            let head = owner_path.split('.').next().unwrap_or("");
-            let is_imported = (0..self.scope_stack.len()).rev().any(|pos| {
-                let idx = self.scope_stack[pos];
-                if pos + 1 < self.scope_stack.len() && self.f.units[idx].kind == "class" {
-                    return false;
-                }
-                let local_key = join(&self.f.units[idx].name, head);
-                self.f.imports.contains_key(&local_key)
-                    && !self.f.units.iter().any(|u| u.name == local_key)
-                    && !self.f.types.contains_key(&local_key)
-            });
-            return is_imported;
         }
         false
     }
     /// Classify a function or method decorator expression via import resolution and
     /// property-accessor inspection.
     ///
+    /// Requires all resolved candidates of `dec_expr` to agree on the same role so
+    /// conditional imports cannot misclassify an unknown decorator.
+    ///
     /// Args:
     /// - `dec_expr`: Callee expression of `@dec(...)` or bare decorator expression `@dec`.
-    /// - `method_name`: Bare name of the decorated function or method.
     ///
     /// Returns:
     /// Resolved [`DecoratorRole`] controlling unit kind and signature preservation.
-    fn classify_decorator(&self, dec_expr: &Expr, method_name: &str) -> DecoratorRole {
-        for sym in self.resolve_symbol(dec_expr) {
-            match sym.as_str() {
-                "builtins.property" => return DecoratorRole::Property,
-                "functools.cached_property" => return DecoratorRole::CachedProperty,
-                "builtins.staticmethod" => return DecoratorRole::StaticMethod,
-                "builtins.classmethod" => return DecoratorRole::ClassMethod,
-                "typing.overload" | "typing_extensions.overload" => {
-                    return DecoratorRole::Overload;
+    fn classify_decorator(&self, dec_expr: &Expr) -> DecoratorRole {
+        let syms = self.resolve_symbol(dec_expr);
+        if !syms.is_empty() {
+            let mut agreed: Option<DecoratorRole> = None;
+            let mut all_match = true;
+            for sym in &syms {
+                let role = match sym.as_str() {
+                    "builtins.property" => DecoratorRole::Property,
+                    "functools.cached_property" => DecoratorRole::CachedProperty,
+                    "builtins.staticmethod" => DecoratorRole::StaticMethod,
+                    "builtins.classmethod" => DecoratorRole::ClassMethod,
+                    "typing.overload" | "typing_extensions.overload" => DecoratorRole::Overload,
+                    "abc.abstractmethod"
+                    | "typing.override"
+                    | "typing_extensions.override"
+                    | "typing.final"
+                    | "typing_extensions.final"
+                    | "functools.lru_cache"
+                    | "functools.cache" => DecoratorRole::SignaturePreserving,
+                    _ => {
+                        all_match = false;
+                        break;
+                    }
+                };
+                if let Some(prev) = agreed
+                    && prev != role
+                {
+                    all_match = false;
+                    break;
                 }
-                "abc.abstractmethod"
-                | "typing.override"
-                | "typing_extensions.override"
-                | "functools.lru_cache"
-                | "functools.cache" => return DecoratorRole::SignaturePreserving,
-                _ => {}
+                agreed = Some(role);
+            }
+            if all_match && let Some(role) = agreed {
+                return role;
             }
         }
         if self.f.units[self.scope].kind == "class"
             && let Expr::Attribute(attr) = dec_expr
             && matches!(attr.attr.as_str(), "getter" | "setter" | "deleter")
-            && self.is_property_ref(&attr.value, method_name)
+            && self.is_property_ref(&attr.value)
         {
             return match attr.attr.as_str() {
                 "getter" => DecoratorRole::PropertyGetter,
@@ -1451,7 +1581,7 @@ impl<'s> Collector<'s> {
                 for p in &seq.patterns {
                     self.visit_match_pattern(p, None);
                 }
-                vec![]
+                vec!["?".into()]
             }
             Pattern::MatchMapping(map) => {
                 for p in &map.patterns {
@@ -1461,16 +1591,16 @@ impl<'s> Collector<'s> {
                     let (key, _) = self.binding_target(rest.as_str());
                     self.f.bind(key, "?".into());
                 }
-                vec![]
+                vec!["?".into()]
             }
             Pattern::MatchStar(star) => {
                 if let Some(name) = &star.name {
                     let (key, _) = self.binding_target(name.as_str());
                     self.f.bind(key, "list[?]".into());
                 }
-                vec![]
+                vec!["list[?]".into()]
             }
-            _ => vec![],
+            _ => vec!["?".into()],
         }
     }
 
@@ -1520,21 +1650,21 @@ impl<'s> Collector<'s> {
                     val_expr,
                     Expr::Name(_) | Expr::Attribute(_) | Expr::Subscript(_)
                 ) {
-                    self.bind_value(key, false, self.src(val_expr), None);
+                    self.bind_value(key, false, &self.access(val_expr), None);
                 }
             }
             return;
         }
         if matches!(t, Expr::Tuple(_) | Expr::List(_)) {
             if let Some(v) = value {
-                self.unpack(t, Some(v), self.src(v));
+                self.unpack(t, Some(v), &self.access(v));
             }
             return;
         }
         let Some((key, taint_unknown)) = self.target_binding(t, walrus) else {
             return;
         };
-        let source = value.map(|e| self.src(e));
+        let source = value.map(|e| self.access(e));
         if self.scope == 0
             && !walrus
             && self.local_stack.is_empty()
@@ -1598,14 +1728,14 @@ impl<'s> Collector<'s> {
             {
                 self.constructor_field(self.src(t), self.src(a), value)
             } else {
-                source.map(str::to_owned)
+                source.clone()
             };
             if let Some(v) = initial {
                 self.f.claims.insert(key.clone(), a.start().to_u32());
                 self.site(t, SiteKind::Assign, &v, vec![self.src(a).into()]);
             }
         }
-        if let Some(v) = source {
+        if let Some(v) = source.as_deref() {
             if annotation.is_none()
                 || matches!(value, Some(Expr::Call(call)) if self.access(call.func.as_ref()).rsplit('.').next().is_some_and(|s| s.starts_with(char::is_uppercase)))
             {
@@ -1621,10 +1751,7 @@ impl<'s> Collector<'s> {
                 && self.f.units[self.scope].kind == "class"
                 && matches!(t, Expr::Name(_))
                 && let Some(Expr::Call(call)) = value
-                && self
-                    .resolve_symbol(&call.func)
-                    .iter()
-                    .any(|s| s == "builtins.property")
+                && self.resolves_to(&call.func, &["builtins.property"])
             {
                 self.property_names.insert(key.clone());
             }
@@ -1754,7 +1881,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         expr => expr,
                     };
                     let decorator = self.access(dec_expr);
-                    let role = self.classify_decorator(dec_expr, d.name.as_str());
+                    let role = self.classify_decorator(dec_expr);
                     match role {
                         DecoratorRole::Property
                         | DecoratorRole::CachedProperty
@@ -1805,7 +1932,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         {
                             self.f.units[self.scope].name.clone()
                         } else {
-                            self.src(a).to_string()
+                            self.type_expr_text(a)
                         }
                     } else if is_implicit_receiver {
                         self.f.units[self.scope].name.clone()
@@ -2161,10 +2288,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
             }
             Expr::Named(named) => {
                 self.assign(&named.target, None, Some(&named.value), true);
-                if let Expr::Name(n) = named.target.as_ref() {
-                    let expr_key = self.name(text);
-                    self.bind_value(expr_key, false, n.id.as_str(), None);
-                }
+                let expr_key = self.name(text);
+                let val_str = self.access(&named.value);
+                self.bind_value(expr_key, false, &val_str, literal_type(&named.value));
             }
             Expr::Call(c) => {
                 let spelling = self.access(&c.func);
@@ -2177,7 +2303,6 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .chain(c.arguments.keywords.iter().map(|k| self.src(k).into()))
                     .collect();
                 self.site(e, SiteKind::Call, fun, args);
-                self.record_cast_expr(e, c);
                 if let Expr::Subscript(subscript) = c.func.as_ref() {
                     // Queue[str]() and handlers[key]() have the same syntax.
                     // Index the base so a class lookup can find the first one.
@@ -2191,22 +2316,30 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     self.f.indexed_calls.push((index, base));
                 }
                 let resolved = self.resolve_symbol(&c.func);
-                if resolved.iter().any(|s| s == "builtins.isinstance")
+                if !resolved.is_empty()
+                    && resolved.iter().all(|s| s == "builtins.isinstance")
                     && let [value, ty] = c.arguments.args.as_slice()
                 {
                     let subject = self.access(value);
                     self.record_guard_types(&subject, ty);
                 }
-                let is_attr_builtin = matches!(
-                    fun.rsplit('.').next(),
-                    Some("getattr" | "setattr" | "hasattr" | "delattr")
-                );
+                let is_attr_builtin =
+                    resolved.iter().any(|s| {
+                        matches!(
+                            s.as_str(),
+                            "builtins.getattr"
+                                | "builtins.setattr"
+                                | "builtins.hasattr"
+                                | "builtins.delattr"
+                        )
+                    }) || matches!(fun.rsplit('.').next(), Some("setattr" | "delattr"));
                 let is_patch_object = resolved.iter().any(|s| {
                     matches!(
                         s.as_str(),
                         "unittest.mock.patch.object" | "mock.patch.object"
                     )
-                });
+                }) || fun == "patch.object"
+                    || fun.ends_with(".patch.object");
                 if is_attr_builtin || is_patch_object {
                     let attr_expr = c.arguments.args.get(1).or_else(|| {
                         let kw_name = if is_patch_object { "attribute" } else { "name" };
