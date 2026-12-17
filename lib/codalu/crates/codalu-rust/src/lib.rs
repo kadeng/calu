@@ -18,7 +18,6 @@
 
 mod attributes;
 mod pyo3;
-mod traits;
 
 use codalu_core::{Access, Facts, ImplBlock, Scope, SiteKind, Unit, join};
 use proc_macro2::{Span, TokenTree};
@@ -70,18 +69,18 @@ pub fn check(source: &str) -> Result<usize, (u32, String)> {
 
 /// Parse a single Rust file and extract its file-local [`Facts`].
 ///
-/// After walking the AST with `Collector`, runs three file-level post-passes
-/// so item order within the file does not matter:
+/// After walking the AST with `Collector`, runs two file-level post-passes so
+/// item order within the file does not matter:
 /// 1. `pyo3::constructors`: rewrites same-file `#[new]` constructors to use
 ///    their `#[pyclass]`'s exported Python name (cross-file renames are
 ///    resolved later in `codalu-core`).
-/// 2. `traits::contracts`: classifies explicit trait method implementations into
-///    `Unit::convention` or `Facts::external_contracts` using the file's
-///    complete set of local definitions and `use` imports.
-/// 3. Local `impl_blocks` fold-in: attaches same-file non-blanket
+/// 2. Local `impl_blocks` fold-in: attaches same-file non-blanket
 ///    `impl Trait for Type` contracts onto `unit.bases` and drops resolved
 ///    same-file concrete `impl` blocks, leaving cross-file and bounded blanket
-///    blocks in `Facts::impl_blocks` for whole-view linking.
+///    blocks in `Facts::impl_blocks` for whole-view linking. Standard-library
+///    and external Rust trait contracts are classified post-link in
+///    `codalu-core` from `Facts::impl_traits` so cross-file re-exports and
+///    shadowing resolve accurately.
 ///
 /// If `syn::parse_file` fails, returns [`Facts::broken`] (word-level fallback
 /// hits and a coverage gap). Byte offsets are cast to `u32`, so `source` must
@@ -106,12 +105,10 @@ pub fn extract(source: &str) -> Facts {
         class: String::new(),
         contract: None,
         python_methods: false,
-        implementations: vec![],
         impl_generics: None,
     };
     c.visit_file(&file);
     pyo3::constructors(&mut c.f);
-    traits::contracts(&mut c.f, c.implementations);
     let local: BTreeMap<_, _> =
         c.f.units
             .iter()
@@ -161,8 +158,6 @@ struct Collector<'s> {
     contract: Option<String>,
     /// `true` while visiting items directly inside a `#[pymethods]` impl block.
     python_methods: bool,
-    /// Deferred `(unit_index, inline_module, raw_trait)` entries for `traits::contracts`.
-    implementations: Vec<(usize, String, String)>,
     /// Generics of the enclosing `impl` block so methods inherit its type bounds.
     impl_generics: Option<ast::Generics>,
 }
@@ -267,22 +262,25 @@ fn unwrap_type(mut t: &Type) -> &Type {
 }
 
 /// Extract the inner element `Type` when matching `Some(x)` against
-/// `Option<T>` or `Ok(x)` against `Result<T, E>` in a typed pattern.
+/// `Option<T>`, `Ok(x)` against `Result<T, E>`, or `Err(e)` against
+/// `Result<T, E>` in a typed pattern.
 ///
 /// Args:
-/// - `ts`: Tuple-struct pattern (`Some(...)` or `Ok(...)`).
+/// - `ts`: Tuple-struct pattern (`Some(...)`, `Ok(...)`, or `Err(...)`).
 /// - `ty`: Unwrapped type annotation paired with `ts`.
 ///
 /// Returns:
-/// First generic type argument `T` when the outer type and variant match, or `None`.
+/// Matching generic type argument (`T` for `Some`/`Ok`, `E` for `Err`) when the
+/// outer type and variant match, or `None`.
 fn unwrap_option_result_type<'t>(ts: &ast::PatTupleStruct, ty: &'t Type) -> Option<&'t Type> {
     if ts.elems.len() != 1 || matches!(ts.elems[0], Pat::Rest(_)) || is_rest_ident(&ts.elems[0]) {
         return None;
     }
     let variant = ts.path.segments.last().map(|s| id(&s.ident))?;
-    let expected_type = match variant.as_str() {
-        "Some" => "Option",
-        "Ok" => "Result",
+    let (expected_type, arg_index) = match variant.as_str() {
+        "Some" => ("Option", 0),
+        "Ok" => ("Result", 0),
+        "Err" => ("Result", 1),
         _ => return None,
     };
     let Type::Path(tp) = ty else {
@@ -295,10 +293,13 @@ fn unwrap_option_result_type<'t>(ts: &ast::PatTupleStruct, ty: &'t Type) -> Opti
     let ast::PathArguments::AngleBracketed(args) = &seg.arguments else {
         return None;
     };
-    args.args.iter().find_map(|arg| match arg {
-        ast::GenericArgument::Type(inner) => Some(inner),
-        _ => None,
-    })
+    args.args
+        .iter()
+        .filter_map(|arg| match arg {
+            ast::GenericArgument::Type(inner) => Some(inner),
+            _ => None,
+        })
+        .nth(arg_index)
 }
 
 impl<'s> Collector<'s> {
@@ -562,6 +563,10 @@ impl<'s> Collector<'s> {
     /// Sanitize an arbitrary Rust `Type` into an identifier-safe tag containing
     /// only ASCII alphanumerics and underscores for synthetic `impl` target names.
     ///
+    /// Includes array lengths, `const`/`mut` pointer qualifiers, function-pointer
+    /// parameter/return tags, and `dyn` trait bounds so distinct non-path `impl`
+    /// targets receive deterministic, collision-free tags.
+    ///
     /// Args:
     /// - `t`: Rust type node to summarize.
     ///
@@ -576,7 +581,11 @@ impl<'s> Collector<'s> {
         match unwrap_type(t) {
             Type::Path(p) => clean(&self.path(&p.path)),
             Type::Slice(s) => format!("slice_{}", self.type_tag(&s.elem)),
-            Type::Array(a) => format!("array_{}", self.type_tag(&a.elem)),
+            Type::Array(a) => format!(
+                "array_{}_{}",
+                self.type_tag(&a.elem),
+                clean(self.src(a.len.span()))
+            ),
             Type::Tuple(t) if t.elems.is_empty() => "unit".into(),
             Type::Tuple(t) => format!(
                 "tuple_{}",
@@ -586,11 +595,39 @@ impl<'s> Collector<'s> {
                     .collect::<Vec<_>>()
                     .join("_")
             ),
-            Type::TraitObject(_) => "dyn".into(),
-            Type::BareFn(_) => "fn".into(),
-            Type::Ptr(p) => format!("ptr_{}", self.type_tag(&p.elem)),
+            Type::TraitObject(t) => {
+                let bounds = self.bounds(&t.bounds);
+                if bounds.is_empty() {
+                    "dyn".into()
+                } else {
+                    format!("dyn_{}", bounds.join("_").replace('.', "_"))
+                }
+            }
+            Type::BareFn(f) => {
+                let inputs = f
+                    .inputs
+                    .iter()
+                    .map(|a| self.type_tag(&a.ty))
+                    .collect::<Vec<_>>()
+                    .join("_");
+                let ret = match &f.output {
+                    ast::ReturnType::Default => "unit".into(),
+                    ast::ReturnType::Type(_, r) => self.type_tag(r),
+                };
+                format!("fn_{inputs}_ret_{ret}")
+            }
+            Type::Ptr(p) => format!(
+                "ptr_{}_{}",
+                if p.mutability.is_some() {
+                    "mut"
+                } else {
+                    "const"
+                },
+                self.type_tag(&p.elem)
+            ),
             Type::Never(_) => "never".into(),
-            _ => "other".into(),
+            Type::Macro(m) => format!("macro_{}", path_name(&m.mac.path).replace('.', "_")),
+            _ => "impl".into(),
         }
     }
 
@@ -607,32 +644,7 @@ impl<'s> Collector<'s> {
     /// Returns:
     /// Synthetic receiver identifier starting with `@`.
     fn non_path_impl_target(&self, t: &Type) -> String {
-        match self.unwrap_impl_type(t) {
-            Type::Slice(s) => format!("@slice_{}", self.type_tag(&s.elem)),
-            Type::Array(a) => format!("@array_{}", self.type_tag(&a.elem)),
-            Type::Tuple(t) if t.elems.is_empty() => "@unit".into(),
-            Type::Tuple(t) => format!(
-                "@tuple_{}",
-                t.elems
-                    .iter()
-                    .map(|e| self.type_tag(e))
-                    .collect::<Vec<_>>()
-                    .join("_")
-            ),
-            Type::TraitObject(t) => {
-                let bounds = self.bounds(&t.bounds);
-                if bounds.is_empty() {
-                    "@dyn".into()
-                } else {
-                    format!("@dyn_{}", bounds.join("_").replace('.', "_"))
-                }
-            }
-            Type::BareFn(_) => "@fn".into(),
-            Type::Ptr(p) => format!("@ptr_{}", self.type_tag(&p.elem)),
-            Type::Never(_) => "@never".into(),
-            Type::Macro(m) => format!("@macro_{}", path_name(&m.mac.path).replace('.', "_")),
-            _ => "@impl".into(),
-        }
+        format!("@{}", self.type_tag(self.unwrap_impl_type(t)))
     }
 
     /// Extract a plain non-generic path string from a `type` alias RHS when
@@ -759,15 +771,15 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Register a review unit in `self.f`, queue trait-impl metadata for
-    /// `traits::contracts`, and extract any PyO3 export metadata via
+    /// Register a review unit in `self.f`, record any trait-impl metadata in
+    /// `Facts::impl_traits`, and extract any PyO3 export metadata via
     /// `pyo3::record`.
     ///
-    /// For `"method"` units inside an `impl Trait for Type` block, inserts the
-    /// raw trait path into `self.f.impl_traits` and pushes `(index, module,
-    /// contract)` onto `self.implementations` so `traits::contracts` can
-    /// classify it after all imports in the file are seen. Panics if `span` or
-    /// `end` are out of bounds, inverted, or not valid UTF-8 boundaries.
+    /// For `"method"` units inside an `impl Trait for Type` block, inserts
+    /// `(enclosing_scope, raw_trait)` into `self.f.impl_traits` so `codalu-core`
+    /// can resolve project traits and classify standard/external trait contracts
+    /// post-link. Panics if `span` or `end` are out of bounds, inverted, or not
+    /// valid UTF-8 boundaries.
     ///
     /// Args:
     /// - `span`: Full byte span of the declaration in `self.source`.
@@ -807,11 +819,10 @@ impl<'s> Collector<'s> {
             && let Some(contract) = &self.contract
         {
             let unit_name = self.f.units[index].name.clone();
+            let scope = self.f.scope_name(self.scope).to_owned();
             self.f
                 .impl_traits
-                .insert(unit_name, (self.module.clone(), contract.clone()));
-            self.implementations
-                .push((index, self.module.clone(), contract.clone()));
+                .insert(unit_name, (scope, contract.clone()));
         }
         pyo3::record(&mut self.f, index, attrs, self.python_methods);
         index
@@ -875,7 +886,7 @@ impl<'s> Collector<'s> {
                             name
                         }
                         other => {
-                            self.bind_typed_pattern(other, &v.ty);
+                            self.bind_typed_pattern(other, &v.ty, None);
                             self.src(other.span()).to_owned()
                         }
                     };
@@ -956,81 +967,17 @@ impl<'s> Collector<'s> {
         );
     }
 
-    /// Return the inner argument of a standard smart-pointer constructor
-    /// (`Box::new(x)`, `Arc::new(x)`, `Rc::new(x)`, `Pin::new(x)`) when the
-    /// wrapper type is not locally shadowed by a project type or import.
-    ///
-    /// Args:
-    /// - `c`: Parsed function call expression.
-    ///
-    /// Returns:
-    /// The wrapped inner argument expression when `c` constructs a standard
-    /// smart pointer, or `None` otherwise.
-    fn smart_pointer_new_arg<'a>(&self, c: &'a ast::ExprCall) -> Option<&'a Expr> {
-        if c.args.len() != 1 {
-            return None;
-        }
-        let Expr::Path(p) = c.func.as_ref() else {
-            return None;
-        };
-        if p.qself.is_some() {
-            return None;
-        }
-        let segments: Vec<String> = p.path.segments.iter().map(|s| id(&s.ident)).collect();
-        if segments.last().map(String::as_str) != Some("new") || segments.len() < 2 {
-            return None;
-        }
-        let wrapper = &segments[segments.len() - 2];
-        let std_qualified = segments.len() > 2
-            && matches!(segments[0].as_str(), "std" | "alloc" | "core")
-            && matches!(wrapper.as_str(), "Box" | "Arc" | "Rc" | "Pin");
-        if std_qualified {
-            return Some(&c.args[0]);
-        }
-        if segments.len() != 2 {
-            return None;
-        }
-        let is_local_class = |scope_name: &str| {
-            self.f
-                .units
-                .iter()
-                .any(|u| u.kind == "class" && u.name == join(scope_name, wrapper))
-        };
-        if is_local_class(&self.module) || is_local_class(self.f.scope_name(self.scope)) {
-            return None;
-        }
-        let imported = self
-            .f
-            .imports
-            .get(&self.name(wrapper))
-            .or_else(|| self.f.imports.get(&join(&self.module, wrapper)));
-        if let Some(dest) = imported {
-            let std_wrapper = matches!(
-                dest.as_str(),
-                "std.boxed.Box"
-                    | "alloc.boxed.Box"
-                    | "std.sync.Arc"
-                    | "alloc.sync.Arc"
-                    | "std.rc.Rc"
-                    | "alloc.rc.Rc"
-                    | "std.pin.Pin"
-                    | "core.pin.Pin"
-            );
-            return std_wrapper.then(|| &c.args[0]);
-        }
-        matches!(wrapper.as_str(), "Box" | "Arc" | "Rc" | "Pin").then(|| &c.args[0])
-    }
-
     /// Convert an expression into a normalized lookup spelling for deferred
     /// type or call resolution.
     ///
     /// Unwraps borrows (`&expr`), dereferences (`*expr`), groups, and
-    /// parentheses; unwraps standard smart-pointer `new(expr)` constructors;
-    /// strips turbofish arguments and normalizes `self`/`super` paths across
-    /// calls, method calls, fields, indexing, `?`, and `.await`; encodes struct
-    /// literals `Foo { ... }` as `"Foo()"`; collapses UFCS paths
+    /// parentheses; strips turbofish arguments and normalizes `self`/`super`
+    /// paths across calls, method calls, fields, indexing, `?`, and `.await`;
+    /// encodes struct literals `Foo { ... }` as `"Foo()"`; collapses UFCS paths
     /// `<T as Trait>::item` to `<base_type>.<item>`; and falls back to raw
-    /// source with `::` replaced by `.`.
+    /// source with `::` replaced by `.`. Standard smart-pointer `new(...)`
+    /// unwrapping is deferred to post-link resolution in `codalu-core` so local
+    /// or later-declared types with the same name are never misclassified.
     ///
     /// Args:
     /// - `expr`: Rust expression in the current module scope.
@@ -1051,9 +998,6 @@ impl<'s> Collector<'s> {
             }
             Expr::Path(p) => self.path(&p.path),
             Expr::Call(c) => {
-                if let Some(arg) = self.smart_pointer_new_arg(c) {
-                    return self.value(arg);
-                }
                 let args = c
                     .args
                     .iter()
@@ -1079,30 +1023,32 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Bind pattern variables using an explicit Rust type AST (`ty`) rather
-    /// than a deferred `=` value expression.
+    /// Bind pattern variables using an explicit Rust type AST (`ty`) and an
+    /// optional deferred RHS value expression (`value`).
     ///
-    /// Extracts element types for tuples, slices/arrays, and `Some`/`Ok` on
-    /// `Option<T>`/`Result<T, E>`, and taints any nested bindings inside
-    /// non-projectable patterns (such as arbitrary struct/enum destructuring or
-    /// rest slices) with `"?"` so shadowed outer bindings never falsely rule
-    /// out callers.
+    /// Extracts element types for tuples, slices/arrays, and `Some`/`Ok`/`Err`
+    /// on `Option<T>`/`Result<T, E>`. For struct and non-option tuple-struct
+    /// patterns (`let Boxed { x }: Boxed = b`), falls back to field projections
+    /// on `value` when available instead of discarding `value`, and taints any
+    /// remaining unprojectable bindings with `"?"` so shadowed outer bindings
+    /// never falsely rule out callers.
     ///
     /// Args:
     /// - `pat`: Pattern introducing local bindings.
     /// - `ty`: Explicit Rust type annotation matched against `pat`.
-    fn bind_typed_pattern(&mut self, pat: &Pat, ty: &Type) {
+    /// - `value`: Optional deferred RHS value (`=scope\0expr`) when `pat` comes from `let`.
+    fn bind_typed_pattern(&mut self, pat: &Pat, ty: &Type, value: Option<&str>) {
         let unwrapped = unwrap_type(ty);
         match pat {
             Pat::Ident(p) => {
                 self.f.bind(self.name(&id(&p.ident)), self.ty(ty));
                 if let Some((_, sub)) = &p.subpat {
-                    self.bind_typed_pattern(sub, ty);
+                    self.bind_typed_pattern(sub, ty, value);
                 }
             }
-            Pat::Reference(p) => self.bind_typed_pattern(&p.pat, ty),
-            Pat::Paren(p) => self.bind_typed_pattern(&p.pat, ty),
-            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty),
+            Pat::Reference(p) => self.bind_typed_pattern(&p.pat, ty, value),
+            Pat::Paren(p) => self.bind_typed_pattern(&p.pat, ty, value),
+            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty, value),
             Pat::Tuple(t) => {
                 let elems = match unwrapped {
                     Type::Tuple(tt) => Some(&tt.elems),
@@ -1118,7 +1064,10 @@ impl<'s> Collector<'s> {
                         && !is_rest_ident(p)
                         && let Some(elem_ty) = elems.and_then(|e| e.get(i))
                     {
-                        self.bind_typed_pattern(p, elem_ty);
+                        let projected = value
+                            .filter(|v| v.starts_with('='))
+                            .map(|v| format!("{v}#{i}"));
+                        self.bind_typed_pattern(p, elem_ty, projected.as_deref());
                     } else {
                         self.bind_pattern(p, "?");
                     }
@@ -1137,7 +1086,10 @@ impl<'s> Collector<'s> {
                     if !is_rest_ident(p)
                         && let Some(et) = elem_ty
                     {
-                        self.bind_typed_pattern(p, et);
+                        let projected = value
+                            .filter(|v| v.starts_with('='))
+                            .map(|v| format!("{v}#iter"));
+                        self.bind_typed_pattern(p, et, projected.as_deref());
                     } else {
                         self.bind_pattern(p, "?");
                     }
@@ -1145,7 +1097,9 @@ impl<'s> Collector<'s> {
             }
             Pat::TupleStruct(ts) => {
                 if let Some(inner_ty) = unwrap_option_result_type(ts, unwrapped) {
-                    self.bind_typed_pattern(&ts.elems[0], inner_ty);
+                    self.bind_typed_pattern(&ts.elems[0], inner_ty, None);
+                } else if let Some(v) = value.filter(|v| v.starts_with('=')) {
+                    self.bind_pattern(pat, v);
                 } else {
                     for p in &ts.elems {
                         self.bind_pattern(p, "?");
@@ -1153,13 +1107,17 @@ impl<'s> Collector<'s> {
                 }
             }
             Pat::Struct(ps) => {
-                for fp in &ps.fields {
-                    self.bind_pattern(&fp.pat, "?");
+                if let Some(v) = value.filter(|v| v.starts_with('=')) {
+                    self.bind_pattern(pat, v);
+                } else {
+                    for fp in &ps.fields {
+                        self.bind_pattern(&fp.pat, "?");
+                    }
                 }
             }
             Pat::Or(o) => {
                 for case in &o.cases {
-                    self.bind_typed_pattern(case, ty);
+                    self.bind_typed_pattern(case, ty, value);
                 }
             }
             _ => self.bind_pattern(pat, "?"),
@@ -1171,10 +1129,11 @@ impl<'s> Collector<'s> {
     ///
     /// Recursively handles identifiers (including `x @ pat`), references,
     /// parenthesized patterns, type ascriptions (delegating to
-    /// [`Self::bind_typed_pattern`]), tuples (`#i`), `Some`/`Ok` (`#0`), other
-    /// tuple-structs (`.i`), named struct patterns (`.field`), slices (`#iter`),
-    /// and `or` patterns. Unknown or rest-shifted subpatterns receive `"?"` so
-    /// shadowed identifiers never inherit an unrelated outer type.
+    /// [`Self::bind_typed_pattern`]), tuples (`#i`), `Some`/`Ok` (`#0`),
+    /// `Err` (`#1`), other tuple-structs (`.i`), named struct patterns
+    /// (`.field`), slices (`#iter`), and `or` patterns. Unknown or rest-shifted
+    /// subpatterns receive `"?"` so shadowed identifiers never inherit an
+    /// unrelated outer type.
     ///
     /// Args:
     /// - `pat`: Pattern introducing local bindings.
@@ -1189,7 +1148,7 @@ impl<'s> Collector<'s> {
             }
             Pat::Reference(p) => self.bind_pattern(&p.pat, value),
             Pat::Paren(p) => self.bind_pattern(&p.pat, value),
-            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty),
+            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty, Some(value)),
             Pat::Tuple(t) => {
                 let mut saw_rest = false;
                 for (i, p) in t.elems.iter().enumerate() {
@@ -1205,12 +1164,18 @@ impl<'s> Collector<'s> {
                 }
             }
             Pat::TupleStruct(ts) => {
-                let unwrap_variant = ts.elems.len() == 1
-                    && ts
-                        .path
-                        .segments
-                        .last()
-                        .is_some_and(|s| matches!(id(&s.ident).as_str(), "Some" | "Ok"));
+                let unwrap_slot = (ts.elems.len() == 1)
+                    .then(|| {
+                        ts.path
+                            .segments
+                            .last()
+                            .and_then(|s| match id(&s.ident).as_str() {
+                                "Some" | "Ok" => Some(0),
+                                "Err" => Some(1),
+                                _ => None,
+                            })
+                    })
+                    .flatten();
                 let mut saw_rest = false;
                 for (i, p) in ts.elems.iter().enumerate() {
                     if matches!(p, Pat::Rest(_)) {
@@ -1218,8 +1183,8 @@ impl<'s> Collector<'s> {
                         continue;
                     }
                     if !saw_rest && !is_rest_ident(p) && value.starts_with('=') {
-                        if unwrap_variant {
-                            self.bind_pattern(p, &format!("{value}#0"));
+                        if let Some(slot) = unwrap_slot {
+                            self.bind_pattern(p, &format!("{value}#{slot}"));
                         } else {
                             self.bind_pattern(p, &format!("{value}.{i}"));
                         }
@@ -1274,6 +1239,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_item_mod(&mut self, x: &ast::ItemMod) {
         let name = self.name(&id(&x.ident));
         let Some((_, items)) = &x.content else {
+            if self.f.scope_name(self.scope) == self.module {
+                self.f.submodules.insert(name.clone());
+            }
             attributes::module_file(&mut self.f, self.owner, &self.module, name, &x.attrs);
             return;
         };

@@ -850,13 +850,13 @@ fn call_dyn(p: &dyn Process) -> u32 { p.process() }
             [
                 ("crate.@slice_u8.process", "reaches"),
                 ("crate.@tuple_u32_u32.process", "reaches"),
-                ("crate.@ptr_u8.process", "reaches"),
-                ("crate.@fn.process", "reaches"),
+                ("crate.@ptr_const_u8.process", "reaches"),
+                ("crate.@fn_u32_ret_u32.process", "reaches"),
                 ("crate.@dyn_Process.run_dyn", "reaches"),
             ],
         )
         obs = review.obligations()
-        for receiver in ("@slice_u8", "@tuple_u32_u32", "@ptr_u8", "@fn"):
+        for receiver in ("@slice_u8", "@tuple_u32_u32", "@ptr_const_u8", "@fn_u32_ret_u32"):
             self.assertIn((f"crate.{receiver}.process", "crate.Process.process"), obs)
         self.assertTrue(
             any("non-path Rust impl" in g["cause"] for g in review.bindings[False]["coverage_gaps"])
