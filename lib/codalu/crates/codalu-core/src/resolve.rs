@@ -1189,7 +1189,15 @@ impl View {
                 }
                 for m in members {
                     let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
-                    let id = self.member(k, m).unwrap_or_else(|| k.clone());
+                    let id = match self.member(k, m) {
+                        Some(id) => id,
+                        None if self.unit(&decl).is_some_and(|u| u.kind == "get")
+                            && protocols::has_attribute(self, k, m) =>
+                        {
+                            continue;
+                        }
+                        None => k.clone(),
+                    };
                     if id != decl {
                         obs.entry((id, decl)).or_default().push(witness.clone());
                     }
@@ -1205,7 +1213,15 @@ impl View {
                 let decl = self
                     .member(protocol, m)
                     .unwrap_or_else(|| join(protocol, m));
-                let id = self.member(class, m).unwrap_or_else(|| class.clone());
+                let id = match self.member(class, m) {
+                    Some(id) => id,
+                    None if self.unit(&decl).is_some_and(|u| u.kind == "get")
+                        && protocols::has_attribute(self, class, m) =>
+                    {
+                        continue;
+                    }
+                    None => class.clone(),
+                };
                 if id != decl {
                     obs.entry((id, decl))
                         .or_default()
@@ -1903,6 +1919,7 @@ struct ImpactPlan<'a> {
     metaclass_targets: Set<&'a str>,
     hooks: Set<&'a str>,
     module_call: bool,
+    module_getattr: bool,
     thread_start: bool,
     closing: Option<&'static str>,
     callable: bool,
@@ -2028,6 +2045,11 @@ impl View {
         }
         let module_call =
             m == "forward" && self.ancestors(class).iter().any(|b| self.torch_module(b));
+        let module_getattr = m == "__getattr__"
+            && unit.kind == "function"
+            && self
+                .unit(parent(target))
+                .is_some_and(|u| u.kind == "module");
         let thread_start = m == "run"
             && self
                 .ancestors(class)
@@ -2119,6 +2141,7 @@ impl View {
             metaclass_targets,
             hooks,
             module_call,
+            module_getattr,
             thread_start,
             closing,
             callable,
@@ -2175,6 +2198,7 @@ impl View {
         if (plan.implicit && !plan.callable)
             || ((plan.callable || plan.select) && scan_typed)
             || plan.unit.kind == "module"
+            || plan.module_getattr
             || plan.ctor
         {
             let is_py = path.ends_with(".py") || path.ends_with(".pyi");
@@ -2199,7 +2223,7 @@ impl View {
                     || scan_select
                         && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
                         && (s.expr.contains('.') || self.binding(f, site_scope, &s.expr).is_some())
-                    || plan.unit.kind == "module"
+                    || (plan.unit.kind == "module" || plan.module_getattr)
                         && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
                 {
                     work.insert(j);
@@ -2500,6 +2524,24 @@ impl View {
                     "import executes module"
                 }
                 .into(),
+            )
+        } else if plan.module_getattr
+            && matches!(
+                s.kind,
+                SiteKind::Import | SiteKind::Alias | SiteKind::Read | SiteKind::Call
+            )
+            && {
+                let raw = if matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
+                    relative(f, path, &s.expr)
+                } else {
+                    direct.clone()
+                };
+                parent(&raw) == parent(plan.target) && !self.defs.contains_key(&raw)
+            }
+        {
+            (
+                "reaches",
+                format!("module __getattr__ for {}", last(&s.expr)),
             )
         } else if s.kind == SiteKind::Import {
             return None;

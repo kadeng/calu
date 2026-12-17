@@ -10,6 +10,7 @@ The optional observations context profiles the calling thread while your own
 test runs. Importing this module starts no process or profiler.
 """
 
+import ast
 import json
 import os
 import subprocess
@@ -269,6 +270,32 @@ def observations(root, view, source_roots=()):
                 break
         return ".".join(path.with_suffix("").parts).removesuffix(".__init__")
 
+    @lru_cache(maxsize=2048)
+    def defined_annotate_lines(filename):
+        """Return source line numbers of user-defined ``__annotate__`` functions.
+
+        PEP 649 (Python 3.14+) synthesizes ``__annotate__`` code objects for
+        annotated modules, classes and functions. Parsing the file once lets
+        the tracer distinguish those compiler-generated frames from an explicit
+        ``def __annotate__`` written in source.
+
+        Args:
+            filename: Absolute source path from a code object.
+
+        Returns:
+            Frozenset of 1-based line numbers where ``def __annotate__`` is defined.
+        """
+        try:
+            tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            return frozenset()
+        return frozenset(
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "__annotate__"
+        )
+
     @lru_cache(maxsize=8192)
     def symbol(code, caller=False):
         """Map a frame to the unit that the Python adapter can name.
@@ -281,11 +308,18 @@ def observations(root, view, source_roots=()):
         Returns:
             Qualified project ID, or None for external and unnamed frames.
         """
-        if not caller and not code.co_flags & CO_NEWLOCALS:
-            # Defining a class runs its body but doesn't call its constructor.
+        if not code.co_flags & CO_NEWLOCALS:
+            if caller and code.co_name == "<module>":
+                return module_name(code.co_filename)
+            # Class bodies execute at module load time; Codalu attributes
+            # decorators and class defaults to the enclosing module or function.
             return None
-        if caller and code.co_name == "<module>":
-            return module_name(code.co_filename)
+        if (
+            code.co_name == "__annotate__"
+            and code.co_firstlineno not in defined_annotate_lines(code.co_filename)
+        ):
+            # PEP 649 synthesizes __annotate__ frames that have no source declaration.
+            return None
         name = code.co_qualname.replace(".<locals>.", ".")
         if code.co_name.startswith("<"):
             if not caller or ".<" not in name:
@@ -374,12 +408,12 @@ def _trace_answer(row, sites, declarations):
                 if (s["end_line"], s.get("end_column")) == stop
                 and (s["line"], s["column"]) >= start
             ]
-            # C functions like max() can call a Python key function. The
-            # instruction spans max(..., key=f), the static reference just f.
+            # C functions like max() can call a Python key function, and
+            # comprehensions/async-for loops wrap inner calls. Match nested sites.
             callbacks = [
                 s
                 for s in candidates
-                if s["kind"] in {"reference", "select", "implicit"}
+                if s["kind"] in {"call", "import", "reference", "select", "implicit"}
                 and start <= (s["line"], s["column"])
                 and (s["end_line"], s["end_column"]) <= stop
             ]
@@ -445,12 +479,45 @@ def compare_observations(worker, view, rows):
             # stack frame can only match a code unit.
             if site["view"] == view and site["target"] == target and isinstance(site["owner"], str):
                 sites[site["owner"]].append(site)
+        sibling_cache = {}
         for row in calls:
             if row["view"] != view:
                 yield row, None
                 continue
             owner = row["owner"]
             match = _trace_answer(row, sites.get(owner, ()), declarations)
+            if match is None:
+                # Python gives @property getters and setters (and conditional
+                # branches) the same co_qualname; check numbered #2/#3 siblings.
+                for suffix in range(2, 6):
+                    alt = f"{target}#{suffix}"
+                    if alt not in sibling_cache:
+                        try:
+                            alt_res = worker.call("impact", view=view, targets=[alt])
+                        except ValueError:
+                            sibling_cache[alt] = None
+                        else:
+                            alt_obs = [
+                                o
+                                for o in alt_res["obligations"]
+                                if o["view"] == view and o["implementation"] == alt
+                            ]
+                            alt_decls = {o["declaration"] for o in alt_obs if o["witnesses"]}
+                            alt_sites = defaultdict(list)
+                            for site in alt_res["sites"]:
+                                if (
+                                    site["view"] == view
+                                    and site["target"] == alt
+                                    and isinstance(site["owner"], str)
+                                ):
+                                    alt_sites[site["owner"]].append(site)
+                            sibling_cache[alt] = (alt_sites, alt_decls)
+                    cached = sibling_cache[alt]
+                    if cached is None:
+                        break
+                    match = _trace_answer(row, cached[0].get(owner, ()), cached[1])
+                    if match is not None:
+                        break
             if convention and not sites:
                 if owner not in known_owners:
                     try:

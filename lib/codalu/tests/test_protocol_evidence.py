@@ -280,3 +280,34 @@ def narrow(d: Drawable):
         (use,) = r.sites(CIRCLE, expression="d.draw")
         self.assertEqual(use["answer"], "unknown")
         self.assertTrue(use["review"])
+
+    def test_attribute_satisfies_protocol_property(self):
+        """An instance attribute satisfies a read-only @property on a Protocol (PEP 544)."""
+        source = """from typing import Protocol
+
+class Runner(Protocol):
+    @property
+    def mode(self) -> str: ...
+    def run(self) -> int: ...
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.mode: str = "auto"
+    def run(self) -> int:
+        return 1
+
+def start(r: Runner) -> int:
+    return r.run()
+"""
+        target = "app.FakeRunner.run"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("return 1", "return 2")}, [target]
+        )
+        self.assertEqual(r.answers(target, expression="r.run"), {"app.start": "covered"})
+        self.assertIn((target, "app.Runner.run"), r.obligations())
+        self.assertTrue(
+            any(
+                m["provider"] == "app.FakeRunner" and m["protocol"] == "app.Runner"
+                for m in r.bindings[False]["protocol_matches"]
+            )
+        )
