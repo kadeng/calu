@@ -89,41 +89,139 @@ pub(super) fn collect(
 }
 
 impl View {
-    /// Attach out-of-line Rust implementations to the type named in the block.
-    /// For `use types::Circle as Shape`, callers may name `Circle::draw` while
-    /// the unit containing the code is still `render.Shape.draw`. Preserve
-    /// both names so edits, caller lookup and obligations agree on that unit.
-    /// Leave an unresolved external receiver unlinked.
+    /// Attach out-of-line Rust implementations to the type named in the block,
+    /// record per-method trait contracts for multi-trait UFCS disambiguation, and
+    /// propagate bounded blanket `impl<T: Bound> Trait for T` blocks to matching types.
     pub(super) fn link_impls(&mut self) {
+        // Pass 1: concrete out-of-line impl blocks.
+        let mut blanket_blocks = vec![];
         for (path, file) in &self.files {
-            for block in &file.facts.impl_blocks {
+            for (block_idx, block) in file.facts.impl_blocks.iter().enumerate() {
+                if !block.blanket_bounds.is_empty() {
+                    blanket_blocks.push((path.clone(), block_idx));
+                    continue;
+                }
                 let class = self.resolve_name(file, &block.scope, &block.receiver, true);
                 if !self.bases.contains_key(&class) {
                     continue;
                 }
-                if let Some(raw) = &block.contract {
-                    let contract = self.resolve_name(file, &block.scope, raw, true);
+                let contract = block
+                    .contract
+                    .as_ref()
+                    .map(|raw| self.resolve_name(file, &block.scope, raw, true));
+                if let Some(ref contract_id) = contract {
                     let bases = Arc::make_mut(&mut self.bases).get_mut(&class).unwrap();
-                    if !bases.contains(&contract) {
-                        bases.push(contract);
+                    if !bases.contains(contract_id) {
+                        bases.push(contract_id.clone());
                     }
                 }
                 for &index in &block.methods {
                     let method = &file.facts.units[index];
                     let id = join(&file.module, &method.name);
-                    let member = join(&class, last(&method.name));
+                    let m = last(&method.name);
+                    let member = join(&class, m);
+                    if let Some(ref contract_id) = contract {
+                        Arc::make_mut(&mut self.trait_impl_methods)
+                            .entry((class.clone(), contract_id.clone(), m.to_owned()))
+                            .or_insert_with(|| id.clone());
+                    }
                     if id == member {
                         continue;
                     }
                     Arc::make_mut(&mut self.impl_owners).insert(id.clone(), class.clone());
                     if self.defs.contains_key(&member) || self.aliases.contains_key(&member) {
-                        self.gaps.push(json!({"path":path, "name":member,
-                            "cause":"multiple Rust implementations with the same member name"}));
+                        if contract.is_none() {
+                            self.gaps.push(json!({"path":path, "name":member,
+                                "cause":"multiple Rust implementations with the same member name"}));
+                        }
                         Arc::make_mut(&mut self.aliases).insert(member, String::new());
                     } else {
                         Arc::make_mut(&mut self.aliases).insert(member, id);
                     }
                 }
+            }
+        }
+        // Pass 2: record resolved trait contracts for all same-file and cross-file trait methods.
+        let mut contracts = Vec::new();
+        for file in self.files.values() {
+            for (local_method, raw_trait) in &file.facts.impl_traits {
+                let id = join(&file.module, local_method);
+                let scope = parent(parent(local_method));
+                let trait_id = self.resolve_name(file, scope, raw_trait, true);
+                let class = self.declaring_type(&id).to_owned();
+                contracts.push((id, class, trait_id));
+            }
+        }
+        for (id, class, trait_id) in contracts {
+            Arc::make_mut(&mut self.impl_contracts).insert(id.clone(), trait_id.clone());
+            if self.bases.contains_key(&class) {
+                let m = last(&id).to_owned();
+                Arc::make_mut(&mut self.trait_impl_methods)
+                    .entry((class, trait_id, m))
+                    .or_insert(id);
+            }
+        }
+        // Pass 3: bounded blanket impls (`impl<T: Bound> Trait for T`).
+        if blanket_blocks.is_empty() {
+            return;
+        }
+        for _ in 0..8 {
+            let mut changed = false;
+            let all_types: Vec<String> = self.bases.keys().cloned().collect();
+            for (path, block_idx) in &blanket_blocks {
+                let file = &self.files[path];
+                let block = &file.facts.impl_blocks[*block_idx];
+                let bounds: Vec<String> = block
+                    .blanket_bounds
+                    .iter()
+                    .map(|raw| self.resolve_name(file, &block.scope, raw, true))
+                    .collect();
+                if bounds.is_empty() {
+                    continue;
+                }
+                let contract = block
+                    .contract
+                    .as_ref()
+                    .map(|raw| self.resolve_name(file, &block.scope, raw, true));
+                let methods: Vec<String> = block
+                    .methods
+                    .iter()
+                    .map(|&idx| join(&file.module, &file.facts.units[idx].name))
+                    .collect();
+                for ty in &all_types {
+                    if contract.as_ref() == Some(ty) {
+                        continue;
+                    }
+                    let ancestors = self.ancestors(ty);
+                    if !bounds.iter().all(|b| ancestors.iter().any(|a| a == b)) {
+                        continue;
+                    }
+                    drop(ancestors);
+                    if let Some(ref contract_id) = contract {
+                        if !self.ancestors(contract_id).iter().any(|a| a == ty) {
+                            let bases = Arc::make_mut(&mut self.bases).get_mut(ty).unwrap();
+                            if !bases.contains(contract_id) {
+                                bases.push(contract_id.clone());
+                                changed = true;
+                            }
+                        }
+                        for id in &methods {
+                            let m = last(id);
+                            Arc::make_mut(&mut self.trait_impl_methods)
+                                .entry((ty.clone(), contract_id.clone(), m.to_owned()))
+                                .or_insert_with(|| id.clone());
+                            let member = join(ty, m);
+                            if !self.defs.contains_key(&member)
+                                && !self.aliases.contains_key(&member)
+                            {
+                                Arc::make_mut(&mut self.aliases).insert(member, id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
     }

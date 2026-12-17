@@ -239,6 +239,7 @@ impl Layout {
                 || a.specifiers != b.specifiers
                 || a.exports != b.exports
                 || a.export_all != b.export_all
+                || a.raw_config != b.raw_config
                 || !dependencies::import_sites(file).eq(dependencies::import_sites(old))
                 || path.ends_with(".rs") && !super::rust::includes(a).eq(super::rust::includes(b))
                 || !self.projects.is_empty() && !text_names(a).eq(text_names(b))

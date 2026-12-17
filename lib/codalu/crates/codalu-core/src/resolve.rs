@@ -129,6 +129,10 @@ pub struct View {
     aliases: Arc<Map<String, String>>,
     /// Source-qualified implementation method to its imported receiver type.
     impl_owners: Arc<Map<String, String>>,
+    /// Qualified Rust trait-impl method to the resolved trait it implements.
+    impl_contracts: Arc<Map<String, String>>,
+    /// `(class_id, trait_id, method_name)` to the implementing method unit ID for UFCS lookup.
+    trait_impl_methods: Arc<Map<(String, String, String), String>>,
     indirect: Arc<indirect::Indirect>,
     /// Direct bases in lookup order after resolving imports and reducing Rust supertraits.
     pub bases: Arc<Map<String, Vec<String>>>,
@@ -379,6 +383,7 @@ fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
         && x.convention == y.convention
         && x.returns == y.returns
         && x.bases == y.bases
+        && x.optional == y.optional
         && x.overloads.len() == y.overloads.len()
         && x.overloads
             .iter()
@@ -432,6 +437,7 @@ impl View {
                         || a.python_exports != b.python_exports
                         || a.external_contracts != b.external_contracts
                         || a.impl_blocks != b.impl_blocks
+                        || a.impl_traits != b.impl_traits
                         || a.export_all != b.export_all
                         || a.specifiers != b.specifiers
                         || a.value_aliases != b.value_aliases
@@ -477,6 +483,8 @@ impl View {
             defs: self.defs.clone(),
             aliases: self.aliases.clone(),
             impl_owners: self.impl_owners.clone(),
+            impl_contracts: self.impl_contracts.clone(),
+            trait_impl_methods: self.trait_impl_methods.clone(),
             indirect: self.indirect.clone(),
             bases: self.bases.clone(),
             linearizations: self.linearizations.clone(),
@@ -652,6 +660,8 @@ impl View {
             defs: Arc::new(defs),
             aliases: Arc::new(aliases),
             impl_owners: Arc::default(),
+            impl_contracts: Arc::default(),
+            trait_impl_methods: Arc::default(),
             indirect: Arc::default(),
             bases: Arc::default(),
             linearizations: Arc::default(),
@@ -1089,16 +1099,29 @@ impl View {
             }
             let c = self.declaring_type(n);
             if !self.bases.contains_key(c) {
+                if let Some(contract) = self.impl_contracts.get(n)
+                    && let Some(d) = self.corresponding(contract, n)
+                {
+                    obs.entry((n.clone(), d))
+                        .or_default()
+                        .push(Witness::Inheritance(contract.clone()));
+                }
                 continue;
             }
             let m = last(n);
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
             }
-            if self.protocols.contains(c) {
+            if self.protocols.contains(c) && !u.optional {
                 roles.entry(c.into()).or_default().insert(m.into());
             }
+            let own_contract = self.impl_contracts.get(n);
             for base in self.ancestors(c).iter().skip(1) {
+                if let Some(contract) = own_contract
+                    && !self.ancestors(contract).iter().any(|a| a == base)
+                {
+                    continue;
+                }
                 if let Some(d) = self.corresponding(base, n)
                     && self.declaring_type(&d) == base
                 {
@@ -1116,7 +1139,12 @@ impl View {
             }
         }
         for (c, bases) in self.bases.iter() {
-            if bases.len() < 2 {
+            if bases.len() < 2
+                || self
+                    .defs
+                    .get(c)
+                    .is_some_and(|(path, _)| path.ends_with(".rs"))
+            {
                 continue;
             }
             let mut picked = Map::new();
@@ -1732,7 +1760,11 @@ impl View {
                 self.corresponding(n, target)
                     .is_some_and(|c| matches_target(&c, target))
             })
-        });
+        }) || (self.impl_contracts.contains_key(target)
+            && !self.bases.contains_key(class)
+            && id
+                .as_ref()
+                .is_some_and(|d| self.obligations.contains_key(&(target.into(), d.clone()))));
         let Some(id) = id else {
             if possible && self.bases.contains_key(k) {
                 return ("reaches", format!("{class} supplies {m}"));
@@ -1742,6 +1774,17 @@ impl View {
             }
             return ("unknown", format!("unresolved member on {k}"));
         };
+        if let Some(target_trait) = self.impl_contracts.get(target)
+            && k != class
+            && self.bases.contains_key(k)
+            && !self.ancestors(k).iter().any(|a| a == target_trait)
+            && !self.ancestors(target_trait).iter().any(|a| a == k)
+        {
+            return (
+                "ruled_out",
+                format!("{target} implements {target_trait}, not {k}"),
+            );
+        }
         if target
             .strip_prefix(&id)
             .is_some_and(|suffix| suffix.starts_with('#'))
@@ -1925,7 +1968,7 @@ struct ImpactPlan<'a> {
     callable: bool,
     implicit: bool,
     tables: Set<&'a str>,
-    python: python_exports::PythonNames<'a>,
+    python: python_exports::PythonNames,
     sources: Set<&'a str>,
     file_relevant: Vec<bool>,
 }
@@ -1965,8 +2008,10 @@ impl View {
         }
         let m = last(target);
         let class = if present.is_some() { self } else { other }.declaring_type(target);
-        let member_target =
-            self.bases.contains_key(class) || present.is_none() && other.bases.contains_key(class);
+        let member_target = self.bases.contains_key(class)
+            || self.impl_contracts.contains_key(target)
+            || present.is_none()
+                && (other.bases.contains_key(class) || other.impl_contracts.contains_key(target));
         let ctor = matches!(m, "__init__" | "__new__" | "constructor");
         let is_call_op = m == "__call__" && member_target;
         let select = is_call_op
@@ -2558,6 +2603,61 @@ impl View {
                 "unknown"
             };
             (answer, format!("dataclass initializer of {direct}"))
+        } else if let Some(raw_trait) = &s.qualifier
+            && let Some(raw_recv) = recv
+        {
+            let resolved_trait = self.resolve(f, scope, raw_trait);
+            let resolved_recv = self.resolve(f, scope, raw_recv);
+            let method_name = last(&s.expr);
+            if !self.bases.contains_key(&resolved_recv) {
+                if self.bases.contains_key(&resolved_trait) {
+                    self.dispatch(&resolved_trait, plan.target)
+                } else {
+                    (
+                        "unknown",
+                        format!("unresolved UFCS <{raw_recv} as {raw_trait}>"),
+                    )
+                }
+            } else {
+                let selected = self
+                    .trait_impl_methods
+                    .get(&(
+                        resolved_recv.clone(),
+                        resolved_trait.clone(),
+                        method_name.to_owned(),
+                    ))
+                    .cloned()
+                    .or_else(|| self.member(&resolved_trait, method_name));
+                if selected.as_deref() == Some(plan.target) {
+                    (
+                        "reaches",
+                        format!("<{resolved_recv} as {resolved_trait}>::{method_name}"),
+                    )
+                } else if plan.class == resolved_trait
+                    && last(plan.target) == method_name
+                    && let Some(ref impl_id) = selected
+                    && self
+                        .obligations
+                        .contains_key(&(impl_id.clone(), plan.target.to_owned()))
+                {
+                    (
+                        "reaches",
+                        format!("UFCS calls {impl_id} implementing {}", plan.target),
+                    )
+                } else if let Some(other_id) = selected {
+                    ("ruled_out", format!("UFCS selects {other_id}"))
+                } else if self.bases.contains_key(&resolved_trait) {
+                    (
+                        "ruled_out",
+                        format!("UFCS selects {resolved_trait}::{method_name}"),
+                    )
+                } else {
+                    (
+                        "unknown",
+                        format!("unresolved UFCS <{raw_recv} as {raw_trait}>"),
+                    )
+                }
+            }
         } else if matches_target(&direct, plan.target) {
             if kind == SiteKind::Alias {
                 kind = SiteKind::Import;

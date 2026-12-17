@@ -590,7 +590,15 @@ impl<'a> Lookup<'a> {
                             .then_some((file, class))
                     });
                     if let Some((file, class)) = field {
-                        out.extend(self.infer(file, class, m, depth + 1));
+                        for ty in self.infer(file, class, m, depth + 1) {
+                            if !self.view.defs.contains_key(&ty)
+                                && f.facts.type_bounds.contains_key(&join(scope, last(&ty)))
+                            {
+                                out.extend(self.annotation(f, scope, last(&ty), depth + 1));
+                            } else {
+                                out.push(ty);
+                            }
+                        }
                     } else {
                         out.push(UNKNOWN.into())
                     }

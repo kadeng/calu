@@ -4,28 +4,72 @@
 //! module with the very same name. The binding library tells us what to
 //! search for. Leave the decision about registration to the reviewer.
 
-use super::{Map, SiteKind, View, last};
+use super::{Map, SiteKind, View, join, last};
 use crate::{PythonExport, PythonOperation};
+use std::borrow::Cow;
 
 /// Public names and aliases for one target in the two snapshots.
 /// A name can change how it's used, for example from getter to setter.
 #[derive(Default)]
-pub(super) struct PythonNames<'a> {
-    names: Map<&'a str, Vec<&'a PythonExport>>,
+pub(super) struct PythonNames {
+    names: Map<String, Vec<PythonExport>>,
 }
 
 impl View {
     /// Find export metadata belonging to this exact declaration in this view.
+    /// For cross-file PyO3 `#[new]` constructors, resolve the owning `#[pyclass]`
+    /// through linked `impl_owners` so a renamed class supplies the Python name.
     ///
     /// Args:
     /// - `id`: Fully qualified implementation ID.
     ///
     /// Returns:
     /// The binding library's Python name and operation, if declared.
-    fn python_export(&self, id: &str) -> Option<&PythonExport> {
+    pub(crate) fn python_export(&self, id: &str) -> Option<Cow<'_, PythonExport>> {
         let (path, index) = self.defs.get(id)?;
         let facts = &self.files[path].facts;
-        facts.python_exports.get(&facts.units[*index].name)
+        let export = facts.python_exports.get(&facts.units[*index].name)?;
+        if export.operation == PythonOperation::Constructor {
+            let owner = self.declaring_type(id);
+            if owner != id
+                && let Some((owner_path, owner_idx)) = self.defs.get(owner)
+                && let Some(class_export) = self.files[owner_path]
+                    .facts
+                    .python_exports
+                    .get(&self.files[owner_path].facts.units[*owner_idx].name)
+                && class_export.operation == PythonOperation::Class
+                && class_export.name != export.name
+            {
+                let mut resolved = export.clone();
+                resolved.name.clone_from(&class_export.name);
+                return Some(Cow::Owned(resolved));
+            }
+        }
+        Some(Cow::Borrowed(export))
+    }
+
+    /// Return a file's Python exports with cross-file PyO3 constructor names resolved.
+    ///
+    /// Args:
+    /// - `path`: Checkout-relative path of the indexed file.
+    ///
+    /// Returns:
+    /// File-local declaration ID to resolved Python export metadata.
+    pub fn file_python_exports(&self, path: &str) -> Map<String, PythonExport> {
+        let Some(file) = self.files.get(path) else {
+            return Map::new();
+        };
+        file.facts
+            .python_exports
+            .iter()
+            .map(|(local, raw)| {
+                let id = join(&file.module, local);
+                let resolved = self
+                    .python_export(&id)
+                    .map_or_else(|| raw.clone(), Cow::into_owned);
+                (local.clone(), resolved)
+            })
+            .collect()
     }
 
     /// Include aliases of the exported name, even when the extension has no
@@ -37,21 +81,26 @@ impl View {
     ///
     /// Returns:
     /// Names to search in Python files of this view. Empty for ordinary code.
-    pub(super) fn python_names<'a>(&'a self, id: &str, other: &'a Self) -> PythonNames<'a> {
+    pub(super) fn python_names(&self, id: &str, other: &Self) -> PythonNames {
         let mut result = PythonNames::default();
         for export in [self.python_export(id), other.python_export(id)]
             .into_iter()
             .flatten()
         {
-            let entries = result.names.entry(&export.name).or_default();
+            let export = export.into_owned();
+            let entries = result.names.entry(export.name.clone()).or_default();
             if entries.contains(&export) {
                 continue;
             }
-            entries.push(export);
+            entries.push(export.clone());
             for (dest, aliases) in self.spellings.iter() {
                 if last(dest) == export.name {
                     for alias in aliases {
-                        result.names.entry(alias).or_default().push(export);
+                        result
+                            .names
+                            .entry(alias.clone())
+                            .or_default()
+                            .push(export.clone());
                     }
                 }
             }
@@ -60,7 +109,7 @@ impl View {
     }
 }
 
-impl<'a> PythonNames<'a> {
+impl PythonNames {
     /// Choose the names to search for in a client file. A native helper such
     /// as `create` may have a different spelling in Python.
     ///
@@ -69,9 +118,9 @@ impl<'a> PythonNames<'a> {
     ///
     /// Returns:
     /// The exported names and aliases for Python files, or no override.
-    pub(super) fn in_file(&self, path: &str) -> Option<impl Iterator<Item = &'a str> + '_> {
+    pub(super) fn in_file(&self, path: &str) -> Option<impl Iterator<Item = &str> + '_> {
         (!self.names.is_empty() && (path.ends_with(".py") || path.ends_with(".pyi")))
-            .then(|| self.names.keys().copied())
+            .then(|| self.names.keys().map(String::as_str))
     }
 
     /// Check that a Python operation could use this export. An alias introduced

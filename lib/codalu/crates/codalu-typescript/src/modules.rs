@@ -5,7 +5,9 @@
 //! directories so its answers depend on the selected view.
 
 use codalu_core::{join, resolve::Files};
-use oxc_resolver::{FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric};
+use oxc_resolver::{
+    FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
+};
 use std::{
     collections::{BTreeMap as Map, BTreeSet as Set},
     io,
@@ -13,38 +15,49 @@ use std::{
     sync::Arc,
 };
 
-/// An in-memory directory tree that answers existence checks but exposes no file contents.
+/// An in-memory directory tree that answers existence checks and serves only
+/// retained resolver configuration files such as `tsconfig.json`.
 #[derive(Default)]
-struct Paths(Map<PathBuf, FileMetadata>);
+struct Paths {
+    meta: Map<PathBuf, FileMetadata>,
+    configs: Map<PathBuf, String>,
+}
 
 impl FileSystem for Paths {
     /// Create the resolver's isolated filesystem.
     ///
     /// Returns:
-    /// An empty metadata table with no access to the host filesystem.
+    /// Empty metadata and config tables with no access to the host filesystem.
     fn new() -> Self {
         Self::default()
     }
-    /// Prevent the resolver from reading files outside the snapshot or
-    /// consulting unindexed package metadata.
+    /// Serve retained `tsconfig.json` bytes from this snapshot while preventing
+    /// reads of host files or unindexed package metadata.
     ///
     /// Args:
-    /// - `_path`: Requested filename, ignored even for a known entry.
+    /// - `path`: Absolute path inside the synthetic root.
     ///
     /// Returns:
-    /// A `NotFound` I/O error for every byte-content request.
-    fn read(&self, _path: &Path) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::NotFound.into())
+    /// Snapshot bytes for a retained config file, or `NotFound` for any other path.
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.configs
+            .get(path)
+            .map(|text| text.as_bytes().to_vec())
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
-    /// Keep text files such as `package.json` outside this metadata-only model.
+    /// Serve retained `tsconfig.json` text from this snapshot while keeping
+    /// `package.json` and other files outside this virtual tree.
     ///
     /// Args:
-    /// - `_path`: Requested filename, ignored.
+    /// - `path`: Absolute path inside the synthetic root.
     ///
     /// Returns:
-    /// A `NotFound` I/O error for every text request.
-    fn read_to_string(&self, _path: &Path) -> io::Result<String> {
-        Err(io::ErrorKind::NotFound.into())
+    /// Snapshot text for a retained config file, or `NotFound` for any other path.
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.configs
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
     /// Answer file and directory probes using only this view.
     ///
@@ -54,7 +67,7 @@ impl FileSystem for Paths {
     /// Returns:
     /// Stored metadata or `NotFound` if the view has no such path.
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.0
+        self.meta
             .get(path)
             .copied()
             .ok_or_else(|| io::ErrorKind::NotFound.into())
@@ -102,21 +115,59 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| s.to_string()).collect()
 }
 
+/// Build Oxc resolver options shared between tsconfig-aware and fallback passes.
+///
+/// Args:
+/// - `use_tsconfig`: Whether to discover snapshot `tsconfig.json` files automatically.
+///
+/// Returns:
+/// Resolver options preferring TypeScript source over emitted JavaScript extensions.
+fn resolve_options(use_tsconfig: bool) -> ResolveOptions {
+    ResolveOptions {
+        symlinks: false,
+        tsconfig: use_tsconfig.then_some(TsconfigDiscovery::Auto),
+        extensions: strings(&[
+            ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs",
+        ]),
+        extension_alias: vec![
+            (
+                ".js".into(),
+                strings(&[".ts", ".tsx", ".d.ts", ".js", ".jsx"]),
+            ),
+            (".mjs".into(), strings(&[".mts", ".d.mts", ".mjs"])),
+            (".cjs".into(), strings(&[".cts", ".d.cts", ".cjs"])),
+            (".jsx".into(), strings(&[".tsx", ".jsx"])),
+        ],
+        ..Default::default()
+    }
+}
+
+/// Insert a virtual file and its parent directories into the snapshot metadata tree.
+///
+/// Args:
+/// - `meta`: Synthetic metadata table to populate.
+/// - `full`: Absolute path inside the synthetic root.
+fn insert_path(meta: &mut Map<PathBuf, FileMetadata>, full: &Path) {
+    for dir in full.ancestors().skip(1) {
+        meta.insert(dir.into(), FileMetadata::new(false, true, false));
+    }
+    meta.insert(full.to_path_buf(), FileMetadata::new(true, false, false));
+}
+
 /// Resolve module specifiers and wildcard re-exports against exactly the
-/// paths in the view. Prefer TypeScript source for emitted JavaScript
-/// extensions. Explicit exports override wildcard names. A wildcard
-/// doesn't forward `default`, and conflicting destinations stay ambiguous.
+/// paths and `tsconfig.json` files in the view. Prefer TypeScript source for
+/// emitted JavaScript extensions. Explicit exports override wildcard names.
+/// A wildcard doesn't forward `default`, and conflicting destinations stay ambiguous.
 ///
 /// Unresolved imports keep an external spelling. A relative re-export
 /// that points to a private or missing name cannot prove a binding.
-/// No package metadata or TypeScript configuration is read and the
-/// shared syntax remains unchanged.
+/// A malformed `tsconfig.json` reports a gap and falls back to plain resolution.
 ///
 /// Args:
 /// - `files`: Complete file map to update with per-view links and inherited exports.
 ///
 /// Returns:
-/// A path and diagnostic for each unresolved relative re-export or ambiguous wildcard.
+/// A path and diagnostic for each invalid tsconfig, unresolved relative re-export or ambiguous wildcard.
 pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     if !files.values().any(|f| !f.facts.specifiers.is_empty()) {
         return vec![];
@@ -127,40 +178,22 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     let mut modules = Map::new();
     let mut exports = Map::new();
     for (path, file) in files.iter() {
-        if !crate::handles(Path::new(path)) {
-            continue;
-        }
         let full = root.join(path);
-        for dir in full.ancestors().skip(1) {
-            paths
-                .0
-                .insert(dir.into(), FileMetadata::new(false, true, false));
+        if crate::handles(Path::new(path)) {
+            insert_path(&mut paths.meta, &full);
+            modules.insert(full, file.module.clone());
+            exports.insert(file.module.clone(), file.facts.exports.clone());
+        } else if let Some(raw) = &file.facts.raw_config {
+            insert_path(&mut paths.meta, &full);
+            paths.configs.insert(full, raw.clone());
         }
-        paths
-            .0
-            .insert(full.clone(), FileMetadata::new(true, false, false));
-        modules.insert(full.clone(), file.module.clone());
-        exports.insert(file.module.clone(), file.facts.exports.clone());
     }
-    let resolver = ResolverGeneric::new_with_file_system(
-        paths,
-        ResolveOptions {
-            symlinks: false,
-            extensions: strings(&[
-                ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs",
-            ]),
-            extension_alias: vec![
-                (
-                    ".js".into(),
-                    strings(&[".ts", ".tsx", ".d.ts", ".js", ".jsx"]),
-                ),
-                (".mjs".into(), strings(&[".mts", ".d.mts", ".mjs"])),
-                (".cjs".into(), strings(&[".cts", ".d.cts", ".cjs"])),
-                (".jsx".into(), strings(&[".tsx", ".jsx"])),
-            ],
-            ..Default::default()
-        },
-    );
+    let has_tsconfig = !paths.configs.is_empty();
+    let fallback_meta = has_tsconfig.then(|| paths.meta.clone());
+    let resolver = ResolverGeneric::new_with_file_system(paths, resolve_options(has_tsconfig));
+    let mut fallback: Option<ResolverGeneric<Paths>> = None;
+    let mut bad_configs = Set::new();
+    let mut gaps = vec![];
     for (path, file) in files.iter_mut() {
         if file.facts.specifiers.is_empty() {
             continue;
@@ -169,10 +202,32 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
         file.links.clear();
         file.star_exports.clear();
         let full = root.join(path);
-        let dir = full.parent().unwrap_or(root);
         for (raw, (source, name)) in &file.facts.specifiers {
-            let target = resolver
-                .resolve(dir, source)
+            let resolved = match resolver.resolve_file(&full, source) {
+                Ok(res) => Ok(res),
+                Err(ResolveError::TsconfigLoadFailed { path: cfg, .. }) => {
+                    let rel = cfg
+                        .strip_prefix(root)
+                        .unwrap_or(&cfg)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    if bad_configs.insert(rel.clone()) {
+                        gaps.push((rel, "invalid tsconfig".into()));
+                    }
+                    let plain = fallback.get_or_insert_with(|| {
+                        ResolverGeneric::new_with_file_system(
+                            Paths {
+                                meta: fallback_meta.clone().unwrap_or_default(),
+                                configs: Map::new(),
+                            },
+                            resolve_options(false),
+                        )
+                    });
+                    plain.resolve_file(&full, source)
+                }
+                Err(err) => Err(err),
+            };
+            let target = resolved
                 .ok()
                 .and_then(|r| modules.get(r.path()))
                 .map_or_else(|| source.replace('/', "."), Clone::clone);
@@ -215,7 +270,6 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     }
     // Wait for the transitive wildcard names before checking named exports.
     // A barrel can forward a name it got through another barrel.
-    let mut gaps = vec![];
     for (path, file) in files.iter_mut() {
         if file.facts.specifiers.is_empty() {
             continue;
