@@ -672,10 +672,10 @@ fn seed_project_refs(
 /// After loading, checks checkout Python files for unresolved non-stdlib
 /// imports (skipping any import whose module or immediate parent module is
 /// indexed, or whose top-level name passes [`is_python_stdlib`]): checks every
-/// checkout Python file whenever `settings["search_roots"]` is an array (even
-/// if empty), and always checks `__init__.py` / `__init__.pyi` package
-/// initializers even when `search_roots` is omitted so broken package
-/// re-exports stay visible as gaps. Never executes or imports Python code.
+/// checkout Python file when `search_roots` is non-empty, and always checks
+/// `__init__.py` / `__init__.pyi` package initializers even when no
+/// `search_roots` are configured so broken package re-exports stay visible as
+/// gaps. Never executes or imports Python code.
 ///
 /// Args:
 /// - `files`: Checkout files (and any cached `@deps/` entries), updated with reachable `@deps/` files.
@@ -808,10 +808,7 @@ pub(super) fn python(
         }
         // A package exposes bindings to unchanged consumers. Losing one is a
         // coverage gap even in a standalone project with no dependency roots.
-        if !settings["search_roots"].is_array()
-            && !path.ends_with("__init__.py")
-            && !path.ends_with("__init__.pyi")
-        {
+        if roots.is_empty() && !path.ends_with("__init__.py") && !path.ends_with("__init__.pyi") {
             continue;
         }
         for name in imports(path, file).collect::<BTreeSet<_>>() {

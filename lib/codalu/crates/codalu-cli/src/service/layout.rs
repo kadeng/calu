@@ -238,7 +238,7 @@ impl Layout {
     /// Returns `false` (leaving `files` untouched for full relinking) if any of
     /// these invalidation conditions holds:
     /// - the set of file paths changed (file added, deleted, or renamed),
-    /// - this is a disk refresh (`!overlay`) and any shared (`!is_null()`) or
+    /// - this is a disk refresh (`!overlay`) and any non-empty shared or
     ///   per-project `search_roots` are configured (external dependency
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
@@ -265,7 +265,9 @@ impl Layout {
     ) -> bool {
         if files.len() != previous.len()
             || !overlay
-                && (!settings["search_roots"].is_null()
+                && (settings["search_roots"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
                     || self.projects.values().any(|p| !p.search_roots.is_empty()))
         {
             return false;
