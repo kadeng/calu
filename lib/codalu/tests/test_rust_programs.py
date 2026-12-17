@@ -265,7 +265,7 @@ mod background {
 """
         target = "crate.io.flush"
         review = self.change(source, "true", "false", target)
-        self.check_use(review, target, "crate.background.run", answers=("unknown",))
+        self.check_use(review, target, "crate.background.run", answers=("reaches",))
 
     def test_relative_self_alias_imports(self):
         """Grouped self-as aliases resolve relative to both file and inline module roots."""
@@ -786,6 +786,9 @@ fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
                 "use model::{A, B, Worker};\n"
                 "fn call_a(w: &Worker) { <Worker as A>::run(w); }\n"
                 "fn call_b(w: &Worker) { <Worker as B>::run(w); }\n"
+                "fn via_a(x: &dyn A) { x.run(); }\n"
+                "fn via_b(x: &dyn B) { x.run(); }\n"
+                "fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }\n"
             ),
             "model.rs": (
                 "pub trait A { fn run(&self); }\n"
@@ -803,12 +806,24 @@ fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
         self.assert_calls(
             cross,
             "crate.a.Worker.run",
-            [("crate.call_a", "reaches"), ("crate.call_b", "ruled_out")],
+            [
+                ("crate.call_a", "reaches"),
+                ("crate.call_b", "ruled_out"),
+                ("crate.via_a", "covered"),
+                ("crate.via_b", "ruled_out"),
+                ("crate.generic_b", "ruled_out"),
+            ],
         )
         self.assert_calls(
             cross,
             "crate.b.Worker.run",
-            [("crate.call_a", "ruled_out"), ("crate.call_b", "reaches")],
+            [
+                ("crate.call_a", "ruled_out"),
+                ("crate.call_b", "reaches"),
+                ("crate.via_a", "ruled_out"),
+                ("crate.via_b", "covered"),
+                ("crate.generic_b", "covered"),
+            ],
         )
 
     def test_non_path_impl_targets_visit_bodies_and_emit_obligations(self):
@@ -1070,4 +1085,107 @@ fn gen_turbofish() -> u32 { let g = Gen::<u32>::new(1); g.bar() }
                 ("crate.global_calls", "ruled_out"),
                 ("crate.gen_turbofish", "reaches"),
             ],
+        )
+
+    def test_cross_file_globs_blanket_derive_type_aliases_and_inherent_collision(self):
+        """Cross-file globs, + Clone blankets, type-alias diffs, and inherent+trait collisions."""
+        files = {
+            "src/lib.rs": """mod model;
+mod gw;
+mod a;
+mod io;
+mod bg;
+mod store;
+mod aliases;
+use model::{A, Circle, Draw, Helper, Render, Svc, Widget};
+fn flush() {}
+fn call_widget(w: &Widget, d: &dyn Draw) { w.draw(); d.draw(); }
+fn call_blanket(c: &Circle, h: &dyn Helper) { c.help(); h.help(); }
+fn call_svc(s: &Svc, a: &dyn A) { s.run(); a.run(); }
+fn call_alias(x: crate::aliases::Active) { x.touch(); }
+""",
+            "src/model.rs": """pub trait A { fn run(&self); }
+pub trait Draw { fn draw(&self); }
+pub struct Widget;
+pub struct Svc;
+impl Svc { pub fn run(&self) {} }
+pub trait Render { fn render(&self); }
+#[derive(Clone)]
+pub struct Circle;
+impl Render for Circle { fn render(&self) {} }
+pub trait Helper { fn help(&self); }
+impl<T: Render + Clone> Helper for T { fn help(&self) {} }
+""",
+            "src/gw.rs": "use crate::model::*;\nimpl Draw for Widget { fn draw(&self) {} }\n",
+            "src/a.rs": "use crate::model::{A, Svc};\nimpl A for Svc { fn run(&self) {} }\n",
+            "src/io.rs": "pub fn flush() {}\n",
+            "src/bg.rs": "use super::io::*;\npub fn run() { flush(); }\n",
+            "src/store.rs": (
+                "pub struct Local;\nimpl Local { pub fn touch(&self) {} }\n"
+                "pub struct Other;\nimpl Other { pub fn touch(&self) {} }\n"
+            ),
+            "src/aliases.rs": "pub type Active = crate::store::Local;\n",
+        }
+        review = self.compare(
+            files,
+            {"src/aliases.rs": "pub type Active = crate::store::Other;\n"},
+            [
+                "crate.gw.Widget.draw",
+                "crate.io.flush",
+                "crate.flush",
+                "crate.model.T.help",
+                "crate.model.Svc.run",
+                "crate.a.Svc.run",
+                "crate.store.Local.touch",
+                "crate.store.Other.touch",
+            ],
+        )
+        self.assertIn(("crate.gw.Widget.draw", "crate.model.Draw.draw"), review.obligations())
+        self.assert_calls(
+            review,
+            "crate.gw.Widget.draw",
+            [("crate.call_widget", "reaches"), ("crate.call_widget", "covered")],
+        )
+        self.assert_calls(review, "crate.io.flush", [("crate.bg.run", "reaches")])
+        self.assert_calls(review, "crate.flush", [("crate.bg.run", "ruled_out")])
+        self.assert_calls(
+            review,
+            "crate.model.T.help",
+            [("crate.call_blanket", "reaches"), ("crate.call_blanket", "covered")],
+        )
+        self.assertEqual(
+            {(s["expression"], s["answer"]) for s in review.sites("crate.model.Svc.run")},
+            {("s.run", "reaches"), ("a.run", "ruled_out")},
+        )
+        self.assertEqual(
+            {(s["expression"], s["answer"]) for s in review.sites("crate.a.Svc.run")},
+            {("s.run", "unknown"), ("a.run", "covered")},
+        )
+        self.assert_calls(
+            review, "crate.store.Local.touch", [("crate.call_alias", "reaches")], old=True
+        )
+        self.assert_calls(
+            review, "crate.store.Local.touch", [("crate.call_alias", "ruled_out")]
+        )
+        self.assert_calls(
+            review, "crate.store.Other.touch", [("crate.call_alias", "ruled_out")], old=True
+        )
+        self.assert_calls(
+            review, "crate.store.Other.touch", [("crate.call_alias", "reaches")]
+        )
+        self.assertIn(
+            {
+                "name": "crate.aliases.Active",
+                "old": "crate.store.Local",
+                "new": "crate.store.Other",
+            },
+            review.diff["bindings"],
+        )
+        self.assertIn(
+            {
+                "name": "crate.aliases.Active.touch",
+                "old": "crate.store.Local.touch",
+                "new": "crate.store.Other.touch",
+            },
+            review.diff["bindings"],
         )

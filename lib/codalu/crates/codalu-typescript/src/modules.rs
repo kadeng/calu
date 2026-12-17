@@ -190,6 +190,22 @@ enum Origin {
     Ambiguous,
 }
 
+/// Check whether a config path is an entry-point `tsconfig` / `jsconfig` file rather
+/// than an ordinary JSON config retained only as a potential `extends` target.
+///
+/// Args:
+/// - `path`: Synthetic or checkout-relative config path.
+///
+/// Returns:
+/// `true` for filenames matching `tsconfig*.json`, `jsconfig*.json`, or `*.tsconfig.json`.
+fn is_tsconfig_entry(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    (name.starts_with("tsconfig")
+        || name.starts_with("jsconfig")
+        || name.ends_with(".tsconfig.json"))
+        && name.ends_with(".json")
+}
+
 /// Strip the synthetic virtual root from `cfg` and normalize path separators
 /// for diagnostic gap reporting.
 ///
@@ -422,10 +438,10 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 /// `(path, diagnostic)` pairs for each invalid/broken `tsconfig.json`,
 /// unresolved re-export, and ambiguous wildcard re-export encountered.
 pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
-    if !files
-        .values()
-        .any(|f| !f.facts.specifiers.is_empty() || f.facts.raw_config.is_some())
-    {
+    if !files.iter().any(|(path, f)| {
+        !f.facts.specifiers.is_empty()
+            || (f.facts.raw_config.is_some() && is_tsconfig_entry(Path::new(path)))
+    }) {
         return vec![];
     }
     // Oxc expects absolute paths, even in a synthetic filesystem.
@@ -453,7 +469,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     let mut fallback: Option<ResolverGeneric<Paths>> = None;
     let mut bad_configs = Set::new();
     let mut gaps = vec![];
-    for cfg in &config_paths {
+    for cfg in config_paths.iter().filter(|p| is_tsconfig_entry(p)) {
         match resolver.resolve_tsconfig(cfg) {
             Ok(tc) => collect_tsconfig_diagnostics(root, &mut bad_configs, &mut gaps, &tc),
             Err(ResolveError::TsconfigLoadFailed { path, .. }) => {
