@@ -12,6 +12,10 @@ provides:
 - **Protocol and class candidate matching** (`bindings`, `protocol_matches`,
   `protocol_unmatches`) for structural / duck-typed interfaces and decoupling
   detection when a class stops matching a protocol.
+- **Implicit duck-typing scan** (`duck_types`) to find untyped or `Any`
+  receivers (like `obj.close()`, `obj.flush()`), rank high-fan-out unannotated
+  factories, and suggest matching existing `Protocol`s or concrete classes where
+  formalizing a type annotation would help.
 - **Change-surface diffing** (`changes`) across two immutable views so the
   caller knows which definitions, obligations, and bindings actually changed.
 

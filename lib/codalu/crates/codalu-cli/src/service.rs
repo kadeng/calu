@@ -16,7 +16,7 @@ mod rust;
 mod yaml;
 use codalu_core::{
     Facts, digest,
-    resolve::{File, Files, ProtocolConfig, View},
+    resolve::{DuckTypeOptions, File, Files, ProtocolConfig, View},
 };
 use rayon::prelude::*;
 use serde_json::{Value as V, json};
@@ -698,6 +698,14 @@ impl Server {
             }
             "callees" => json!({"callees":v.callees(&target()?)}),
             "lint" => json!({"diagnostics":v.lint()}),
+            "duck_types" => {
+                let options = DuckTypeOptions {
+                    path: p["path"].as_str(),
+                    include_external: p["include_external"].as_bool().unwrap_or(true),
+                    min_members: p["min_members"].as_u64().map_or(1, |n| n as usize),
+                };
+                v.duck_types(&options)
+            }
             "impact" => {
                 let names = p["targets"].as_array().ok_or("expected targets array")?;
                 let mut sites = vec![];
@@ -875,7 +883,7 @@ pub fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let (method,root,mut params) = match args {
-        [m,r] if m=="lint" || m=="stats" => (m.as_str(),r,json!({})),
+        [m, r] if m == "lint" || m == "stats" || m == "duck_types" => (m.as_str(), r, json!({})),
         [m,r,t @ ..] if m=="impact" && !t.is_empty() => ("impact",r,json!({"targets":t})),
         [q,m,r] if q=="query" => (m.as_str(),r,json!({})),
         [q,m,r,p] if q=="query" => (m.as_str(),r,serde_json::from_str(p).map_err(|e|format!("{e}"))?),

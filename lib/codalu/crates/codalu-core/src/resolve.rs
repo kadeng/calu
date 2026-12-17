@@ -11,6 +11,7 @@
 //! view before querying edited files.
 
 mod calls;
+mod duck_types;
 mod exports;
 mod indirect;
 mod protocols;
@@ -18,6 +19,7 @@ mod python_exports;
 mod transfers;
 mod types;
 use crate::{Access, Facts, LintKind, Site, SiteKind, Unit, join};
+pub use duck_types::DuckTypeOptions;
 pub use protocols::ProtocolConfig;
 use rayon::prelude::*;
 use serde_json::{Value, json};

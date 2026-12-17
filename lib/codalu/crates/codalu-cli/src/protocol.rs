@@ -165,6 +165,21 @@ enum Command {
     Types { view: String },
     /// Return diagnostics for files in judgement scope without changing their source.
     Lint { view: String },
+    /// Scan files in judgement scope for implicit duck typing on untyped, `Any`,
+    /// or factory-derived receivers, grouped by `(owner, receiver)` and ranked origins.
+    #[serde(rename = "duck_types")]
+    DuckTypes {
+        /// Live view to scan.
+        view: String,
+        /// Optional checkout-relative file or directory prefix filter.
+        path: Option<String>,
+        /// Include calls/reads of members not defined in project classes (e.g. `obj.close()`).
+        /// Defaults to true.
+        include_external: Option<bool>,
+        /// Minimum distinct members observed on one receiver to include its profile.
+        /// Defaults to 1.
+        min_members: Option<usize>,
+    },
     /// Return one declaration with its file identity and any enclosing class.
     Unit { view: String, target: String },
     /// List expressions owned by a unit and the declarations found for them.

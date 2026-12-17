@@ -1,6 +1,6 @@
 """Check the wording, origin and severity of diagnostics on project files."""
 
-from scenario import Scenario
+from scenario import BINARY, Scenario, Worker, write_files
 
 
 class Annotations(Scenario):
@@ -94,3 +94,124 @@ def read(items: dict, cache: Cache | None) -> None:
             {("dynamic_lookup", "warning"), ("boundary", "error")},
         )
         self.assertTrue(all(d["path"] == "a.py" and d["content_hash"] for d in rows))
+
+
+class DuckTypes(Scenario):
+    """Scan for implicit duck typing, protocol/class candidates and high-fan-out origins."""
+
+    def test_python_profiles_protocols_external_and_noise_filtering(self):
+        """Group untyped/Any member uses, match existing protocols, and skip typed/module calls."""
+        write_files(
+            self.root,
+            {
+                "io_types.py": (
+                    "from typing import Protocol\n"
+                    "class Flushable(Protocol):\n"
+                    "    @property\n"
+                    "    def closed(self) -> bool: ...\n"
+                    "    def flush(self) -> None: ...\n"
+                    "class DiskLog:\n"
+                    "    closed: bool = False\n"
+                    "    def flush(self) -> None: pass\n"
+                    "class MemLog:\n"
+                    "    closed: bool = False\n"
+                    "    def flush(self) -> None: pass\n"
+                ),
+                "app.py": (
+                    "import json\n"
+                    "from pathlib import Path\n"
+                    "from typing import Any\n"
+                    "from io_types import DiskLog\n"
+                    "def drain(obj):\n"
+                    "    if not obj.closed:\n"
+                    "        obj.flush()\n"
+                    "def shutdown(handle: Any) -> None:\n"
+                    "    handle.close()\n"
+                    "def typed(p: Path, log: DiskLog) -> str:\n"
+                    "    log.flush()\n"
+                    "    json.loads('{}')\n"
+                    "    return p.read_text()\n"
+                ),
+            },
+        )
+        with Worker(BINARY) as w:
+            view = w.call("open", root=str(self.root))["view"]
+            full = w.call("duck_types", view=view, path="app.py")
+            by_owner = {(p["owner"], p["receiver"]): p for p in full["profiles"]}
+            self.assertEqual(set(by_owner), {("app.drain", "obj"), ("app.shutdown", "handle")})
+
+            drain = by_owner["app.drain", "obj"]
+            self.assertEqual(drain["called_methods"], [{"name": "flush", "arities": [0]}])
+            self.assertEqual(drain["read_attributes"], ["closed"])
+            self.assertEqual(drain["matching_protocols"], ["io_types.Flushable"])
+            self.assertEqual(drain["matching_classes"], ["io_types.DiskLog", "io_types.MemLog"])
+            self.assertEqual(drain["matching_class_count"], 2)
+
+            shutdown = by_owner["app.shutdown", "handle"]
+            self.assertEqual(shutdown["called_methods"], [{"name": "close", "arities": [0]}])
+            self.assertEqual(shutdown["matching_protocols"], [])
+
+            # Excluding external members drops `handle.close()` (no project `close`), keeps `drain`.
+            proj_only = w.call(
+                "duck_types", view=view, path="app.py", include_external=False
+            )
+            self.assertEqual(
+                [(p["owner"], p["receiver"]) for p in proj_only["profiles"]],
+                [("app.drain", "obj")],
+            )
+            # `min_members=2` also selects only `drain` (`flush` + `closed`).
+            multi = w.call("duck_types", view=view, path="app.py", min_members=2)
+            self.assertEqual(
+                [(p["owner"], p["receiver"]) for p in multi["profiles"]],
+                [("app.drain", "obj")],
+            )
+
+    def test_origin_fanout_and_typescript_interface_matching(self):
+        """Rank shared unannotated factories by fan-out and match TypeScript structural types."""
+        write_files(
+            self.root,
+            {
+                "factory.py": "def open_sink(): return make()\n",
+                "users.py": (
+                    "from factory import open_sink\n"
+                    "def a():\n"
+                    "    s = open_sink()\n"
+                    "    s.flush()\n"
+                    "    s.close()\n"
+                    "def b():\n"
+                    "    s = open_sink()\n"
+                    "    s.flush()\n"
+                ),
+                "ui.ts": (
+                    "export interface Drawable {\n"
+                    "    draw(): void;\n"
+                    "    readonly width: number;\n"
+                    "}\n"
+                    "export function render(item: any): number {\n"
+                    "    item.draw();\n"
+                    "    return item.width;\n"
+                    "}\n"
+                    "export function typedRender(item: Drawable): number {\n"
+                    "    item.draw();\n"
+                    "    return item.width;\n"
+                    "}\n"
+                ),
+            },
+        )
+        with Worker(BINARY) as w:
+            view = w.call("open", root=str(self.root))["view"]
+            py = w.call("duck_types", view=view, path="users.py")
+            self.assertEqual(len(py["profiles"]), 2)
+            top = py["origins"][0]
+            self.assertEqual(top["path"], "factory.py")
+            self.assertEqual(top["name"], "open_sink")
+            self.assertEqual(top["profile_count"], 2)
+            self.assertEqual(top["site_count"], 3)
+            self.assertEqual(top["members"], ["close", "flush"])
+
+            ts = w.call("duck_types", view=view, path="ui.ts")
+            self.assertEqual(len(ts["profiles"]), 1)
+            prof = ts["profiles"][0]
+            self.assertEqual(prof["owner"], "ui.render")
+            self.assertEqual(prof["receiver"], "item")
+            self.assertEqual(prof["matching_protocols"], ["ui.Drawable"])
