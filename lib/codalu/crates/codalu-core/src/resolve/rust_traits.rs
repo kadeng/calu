@@ -182,23 +182,45 @@ pub(super) fn classify(
     raw_trait: &str,
     trait_id: &str,
 ) -> Option<RustTraitContract> {
-    if trait_id == "?" || view.defs.contains_key(trait_id) {
+    if view.defs.contains_key(trait_id) {
         return None;
     }
-    if let Some(conv) = standard_convention(trait_id) {
-        return Some(RustTraitContract::Convention(conv));
-    }
-    if let Some(ext) = external_contract(trait_id) {
-        return Some(RustTraitContract::External(ext));
+    if trait_id != "?" {
+        if let Some(conv) = standard_convention(trait_id) {
+            return Some(RustTraitContract::Convention(conv));
+        }
+        if let Some(ext) = external_contract(trait_id) {
+            return Some(RustTraitContract::External(ext));
+        }
+        // `relative_in` prefixes unlinked external crate paths (like `serde::Serialize`)
+        // with the current crate root in case they refer to a local submodule. When no
+        // local module with that head exists in `view.defs`, strip the crate-root prefix
+        // so external crate contracts (such as `serde::{Serialize, Deserialize}`) match.
+        let crate_root = file.links.get("crate").map_or("crate", String::as_str);
+        if let Some(stripped) = trait_id
+            .strip_prefix(crate_root)
+            .and_then(|s| s.strip_prefix('.'))
+        {
+            let head = stripped.split('.').next().unwrap_or("");
+            if !view.defs.contains_key(&join(crate_root, head))
+                && let Some(ext) = external_contract(stripped)
+            {
+                return Some(RustTraitContract::External(ext));
+            }
+        }
     }
     if raw_trait.contains('.') {
         return None;
     }
-    // Check external glob imports (e.g. `use std::fmt::*;`, `use std::io::prelude::*;`)
-    // active in `scope` or its enclosing non-module lexical scopes.
+    // If `raw_trait` is directly shadowed by an ambiguous local alias or binding in
+    // `scope` (rather than unresolved because of an unindexed glob), do not guess from globs.
     let mut cur = scope;
     let mut globs = Vec::new();
     loop {
+        let local_id = join(&file.module, &join(cur, raw_trait));
+        if view.defs.contains_key(&local_id) || view.aliases.contains_key(&local_id) {
+            return None;
+        }
         if let Some(entries) = view.globs.get(&join(&file.module, &join(cur, "*"))) {
             globs.extend(entries.iter().map(String::as_str));
         }
@@ -214,14 +236,23 @@ pub(super) fn classify(
     if globs.is_empty() {
         return None;
     }
+    let crate_root = file.links.get("crate").map_or("crate", String::as_str);
     let mut matches = Vec::new();
     for prefix in globs {
-        let head = prefix.split('.').next().unwrap_or("");
+        let normalized = prefix
+            .strip_prefix(crate_root)
+            .and_then(|s| s.strip_prefix('.'))
+            .filter(|s| {
+                let h = s.split('.').next().unwrap_or("");
+                h == "serde" && !view.defs.contains_key(&join(crate_root, h))
+            })
+            .unwrap_or(prefix);
+        let head = normalized.split('.').next().unwrap_or("");
         if !matches!(head, "std" | "core" | "alloc" | "serde") {
             // A project-local or third-party glob could supply a custom trait shadowing prelude.
             return None;
         }
-        let candidate = join(prefix, raw_trait);
+        let candidate = join(normalized, raw_trait);
         if let Some(conv) = standard_convention(&candidate) {
             let entry = RustTraitContract::Convention(conv);
             if !matches.contains(&entry) {

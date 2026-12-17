@@ -168,7 +168,8 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
         "list" | "List" | "Sequence" | "MutableSequence" | "Collection" | "deque" | "tuple"
         | "Tuple" | "Set" | "set" | "frozenset" | "FrozenSet" | "ReadonlySet" | "Iterable"
         | "Iterator" | "Generator" | "AsyncIterator" | "AsyncIterable" | "AsyncGenerator"
-        | "Array" | "ReadonlyArray" | "Vec" | "Option" | "Result" => 0,
+        | "Array" | "ReadonlyArray" | "Vec" | "Option" => 0,
+        "Result" => index.unwrap_or(0),
         _ => return unknown(),
     };
     items.get(field).map_or_else(unknown, |value| {
