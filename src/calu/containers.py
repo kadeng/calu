@@ -17,6 +17,14 @@ network and reaches it as `calu-db:5432`:
        a user password (else: keys in the database)
     6  calu doctor                              ──►  its report
     7  a row of `containers`                         (the caller, with the user login)
+       and an entry of the file registry             (the caller, `calu.container_registry`)
+
+`calu upgrade` uses `survey` and `install_step` for the recorded containers: which still
+exist with another calu than the host's new one, and the same step 3 for them.
+
+A container on the host's network (`--network host`) cannot be connected to another network.
+For it, step 2 is left out, and the login of step 4 is for 127.0.0.1 on the port the host
+publishes (`calu.db.local.loopback_login`), the address the host's own calu uses.
 
 `inspect` asks Docker and the container what is there. `plan_join` turns that into the steps
 with the exact commands. `carry_out` runs them through a `Runner` the caller passes, so tests
@@ -34,11 +42,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from importlib import metadata
+from typing import Literal
 
 from calu import logins
+from calu.container_registry import Installed
 from calu.credentials import KdfParams, encrypt_entry, plain_entry, wipe
 from calu.db import Db
-from calu.db.local import DockerNames, network_login
+from calu.db.local import DockerNames, loopback_login, network_login
 from calu.db.target import Target
 
 Runner = Callable[[list[str], str | None], subprocess.CompletedProcess[str]]
@@ -160,6 +170,9 @@ class Container:
     id: str
     running: bool
     networks: frozenset[str] = frozenset()
+    host_network: bool = False
+    """Whether it runs on the host's network (`--network host`): it shares the host's
+    127.0.0.1 and cannot be connected to another network."""
     calu: str = ""
     """What `calu --version` printed in it as root; "" for no calu."""
     programs: frozenset[str] = frozenset()
@@ -167,7 +180,11 @@ class Container:
     package_manager: str | None = None
     """apt-get, dnf or apk; None for none of them."""
     userns: str = "unknown"
-    """Whether a user namespace can be created there: "yes", "no" or "unknown"."""
+    """Whether an unprivileged user can create a user namespace there and map its uid in
+    it: "yes", "no" or "unknown"."""
+    host_restricts_userns: bool = False
+    """Whether the host's kernel has `kernel.apparmor_restrict_unprivileged_userns` on, which
+    leaves an unconfined process no capabilities in a user namespace it creates."""
     users: tuple[str, ...] = ()
     """The login names with a uid from 1000 to 59999: the unprivileged users."""
 
@@ -179,17 +196,26 @@ for t in claude socat bwrap curl bash tmux; do
 done
 [ -x "$HOME/.local/bin/claude" ] && echo has=claude
 for p in apt-get dnf apk; do command -v "$p" >/dev/null 2>&1 && { echo "pkg=$p"; break; }; done
+nobody=
+command -v setpriv >/dev/null 2>&1 && nobody="setpriv --reuid=65534 --regid=65534 --clear-groups"
 if command -v unshare >/dev/null 2>&1; then
-  if unshare --user true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
+  if (cd / && $nobody unshare --user --map-root-user true) 2>/dev/null
+  then echo userns=yes; else echo userns=no; fi
 elif command -v bwrap >/dev/null 2>&1; then
-  if bwrap --ro-bind / / true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
+  if (cd / && $nobody bwrap --ro-bind / / true) 2>/dev/null
+  then echo userns=yes; else echo userns=no; fi
 fi
+r=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) && echo "restrict=$r"
 awk -F: '$3 >= 1000 && $3 < 60000 {print "user=" $1}' /etc/passwd 2>/dev/null
 true
 """
 """Run as root in the container by `inspect`: prints one `key=value` line per finding and
-changes nothing. `unshare --user true` (or, without unshare, the smallest bubblewrap sandbox)
-shows whether user namespaces can be created, which Claude Code's sandbox needs."""
+changes nothing. It shows whether user namespaces can be used, which Claude Code's sandbox
+needs: `unshare --user --map-root-user true` (or, without unshare, the smallest bubblewrap
+sandbox) as the user nobody, through `setpriv` where that exists, else as root. Mapping a
+uid matters: under the host's AppArmor restriction (`restrict=1`, read from the kernel
+setting the container shares with the host) a user namespace can be created, but its uid
+map cannot be written."""
 
 
 def inspect(name: str, run: Runner) -> Container:
@@ -203,7 +229,8 @@ def inspect(name: str, run: Runner) -> Container:
         run: Runs the commands.
 
     Returns:
-        What was found; for a container that does not run, only its id and networks.
+        What was found; for a container that does not run, only its id, its networks and
+        whether it runs on the host's network.
 
     Raises:
         ContainerError: If Docker does not know the container, its answer cannot be read,
@@ -218,10 +245,13 @@ def inspect(name: str, run: Runner) -> Container:
         ident = str(found["Id"])
         running = bool(found["State"]["Running"])
         networks = frozenset((found.get("NetworkSettings") or {}).get("Networks") or {})
+        host_network = (found.get("HostConfig") or {}).get("NetworkMode") == "host"
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise ContainerError(f"cannot read what Docker says about {name!r}: {exc}") from exc
     if not running:
-        return Container(name=name, id=ident, running=False, networks=networks)
+        return Container(
+            name=name, id=ident, running=False, networks=networks, host_network=host_network
+        )
     probed = run(["docker", "exec", "-u", "root", name, "sh", "-c", PROBE_SCRIPT], None)
     if probed.returncode != 0:
         said = (probed.stderr or probed.stdout).strip()
@@ -237,10 +267,12 @@ def inspect(name: str, run: Runner) -> Container:
         id=ident,
         running=True,
         networks=networks,
+        host_network=host_network,
         calu=(values.get("calu") or [""])[0],
         programs=frozenset(values.get("has", [])),
         package_manager=(values.get("pkg") or [None])[0],
         userns=userns if userns in ("yes", "no") else "unknown",
+        host_restricts_userns=(values.get("restrict") or [""])[0] == "1",
         users=tuple(values.get("user", [])),
     )
 
@@ -497,11 +529,15 @@ class JoinInput:
     """Notes of the caller, printed first."""
 
 
-def login_entry(login: Target, password: str | None, kdf: KdfParams) -> dict[str, object]:
+def login_entry(
+    login: Target, password: str | None, kdf: KdfParams, host_network: bool = False
+) -> dict[str, object]:
     """Build the container's `user` entry from the host's user login.
 
-    The login is the same role with the same password at the database's network address
-    (`calu.db.local.network_login`). It is encrypted with the host's user password, so the
+    The login is the same role with the same password at the address the container reaches
+    the database at: its alias in calu's network (`calu.db.local.network_login`), or for a
+    container on the host's network 127.0.0.1 on the published port
+    (`calu.db.local.loopback_login`). It is encrypted with the host's user password, so the
     container's calu asks for the same password.
 
     Args:
@@ -509,14 +545,18 @@ def login_entry(login: Target, password: str | None, kdf: KdfParams) -> dict[str
         password: The host's user password; None for a store without one (the entry is then
             stored unprotected, as on the host).
         kdf: The Argon2id cost parameters.
+        host_network: Whether the container runs on the host's network
+            (`Container.host_network`).
 
     Returns:
         The store entry (`calu.credentials`), as JSON values.
 
     Raises:
-        TargetError: If the login does not use a password.
+        TargetError: If the login does not use a password, or, with `host_network`, is not
+            a login of the local Docker database.
     """
-    secret = bytearray(network_login(login).dump())
+    target = loopback_login(login) if host_network else network_login(login)
+    secret = bytearray(target.dump())
     try:
         if password is None:
             return plain_entry(secret)
@@ -571,13 +611,26 @@ def sandbox_notes(container: Container, installing: Sequence[str]) -> list[str]:
     """
     have = container.programs | set(installing)
     if container.userns == "no":
-        lines = [
-            f"{container.name} has no user namespaces, so Claude Code's sandbox cannot start "
-            "in it. Only a new container changes that: create it again with `--security-opt "
-            "seccomp=unconfined` (on a host with AppArmor also `--security-opt "
-            "apparmor=unconfined`), or switch the sandbox off (`calu setup --no-sandbox`, or "
-            "`calu config set claude.sandbox.enabled false --project NAME`)"
-        ]
+        if container.host_restricts_userns:
+            first = (
+                f"{container.name} has no usable user namespaces, so Claude Code's sandbox "
+                "cannot start in it: the host's kernel has "
+                "`kernel.apparmor_restrict_unprivileged_userns` on, which no option of the "
+                "container lifts. On the host, set it to 0 (`sysctl "
+                "kernel.apparmor_restrict_unprivileged_userns=0`, for the whole host), or load "
+                "an AppArmor profile that allows `userns,` and create the container again with "
+                "`--security-opt apparmor=PROFILE`. Or switch the sandbox off (`calu setup "
+                "--no-sandbox`, or `calu config set claude.sandbox.enabled false --project NAME`)"
+            )
+        else:
+            first = (
+                f"{container.name} has no user namespaces, so Claude Code's sandbox cannot "
+                "start in it. Only a new container changes that: create it again with "
+                "`--security-opt seccomp=unconfined` (on a host with AppArmor also "
+                "`--security-opt apparmor=unconfined`), or switch the sandbox off (`calu setup "
+                "--no-sandbox`, or `calu config set claude.sandbox.enabled false --project NAME`)"
+            )
+        lines = [first]
         if not container.users:
             lines.append(
                 "with everything as root and the sandbox off, only Claude Code's permission "
@@ -598,11 +651,158 @@ def sandbox_notes(container: Container, installing: Sequence[str]) -> list[str]:
     ]
 
 
+def install_step(name: str, source: str, ref: str, installer: str) -> Step:
+    """Build step 3: `install.sh` run as root in the container, from standard input.
+
+    Args:
+        name: The container.
+        source: The repository to install calu from.
+        ref: The branch, tag or commit.
+        installer: The text of `install.sh`.
+
+    Returns:
+        The step; nothing is run.
+    """
+    args = _exec(
+        name,
+        "env",
+        "CALU_INSTALL_NONINTERACTIVE=1",
+        "bash",
+        "-s",
+        "--",
+        "--source",
+        source,
+        "--ref",
+        ref,
+        stdin=True,
+    )
+    return Step(
+        "3",
+        f"install calu ({source} at {ref}) in {name} as root; this takes a few minutes",
+        tuple(args),
+        stdin=installer,
+        hint="the installer needs network access to GitHub and PyPI in the container; "
+        "without it, install calu there yourself in the host's version and run "
+        "`calu container join` again",
+    )
+
+
+def installed_line(name: str, run: Runner) -> str:
+    """Ask a running container which calu it has.
+
+    Side effect: runs `calu --version` in the container as root (`docker exec`).
+
+    Args:
+        name: The container.
+        run: Runs the command.
+
+    Returns:
+        The line `calu --version` printed; "" when it failed or printed nothing.
+    """
+    done = run(_exec(name, "calu", "--version"), None)
+    lines = done.stdout.strip().splitlines() if done.returncode == 0 else []
+    return lines[-1].strip() if lines else ""
+
+
+COMMIT_PATTERN = re.compile(r"\(commit ([0-9a-f]{7,40})\)")
+"""The commit in a line of `calu --version`."""
+
+
+def commit_of(line: str) -> str | None:
+    """Read the commit from a line of `calu --version`.
+
+    Args:
+        line: The line, e.g. "calu 0.1.0 (commit 533d5d5b...)".
+
+    Returns:
+        The commit, or None when the line names none.
+    """
+    found = COMMIT_PATTERN.search(line)
+    return found[1] if found else None
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """What `survey` found about one container of the registry."""
+
+    entry: Installed
+    state: Literal["outdated", "current", "stopped", "gone", "replaced"]
+    """`outdated`: it runs, and its calu is not the given version; `current`: it is;
+    `stopped`: it does not run; `gone`: Docker has no container of that name; `replaced`:
+    the name belongs to a container with another id."""
+    calu: str = ""
+    """`calu --version` in it now, for a running container; "" otherwise."""
+
+    def line(self) -> str:
+        """Describe the container for `calu upgrade`, named as a Docker container.
+
+        Returns:
+            "Docker container NAME" and its state in a few words. Nothing here tells the
+            person to stop, start or remove a container.
+        """
+        name = f"Docker container {self.entry.name}"
+        if self.state == "outdated":
+            return f"{name}: {self.calu or 'no calu'}"
+        if self.state == "current":
+            return f"{name}: up to date ({self.calu})"
+        if self.state == "stopped":
+            return (
+                f"{name}: not running, left as it is; once it runs, `calu upgrade --containers` "
+                "installs calu there"
+            )
+        if self.state == "gone":
+            return f"{name}: no longer exists; forgotten"
+        return (
+            f"{name}: the name belongs to another container now; forgotten "
+            f"(`calu container join {self.entry.name}` records it)"
+        )
+
+
+def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorded]:
+    """Find which recorded containers still exist, run, and have another calu than `wanted`.
+
+    Side effects: runs `docker inspect` for each entry and `calu --version` as root in each
+    one that runs and is still the recorded container.
+
+    Args:
+        found: The registry's entries (`calu.container_registry.entries`).
+        wanted: The line `calu --version` prints for the version they should have.
+        run: Runs the commands.
+
+    Returns:
+        One result per entry, in their order.
+
+    Raises:
+        ContainerError: If docker is missing, or a running container cannot be inspected or
+            looked into (`inspect`).
+    """
+    results: list[Recorded] = []
+    for entry in found:
+        try:
+            container = inspect(entry.name, run)
+        except ContainerError as exc:
+            if not str(exc).startswith("Docker has no container"):
+                raise
+            results.append(Recorded(entry, "gone"))
+            continue
+        if container.id != entry.id:
+            results.append(Recorded(entry, "replaced"))
+        elif not container.running:
+            results.append(Recorded(entry, "stopped"))
+        else:
+            line = installed_line(entry.name, run)
+            results.append(Recorded(entry, "current" if line == wanted else "outdated", line))
+    return results
+
+
 def plan_join(container: Container, given: JoinInput) -> Plan:
     """Build steps 2 to 6 of `calu container join` (section 5.2).
 
     Step 1 (the database runs on its network) and step 7 (the row) are the caller's. Step 2
-    (`docker network connect`) acts on the host's Docker. Steps 3 to 6 run as root in the
+    (`docker network connect`) acts on the host's Docker; it is left out for a container on
+    the network already and for one on the host's network, which reaches the database at
+    127.0.0.1 (its `given.login_entry` must then come from `login_entry(...,
+    host_network=True)`). Steps 3 to 6 run as root in the
     container (`docker exec -u root`). Nothing is run here.
 
     Args:
@@ -622,7 +822,12 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
     steps: list[Step] = []
     notes = list(given.notes)
     network = given.names.network
-    if network in container.networks:
+    if container.host_network:
+        notes.append(
+            f"step 2: {name} runs on the host's network; it reaches the database at 127.0.0.1 "
+            f"without the network {network}"
+        )
+    elif network in container.networks:
         notes.append(f"step 2: {name} is on the network {network} already")
     else:
         steps.append(
@@ -639,30 +844,8 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
             raise ContainerError(
                 f"{name} has no bash, which calu's installer needs; install bash in it first"
             )
-        args = _exec(
-            name,
-            "env",
-            "CALU_INSTALL_NONINTERACTIVE=1",
-            "bash",
-            "-s",
-            "--",
-            "--source",
-            str(given.install.source),
-            "--ref",
-            str(given.install.ref),
-            stdin=True,
-        )
         steps.append(
-            Step(
-                "3",
-                f"install calu ({given.install.source} at {given.install.ref}) in {name} as "
-                "root; this takes a few minutes",
-                tuple(args),
-                stdin=given.installer,
-                hint="the installer needs network access to GitHub and PyPI in the "
-                "container; without it, install calu there yourself in the host's version and "
-                "run `calu container join` again",
-            )
+            install_step(name, str(given.install.source), str(given.install.ref), given.installer)
         )
     else:
         notes.append(f"step 3: {given.install.note}")
@@ -686,10 +869,13 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
             f"step 3a: not installed: {', '.join(missing)}; to install them later, run on the host:"
         )
         notes.extend(f"  {shlex.join(command)}" for command in commands)
+    address = (
+        "127.0.0.1 (the host's port)" if container.host_network else f"{given.names.alias}:5432"
+    )
     steps.append(
         Step(
             "4",
-            f"store the user login for {given.names.alias}:5432 in {name}",
+            f"store the user login for {address} in {name}",
             tuple(_exec(name, "calu", "credential", "set", logins.USER, "--entry", stdin=True)),
             stdin=json.dumps(given.login_entry) + "\n",
         )

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from calu import cli, containers, logins
+from calu import cli, container_registry, containers, logins
 from calu.credentials import CredentialStore, decrypt_entry
 from calu.db import local as local_db
 from calu.db.target import Target
@@ -81,7 +81,8 @@ def given(
         env_file: The host's env file for a store without one.
 
     Returns:
-        The input, with a login entry made with test cost parameters.
+        The input, with a login entry made with test cost parameters for the container's
+        kind of network (`found.host_network`).
     """
     install = containers.calu_install(found, HOST)
     return containers.JoinInput(
@@ -89,7 +90,9 @@ def given(
         install=install,
         installer=INSTALLER if install.needed else None,
         install_missing=install_missing,
-        login_entry=containers.login_entry(login(), "user-pw" if password else None, TEST_KDF),
+        login_entry=containers.login_entry(
+            login(), "user-pw" if password else None, TEST_KDF, host_network=found.host_network
+        ),
         password=password,
         env_file=env_file,
     )
@@ -215,6 +218,29 @@ def test_a_container_without_user_namespaces_is_told_that_only_a_new_one_helps()
     assert "the container has no such user" in text
 
 
+def test_the_hosts_user_namespace_restriction_is_named_with_its_fixes_on_the_host() -> None:
+    """Under `kernel.apparmor_restrict_unprivileged_userns` the container's own options do
+    not help: join names the host's setting and the AppArmor profile, and offers no
+    bubblewrap. The probe line `restrict=1` sets the flag."""
+    run, _ = scripted(PROBE + "restrict=1\n", INSPECTED)
+    found = containers.inspect("mydev", run)
+    assert found.host_restricts_userns and found.userns == "no"
+    restricted = container(programs=frozenset({"bash"}), userns="no", host_restricts_userns=True)
+    assert containers.missing_programs(restricted, bundled=True) == []
+    text = "\n".join(containers.sandbox_notes(restricted, []))
+    assert "apparmor_restrict_unprivileged_userns=0" in text and "userns," in text
+    assert "seccomp=unconfined" not in text and "calu setup --no-sandbox" in text
+    assert not containers.inspect("mydev", scripted(PROBE, INSPECTED)[0]).host_restricts_userns
+
+
+def test_the_probe_maps_a_uid_as_an_unprivileged_user() -> None:
+    """Creating a user namespace succeeds under the host's restriction; writing its uid map
+    does not. So the probe maps one, as nobody where `setpriv` is there."""
+    assert "unshare --user --map-root-user true" in containers.PROBE_SCRIPT
+    assert "setpriv --reuid=65534" in containers.PROBE_SCRIPT
+    assert "apparmor_restrict_unprivileged_userns" in containers.PROBE_SCRIPT
+
+
 def test_join_run_a_second_time_changes_only_what_is_not_right() -> None:
     """After a first join the container is on the network and has calu; a second join
     renews the login (a new password, for one) and checks again."""
@@ -267,6 +293,22 @@ def test_the_login_entry_opens_with_the_same_password_at_the_network_address() -
     assert target.auth == login().auth
     plain = containers.login_entry(login(), None, TEST_KDF)
     assert Target.parse(base64.b64decode(str(plain["secret"]))) == target
+
+
+def test_a_container_on_the_hosts_network_is_not_connected_and_gets_the_loopback_login() -> None:
+    """`--network host`: no step 2, which Docker would refuse; the login is for 127.0.0.1 on
+    the host's published port (5544 here), of the variant `server`, with the same password."""
+    on_host = container(networks=frozenset({"host"}), host_network=True)
+    plan = containers.plan_join(on_host, given(on_host))
+    assert numbers(plan) == ["4", "6"]
+    assert "127.0.0.1" in plan.steps[0].why
+    assert "runs on the host's network" in "\n".join(plan.notes)
+    stdin = plan.steps[0].stdin or ""
+    target = Target.parse(decrypt_entry(logins.USER, json.loads(stdin), "user-pw"))
+    assert target.variant == "server" and target.docker is None
+    assert target.conninfo["host"] == "127.0.0.1" and target.conninfo["port"] == "5544"
+    assert target.conninfo["require_auth"] == "scram-sha-256"
+    assert target.auth == login().auth
 
 
 def scripted(
@@ -325,6 +367,8 @@ def test_inspect_reads_dockers_answer_and_the_probe() -> None:
         users=("dev", "ada"),
     )
     assert seen[1][0][:5] == ["docker", "exec", "-u", "root", "mydev"]
+    on_host, _ = scripted(PROBE, {**INSPECTED, "HostConfig": {"NetworkMode": "host"}})
+    assert containers.inspect("mydev", on_host).host_network
     stopped, seen = scripted(PROBE, {**INSPECTED, "State": {"Running": False}})
     assert not containers.inspect("mydev", stopped).running and len(seen) == 1
     missing, _ = scripted(PROBE, None)
@@ -352,16 +396,22 @@ def test_carry_out_stops_at_a_failing_step_but_not_at_the_check() -> None:
     assert not any(INSTALLER.strip() in line or "ciphertext" in line for line in said)
 
 
+@pytest.mark.parametrize("host_network", [False, True], ids=["bridge", "host-network"])
 def test_join_from_the_command_line_asks_and_records(
     monkeypatch: pytest.MonkeyPatch,
     store: CredentialStore,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    host_network: bool,
+    isolated_container_registry: Path,
 ) -> None:
     """The whole command with a fake Docker, a fake download and a fake database.
 
-    Replaced for the test: `local_db.up`, `set_restart` and `initialized` (nothing starts),
-    `containers.host_calu`, `cli._with_admin` (no connection; it records the call).
+    On the default network the container is connected to calu's network and gets the login
+    for calu-db:5432; on the host's network it is not connected and gets the login for
+    127.0.0.1 on the host's port. Replaced for the test: `local_db.up`, `set_restart` and
+    `initialized` (nothing starts), `containers.host_calu`, `cli._with_admin` (no
+    connection; it records the call).
     `XDG_CONFIG_HOME` points at `tmp_path`, so the env file read is the test's own. Without a
     terminal the question of step 3a is answered "no".
     """
@@ -383,7 +433,8 @@ def test_join_from_the_command_line_asks_and_records(
         return "step 7: recorded"
 
     monkeypatch.setattr(cli, "_with_admin", with_admin)
-    run, seen = scripted(PROBE, INSPECTED)
+    inspected = {**INSPECTED, "HostConfig": {"NetworkMode": "host" if host_network else "bridge"}}
+    run, seen = scripted(PROBE, inspected)
     fetched: list[str] = []
 
     def fetch(url: str) -> str:
@@ -399,18 +450,28 @@ def test_join_from_the_command_line_asks_and_records(
     assert started == [(5544, None, "/srv/db")]
     assert fetched == [f"https://raw.githubusercontent.com/kadeng/calu/{HOST.commit}/install.sh"]
     commands = [args for args, _ in seen]
-    assert ["docker", "network", "connect", "calu", "mydev"] in commands
+    connected = ["docker", "network", "connect", "calu", "mydev"] in commands
+    assert connected != host_network
     # The probe names apt-get too; step 3a's commands are the package install and Claude
     # Code's installer, and neither may run after a "no".
     joined = [" ".join(args) for args in commands]
     assert not any("apt-get update" in line or "apt-get install" in line for line in joined)
     assert not any(containers.CLAUDE_INSTALLER in line for line in joined), "the answer was no"
     entry = json.loads(next(stdin for args, stdin in seen if "--entry" in args) or "")
-    assert Target.parse(decrypt_entry(logins.USER, entry, "user-pw")).conninfo["host"] == (
-        "calu-db"
+    conninfo = Target.parse(decrypt_entry(logins.USER, entry, "user-pw")).conninfo
+    assert (conninfo["host"], conninfo["port"]) == (
+        ("127.0.0.1", "5544") if host_network else ("calu-db", "5432")
     )
     assert recorded and "step 7: recorded" in out
     assert "has no user namespaces" in out and "calu serve --user dev" in out
+    # The file registry for `calu upgrade`: the commit installed, from the host's source.
+    (entry,) = container_registry.entries(isolated_container_registry)
+    assert (entry.name, entry.id, entry.source, entry.ref) == (
+        "mydev",
+        INSPECTED["Id"],
+        HOST.source,
+        HOST.commit,
+    )
 
 
 def test_join_refuses_contradicting_options_and_list_takes_no_name(
