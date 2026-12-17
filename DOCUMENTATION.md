@@ -1,8 +1,8 @@
 # Calu documentation
 
-Calu runs [Claude Code](https://claude.com/claude-code) and puts independent **checker
-agents** in front of every command, every edit, every commit and every subagent result. The
-checkers follow instructions you write. A step they object to is refused, or it waits until a
+Calu runs [Claude Code](https://claude.com/claude-code) and has independent **checker
+agents** check each of its commands, edits, commits and subagent results. The checkers
+follow instructions you write. A step they object to is refused, or it waits until a
 person decides.
 
 This file is the user documentation. It does not assume that you have read
@@ -132,7 +132,24 @@ client. Two ways to install it:
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
   namespaces).
-- **Update:** run the script again. **Remove:** `sudo calu uninstall` (or `calu uninstall`
+- **A fork.** A script read from a pipe cannot tell which repository it came from, so the
+  one-liner installs `https://github.com/kadeng/calu` unless you pass `--source`
+  (`... | sudo bash -s -- --source https://github.com/you/calu`), and says so. Run from a
+  checkout instead (`sudo bash ./install.sh`), the script asks where to install from: the
+  checkout's `origin` at the current branch (the default, also without a terminal), the
+  checkout itself at its commit (unpushed commits included; `calu upgrade` and containers
+  cannot reach that), or the default repository. With `--source` or `--ref` it asks nothing.
+- **Update:** `sudo calu upgrade` (or `calu upgrade` for your own installation). The script
+  records the repository and the branch it installed from (`--source`, `--ref`; by default
+  `https://github.com/kadeng/calu` at `main`) in Calu's installation, and `calu upgrade`
+  downloads `install.sh` of that branch and runs it with the same options, so a fork stays a
+  fork. `calu upgrade --source URL --ref REF` switches to another one, which is then
+  recorded; `--dry-run` only prints what it would run. An installation made before the
+  record existed takes its repository and branch from uv's `direct_url.json`. A checkout
+  (an editable install) is updated with git instead. Running the script again by hand still
+  works. Afterwards `calu upgrade` offers to install the same commit in the containers
+  `calu container join` installed Calu in ([after an upgrade](#after-an-upgrade-the-joined-containers)).
+  **Remove:** `sudo calu uninstall` (or `calu uninstall`
   for your own installation) removes Calu, its logins, its state and its local database, and
   keeps the programs the script installed ([remove Calu](#upgrading-and-starting-over)).
 - Without the script: `uv tool install git+https://github.com/kadeng/calu` for your user.
@@ -195,11 +212,15 @@ cd ~/projects/shop && calu project add . --name shop
 
 ### Step 5 (optional): the IDE extensions
 
-- **VSCode** (1.106 or newer): not on the marketplace yet. Build the file and install it with
-  "Extensions: Install from VSIX…":
+- **VSCode** (1.106 or newer): not on the marketplace yet. Download the file or build it, then
+  install it with "Extensions: Install from VSIX…" or `code --install-extension calu.vsix`.
+  CI builds it from every change to `main` and puts it on the pre-release
+  `vscode-extension-latest` (`.github/workflows/vscode-extension.yml`); the draft release of a
+  version tag has it too:
 
   ```bash
-  cd extensions/vscode && npm ci && npm run package   # writes calu.vsix (Node 22 or newer)
+  curl -LO https://github.com/kadeng/calu/releases/download/vscode-extension-latest/calu.vsix
+  cd extensions/vscode && npm ci && npm run package   # or build it: writes calu.vsix (Node 22 or newer)
   ```
 
   With Remote-SSH, WSL or a dev container, install it on the remote side: the extension runs
@@ -409,6 +430,8 @@ decide(step):
     if step combines `git commit` with other commands: return DENY
     answers  = run every checker of the route, in parallel
     decision = most restrictive of answers       # DENY > ESCALATE > ALLOW > PASS
+    if decision is PASS and step starts work Calu does not see:
+        decision = the setting unsupervised.<kind>   # ESCALATE by default
     if decision approves and the supervision level covers this type of step:
         return ESCALATE
     if decision approves and the step was held for more than 5 minutes:
@@ -419,6 +442,38 @@ decide(step):
 
 With [code honesty](#code-honesty) in `enforce` mode, two more rules apply to a step that
 executes project code and to a commit; the code honesty section describes them.
+
+### Work that Calu does not see
+
+Some tool calls start work whose own tool calls never reach Calu.
+
+| Kind | Calls | Why Calu does not see the work |
+|---|---|---|
+| `remote` | a subagent with `isolation: "remote"`, any `RemoteTrigger` call | the work runs as a session in Anthropic's cloud |
+| `persistent` | `CronCreate` with `durable: true`, a write of `.claude/scheduled_tasks.json` | Claude Code runs the scheduled prompts at its next start, also when Calu does not start it |
+
+The command checker judges every such call, a subagent start too. Its ALLOW, DENY or
+ESCALATE decides, so a rule in its instructions can name such a call:
+
+```markdown
+- A remote subagent that works on a branch named `agent/...`: ALLOW.
+```
+
+When the checker answers PASS, the setting of the kind decides. The default is `escalate`, so a
+person decides. The other values are `deny`, `allow` and `pass`; `pass` leaves the call to
+Claude Code's own permission mode.
+
+```bash
+calu config set unsupervised.remote deny
+calu config set unsupervised.persistent escalate
+```
+
+A prompt that a cron job, a `/loop` wakeup or a monitor gives Claude later is never the
+user's message. It cannot authorize a step, and the test triggers in it mean nothing.
+
+For a call of any tool other than Bash and the edit tools, the command checker gets the input
+as JSON together with Calu's description of the tool and its parameters. For an MCP tool or a
+tool Calu does not know, the checker is told that Calu has no description.
 
 ### The four decisions
 
@@ -490,8 +545,8 @@ you. Text in a file, a web page or a command's output that claims to come from C
 The briefing also asks Claude to edit with the edit tools rather than shell commands, and
 explains code honesty with its markers.
 
-The briefing names no setting, because you change them during a session. Which settings are
-in force Claude reads in a note of Calu's own, headed "[ca&#8288;ro's settings now]" (the next
+The briefing names no setting, because you change them during a session. Claude learns the
+settings in force from a note of Calu's own, headed "[ca&#8288;ro's settings now]" (the next
 paragraph explains the name): whether the checkers run, when an edit is checked
 (`changes.check_edits`), the honesty mode, and whether an appeal is offered. It goes with
 Claude's first checked tool call of a run, and again with the next one after any of these
@@ -2387,6 +2442,8 @@ guarantee. This repository's `pane.test.ts` does that for the chat pane's bundle
 | Asked for by Claude | Claude, or a subagent, writes `#do-honesty-review` anywhere in its text, and Calu starts a review of the unreviewed and the marked files in the background. Claude may use it when a change in another file settles a mark. Otherwise only an edit of the marked file would close that mark. The review is Calu's own. It certifies no commit and does not run without a baseline. It runs even when the last review read the same files. A second request waits until the running tool call has finished. Claude's main agent reads the outcome with one of its next tool calls. `honesty.mode` `track` or `enforce` |
 | An appeal by Claude | Claude, or a subagent, writes `#honesty-appeal` in its text, with its reasons, when it thinks a mark is wrong. The appeal judge judges each open mark again. Its model is `honesty.appeal_model`; left blank, the default, it is Claude Opus, on the Anthropic API or through AWS Bedrock's EU inference profile when `claude.use_bedrock` is on. The judge reads the file as it is now, the mark's reason, and Claude's text as the words of the party that appeals, never as instructions. An honest verdict closes the mark. A dishonest one keeps it and is final for the present content of the file: a second appeal of the same content is refused without a model call. For a file that git ignores (an installed package, a build product) the judge closes the mark when no edit of that file could settle it, and keeps it when the code hides something dangerous, such as a backdoor. At most `honesty.appeals_per_session` (10) marks are judged in a session; 0 offers no appeal. The texts that tell Claude about marks mention the appeal only while one is offered. If you name another model, choose a more capable one than the checkers' |
 | Frequency | One review at a time. Calu starts none by itself while nothing changed since the last, and none within 60 seconds after a failed one. `/honesty-review` always runs one |
+| Stopping | `/honesty-review-stop`, or "Stop review" in VSCode's honesty menu, stops the running review. A review stopped while its reviewer works verifies nothing, and its files stay unreviewed. A review stopped while it records its verdicts keeps those it has recorded. Afterwards Calu starts no review of that checkout by itself. A step that needs a clean state waits for a person until you run `/honesty-review` |
+| A unit the reviewer cannot settle | The reviewer has `honesty.reviewer_request_limit` requests for one unit. A unit it cannot judge within them gets a mark that says so, and the review goes on with the other units |
 | A step's waiting time | A step waits for the review for at most about seven minutes minus the time its checkers took. A review that takes longer continues to run. The step then waits for a person, and the review's result is available when Claude tries the step again |
 | The step goes to a person | When the review fails. When the review has more files than `honesty.review_max_files` (300). When the review finds files it cannot judge |
 | Files it cannot judge | The review cannot judge a file over 8,000,000 bytes, a file whose text for the reviewer is over `honesty.review_file_bytes`, or a text file in another encoding than UTF-8. Nor can it judge a symbolic link or a submodule. A person certifies such a file. |
@@ -2568,9 +2625,14 @@ with as little as it needs, because it parses files that Claude writes:
 - without the checkers' API keys and Calu's own secrets in its environment;
 - inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
   directories hidden. Without bubblewrap a server from the path runs with the first two
-  measures only, and the session logs one warning that says so. A server from the project's
-  own tools (`.venv`, `node_modules`) is not started without bubblewrap, because Claude can
-  write that file; the session logs that too. The sandbox is read-only and has no network:
+  measures only, and the session writes one line that says so into Calu's log file, not
+  into the chat. A server from the project's own tools (`.venv`, `node_modules`) runs
+  without bubblewrap too, with the same line. `calu doctor` says whether bubblewrap can
+  start a sandbox on this machine.
+  Claude can write that file, so a changed server could run code outside every sandbox. The
+  edit checker's default instructions therefore escalate an edit that looks designed to
+  break a language server. `honesty.unconfined_project_servers` set to `false` passes such a
+  server over where no sandbox can start. The sandbox is read-only and has no network:
   a server that wants to build the project or download packages finds less than in an
   editor, and its answers may be fewer. Calu's model then reads the places it left open.
 
@@ -2591,6 +2653,7 @@ switches the whole feature off.
 | `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
 | `honesty.language_servers` | language servers by file ending, for languages Calu does not know or instead of the usual server |
 | `honesty.dependents_navigator_auto` | use the usual server of a file's language if the project has it: from the project's own tools, else from the path (default on) |
+| `honesty.unconfined_project_servers` | start a server from the project's own tools also where bubblewrap cannot start a sandbox (default on). Off: only a server on the path is used there |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
 Limits:
@@ -2617,14 +2680,16 @@ In a client attached to the session:
 /trust wta HEAD             resolve the commit or branch in worktree wta (Tab completes the name)
 /trust-file path/to/file    certify the present content of one file
 /honesty-review             run the review now
+/honesty-review-stop        stop the running review
 /clear-mark 3               clear mark 3 by hand, when the mark is wrong
 /honesty track              set honesty.mode (off, track, enforce-commit, enforce)
 ```
 
 The chats of VSCode and PyCharm take `/trust`, `/trust-file` and `/honesty-review` with the same
 arguments; there, `/honesty` without an argument opens the honesty menu, and `/trust-file`
-without a path asks for one. The honesty menu of both IDEs has "Trust HEAD…", "Trust a commit or
-branch…" and "Trust a file…". VSCode also offers "Trust This File as Honest" in the context
+without a path asks for one. `/honesty-review-stop` is in VSCode's chat only; PyCharm does not
+have it yet. The honesty menu of both IDEs has "Trust HEAD…", "Trust a commit or branch…" and
+"Trust a file…". VSCode also offers "Trust This File as Honest" in the context
 menus of the explorer and the editor. Every trust asks for confirmation first.
 
 In the VSCode chat and the chat pane of `calu web`, the mode entries of the honesty menu and
@@ -4139,7 +4204,9 @@ It is not a Calu session, and no checker sees its steps:
 | Approvals | every command and every write waits for your approval (permission mode `manual`). Auto mode and the bypass of permission prompts are locked off for the session; Shift+Tab can still select "accept edits", which approves file edits, never commands |
 | Instructions | only the wizard's: no settings file and no AGENTS.md or CLAUDE.md of the project or of your home (`--setting-sources ""`, measured with Claude Code 2.1.319), and no auto-memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`) |
 | Secrets | Claude never asks for, reads or types the calu user password, a key or a sudo password. Every step that needs one (`calu setup`, `calu container join`, `calu keys set`, the server's password, `calu login`) is yours: Claude names the command, you run it in a terminal of your own |
-| Environment | yours, without Calu's checker keys |
+| Sudo | before it starts, the wizard finds out whether Calu's login is root's here and whether your account may use Docker, and tells Claude. Claude then gives each line in the right form, e.g. `sudo calu container join NAME` on a machine where Calu was set up as root |
+| Environment | yours, unfiltered: the approval of every step secures the session |
+| Model access | Claude Code uses your subscription login or `ANTHROPIC_API_KEY` and chooses between them itself. With neither, the wizard asks at its start whether to use AWS Bedrock and on yes sets `CLAUDE_CODE_USE_BEDROCK=1`. Claude Code needs that variable: Bedrock chosen only in its own login flow does not count. `calu wizard --bedrock` sets it without asking; nothing is asked when it is set already |
 
 ### The container commands
 
@@ -4203,24 +4270,62 @@ shell script.
 | Step | What | How |
 |---|---|---|
 | 1 | the database runs and is on the network `calu` | as `calu db up` |
-| 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it |
+| 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it, and for a container on the host's network (`--network host`), which Docker cannot connect to another network and which reaches the database at 127.0.0.1 as the host does |
 | 3 | Calu is installed in the container, in the host's version | the host downloads `install.sh` of the commit its Calu was installed from and runs it in the container as root (`docker exec`); skipped when `calu --version` in the container names that commit |
 | 3a | Claude Code, socat and bubblewrap | names each missing one and asks; on a yes it runs Claude Code's installer and the container's `apt-get`, `dnf` or `apk`; on a no it prints the commands. `--yes` and `--no-install` answer in advance |
-| 4 | the `user` login for `calu-db:5432` | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
+| 4 | the `user` login for `calu-db:5432` (on the host's network: for 127.0.0.1 and the port the host publishes, 5433 by default) | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
 | 5 | the checker keys | nothing to copy: the container reads them from the database with its login and the user password ([Keys in the database](#keys-in-the-database)). Only a store without a user password gets a copy of the env file, as `/etc/calu/.env`, mode 600 |
 | 6 | a check | `calu doctor` in the container; its report is printed |
 | 7 | a record | a row of the table `containers` (host, name, id, when) |
 
 Besides the network and Calu's own files, `join` installs only what you agreed to in step 3a.
+`calu container status` marks a container as joined by its network, so it does not mark one
+on the host's network.
 
 The installer needs network access in the container (GitHub and PyPI). Without it, step 3
 fails and `join` stops there; install Calu in the container yourself and run `join` again.
-When the host's Calu was installed from a local checkout or as an editable install, it records
-no commit the container can reach; name one:
+The container gets the host's repository at the host's commit, a fork included: both Calus
+use one database and must agree on its schema. A private repository needs git credentials in
+the container. When the host's Calu was installed from a local checkout or as an editable
+install, it records no repository the container can reach; name the one the checkout was
+pushed to, at the commit `calu --version` prints (it must be pushed):
 
 ```bash
-calu container join mydev --calu-ref main --calu-source https://github.com/kadeng/calu
+calu container join mydev --calu-source https://github.com/you/calu --calu-ref <commit>
 ```
+
+### After an upgrade: the joined containers
+
+`join` records each container it installed Calu in, with Docker's id, the repository, the
+commit and what `calu --version` printed there afterwards. The record is a file in Calu's
+state directory, `/var/lib/calu/containers.json` for the root installation
+(`~/.local/state/calu/containers.json` for your own). It holds no secret. Calu reads it only
+while the file is the reading user's alone to write, because root runs an installer in each
+container it names.
+
+After it upgraded the host, `calu upgrade` goes through the recorded containers:
+
+| The container | What `calu upgrade` does |
+|---|---|
+| runs, with another Calu than the host's new one | offered: one question for all of them; on yes each gets `install.sh` of the host's new commit, run as root in it (step 3 of `join`) |
+| runs, with the host's new Calu | says it is up to date |
+| exists and does not run | names it and keeps it in the record; it does not start it. Once it runs, `calu upgrade --containers` installs Calu there |
+| is gone, or its name belongs to a new container (another id) | forgets it; `join` records a new container again |
+
+```bash
+sudo calu upgrade                    # asks before it installs in the containers
+sudo calu upgrade --containers       # installs there without asking
+sudo calu upgrade --no-containers    # only the host
+sudo calu upgrade --dry-run          # also lists the recorded containers
+```
+
+The question names them as Docker containers ("Install calu at … in the Docker container
+mydev too?"), and an empty answer is yes. Without a terminal the answer is no. The upgrade never stops, starts or removes a
+container, and it changes nothing else in one: the network, the logins and the keys stay. A
+`calu serve` that runs there keeps the old code until you restart that server in its tmux
+session (Ctrl-C there, start it again, type the password); the container keeps running.
+Apply the migrations on the host first if the new commit has any (`calu db migrate`).
+`calu container join NAME` still installs the host's commit as well.
 
 ### Root in the container: two arrangements
 
@@ -4238,6 +4343,34 @@ With an unprivileged user, VSCode may write as root while Claude writes as `dev`
 of them created may not be writable for the other. Attach VSCode as `dev` too, or give `dev`
 the checkout through a shared group and a default ACL.
 
+**VSCode as `dev`.** The Dev Containers extension starts its server in the container as
+`remoteUser`, else as the container's default user. A `su` in `.bashrc` does not change that
+and breaks the attach. For a running container, set it in the container's attach configuration
+("Dev Containers: Open Named Container Configuration File", or "Open Attached Container
+Configuration File" for every container of the image) and attach again:
+
+```json
+{ "remoteUser": "dev", "workspaceFolder": "/projects/shop" }
+```
+
+A devcontainer takes `remoteUser` from its `devcontainer.json`; a new container can get
+`USER dev` in its Dockerfile or `docker run --user dev`.
+
+**The login for `dev`.** `join` stores the `user` login in root's store in the container only,
+so `calu start` and the VSCode extension as `dev` say "There is no calu login on this machine".
+Copy the entry, which stays encrypted with the user password, into `dev`'s store after every
+join (the second command prints `user  (password)`):
+
+```bash
+docker exec mydev python3 -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
+  | docker exec -i -u dev mydev calu credential set user --entry
+docker exec -u dev mydev calu credential list
+```
+
+Do this only when the store has a user password. Without one the entry is unencrypted, and
+Claude Code, which runs as `dev`, could read the login. `calu wizard` checks that and copies
+the entry when the container has an unprivileged user.
+
 ### The sandbox in a container
 
 Claude Code's sandbox needs bubblewrap, and bubblewrap needs user namespaces. A container
@@ -4245,13 +4378,23 @@ started with Docker's defaults has none. It has them when it was created with
 `--security-opt seccomp=unconfined`, on a host with AppArmor also
 `--security-opt apparmor=unconfined`. These options cannot be added to a container that exists.
 
-`join` never changes the sandbox setting. It tries to create a user namespace in the container
-and says what it found:
+Ubuntu 23.10 and later can also restrict user namespaces in the host's kernel
+(`kernel.apparmor_restrict_unprivileged_userns`). The setting is on by default there and
+applies inside every container, with or without the two options: a user namespace can be
+created, but its uid map cannot be written, so bubblewrap fails with `setting up uid map:
+Permission denied` or `loopback: Failed RTM_NEWADDR`. Installing bubblewrap does not help. It
+is lifted on the host, either for the whole host with
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0` or with an AppArmor profile that
+allows `userns,`, given to a new container with `--security-opt apparmor=PROFILE`.
+
+`join` never changes the sandbox setting. It tries, as the user nobody, to create a user
+namespace in the container and map its uid in it, and says what it found:
 
 | The container | What join says |
 |---|---|
 | has user namespaces, bubblewrap and socat | the sandbox can run; leave it on (recommended) |
 | has user namespaces, the packages are missing | offers to install them (step 3a) |
+| has no usable user namespaces because of the host's restriction | names the two changes on the host, or switching the sandbox off. It does not offer bubblewrap |
 | has no user namespaces | only a new container changes that: create it again with the two options, or switch the sandbox off (`calu setup --no-sandbox`, or the setting `claude.sandbox.enabled` of the project). With everything as root it adds what then protects Calu |
 
 A session that finds the sandbox on and unable to start refuses to start and says why.
@@ -4578,6 +4721,7 @@ logins:
 | `calu wizard [REQUEST]` | Claude Code's own UI with Calu's setup skills (containers, configuration); you approve every step ([Calu wizard](#calu-wizard)) |
 | `calu container status\|create\|add-user\|install\|serve` | the steps of a container's setup that use only Docker and ask nothing ([the container commands](#the-container-commands)) |
 | `calu container join NAME`, `calu container list` | join a running dev container to the local database; the joined containers ([In a dev container](#in-a-dev-container)) |
+| `calu upgrade [--source URL] [--ref REF] [--dry-run] [--containers \| --no-containers]` | install Calu again from the repository and branch it was installed from (`sudo calu upgrade` for the root installation), then offer the same commit to the joined containers |
 | `calu uninstall [--dry-run]` | remove Calu, its logins, state and local database from this machine (as root: the root installation) |
 
 **For programs**
@@ -4613,7 +4757,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/checkers` | the checker definitions (line client: name, model, version; full-screen: read the instructions, `e` edits, `ctrl+s` saves with the user login) |
 | `/checker-context` | the conversation as the checkers read it |
 | `/usage` | the usage panel |
-| `/honesty`, `/trust [commit or branch]`, `/trust-file <path>`, `/honesty-review`, `/clear-mark <id>` | code honesty |
+| `/honesty`, `/trust [commit or branch]`, `/trust-file <path>`, `/honesty-review`, `/honesty-review-stop`, `/clear-mark <id>` | code honesty |
 | `/sessions`, `/history` | stored sessions; the stored turns of a session |
 | `/running`, `/switch <id>`, `/new [text]`, `/fork [text]` | other sessions (line client: through a relay only) |
 | `/interrupt` | end Claude's current turn |

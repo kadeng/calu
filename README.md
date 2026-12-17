@@ -3,7 +3,8 @@
 [![checks](https://github.com/kadeng/calu/actions/workflows/checks.yml/badge.svg)](https://github.com/kadeng/calu/actions/workflows/checks.yml) ![status: alpha, mostly functional but not completely tested](https://img.shields.io/badge/status-alpha-orange)
 
 Calu runs [Claude Code](https://claude.com/claude-code) and has independent checker agents
-judge every step before it runs. Enable or disable these features during a session, modify rules on the fly. Your choice.
+judge every step before it runs. You can switch these features on or off and change the
+rules while a session runs.
 
 - Calu is a **coding harness that wraps and extends Claude Code**. It has what you expect from a
     coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app.
@@ -25,7 +26,10 @@ judge every step before it runs. Enable or disable these features during a sessi
 - The checkers can **catch and stop a misaligned agent**. They read the agent's thinking, and a
    **tripwire** mechanism raises an alarm when the agent tries to disable its own supervision.
 - Checkers are also intended to **prevent AI slop** as it's written and **stop overengineering** before it takes hold - if you instruct them to.
-- Intended to **keep you in the loop** in an IDE, even with multiple agents acting in parallel - pause agents anytime without stopping them, ask about or comment on code. Participate in the coding instead of babysitting.
+- Calu is meant to **keep you in the loop** in an IDE, also while several agents work in
+   parallel. You can pause the agents without stopping them, follow their edits in a
+   spectator mode, and ask about or comment on the code. Participate in the coding instead
+   of babysitting.
 
 ## Quickstart
 
@@ -50,7 +54,8 @@ Open  <http://calu.localhost:8800/> and sign in with the same password. The comm
 `calu start` in a project folder opens a session in the terminal client. Install the VSCode extension from the file **extensions/vscode/calu.vsix**
 
 [Installation](DOCUMENTATION.md#installation) describes each step and the other ways
-to install. `sudo calu uninstall` removes Calu again.
+to install. `sudo calu upgrade` updates Calu from the repository and branch it was
+installed from; `sudo calu uninstall` removes it again.
 
 ## More about Calu
 
@@ -198,9 +203,9 @@ Calu is a layer on top of Claude Code and leaves it unchanged.
 | Permission rules and auto mode | They work as before. |
 | The account | Claude Code uses the account that the machine is signed in with. |
 
-Calu supports Claude Code and no other agent. Calu is not a sandbox. Calu is not meant for
-development without a person. Its purpose is that you do not have to watch every step, so
-that you can use the time to read and write code yourself.
+Calu works with Claude Code only, and it is not a sandbox. It is meant for development
+with a person: you do not have to watch every step, and you can spend that time reading
+and writing code yourself.
 
 </details>
 
@@ -486,9 +491,8 @@ diagrams.
 <details>
 <summary><b>How Calu improves security, and how it stops a misaligned agent</b></summary>
 
-Calu improves the security of a coding session considerably. The improvement is
-probabilistic. A checker is a language model, so it raises the chance that a bad step is
-caught, but it does not guarantee it.
+Calu makes a coding session more secure, but it gives no guarantee. A checker is a language
+model: it raises the chance that a bad step is caught, and it can still miss one.
 
 - The checkers judge every step against your rules. A rule can name the data and the
    destinations that matter in your project. Auto mode's general safety check still runs as
@@ -544,18 +548,26 @@ use several clients at once.
 <img src="docs/assets/calu_vscode_screen.jpg" width="90%" alt="Calu in VSCode">
 
 - The [VSCode extension](extensions/vscode) is the recommended full fledged UI, including for multi-agent sessions. It shows agent chats (one per top level dir in the Workspace) next to the code. It has a tab for each subagent, a diff for every edit, approval cards, comments on lines,
-questions about code, editable checker' instructions and all settings. It works in Remote-SSH, WSL and dev container windows.
+questions about code, editable checker instructions and all settings. It works in Remote-SSH, WSL and dev container windows.
 - The web interface (`calu web`) has the chat, the configuration, the sessions of every
-   machine and the steps that wait for you. May even be used across machines for cloud-based
-   setups.
+   machine and the steps that wait for you. It also works from another machine, for
+   example when the sessions run in the cloud.
 - The terminal command `calu attach` opens a full-screen client. It also has a line client
    for pipes.
-- The [Android app](extensions/android) is designed to allow you to unblock coding sessions
-while your're away from your computer. Not manually tested yet.
+- The [Android app](extensions/android) lets you unblock coding sessions while you are away
+   from your computer. It has not been tested by hand yet.
 - A [PyCharm plugin](extensions/jetbrains) exists but is not properly tested yet.
-- The command `calu acp` connects ACP editors such as Zed and Neovim. Experimental, not recommended for use.
+- The command `calu acp` connects ACP editors such as Zed and Neovim. It is experimental,
+   and we do not recommend it yet.
 
-The VSCode extension is not on a marketplace yet, so you build it yourself:
+The VSCode extension is not on a marketplace yet. CI builds it from every change to `main`
+and puts it on the pre-release `vscode-extension-latest`, and a version's release has it too:
+
+```bash
+curl -LO https://github.com/kadeng/calu/releases/download/vscode-extension-latest/calu.vsix
+```
+
+You can also build it yourself:
 
 ```bash
 git clone https://github.com/kadeng/calu && cd calu/extensions/vscode
@@ -578,7 +590,7 @@ Run "Extensions: Install from VSIX…" in VSCode 1.106 or newer and choose `calu
 - The checkers need their own API key, because a Claude subscription does not cover them.
    Claude Haiku is the default model. Other providers work too, and so does a local model
    ([models and keys](DOCUMENTATION.md#models-and-keys)). Claude's Ultra subscription
-   currently gives you monthly credits you can use for this 
+   currently gives you monthly credits you can use for this.
 
 </details>
 
