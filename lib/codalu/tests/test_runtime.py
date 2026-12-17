@@ -119,12 +119,12 @@ class TraceRecall(unittest.TestCase):
             edges.append(
                 dict(view=view, owner="fixture." + owner, target="fixture." + target, line=line)
             )
-        self.assertEqual(len(edges), 6)
+        self.assertGreaterEqual(len(edges), 14)
         self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is unavailable")
     def test_rust_calls(self):
-        """Compile and run the Rust fixture in its temp directory and compare five calls."""
+        """Compile and run the Rust fixture in its temp directory and compare all observed calls."""
         view = self.snapshot("main.rs", RUST)
         exe = self.root / "sample"
         subprocess.run(
@@ -136,16 +136,17 @@ class TraceRecall(unittest.TestCase):
         )
         stdout = subprocess.check_output([exe], cwd=self.root, text=True, timeout=5)
         owners = {}
+        current = ""
         for number, text in enumerate(RUST.splitlines(), start=1):
             if text.startswith("fn "):
-                name = text.split()[1].split("(")[0].split("<")[0]
-            if ".draw();" in text:
-                owners[number] = "crate." + name
+                current = text.split()[1].split("(")[0].split("<")[0]
+            if any(tok in text for tok in (".draw();", ".radius();", "Render::draw(", "Circle::new()")):
+                owners[number] = "crate." + current
         edges = []
         for line in stdout.splitlines():
             target, n = line.split()
             edges.append(
                 dict(view=view, owner=owners[int(n)], target="crate." + target, line=int(n))
             )
-        self.assertEqual(len(edges), 5)
+        self.assertGreaterEqual(len(edges), 14)
         self.assertEqual(list(missing_edges(self.worker, view, edges)), [])

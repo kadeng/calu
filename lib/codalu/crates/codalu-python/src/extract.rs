@@ -1680,6 +1680,55 @@ impl<'s> Collector<'s> {
             }
         }
     }
+    /// Emit [`SiteKind::Reference`] sites for type names referenced inside a
+    /// class-body field annotation (for example `item: Inner` or
+    /// `items: list[models.Inner] | None` on a Pydantic model or dataclass).
+    ///
+    /// Keeps function parameter/return and local-variable annotations excluded
+    /// while capturing class-level schema dependencies executed at class
+    /// definition time. Calls nested inside `Annotated[T, ...]` metadata are
+    /// walked as regular expressions.
+    ///
+    /// Args:
+    /// - `expr`: Field annotation expression from a class-body `AnnAssign`.
+    fn visit_field_annotation(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Name(_) | Expr::Attribute(_) => {
+                let text = self.access(expr);
+                self.site(expr, SiteKind::Reference, &text, vec![]);
+            }
+            Expr::Subscript(s) => {
+                self.visit_field_annotation(&s.value);
+                self.visit_field_annotation(&s.slice);
+            }
+            Expr::BinOp(b) => {
+                self.visit_field_annotation(&b.left);
+                self.visit_field_annotation(&b.right);
+            }
+            Expr::Tuple(t) => {
+                for elt in &t.elts {
+                    self.visit_field_annotation(elt);
+                }
+            }
+            Expr::List(l) => {
+                for elt in &l.elts {
+                    self.visit_field_annotation(elt);
+                }
+            }
+            Expr::Call(_) => self.visit_expr(expr),
+            Expr::StringLiteral(s) => {
+                let raw = s.value.to_str().trim();
+                if !raw.is_empty()
+                    && raw.split('.').all(|part| {
+                        !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
+                    })
+                {
+                    self.site(expr, SiteKind::Reference, raw, vec![]);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 impl<'a> Visitor<'a> for Collector<'_> {
     /// Skip type annotations during the expression walk so type expressions do
@@ -2000,9 +2049,24 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 if let Expr::Attribute(attr) = a.target.as_ref() {
                     self.site(attr, SiteKind::Read, &self.access(&a.target), vec![]);
                 }
+                // Record an uncertain binding when the target is not already explicitly
+                // annotated in this scope, so an unannotated augmented assignment cannot
+                // leave a stale inferred type or silently fall back to an outer binding.
+                if let Some((key, _)) = self.target_binding(&a.target, false)
+                    && self
+                        .f
+                        .types
+                        .get(&key)
+                        .is_none_or(|vals| vals.iter().all(|v| v.starts_with('=')))
+                {
+                    self.f.bind(key, "?".into());
+                }
             }
             Stmt::AnnAssign(a) => {
                 self.assign(&a.target, Some(&a.annotation), a.value.as_deref(), false);
+                if self.local_stack.is_empty() && self.f.units[self.scope].kind == "class" {
+                    self.visit_field_annotation(&a.annotation);
+                }
                 self.visit_expr(&a.target);
                 if let Some(v) = &a.value {
                     self.visit_expr(v);

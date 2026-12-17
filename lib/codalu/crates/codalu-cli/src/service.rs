@@ -776,11 +776,14 @@ impl Snapshot {
                 .follow_links(false)
                 .filter_entry(move |e| {
                     let rel = e.path().strip_prefix(&filter_root).unwrap_or(e.path());
+                    let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+                    let is_nested_checkout = e.depth() > 0
+                        && is_dir
+                        && std::fs::symlink_metadata(e.path().join(".git")).is_ok();
                     e.file_name() != ".git"
-                        && filter.includes(
-                            rel,
-                            e.file_type().is_some_and(|t| t.is_dir() || t.is_symlink()),
-                        )
+                        && !is_nested_checkout
+                        && filter
+                            .includes(rel, is_dir || e.file_type().is_some_and(|t| t.is_symlink()))
                 })
                 .build()
             {

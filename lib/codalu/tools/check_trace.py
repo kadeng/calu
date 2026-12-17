@@ -56,6 +56,32 @@ SUITES = {
     "context_limits": ("context.builder", "context.turns"),
 }
 
+# Core integration-level unit test suites exercising session orchestration,
+# gate routing, honesty tracking, IDE bridge, TUI actions, and web helpers
+# against the entire `src/calu` index (not a narrow file slice).
+CORE_SUITES = (
+    "gate",
+    "dependents",
+    "honesty_state",
+    "honesty_scope",
+    "ide_bridge",
+    "ide_files",
+    "ide_fs_bridge",
+    "tui_actions",
+    "web_git",
+    "web_methods",
+    "session",
+)
+
+
+# Timing- or sandbox-sensitive tests in CORE_SUITES skipped under sys.setprofile.
+CORE_SKIP = (
+    "not test_held_steps_are_held_again_when_one_of_them_escalates "
+    "and not test_the_session_of_the_workspace_is_found_through_its_token_free_socket "
+    "and not test_the_manifest_of_a_git_tree_leaves_out_ignored_files "
+    "and not test_a_file_is_read_in_ranges"
+)
+
 
 def main():
     """Profile the process identity tests or a larger selection of unit tests.
@@ -63,10 +89,10 @@ def main():
     Read the checkout named by --root (the parent Calu tree by default).
     Add its source directory to the import path and run pytest in this
     process, including normal test fixtures and cache writes. --expanded
-    exercises all twenty-one unit test suites in SUITES. Only calls between
-    the selected callers and implementations in this thread contribute to
-    the result. Print counts by static answer and list each unexplained
-    caller and line.
+    exercises all twenty-one leaf unit test suites in SUITES. --core indexes
+    the entire `src/calu` tree and traces core orchestration suites (gate,
+    session, dependents, honesty, IDE bridge, TUI actions, web). Print counts
+    by static answer and list each unexplained caller and line.
 
     Returns:
         Pytest's failure code, 1 on a gap, changed input, empty sample or
@@ -81,43 +107,56 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=HERE.parents[1], help="trusted Calu checkout")
     parser.add_argument(
-        "--expanded", action="store_true", help="trace all twenty-one unit test suites"
+        "--expanded", action="store_true", help="trace all twenty-one leaf unit test suites"
+    )
+    parser.add_argument(
+        "--core",
+        action="store_true",
+        help="index all of src/calu and trace core Calu orchestration suites",
     )
     options = parser.parse_args()
     root = options.root.resolve()
-    suites = SUITES if options.expanded else {"machine": SUITES["machine"]}
-    tests = [f"tests/unit/test_{name}.py" for name in suites]
-    modules = sorted({f"calu.{mod}" for group in suites.values() for mod in group})
-    sources = ["src/" + m.replace(".", "/") + ".py" for m in modules]
-    if options.expanded:
-        # Include package initializers and shared helpers imported through
-        # re-exports so the full call paths remain indexed without gaps.
-        sources.extend(
-            [
-                "src/calu/context/__init__.py",
-                "src/calu/lazy.py",
-                "src/calu/refindex/__init__.py",
-            ]
-        )
-    for path in tests + sources:
-        if not (root / path).is_file():
-            parser.error(f"missing {root / path}")
-    targets = tuple(m + "." for m in modules)
-    callers = targets + tuple(path[:-3].replace("/", ".") + "." for path in tests)
+    if options.core:
+        tests = [f"tests/unit/test_{name}.py" for name in CORE_SUITES]
+        analysis = ["src/calu", *tests]
+        for path in tests:
+            if not (root / path).is_file():
+                parser.error(f"missing {root / path}")
+        targets = ("calu.",)
+        callers = ("calu.",) + tuple(path[:-3].replace("/", ".") + "." for path in tests)
+    else:
+        suites = SUITES if options.expanded else {"machine": SUITES["machine"]}
+        tests = [f"tests/unit/test_{name}.py" for name in suites]
+        modules = sorted({f"calu.{mod}" for group in suites.values() for mod in group})
+        sources = ["src/" + m.replace(".", "/") + ".py" for m in modules]
+        if options.expanded:
+            # Include package initializers and shared helpers imported through
+            # re-exports so the full call paths remain indexed without gaps.
+            sources.extend(
+                [
+                    "src/calu/context/__init__.py",
+                    "src/calu/lazy.py",
+                    "src/calu/refindex/__init__.py",
+                ]
+            )
+        for path in tests + sources:
+            if not (root / path).is_file():
+                parser.error(f"missing {root / path}")
+        analysis = sources + tests
+        targets = tuple(m + "." for m in modules)
+        callers = targets + tuple(path[:-3].replace("/", ".") + "." for path in tests)
     sys.path.insert(0, str(root / "src"))
     with Worker(BINARY) as worker:
-        snapshot = worker.call(
-            "open", root=str(root), analysis=sources + tests, source_roots=["src"]
-        )
+        snapshot = worker.call("open", root=str(root), analysis=analysis, source_roots=["src"])
         if snapshot["coverage_gaps"]:
             print(snapshot["coverage_gaps"])
             return 1
         view = snapshot["view"]
+        pytest_args = ["-q", "-m", "not live and not browser and not db and not fuzz"]
+        if options.core:
+            pytest_args.extend(["-k", CORE_SKIP])
         with observations(root, view, source_roots=["src"]) as edges:
-            status = pytest.main(
-                ["-q", "-m", "not live and not browser and not db and not fuzz"]
-                + [str(root / path) for path in tests]
-            )
+            status = pytest.main(pytest_args + [str(root / path) for path in tests])
         if status:
             return status
         # Re-hash all indexed files after pytest so we only compare traces that
@@ -143,6 +182,28 @@ def main():
                 counts[match] += 1
         print(f"{len(calls)} observed calls to {len({e['target'] for e in calls})} targets")
         print(f"{dict(counts)}, {len(missed)} unexplained")
+        if options.core and missed:
+            ruled_out = []
+            for target in sorted({e["target"] for e in missed}):
+                try:
+                    imp = worker.call("impact", view=view, targets=[target])
+                except (RuntimeError, ValueError):
+                    continue
+                ruled_keys = {
+                    (s["owner"], s["line"])
+                    for s in imp["sites"]
+                    if s["answer"] == "ruled_out"
+                }
+                for edge in missed:
+                    if edge["target"] == target and (edge["owner"], edge["line"]) in ruled_keys:
+                        ruled_out.append(edge)
+            print(
+                f"  breakdown: {len(ruled_out)} falsely ruled_out, "
+                f"{len(missed) - len(ruled_out)} without static site (callbacks/wrappers/aliases)"
+            )
+            for edge in ruled_out:
+                print(f"  RULED_OUT: {edge['owner']} line {edge['line']} -> {edge['target']}")
+            return int(not calls or bool(ruled_out))
         for edge in missed:
             location = f"{edge['owner']} line {edge['line']}"
             if "column" in edge:

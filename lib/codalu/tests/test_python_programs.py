@@ -801,3 +801,100 @@ def initialize(): return configure(debug=Plain())
         self.assertIn(("Child.item", "set"), outline)
         self.assertIn(("Child.cached", "get"), outline)
         self.assertIn(("Child.not_a_setter", "method"), outline)
+
+    def test_augassign_soundness_and_annotated_collections(self):
+        """Unannotated `+=` keeps unknown bindings while annotated collections stay typed."""
+        files = {
+            "shapes.py": """class Circle:
+    def draw(self) -> None:
+        pass
+
+class Square:
+    def draw(self) -> None:
+        return
+""",
+            "app.py": """from shapes import Circle, Square
+
+def unannotated_aug(other):
+    x = Circle()
+    x += other
+    x.draw()
+
+def annotated_list_aug(more: list[Circle]):
+    items: list[Circle] = []
+    items += more
+    for item in items:
+        item.draw()
+""",
+        }
+        result = self.edit(
+            files,
+            "shapes.py",
+            "class Square:\n    def draw(self) -> None:\n        return",
+            "class Square:\n    def draw(self) -> None:\n        return None",
+            "shapes.Square.draw",
+        )
+        # Unannotated `x = Circle(); x += other` must NOT falsely rule out Square.draw.
+        self.assertEqual(
+            [s["answer"] for s in result.sites("shapes.Square.draw", owner="app.unannotated_aug")],
+            ["unknown"],
+        )
+        # Annotated `items: list[Circle] = []; items += more` still rules out Square.draw.
+        self.assertEqual(
+            [s["answer"] for s in result.sites("shapes.Square.draw", owner="app.annotated_list_aug")],
+            ["ruled_out"],
+        )
+
+    def test_class_field_annotations_reach_nested_model_classes(self):
+        """Class-body field annotations reference nested schema classes without affecting function params."""
+        files = {
+            "models.py": """class Inner:
+    value: int
+""",
+            "app.py": """from typing import Annotated
+from models import Inner
+
+class Outer:
+    item: Inner
+    items: list[Inner] | None = None
+    tagged: Annotated[Inner, "meta"]
+    forward: "Inner"
+
+def fn_only(x: Inner) -> Inner:
+    local: Inner = x
+    return local
+""",
+        }
+        result = self.edit(
+            files, "models.py", "    value: int", "    value: str", "models.Inner"
+        )
+        sites = result.sites("models.Inner", answer="reaches")
+        self.assertEqual(len(sites), 4)
+        self.assertTrue(all(s.get("on_definition") == "app.Outer" for s in sites))
+        self.assertEqual(result.sites("models.Inner", owner="app.fn_only"), [])
+
+    def test_starred_tuple_comprehension_does_not_inherit_enclosing_return_type(self):
+        """A starred tuple literal `(*A, *B)` must infer element types, not the enclosing function's return type."""
+        files = {
+            "commands.py": """class Command:
+    @property
+    def name(self) -> str:
+        return "cmd"
+
+COMMANDS: tuple[Command, ...] = ()
+EXTRA: tuple[Command, ...] = ()
+
+def completions(prefix: str) -> list[str]:
+    return [c.name for c in (*COMMANDS, *EXTRA) if c.name.startswith(prefix)]
+""",
+        }
+        result = self.edit(
+            files,
+            "commands.py",
+            '        return "cmd"',
+            '        return "slash"',
+            "commands.Command.name",
+        )
+        sites = result.sites("commands.Command.name", owner="commands.completions")
+        self.assertEqual(len(sites), 2)
+        self.assertEqual([s["answer"] for s in sites], ["reaches", "reaches"])

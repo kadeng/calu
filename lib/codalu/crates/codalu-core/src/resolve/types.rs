@@ -106,18 +106,53 @@ pub(super) fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)
 
 /// Remove grouping parentheses that enclose the entire expression.
 ///
+/// Tuple literals (containing a top-level `,`) are preserved so they are not misread
+/// as a single parenthesized expression.
+///
 /// Args:
 /// - `text`: Candidate expression, possibly enclosed repeatedly.
 ///
 /// Returns:
-/// Innermost expression with any partial groups preserved.
+/// Innermost expression with any partial groups or tuple literals preserved.
 fn ungroup(mut text: &str) -> &str {
     while text.starts_with('(')
         && let Some(("", inner)) = suffix(text, '(', ')')
+        && parts(inner, ',').len() == 1
     {
         text = inner;
     }
     text
+}
+
+/// Find the rightmost `.` at nesting depth 0 outside quotes and `()`/`[]`/`{}` groups.
+///
+/// Prevents dots inside string literals, dict/tuple literals, or callback bodies from
+/// splitting a non-member expression into spurious recursive lookups.
+///
+/// Args:
+/// - `expr`: Candidate expression text.
+///
+/// Returns:
+/// `Some((left, right))` around the rightmost outer `.`, or `None` if none exists.
+fn rfind_outer_dot(expr: &str) -> Option<(&str, &str)> {
+    let mut depth = 0_u32;
+    let mut quote = None;
+    for (i, c) in expr.char_indices().rev() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' | '\x60' => quote = Some(c),
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' => depth = depth.saturating_sub(1),
+            '.' if depth == 0 => return Some((&expr[..i], &expr[i + 1..])),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Recognize both bracket and angle forms of generic type application.
@@ -727,11 +762,45 @@ impl<'a> Lookup<'a> {
             let out: Vec<String> = parts(values, ',')
                 .into_iter()
                 .filter(|item| !item.is_empty())
-                .flat_map(|item| self.infer(f, scope, item, depth + 1))
+                .flat_map(|item| {
+                    if let Some(spread) = item.strip_prefix('*') {
+                        self.infer(f, scope, spread.trim(), depth + 1)
+                            .into_iter()
+                            .flat_map(|ty| element(&ty, None, false))
+                            .collect::<Vec<_>>()
+                    } else {
+                        self.infer(f, scope, item, depth + 1)
+                    }
+                })
                 .map(|item| format!("list[{item}]"))
                 .collect();
             return if out.is_empty() {
                 vec!["list[?]".into()]
+            } else {
+                out
+            };
+        }
+        if let Some(("", values)) = suffix(e, '(', ')') {
+            if values.is_empty() {
+                return vec!["tuple[]".into()];
+            }
+            let out: Vec<String> = parts(values, ',')
+                .into_iter()
+                .filter(|item| !item.is_empty())
+                .flat_map(|item| {
+                    if let Some(spread) = item.strip_prefix('*') {
+                        self.infer(f, scope, spread.trim(), depth + 1)
+                            .into_iter()
+                            .flat_map(|ty| element(&ty, None, false))
+                            .collect::<Vec<_>>()
+                    } else {
+                        self.infer(f, scope, item, depth + 1)
+                    }
+                })
+                .map(|item| format!("list[{item}]"))
+                .collect();
+            return if out.is_empty() {
+                vec!["tuple[]".into()]
             } else {
                 out
             };
@@ -743,8 +812,11 @@ impl<'a> Lookup<'a> {
                 .flat_map(|t| element(t, index.parse().ok(), true))
                 .collect();
         }
-        let call = suffix(e, '(', ')');
+        let call = suffix(e, '(', ')').filter(|(head, _)| !head.is_empty());
         let name = call.map_or(e, |p| p.0).trim_end_matches(['?', '.']);
+        if name.is_empty() {
+            return unknown();
+        }
         let resolved = if call.is_some() {
             self.view.callee(f, scope, name)
         } else {
@@ -883,7 +955,7 @@ impl<'a> Lookup<'a> {
             }
             return out;
         }
-        if let Some((recv, raw_member)) = name.rsplit_once('.') {
+        if let Some((recv, raw_member)) = rfind_outer_dot(name) {
             let trimmed_member = raw_member.trim();
             let m = if call.is_some() && trimmed_member.ends_with('>') {
                 generic(trimmed_member)
