@@ -217,6 +217,8 @@ export type WebviewMessage =
   | { type: 'setCheckHumanEdits'; value: boolean }
   /** Run an honesty review of the attached session now (`honesty.review`). */
   | { type: 'honestyReview' }
+  /** Stop the honesty reviews of the attached session that run now (`honesty.review.stop`). */
+  | { type: 'honestyReviewStop' }
   /**
    * Certify a commit or one file's present content as honest (`honesty.trust`), after a
    * confirmation. Without fields: the workspace's git HEAD. `rev` (commit id, branch, tag) and
@@ -349,6 +351,7 @@ const BARE_TYPES = [
   'unlock',
   'forkConversation',
   'honestyReview',
+  'honestyReviewStop',
   'honestyGraphGet',
   'cancelStart',
 ] as const;

@@ -36,6 +36,7 @@ import {
   rememberClosed,
   reopenTabs,
   heldTools,
+  heldStripText,
   newestItemIds,
   oneLine,
   otherOpenEscalations,
@@ -623,8 +624,8 @@ function permissionSelect(attached: boolean): HTMLSelectElement {
 
 /**
  * Build the content of the honesty menu: the mode, the open marks with "Clear", and the
- * actions "Review now", "Ask Claude to fix the marks", "Trust HEAD", "Trust a commit or branch"
- * and "Trust a file".
+ * actions "Review now", "Stop review" (enabled while a review runs or was asked for), "Ask
+ * Claude to fix the marks", "Trust HEAD", "Trust a commit or branch" and "Trust a file".
  *
  * @returns A `role="menu"` element.
  */
@@ -695,6 +696,15 @@ function buildHonestyMenu(): HTMLElement {
     const reviewLabel = h.review_running ? 'Review running…' : view.reviewAsked ? 'Review starting…' : 'Review now';
     const review = actionButton(reviewLabel, 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyReview' });
     review.disabled = !attached || h.review_running === true || view.reviewAsked;
+    // Offered while a review runs or was asked for: a review of many files can take long.
+    const stopReview = actionButton('Stop review', 'post', {
+      class: 'menu-item',
+      role: 'menuitem',
+      'data-type': 'honestyReviewStop',
+      title: 'Stop the running honesty review. Its files stay unreviewed, and calu starts no review by itself until "Review now".',
+      'data-testid': 'honesty-review-stop',
+    });
+    stopReview.disabled = !attached || !(h.review_running === true || view.reviewAsked);
     // A chat message with the open marks, sent like a typed one.
     const fix = actionButton(FIX_MARKS_LABEL, 'honestyFix', {
       class: 'menu-item',
@@ -709,7 +719,7 @@ function buildHonestyMenu(): HTMLElement {
     trustCommit.disabled = !attached;
     const trustFile = actionButton('Trust a file…', 'post', { class: 'menu-item', role: 'menuitem', 'data-type': 'honestyTrust', 'data-ask': 'file', title: "Record a file's present content as honest (asks first)" });
     trustFile.disabled = !attached;
-    menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), review, fix, trust, trustCommit, trustFile);
+    menu.append(el('div', 'menu-separator', undefined, { role: 'separator' }), review, stopReview, fix, trust, trustCommit, trustFile);
   }
   return menu;
 }
@@ -1431,11 +1441,8 @@ function buildStrip(): HTMLElement[] {
     }
   }
   if (held > 0) {
-    strip.append(
-      el('span', 'strip-held', `${held} step${held === 1 ? '' : 's'} held until you decide`, {
-        title: 'While a decision is open, calu approves no other step of the session; held steps run or are checked after it.',
-      }),
-    );
+    const { text, title } = heldStripText(held, Object.values(view.heldReasons));
+    strip.append(el('span', 'strip-held', text, { title }));
   }
   return [strip];
 }
@@ -2188,7 +2195,7 @@ function render(): void {
   // Counted only while the graph is shown: a finished tool call asks for the graph again.
   const steps = graphShown ? Object.values(view.tools).filter((tool) => tool.result !== undefined).length : 0;
   graph.update({ visible: graphShown, attached: ctx.attached, sessionId: view.sessions.attachedId, honesty: view.honesty, steps });
-  setSection(stripSlot, JSON.stringify([otherOpenEscalations(view, ui.tab), ctx.held().byAgent]), buildStrip);
+  setSection(stripSlot, JSON.stringify([otherOpenEscalations(view, ui.tab), ctx.held().byAgent, view.heldReasons]), buildStrip);
   setSection(sideSlot, JSON.stringify([ui.side, view.side]), buildSide);
   setSection(queueSlot, JSON.stringify(view.queue), buildQueue);
   renderComposer();

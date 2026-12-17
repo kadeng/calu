@@ -269,6 +269,19 @@ class PauseSetParams(BaseModel):
     to it."""
 
 
+class SpectatorHoldParams(BaseModel):
+    """`spectator.hold`: hold or release the session's approved checked calls for a spectator.
+
+    The VSCode extension's spectator mode (requirement 110) shows the agents' diffs one after
+    the other. When too many wait to be shown, it holds the session: an approved tool call
+    that needed a check then waits after the user's pause, until no client holds any more,
+    the client disconnects, or the PreToolUse hook's time is used up (`calu.spectator`).
+    Each connection holds at most once; `held: false` releases its hold. Result: `{}`.
+    """
+
+    held: bool
+
+
 class PauseInfo(BaseModel):
     """Whether the session is paused, and until when (`state.get`, `pause.set`)."""
 
@@ -577,10 +590,22 @@ class HonestyReviewResult(BaseModel):
 
     - a file the review cannot judge;
     - no baseline, or `honesty.sufficient_trust` "user";
-    - more files than one review may read, or git could not list the files.
+    - more files than one review may read, or git could not list the files;
+    - a review that a person stopped (`honesty.review.stop`).
 
     False for what goes away when the agent tries again later: a review that failed or is
     still running, and files that changed while it ran."""
+
+
+class HonestyReviewStopResult(BaseModel):
+    """Result of `honesty.review.stop`: how many honesty reviews in flight were stopped.
+
+    A stopped review leaves its files unreviewed. Afterwards calu starts no review of that
+    checkout by itself until a person asks for one with `honesty.review`.
+    """
+
+    stopped: int
+    """The number of reviews stopped, one per checkout with a review in flight; 0 if none ran."""
 
 
 class SideExchange(BaseModel):
@@ -1146,11 +1171,13 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "checkers.get": EmptyParams,
     "auto_escalate.set": AutoEscalateSetParams,
     "pause.set": PauseSetParams,
+    "spectator.hold": SpectatorHoldParams,
     "statusbar.set": StatusbarSetParams,
     "arc.command": ArcCommandParams,
     "honesty.clear": HonestyClearParams,
     "honesty.trust": HonestyTrustParams,
     "honesty.review": EmptyParams,
+    "honesty.review.stop": EmptyParams,
     "honesty.graph": EmptyParams,
     "honesty.mark": HonestyMarkParams,
     "honesty.dismiss": HonestyDismissParams,
@@ -1642,6 +1669,9 @@ class EditDiff(Event):
     """Before/after content of a file edit, for a diff view.
 
     Sent when the edit is checked, which may be before the matching `tool.use` event arrives.
+    Also sent for a file a shell command changed, when the edit checkers get that change
+    (`origin` "command"): then `tool_use_id` is the command's, and one command may send one
+    event per file it changed, so a client keys these by `tool_use_id` and `path`.
     """
 
     method: ClassVar[str] = "edit.diff"
@@ -1654,6 +1684,36 @@ class EditDiff(Event):
     """First line (1-based) of the changed region in `after`; None if nothing changed."""
     end_line: int | None = None
     """Last changed line (inclusive) in `after`; `start_line - 1` for a pure deletion."""
+    origin: Literal["edit", "command"] = "edit"
+    """"edit": an edit tool's call, before it is written. "command": a file found changed
+    after a shell command, as the edit checkers see it (requirement 110)."""
+    checkout: str | None = None
+    """The checkout of the file, named as in `HonestyInfo.worktrees` ("." the main checkout,
+    `agent-a1b2` for `.claude/worktrees/agent-a1b2`); None for a file outside every checkout.
+    The spectator mode watches one checkout by it (requirement 110)."""
+
+
+class FileRead(Event):
+    """A file a tool call read, and which of its lines (requirement 110, spectator mode).
+
+    Sent after the call's result, when it did not fail: for the `Read` tool, and for a shell
+    command that prints a file or a part of it (`calu.file_reads`: `sed -n`, `head`, `tail`,
+    `awk 'NR...'`, `cat`, `nl` and the like, also after `cd`). The lines come from the
+    call's arguments, so they are a good guess, not a measurement. One call may send one
+    event per file.
+    """
+
+    method: ClassVar[str] = "file.read"
+    tool_use_id: str
+    agent_id: str | None = None
+    path: str
+    """The file: relative to the workspace, absolute outside it."""
+    start_line: int = 1
+    """First line read, 1-based."""
+    end_line: int | None = None
+    """Last line read, inclusive; None for "to the end of the file"."""
+    checkout: str | None = None
+    """The checkout of the file, as in `EditDiff.checkout`."""
 
 
 class Log(Event):
@@ -1800,6 +1860,7 @@ EVENTS: list[type[Event]] = [
     EscalationResolved,
     StepHeld,
     EditDiff,
+    FileRead,
     AutoEscalateChanged,
     PauseChanged,
     StatusbarUpdate,

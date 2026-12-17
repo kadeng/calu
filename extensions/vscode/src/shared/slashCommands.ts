@@ -79,6 +79,7 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('trust', 'calu', 'Trust a commit as honest: /trust [worktree] [commit, branch or tag] (default HEAD)'),
   command('trust-file', 'calu', "Trust a file's present content as honest: /trust-file [path]"),
   command('honesty-review', 'calu', 'Review the unreviewed and marked files for honesty now'),
+  command('honesty-review-stop', 'calu', 'Stop the running honesty review; its files stay unreviewed'),
   command('checkers', 'calu', 'Edit the instructions of a checker'),
   command('checker-context', 'calu', 'Show the conversation as the checkers see it'),
   command('sessions', 'calu', 'Switch to another running session'),
@@ -249,6 +250,8 @@ export function resolveSlash(text: string, attachedId: string | null): SlashResu
       return needsSession(arg ? { type: 'honestyTrust', path: arg } : { type: 'honestyTrust', ask: 'file' });
     case 'honesty-review':
       return needsSession({ type: 'honestyReview' });
+    case 'honesty-review-stop':
+      return needsSession({ type: 'honestyReviewStop' });
     case 'checkers':
       return { kind: 'message', message: { type: 'editChecker' } };
     case 'checker-context':

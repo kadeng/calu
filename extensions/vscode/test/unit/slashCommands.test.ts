@@ -9,7 +9,7 @@ const table = allCommands();
 describe('command table', () => {
   it('holds the extension commands and the built-in Claude Code commands, sorted', () => {
     expect(CALU_COMMANDS.map((c) => c.name)).toEqual([
-      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'checkers', 'checker-context', 'sessions', 'new', 'start', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove', 'join', 'leave', 'arc',
+      'model', 'effort', 'level', 'mode', 'honesty', 'trust', 'trust-file', 'honesty-review', 'honesty-review-stop', 'checkers', 'checker-context', 'sessions', 'new', 'start', 'fork', 'rename', 'settings', 'interrupt', 'btw', 'statusbar', 'rule', 'rules', 'rule-remove', 'join', 'leave', 'arc',
     ]);
     // No /help: a session without a terminal answers that it is not available.
     expect(CLAUDE_COMMANDS.map((c) => c.name)).toEqual(['compact', 'clear', 'usage', 'context', 'cost']);
@@ -242,6 +242,7 @@ describe('the honesty commands of calu attach', () => {
     });
     expect(resolveSlash('/trust-file', 's1')).toEqual({ kind: 'message', message: { type: 'honestyTrust', ask: 'file' } });
     expect(resolveSlash('/honesty-review', 's1')).toEqual({ kind: 'message', message: { type: 'honestyReview' } });
+    expect(resolveSlash('/honesty-review-stop', 's1')).toEqual({ kind: 'message', message: { type: 'honestyReviewStop' } });
   });
 
   it('every message they post passes the host\'s check unchanged', () => {
