@@ -84,12 +84,14 @@ pub(super) fn module_file(
     );
 }
 
-/// Extract function and module callback paths from `#[serde(...)]` attributes
-/// on a struct, enum, variant, or field.
+/// Extract function, type, and module callback paths from `#[serde(...)]`
+/// attributes on a struct, enum, variant, or field.
 ///
-/// Recognizes only callback-invoking string options:
-/// - `default = "fn"`, `serialize_with = "fn"`, `deserialize_with = "fn"`, and
-///   `skip_serializing_if = "fn"` emit one `SiteKind::Macro` for the path.
+/// Recognizes only path-referencing string options:
+/// - `default = "fn"`, `serialize_with = "fn"`, `deserialize_with = "fn"`,
+///   `skip_serializing_if = "fn"`, `from = "Type"`, `try_from = "Type"`,
+///   `into = "Type"`, and `remote = "Type"` emit one `SiteKind::Macro` for the
+///   path.
 /// - `with = "mod"` emits `SiteKind::Macro` for `mod`, `mod.serialize`, and
 ///   `mod.deserialize`, because Serde's `with` targets a module supplying both
 ///   hooks.
@@ -119,7 +121,14 @@ pub(super) fn serde(facts: &mut Facts, owner: usize, attrs: &[Attribute]) {
             };
             let Some(lit) = literal(&item) else { continue };
             let names: &[&str] = match option.to_string().as_str() {
-                "default" | "serialize_with" | "deserialize_with" | "skip_serializing_if" => &[""],
+                "default"
+                | "serialize_with"
+                | "deserialize_with"
+                | "skip_serializing_if"
+                | "from"
+                | "try_from"
+                | "into"
+                | "remote" => &[""],
                 "with" => &["", "serialize", "deserialize"],
                 _ => continue,
             };

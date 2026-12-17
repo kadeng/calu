@@ -68,13 +68,14 @@ class RustNames(RustProgram):
     """Look up definitions through crate paths, imports, lexical scopes and edits."""
 
     def test_macro_inputs(self):
-        """Keep words in nested token groups and literals without asserting a macro runs them."""
+        """Keep identifier tokens in macro groups while skipping string and char literals."""
         source = """fn save() -> bool { true }
 macro_rules! persist { () => { save() } }
 fn run() {
-    assert!((save()));
+    assert!(("🍌", save()).1);
     let _ignored = stringify!(save);
-    let _literal = format!("🍌 save");
+    let _literal = format!("failed to save");
+    let _emoji_lit = format!("🍌 save");
     let _comment = stringify!(/* save */ local);
     let _prose = "save";
     persist!();
@@ -86,7 +87,7 @@ fn run() {
         self.assertEqual(
             [(s["line"], s["owner"], s["answer"], s["kind"]) for s in sites],
             [(2, "crate", "unknown", "macro")]
-            + [(line, "crate.run", "unknown", "macro") for line in (4, 5, 6)],
+            + [(line, "crate.run", "unknown", "macro") for line in (4, 5)],
         )
         for site in sites:
             span = source.replace("true", "false").encode()[site["start"] : site["end"]]
@@ -264,7 +265,38 @@ mod background {
 """
         target = "crate.io.flush"
         review = self.change(source, "true", "false", target)
-        self.check_use(review, target, "crate.background.run", answers=("reaches", "unknown"))
+        self.check_use(review, target, "crate.background.run", answers=("unknown",))
+
+    def test_relative_self_alias_imports(self):
+        """Grouped self-as aliases resolve relative to both file and inline module roots."""
+        files = {
+            "src/lib.rs": "mod sub;\npub fn top() -> i32 { 1 }\n",
+            "src/sub.rs": """use super::{self as root_mod};
+pub fn sub_fn() -> i32 { 2 }
+pub fn run() -> i32 { root_mod::top() }
+mod inner {
+    use super::{self as parent_mod};
+    use self::{self as me};
+    pub fn local() -> i32 { 3 }
+    pub fn call_parent() -> i32 { parent_mod::sub_fn() + me::local() }
+}
+""",
+        }
+        review = self.compare(
+            files,
+            {"src/lib.rs": "mod sub;\npub fn top() -> i32 { 9 }\n"},
+            ["crate.top", "crate.sub.sub_fn", "crate"],
+        )
+        self.assert_calls(review, "crate.top", [("crate.sub.run", "reaches")])
+        self.check_use(review, "crate", "crate.sub", kinds=("alias",))
+        sub_edit = self.compare(
+            files,
+            {"src/sub.rs": files["src/sub.rs"].replace("2", "20")},
+            ["crate.sub.sub_fn", "crate.sub.inner.local"],
+        )
+        self.assert_calls(
+            sub_edit, "crate.sub.sub_fn", [("crate.sub.inner.call_parent", "reaches")]
+        )
 
     def test_shadowed_item(self):
         """A block-local item shadows the crate function for just that block."""
@@ -777,4 +809,265 @@ fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
             cross,
             "crate.b.Worker.run",
             [("crate.call_a", "ruled_out"), ("crate.call_b", "reaches")],
+        )
+
+    def test_non_path_impl_targets_visit_bodies_and_emit_obligations(self):
+        """Slice, tuple, trait-object, fn, and pointer impls keep calls, obligations, and gaps."""
+        source = """trait Process { fn process(&self) -> u32; }
+fn secret_helper() -> u32 { 42 }
+impl Process for [u8] { fn process(&self) -> u32 { secret_helper() } }
+impl Process for (u32, u32) { fn process(&self) -> u32 { secret_helper() } }
+impl Process for *const u8 { fn process(&self) -> u32 { secret_helper() } }
+impl Process for fn(u32) -> u32 { fn process(&self) -> u32 { secret_helper() } }
+impl dyn Process { fn run_dyn(&self) -> u32 { secret_helper() } }
+fn call_slice(s: &[u8]) -> u32 { s.process() }
+fn call_dyn(p: &dyn Process) -> u32 { p.process() }
+"""
+        review = self.compare(
+            {"lib.rs": source},
+            {"lib.rs": source.replace("42", "43")},
+            ["crate.secret_helper", "crate.@slice_u8.process"],
+            gaps=["lib.rs"],
+        )
+        self.assert_calls(
+            review,
+            "crate.secret_helper",
+            [
+                ("crate.@slice_u8.process", "reaches"),
+                ("crate.@tuple_u32_u32.process", "reaches"),
+                ("crate.@ptr_u8.process", "reaches"),
+                ("crate.@fn.process", "reaches"),
+                ("crate.@dyn_Process.run_dyn", "reaches"),
+            ],
+        )
+        obs = review.obligations()
+        for receiver in ("@slice_u8", "@tuple_u32_u32", "@ptr_u8", "@fn"):
+            self.assertIn((f"crate.{receiver}.process", "crate.Process.process"), obs)
+        self.assertTrue(
+            any("non-path Rust impl" in g["cause"] for g in review.bindings[False]["coverage_gaps"])
+        )
+        self.assert_calls(
+            review,
+            "crate.@slice_u8.process",
+            [("crate.call_slice", "unknown"), ("crate.call_dyn", "covered")],
+        )
+
+    def test_pattern_bindings_and_shadowing(self):
+        """Pattern bindings extract inner types and taint shadowed variables against outer types."""
+        source = """struct Item;
+struct Other;
+struct Boxed { x: Item }
+struct Wrap(Item);
+impl Item { fn bar(&self) -> u32 { 1 } }
+impl Other { fn bar(&self) -> u32 { 2 } }
+fn typed_opt() -> Option<Item> { Some(Item) }
+fn use_if_let(x: &Other, opt: Option<Item>) {
+    if let Some(x) = opt { x.bar(); }
+    x.bar();
+}
+fn use_if_let_shadow(x: Option<Item>) {
+    if let Some(x) = x { x.bar(); }
+}
+fn use_while_let(x: &Other, opt: Option<Item>) {
+    while let Some(x) = opt { x.bar(); break; }
+}
+fn use_match(x: &Other, opt: Option<Item>) {
+    match opt {
+        Some(x) => { x.bar(); }
+        None => { x.bar(); }
+    }
+}
+fn use_let_else(x: &Other, opt: Option<Item>) {
+    let Some(x) = opt else { return; };
+    x.bar();
+}
+fn use_struct_pat(x: &Other, b: Boxed) {
+    let Boxed { x } = b;
+    x.bar();
+}
+fn use_tuple_struct_pat(x: &Other, w: Wrap) {
+    let Wrap(x) = w;
+    x.bar();
+}
+fn use_slice_pat(x: &Other, arr: &[Item]) {
+    let [x, ..] = arr else { return; };
+    x.bar();
+}
+fn use_closure_pat(opt: Option<Wrap>, b_opt: Option<Boxed>) {
+    let _ = opt.map(|Wrap(x)| x.bar());
+    let _ = b_opt.map(|Boxed { x }| x.bar());
+}
+fn use_typed_call_shadow(x: &Other) {
+    if let Some(x) = typed_opt() { x.bar(); }
+}
+fn use_unknown_shadow(x: &Other) {
+    if let Some(x) = std::env::var("X").ok() { x.bar(); }
+}
+fn use_tuple_param((a, b): (Item, Other)) {
+    a.bar();
+    b.bar();
+}
+"""
+        target = "crate.Item.bar"
+        review = self.change(source, "{ 1 }", "{ 10 }", target)
+        self.assert_calls(
+            review,
+            target,
+            [
+                ("crate.use_if_let", "reaches"),
+                ("crate.use_if_let", "ruled_out"),
+                ("crate.use_if_let_shadow", "reaches"),
+                ("crate.use_while_let", "reaches"),
+                ("crate.use_match", "reaches"),
+                ("crate.use_match", "ruled_out"),
+                ("crate.use_let_else", "reaches"),
+                ("crate.use_struct_pat", "reaches"),
+                ("crate.use_tuple_struct_pat", "reaches"),
+                ("crate.use_slice_pat", "reaches"),
+                ("crate.use_closure_pat", "unknown"),
+                ("crate.use_closure_pat", "unknown"),
+                ("crate.use_typed_call_shadow", "reaches"),
+                ("crate.use_unknown_shadow", "unknown"),
+                ("crate.use_tuple_param", "reaches"),
+                ("crate.use_tuple_param", "ruled_out"),
+            ],
+        )
+
+    def test_generic_same_file_type_aliases(self):
+        """Non-generic aliases to generic types resolve; generic-param aliases degrade safely."""
+        source = """struct Boxed<T>(T);
+struct Other;
+impl<T> Boxed<T> { fn get(&self) -> u32 { 1 } }
+impl Other { fn get(&self) -> u32 { 2 } }
+type SameFileGen = Boxed<u32>;
+type GenericParam<T> = Boxed<T>;
+fn use_gen(g: &SameFileGen) -> u32 { g.get() }
+fn use_param(g: GenericParam<u32>) -> u32 { g.get() }
+fn use_other(o: &Other) -> u32 { o.get() }
+"""
+        target = "crate.Boxed.get"
+        review = self.change(source, "{ 1 }", "{ 3 }", target)
+        self.assert_calls(
+            review,
+            target,
+            [
+                ("crate.use_gen", "reaches"),
+                ("crate.use_param", "unknown"),
+                ("crate.use_other", "ruled_out"),
+            ],
+        )
+
+    def test_enum_variants_and_constructors(self):
+        """Enum unit variants, tuple constructors, struct variants, and aliases trace to enum."""
+        files = {
+            "src/lib.rs": """mod model;
+use model::Status;
+use model::Other;
+use model::Status::Active as A;
+fn use_unit() -> Status { Status::Active }
+fn use_tuple() -> Status { Status::Done(1) }
+fn use_struct() -> Status { Status::Failed { code: 2 } }
+fn use_alias() -> Status { A }
+fn use_other() -> Other { Other::Active }
+fn use_method() -> bool {
+    let s = Status::Active;
+    s.is_ok()
+}
+""",
+            "src/model.rs": """pub enum Status { Active, Done(u32), Failed { code: u32 } }
+pub enum Other { Active }
+impl Status { pub fn is_ok(&self) -> bool { true } }
+""",
+        }
+        enum_id = "crate.model.Status"
+        method_id = "crate.model.Status.is_ok"
+        review = self.compare(
+            files,
+            {"src/model.rs": files["src/model.rs"].replace("true", "false")},
+            [enum_id, method_id],
+        )
+        self.assert_calls(
+            review,
+            enum_id,
+            [
+                ("crate.use_unit", "reaches"),
+                ("crate.use_alias", "reaches"),
+                ("crate.use_other", "ruled_out"),
+                ("crate.use_method", "reaches"),
+            ],
+            kinds=("reference",),
+        )
+        self.assert_calls(
+            review,
+            enum_id,
+            [("crate.use_tuple", "reaches"), ("crate.use_struct", "reaches")],
+            kinds=("construct",),
+        )
+        self.assert_calls(review, method_id, [("crate.use_method", "reaches")])
+
+    def test_value_normalization_turbofish_deref_arc_and_globals(self):
+        """Turbofish chains, super paths, derefs, Arc::new, and globals infer cleanly."""
+        files = {
+            "src/lib.rs": """mod store;
+use std::sync::Arc;
+use store::C_ITEM;
+pub struct Item;
+pub struct Gen<T>(T);
+impl Item {
+    pub fn new() -> Self { Item }
+    pub fn bar(&self) -> u32 { 1 }
+    pub fn convert<T>(&self) -> Item { Item }
+}
+impl<T> Gen<T> {
+    pub fn new(_v: T) -> Self { unreachable!() }
+    pub fn bar(&self) -> u32 { 10 }
+}
+fn make<T>() -> Item { Item }
+const LOCAL_C: Item = Item;
+static LOCAL_S: Item = Item;
+mod sub {
+    pub fn call_super() -> u32 { super::Item::new().bar() }
+}
+fn turbofish(x: &Item) -> u32 { make::<u32>().bar() + x.convert::<u32>().bar() }
+fn deref_call(x: &Item) -> u32 { (*x).bar() }
+fn arc_call() -> u32 { let x = Arc::new(Item); x.bar() }
+fn global_calls() -> u32 { LOCAL_C.bar() + LOCAL_S.bar() + C_ITEM.bar() }
+fn gen_turbofish() -> u32 { let g = Gen::<u32>::new(1); g.bar() }
+""",
+            "src/store.rs": "use crate::Item;\npub const C_ITEM: Item = Item;\n",
+        }
+        review = self.compare(
+            files,
+            {"src/lib.rs": files["src/lib.rs"].replace("{ 1 }", "{ 2 }")},
+            ["crate.Item.bar", "crate.Gen.bar"],
+        )
+        self.assert_calls(
+            review,
+            "crate.Item.bar",
+            [
+                ("crate.sub.call_super", "reaches"),
+                ("crate.turbofish", "reaches"),
+                ("crate.turbofish", "reaches"),
+                ("crate.deref_call", "reaches"),
+                ("crate.arc_call", "reaches"),
+                ("crate.global_calls", "reaches"),
+                ("crate.global_calls", "reaches"),
+                ("crate.global_calls", "reaches"),
+                ("crate.gen_turbofish", "ruled_out"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            "crate.Gen.bar",
+            [
+                ("crate.sub.call_super", "ruled_out"),
+                ("crate.turbofish", "ruled_out"),
+                ("crate.turbofish", "ruled_out"),
+                ("crate.deref_call", "ruled_out"),
+                ("crate.arc_call", "ruled_out"),
+                ("crate.global_calls", "ruled_out"),
+                ("crate.global_calls", "ruled_out"),
+                ("crate.global_calls", "ruled_out"),
+                ("crate.gen_turbofish", "reaches"),
+            ],
         )

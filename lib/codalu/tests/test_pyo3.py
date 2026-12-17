@@ -232,3 +232,153 @@ ignored:
             self.assertEqual(yaml_hits[0]["key_path"], "trainer._target_")
             self.assertEqual(yaml_hits[0]["arguments"], ["lr"])
             self.assertEqual(yaml_hits[0]["answer"], "unknown")
+
+    def test_prelude_qualified_pyo3_attributes(self):
+        """Accept pyo3::prelude::* attributes identically to bare or two-segment forms."""
+        src = """#[pyo3::prelude::pyclass(name = "Model", module = "native")]
+pub struct PyModel;
+#[pyo3::prelude::pymethods]
+impl PyModel {
+    #[pyo3::prelude::new]
+    fn create() -> Self { PyModel }
+    #[pyo3::prelude::getter]
+    fn get_cost(&self) -> u32 { 1 }
+}
+#[pyo3::prelude::pyfunction(name = "predict")]
+fn predict_impl() -> u32 { 2 }
+"""
+        caller = """from native import Model as Train, predict
+def fit(): return Train()
+def read(m): return m.cost
+def run(): return predict()
+"""
+        r = self.compare(
+            {"lib.rs": src, "client.py": caller},
+            {"lib.rs": src.replace("{ 1 }", "{ 3 }")},
+            [
+                "crate.PyModel",
+                "crate.PyModel.create",
+                "crate.PyModel.get_cost",
+                "crate.predict_impl",
+            ],
+            outline=["lib.rs"],
+        )
+        self.assertEqual(
+            r.outlines["lib.rs"]["python_exports"],
+            {
+                "PyModel": {"library": "PyO3", "name": "Model", "operation": "class"},
+                "PyModel.create": {"library": "PyO3", "name": "Model", "operation": "constructor"},
+                "PyModel.get_cost": {"library": "PyO3", "name": "cost", "operation": "getter"},
+                "predict_impl": {"library": "PyO3", "name": "predict", "operation": "callable"},
+            },
+        )
+        self.assert_calls(
+            r, "crate.PyModel.create", [("client.fit", "unknown")], kinds=("construct",)
+        )
+        self.assert_calls(
+            r, "crate.PyModel.get_cost", [("client.read", "unknown")], kinds=("read",)
+        )
+        self.assert_calls(r, "crate.predict_impl", [("client.run", "unknown")], kinds=("call",))
+
+    def test_pymodule_and_field_accessors(self):
+        """Export #[pymodule] modules/functions and get_all/set_all/get/set struct fields."""
+        src = """#[pyclass(get_all, set_all, name = "Config")]
+struct PyConfig {
+    timeout: u32,
+    #[pyo3(name = "max_retries")]
+    retries: u32,
+}
+#[pyclass(name = "Opts")]
+struct PyOpts {
+    #[pyo3(get, set)]
+    val: u32,
+    #[pyo3(get)]
+    ro: u32,
+    internal: u32,
+}
+#[pymodule]
+mod native {
+    #[pyfunction]
+    fn compute() -> u32 { 1 }
+}
+#[pymodule]
+fn legacy_ext() {}
+"""
+        caller = """import native
+import legacy_ext
+def read_write(cfg, opts):
+    a = cfg.timeout
+    cfg.max_retries = 5
+    b = opts.ro
+    opts.val = 9
+    opts.ro = 1
+    return (a, b)
+"""
+        r = self.compare(
+            {"lib.rs": src, "client.py": caller},
+            {"lib.rs": src.replace("{ 1 }", "{ 2 }")},
+            [
+                "crate.native",
+                "crate.legacy_ext",
+                "crate.PyConfig.timeout",
+                "crate.PyConfig.retries#2",
+                "crate.PyOpts.val#2",
+                "crate.PyOpts.ro",
+            ],
+            outline=["lib.rs"],
+        )
+        exports = r.outlines["lib.rs"]["python_exports"]
+        self.assertEqual(
+            exports["native"],
+            {"library": "PyO3", "name": "native", "operation": "callable"},
+        )
+        self.assertEqual(
+            exports["legacy_ext"],
+            {"library": "PyO3", "name": "legacy_ext", "operation": "callable"},
+        )
+        self.assertEqual(
+            exports["PyConfig.timeout"],
+            {"library": "PyO3", "name": "timeout", "operation": "getter"},
+        )
+        self.assertEqual(
+            exports["PyConfig.timeout#2"],
+            {"library": "PyO3", "name": "timeout", "operation": "setter"},
+        )
+        self.assertEqual(
+            exports["PyConfig.retries#2"],
+            {"library": "PyO3", "name": "max_retries", "operation": "setter"},
+        )
+        self.assertNotIn("PyOpts.internal", exports)
+        self.assert_calls(r, "crate.native", [("client", "unknown")], kinds=("import",))
+        self.assert_calls(r, "crate.legacy_ext", [("client", "unknown")], kinds=("import",))
+        self.assert_calls(
+            r, "crate.PyConfig.timeout", [("client.read_write", "unknown")], kinds=("read",)
+        )
+        self.assert_calls(
+            r, "crate.PyConfig.retries#2", [("client.read_write", "unknown")], kinds=("write",)
+        )
+        self.assert_calls(
+            r, "crate.PyOpts.val#2", [("client.read_write", "unknown")], kinds=("write",)
+        )
+        self.assert_calls(r, "crate.PyOpts.ro", [("client.read_write", "unknown")], kinds=("read",))
+
+    def test_pyo3_magic_methods_emit_convention_obligations(self):
+        """Recognized dunder methods in #[pymethods] emit Python convention obligations."""
+        src = """#[pyclass(name = "Buf")]
+struct PyBuf;
+#[pymethods]
+impl PyBuf {
+    fn __len__(&self) -> usize { 0 }
+    fn __getitem__(&self, _idx: usize) -> u8 { 0 }
+    fn __str__(&self) -> String { String::new() }
+}
+"""
+        r = self.compare(
+            {"lib.rs": src},
+            {"lib.rs": src.replace("usize { 0 }", "usize { 1 }")},
+            ["crate.PyBuf.__len__", "crate.PyBuf.__getitem__", "crate.PyBuf.__str__"],
+        )
+        obs = r.obligations()
+        self.assertIn(("crate.PyBuf.__len__", "convention.__len__"), obs)
+        self.assertIn(("crate.PyBuf.__getitem__", "convention.__getitem__"), obs)
+        self.assertIn(("crate.PyBuf.__str__", "convention.__str__"), obs)

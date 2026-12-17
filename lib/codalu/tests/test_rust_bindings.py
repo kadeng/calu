@@ -42,6 +42,47 @@ enum Mode { Custom { #[serde(default = "one")] attempts: i32 } }
             self.assertIn("serde(", sites[0]["reason"])
         self.assertTrue(r.sites("crate.one", owner="crate.Mode", answer="unknown"))
 
+    def test_serde_conversion_and_remote_attrs(self):
+        """Inspect serde from, try_from, into, and remote type paths while ignoring rename."""
+        src = """struct RawConfig { v: u32 }
+struct TryConfig { v: u32 }
+struct OutConfig { v: u32 }
+struct RemoteConfig { v: u32 }
+#[derive(Serialize, Deserialize)]
+#[serde(from = "RawConfig", into = "OutConfig")]
+struct Wrapper {
+    #[serde(rename = "RawConfig")]
+    value: u32,
+}
+#[derive(Deserialize)]
+#[serde(try_from = "TryConfig")]
+struct Checked { value: u32 }
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "RemoteConfig")]
+struct Mirror { value: u32 }
+"""
+        r = self.compare(
+            {"lib.rs": src},
+            {"lib.rs": src.replace("v: u32", "v: u64", 1)},
+            [
+                "crate.RawConfig",
+                "crate.TryConfig",
+                "crate.OutConfig",
+                "crate.RemoteConfig",
+            ],
+        )
+        expected = [
+            ("crate.RawConfig", "crate.Wrapper", "serde(from)"),
+            ("crate.OutConfig", "crate.Wrapper", "serde(into)"),
+            ("crate.TryConfig", "crate.Checked", "serde(try_from)"),
+            ("crate.RemoteConfig", "crate.Mirror", "serde(remote)"),
+        ]
+        for target, owner, option in expected:
+            sites = r.sites(target, kind="macro", owner=owner)
+            self.assertEqual(len(sites), 1, (target, sites))
+            self.assertEqual(sites[0]["answer"], "unknown")
+            self.assertIn(option, sites[0]["reason"])
+
     def test_module_redirect(self):
         """An edit to a path can redirect a caller even when no function body changed."""
         files = {
@@ -224,6 +265,68 @@ fn parse(s: &str) -> Result<Config, ()> { Config::from_str(s) }
         self.assertTrue(r.sites("crate.Config.default", owner="crate.boot", answer="reaches"))
         self.assertTrue(r.sites("crate.Config.from", owner="crate.wrap", answer="reaches"))
         self.assertTrue(r.sites("crate.Config.from_str", owner="crate.parse", answer="reaches"))
+
+    def test_alloc_serde_submodules_and_local_reexports(self):
+        """Recognize alloc traits, serde ser/de paths, same-file re-exports, and safe std globs."""
+        src = """use serde::ser::Serialize;
+use serde::de::Deserialize;
+use std::fmt as fmt_alias;
+mod re { pub use std::fmt::Display; }
+mod custom {
+    pub trait Display {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;
+    }
+}
+struct AllocStr;
+impl alloc::string::ToString for AllocStr {
+    fn to_string(&self) -> String { String::from("a") }
+}
+struct SerVal;
+impl Serialize for SerVal { fn serialize(&self) {} }
+struct DeVal;
+impl Deserialize for DeVal { fn deserialize() {} }
+struct Reexp;
+impl re::Display for Reexp {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+struct AliasFmt;
+impl fmt_alias::Display for AliasFmt {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+mod glob_ok {
+    use std::fmt::*;
+    pub struct GlobFmt;
+    impl Display for GlobFmt {
+        fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+    }
+}
+mod glob_mixed {
+    use super::custom::*;
+    use std::fmt::*;
+    pub struct MixedFmt;
+    impl Display for MixedFmt {
+        fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+    }
+}
+"""
+        targets = [
+            "crate.AllocStr.to_string",
+            "crate.SerVal.serialize",
+            "crate.DeVal.deserialize",
+            "crate.Reexp.fmt",
+            "crate.AliasFmt.fmt",
+            "crate.glob_ok.GlobFmt.fmt",
+            "crate.glob_mixed.MixedFmt.fmt",
+        ]
+        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, targets)
+        obs = r.obligations()
+        self.assertIn(("crate.AllocStr.to_string", "std.string.ToString.to_string"), obs)
+        self.assertIn(("crate.SerVal.serialize", "serde.Serialize.serialize"), obs)
+        self.assertIn(("crate.DeVal.deserialize", "serde.Deserialize.deserialize"), obs)
+        self.assertIn(("crate.Reexp.fmt", "std.fmt.Display.fmt"), obs)
+        self.assertIn(("crate.AliasFmt.fmt", "std.fmt.Display.fmt"), obs)
+        self.assertIn(("crate.glob_ok.GlobFmt.fmt", "std.fmt.Display.fmt"), obs)
+        self.assertNotIn(("crate.glob_mixed.MixedFmt.fmt", "std.fmt.Display.fmt"), obs)
 
 
 class IncludedFiles(Scenario):
