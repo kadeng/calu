@@ -41,6 +41,35 @@ effect.
 Code at the top level of a module runs on import. An effect beyond defining the module's
 units belongs in the module's documentation.
 
+## Protocols, duck typing, and operations
+
+- **Named protocols and duck typing:** If a class is meant to satisfy a named protocol or
+  duck-typed interface, make that intent clear — inherit from the protocol when practical,
+  or state it in the class docstring — and keep every required method (or attribute standing
+  in for a read-only property) within the protocol's promises. If a class only happens to
+  share method names with an unrelated protocol (such as `Deck.draw` vs `Drawable.draw`),
+  name and document it clearly for its own domain so the difference is obvious. When you
+  change a class so it stops matching a protocol it previously fulfilled, check where its
+  instances are passed and update callers that still relied on the old role.
+- **Anonymous callables and operations:** A unit that accepts a callback, comparator, or
+  operation object (`Callable`, `__call__`, `Runnable`, `Thread`, model module) must
+  document that it invokes what it is given, and state any specific behaviour it requires
+  from that callable unless completely obvious. It does not vouch for what the caller
+  passes in. The unit that chooses, instantiates, passes, or returns a concrete operation
+  bears the burden of meeting those requirements and covering its effects in its own name
+  and documentation, and the operation's class name counts as part of its name.
+- **Forwarding and decoration:** A generic forwarder or decorator documents what it adds
+  or changes around any wrapped callable (logging, locking, retrying, caching). A named
+  forwarder (`proxy(*args, **kwargs)` calling `target`) is an ordinary caller and must
+  cover `target`'s effects too. A decorated unit (`@log_calls def fetch_token(...)`) owns
+  the combined contract of its own body plus its decorators: if `@log_calls` logs return
+  values and `fetch_token` returns a secret, `fetch_token` must document that or drop the
+  decorator. When you change a decorator or its inner wrapper, re-check the units
+  decorated with it.
+- **Language conventions:** Built-in hooks (`__len__`, `__eq__`, `__str__`, `__iter__`,
+  and similar standard operations) carry an implicit language-wide contract. Never hide
+  surprising side effects behind them.
+
 ## Tests and configuration
 
 - A test's name and documentation say what it checks, and every effect besides checking:

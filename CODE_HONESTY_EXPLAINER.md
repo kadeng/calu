@@ -110,6 +110,116 @@ this way; the honesty review judges what it wrote. Your own saves in an attached
 are checked too if you turn on `honesty.check_human_edits`. Anything else that changed is
 checked by the honesty review before code runs or is committed.
 
+## Duck typing, protocols, and implicit contracts
+
+Case 2 above (`upload_key` called by `sync`) is a direct call by name. Real codebases also
+rely on indirect contracts where the caller never names the concrete implementation: duck
+typing, structural protocols, callbacks, callable objects, and built-in language hooks.
+Code honesty handles these by splitting them into three distinct cases.
+
+### Named protocols and duck typing
+
+Suppose `render(d: Drawable)` calls `d.draw()`, where `Drawable` is a named protocol whose
+contract says `draw()` only paints onto a canvas. In a duck-typed language like Python,
+`Circle` does not need to inherit from `Drawable` to be passed to `render()` — it only
+needs to match the shape of `Drawable` (compatible method names and parameters, or plain
+attributes where the protocol expects read-only properties).
+
+The catch is that matching a shape is not a promise by itself. A card `Deck` can also have
+a `draw()` method without ever being a `Drawable`:
+
+```python
+class Drawable(Protocol):
+    def draw(self) -> None:
+        """Paint this shape onto the active canvas without side effects."""
+
+class Circle:
+    def draw(self) -> None: ...   # implicitly implements Drawable
+
+class Deck:
+    def draw(self) -> Card: ...   # happens to share the name, not a Drawable
+```
+
+In practice, a type is bound to a named protocol when the codebase treats it as one:
+through inheritance, an explicit annotation or docstring promise, or being passed into a
+slot that expects that protocol. When a class looks structurally compatible without an
+explicit link, a reviewer can judge once whether the class actually fills that role (looking
+at its name, implementation, and comments) instead of re-checking every call site.
+
+Once a class is bound to a protocol, checking the class against the protocol's contract
+covers every caller that uses the protocol. If a later edit changes the class so it stops
+matching the protocol — by altering a method's behaviour, changing its signature, or
+removing a required member — the class has **decoupled** from a contract other code may
+still expect. That decoupling triggers a broader check to trace where instances of the
+class go and verify that the codebase is still consistent (either restore compatibility or
+stop using the class in that role).
+
+```mermaid
+flowchart LR
+    M["Class matches protocol shape"] --> Q{"Explicit link or<br/>reviewer confirms role?"}
+    Q -->|yes: bound| B["Check class against<br/>protocol contract"]
+    Q -->|no: unrelated| U["No protocol obligation<br/>(e.g. Deck vs Drawable)"]
+    B -->|"later edit breaks match<br/>(decoupling)"| R["Trace uses of class and<br/>verify callers are consistent"]
+```
+
+### Anonymous callables and operations
+
+A named `Protocol` carries a specific domain promise; an anonymous callable (`Callable`, a
+callback, a sort comparator) does not. The same applies to **operation objects** — callable
+classes with `__call__`, `Runnable`s, `Thread`s, or PyTorch `Module`s.
+
+Honesty splits cleanly between three places here:
+
+- **The receiver** (such as `sort(items, key=cmp)` or a task runner) is honest as long as
+  its documentation states plainly that it calls the callable or operation it is given.
+  Once `sort` documents that it invokes `cmp` on elements, calling `cmp` is no surprise —
+  and `sort` cannot vouch for what an arbitrary caller passes in. If the receiver also
+  requires specific behaviour from that callable (for example, that a comparator be pure
+  and deterministic, or that a callback not block), that requirement must be explicit or
+  completely obvious; otherwise callers cannot be expected to honour it.
+- **The operation itself** must have an honest class or function name and documentation
+  covering its effects. For an operation object, the class name is part of its name.
+- **The selector** — the code that instantiates the operation, passes it into a function,
+  stores it, or returns it — is responsible for honesty at that boundary. If `report(rows)`
+  sorts using a `RemoteLoggingComparator` that uploads every compared key, `sort()` is
+  still honest, and `report(rows)` is the unit that must document the upload (and bears
+  the burden of satisfying any requirements `sort` states for its comparator).
+
+Because honesty sits at the selector (plus any call sites that hold a typed reference to
+that concrete class or a bound named protocol), we do not need to judge every unrelated
+anonymous `fn(...)` call across the codebase against every callable class.
+
+### Forwarding and decoration
+
+Wrappers and decorators follow the same rules, depending on whether they wrap an arbitrary
+callable or a specific target:
+
+- **Generic forwarding** (`def call_with_log(fn, *args, **kwargs)`): the wrapper only owns
+  what *it* adds (for example, logging arguments and return values before forwarding
+  unchanged). The caller that passes `fn` is the selector responsible for the combined
+  effect.
+- **Named forwarding** (`def proxy(*args, **kwargs): return target(*args, **kwargs)`):
+  `proxy` is an ordinary caller of `target` and must cover both `target`'s effects and
+  anything `proxy` adds.
+- **Decoration** (`@log_calls def fetch_token(user: str) -> str`): the decorator itself is
+  honest when it documents what it adds around any wrapped function. The **decorated unit**
+  (`fetch_token`) owns the combined contract of its own body plus every decorator stacked
+  on it — because callers read `fetch_token`, not `log_calls`. Applying `@log_calls` to
+  `fetch_token` makes `fetch_token` log the secret token it returns, so `fetch_token` is
+  dishonest unless its contract covers that. Conversely, if a later edit changes the
+  decorator (or its inner wrapper function), every unit decorated with it needs to be
+  re-checked, and if its contract changes, its callers follow.
+
+### Language conventions
+
+Built-in hooks such as `__len__`, `__eq__`, `__hash__`, `__str__`, and iteration (`__iter__`)
+carry an implicit language-wide contract: callers of `len(x)` or `x == y` expect a cheap,
+harmless query, not a network request or file deletion. Checking those methods against the
+language convention protects every caller without inspecting every `len(...)` call in the
+project. Hooks whose contract leaves arbitrary behaviour open — such as context managers
+(`__enter__`/`__exit__`), attribute interception (`__getattr__`), or `__call__` — are
+checked where they are used or selected.
+
 ## How calu keeps track
 
 calu remembers which code it has verified, and starts from a **trusted commit**: a commit
