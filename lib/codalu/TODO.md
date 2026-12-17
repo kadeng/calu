@@ -43,118 +43,109 @@ for the numbered requirements.
 
 ### 1. Simplify `codalu-core` and replace indirect hand-over chasing
 
-**Immediate removals (cut ~700–900 LOC of dead or premature machinery first):**
+**Immediate removals (done):**
 
-- [ ] Remove `via_declaration` (`unknown` + `review: false`), `View.unresolved`, and
+- [x] Remove `via_declaration` (`unknown` + `review: false`), `View.unresolved`, and
   `View::uncertain_inputs` across [resolve.rs](crates/codalu-core/src/resolve.rs) and
   [service.rs](crates/codalu-cli/src/service.rs). Every `unknown` now goes to an LLM.
-- [ ] Remove the repo-wide `__call__` scan, `Callable` as a protocol role, and the
+- [x] Remove the repo-wide `__call__` scan, `Callable` as a protocol role, and the
   hardcoded ~110-name `calls::standard()` / `standard_call()` whitelist in
   [calls.rs](crates/codalu-core/src/resolve/calls.rs) and
   [resolve.rs](crates/codalu-core/src/resolve.rs).
-- [ ] Remove the backwards `packages` positive-transfer path, the `scan` and `attributes`
+- [x] Remove the backwards `packages` positive-transfer path, the `scan` and `attributes`
   RPC commands, and `Worker.scan_package` from
   [resolve.rs](crates/codalu-core/src/resolve.rs),
   [protocol.rs](crates/codalu-cli/src/protocol.rs),
-  [service.rs](crates/codalu-cli/src/service.rs), and [codalu.py](python/codalu.py)
-  (Stage 4 feature; re-add only as a negative-only filter if Stage 2 data justifies it).
-- [ ] Remove premature Stage 2/4 experiments: [codalu_tools.py](python/codalu_tools.py)
-  (`probe_type`, `suggest_none_returns`), `Impact.type_hints`, and `Impact.observations`
-  from the RPC schema/worker. Keep `observations()`, `compare_observations()`, and
-  `missing_edges()` in [codalu.py](python/codalu.py) as the independent recall harness.
-- [ ] Remove `SiteKind::Store` (unannotated store recording that bloated `Facts.sites`
-  and broke `View::refresh`) and trim [transfers.rs](crates/codalu-core/src/resolve/transfers.rs)
-  (~396 LOC → ~100 LOC): drop container-mutator chasing (`append`/`add`/`push`/`insert`/
-  `extend`/`set`), 12-level `match_types` unwrapping, transitive protocol-to-protocol
-  fixed-point loops, and `role_names`/`transfer_names` invalidation hacks. Keep only
-  high-confidence direct typed hand-overs (direct call args, annotated assigns/returns,
-  dataclass fields).
+  [service.rs](crates/codalu-cli/src/service.rs), and [codalu.py](python/codalu.py).
+- [x] Remove premature Stage 2/4 experiments: deleted `python/codalu_tools.py`,
+  `Impact.type_hints`, and `Impact.observations` from the RPC schema/worker while keeping
+  `observations()`, `compare_observations()`, and `missing_edges()` in
+  [codalu.py](python/codalu.py).
+- [x] Remove `SiteKind::Store` and trim [transfers.rs](crates/codalu-core/src/resolve/transfers.rs):
+  dropped container-mutator chasing (`append`/`add`/`push`/`insert`/`extend`/`set`) and
+  kept direct typed hand-overs with per-file `QueryCache` memoization and per-file
+  caching for incremental refreshes.
 
-**Core refactor & new protocol model:**
+**Core refactor & new protocol model (done):**
 
-- [ ] **Refactor [resolve.rs](crates/codalu-core/src/resolve.rs):**
-  - Replace raw string splitting on `Site.expr` with structured fields (receiver / member /
-    subscript base) so generic calls (`ChangeQueue[str]()`), attribute factories, and
-    member lookups don't rely on brittle string parsing.
-  - Split the ~640-line `impact()` function into candidate generation + per-kind
-    classification.
-  - Add per-query memoization for `types()`, `ancestors()`, and `bound_method()`.
-- [ ] **Implement structural protocol matching + oracle protocol (`DESIGN_FINAL.md` §4.2–4.3):**
-  - Maintain a lightweight per-view table of named `Protocol`s (with ≥1 required method)
-    and their relaxed call signatures (positional arity + keyword param names, ignoring
-    return types; `*args`/`**kwargs` match permissively). Keep anonymous `Callable`,
-    0-method marker protocols, and `__getattr__`-only classes out of auto-matching.
-  - Accept caller-supplied `declared_bindings` and `excluded_bindings` on `open`/`view`,
-    plus inline binding comment syntax (e.g. `# codalu: implements Drawable`).
-  - Emit `protocol_matches` (new unjudged structural matches) and `protocol_unmatches`
-    (types that matched in `old` and stopped matching in `new`) in `changes(old, new)`,
-    and include pending `protocol_matches` in `impact` / `bindings`.
-  - Verify `test_dataclass_keeps_the_last_witness` and the indirect-input cases
-    (`emit = show; emit(Circle())`, untyped `s.run(Circle())`, `yield`, Hydra, etc.)
-    under the structural-match + oracle model (including `protocol_unmatch` on member
-    deletion).
+- [x] **Refactor [resolve.rs](crates/codalu-core/src/resolve.rs):**
+  - Split `View::impact()` into `ImpactPlan`, `plan_impact()`, `impact_file()`,
+    `classify_site()`, and `classify_member_site()`, parallelized per file with Rayon.
+  - Added per-query `QueryCache` memoization in [types.rs](crates/codalu-core/src/resolve/types.rs)
+    and zero-copy `Cow<'_, [String]>` `View::ancestors()`.
+- [x] **Implement structural protocol matching + oracle protocol ([protocols.rs](crates/codalu-core/src/resolve/protocols.rs)):**
+  - Pre-indexes concrete classes by required method names and class/instance attributes
+    (PEP 544: `self.<attr>` / dataclass fields satisfy `@property` requirements on a
+    `Protocol`) and checks relaxed call signatures (`CallShape::matches_protocol`,
+    ignoring return-type variance).
+  - Accepts `declared_bindings` and `excluded_bindings` on `open`/`view`, plus inline
+    `# codalu: implements Proto1, Proto2` comments.
+  - Emits `protocol_matches` and `protocol_unmatches` in `changes(old, new)`, and
+    includes pending `protocol_matches` in `impact` and `bindings`.
 
-### 2. Fix remaining Python soundness bugs (false exclusions & dropped callers)
+### 2. Fix remaining Python soundness bugs (done)
 
 - [x] Subscripted generic construction (`ChangeQueue[str](...)` → `ChangeQueue.__init__`),
   keeping indexed callback tables separate.
-- [ ] **`None`-only evidence & external writes:** Stop marking `self.mail = None` (written
-  later as `job.mail = Mailer()` in another function), `global`/`nonlocal` initialized to
-  `None`, or `except ImportError: Encoder = None` as `ruled_out`. Fold typed `obj.attr = v`
-  writes into class fields and keep `None`-only unannotated bindings `unknown`.
-- [ ] **Override & builtin-subclass exclusions:**
-  - Check project subclasses of builtins (`class Cache(dict)` overriding `get`) before
-    ruling out `bound_method("dict", "get")`.
-  - Fix `#2` conditional overrides called through a base class (`b: Base; b.check()`
-    currently returns `ruled_out` for `Platform.check#2`).
-- [ ] **Callable decorators, metaclasses, and class-as-value constructors:**
-  - Don't skip `@Cached def compute(x)` when querying `Cached.__call__` just because
-    `compute` is in `defs`.
-  - Handle `class C(metaclass=Meta)` (`Meta.__call__`), `self.cls()` on
-    `self.cls: type[Log]`, `map(Point, rows)`, `field(default_factory=Point)`,
-    `partial(Point, 5)`, and imported generic aliases (`StrQueue = ChangeQueue[str]`).
+- [x] **`None`-only evidence, `global`/`nonlocal`, and `except ImportError`:**
+  - `None`-only receiver evidence stays `unknown` (`null-only receiver evidence`) while
+    `Square | None` still rules out `Circle`.
+  - `instance_only` no longer drops `None`-only fallback constructor bindings.
+  - [extract.rs](crates/codalu-python/src/extract.rs) honors `global` and `nonlocal`
+    declarations across lexical scopes.
+- [x] **Override & builtin-subclass exclusions:**
+  - `bound_method()` checks project subclasses of builtins (`dict`/`list`/`set`/`str`)
+    that override or shadow the attribute before ruling out a call.
+  - Fixed `#2` conditional overrides called through a base class (`matches_target` in
+    `dispatch`, `super_dispatch`, and `plan_impact`).
+- [x] **Callable decorators, metaclasses, class-as-value constructors, and PEP 562:**
+  - Tracked `@Cached` callable decorators and `metaclass=Meta` for `__call__`.
+  - Tracked `self.cls()` on `self.cls: type[Log]` (`value_binding`), higher-order class
+    values (`map(Point, rows)`, `partial(Point, 5)`, `field(default_factory=Point)`,
+    `defaultdict(Point)`) without flagging `Point.helper()`, and imported generic class
+    aliases (`StrQueue = ChangeQueue[str]`).
+  - Added PEP 562 module-level `__getattr__` support for lazy package exports
+    (including packages with `if TYPE_CHECKING:` re-exports).
 
-### 3. Fix Python performance & operational blockers (R42 targets)
+### 3. Fix Python performance & operational blockers (done — all R42 targets met)
 
-R42 targets for a Calu-sized repo (~500 files, 250k LOC): cold build <1 s, one-file update
-<10 ms, typical query <20 ms, common name / `__call__` <0.5 s, RAM <100 MB.
+Measured on Calu (496 Python files, 11,511 units, ~95 MB peak RSS):
+cold open **417–466 ms** (<1 s), single-file body edits **1.4–9.9 ms** (<10 ms),
+ordinary queries **0.5–6.0 ms** (<20 ms), `Console.__call__` **179.5 ms / 6 owners**
+(<500 ms; down from 9.36 s / 4,284 owners).
 
-- [ ] **Rework `__call__` as selector-first Operations (`Console.__call__` was 9.36 s / 4,284 owners):**
-  - Drop the repo-wide scan of every untyped Python `Call` for `__call__` and strip out
-    the brittle hardcoded builtin/stdlib call whitelists in `calls.rs` that only existed
-    to survive it.
-  - Report selectors for `C` (construction, typed pass/return/store, class references,
-    `@C` callable decorators, metaclasses) plus calls on receivers typed as `C`, a
-    subclass, or a bound named `Protocol` (including typed imported module globals like
-    `from app.ui import console; console("hi")`).
-  - Re-measure `Console.__call__` on Calu (expected: well under 50 ms and ~10–30 owners).
-- [ ] **Fix one-file update latency (was ~433 ms for a body edit vs. <10 ms target):**
-  - Narrow `View::refresh` invalidation instead of falling back to full `View::build` on
-    every site-index shift or unrelated gap.
-  - Decouple per-file gaps from the global `links_complete` kill-switch in
-    [service.rs](crates/codalu-cli/src/service.rs).
-  - Verify incremental answers match a fresh cold process identically.
-- [ ] **Fix on-demand Python dependency loading ([dependencies.rs](crates/codalu-cli/src/service/dependencies.rs)):**
-  - Load referenced declarations on demand instead of greedy transitive BFS up to 2,048
-    files.
-  - Handle real Python stdlib and `.venv` stub roots cleanly without flooding missing-dep
-    gaps on `os`, `json`, `pathlib`, etc.
+- [x] **Reworked `__call__` as selector-first Operations** with resolved-type file
+  filtering (`relevant_files_for_types`) and imported typed global resolution.
+- [x] **Fixed one-file update latency (down from ~433 ms to 1.4–9.9 ms):**
+  - Decoupled static link/dependency gaps from the global `links_complete` kill-switch
+    in [service.rs](crates/codalu-cli/src/service.rs).
+  - Rebuilt `View::refresh` around per-file transfer caches and `visible_types_equal`
+    so function-body edits (new locals, new calls shifting site indices, moved budget
+    gaps) reuse lookup tables and update transfer witnesses in place.
+- [x] **Fixed on-demand Python dependency loading ([dependencies.rs](crates/codalu-cli/src/service/dependencies.rs)):**
+  - Replaced greedy 2,048-file transitive BFS with symbol-driven on-demand loading and
+    exempted Python stdlib modules from missing-dependency gap storms.
+  - Opening Calu with `.venv/lib/python3.14/site-packages` dropped from 22.7 s / 2,544
+    files / 2,306 gaps to 5.2 s / 719 files / 22 gaps (0 budget exhaustion, 2 missing
+    non-installed test-helper imports).
 
 ### 4. Validate on Calu (Stage 2) & integrate in `track` mode
 
-- [ ] **Fix & expand runtime trace recall (`tools/check_trace.py`):**
-  - Separate compiler-generated `__annotate__` frames on Python 3.14 from project
-    definitions (don't filter by name alone).
-  - Expand `check_trace.py` from 9 files to Calu's full unit test suite; require zero
-    unexplained misses (every observed call must map to `reaches`, `covered` with a live
-    obligation/pending match, `unknown`, or a `convention`).
-- [ ] **Audit real historical edits (`tools/compare_history.py`):**
-  - Inspect the 259 unmatched and 131 excluded word positions from the 36-edit Calu replay
-    and expand the replay to include protocols, re-exports, deleted definitions,
-    constructors, and `__call__`.
-  - Track distinct review owners, obligations, `protocol_matches`, `unknown` causes, gaps,
-    and p50/p95 timings.
-- [ ] **Wire Codalu into Calu in `track` mode:**
+- [x] **Fix & expand runtime trace recall ([check_trace.py](tools/check_trace.py)):**
+  - Separated PEP 649 compiler-generated `__annotate__` frames on Python 3.14 from
+    user-written `def __annotate__` via AST check in [codalu.py](python/codalu.py);
+    aligned class-body frames, nested comprehension/async-for calls, and `#2` property
+    setters.
+  - Expanded `tools/check_trace.py --expanded` from 9 to 21 Calu unit test suites:
+    **269 pytest tests, 964 observed calls to 257 targets, 0 unexplained misses**
+    (`reaches: 912, unknown: 23, covered: 4, convention: 25`).
+- [x] **Audit real historical edits ([compare_history.py](tools/compare_history.py)):**
+  - Replayed all 36 commits from `6b385ef3` with **0 snapshot/gap/impact discrepancies**
+    across overlay, disk refresh, and cold open (cold p50 353 ms, impact p50 1.2 ms /
+    p95 48.9 ms, single-file commit 10.3 ms overlay / 0.7 ms impact). Audited sample
+    unmatched and excluded word hits — all were genuine non-call noise (imports, string
+    literals, other classes' methods, local variables).
+- [ ] **Wire Codalu into Calu in `track` mode** (in Calu's `src/calu/`, outside `lib/codalu`):
   - Run alongside Calu's existing reference search in `track` mode, supplying last-judged
     contents, scopes, and cached `declared_bindings` / `excluded_bindings`.
   - Add bulk LLM prefiltering for `unknown` batches and one-shot oracle checks for

@@ -166,7 +166,7 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.impact(self.checkout(), "remote.save"), baseline)
 
     def test_protocol_witnesses(self):
-        """Keep hand-over witnesses until the last direct use disappears, leaving a potential match."""
+        """Keep hand-over witnesses until the last direct use leaves a potential match."""
         text = """from typing import Protocol
 class Closeable(Protocol):
     def close(self): pass
@@ -189,7 +189,7 @@ def work(p:Base): finish(p); finish(p)
             v = self.ask("view", base=v, files={"pool.py": text})["view"]
 
     def test_selector(self):
-        """A callable class is an Operation: report selectors without scanning anonymous Callable sites."""
+        """A callable class is an Operation: report selectors, not anonymous calls."""
         text = """from typing import Callable
 class RemoteLoggingComparator:
     def __call__(self, x): return len(x)

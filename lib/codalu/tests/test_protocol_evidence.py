@@ -178,7 +178,7 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(site["answer"], "ruled_out")
 
     def test_inline_binding_comment_and_unmatch(self):
-        """An inline `# codalu: implements` comment binds the family; breaking it emits protocol_unmatch."""
+        """An inline `# codalu: implements` comment binds the family; breaking it unmatches."""
         before = SHAPES.replace(
             "class Shape:\n",
             "# codalu: implements Drawable\nclass Shape:\n",
@@ -203,7 +203,7 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(unmatch["mismatched_members"], ["draw"])
 
     def test_family_test(self):
-        """A Shape-typed test upgrades the family from potential to compatibility outside test judgement."""
+        """A Shape-typed test upgrades the family from potential to compatibility."""
         narrow = TEST.replace("shape: Shape", "shape: Circle")
         files = {"src/shapes.py": SHAPES, "tests/test_shapes.py": narrow}
         r = self.compare(
@@ -253,7 +253,7 @@ class ProtocolEvidence(Scenario):
         self.assertEqual({w["kind"] for w in row["witnesses"]}, {"inheritance", "hand_over"})
 
     def test_unknown_input(self):
-        """Dynamic calls and explicit narrowing need review while structural matches cover protocol calls."""
+        """Dynamic calls and narrowing need review; structural matches cover protocols."""
         before = (
             SHAPES
             + """
