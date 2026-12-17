@@ -206,3 +206,18 @@ predict:
         self.assertTrue(
             missing_r.sites("app.run", path="missing.yaml", kind="text", answer="unknown")
         )
+
+    def test_large_alias_free_yaml_not_truncated(self):
+        """Large alias-free YAML/JSON files (>9,000 keys) must not hit the alias budget."""
+        lines = [f"k{i}: {i}" for i in range(9000)]
+        lines.append("tail:\n  _target_: app.run")
+        yaml_text = "\n".join(lines) + "\n"
+        r = self.compare(
+            {"app.py": APP, "big.yaml": yaml_text},
+            {"app.py": APP + "\ndef other(): pass\n"},
+            ["app.run"],
+        )
+        self.assertEqual(
+            [s["owner"]["key_path"] for s in r.sites("app.run", answer="reaches")],
+            ["tail._target_"],
+        )

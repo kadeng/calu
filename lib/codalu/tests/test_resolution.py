@@ -632,6 +632,139 @@ def sync(store: Store): store.publish()
             ],
         )
 
+    def test_core_ir_and_soundness_regressions(self):
+        """Verify View::refresh parity, decorated factories, Rust traits, PEP 562, and PyO3."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = {
+                "proto.py": (
+                    "from typing import Protocol\n"
+                    "class Named(Protocol):\n"
+                    "    label: str\n"
+                    "class Item:\n"
+                    "    @property\n"
+                    "    def label(self) -> str: return 'a'\n"
+                    "class Dup:\n"
+                    "    def go(self): pass\n"
+                    "def use(x: Named): return x.label\n"
+                    "def send(): return use(Item())\n"
+                ),
+                "other.py": "class Dup:\n    def go(self): pass\n",
+                "ops.py": (
+                    "class Op:\n"
+                    "    def __call__(self, x: int) -> int: return x\n"
+                    "def wrap(f): return f\n"
+                    "@wrap\n"
+                    "def make_op() -> Op: return Op()\n"
+                    "class Factory:\n"
+                    "    @wrap\n"
+                    "    def make_op(self) -> Op: return Op()\n"
+                    "def run_ops(fac: Factory):\n"
+                    "    op = make_op()\n"
+                    "    op(1)\n"
+                    "    fac.make_op()(2)\n"
+                ),
+                "inst.py": (
+                    "class Foo:\n"
+                    "    def __init__(self): pass\n"
+                    "xs = [Foo()]\n"
+                    "def bad_call(): return xs[0]()\n"
+                ),
+                "pkg/__init__.py": "def __getattr__(name: str): return name\n",
+                "reexp.py": "import pkg as p\n",
+                "caller.py": "from reexp import p\ndef grab(): return p.lazy_item\n",
+                "lib.rs": (
+                    "pub trait Draw { fn draw(&self); }\n"
+                    "pub trait SubDraw: Draw { fn draw(&self); }\n"
+                    "pub trait Extra {}\n"
+                    "pub struct A;\n"
+                    "pub struct B;\n"
+                    "impl Draw for A { fn draw(&self) {} }\n"
+                    "impl Draw for B { fn draw(&self) {} }\n"
+                    "impl SubDraw for B { fn draw(&self) {} }\n"
+                    "impl Extra for A {}\n"
+                    "pub fn use_dyn(x: &(dyn Draw + Extra)) { x.draw(); }\n"
+                    "pub fn use_sub(x: &dyn SubDraw) { x.draw(); }\n"
+                ),
+                "pyo3_mod.rs": (
+                    "use pyo3::prelude::*;\n"
+                    "#[pyclass]\n"
+                    "pub struct Id;\n"
+                    "#[pymethods]\n"
+                    "impl Id {\n"
+                    "    #[new]\n"
+                    "    pub fn new() -> Self { Id }\n"
+                    "}\n"
+                    "#[pymodule]\n"
+                    "fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {\n"
+                    "    m.add_class::<Id>()?;\n"
+                    "    Ok(())\n"
+                    "}\n"
+                ),
+                "py_use.py": (
+                    "from native import Id\n"
+                    "def get_node_id(): return 1\n"
+                    "def caller():\n"
+                    "    fn_ref = get_node_id\n"
+                    "    return fn_ref()\n"
+                ),
+            }
+            for rel, content in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            settings = {"declared_bindings": [{"provider": "Dup", "protocol": "Named"}]}
+            base = self.call("open", root=folder, **settings)
+            # Body-only edit triggers View::refresh; ambiguity gap & @property witness must survive.
+            refreshed = self.call(
+                "view",
+                base=base["view"],
+                files={"proto.py": files["proto.py"].replace("'a'", "'b'")},
+                **settings,
+            )
+            self.assertEqual(base["coverage_gaps"], refreshed["coverage_gaps"])
+            self.assertTrue(
+                any("ambiguous" in g.get("cause", "") for g in refreshed["coverage_gaps"]),
+                refreshed["coverage_gaps"],
+            )
+            vid = refreshed["view"]
+            obs = {
+                (o["implementation"], o["declaration"])
+                for o in self.call("bindings", view=vid)["obligations"]
+            }
+            self.assertIn(("proto.Item.label", "proto.Named.label"), obs)
+            # Decorated factory calls `op = make_op(); op(1)` and `fac.make_op()(2)` stay visible
+            # (as `unknown`, never falsely `ruled_out`, because `@wrap` is an unknown decorator).
+            op_hits = [
+                (s["expression"], s["answer"])
+                for s in self.sites(vid, "ops.Op.__call__")
+                if s["owner"] == "ops.run_ops"
+            ]
+            self.assertIn(("op", "unknown"), op_hits)
+            self.assertIn(("fac.make_op()", "unknown"), op_hits)
+            # Instance list `xs = [Foo()]; xs[0]()` must NOT falsely reach Foo.__init__.
+            init_hits = [
+                (s["owner"], s["answer"])
+                for s in self.sites(vid, "inst.Foo.__init__")
+                if s["owner"] == "inst.bad_call"
+            ]
+            self.assertFalse(any(ans == "reaches" for _, ans in init_hits), init_hits)
+            # PEP 562 via re-exported module alias touches pkg.__getattr__.
+            self.assertTrue(
+                any(s["owner"] == "caller.grab" for s in self.sites(vid, "pkg.__getattr__"))
+            )
+            # Rust `dyn Draw + Extra` keeps A.draw covered; A.draw does NOT match SubDraw.
+            a_hits = {
+                (s["owner"], s["answer"]) for s in self.sites(vid, "crate.A.draw")
+            }
+            self.assertIn(("crate.use_dyn", "covered"), a_hits)
+            self.assertNotIn(("crate.use_sub", "covered"), a_hits)
+            # PyO3 class `Id` must NOT substring-match `get_node_id`.
+            id_hits = [
+                s for s in self.sites(vid, "crate.pyo3_mod.Id.new") if s["owner"] == "py_use.caller"
+            ]
+            self.assertEqual(id_hits, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1140,3 +1140,129 @@ def dynamic_lookups(c: Circle, attr_name: str):
         dyn_start = files["app.py"].index("def dynamic_lookups")
         self.assertTrue(all(d["start"] >= dyn_start for d in dyn_lints))
         self.assertTrue(all(d["start"] > static_start for d in dyn_lints))
+
+    def test_python_soundness_and_edge_regressions(self):
+        """Cover match-or, mocker.patch.object, cross-file compat, setters, receivers, walrus."""
+        files = {
+            "compat.py": "from functools import cached_property\nfrom typing import cast\n",
+            "shapes.py": """class Circle:
+    def draw(self): return 1
+class Square:
+    def draw(self): return 2
+class Box:
+    def __init__(self, item): self.item = item
+DEFAULT_SHAPE = Square()
+""",
+            "api.py": """class Handler:
+    def setter(self, fn): return fn
+handler = Handler()
+""",
+            "app.py": """from compat import cached_property, cast
+import shapes
+from shapes import Circle, Square, Box
+import api
+
+def match_or_soundness(b: Box):
+    match b:
+        case Box(item=(Circle() | shapes.DEFAULT_SHAPE) as c):
+            c.draw()
+
+def pytest_mocker(mocker):
+    mocker.patch.object(Circle, "draw")
+
+def cross_file_cast(x):
+    cast(Circle, x).draw()
+    cast(val=x, typ=Circle).draw()
+
+def late_typing_cast(x):
+    y = t.cast(Circle, x)
+    return y.draw()
+
+def empty_star_and_walrus():
+    first, *mid, last = (Square(), Circle())
+    z = Square()
+    (z := Circle()).draw()
+    return first, mid, last, z
+
+class Base:
+    @property
+    def item(self) -> Circle: return Circle()
+
+class MidBase(Base):
+    pass
+
+class Child(MidBase):
+    @MidBase.item.setter
+    def item(self, v: Circle) -> None: pass
+
+    @cached_property
+    def cached(self) -> Circle: return Circle()
+
+    @api.handler.setter
+    def not_a_setter(self) -> None: pass
+
+    def set_val(self: "Child"):
+        self.val = Circle()
+
+    @classmethod
+    def configure(cls: type["Child"]):
+        cls.shared = Circle()
+
+def use_child(c: Child):
+    c.cached.draw()
+    c.val.draw()
+    c.shared.draw()
+
+import typing as t
+""",
+        }
+        result = self.edit(files, "shapes.py", "return 2", "return 3", "shapes.Square.draw")
+        # `(Circle() | DEFAULT_SHAPE) as c` must NOT falsely rule out Square.draw!
+        match_hits = result.sites("shapes.Square.draw", owner="app.match_or_soundness")
+        self.assertEqual([s["answer"] for s in match_hits], ["unknown"])
+
+        circle = self.compare(
+            files,
+            {"shapes.py": files["shapes.py"].replace("return 1", "return 9")},
+            ["shapes.Circle.draw"],
+            outline=["app.py"],
+        )
+        # `mocker.patch.object(Circle, "draw")` emits a lookup site.
+        self.assertTrue(
+            circle.sites("shapes.Circle.draw", owner="app.pytest_mocker", kind="lookup")
+        )
+        # Cross-file `compat.cast` (positional and keyword `typ=`) reaches Circle.draw.
+        cast_hits = circle.sites("shapes.Circle.draw", owner="app.cross_file_cast")
+        self.assertEqual([s["answer"] for s in cast_hits], ["reaches", "reaches"])
+        # Late-in-file `import typing as t` resolves `t.cast(Circle, x)`.
+        self.assertEqual(
+            [s["answer"] for s in circle.sites("shapes.Circle.draw", owner="app.late_typing_cast")],
+            ["reaches"],
+        )
+        # `(z := Circle()).draw()` reaches Circle.draw without Square pollution.
+        self.assertEqual(
+            [
+                s["answer"]
+                for s in circle.sites("shapes.Circle.draw", owner="app.empty_star_and_walrus")
+            ],
+            ["reaches"],
+        )
+        self.assertEqual(
+            [
+                s["answer"]
+                for s in result.sites("shapes.Square.draw", owner="app.empty_star_and_walrus")
+            ],
+            ["ruled_out"],
+        )
+        # Cross-file `@cached_property`, `self: "Child"`, and `cls: type["Child"]` resolve.
+        self.assertEqual(
+            [s["answer"] for s in circle.sites("shapes.Circle.draw", owner="app.use_child")],
+            ["reaches", "reaches", "reaches"],
+        )
+        # `@MidBase.item.setter` is a setter (`set`), `@api.handler.setter` stays `method`.
+        outline = {
+            (u["name"], u["kind"]) for u in circle.outlines["app.py"]["units"]
+        }
+        self.assertIn(("Child.item", "set"), outline)
+        self.assertIn(("Child.cached", "get"), outline)
+        self.assertIn(("Child.not_a_setter", "method"), outline)
