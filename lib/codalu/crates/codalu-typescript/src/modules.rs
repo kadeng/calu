@@ -8,7 +8,6 @@
 //! `tsconfig.json` files (`Facts::raw_config`) present in the snapshot.
 //! `package.json`, `node_modules`, symlinks, and host files are never read.
 
-use crate::extract::{CJS_EXPORT_MARKER, REEXPORT_PREFIX};
 use codalu_core::{join, resolve::Files};
 use oxc_resolver::{
     FileMetadata, FileSystem, ResolveError, ResolveOptions, ResolverGeneric, TsConfig,
@@ -352,9 +351,7 @@ fn link_key(source: &str, name: &str) -> String {
 
 /// Recorded resolution metadata for one raw specifier entry in a file.
 struct SpecifierResolution {
-    /// Raw module specifier written in source.
-    source: String,
-    /// Exported symbol name (or `""` / internal marker).
+    /// Exported symbol name (or `""` for namespace/whole-module imports).
     name: String,
     /// Resolved target module name when inside the snapshot.
     target_mod: Option<String>,
@@ -362,7 +359,7 @@ struct SpecifierResolution {
     internal_or_alias: bool,
 }
 
-/// Named re-export metadata collected from [`REEXPORT_PREFIX`] entries.
+/// Named re-export metadata collected from [`codalu_core::Facts::reexports`].
 struct ReexportEntry {
     /// Exported symbol name exposed by the barrel module.
     exported: String,
@@ -376,46 +373,14 @@ struct ReexportEntry {
     internal_or_alias: bool,
 }
 
-/// Collect top-level names locally declared or lexically bound by a file so
-/// wildcard exports (`export *`) do not overwrite local bindings in `module_exports`.
+/// Resolve all JS/TS module specifiers, named re-exports, CommonJS single-value
+/// exports, and transitive `export *` chains against the exact files and retained
+/// `tsconfig.json` configs in `files`.
 ///
-/// Args:
-/// - `file`: Linked file whose local declarations and bindings are inspected.
-///
-/// Returns:
-/// Set of top-level local identifiers present in `file`'s module scope.
-fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
-    let f = &file.facts;
-    let mut names = Set::new();
-    names.extend(
-        f.units
-            .iter()
-            .filter(|u| !u.name.is_empty() && !u.name.contains('.'))
-            .map(|u| u.name.clone()),
-    );
-    for table_keys in [
-        f.imports.keys().collect::<Vec<_>>(),
-        f.types.keys().collect::<Vec<_>>(),
-        f.type_aliases.keys().collect::<Vec<_>>(),
-        f.value_aliases.keys().collect::<Vec<_>>(),
-    ] {
-        for k in table_keys {
-            if !k.contains('.') {
-                names.insert(k.clone());
-            }
-        }
-    }
-    names
-}
-
-/// Resolve all JS/TS module specifiers, named re-exports, and transitive
-/// `export *` chains against the exact files and retained `tsconfig.json` configs
-/// in `files`.
-///
-/// Updates each file's `links` and `module_exports` in place (via `Arc::make_mut`
-/// for files with specifiers):
-/// - Returns immediately with no gaps if no file has any recorded specifiers or
-///   retained config.
+/// Updates each file's `links`, `module_exports`, and `default_export` in place
+/// (via `Arc::make_mut` for files with specifiers, re-exports, or CJS exports):
+/// - Returns immediately with no gaps if no file has any recorded specifiers,
+///   re-exports, CJS exports, or retained config.
 /// - Inspects every retained `tsconfig.json`/`jsconfig.json` (and its
 ///   `diagnostics()` for broken `extends`/`references`), recording at most one
 ///   gap per offending config and falling back to a plain resolver when needed.
@@ -423,16 +388,17 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 ///   in an `Absent -> Unique -> Ambiguous` lattice so barrel cycles (`a <-> b`)
 ///   and diamond `export *` converge to identical origins without false
 ///   ambiguity gaps.
-/// - Forwards downstream `File::links` through canonical re-export origins
-///   without polluting intermediate barrel scopes, populates `module_exports` for
-///   non-shadowed `export *` symbols, and links whole-module CommonJS imports
-///   to `"module.exports"` when the target exports a single CommonJS value.
+/// - Populates `File::module_exports` (kept separate from local lexical scope so
+///   re-exports never shadow private locals while still resolving `import * as`),
+///   populates `File::default_export` for CommonJS single-value exports, and
+///   forwards downstream named `File::links` through canonical re-export origins.
 /// - Validates both relative (`./`, `../`) and path-aliased / internal-module
 ///   re-exports, recording a gap and clearing the link when the target module
 ///   or symbol is missing.
 ///
 /// Args:
-/// - `files`: Complete snapshot file map updated with resolved `links` and `module_exports`.
+/// - `files`: Complete snapshot file map updated with resolved `links`,
+///   `module_exports`, and `default_export`.
 ///
 /// Returns:
 /// `(path, diagnostic)` pairs for each invalid/broken `tsconfig.json`,
@@ -440,6 +406,8 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     if !files.iter().any(|(path, f)| {
         !f.facts.specifiers.is_empty()
+            || !f.facts.reexports.is_empty()
+            || f.facts.cjs_export.is_some()
             || (f.facts.raw_config.is_some() && is_tsconfig_entry(Path::new(path)))
     }) {
         return vec![];
@@ -449,14 +417,12 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     let mut paths = Paths::default();
     let mut modules = Map::new();
     let mut exports = Map::<String, Set<String>>::new();
-    let mut local_bound = Map::new();
     for (path, file) in files.iter() {
         let full = root.join(path);
         if crate::handles(Path::new(path)) {
             insert_path(&mut paths.meta, &full);
             modules.insert(full, file.module.clone());
             exports.insert(file.module.clone(), file.facts.exports.clone());
-            local_bound.insert(file.module.clone(), local_module_names(file));
         } else if let Some(raw) = &file.facts.raw_config {
             insert_path(&mut paths.meta, &full);
             paths.configs.insert(full, raw.clone());
@@ -495,12 +461,16 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     let mut spec_meta: Map<String, Map<String, SpecifierResolution>> = Map::new();
     let mut named_reexports: Map<String, Vec<ReexportEntry>> = Map::new();
     for (path, file) in files.iter_mut() {
-        if file.facts.specifiers.is_empty() {
+        if file.facts.specifiers.is_empty()
+            && file.facts.reexports.is_empty()
+            && file.facts.cjs_export.is_none()
+        {
             continue;
         }
         let file = Arc::make_mut(file);
         file.links.clear();
         file.module_exports.clear();
+        file.default_export = None;
         let full = root.join(path);
         let active_tsconfig = if has_tsconfig {
             match resolver.find_tsconfig(&full) {
@@ -524,8 +494,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
         } else {
             None
         };
-        let file_meta = spec_meta.entry(path.clone()).or_default();
-        for (raw, (source, name)) in &file.facts.specifiers {
+        let mut resolve_spec = |source: &str| -> (Option<String>, bool) {
             let resolved = match resolver.resolve_file(&full, source) {
                 Ok(res) => Ok(res),
                 Err(ResolveError::TsconfigLoadFailed { path: cfg, .. }) => {
@@ -560,37 +529,36 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                     .is_some_and(|tc| matches_tsconfig_paths(tc, source));
             let internal_or_alias =
                 source.starts_with('.') || target_mod.is_some() || matched_alias;
-            if let Some(exported) = raw.strip_prefix(REEXPORT_PREFIX) {
-                named_reexports
-                    .entry(file.module.clone())
-                    .or_default()
-                    .push(ReexportEntry {
-                        exported: exported.to_owned(),
-                        raw_key: link_key(source, name),
-                        imported_name: name.clone(),
-                        target_mod,
-                        internal_or_alias,
-                    });
-                continue;
-            }
+            (target_mod, internal_or_alias)
+        };
+        let file_meta = spec_meta.entry(path.clone()).or_default();
+        for (raw, (source, name)) in &file.facts.specifiers {
+            let (target_mod, internal_or_alias) = resolve_spec(source);
             let base = target_mod
                 .as_deref()
                 .map_or_else(|| source.replace('/', "."), str::to_owned);
-            let link_dest = if name == CJS_EXPORT_MARKER {
-                base
-            } else {
-                join(&base, name)
-            };
-            file.links.insert(raw.clone(), link_dest);
+            file.links.insert(raw.clone(), join(&base, name));
             file_meta.insert(
                 raw.clone(),
                 SpecifierResolution {
-                    source: source.clone(),
                     name: name.clone(),
                     target_mod,
                     internal_or_alias,
                 },
             );
+        }
+        for (exported, (source, name)) in &file.facts.reexports {
+            let (target_mod, internal_or_alias) = resolve_spec(source);
+            named_reexports
+                .entry(file.module.clone())
+                .or_default()
+                .push(ReexportEntry {
+                    exported: exported.clone(),
+                    raw_key: link_key(source, name),
+                    imported_name: name.clone(),
+                    target_mod,
+                    internal_or_alias,
+                });
         }
     }
 
@@ -643,7 +611,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                 {
                     is_reexport.insert((file.module.clone(), exported.clone()));
                     if let Some(tmod) = &meta.target_mod {
-                        if meta.name.is_empty() || meta.name == CJS_EXPORT_MARKER {
+                        if meta.name.is_empty() {
                             merge_origin(
                                 &mut origins,
                                 &file.module,
@@ -706,11 +674,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                 };
                 let names = inherited
                     .iter()
-                    .filter(|n| {
-                        *n != "default"
-                            && *n != "module.exports"
-                            && !file.facts.exports.contains(*n)
-                    })
+                    .filter(|n| *n != "default" && !file.facts.exports.contains(*n))
                     .cloned()
                     .collect::<Vec<_>>();
                 for n in names {
@@ -729,14 +693,25 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
         }
     }
 
-    // Wait for transitive named and wildcard origins before validating re-exports
-    // and rewriting consumer links to each symbol's canonical definition.
+    // Wait for transitive named and wildcard origins before validating re-exports,
+    // populating `module_exports` / `default_export`, and rewriting consumer links.
     for (path, file) in files.iter_mut() {
-        if file.facts.specifiers.is_empty() {
+        if file.facts.specifiers.is_empty()
+            && file.facts.reexports.is_empty()
+            && file.facts.cjs_export.is_none()
+        {
             continue;
         }
         let file = Arc::make_mut(file);
-        let bound = local_bound.get(&file.module);
+        if let Some(cjs_target) = &file.facts.cjs_export {
+            let dest = join(&file.module, cjs_target);
+            file.default_export = Some(dest.clone());
+            // Expose `"default"` externally so ESM `import f from "./cjs"` and
+            // `(await import("./cjs")).default()` also reach the CommonJS export.
+            if !file.facts.exports.contains("default") {
+                file.module_exports.insert("default".into(), dest);
+            }
+        }
         if !file.facts.export_all.is_empty()
             && let Some(mod_exports) = exports.get(&file.module)
         {
@@ -749,9 +724,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                         file.module_exports.insert(name.clone(), String::new());
                         gaps.push((path.clone(), format!("ambiguous wildcard re-export {name}")));
                     }
-                    Some(Origin::Unique(origin))
-                        if !bound.is_some_and(|locals| locals.contains(name)) =>
-                    {
+                    Some(Origin::Unique(origin)) => {
                         file.module_exports.insert(name.clone(), origin.clone());
                     }
                     _ => {}
@@ -761,9 +734,8 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
 
         if let Some(entries) = named_reexports.get(&file.module) {
             for entry in entries {
-                if !bound.is_some_and(|locals| locals.contains(&entry.exported))
-                    && let Some(Origin::Unique(origin)) =
-                        origins.get(&(file.module.clone(), entry.exported.clone()))
+                if let Some(Origin::Unique(origin)) =
+                    origins.get(&(file.module.clone(), entry.exported.clone()))
                 {
                     file.module_exports
                         .entry(entry.exported.clone())
@@ -776,23 +748,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
             continue;
         };
         for (raw, meta) in fmeta {
-            if meta.name == CJS_EXPORT_MARKER {
-                let resolved = match &meta.target_mod {
-                    Some(tmod)
-                        if exports
-                            .get(tmod)
-                            .is_some_and(|names| names.contains("module.exports")) =>
-                    {
-                        match origins.get(&(tmod.clone(), "module.exports".to_owned())) {
-                            Some(Origin::Unique(target)) => target.clone(),
-                            _ => join(tmod, "module.exports"),
-                        }
-                    }
-                    Some(tmod) => tmod.clone(),
-                    None => meta.source.replace('/', "."),
-                };
-                file.links.insert(raw.clone(), resolved);
-            } else if !meta.name.is_empty()
+            if !meta.name.is_empty()
                 && let Some(tmod) = &meta.target_mod
                 && let Some(Origin::Unique(canonical)) =
                     origins.get(&(tmod.clone(), meta.name.clone()))
@@ -801,26 +757,35 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
             }
         }
 
+        // Validate both explicit `export ... from` entries and imported-then-exported
+        // symbols / `export *` specifiers in one pass.
         let mut checked = Set::new();
-        if let Some(entries) = named_reexports.get(&file.module) {
-            for entry in entries {
-                if entry.internal_or_alias && checked.insert(entry.raw_key.clone()) {
-                    let valid = entry.target_mod.as_ref().is_some_and(|tmod| {
-                        entry.imported_name.is_empty()
-                            || exports
-                                .get(tmod)
-                                .is_some_and(|names| names.contains(&entry.imported_name))
-                    });
-                    if !valid {
-                        gaps.push((
-                            path.clone(),
-                            format!("unresolved re-export {}", entry.raw_key),
-                        ));
-                        if let Some(dest) = file.links.get_mut(&entry.raw_key) {
-                            dest.clear();
-                        }
+        let mut validate_reexport =
+            |raw_key: &str, target_mod: Option<&str>, imported_name: &str, internal: bool| {
+                if !internal || !checked.insert(raw_key.to_owned()) {
+                    return;
+                }
+                let valid = target_mod.is_some_and(|tmod| {
+                    imported_name.is_empty()
+                        || exports
+                            .get(tmod)
+                            .is_some_and(|names| names.contains(imported_name))
+                });
+                if !valid {
+                    gaps.push((path.clone(), format!("unresolved re-export {raw_key}")));
+                    if let Some(dest) = file.links.get_mut(raw_key) {
+                        dest.clear();
                     }
                 }
+            };
+        if let Some(entries) = named_reexports.get(&file.module) {
+            for entry in entries {
+                validate_reexport(
+                    &entry.raw_key,
+                    entry.target_mod.as_deref(),
+                    &entry.imported_name,
+                    entry.internal_or_alias,
+                );
             }
         }
         let mut public = Set::new();
@@ -835,24 +800,13 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
         }
         public.extend(&file.facts.export_all);
         for raw in public {
-            let Some(meta) = fmeta.get(raw) else {
-                continue;
-            };
-            if !meta.internal_or_alias || !checked.insert(raw.clone()) {
-                continue;
-            }
-            let valid = meta.target_mod.as_ref().is_some_and(|tmod| {
-                meta.name.is_empty()
-                    || meta.name == CJS_EXPORT_MARKER
-                    || exports
-                        .get(tmod)
-                        .is_some_and(|names| names.contains(&meta.name))
-            });
-            if !valid {
-                gaps.push((path.clone(), format!("unresolved re-export {raw}")));
-                if let Some(dest) = file.links.get_mut(raw) {
-                    dest.clear();
-                }
+            if let Some(meta) = fmeta.get(raw) {
+                validate_reexport(
+                    raw,
+                    meta.target_mod.as_deref(),
+                    &meta.name,
+                    meta.internal_or_alias,
+                );
             }
         }
     }
