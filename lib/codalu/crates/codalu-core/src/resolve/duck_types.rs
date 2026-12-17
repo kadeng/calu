@@ -61,25 +61,23 @@ struct OriginAcc {
     members: Set<String>,
 }
 
-/// Check whether a file extension belongs to a dynamically or structurally typed
-/// language where implicit duck typing applies (Python, JavaScript, TypeScript).
+/// Check whether a file belongs to a language that supports both implicit duck typing
+/// and formal type/protocol annotations (Python and TypeScript). Excludes plain
+/// JavaScript (where annotations aren't available) and statically typed languages
+/// such as Rust, Kotlin, or Java.
 ///
 /// Args:
 /// - `path`: Checkout-relative source path.
 ///
 /// Returns:
-/// True for Python, TypeScript, and JavaScript files; false for Rust and config files.
+/// True for Python (`.py`, `.pyi`) and TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`) files.
 fn supports_duck_typing(path: &str) -> bool {
     path.ends_with(".py")
         || path.ends_with(".pyi")
         || path.ends_with(".ts")
         || path.ends_with(".tsx")
-        || path.ends_with(".js")
-        || path.ends_with(".jsx")
         || path.ends_with(".mts")
         || path.ends_with(".cts")
-        || path.ends_with(".mjs")
-        || path.ends_with(".cjs")
 }
 
 /// Check whether a path matches an optional file or directory prefix filter.
@@ -471,14 +469,17 @@ impl View {
                         {
                             return None;
                         }
-                        // Also require either a project origin or an explicit local/parameter binding
-                        // so chained calls on external libraries don't masquerade as duck typing.
-                        let root = x.split(['.', '(']).next().unwrap_or(x).trim();
-                        let bound_locally = self.binding(f, scope, root).is_some()
-                            || self.binding(f, scope, x).is_some()
-                            || (root == "self" || root == "this");
-                        if evidence.origins.is_empty() && !bound_locally {
-                            return None;
+                        // When no project origin explained the unknown type (for example
+                        // `conn = sqlite3.connect(...)` from an unindexed third-party library),
+                        // keep the receiver only if its own binding is an explicit top/untyped
+                        // annotation such as `x: object`.
+                        if evidence.origins.is_empty() {
+                            let explicit_top = self
+                                .binding(f, scope, x)
+                                .is_some_and(|(_, vals)| vals.iter().any(|v| is_untyped_or_top(v)));
+                            if !explicit_top {
+                                return None;
+                            }
                         }
                         Some(evidence)
                     });

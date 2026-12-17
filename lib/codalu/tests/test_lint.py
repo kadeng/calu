@@ -215,3 +215,55 @@ class DuckTypes(Scenario):
             self.assertEqual(prof["owner"], "ui.render")
             self.assertEqual(prof["receiver"], "item")
             self.assertEqual(prof["matching_protocols"], ["ui.Drawable"])
+
+    def test_edge_cases_plain_js_skipped_and_subtree_filter(self):
+        """Skip plain JS and external calls; trace self attrs, object top types and path prefix."""
+        write_files(
+            self.root,
+            {
+                "pkg/worker.py": (
+                    "import sqlite3\n"
+                    "class Worker:\n"
+                    "    def __init__(self, client):\n"
+                    "        self.client = client\n"
+                    "    def stop(self) -> None:\n"
+                    "        self.client.write('a')\n"
+                    "        self.client.write('a', 'b')\n"
+                    "        self.client.mode = 'closed'\n"
+                    "        self.client.close()\n"
+                    "def close_obj(x: object) -> None:\n"
+                    "    x.close()\n"
+                    "def external_db() -> None:\n"
+                    "    conn = sqlite3.connect(':memory:')\n"
+                    "    conn.close()\n"
+                ),
+                "other/ignored.py": "def f(x):\n    x.close()\n",
+                "web/legacy.js": "function drain(obj) { obj.flush(); obj.close(); }\n",
+            },
+        )
+        with Worker(BINARY) as w:
+            view = w.call("open", root=str(self.root))["view"]
+            # Plain JS must be ignored even without a path filter.
+            all_res = w.call("duck_types", view=view)
+            self.assertFalse(any(p["path"].endswith(".js") for p in all_res["profiles"]))
+
+            # Directory-prefix filter restricts results to pkg/ only.
+            pkg = w.call("duck_types", view=view, path="pkg")
+            by_owner = {(p["owner"], p["receiver"]): p for p in pkg["profiles"]}
+            self.assertEqual(
+                set(by_owner),
+                {
+                    ("pkg.worker.Worker.stop", "self.client"),
+                    ("pkg.worker.close_obj", "x"),
+                },
+            )
+            stop = by_owner["pkg.worker.Worker.stop", "self.client"]
+            self.assertEqual(
+                stop["called_methods"],
+                [{"name": "close", "arities": [0]}, {"name": "write", "arities": [1, 2]}],
+            )
+            self.assertEqual(stop["written_attributes"], ["mode"])
+            self.assertEqual(stop["origins"][0]["name"], "Worker.__init__.client")
+
+            obj_prof = by_owner["pkg.worker.close_obj", "x"]
+            self.assertEqual(obj_prof["called_methods"], [{"name": "close", "arities": [0]}])
