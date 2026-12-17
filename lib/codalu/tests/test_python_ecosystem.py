@@ -419,6 +419,36 @@ def register(x: Extension): add(x)
         )
         self.assertIn(("main.Extension.activate", "plugins.api.Plugin.activate"), r.obligations())
 
+    def test_on_demand_dependencies_and_stdlib(self):
+        """Load only referenced dependency declarations and skip missing-dep gaps for stdlib."""
+        source = """import os
+from pathlib import Path
+from dataclasses import dataclass
+from vendor import Base
+
+@dataclass
+class Child(Base):
+    root: Path
+    def run(self):
+        return os.fspath(self.root)
+"""
+        r = self.project(
+            source,
+            ("os.fspath(self.root)", "str(self.root)"),
+            ["main.Child.run"],
+            libraries={
+                "vendor/__init__.pyi": (
+                    "from .used import Base\n"
+                    "from .unused import Unrelated\n"
+                ),
+                "vendor/used.pyi": "class Base:\n    def run(self): ...\n",
+                # Invalid syntax in an unreferenced submodule must never be parsed or cause a gap.
+                "vendor/unused.pyi": "def broken(:\n",
+            },
+        )
+        self.assertEqual(r.bindings[False]["coverage_gaps"], [])
+        self.assertIn(("main.Child.run", "vendor.used.Base.run"), r.obligations())
+
     def test_sdk_method_slot(self):
         """A typed method slot accounts for the implicit self argument."""
         source = """from cloud import Client
