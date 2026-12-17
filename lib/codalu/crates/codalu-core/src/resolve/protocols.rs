@@ -50,6 +50,28 @@ fn method_compatible(view: &View, decl_id: &str, impl_id: &str) -> bool {
     }
 }
 
+/// Check whether a concrete class or any of its ancestors declares an attribute
+/// (class annotation, dataclass field or `self.<attr>` assignment) named `m`.
+/// Under Python's PEP 544, a plain attribute satisfies a read-only `@property`
+/// requirement on a `Protocol`.
+///
+/// Args:
+/// - `view`: Linked snapshot with class hierarchies and file facts.
+/// - `class`: Qualified class ID to inspect.
+/// - `m`: Bare attribute name.
+///
+/// Returns:
+/// True when `class` or an ancestor records a type/value binding for `m`.
+pub(super) fn has_attribute(view: &View, class: &str, m: &str) -> bool {
+    view.ancestors(class).iter().any(|owner| {
+        view.defs.get(owner).is_some_and(|(path, idx)| {
+            let facts = &view.files[path].facts;
+            let local = &facts.units[*idx].name;
+            facts.types.contains_key(&join(local, m))
+        })
+    })
+}
+
 /// Collect the required methods of a protocol that a class lacks or implements incompatibly.
 ///
 /// Args:
@@ -68,13 +90,17 @@ pub(super) fn mismatches(
 ) -> Vec<String> {
     let mut bad = vec![];
     for m in members {
-        let Some(impl_id) = view.member(class, m) else {
-            bad.push(m.clone());
-            continue;
-        };
         let decl_id = view
             .member(protocol, m)
             .unwrap_or_else(|| join(protocol, m));
+        let Some(impl_id) = view.member(class, m) else {
+            if view.unit(&decl_id).is_some_and(|u| u.kind == "get") && has_attribute(view, class, m)
+            {
+                continue;
+            }
+            bad.push(m.clone());
+            continue;
+        };
         if !method_compatible(view, &decl_id, &impl_id) {
             bad.push(m.clone());
         }
@@ -265,6 +291,35 @@ impl View {
                         .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
                 {
                     by_member.entry(m).or_default().insert(class.clone());
+                }
+            }
+        }
+        // Also index class/instance attributes so classes satisfying a protocol's
+        // `@property` via `self.<attr>` or a dataclass field enter candidate matching.
+        for (path, file) in &self.files {
+            if path.starts_with("@deps/") || path.ends_with(".rs") {
+                continue;
+            }
+            for key in file.facts.types.keys() {
+                let Some((local_owner, attr)) = key.rsplit_once('.') else {
+                    continue;
+                };
+                if !required_names.contains(attr) {
+                    continue;
+                }
+                let owner = join(&file.module, local_owner);
+                if !self.bases.contains_key(&owner) {
+                    continue;
+                }
+                for class in providers.get(&owner).into_iter().flatten() {
+                    if !self.protocols.contains(class)
+                        && self
+                            .defs
+                            .get(class)
+                            .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
+                    {
+                        by_member.entry(attr).or_default().insert(class.clone());
+                    }
                 }
             }
         }

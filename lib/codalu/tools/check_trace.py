@@ -21,19 +21,31 @@ from codalu import Worker, compare_observations, observations  # ruff: ignore[mo
 # Each entry names a test file and the implementations it exercises. Select
 # endpoints across the whole group so calls between implementations count too.
 SUITES = {
-    "machine": ("machine",),
-    "unit_ledger": ("unit_ledger",),
-    "unit_texts": ("unit_texts",),
-    "tui_model": ("tui.model", "tui.scenarios", "tui.fake", "tui.capabilities"),
-    "model_choice": ("model_choice",),
+    "bus": ("bus",),
+    "change_queue": ("change_queue",),
+    "conversation_settings": ("conversation_settings",),
+    "debuglog": ("debuglog",),
+    "decoys": ("decoys",),
     "dirty_files": ("dirty_files",),
+    "edit_place": ("steps",),
     "honesty_graph": ("honesty_graph",),
+    "machine": ("machine",),
+    "model_choice": ("model_choice",),
+    "narrator": ("context.narrator",),
+    "projects_dir": ("projects_dir",),
     "refindex_combined": (
         "refindex.combined",
         "refindex.judge",
         "refindex.model",
         "refindex.search",
     ),
+    "run_state": ("run_state",),
+    "symbols": ("checkers.symbols",),
+    "temp_rules": ("temp_rules",),
+    "tui_model": ("tui.model", "tui.scenarios", "tui.fake", "tui.capabilities"),
+    "turns": ("context.turns",),
+    "unit_ledger": ("unit_ledger",),
+    "unit_texts": ("unit_texts",),
     "context_limits": ("context.builder", "context.turns"),
 }
 
@@ -44,9 +56,10 @@ def main():
     Read the checkout named by --root (the parent Calu tree by default).
     Add its source directory to the import path and run pytest in this
     process, including normal test fixtures and cache writes. --expanded
-    exercises all nine test files. Only calls between the selected callers
-    and implementations in this thread contribute to the result. Print
-    counts by static answer and list each unexplained caller and line.
+    exercises all twenty-one unit test suites in SUITES. Only calls between
+    the selected callers and implementations in this thread contribute to
+    the result. Print counts by static answer and list each unexplained
+    caller and line.
 
     Returns:
         Pytest's failure code, 1 on a gap, changed input, empty sample or
@@ -60,16 +73,18 @@ def main():
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=HERE.parents[1], help="trusted Calu checkout")
-    parser.add_argument("--expanded", action="store_true", help="trace all nine unit test files")
+    parser.add_argument(
+        "--expanded", action="store_true", help="trace all twenty-one unit test suites"
+    )
     options = parser.parse_args()
     root = options.root.resolve()
     suites = SUITES if options.expanded else {"machine": SUITES["machine"]}
     tests = [f"tests/unit/test_{name}.py" for name in suites]
-    modules = [f"calu.{mod}" for group in suites.values() for mod in group]
+    modules = sorted({f"calu.{mod}" for group in suites.values() for mod in group})
     sources = ["src/" + m.replace(".", "/") + ".py" for m in modules]
     if options.expanded:
-        # These tests import ContextBuilder and SearchIndex through package
-        # exports. Omitting either initializer removes part of the call path.
+        # Include package initializers and shared helpers imported through
+        # re-exports so the full call paths remain indexed without gaps.
         sources.extend(
             [
                 "src/calu/context/__init__.py",

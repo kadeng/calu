@@ -691,3 +691,32 @@ def use_aliases(xs: MailerList):
             result.answers(mailer_send, expression="xs[0].send", kind="call"),
             {"app.use_aliases": "reaches"},
         )
+
+    def test_module_getattr_lazy_exports(self):
+        """Importing a lazily exported name reaches module-level __getattr__ (PEP 562)."""
+        files = {
+            "pkg/__init__.py": """def __getattr__(name: str):
+    if name == "Builder":
+        return object
+    raise AttributeError(name)
+""",
+            "app.py": """from pkg import Builder
+import pkg
+def run():
+    return Builder, pkg.Other
+""",
+        }
+        target = "pkg.__getattr__"
+        result = self.compare(
+            files,
+            {"pkg/__init__.py": files["pkg/__init__.py"].replace("object", "int")},
+            [target],
+        )
+        self.assertEqual(
+            result.answers(target, kind="import"),
+            {"app": "reaches"},
+        )
+        self.assertEqual(
+            result.answers(target, expression="pkg.Other"),
+            {"app.run": "reaches"},
+        )
