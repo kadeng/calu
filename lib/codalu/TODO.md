@@ -148,20 +148,33 @@ ordinary queries **0.5–6.0 ms** (<20 ms), `Console.__call__` **179.5 ms / 6 ow
 - [ ] **Wire Codalu into Calu in `track` mode** (see [CALU_TODO.md](CALU_TODO.md) for the
   high-level "what and why" notes; held until the active Calu fork merges into `main`).
 
-### 5. Deferred until Python is solid
+### 5. TypeScript, Rust & PyO3 improvements
 
-Keep existing tests green; don't invest in new features here until §§1–4 are done:
+Now that Python is solid and verified on Calu, the next wave of non-Python support is in place:
 
-- **TypeScript:** `tsconfig` path mappings (including renamed imports like `save as persist`),
-  structural `type` aliases, `TSPropertySignature`, and structural protocol matching for TS
-  interfaces.
-- **Rust & PyO3:** non-path `impl` blocks (`impl Render for &Circle`), blanket impls,
-  multi-trait UFCS (`<X as B>::run`), explicit `Default`/`From`/`FromStr` caller policy,
-  cross-file PyO3 `#[pyclass(name = ...)]` + `#[pymethods]` linking, PyO3 `__call__` and
-  Hydra paths.
-- **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
-  measured evaluation of [codalu_tools.py](python/codalu_tools.py) (`probe_type`,
-  `suggest_none_returns`).
+- [x] **TypeScript ([codalu-typescript](crates/codalu-typescript)):**
+  - `tsconfig.json` `paths` and `baseUrl` resolution inside the isolated snapshot filesystem
+    (JSONC comments, trailing commas, overlay invalidation on `tsconfig.json` edits, and
+    gap-reporting fallback to plain relative resolution on malformed configs).
+  - Structural object-type aliases (`type Drawable = { ... }`), intersection types
+    (`type Colored = Drawable & { ... }`), non-generic type alias expansion
+    (`type Shape = Circle | Square`), `TSPropertySignature` (both function-typed methods
+    and value properties satisfied by class fields or getters), optional member markers
+    (`label?: string`), and inline `// codalu: implements Proto` comments.
+- [x] **Rust & PyO3 ([codalu-rust](crates/codalu-rust), [codalu-core](crates/codalu-core)):**
+  - Non-path `impl` blocks (`&T`, `&mut T`, `Box<T>`, `Arc<T>`, `Rc<T>`, `Pin<T>`),
+    `impl`-level generic bounds propagated into method bodies and generic struct fields,
+    and bounded blanket impls (`impl<T: Render> Helper for T`) with gap disclosure for
+    unbounded `impl<T> Trait for T`.
+  - Per-method trait contracts (`impl_contracts`, `trait_impl_methods`) and explicit UFCS
+    disambiguation (`<Worker as B>::run` vs `<Worker as A>::run`, same-file, cross-file,
+    and generic `<T as B>::run`), skipping Python/TS MRO shadowing for Rust structs.
+  - Cross-file PyO3 `#[pyclass(name = ...)]` + `#[pymethods]` `#[new]` linking (including
+    import aliases, `outline`, `changes` candidates, and Python caller impact across renames).
+- [ ] **Remaining non-Python follow-ups:** explicit `Default`/`From`/`FromStr` caller policy,
+  PyO3 `__call__`, and Hydra paths.
+- [ ] **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
+  measured evaluation of `probe_type` / `suggest_none_returns`.
 
 ---
 

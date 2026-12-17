@@ -125,6 +125,10 @@ pub struct Unit {
     /// Whether the next same-name definition can absorb this signature.
     #[serde(skip)]
     pub overload: bool,
+    /// True for an optional interface or object-type member (`foo?: T` / `foo?(): void`)
+    /// that isn't required for structural protocol conformance.
+    #[serde(skip)]
+    pub optional: bool,
     /// Own-text digest after [`Facts::finish`]. Includes documentation and child names.
     pub hash: String,
 }
@@ -236,6 +240,8 @@ pub struct Site {
     /// Call arguments in source order. For a typed assignment or return, element
     /// zero holds the expected type.
     pub args: ThinVec<CompactString>,
+    /// Explicit trait qualifier for Rust UFCS (`<Type as Trait>::method`).
+    pub qualifier: Option<CompactString>,
 }
 
 /// What the parser can diagnose before import and receiver lookup.
@@ -290,6 +296,8 @@ pub struct ImplBlock {
     pub contract: Option<String>,
     /// Indices of the methods in this file's unit table.
     pub methods: Vec<usize>,
+    /// Trait bounds for a blanket `impl<T: Bound> Trait for T`, empty for concrete impls.
+    pub blanket_bounds: Vec<String>,
 }
 
 /// Syntax retained for one decoded file. Keys for local declarations include
@@ -319,6 +327,8 @@ pub struct Facts {
     pub external_contracts: BTreeMap<String, String>,
     /// Blocks to attach after linking this file's imports.
     pub impl_blocks: Vec<ImplBlock>,
+    /// File-local method unit name to its raw trait path from `impl Trait for Type`.
+    pub impl_traits: BTreeMap<String, String>,
     /// Module specifiers from wildcard re-exports in source order.
     pub export_all: Vec<String>,
     /// Possible import targets when one spelling has several bindings.
@@ -358,6 +368,8 @@ pub struct Facts {
     pub gaps: Vec<String>,
     /// Start byte, category and diagnostic text supplied by the adapter.
     pub lint: Vec<(u32, LintKind, String)>,
+    /// Raw text retained for resolver configuration files such as `tsconfig.json`.
+    pub raw_config: Option<String>,
 }
 
 /// Build one qualified name without introducing empty components.
@@ -581,6 +593,7 @@ impl Facts {
             kind,
             expr: expr.into(),
             args: args.into_iter().map(CompactString::from).collect(),
+            qualifier: None,
         });
     }
     /// Give a nested expression its own bindings without creating a review unit.

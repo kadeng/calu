@@ -146,3 +146,43 @@ impl PyModel {
         self.assertEqual(r.outlines["lib.rs"]["python_exports"], {})
         for target in [MODEL, CTOR]:
             self.assertFalse(r.sites(target, path="client.py"))
+
+    def test_cross_file_pyclass_and_pymethods(self):
+        """Resolve a renamed #[pyclass] across Rust files for #[pymethods] #[new] constructors."""
+        model = '#[pyclass(name = "Model", module = "native")]\npub struct PyModel;\n'
+        methods = """use crate::model::PyModel as LocalModel;
+#[pyo3::pymethods]
+impl LocalModel {
+    #[new]
+    fn create() -> Self { LocalModel }
+}
+"""
+        caller = """from native import Model as Train
+def fit(): return Train()
+def build(lib): return lib.Model()
+def after(lib): return lib.Network()
+"""
+        ctor = "crate.methods.LocalModel.create"
+        cls = "crate.model.PyModel"
+        r = self.compare(
+            {
+                "lib.rs": "mod model;\nmod methods;\n",
+                "model.rs": model,
+                "methods.rs": methods,
+                "client.py": caller,
+            },
+            {"model.rs": model.replace('"Model"', '"Network"')},
+            [cls, ctor],
+            outline=["methods.rs"],
+        )
+        self.assertIn(cls, r.diff["candidates"])
+        self.assertIn(ctor, r.diff["candidates"])
+        self.assertEqual(
+            r.outlines["methods.rs"]["python_exports"]["LocalModel.create"],
+            {"library": "PyO3", "operation": "constructor", "name": "Network"},
+        )
+        for old in (True, False):
+            hits = r.sites(ctor, old=old, kind="construct", path="client.py")
+            self.assertEqual(
+                {h["owner"] for h in hits}, {"client.fit", "client.build", "client.after"}
+            )

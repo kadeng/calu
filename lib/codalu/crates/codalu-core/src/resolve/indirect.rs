@@ -43,8 +43,11 @@ impl Indirect {
             ..Self::default()
         };
         for file in view.files.values() {
-            for (local, export) in &file.facts.python_exports {
+            for (local, raw) in &file.facts.python_exports {
                 let id = join(&file.module, local);
+                let export = view
+                    .python_export(&id)
+                    .unwrap_or(std::borrow::Cow::Borrowed(raw));
                 let name = format!(
                     "{} {} {:?} {}",
                     export.library,

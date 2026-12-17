@@ -79,6 +79,7 @@ pub fn extract(source: &str) -> Facts {
         contract: None,
         python_methods: false,
         implementations: vec![],
+        impl_generics: None,
     };
     c.visit_file(&file);
     pyo3::constructors(&mut c.f);
@@ -91,6 +92,9 @@ pub fn extract(source: &str) -> Facts {
             .map(|(i, u)| (u.name.clone(), i))
             .collect();
     c.f.impl_blocks.retain(|block| {
+        if !block.blanket_bounds.is_empty() {
+            return true;
+        }
         let Some(&i) = local.get(&join(&block.scope, &block.receiver)) else {
             return true;
         };
@@ -118,6 +122,7 @@ struct Collector<'s> {
     contract: Option<String>,
     python_methods: bool,
     implementations: Vec<(usize, String, String)>,
+    impl_generics: Option<ast::Generics>,
 }
 
 /// Read documentation without evaluating attribute expressions.
@@ -339,6 +344,92 @@ impl<'s> Collector<'s> {
             _ => "?".into(),
         }
     }
+    /// Unwrap references, grouping and smart pointers on an `impl` target type
+    /// to recover the underlying type path.
+    ///
+    /// Args:
+    /// - `t`: Target type written after `impl` or `for`.
+    ///
+    /// Returns:
+    /// Dotted type path without generic arguments, or `None` for non-path targets.
+    fn impl_target(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Reference(r) => self.impl_target(&r.elem),
+            Type::Group(g) => self.impl_target(&g.elem),
+            Type::Paren(g) => self.impl_target(&g.elem),
+            Type::Path(p) => {
+                if let Some(seg) = p.path.segments.last()
+                    && matches!(seg.ident.to_string().as_str(), "Box" | "Arc" | "Rc" | "Pin")
+                    && let ast::PathArguments::AngleBracketed(a) = &seg.arguments
+                    && let Some(inner) = a.args.iter().find_map(|arg| match arg {
+                        ast::GenericArgument::Type(ty) => Some(ty),
+                        _ => None,
+                    })
+                {
+                    return self.impl_target(inner);
+                }
+                Some(self.path(&p.path))
+            }
+            _ => None,
+        }
+    }
+
+    /// Detect when an `impl` target is one of the block's own type parameters
+    /// (a blanket impl such as `impl<T: Render> Helper for T`) and collect its trait bounds.
+    ///
+    /// Args:
+    /// - `generics`: Generic parameters and optional `where` clause on the `impl`.
+    /// - `receiver`: Target name recovered from the `impl` self type.
+    ///
+    /// Returns:
+    /// `Some(bounds)` when `receiver` is a type parameter of `generics`, otherwise `None`.
+    fn blanket_bounds(&self, generics: &ast::Generics, receiver: &str) -> Option<Vec<String>> {
+        let param = generics.type_params().find(|p| id(&p.ident) == receiver)?;
+        let mut bounds = self.bounds(&param.bounds);
+        for predicate in generics.where_clause.iter().flat_map(|w| &w.predicates) {
+            if let ast::WherePredicate::Type(t) = predicate
+                && self.ty(&t.bounded_ty) == receiver
+            {
+                for b in self.bounds(&t.bounds) {
+                    if !bounds.contains(&b) {
+                        bounds.push(b);
+                    }
+                }
+            }
+        }
+        Some(bounds)
+    }
+
+    /// Extract the explicit trait qualifier from a Rust UFCS path such as `<X as B>::run`.
+    ///
+    /// Args:
+    /// - `p`: Path expression possibly carrying a qualified self (`<Type as Trait>`).
+    ///
+    /// Returns:
+    /// Dotted trait path in the current module scope, or `None` when no trait is named.
+    fn ufcs_trait(&self, p: &ast::ExprPath) -> Option<String> {
+        let qself = p.qself.as_ref()?;
+        if qself.position == 0 {
+            return None;
+        }
+        let raw = p
+            .path
+            .segments
+            .iter()
+            .take(qself.position)
+            .map(|s| id(&s.ident))
+            .collect::<Vec<_>>()
+            .join(".");
+        if raw.is_empty() {
+            return None;
+        }
+        Some(if raw.starts_with("super.") || raw.starts_with("self.") {
+            self.relative(&raw)
+        } else {
+            raw
+        })
+    }
+
     /// Bind type parameters for later receiver lookup. A matching where predicate
     /// replaces the inline bound. Missing inline bounds start as unknown.
     ///
@@ -402,6 +493,8 @@ impl<'s> Collector<'s> {
         if kind == "method"
             && let Some(contract) = &self.contract
         {
+            let unit_name = self.f.units[index].name.clone();
+            self.f.impl_traits.insert(unit_name, contract.clone());
             self.implementations
                 .push((index, self.module.clone(), contract.clone()));
         }
@@ -440,6 +533,9 @@ impl<'s> Collector<'s> {
         let before = (self.scope, self.owner);
         self.owner = i;
         self.scope = Scope::Unit(i as u32);
+        if method && let Some(g) = self.impl_generics.clone() {
+            self.generics(&g);
+        }
         self.generics(&sig.generics);
         for param in &sig.inputs {
             let (n, ty) = match param {
@@ -531,8 +627,9 @@ impl<'s> Collector<'s> {
             Expr::Paren(p) => self.value(&p.expr),
             Expr::Struct(s) => format!("{}()", self.path(&s.path)),
             Expr::Path(p) if p.qself.is_some() => {
-                let base = self.ty(&p.qself.as_ref().unwrap().ty);
-                join(&base, &id(&p.path.segments.last().unwrap().ident))
+                let raw = self.ty(&p.qself.as_ref().unwrap().ty);
+                let base = raw.split('[').next().unwrap_or(&raw);
+                join(base, &id(&p.path.segments.last().unwrap().ident))
             }
             Expr::Path(p) => self.path(&p.path),
             _ => self.src(expr.span()).replace("::", "."),
@@ -676,20 +773,32 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.class = old;
     }
     /// Associate methods with the implementing type and remember explicit trait
-    /// contracts. Only path-shaped target types can be identified here.
+    /// contracts. Unwrap references and smart pointers on the target type and
+    /// retain blanket `impl<T: Bound> Trait for T` bounds for cross-type linking.
     ///
     /// Args:
     /// - `x`: Inherent or trait implementation block.
     fn visit_item_impl(&mut self, x: &ast::ItemImpl) {
-        let Type::Path(p) = x.self_ty.as_ref() else {
+        let Some(receiver) = self.impl_target(x.self_ty.as_ref()) else {
             return;
         };
-        let receiver = self.path(&p.path);
+        let blanket_bounds = match self.blanket_bounds(&x.generics, &receiver) {
+            Some(bounds) if bounds.is_empty() => {
+                self.f.gaps.push(format!(
+                    "unbounded blanket Rust impl for {receiver} at line {}",
+                    x.span().start().line
+                ));
+                vec![]
+            }
+            Some(bounds) => bounds,
+            None => vec![],
+        };
         let scope = self.f.scope_name(self.scope).to_owned();
         let name = join(&scope, &receiver);
         let contract = x.trait_.as_ref().map(|(_, p, _)| self.path(p));
         let old = std::mem::replace(&mut self.class, name);
         let before = std::mem::replace(&mut self.contract, contract);
+        let prev_generics = self.impl_generics.replace(x.generics.clone());
         let methods = std::mem::replace(
             &mut self.python_methods,
             x.attrs.iter().any(|a| pyo3::is(a, "pymethods")),
@@ -707,9 +816,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             receiver,
             contract: self.contract.clone(),
             methods: indices,
+            blanket_bounds,
         });
         self.class = old;
         self.contract = before;
+        self.impl_generics = prev_generics;
         self.python_methods = methods;
     }
     /// Give a free or nested function responsibility for uses in its body.
@@ -746,6 +857,9 @@ impl<'a> Visit<'a> for Collector<'_> {
             x.args.iter().map(|a| self.value(a)).collect(),
         );
         if let Expr::Path(p) = x.func.as_ref() {
+            if let Some(qualifier) = self.ufcs_trait(p) {
+                self.f.sites.last_mut().unwrap().qualifier = Some(qualifier.into());
+            }
             self.qualify(&p.path);
         } else {
             self.visit_expr(&x.func);
@@ -788,7 +902,17 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Path expression, for example a function supplied as a callback.
     fn visit_expr_path(&mut self, x: &ast::ExprPath) {
-        self.site(x.span(), SiteKind::Reference, &self.path(&x.path), vec![]);
+        let expr = if let Some(qself) = &x.qself {
+            let raw = self.ty(&qself.ty);
+            let base = raw.split('[').next().unwrap_or(&raw);
+            join(base, &id(&x.path.segments.last().unwrap().ident))
+        } else {
+            self.path(&x.path)
+        };
+        self.site(x.span(), SiteKind::Reference, &expr, vec![]);
+        if let Some(qualifier) = self.ufcs_trait(x) {
+            self.f.sites.last_mut().unwrap().qualifier = Some(qualifier.into());
+        }
         self.qualify(&x.path);
     }
     /// Index field access and any nested uses in its base. The adapter currently

@@ -92,14 +92,36 @@ fn module(p: &str) -> String {
 /// paths, resolved links and review settings must never be shared by this key.
 type Pool = Map<(String, String), Arc<Facts>>;
 
+/// Identify TypeScript/JavaScript compiler configuration files whose raw JSONC text
+/// should be kept in the snapshot for `tsconfig.json` path-alias resolution.
+///
+/// Args:
+/// - `path`: Checkout-relative file path.
+///
+/// Returns:
+/// True for `tsconfig*.json`, `jsconfig*.json` and `*.tsconfig.json` files.
+fn is_ts_config(path: &str) -> bool {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    (name.starts_with("tsconfig")
+        || name.starts_with("jsconfig")
+        || name.ends_with(".tsconfig.json"))
+        && name.ends_with(".json")
+}
+
 /// Separate syntax cache entries that require different parser settings.
 ///
 /// Args:
 /// - `path`: Source path with its extension.
 ///
 /// Returns:
-/// Parser dialect key that distinguishes TypeScript declarations from source.
+/// Parser dialect key that distinguishes TypeScript declarations and config from source.
 fn dialect(path: &str) -> String {
+    if is_ts_config(path) {
+        return "tsconfig".into();
+    }
     if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") {
         return format!("d.{}", path.rsplit('.').next().unwrap());
     }
@@ -152,6 +174,10 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
                 codalu_rust::extract(text)
             } else if path.ends_with(".xml") {
                 config::xml(text)
+            } else if is_ts_config(path) {
+                let mut facts = Facts::new(text);
+                facts.raw_config = Some(text.to_owned());
+                facts.finish(text)
             } else if config::supported(path) {
                 yaml::extract(text)
             } else {
@@ -652,7 +678,7 @@ impl Server {
             "outline" => {
                 let path = string(p, "path")?;
                 let f = v.files.get(path).ok_or("unknown file")?;
-                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"python_exports":f.facts.python_exports,"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
+                json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"python_exports":v.file_python_exports(path),"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
             }
             "bindings" => {
                 let name = p.get("target").map(|_| target()).transpose()?;

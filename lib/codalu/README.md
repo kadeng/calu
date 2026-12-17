@@ -193,8 +193,8 @@ you rely on.
 | Source | Examples of supported lookups |
 | --- | --- |
 | Python and `.pyi` stubs | Imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, Codalu finds the code that chose `score`. |
-| TypeScript and JavaScript, including TSX and JSX | Relative imports, barrel exports, interface methods and accessors. A class can supply an interface without an `implements` clause. |
-| Rust | Grouped and renamed imports, explicit trait implementations and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
+| TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
+| Rust | Grouped and renamed imports, explicit and reference/smart-pointer/blanket trait implementations, multi-trait UFCS (`<X as Trait>::method`), and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
 
 ### Python and native extensions
 
@@ -216,7 +216,8 @@ a particular batch runs.
 
 **PyO3.** A Rust `#[pyclass(name = "Model")]` on `PyModel` gives
 Python clients a name to call, such as `native.Model()`. Codalu looks
-for that name when the class or its `#[new]` constructor changes. It
+for that name when the class or its `#[new]` constructor changes, even
+when `#[pyclass]` and `#[pymethods]` live in different Rust modules. It
 also reads names on `#[pyfunction]` and `#[pymethods]`, follows Python
 import aliases and separates getter reads from setter writes. Inspect
 `python_exports` in the Rust file's `outline`. Matches stay `unknown`

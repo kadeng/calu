@@ -456,6 +456,109 @@ impl<'s> Collector<'s> {
         }
     }
 
+    /// Scan lines immediately preceding a class and its opening header line for
+    /// inline `// codalu: implements Proto` or `/* codalu: implements Proto */`
+    /// annotations.
+    ///
+    /// Args:
+    /// - `class`: File-local qualified class name receiving any declared bindings.
+    /// - `class_start`: Start byte of the class declaration (including decorators).
+    /// - `body_start`: Start byte of the class body `{`.
+    fn scan_implements_comments(&mut self, class: &str, class_start: u32, body_start: u32) {
+        let mut scan_start = self.text[..class_start as usize]
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+        while scan_start > 0 {
+            let prev_end = scan_start - 1;
+            let prev_start = self.text[..prev_end].rfind('\n').map_or(0, |i| i + 1);
+            let line = self.text[prev_start..prev_end].trim();
+            if line.starts_with("//") || line.starts_with("/*") || line.starts_with('*') {
+                scan_start = prev_start;
+            } else {
+                break;
+            }
+        }
+        let body_idx = (body_start as usize).min(self.text.len());
+        let scan_end = self.text[body_idx..]
+            .find('\n')
+            .map_or(self.text.len(), |i| body_idx + i + 1);
+        let mut offset = scan_start;
+        for line in self.text[scan_start..scan_end].split_inclusive('\n') {
+            let marker = line
+                .find("//")
+                .map(|i| (i, 2usize))
+                .or_else(|| line.find("/*").map(|i| (i, 2usize)));
+            if let Some((pos, prefix_len)) = marker {
+                let raw_comment = line[pos + prefix_len..].trim_end_matches(['\r', '\n']);
+                let comment = raw_comment.strip_suffix("*/").unwrap_or(raw_comment).trim();
+                let lower = comment.to_ascii_lowercase();
+                if let Some(rest) = lower
+                    .strip_prefix("codalu:")
+                    .map(|r| &comment[comment.len() - r.len()..])
+                {
+                    let rest = rest.trim();
+                    let rest_lower = rest.to_ascii_lowercase();
+                    if let Some(tail) = rest_lower
+                        .strip_prefix("implements ")
+                        .map(|r| &rest[rest.len() - r.len()..])
+                    {
+                        let start = (offset + pos) as u32;
+                        let end = (offset + line.trim_end_matches(['\r', '\n']).len()) as u32;
+                        for part in tail.split(',') {
+                            let proto = part
+                                .split_whitespace()
+                                .next()
+                                .unwrap_or("")
+                                .trim_end_matches("*/")
+                                .trim();
+                            if !proto.is_empty() {
+                                self.f.declared_bindings.push((
+                                    class.to_owned(),
+                                    proto.to_owned(),
+                                    start,
+                                    end,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            offset += line.len();
+        }
+    }
+
+    /// Index an object-type alias or structural intersection as a named protocol
+    /// so classes matching its members participate in structural protocol matching.
+    ///
+    /// Args:
+    /// - `x`: Type alias declaration supplying the name, span and type parameters.
+    /// - `bases`: Referenced base interfaces or type aliases from an intersection.
+    /// - `literals`: Object-type literal bodies contributing member signatures.
+    fn define_structural_type<'a>(
+        &mut self,
+        x: &TSTypeAliasDeclaration<'a>,
+        mut bases: Vec<String>,
+        literals: &[&TSTypeLiteral<'a>],
+    ) {
+        bases.push("Protocol".into());
+        let idx = self.define(
+            x.span,
+            x.id.name.as_str(),
+            "class",
+            x.type_annotation.span().start,
+            bases,
+            false,
+        );
+        let before = self.enter(Some(idx));
+        self.bounds(x.type_parameters.as_deref());
+        for lit in literals {
+            for member in &lit.members {
+                self.visit_ts_signature(member);
+            }
+        }
+        (self.owner, self.scope) = before;
+    }
+
     /// Attribute the access mode only to the selected member. In `a.b.x++`,
     /// `x` is read and written while `b` is only read.
     ///
@@ -648,6 +751,8 @@ impl<'a> Visit<'a> for Collector<'_> {
             bases,
             false,
         );
+        let class_name = self.f.units[idx].name.clone();
+        self.scan_implements_comments(&class_name, span.start, x.body.span.start);
         for dec in &x.decorators {
             self.visit_decorator(dec);
         }
@@ -693,22 +798,106 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.f.dynamic.insert(self.name(""));
     }
     /// Keep a bodyless interface method available as the declaration behind a
-    /// structural obligation.
+    /// structural obligation. Preserve optional markers and getter/setter kinds.
     ///
     /// Args:
     /// - `x`: Method signature with parameters and optional return annotation.
     fn visit_ts_method_signature(&mut self, x: &TSMethodSignature<'a>) {
+        let kind = match x.kind {
+            TSMethodSignatureKind::Get => "get",
+            TSMethodSignatureKind::Set => "set",
+            TSMethodSignatureKind::Method => "method",
+        };
         let id = self.define(
             x.span,
             &self.property_name(&x.key),
-            "method",
+            kind,
             x.span.end,
             vec![],
             false,
         );
+        self.f.units[id].optional = x.optional;
         let before = self.enter(Some(id));
         self.signature(&x.params, x.return_type.as_deref(), Some(id), "");
         (self.owner, self.scope) = before;
+    }
+    /// Expose interface and object-type properties as structural contracts.
+    /// Function-typed properties behave like methods; value properties become
+    /// read-only accessors that class fields or getters satisfy.
+    ///
+    /// Args:
+    /// - `x`: Property signature with key, optionality and type annotation.
+    fn visit_ts_property_signature(&mut self, x: &TSPropertySignature<'a>) {
+        let name = self.property_name(&x.key);
+        if let Some(ta) = &x.type_annotation
+            && let TSType::TSFunctionType(f) = &ta.type_annotation
+        {
+            let id = self.define(x.span, &name, "method", x.span.end, vec![], false);
+            self.f.units[id].optional = x.optional;
+            let before = self.enter(Some(id));
+            self.bounds(f.type_parameters.as_deref());
+            self.signature(&f.params, Some(&f.return_type), Some(id), "");
+            (self.owner, self.scope) = before;
+            return;
+        }
+        let ty = x
+            .type_annotation
+            .as_deref()
+            .map_or("", |ta| self.src(ta.type_annotation.span()));
+        self.f.bind(
+            self.name(&name),
+            if ty.is_empty() { "?".into() } else { ty.into() },
+        );
+        let id = self.define(x.span, &name, "get", x.span.end, vec![], false);
+        self.f.units[id].optional = x.optional;
+        self.f.units[id].returns = ty.into();
+    }
+    /// Index object-type aliases and structural intersections as named protocols,
+    /// and retain non-generic aliases so type annotations expand through them.
+    ///
+    /// Args:
+    /// - `x`: TypeScript `type Name = ...` declaration.
+    fn visit_ts_type_alias_declaration(&mut self, x: &TSTypeAliasDeclaration<'a>) {
+        match &x.type_annotation {
+            TSType::TSTypeLiteral(lit) => {
+                self.define_structural_type(x, vec![], &[lit.as_ref()]);
+            }
+            TSType::TSIntersectionType(inter) => {
+                let mut bases = vec![];
+                let mut literals = vec![];
+                for ty in &inter.types {
+                    match ty {
+                        TSType::TSTypeReference(r) => {
+                            bases.push(self.src(r.type_name.span()).to_owned());
+                        }
+                        TSType::TSTypeLiteral(lit) => literals.push(lit.as_ref()),
+                        _ => {}
+                    }
+                }
+                if !literals.is_empty() || bases.len() >= 2 {
+                    self.define_structural_type(x, bases, &literals);
+                } else {
+                    let rhs = if x.type_parameters.is_some() {
+                        "?"
+                    } else {
+                        self.src(x.type_annotation.span())
+                    };
+                    self.f
+                        .type_aliases
+                        .insert(self.name(x.id.name.as_str()), rhs.into());
+                }
+            }
+            _ => {
+                let rhs = if x.type_parameters.is_some() {
+                    "?"
+                } else {
+                    self.src(x.type_annotation.span())
+                };
+                self.f
+                    .type_aliases
+                    .insert(self.name(x.id.name.as_str()), rhs.into());
+            }
+        }
     }
     /// Give a method or accessor its own unit. Preserve separate get and set
     /// operations and treat decorators as uses in the surrounding context.

@@ -612,3 +612,165 @@ fn render(x: &dyn Inspect) { x.inspect() }
             review, target, [("crate.debug", "ruled_out"), ("crate.render", "covered")]
         )
         self.assertNotIn(("crate.Receipt.inspect", "crate.Inspect.inspect"), review.obligations())
+
+    def test_non_path_impl_blocks(self):
+        """Reference, smart-pointer and generic impl blocks attach to their underlying types."""
+        source = """trait Draw { fn draw(&self); }
+struct Circle;
+struct Square;
+struct Wrapper<T> { inner: T }
+impl Draw for &Circle { fn draw(&self) {} }
+impl Draw for Box<Square> { fn draw(&self) {} }
+impl<T: Draw> Wrapper<T> {
+    fn show(&self) { self.inner.draw(); }
+}
+fn direct_circle(c: &Circle) { c.draw(); }
+fn direct_square(s: Box<Square>) { s.draw(); }
+fn via_trait(d: &dyn Draw) { d.draw(); }
+"""
+        review = self.compare(
+            {"lib.rs": source},
+            {"lib.rs": source.replace("fn draw(&self) {}", "fn draw(&self) { return; }", 1)},
+            ["crate.Circle.draw", "crate.Square.draw"],
+        )
+        self.assertIn(("crate.Circle.draw", "crate.Draw.draw"), review.obligations())
+        self.assertIn(("crate.Square.draw", "crate.Draw.draw"), review.obligations())
+        self.assert_calls(
+            review,
+            "crate.Circle.draw",
+            [
+                ("crate.direct_circle", "reaches"),
+                ("crate.direct_square", "ruled_out"),
+                ("crate.via_trait", "covered"),
+                ("crate.Wrapper.show", "covered"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            "crate.Square.draw",
+            [
+                ("crate.direct_circle", "ruled_out"),
+                ("crate.direct_square", "reaches"),
+                ("crate.via_trait", "covered"),
+                ("crate.Wrapper.show", "covered"),
+            ],
+        )
+
+    def test_blanket_impl_bounded_and_unbounded(self):
+        """Bounded blanket impls reach matching types; unbounded ones disclose a gap."""
+        source = """trait Render { fn render(&self); }
+trait Helper { fn help(&self); }
+struct Circle;
+struct Plain;
+impl Render for Circle { fn render(&self) {} }
+impl Plain { fn help(&self) {} }
+impl<T: Render> Helper for T { fn help(&self) {} }
+fn use_circle(c: &Circle) { c.help(); }
+fn use_plain(p: &Plain) { p.help(); }
+fn use_helper(h: &dyn Helper) { h.help(); }
+"""
+        review = self.change(
+            source,
+            "for T { fn help(&self) {}",
+            "for T { fn help(&self) { return; }",
+            "crate.T.help",
+        )
+        self.assertIn(("crate.T.help", "crate.Helper.help"), review.obligations())
+        self.assert_calls(
+            review,
+            "crate.T.help",
+            [
+                ("crate.use_circle", "reaches"),
+                ("crate.use_plain", "ruled_out"),
+                ("crate.use_helper", "covered"),
+            ],
+        )
+        unbounded = """trait Fallback { fn fallback(&self); }
+impl<T> Fallback for T { fn fallback(&self) {} }
+"""
+        gap_review = self.compare(
+            {"lib.rs": unbounded},
+            {"lib.rs": unbounded.replace("{}", "{ return; }")},
+            ["crate.T.fallback"],
+            gaps=["lib.rs"],
+        )
+        self.assertTrue(gap_review.bindings[False]["coverage_gaps"])
+
+    def test_multi_trait_ufcs_same_file_and_cross_file(self):
+        """UFCS `<X as B>::run` and trait dispatch keep same-named trait impls distinct."""
+        source = """trait A { fn run(&self); }
+trait B { fn run(&self); }
+struct Worker;
+impl A for Worker { fn run(&self) {} }
+impl B for Worker { fn run(&self) {} }
+fn call_a(w: &Worker) { <Worker as A>::run(w); }
+fn call_b(w: &Worker) { <Worker as B>::run(w); }
+fn via_a(x: &dyn A) { x.run(); }
+fn via_b(x: &dyn B) { x.run(); }
+fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
+"""
+        impl_a = "crate.Worker.run"
+        impl_b = "crate.Worker.run#2"
+        review = self.compare(
+            {"lib.rs": source},
+            {"lib.rs": source.replace("impl B for Worker { fn run(&self) {} }",
+                                      "impl B for Worker { fn run(&self) { return; } }")},
+            [impl_a, impl_b],
+        )
+        self.assertIn((impl_a, "crate.A.run"), review.obligations())
+        self.assertNotIn((impl_a, "crate.B.run"), review.obligations())
+        self.assertIn((impl_b, "crate.B.run"), review.obligations())
+        self.assertNotIn((impl_b, "crate.A.run"), review.obligations())
+        self.assert_calls(
+            review,
+            impl_a,
+            [
+                ("crate.call_a", "reaches"),
+                ("crate.call_b", "ruled_out"),
+                ("crate.via_a", "covered"),
+                ("crate.via_b", "ruled_out"),
+                ("crate.generic_b", "ruled_out"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            impl_b,
+            [
+                ("crate.call_a", "ruled_out"),
+                ("crate.call_b", "reaches"),
+                ("crate.via_a", "ruled_out"),
+                ("crate.via_b", "covered"),
+                ("crate.generic_b", "covered"),
+            ],
+        )
+        # Cross-file split of the two trait impls must also disambiguate with zero gaps.
+        files = {
+            "lib.rs": (
+                "mod model;\nmod a;\nmod b;\n"
+                "use model::{A, B, Worker};\n"
+                "fn call_a(w: &Worker) { <Worker as A>::run(w); }\n"
+                "fn call_b(w: &Worker) { <Worker as B>::run(w); }\n"
+            ),
+            "model.rs": (
+                "pub trait A { fn run(&self); }\n"
+                "pub trait B { fn run(&self); }\n"
+                "pub struct Worker;\n"
+            ),
+            "a.rs": "use crate::model::{A, Worker};\nimpl A for Worker { fn run(&self) {} }\n",
+            "b.rs": "use crate::model::{B, Worker};\nimpl B for Worker { fn run(&self) {} }\n",
+        }
+        cross = self.compare(
+            files,
+            {"b.rs": files["b.rs"].replace("{}", "{ return; }")},
+            ["crate.a.Worker.run", "crate.b.Worker.run"],
+        )
+        self.assert_calls(
+            cross,
+            "crate.a.Worker.run",
+            [("crate.call_a", "reaches"), ("crate.call_b", "ruled_out")],
+        )
+        self.assert_calls(
+            cross,
+            "crate.b.Worker.run",
+            [("crate.call_a", "ruled_out"), ("crate.call_b", "reaches")],
+        )
