@@ -1,23 +1,43 @@
 # Fast code lookups for calu
 
-Codalu is a command-line tool for finding the code that calls a function
-or method. Give it a project directory and a name such as `storage.save`.
-It reads the project's Python, TypeScript, JavaScript and Rust source files
-and shows you where that function might be called, even under another name.
+Codalu is a fast, standalone indexing core for Python, TypeScript, JavaScript,
+and Rust. Its primary job is answering **"what calls this?"** (`impact`) —
+finding every unchanged caller, alias, re-export, or config reference that could
+rely on a changed function, method, or class. Alongside caller lookup, it also
+provides:
+
+- **Signature and documentation lookup** (`callees`, `unit`, `outline`) so a
+  reviewer checking a function immediately sees the exact signatures and
+  docstrings of the definitions it depends on.
+- **Protocol and class candidate matching** (`bindings`, `protocol_matches`,
+  `protocol_unmatches`) for structural / duck-typed interfaces and decoupling
+  detection when a class stops matching a protocol.
+- **Change-surface diffing** (`changes`) across two immutable views so the
+  caller knows which definitions, obligations, and bindings actually changed.
+
+**Why speed is a primary motivator.** In theory, an LLM armed with full-text
+search (`grep`/`ripgrep`) could answer all of these questions without an index.
+In practice, doing that on every edit is far too slow and token-expensive for
+near-realtime code honesty checking. Codalu keeps an in-memory index in a single
+Rust binary so cold opens finish in fractions of a second (around 0.4 s on Calu,
+~3 s on a 1,500-file / 35,000-unit polyglot Python + Rust repo), incremental
+single-file edits take ~1–11 ms, and `impact` / `callees` queries typically
+answer in milliseconds. Codalu stays a fast, config-driven core; the host
+application (Calu) supplies project layout, excluded worktrees or ignored
+directories, and cached protocol verdicts.
 
 We're building Codalu as part of Calu, a tool that supervises Claude Code.
-One of Calu's checks is **code honesty**. Can you tell from a function's
-name and documentation what it does?
+One of Calu's checks is **code honesty**: can you tell from a function's name
+and documentation what it does? Suppose `backup()` calls `storage.save()` and
+promises that your data stays on this machine. Someone changes `save()` to send
+a copy to a server and updates its docstring. The diff looks fine, but the
+promise in `backup()` is now false. To catch this in near-realtime, Calu asks
+Codalu for the callers of `save()` (including `backup()`), inspects their
+callees' promises, and checks any affected protocol or inheritance obligations.
 
-Suppose `backup()` calls `storage.save()` and promises that your data stays
-on this machine. Someone changes `save()` to send a copy to a server and
-updates its docstring. The diff looks fine, but the promise in `backup()`
-is now false. To catch this, a reviewer needs to find the **callers** of
-`save()`, including `backup()`.
-
-You can use Codalu independently of Calu. We're still measuring which
-calls it can miss, so Calu continues to use its existing reference search
-for enforcement.
+You can use Codalu independently of Calu. While we continue measuring edge
+cases on live checkouts, Calu keeps its existing reference search for
+enforcement.
 
 ## Your first lookup
 
@@ -68,7 +88,10 @@ codalu stats examples/backup
 
 By default Codalu reads every supported file under the root, including
 hidden and ignored files. It skips `.git` and doesn't follow symlinks.
-A virtual environment or `node_modules` can easily dwarf the project.
+A virtual environment, `node_modules`, `target/`, or a hidden subfolder holding
+additional git worktrees (such as `.worktrees/`) can easily dwarf or duplicate
+the active checkout. Pass `analysis` and `exclude` so Codalu indexes only the
+active tree (when embedded in Calu, Calu supplies these paths automatically).
 For a checkout with code in `src/` and tests in `tests/`, you can limit
 the search to those directories.
 
@@ -216,7 +239,8 @@ a particular batch runs.
 
 **PyO3.** A Rust `#[pyclass(name = "Model")]` on `PyModel` gives
 Python clients a name to call, such as `native.Model()`. Codalu looks
-for that name when the class or its `#[new]` constructor changes, even
+for that name in Python and Hydra/YAML `_target_` configs when the class,
+its `#[new]` constructor, or its `__call__` operation changes — even
 when `#[pyclass]` and `#[pymethods]` live in different Rust modules. It
 also reads names on `#[pyfunction]` and `#[pymethods]`, follows Python
 import aliases and separates getter reads from setter writes. Inspect
@@ -230,9 +254,11 @@ A text search for `fmt` won't find `println!("{key}")`. For an explicit
 `impl Display for Key`, look under `bindings` for the obligation to
 `std.fmt.Display.fmt`. A `Debug` implementation on the same type
 gets a separate entry. The same rule applies to common operators,
-iteration, copying, conversions and `Drop`. An explicit
-`Future::poll` can do arbitrary work. Codalu reports its trait contract
-and looks for code that awaits a value of that type.
+iteration, copying, and `Drop`. For `Default`, `From`, `TryFrom`, `FromStr`,
+and `Future::poll` (which construct or convert values or can do arbitrary work),
+Codalu reports the standard-library obligation **and** still looks up explicit
+callers such as `Config::default()`, `Page::from(n)`, `Config::from_str(s)`,
+and `job.await`.
 
 Look for these cases in `impact`.
 

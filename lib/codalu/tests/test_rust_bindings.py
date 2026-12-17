@@ -195,6 +195,36 @@ fn explicit(a: Amount) { a.serialize(); }
         self.assertIn((target, "serde.Serialize.serialize"), r.obligations())
         self.assertTrue(r.sites(target, owner="crate.explicit", answer="reaches"))
 
+    def test_default_from_and_from_str_explicit_callers(self):
+        """Default, From and FromStr keep std obligations while still reporting explicit callers."""
+        src = """use std::str::FromStr;
+struct Config(u32);
+impl Default for Config {
+    fn default() -> Self { Config(0) }
+}
+impl From<u32> for Config {
+    fn from(v: u32) -> Self { Config(v) }
+}
+impl FromStr for Config {
+    type Err = ();
+    fn from_str(_s: &str) -> Result<Self, Self::Err> { Ok(Config(1)) }
+}
+fn boot() -> Config { Config::default() }
+fn wrap(n: u32) -> Config { Config::from(n) }
+fn parse(s: &str) -> Result<Config, ()> { Config::from_str(s) }
+"""
+        r = self.compare(
+            {"lib.rs": src},
+            {"lib.rs": src.replace("Config(0)", "Config(2)")},
+            ["crate.Config.default", "crate.Config.from", "crate.Config.from_str"],
+        )
+        self.assertIn(("crate.Config.default", "std.default.Default.default"), r.obligations())
+        self.assertIn(("crate.Config.from", "std.convert.From.from"), r.obligations())
+        self.assertIn(("crate.Config.from_str", "std.str.FromStr.from_str"), r.obligations())
+        self.assertTrue(r.sites("crate.Config.default", owner="crate.boot", answer="reaches"))
+        self.assertTrue(r.sites("crate.Config.from", owner="crate.wrap", answer="reaches"))
+        self.assertTrue(r.sites("crate.Config.from_str", owner="crate.parse", answer="reaches"))
+
 
 class IncludedFiles(Scenario):
     """Separate the contents of an embedded file from a reference to a declaration."""

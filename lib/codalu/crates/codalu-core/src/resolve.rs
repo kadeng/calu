@@ -2017,7 +2017,7 @@ impl View {
         let select = is_call_op
             || (unit.kind != "class"
                 && self.obligations.keys().any(|(i, d)| {
-                    i == target && (selectors || self.unit(d).is_none_or(|u| u.doc.is_empty()))
+                    i == target && (selectors || self.unit(d).is_some_and(|u| u.doc.is_empty()))
                 }));
         let mut names = Set::from([m]);
         let mut classes = Set::new();

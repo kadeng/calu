@@ -171,8 +171,19 @@ Now that Python is solid and verified on Calu, the next wave of non-Python suppo
     and generic `<T as B>::run`), skipping Python/TS MRO shadowing for Rust structs.
   - Cross-file PyO3 `#[pyclass(name = ...)]` + `#[pymethods]` `#[new]` linking (including
     import aliases, `outline`, `changes` candidates, and Python caller impact across renames).
-- [ ] **Remaining non-Python follow-ups:** explicit `Default`/`From`/`FromStr` caller policy,
-  PyO3 `__call__`, and Hydra paths.
+  - Explicit caller lookup for Rust `Default`, `From`, `TryFrom`, and `FromStr` alongside
+    their `std.*` obligations (without spurious `select` noise on external contracts).
+  - PyO3 `__call__` selector-first Operation lookups (Python class selectors + explicit
+    `.__call__`) and PyO3 Hydra/YAML/JSON/XML `_target_` config references.
+- [x] **Real-world multi-language & large-repo benchmarks:**
+  - Calu VSCode TypeScript extension (`extensions/vscode`): 138 files, 3,120 units,
+    48,407 sites — cold open **137 ms**, 34 obligations, 28 pending protocol matches.
+  - Codalu Rust workspace (`lib/codalu`): 68 files, 978 units — cold open **142 ms**,
+    0 coverage gaps.
+  - Large polyglot Python + Rust + PyO3 repo (`trading`): 1,565 files, 35,529 units,
+    915,550 sites — cold open **2.98 s** (~399 MB peak RSS), 4 gaps, 974 obligations,
+    96 pending protocol matches across 21 protocols; single-file overlays **8.9–10.7 ms**,
+    PyO3 cross-language `impact` **4.5 ms**, `callees` **0.9–1.6 ms**.
 - [ ] **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
   measured evaluation of `probe_type` / `suggest_none_returns`.
 

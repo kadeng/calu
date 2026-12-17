@@ -16,6 +16,24 @@ pub(super) struct PythonNames {
 }
 
 impl View {
+    /// Find the `#[pyclass]` export metadata for the owning type of a `#[pymethods]` method.
+    ///
+    /// Args:
+    /// - `id`: Fully qualified method ID inside a `#[pymethods]` impl block.
+    ///
+    /// Returns:
+    /// Owning class export when the declaring type carries `#[pyclass]`, otherwise `None`.
+    pub(crate) fn python_class_export(&self, id: &str) -> Option<&PythonExport> {
+        let owner = self.declaring_type(id);
+        if owner == id {
+            return None;
+        }
+        let (owner_path, owner_idx) = self.defs.get(owner)?;
+        let facts = &self.files[owner_path].facts;
+        let export = facts.python_exports.get(&facts.units[*owner_idx].name)?;
+        (export.operation == PythonOperation::Class).then_some(export)
+    }
+
     /// Find export metadata belonging to this exact declaration in this view.
     /// For cross-file PyO3 `#[new]` constructors, resolve the owning `#[pyclass]`
     /// through linked `impl_owners` so a renamed class supplies the Python name.
@@ -29,21 +47,13 @@ impl View {
         let (path, index) = self.defs.get(id)?;
         let facts = &self.files[path].facts;
         let export = facts.python_exports.get(&facts.units[*index].name)?;
-        if export.operation == PythonOperation::Constructor {
-            let owner = self.declaring_type(id);
-            if owner != id
-                && let Some((owner_path, owner_idx)) = self.defs.get(owner)
-                && let Some(class_export) = self.files[owner_path]
-                    .facts
-                    .python_exports
-                    .get(&self.files[owner_path].facts.units[*owner_idx].name)
-                && class_export.operation == PythonOperation::Class
-                && class_export.name != export.name
-            {
-                let mut resolved = export.clone();
-                resolved.name.clone_from(&class_export.name);
-                return Some(Cow::Owned(resolved));
-            }
+        if export.operation == PythonOperation::Constructor
+            && let Some(class_export) = self.python_class_export(id)
+            && class_export.name != export.name
+        {
+            let mut resolved = export.clone();
+            resolved.name.clone_from(&class_export.name);
+            return Some(Cow::Owned(resolved));
         }
         Some(Cow::Borrowed(export))
     }
@@ -74,23 +84,21 @@ impl View {
 
     /// Include aliases of the exported name, even when the extension has no
     /// Python stub. Keep the previous spelling searchable after an export edit.
+    /// For PyO3 `__call__` methods, also include the owning `#[pyclass]` name so
+    /// selector-first Operation lookups find Python constructions and references.
     ///
     /// Args:
     /// - `id`: Implementation under review.
     /// - `other`: Companion snapshot of the same checkout.
     ///
     /// Returns:
-    /// Names to search in Python files of this view. Empty for ordinary code.
+    /// Names to search in Python and config files of this view. Empty for ordinary code.
     pub(super) fn python_names(&self, id: &str, other: &Self) -> PythonNames {
         let mut result = PythonNames::default();
-        for export in [self.python_export(id), other.python_export(id)]
-            .into_iter()
-            .flatten()
-        {
-            let export = export.into_owned();
+        let mut add = |export: PythonExport| {
             let entries = result.names.entry(export.name.clone()).or_default();
             if entries.contains(&export) {
-                continue;
+                return;
             }
             entries.push(export.clone());
             for (dest, aliases) in self.spellings.iter() {
@@ -104,23 +112,39 @@ impl View {
                     }
                 }
             }
+        };
+        for view in [self, other] {
+            if let Some(export) = view.python_export(id) {
+                let export = export.into_owned();
+                let is_call =
+                    export.operation == PythonOperation::Callable && export.name == "__call__";
+                add(export);
+                if is_call && let Some(class_export) = view.python_class_export(id) {
+                    add(class_export.clone());
+                }
+            }
         }
         result
     }
 }
 
 impl PythonNames {
-    /// Choose the names to search for in a client file. A native helper such
-    /// as `create` may have a different spelling in Python.
+    /// Choose the names to search for in a client or configuration file. A native
+    /// helper such as `create` may have a different spelling in Python or Hydra YAML.
     ///
     /// Args:
     /// - `path`: Checkout-relative path of the possible caller.
     ///
     /// Returns:
-    /// The exported names and aliases for Python files, or no override.
+    /// The exported names and aliases for Python and config files, or no override.
     pub(super) fn in_file(&self, path: &str) -> Option<impl Iterator<Item = &str> + '_> {
-        (!self.names.is_empty() && (path.ends_with(".py") || path.ends_with(".pyi")))
-            .then(|| self.names.keys().map(String::as_str))
+        let eligible = path.ends_with(".py")
+            || path.ends_with(".pyi")
+            || path.ends_with(".yaml")
+            || path.ends_with(".yml")
+            || path.ends_with(".json")
+            || path.ends_with(".xml");
+        (!self.names.is_empty() && eligible).then(|| self.names.keys().map(String::as_str))
     }
 
     /// Check that a Python operation could use this export. An alias introduced
