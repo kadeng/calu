@@ -10,9 +10,10 @@ an event therefore forces a decision instead of allowing silence.
 """
 
 import inspect
+from pathlib import Path
 
 from calu import run
-from calu import session as session_module
+from calu import session as session_package
 from calu.acp import adapter
 from calu.protocol import server as server_module
 from calu.protocol.messages import EVENTS
@@ -21,6 +22,7 @@ SILENT_IN_THE_TERMINAL = {
     "AssistantDelta",  # the token stream; the completed block follows
     "ToolFiles",  # the files a step touched, as links
     "EditDiff",  # the diff of an edit
+    "FileRead",  # the lines a tool call read, for the spectator mode; the step says it too
     "ChatQueue",  # the queue of waiting messages
     "AgentsUpdate",  # the subagent list
     "StepHeld",  # a held step; the `log` line before it says the same in words
@@ -31,6 +33,7 @@ SILENT_IN_THE_TERMINAL = {
 
 NOT_CARRIED_BY_ACP = {
     "tool.files",  # ACP carries a tool call's locations with the call itself
+    "file.read",  # the same: the locations of a tool call, for the spectator mode only
     "chat.queue",  # ACP has no shape for a queue of waiting messages
     # ACP has no subagents; the web interface shows them (agent/records/PLAN.md §6.1)
     "agents.update",
@@ -121,6 +124,8 @@ def test_every_advertised_request_has_a_handler() -> None:
 def test_every_route_is_handled_by_the_session() -> None:
     """Every `Route` is named somewhere in the source of `calu.session` or `calu.gate`.
 
+    The source of `calu.session` is every `*.py` file of the package's folder, read from disk.
+
     The test searches the source text for `Route.<NAME>`. It does not show that the name is in
     a branch that runs, so a mention in a comment passes. A route that neither module names
     would send a step nowhere.
@@ -129,6 +134,8 @@ def test_every_route_is_handled_by_the_session() -> None:
     from calu.checkers.policy import Route
 
     # The decision about a step, and with it the routing, is in `calu.gate`.
-    source = inspect.getsource(session_module) + inspect.getsource(gate_module)
+    package = Path(inspect.getfile(session_package)).parent
+    session_source = "".join(file.read_text("utf-8") for file in sorted(package.glob("*.py")))
+    source = session_source + inspect.getsource(gate_module)
     unused = [route.value for route in Route if f"Route.{route.name}" not in source]
     assert unused == [], f"routes the session never acts on: {', '.join(unused)}"
