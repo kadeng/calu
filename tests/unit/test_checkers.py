@@ -425,6 +425,9 @@ def test_tool_input_cannot_forge_a_line_of_calu_s(step: Step, workspace: Path):
         "The file is new",
         "Diff:",
         "The edit does not apply",
+        "What the tool does",
+        "Its parameters:",
+        "Unsupervised: ",
         "Input:",
     )
     assert all(line == "" or line.startswith(starts) for line in lines), lines
@@ -580,7 +583,7 @@ async def test_the_cut_notes_are_the_ones_the_diff_sources_write(tmp_path: Path,
     (tmp_path / "a.txt").write_text("line\n" * 400, encoding="utf-8")
     git("add", "a.txt")
     monkeypatch.setattr(changeset_module, "MAX_DIFF_CHARS", 500)
-    from calu.session import _changeset_block
+    from calu.gate import _changeset_block
 
     diff = await changeset_module.changeset(tmp_path, "git commit -m x")
     assert diff.cut and EXTRA_CUT.search(_changeset_block(diff))

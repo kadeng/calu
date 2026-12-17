@@ -191,6 +191,10 @@ from calu.honesty import (
 from calu.markdown import fence
 from calu.steps import paths_of_step
 from calu.store import CheckerDefinition
+from calu.unsupervised import REASONS as UNSUPERVISED_REASONS
+from calu.unsupervised import Kind as UnsupervisedKind
+from calu.unsupervised import kind_of as unsupervised_kind_of
+from calu.unsupervised import line as unsupervised_line
 
 log = logging.getLogger(__name__)
 
@@ -1094,6 +1098,11 @@ class StepGate:
         outcome that asks (a part matches a deny list, or a rules file has an error) escalates
         the step before any checker runs. The `steps` row records that outcome as "deny".
 
+        A step that starts work calu does not supervise (`calu.unsupervised`) carries calu's
+        line about it for the checkers (`Step.unsupervised`). An Agent call of that kind goes to
+        the command checker instead of running unchecked. A PASS for it gets the outcome of
+        the setting `unsupervised` (`_auto_escalate`).
+
         With `auto_escalate.unchecked`, no checker runs and no honesty state is computed. A
         step that the rules and the tool policy do not stop passes with the source
         "unchecked", without waiting behind an open escalation. The categories of
@@ -1130,9 +1139,9 @@ class StepGate:
         if alarm is not None:
             # A backward clock jump makes the attribution of file changes unreliable (D32), so a
             # human decides before anything else runs. The alarm stays until a human has
-            # decided this escalation (`Session._ask`): one that ends without a decision (an
-            # interrupt, a timeout, a row that cannot be stored) leaves the next step
-            # escalated for the same reason.
+            # decided this escalation (`calu.session.tool_gate._ask`): one that ends without
+            # a decision (an interrupt, a timeout, a row that cannot be stored) leaves the
+            # next step escalated for the same reason.
             return Decided(
                 route=route,
                 decision=CheckDecision(
@@ -1181,6 +1190,16 @@ class StepGate:
             # Code's SendMessage also reaches other sessions on the machine, which the checkers
             # never see, so a message out of the session is decided like any other unknown action.
             route = Route.COMMAND
+        unsupervised = self._unsupervised_kind(step)
+        if unsupervised is not None:
+            # Work calu will not see (`calu.unsupervised`): the command checker judges it, with
+            # calu's line on what a PASS leads to, and `_auto_escalate` applies the setting.
+            outcome_setting = getattr(self._config().unsupervised, unsupervised)
+            step = step.model_copy(
+                update={"unsupervised": unsupervised_line(unsupervised, outcome_setting)}
+            )
+            if route is Route.ALLOW:
+                route = Route.COMMAND  # an Agent call with isolation "remote"
         if route is Route.ALLOW and self._review_task is not None and self._reviews_task(step):
             # What Claude tells a subagent is reviewed before the subagent gets it: a subagent
             # must not be handed what was refused to Claude itself.
@@ -1201,7 +1220,8 @@ class StepGate:
             # an open escalation. `_auto_escalate` still applies the categories that always
             # wait for a human, and the rule for generated files.
             # With `changes.check_edits` "after" the same holds for an edit before its write:
-            # the session checks it after the tool result (`Session._check_tool_edit`).
+            # the session checks it after the tool result
+            # (`calu.session.found_changes._check_tool_edit`).
             unchecked = CheckDecision(
                 decision=Decision.PASS,
                 reason=UNCHECKED_REASON
@@ -1753,6 +1773,12 @@ class StepGate:
         edit of a file that counts as generated (`_generated_edit`). A DENY and an ESCALATE
         are returned unchanged in all four.
 
+        Before them, a PASS of a step that starts work calu does not supervise
+        (`calu.unsupervised`) gets the outcome of the setting `unsupervised.<kind>`, with
+        source "policy": ESCALATE, DENY or ALLOW, or it stays a PASS with "pass". A checker's
+        explicit ALLOW is not touched, so a rule of the instructions decides over the setting.
+        An ALLOW of the setting still meets the four cases.
+
         Args:
             decided: The decision of the checker or of the rules.
             held: What still held this step when its hold ran out, as `EscalationDesk.holding`
@@ -1767,6 +1793,22 @@ class StepGate:
             decided.decision = _held_out(decided.decision, decided.source, held)
             decided.source = "held"
             return decided
+        kind = self._unsupervised_kind(step) if step is not None else None
+        if kind is not None and decided.decision.decision is Decision.PASS:
+            # Nobody decided about work calu will not see: the setting does (`calu.unsupervised`).
+            outcome = getattr(self._config().unsupervised, kind)
+            if outcome != "pass":
+                decided.decision = CheckDecision(
+                    decision=Decision(outcome.upper()),
+                    reason=(
+                        f"{UNSUPERVISED_REASONS[kind]} The setting unsupervised.{kind} is "
+                        f'"{outcome}", and no rule of the checkers decided about this call.'
+                    ),
+                    step_summary=decided.decision.step_summary,
+                )
+                decided.source = "policy"
+                if outcome != "allow":
+                    return decided
         auto = self._config().auto_escalate
         route, source = decided.route, decided.source
         if (
@@ -1819,6 +1861,22 @@ class StepGate:
             )
             decided.source = "auto"
         return decided
+
+    def _unsupervised_kind(self, step: Step) -> UnsupervisedKind | None:
+        """Return the kind of unsupervised work `step` starts (`calu.unsupervised.kind_of`).
+
+        Reads the file system as the shell parser does, only for a shell command that names
+        `scheduled_tasks.json`.
+
+        Args:
+            step: The tool call.
+
+        Returns:
+            "remote", "persistent" or None.
+        """
+        return unsupervised_kind_of(
+            step.tool_name, step.tool_input, Path(step.cwd or self._workspace)
+        )
 
     def _left_out_edit(self, step: Step) -> str:
         """Tell whether the honesty checks leave out every file an edit tool writes.
