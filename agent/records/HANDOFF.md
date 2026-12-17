@@ -26,6 +26,99 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
+## Planned on 2026-12-17: codalu becomes calu's source of the users of a changed unit
+
+This section is newer than the one below it and changes its plan.
+
+`main` was rebased on `upstream/main` on 2026-12-17 and now has `lib/codalu/`. calu uses
+codalu nowhere yet: `src/calu/refindex/codalu.py` is an adapter sketch that only its test
+imports. The concept of the integration is `lib/codalu/CALU_INTEGRATION_DESIGN.md`, on the
+branch `design/codalu-integration`. It waits for the owner's review from several angles.
+Nothing of it is built.
+
+What the concept decides (the owner's answers of 2026-12-17 are marked):
+
+- The word search and the reference judge stay as the enforcing fallback and as the
+  baseline of shadow mode (the owner). `NavigatorIndex`, the language server's reference
+  requests, the warm-up of servers and `CbmIndex` go. The client `LspClient` stays for the
+  pointwise type oracle.
+- calu asks the model whether a class is meant to satisfy a protocol it matches, and
+  hands the verdicts to codalu as `declared_bindings` and `excluded_bindings` (the owner).
+- The code index of requirement 112 is met through codalu. The branch
+  `feature/code-index` is not merged; its `hover`, `hold` and path cache of `LspNavigator`
+  are to be taken over for the type oracle.
+- The first use of codalu in a session is the outline of a file for the per-unit review.
+  Shadow mode comes after it, enforcement last, per project and language.
+
+Measured on calu with codalu's release build: 0.22 s to open 520 files, 21 ms per
+`impact` in the median, 19 pending protocol matches. For 207 of 300 sampled units codalu's
+answer needs no further triage; the other 93 carry 6,322 `unknown` sites. The concept's
+section 2 has the table and its appendix says how the numbers were taken.
+
+Also fixed after the rebase, on `main` (`ee9c2afb`): the edit checker's rule on language
+servers was cut in a resolved conflict, and `shipped.json` lacked its hash.
+
+Next steps:
+
+1. The owner's review of the concept and its five questions (section 10).
+2. Then phase 0 of its section 8: delete `CbmIndex`, move `OutlineUnit` to
+   `calu.unit_texts`. Both are safe before anything else is built.
+3. Then phase 1, the service with its views.
+
+## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
+
+Superseded on 2026-12-17 by the section above: the requirement stands, the route through
+a language server's call hierarchy does not.
+
+This section is newer than the rest of the file, which still describes the state of
+2026-12-06.
+
+The owner wants caller, callee, blast-radius and contract questions answered from tables
+in memory, per unit, so that the checkers in unit mode read no whole files. The design is
+`notes/code-index-design.md`. Nothing is built.
+
+What led here, in one session (checkout `/mnt/bioptimus/calu-bop`):
+
+- An honesty task over its request budget is recorded as unsure, and a person can stop a
+  running honesty review (`honesty.review.stop`). Both are on `main` (`2a21379b`,
+  `6946dfd4`).
+- Serena's solidlsp was evaluated as calu's client for language servers and not taken
+  (`notes/solidlsp-review.md`, section 10). The branch `experimental/solidlsp` is kept
+  for reference and is not merged. It has the licence change to GPL-3.0-only and the
+  submodule; `main` has neither. The fork is
+  `klondenberg-bioptimus/serena-solidlsp`. Do not copy GPL code of Serena into calu, and
+  ask the owner before copying anything from the fork.
+
+To remember for the build:
+
+- The owner's limits: as little code per language as possible, ideally only the language
+  servers; what is specific to a language goes behind one interface, one module per
+  language, so that adding a language edits no shared file. The languages are Python,
+  TypeScript, Rust, C and C++, Java, Kotlin, C# and Go, and Hydra/OmegaConf YAML as
+  references to Python units. Updates after an edit must be fast and touch only what
+  changed. Worktrees must work. Type hierarchy is not used.
+- The measurement that shapes the design: the callees of a unit come from the server's
+  `outgoingCalls` in 1 to 5 ms, so all 9,536 callable units of calu's Python took 6.3 s.
+  Resolving every name occurrence with `definition` would take about 81 minutes.
+  JetBrains' Kotlin server has no call hierarchy and no implementation request.
+- The scripts of the evaluation and of these measurements were in `/tmp/calu-solidlsp/`
+  and `/tmp/calu-codeindex/` and are in no repository. The design note has the numbers.
+- The honesty reviewer's open steps from before (no model call for a unit whose own text
+  did not change, callee contracts in the task text, the tools `contract_of`,
+  `unit_text` and `outline`, a faster `grep_files`, generated files such as `pane.js`
+  not judged unit by unit) now rest on the index: steps 1 and 8 of the design's build
+  order.
+
+Next steps:
+
+1. Step 0 of the design, section 11: measure the uses that are not calls, the units
+   without a call hierarchy answer (TypeScript: 2,067 of 3,241), whether the import graph
+   derived from edges is complete, and each server's settle time after a change. The
+   answers decide whether the index may rule a place out or only confirms.
+2. Step 1: file facts and names (`calu.codeindex.model`, `graph`, `extract`, `store`),
+   with the reviewer's tools `contract_of`, `unit_text` and `outline`.
+3. The open questions of the design's section 12 wait for the owner.
+
 ## NOW: the branch `feature/session-settings-and-honesty-scope`
 
 ### What it holds

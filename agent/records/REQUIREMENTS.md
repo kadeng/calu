@@ -1129,6 +1129,41 @@ broken down or extended. Derived requirements and design decisions belong in
     owner's further choices are in `agent/records/notes/honesty-per-checkout-design.md`,
     section 1.
 
+110. Spectator mode in the VSCode extension (stated 2026-12-08): "In the VSCode extension,
+    implement a "Spectator Mode" that can be toggled in one of three states: Off, Edits, Git
+    diffs. When enabled, it should automatically open (and close again) the latest agent
+    diffs, either the edit diff as seen by edit checkers (so regardless of whether it
+    happened via edit tool or bash command) or the diff wrt the last git HEAD (on the last
+    edited lines) in the VSCode editor diff view. If multiple files are edited, they are
+    enqueued. Every diff needs to show at least 6 seconds, if the queue reaches 20 edits,
+    subsequent tool calls / edits have to wait until the queue drains. (Maybe
+    configurable). [...] Spectator mode is VSCode extension client side transient state.
+    There should be a toggle button in a suitable place." The design is in
+    `agent/records/notes/spectator-mode-design.md`.
+111. Upgrading the joined containers (stated 2026-12-09): "When a container is joined and calu
+    installed itself in there, it needs to remember the container and revision it installed
+    there. If that container is still there, "calu upgrade" should offer to upgrade calu
+    inside all containers it remembers upgrading. For this we need a registry of joined
+    containers, we may put this into /etc/calu or next to the db data folder."
+112. An in-memory code index with a call graph per unit (stated 2026-12-12, after the review
+    of Serena's solidlsp, which the owner decided not to use): "Let's try to make caller /
+    callee lookups / blast-radius queries and queries for signature/API docs *really* fast,
+    at least for the languages we support. If we need language-specific features, these need
+    to be properly abstracted and modularized so it's easy to add support for other
+    languages later without inviting too many edit conflicts." "Try to minimize the amount
+    of language-specific code we need to write, ideally we just deal with LSPs. If need be,
+    you're allowed to provide language-specific implementations behind a clear
+    language-agnostic abstraction layer." "Let's try to aim for really fast calleee /
+    call-graph / blast-radius searches for Python, Typescript, Rust, C/C++, Java, Kotlin,
+    C#, Go including (likely custom ) support for yaml Omegaconf / Hydra type/method
+    references. The graph should operate on a per-unit basis, so the checkers (in unit
+    mode) don't need to read whole files." "The incremental build and querying should be
+    fast, the full-index build time is one thing, but we need to maintain it incrementally
+    and only change what was changed. Let's also not forget multi-worktree support." On an
+    import graph: "shouldn't we also have an import graph, so we can build the index
+    preferentially for the subset of code that's imported?" On type hierarchy: "type
+    hierarchy should not be used if it doesn't work".
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

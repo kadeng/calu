@@ -53,6 +53,7 @@ names are its headings.
 | Hardening: `confined` falls back to an unsandboxed start, and `calu doctor` starts programs it finds | 2026-12-05 | Same |
 | A commit that holds left-out files is certified, and those files count as reviewed also after the exclusion settings are switched off (review finding S5). A fix would store per certified commit which files were left out | 2026-12-05 | `honesty-per-checkout-design.md`, section 6 |
 | `calu.run` stops a session at its own end without a time limit, so a stop that hangs blocks the shutdown of `calu serve` | 2026-12-05 | `review-honesty-scope.md`, S7; PLAN D337 |
+| The code index (requirement 112, PLAN D343) is planned and no longer backlog: `code-index-design.md` has the design and the build order, `HANDOFF.md` the next step. It covers the readiness of JetBrains' Kotlin server (its step 6; ask the owner before copying from the fork of Serena) and the slow `NavigatorIndex._bases` (its step 3) | 2026-12-12 | `code-index-design.md`; `solidlsp-review.md`, sections 9.4 and 10 |
 
 **An idea, not on the backlog** (the owner, 2026-11-20: it needs planning with them
 first): capability requests instead of an all-or-nothing sandbox, with nono as a candidate
@@ -102,3 +103,9 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - The length guard of the checker instructions has allowances for the generated-code
   sections and the owner's AI-slop rule. A checker suggested shortening the sections
   instead; not weighed yet.
+- `calu container join` stores the `user` login for root only. The container-setup skill and
+  DOCUMENTATION.md ("In a dev container") copy the encrypted entry into the unprivileged
+  user's store after the join. An option of the join itself (for example `--login-for dev`)
+  would make the extra step unnecessary and repeat it at every join. A sudo-capable `dev` as
+  the container's default user (`calu container create --user dev --sudo`, `USER dev`) was
+  discussed with the owner on 2026-12-09 as the simpler arrangement; not designed yet.
