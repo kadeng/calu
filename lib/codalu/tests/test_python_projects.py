@@ -51,28 +51,7 @@ class PythonProjects(Scenario):
 
     def test_receivers(self):
         """Declared receivers, guards and dead code all affect the review set."""
-        result = self.drawing("""
-class Child(Circle): pass
-class Alien: pass
-class Proxy:
-    def __getattr__(self, name): return lambda: None
-def inherited(x:Child): x.draw()
-def exact(x:Circle): x.draw()
-def abstract(x:Shape): x.draw()
-def disjoint(x:Square|None): x.draw()
-def missing(x:Alien): x.draw()
-def dynamic(x:Proxy): x.draw()
-def unknown(x:Any): x.draw()
-def mixed(x:Any|Shape): x.draw()
-def strongest(x:Any|Circle|Shape): x.draw()
-def guarded(x:Shape):
-    if isinstance(x,Circle): x.draw()
-def matched(x:Shape):
-    match x:
-        case Circle(): x.draw()
-def dead():
-    if False: Circle().draw()
-""")
+        result = self.compare_scenario("python/receivers", [TARGET])
         expected = {
             "inherited": "reaches",
             "exact": "reaches",
@@ -96,49 +75,7 @@ def dead():
 
     def test_type_sources(self):
         """Containers, declared results, local copies and class fields keep their origin."""
-        result = self.drawing("""
-from typing import Union, Optional
-class Scene:
-    def __init__(self, current: Circle): self.current=current
-    @property
-    def selected(self) -> Circle: return self.current
-    def active(self) -> Circle: return self.selected
-class Gallery:
-    scene: Scene
-    def run(self): self.scene.active().draw()
-def build(seed: str) -> Scene: return Scene(Circle())
-async def load() -> Circle: return Circle()
-async def loaded(): (await load()).draw()
-def prop(x:Scene): x.selected.draw()
-def field(x:Scene): x.current.draw()
-def chain(seed:str): build(seed.strip()).active().draw()
-def unpack(pair:tuple[Square,Circle]):
-    first,second=pair
-    first.draw()
-    second.draw()
-def elements(items:list[Circle]):
-    for item in items: item.draw()
-    items[0].draw()
-def mapping(items:dict[str, Circle]):
-    items["active"].draw()
-    for value in items.values(): value.draw()
-def nested(items:list[tuple[Circle,Square]]):
-    for a,b in items:
-        a.draw()
-        b.draw()
-def local():
-    x=Circle()
-    y=x
-    y.draw()
-def optional(x:Optional[Circle]): x.draw()
-def union(x:Union[Circle,Square]): x.draw()
-def reassigned(x:Square,cond:bool):
-    if cond: x=Circle()
-    x.draw()
-def partial(x:Square,cond:bool):
-    if cond: x=untyped()
-    x.draw()
-""")
+        result = self.compare_scenario("python/type_sources", [TARGET])
         reaches = (
             "Gallery.run loaded prop field chain unpack elements elements mapping "
             "mapping nested local optional union reassigned"
@@ -153,25 +90,7 @@ def partial(x:Square,cond:bool):
 
     def test_type_variables_and_decorators(self):
         """A bound constrains dispatch. An opaque decorator loses return evidence."""
-        result = self.drawing("""
-from functools import lru_cache
-from typing import Callable
-Bound=TypeVar("Bound",bound=Shape)
-Loose=TypeVar("Loose")
-def bound(value:Bound): value.draw()
-def loose(value:Loose): value.draw()
-def preserves(f:Callable[[],Circle]) -> Callable[[],Circle]: return f
-def opaque(f): return f
-@preserves
-def typed() -> Circle: return Circle()
-@opaque
-def dynamic() -> Square: return Square()
-@lru_cache(maxsize=2)
-def cached() -> Circle: return Circle()
-def use_typed(): typed().draw()
-def use_dynamic(): dynamic().draw()
-def use_cached(): cached().draw()
-""")
+        result = self.compare_scenario("python/type_variables_and_decorators", [TARGET])
         self.assert_calls(
             result,
             TARGET,
@@ -186,24 +105,8 @@ def use_cached(): cached().draw()
 
     def test_call_through_parameter_and_decorator(self):
         """A parameter shadowing the target never justifies an exclusion."""
-        source = """def upload_key(value):
-    '''Store only the digest.'''
-    return value
-"""
-        app = """from api import upload_key as send
-def apply(send, data): return send(data)
-def sync(data): return apply(send,data)
-def never_called(): send("abc")
-@send
-def wrapped(): pass
-def configured(value=send("a")): pass
-class Defaults:
-    key=send("b")
-"""
-        review = self.compare(
-            {"api.py": source, "app.py": app},
-            {"api.py": source.replace("only the digest", "the key")},
-            ["api.upload_key"],
+        review = self.compare_scenario(
+            "python/call_through_parameter_and_decorator", ["api.upload_key"]
         )
         self.assert_calls(
             review,
@@ -253,26 +156,8 @@ def implementation(x:Circle): x.draw()
 
     def test_protocol_edges(self):
         """Hand-overs propagate through subprotocols and subclasses; unused matches stay covered."""
-        source = (
-            DRAWING
-            + """
-class Drawable(Protocol):
-    def draw(self) -> None:
-        '''Draw without opening another canvas.'''
-class Colored(Drawable, Protocol):
-    def color(self) -> str: ...
-class Child(Circle):
-    def draw(self): pass
-def consume(item:Drawable): item.draw()
-def relay(item:Colored): consume(item)
-def bind(item:Circle): relay(item)
-def uncertain(item:Any): relay(item)
-"""
-        )
-        review = self.compare(
-            {"drawing.py": source},
-            {"drawing.py": source.replace("without", "after")},
-            [TARGET, "drawing.Drawable.draw", "drawing.Square.draw"],
+        review = self.compare_scenario(
+            "python/protocol_edges", [TARGET, "drawing.Drawable.draw", "drawing.Square.draw"]
         )
         self.assert_calls(review, TARGET, [("drawing.consume", "covered")])
         self.assert_calls(review, "drawing.Square.draw", [("drawing.consume", "covered")])
@@ -333,33 +218,12 @@ def via_sub(): return Inherited()
 
     def test_context_and_await(self):
         """Resolve implicit context operations, await and an exception binding."""
-        source = """class Item:
-    def use(self): pass
-class Handle:
-    def __enter__(self) -> Item: return Item()
-    def __exit__(self,*args): pass
-    async def __aenter__(self) -> Item: return Item()
-    async def __aexit__(self,*args): pass
-    def __await__(self): yield
-class Failed(Exception):
-    def report(self): pass
-def run(h:Handle):
-    with h as x: x.use()
-async def arun(h:Handle):
-    async with h as y: y.use()
-    await h
-def report():
-    try: run(Handle())
-    except Failed as e: e.report()
-"""
         targets = [
             "app.Handle." + s
             for s in ["__enter__", "__exit__", "__aenter__", "__aexit__", "__await__"]
         ]
-        result = self.compare(
-            {"app.py": source},
-            {"app.py": source.replace("yield", "yield 1")},
-            [*targets, "app.Item.use", "app.Failed.report"],
+        result = self.compare_scenario(
+            "python/context_and_await", [*targets, "app.Item.use", "app.Failed.report"]
         )
         for i, t in enumerate(targets):
             self.assertEqual(result.answers(t), {"app.run" if i < 2 else "app.arun": "reaches"})
@@ -396,22 +260,7 @@ def fn(x:Right): return len(x)
 
     def test_aliased_typevars_and_constrained_bounds(self):
         """Aliased and constrained TypeVars and PEP 695 tuple bounds preserve alternatives."""
-        result = self.drawing("""
-import typing as t
-from typing import TypeVar as TV
-TV2 = t.TypeVar
-class Triangle:
-    def draw(self) -> None: pass
-T1 = t.TypeVar("T1", bound=Shape)
-T2 = TV("T2", bound=Shape)
-T3 = TV2("T3", Circle, Square)
-def use_mod(x: T1): x.draw()
-def use_alias(x: T2): x.draw()
-def use_constrained(x: T3): x.draw()
-def use_pep695[T: (Circle, Square)](x: T): x.draw()
-def use_quoted[T: ("Circle", "Square")](x: T): x.draw()
-def use_unrelated(x: Triangle): x.draw()
-""")
+        result = self.compare_scenario("python/aliased_typevars_and_constrained_bounds", [TARGET])
         self.assertEqual(
             result.answers(TARGET, kind="call"),
             {
@@ -426,21 +275,7 @@ def use_unrelated(x: Triangle): x.draw()
 
     def test_isinstance_aliases_and_unions(self):
         """Builtins-qualified, aliased, and PEP 604 union guards narrow; shadowed ones do not."""
-        result = self.drawing("""
-import builtins
-from builtins import isinstance as isa
-class Triangle(Shape):
-    def draw(self) -> None: pass
-def by_builtins(x: Shape):
-    if builtins.isinstance(x, Circle): x.draw()
-def by_alias(x: Shape):
-    if isa(x, Circle | Triangle): x.draw()
-def by_nested(x: Shape):
-    if builtins.isinstance(x, (Triangle | Circle, Square)): x.draw()
-def shadowed(x: Shape):
-    def isinstance(a, b): return False
-    if isinstance(x, Circle): x.draw()
-""")
+        result = self.compare_scenario("python/isinstance_aliases_and_unions", [TARGET])
         self.assertEqual(
             result.answers(TARGET, kind="call"),
             {
@@ -453,48 +288,7 @@ def shadowed(x: Shape):
 
     def test_unpacking_and_walrus_bindings(self):
         """Starred, list, attribute unpacking and walrus bindings beat prior confounders."""
-        result = self.drawing("""
-class Holder:
-    def __init__(self):
-        self.a = Square()
-        self.b = Square()
-    def set_pair(self):
-        self.a, self.b = (Circle(), Square())
-    def use_a(self):
-        return self.a.draw()
-def starred_head(pair: tuple[Square, Square, Circle]):
-    last = Square()
-    *head, last = pair
-    last.draw()
-    head[0].draw()
-def starred_mid(pair: tuple[Square, Square, Circle]):
-    last = Square()
-    first, *mid, last = pair
-    first.draw()
-    last.draw()
-def list_target(pair: tuple[Circle, Square]):
-    a = Square()
-    [a, b] = pair
-    a.draw()
-    b.draw()
-def loop_starred(rows: list[tuple[Square, Circle]]):
-    last = Square()
-    for *_, last in rows:
-        last.draw()
-def loop_list_target(rows: list[tuple[Circle, Square]]):
-    a = Square()
-    for [a, b] in rows:
-        a.draw()
-def walrus_branch(cond: bool):
-    x = Square()
-    if cond and (x := Circle()):
-        x.draw()
-def walrus_comp(xs: list[Circle]):
-    y = Square()
-    return [y.draw() for x in xs if (y := x)]
-def walrus_inline():
-    return (z := Circle()).draw()
-""")
+        result = self.compare_scenario("python/unpacking_and_walrus_bindings", [TARGET])
         self.assertEqual(
             result.answers(TARGET, kind="call"),
             {
@@ -528,7 +322,9 @@ def walrus_inline():
 
     def test_explicit_self_cls_and_staticmethod(self):
         """Honor explicit self/cls annotations and do not auto-type staticmethod params."""
-        source = DRAWING + """
+        source = (
+            DRAWING
+            + """
 from typing import Self
 class Holder:
     def draw(self) -> None: pass
@@ -542,6 +338,7 @@ class Mixin:
     def draw(self) -> None: pass
     def go(self: Circle): self.draw()
 """
+        )
         result = self.compare(
             {"drawing.py": source},
             {"drawing.py": redraw(source)},
@@ -574,25 +371,7 @@ class Mixin:
 
     def test_match_or_and_nested_as_patterns(self):
         """Match OR patterns narrow the subject and nested `as` patterns bind inner types."""
-        result = self.drawing("""
-class Triangle(Shape):
-    def draw(self) -> None: pass
-class Box:
-    item: Shape
-def or_match(x: Shape):
-    match x:
-        case Circle() | Triangle():
-            x.draw()
-def nested_as_clean(b: Box):
-    match b:
-        case Box(item=Circle() as c):
-            c.draw()
-def nested_as_prior(b: Box):
-    c = Square()
-    match b:
-        case Box(item=Circle() as c):
-            c.draw()
-""")
+        result = self.compare_scenario("python/match_or_and_nested_as_patterns", [TARGET])
         self.assertEqual(
             result.answers(TARGET, kind="call"),
             {
@@ -602,33 +381,7 @@ def nested_as_prior(b: Box):
             },
         )
         square = "drawing.Square.draw"
-        square_src = (
-            DRAWING
-            + """
-class Triangle(Shape):
-    def draw(self) -> None: pass
-class Box:
-    item: Shape
-def or_match(x: Shape):
-    match x:
-        case Circle() | Triangle():
-            x.draw()
-def nested_as_clean(b: Box):
-    match b:
-        case Box(item=Circle() as c):
-            c.draw()
-"""
-        )
-        result_sq = self.compare(
-            {"drawing.py": square_src},
-            {
-                "drawing.py": square_src.replace(
-                    "class Square(Shape):\n    def draw(self) -> None: pass",
-                    "class Square(Shape):\n    def draw(self) -> None: return 1",
-                )
-            },
-            [square],
-        )
+        result_sq = self.compare_scenario("python/match_or_and_nested_as_patterns_2", [square])
         self.assertEqual(
             result_sq.answers(square, kind="call"),
             {"drawing.or_match": "covered", "drawing.nested_as_clean": "ruled_out"},

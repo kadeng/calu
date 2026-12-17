@@ -108,22 +108,8 @@ class RustStandardContracts(RustProgram):
 
     def test_iterator_next(self):
         """A for loop consumes a custom Iterator even without a visible next call."""
-        source = """struct Countdown(u32);
-impl Iterator for Countdown {
-    type Item = u32;
-    fn next(&mut self) -> Option<u32> {
-        self.0 = self.0.checked_sub(1)?;
-        Some(self.0)
-    }
-}
-fn consume(counter: Countdown) -> u32 {
-    let mut sum = 0;
-    for n in counter { sum += n; }
-    sum
-}
-"""
         target = "crate.Countdown.next"
-        review = self.change(source, "checked_sub(1)", "checked_sub(2)", target)
+        review = self.compare_scenario("rust/iterator_next", [target])
         self.check_contract(review, target, "std.iter.Iterator.next", "crate.consume")
 
     def test_into_iterator(self):
@@ -288,31 +274,8 @@ fn schedule() -> thread::JoinHandle<u32> { thread::spawn(refresh) }
 
     def test_choose_strategy(self):
         """The sort helper uses a generic strategy. The report chooses the concrete one."""
-        source = """use std::cmp::Ordering;
-trait Comparator {
-    /// Compare two strings.
-    fn compare(&self, a: &str, b: &str) -> Ordering;
-}
-struct ByLength { descending: bool }
-impl Comparator for ByLength {
-    fn compare(&self, a: &str, b: &str) -> Ordering {
-        let order = a.len().cmp(&b.len());
-        if self.descending { order.reverse() } else { order }
-    }
-}
-fn sort(rows: &mut [&str], strategy: &dyn Comparator) {
-    rows.sort_by(|a, b| strategy.compare(a, b))
-}
-fn report(rows: &mut [&str]) { sort(rows, &ByLength { descending: false }); }
-"""
         target = "crate.ByLength.compare"
-        review = self.change(
-            source,
-            "a.len().cmp(&b.len())",
-            "a.chars().count().cmp(&b.chars().count())",
-            target,
-            selectors=True,
-        )
+        review = self.compare_scenario("rust/choose_strategy", [target], selectors=True)
         self.assertIn((target, "crate.Comparator.compare"), review.obligations())
         self.check_use(review, target, "crate.sort", answers=("covered",), nested=True)
         self.check_use(review, target, "crate.report", kinds=("select",))

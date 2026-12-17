@@ -18,118 +18,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scenario import load_scenario
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from codalu import Worker, missing_edges, observations
+from codalu import (
+    Worker,
+    missing_edges,
+    observations,
+)
 
 BINARY = Path(os.getenv("CODALU", Path(__file__).resolve().parents[1] / "target/release/codalu"))
 
-PYTHON = """from typing import Protocol
-from copy import copy
+PYTHON = load_scenario("python/runtime_trace")["fixture.py"]
 
-class Sink(Protocol):
-    def send(self, value:int) -> int: ...
-
-class Base:
-    def send(self, value:int) -> int: return value
-
-class Local(Base):
-    def send(self, value:int) -> int: return super().send(value)
-
-class Other:
-    def send(self, value:int) -> int: return value + 1
-
-class Relay:
-    def __init__(self, target:Local): self.target=target
-    def __enter__(self) -> 'Relay': return self
-    def __exit__(self, *exc): pass
-    def __call__(self, n:int): return self.target.send(n)
-
-def run_base(s:Base):
-    return s.send(1)
-
-def run_role(s:Sink):
-    return s.send(2)
-
-def untyped(s):
-    return s.send(3)
-
-def issue():
-    value=Local()
-    with Relay(value) as sender:
-        sender(10)
-    run_role(value)
-    run_base(value)
-    untyped(Other())
-    copy(value).send(5)
-    values:list[Local] = [value]
-    for item in iter(values):
-        item.send(6)
-    return sum(map(lambda n: value.send(n), [7,8]))
-"""
-
-TYPESCRIPT = """// Record the caller line with V8, independently of Codalu's source ranges.
-function entered(target:string) {
-    Error.prepareStackTrace = (_, frames) => frames
-    const frame = new Error().stack[2]
-    console.log(JSON.stringify([frame.getFunctionName(), target, frame.getLineNumber()]))
-}
-
-interface Sink { send(n:number):void }
-class Base { send(n:number) { entered('Base.send') } }
-class Local extends Base { send(n:number) { entered('Local.send') } }
-class Other { send(n:number) { entered('Other.send') } }
-
-function runBase(s:Base) { s.send(1) }
-function runRole(s:Sink) { s.send(2) }
-function dynamic(s:any) { s.send(3) }
-function issue() {
-    const value = new Local()
-    runBase(value)
-    runRole(value)
-    dynamic(new Other())
-    value["send"](4)
-    const rows: Local[] = [value]
-    for (const item of rows) item.send(5)
-    const other = new Other()
-    other?.send(6)
-}
-issue()
-"""
+TYPESCRIPT = load_scenario("typescript/runtime_trace")["fixture.mts"]
 
 
-RUST = """trait Render {
-    #[track_caller]
-    fn draw(&self);
-}
-struct Circle;
-struct Square;
-impl Render for Circle {
-    fn draw(&self) {
-        println!("Circle.draw {}", std::panic::Location::caller().line());
-    }
-}
-impl Render for Square {
-    fn draw(&self) {
-        println!("Square.draw {}", std::panic::Location::caller().line());
-    }
-}
-fn direct(c: &Circle) {
-    c.draw();
-}
-fn generic<T: Render>(shape: &T) {
-    shape.draw();
-}
-fn erased(shape: &dyn Render) {
-    shape.draw();
-}
-fn main() {
-    direct(&Circle);
-    generic(&Circle);
-    generic(&Square);
-    erased(&Circle);
-    erased(&Square);
-}
-"""
+RUST = load_scenario("rust/runtime_trace")["main.rs"]
 
 
 class TraceRecall(unittest.TestCase):
@@ -173,21 +78,7 @@ class TraceRecall(unittest.TestCase):
 
     def test_generated_and_indexed_calls(self):
         """Execute and profile a generated dataclass hook and calls through a mutable registry."""
-        body = """from dataclasses import dataclass as record
-@record(frozen=True)
-class Item:
-    index: int
-    def __post_init__(self): assert self.index >= 0
-class Child(Item): pass
-@record(frozen=True)
-class Manual(Item):
-    def __init__(self): pass
-def first(): return 1
-def second(): return 2
-choices = {"one": first, "two": second}
-def make(key): return Child(choices[key]())
-def skip(): return Manual()
-"""
+        body = load_scenario("python/runtime_generated_registry")["registry.py"]
         view = self.snapshot("registry.py", body)
         namespace = {"__name__": __name__}
         exec(compile(body, str(self.root / "registry.py"), "exec"), namespace)

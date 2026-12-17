@@ -1,0 +1,1 @@
+pub fn encode() -> i32 { 1 }

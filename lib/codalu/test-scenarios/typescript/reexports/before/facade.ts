@@ -1,0 +1,1 @@
+export { save as send } from "./local.js"

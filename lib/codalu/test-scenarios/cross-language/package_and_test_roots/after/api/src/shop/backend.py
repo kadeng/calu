@@ -1,0 +1,1 @@
+def upload(): return 1

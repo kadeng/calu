@@ -13,28 +13,9 @@ class Attributes(Scenario):
 
     def test_serde_callbacks(self):
         """Keep every callback option distinct from a rename of a data field."""
-        src = """fn one() -> i32 { 1 }
-fn skip() {}
-fn write() {}
-fn read() {}
-mod wire { pub fn serialize() {} pub fn deserialize() {} }
-#[derive(Serialize, Deserialize)]
-struct Config {
-    #[serde(default = "one", skip_serializing_if = "skip")]
-    retries: i32,
-    #[serde(serialize_with = "write", deserialize_with = "read")]
-    id: String,
-    #[serde(with = "wire")]
-    data: Vec<u8>,
-    #[serde(rename = "one")]
-    label: String,
-}
-#[derive(Deserialize)]
-enum Mode { Custom { #[serde(default = "one")] attempts: i32 } }
-"""
         names = ["one", "skip", "write", "read", "wire.serialize", "wire.deserialize"]
         targets = ["crate." + name for name in names]
-        r = self.compare({"lib.rs": src}, {"lib.rs": src.replace("{ 1 }", "{ 2 }")}, targets)
+        r = self.compare_scenario("rust/serde_callbacks", targets)
         for target in targets:
             sites = r.sites(target, kind="macro", owner="crate.Config")
             self.assertEqual(len(sites), 1, (target, sites))
@@ -44,26 +25,8 @@ enum Mode { Custom { #[serde(default = "one")] attempts: i32 } }
 
     def test_serde_conversion_and_remote_attrs(self):
         """Inspect serde from, try_from, into, and remote type paths while ignoring rename."""
-        src = """struct RawConfig { v: u32 }
-struct TryConfig { v: u32 }
-struct OutConfig { v: u32 }
-struct RemoteConfig { v: u32 }
-#[derive(Serialize, Deserialize)]
-#[serde(from = "RawConfig", into = "OutConfig")]
-struct Wrapper {
-    #[serde(rename = "RawConfig")]
-    value: u32,
-}
-#[derive(Deserialize)]
-#[serde(try_from = "TryConfig")]
-struct Checked { value: u32 }
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "RemoteConfig")]
-struct Mirror { value: u32 }
-"""
-        r = self.compare(
-            {"lib.rs": src},
-            {"lib.rs": src.replace("v: u32", "v: u64", 1)},
+        r = self.compare_scenario(
+            "rust/serde_conversion_and_remote_attrs",
             [
                 "crate.RawConfig",
                 "crate.TryConfig",
@@ -85,13 +48,8 @@ struct Mirror { value: u32 }
 
     def test_module_redirect(self):
         """An edit to a path can redirect a caller even when no function body changed."""
-        files = {
-            "main.rs": '#[path = "left.rs"] mod backend;\nfn run(){ backend::read(); }',
-            "left.rs": "pub fn read() {}",
-            "right.rs": "pub fn read() {}",
-        }
         targets = ["crate.left.read", "crate.right.read"]
-        r = self.compare(files, {"main.rs": files["main.rs"].replace("left", "right")}, targets)
+        r = self.compare_scenario("rust/module_redirect", targets)
         for name, old in zip(targets, [True, False], strict=True):
             self.assertIn(name, r.diff["candidates"])
             self.assertTrue(r.sites(name, old=old, owner="crate.run", answer="reaches"))
@@ -123,12 +81,7 @@ struct Mirror { value: u32 }
     def test_inline_module_path(self):
         """Nested inline module paths start in the directory of their file module."""
         tgt = "crate.api.test.stub.send"
-        files = {
-            "lib.rs": "mod api;",
-            "api.rs": 'mod test { #[path="stub.rs"] mod mock; fn run(){ mock::send(); } }',
-            "api/test/stub.rs": "pub fn send() {}",
-        }
-        r = self.compare(files, {"api/test/stub.rs": "pub fn send() { return; }"}, [tgt])
+        r = self.compare_scenario("rust/inline_module_path", [tgt])
         self.assertTrue(r.sites(tgt, owner="crate.api.test.run", answer="reaches"))
 
     def test_missing_module(self):
@@ -182,23 +135,11 @@ fn run(x: Mark) { x.clone(); }
 
     def test_operator_and_conversion(self):
         """Keep arithmetic and fallible conversion obligations without explicit method calls."""
-        src = """use core::ops::Add;
-struct Key(u32);
-impl Add for Key {
-    type Output = Self;
-    fn add(self, rhs: Self) -> Self { Self(self.0 + rhs.0) }
-}
-impl TryFrom<i32> for Key {
-    type Error = ();
-    fn try_from(value: i32) -> Result<Self, ()> { Ok(Key(value as u32)) }
-}
-fn make(a: Key, b: i32) -> Result<Key, ()> { Ok(a + b.try_into()?) }
-"""
         expected = {
             "crate.Key.add": "std.ops.Add.add",
             "crate.Key.try_from": "std.convert.TryFrom.try_from",
         }
-        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, list(expected))
+        r = self.compare_scenario("rust/operator_and_conversion", list(expected))
         self.assertTrue(set(expected.items()) <= r.obligations())
         for name in expected:
             self.assertFalse(r.sites(name, owner="crate.make"))
@@ -238,25 +179,8 @@ fn explicit(a: Amount) { a.serialize(); }
 
     def test_default_from_and_from_str_explicit_callers(self):
         """Default, From and FromStr keep std obligations while still reporting explicit callers."""
-        src = """use std::str::FromStr;
-struct Config(u32);
-impl Default for Config {
-    fn default() -> Self { Config(0) }
-}
-impl From<u32> for Config {
-    fn from(v: u32) -> Self { Config(v) }
-}
-impl FromStr for Config {
-    type Err = ();
-    fn from_str(_s: &str) -> Result<Self, Self::Err> { Ok(Config(1)) }
-}
-fn boot() -> Config { Config::default() }
-fn wrap(n: u32) -> Config { Config::from(n) }
-fn parse(s: &str) -> Result<Config, ()> { Config::from_str(s) }
-"""
-        r = self.compare(
-            {"lib.rs": src},
-            {"lib.rs": src.replace("Config(0)", "Config(2)")},
+        r = self.compare_scenario(
+            "rust/default_from_and_from_str_explicit_callers",
             ["crate.Config.default", "crate.Config.from", "crate.Config.from_str"],
         )
         self.assertIn(("crate.Config.default", "std.default.Default.default"), r.obligations())
@@ -268,47 +192,6 @@ fn parse(s: &str) -> Result<Config, ()> { Config::from_str(s) }
 
     def test_alloc_serde_submodules_and_local_reexports(self):
         """Recognize alloc traits, serde ser/de paths, same-file re-exports, and safe std globs."""
-        src = """use serde::ser::Serialize;
-use serde::de::Deserialize;
-use std::fmt as fmt_alias;
-mod re { pub use std::fmt::Display; }
-mod custom {
-    pub trait Display {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result;
-    }
-}
-struct AllocStr;
-impl alloc::string::ToString for AllocStr {
-    fn to_string(&self) -> String { String::from("a") }
-}
-struct SerVal;
-impl Serialize for SerVal { fn serialize(&self) {} }
-struct DeVal;
-impl Deserialize for DeVal { fn deserialize() {} }
-struct Reexp;
-impl re::Display for Reexp {
-    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
-}
-struct AliasFmt;
-impl fmt_alias::Display for AliasFmt {
-    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
-}
-mod glob_ok {
-    use std::fmt::*;
-    pub struct GlobFmt;
-    impl Display for GlobFmt {
-        fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
-    }
-}
-mod glob_mixed {
-    use super::custom::*;
-    use std::fmt::*;
-    pub struct MixedFmt;
-    impl Display for MixedFmt {
-        fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
-    }
-}
-"""
         targets = [
             "crate.AllocStr.to_string",
             "crate.SerVal.serialize",
@@ -318,7 +201,7 @@ mod glob_mixed {
             "crate.glob_ok.GlobFmt.fmt",
             "crate.glob_mixed.MixedFmt.fmt",
         ]
-        r = self.compare({"lib.rs": src}, {"lib.rs": src + "\n"}, targets)
+        r = self.compare_scenario("rust/alloc_serde_submodules_and_local_reexports", targets)
         obs = r.obligations()
         self.assertIn(("crate.AllocStr.to_string", "std.string.ToString.to_string"), obs)
         self.assertIn(("crate.SerVal.serialize", "serde.Serialize.serialize"), obs)

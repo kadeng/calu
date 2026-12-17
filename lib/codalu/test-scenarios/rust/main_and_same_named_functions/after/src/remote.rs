@@ -1,0 +1,1 @@
+pub fn save() { let _logged = true; }

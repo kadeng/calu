@@ -1,0 +1,1 @@
+use io::reports::merge; fn test() { merge(); }

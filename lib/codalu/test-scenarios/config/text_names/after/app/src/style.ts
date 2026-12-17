@@ -1,0 +1,1 @@
+export function entry(app: string) { return "app:run" }

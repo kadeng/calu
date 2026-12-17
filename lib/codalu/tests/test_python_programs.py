@@ -4,7 +4,7 @@ Each test compiles the fixture strings for syntax, then uses Scenario to write
 a temporary checkout and run local codalu workers. The programs don't run.
 """
 
-from scenario import Scenario
+from scenario import Scenario, load_scenario, load_scenario_pair
 
 
 class PythonPrograms(Scenario):
@@ -30,6 +30,26 @@ class PythonPrograms(Scenario):
             compile(source, name, "exec")
         compile(changed, path, "exec")
         return self.compare(files, {path: changed}, targets, **options)
+
+    def edit_scenario(self, name, *targets, **options):
+        """Check Python syntax of a ``before/`` + ``after/`` scenario and compare all four modes.
+
+        Args:
+            name: Scenario path relative to ``lib/codalu/test-scenarios``.
+            *targets: Qualified names whose callers to inspect.
+            **options: Further arguments to Scenario.compare.
+
+        Returns:
+            The paired worker replies after the four runs agree.
+        """
+        before, edits = load_scenario_pair(name)
+        for rel, source in before.items():
+            if rel.endswith(".py"):
+                compile(source, rel, "exec")
+        for rel, source in edits.items():
+            if source is not None and rel.endswith(".py"):
+                compile(source, rel, "exec")
+        return self.compare(before, edits, targets, **options)
 
     def test_function_registry(self):
         """Review both registrations and flag the call through the known literal table."""
@@ -75,29 +95,9 @@ def label(name): return formatter()(name)
 
     def test_closure_uses_captured_parameter(self):
         """Resolve the captured receiver in its enclosing function's scope."""
-        files = {
-            "store.py": """class Archive:
-    def write(self, entry): return entry
-class Console:
-    def write(self, entry): print(entry)
-""",
-            "runner.py": """from store import Archive, Console
-def make_worker(store: Archive):
-    def process(item): return store.write(item)
-    return process
-def make_logger(store: Console):
-    def process(item): return store.write(item)
-    return process
-""",
-        }
         target = "store.Archive.write"
-        result = self.edit(
-            files,
-            "store.py",
-            "return entry",
-            "return entry.upper()",
-            target,
-            inspect=["runner.make_worker.process"],
+        result = self.edit_scenario(
+            "python/closure_uses_captured_parameter", target, inspect=["runner.make_worker.process"]
         )
         self.assert_calls(
             result,
@@ -180,15 +180,8 @@ def handler(prefix):
 
     def test_decorator_added(self):
         """Adding a decorator changes the contract of the decorated function."""
-        files = {
-            "metrics.py": "def measured(fn): return fn",
-            "jobs.py": """from metrics import measured
-def work(item): return item
-""",
-            "app.py": "from jobs import work\ndef run(): return work('x')",
-        }
         target, decorator = "jobs.work", "metrics.measured"
-        result = self.edit(files, "jobs.py", "def work", "@measured\ndef work", target, decorator)
+        result = self.edit_scenario("python/decorator_added", target, decorator)
         change = next(u for u in result.diff["units"] if u["id"] == target)
         self.assertFalse(change["old"]["unit"].get("decorators"))
         self.assertEqual(change["new"]["unit"]["decorators"], ["measured"])
@@ -222,29 +215,8 @@ def sync(): pass
 
     def test_bound_decorator(self):
         """The object supplying the decorator distinguishes two registries."""
-        files = {
-            "registry.py": """class Incoming:
-    def record(self, fn): return fn
-class Outgoing:
-    def record(self, fn): return fn
-""",
-            "events.py": """from registry import Incoming, Outgoing
-inbox = Incoming()
-outbox = Outgoing()
-@inbox.record
-def received(): pass
-@outbox.record
-def sent(): pass
-""",
-        }
         target = "registry.Incoming.record"
-        result = self.edit(
-            files,
-            "registry.py",
-            "class Incoming:\n    def record(self, fn): return fn",
-            "class Incoming:\n    def record(self, fn): return lambda: fn()",
-            target,
-        )
+        result = self.edit_scenario("python/bound_decorator", target)
         self.assertCountEqual(
             [(s["on_definition"], s["answer"]) for s in result.sites(target, kind="decorate")],
             [("events.received", "reaches"), ("events.sent", "ruled_out")],
@@ -252,26 +224,8 @@ def sent(): pass
 
     def test_stacked_decorators(self):
         """A cache on top of an opaque wrapper cannot restore the original return type."""
-        files = {
-            "service.py": """from functools import cache
-class Live:
-    def send(self): return 1
-class Preview:
-    def send(self): return 0
-def inject(fn): return lambda: Live()
-@cache
-@inject
-def from_settings() -> Preview: return Preview()
-@cache
-def local() -> Preview: return Preview()
-""",
-            "app.py": """from service import from_settings, local
-def publish(): return from_settings().send()
-def simulate(): return local().send()
-""",
-        }
         target = "service.Live.send"
-        result = self.edit(files, "service.py", "return 1", "return 2", target)
+        result = self.edit_scenario("python/stacked_decorators", target)
         self.assert_calls(
             result, target, [("app.publish", "unknown"), ("app.simulate", "ruled_out")]
         )
@@ -297,25 +251,8 @@ def clone(item: Record): return Record.copy(item).persist()
 
     def test_accessor_lifetime(self):
         """Changing the deleter affects deletions, while reads and writes keep separate owners."""
-        files = {
-            "models.py": """class Draft:
-    @property
-    def title(self) -> str: return self._title
-    @title.setter
-    def title(self, value: str): self._title = value
-    @title.deleter
-    def title(self): del self._title
-""",
-            "ui.py": """from models import Draft
-def view(draft: Draft): return draft.title
-def rename(draft: Draft, name: str): draft.title = name
-def clear(draft: Draft): del draft.title
-""",
-        }
         read, write, delete = "models.Draft.title", "models.Draft.title#2", "models.Draft.title#3"
-        result = self.edit(
-            files, "models.py", "del self._title", 'self._title = ""', read, write, delete
-        )
+        result = self.edit_scenario("python/accessor_lifetime", read, write, delete)
         self.assertEqual(result.diff["candidates"], [delete])
         for target, owner in [(read, "ui.view"), (write, "ui.rename"), (delete, "ui.clear")]:
             self.assertEqual(result.answers(target, path="ui.py"), {owner: "reaches"})
@@ -366,34 +303,10 @@ def display(config: Config, value: str): return config.filter(value)
 
     def test_documented_callback_protocol(self):
         """A promise on __call__ covers the generic user, and a request reveals who chose it."""
-        files = {
-            "engine.py": """from typing import Protocol
-class Render(Protocol):
-    def __call__(self, n: int) -> str:
-        '''Return a decimal representation.'''
-def label(n: int, render: Render) -> str: return render(n)
-""",
-            "formatting.py": """class Decimal:
-    def __call__(self, n: int) -> str: return str(n)
-class Debug(Decimal):
-    def __call__(self, n: int) -> str: return f"[{n}]"
-""",
-            "app.py": """from engine import label
-from formatting import Decimal
-def report(n: int): return label(n, render=Decimal())
-def preview(n: int, style: Decimal): return style(n)
-""",
-        }
         target = "formatting.Decimal.__call__"
         declaration = "engine.Render.__call__"
-        result = self.edit(
-            files,
-            "engine.py",
-            "decimal",
-            "fixed-width decimal",
-            target,
-            declaration,
-            selectors=True,
+        result = self.edit_scenario(
+            "python/documented_callback_protocol", target, declaration, selectors=True
         )
         self.assertEqual(result.diff["candidates"], [declaration])
         self.assertEqual(result.answers(target, expression="render"), {"engine.label": "covered"})
@@ -413,22 +326,8 @@ def preview(n: int, style: Decimal): return style(n)
 
     def test_automatic_functor_selectors(self):
         """A callable class is an Operation: report selectors and typed calls."""
-        files = {
-            "worker.py": """from collections.abc import Callable
-class Format:
-    def __call__(self, value: int) -> str: return str(value)
-def apply(fn: Callable[[int], str], value: int): return fn(value)
-""",
-            "app.py": """from worker import apply, Format
-FACTORIES = [Format]
-def report(n: int): return apply(Format(), n)
-def retain(table, style: Format): table["primary"] = style
-def choose(style: Format) -> Format: return style
-def execute(style: Format): return style(0)
-""",
-        }
         target = "worker.Format.__call__"
-        result = self.edit(files, "worker.py", "str(value)", "hex(value)", target)
+        result = self.edit_scenario("python/automatic_functor_selectors", target)
         self.assertEqual(result.sites(target, expression="fn"), [])
         self.assertEqual(
             result.answers(target, expression="style", kind="call"), {"app.execute": "reaches"}
@@ -440,22 +339,8 @@ def execute(style: Format): return style(0)
 
     def test_functor_in_constructor(self):
         """A constructor parameter can bind a callback to a protocol in another module."""
-        files = {
-            "engine.py": """from typing import Protocol
-class Pred(Protocol):
-    def __call__(self, x: int) -> bool: ...
-class Filter:
-    def __init__(self, keep: Pred): self.keep = keep
-    def choose(self, rows: list[int]): return [x for x in rows if self.keep(x)]
-""",
-            "app.py": """from engine import Filter
-class Even:
-    def __call__(self, x: int) -> bool: return x % 2 == 0
-def report(rows: list[int]): return Filter(Even()).choose(rows)
-""",
-        }
         target = "app.Even.__call__"
-        result = self.edit(files, "app.py", "== 0", "!= 0", target)
+        result = self.edit_scenario("python/functor_in_constructor", target)
         self.assertIn((target, "engine.Pred.__call__"), result.obligations())
         self.assertEqual(
             result.answers(target, expression="self.keep"), {"engine.Filter.choose": "covered"}
@@ -464,28 +349,8 @@ def report(rows: list[int]): return Filter(Even()).choose(rows)
 
     def test_functor_return_witness_changes(self):
         """Changing the concrete callback returned by a factory replaces its obligation."""
-        files = {
-            "api.py": """from typing import Protocol
-class Label(Protocol):
-    def __call__(self, value: int) -> str: ...
-""",
-            "styles.py": """from api import Label
-class Plain:
-    def __call__(self, value: int) -> str: return str(value)
-class Currency:
-    def __call__(self, value: int) -> str: return f"${value}"
-def choose() -> Label: return Plain()
-""",
-            "app.py": """from styles import choose
-def render(value: int):
-    style = choose()
-    return style(value)
-""",
-        }
         plain, currency = "styles.Plain.__call__", "styles.Currency.__call__"
-        result = self.edit(
-            files, "styles.py", "return Plain()", "return Currency()", plain, currency
-        )
+        result = self.edit_scenario("python/functor_return_witness_changes", plain, currency)
         for old, target in [(True, plain), (False, currency)]:
             self.assertEqual(
                 result.answers(target, expression="style", old=old), {"app.render": "covered"}
@@ -523,22 +388,8 @@ def configured(validator: Any): return filter_name(validator)
 
     def test_bound_method_as_callback(self):
         """Selecting a bound method on a base still relies on the base's promise."""
-        files = {
-            "events.py": """class Sink:
-    def emit(self, event): pass
-class Audit(Sink):
-    def emit(self, event): print(event)
-class Counter(Sink):
-    def emit(self, event): self.total += 1
-""",
-            "app.py": """from events import Audit, Counter, Sink
-def subscribe(bus, sink: Sink): bus.add(sink.emit)
-def log(bus, sink: Audit): bus.add(sink.emit)
-def count(bus, sink: Counter): bus.add(sink.emit)
-""",
-        }
         target = "events.Audit.emit"
-        result = self.edit(files, "events.py", "print(event)", "print(repr(event))", target)
+        result = self.edit_scenario("python/bound_method_as_callback", target)
         self.assertEqual(
             result.answers(target, expression="sink.emit"),
             {"app.subscribe": "covered", "app.log": "reaches", "app.count": "ruled_out"},
@@ -568,23 +419,8 @@ async def run(batch):
 
     def test_async_bound_completion_handler(self):
         """Changing the completion hook affects the task that installs it."""
-        files = {
-            "callbacks.py": """class Reporter:
-    def done(self, task): print(task.result())
-class Probe:
-    def done(self, task): print(task.cancelled())
-""",
-            "app.py": """import asyncio
-from callbacks import Reporter, Probe
-async def batch(job, output: Reporter, metrics: Probe):
-    task = asyncio.create_task(job())
-    task.add_done_callback(output.done)
-    task.add_done_callback(metrics.done)
-    return await task
-""",
-        }
         target = "callbacks.Reporter.done"
-        result = self.edit(files, "callbacks.py", "task.result()", "task.exception()", target)
+        result = self.edit_scenario("python/async_bound_completion_handler", target)
         self.assertCountEqual(
             [(s["expression"], s["answer"]) for s in result.sites(target, owner="app.batch")],
             [("output.done", "reaches"), ("metrics.done", "ruled_out")],
@@ -620,25 +456,8 @@ async def batch(raw: bytes): return await Pipeline(Decode()).run(raw)
 
     def test_awaited_callback_factory(self):
         """Look up a callback in the async factory's module before invoking it."""
-        files = {
-            "jobs.py": """class Decode:
-    def __call__(self, raw: bytes) -> str: return raw.decode()
-class Hex:
-    def __call__(self, raw: bytes) -> str: return raw.hex()
-async def preferred() -> Decode: return Decode()
-async def debug() -> Hex: return Hex()
-""",
-            "app.py": """from jobs import preferred, debug
-async def decode(raw):
-    convert = await preferred()
-    return convert(raw)
-async def inspect(raw):
-    convert = await debug()
-    return convert(raw)
-""",
-        }
         target = "jobs.Decode.__call__"
-        result = self.edit(files, "jobs.py", "raw.decode()", "raw.decode('utf-16')", target)
+        result = self.edit_scenario("python/awaited_callback_factory", target)
         self.assertEqual(
             result.answers(target, expression="convert", kind="call"),
             {"app.decode": "reaches"},
@@ -665,26 +484,8 @@ async def checks():
 
     def test_overloaded_converters(self):
         """A change to one signature affects the group, including calls with unpacked arguments."""
-        files = {
-            "parse.py": """from typing import overload
-@overload
-def parse(value: int) -> int: ...
-@overload
-def parse(value: str, base: int = 10) -> int: ...
-def parse(value, base=10):
-    return value if isinstance(value, int) else int(value, base)
-""",
-            "app.py": """from parse import parse
-def whole(): return parse(7)
-def binary(): return parse("101", 2)
-def invoke(args, opts): return parse(*args, **opts)
-def choose(): return parse
-""",
-        }
         target = "parse.parse"
-        result = self.edit(
-            files, "parse.py", "value: str", "value: str | bytes", target, outline=["parse.py"]
-        )
+        result = self.edit_scenario("python/overloaded_converters", target, outline=["parse.py"])
         self.assertEqual(result.diff["candidates"], [target])
         (group,) = [u for u in result.outlines["parse.py"]["units"] if u["name"] == "parse"]
         self.assertEqual(len(group["overloads"]), 2)
@@ -698,24 +499,8 @@ def choose(): return parse
 
     def test_overloaded_bound_result(self):
         """An overload returning the selected type keeps a chained method in the review set."""
-        files = {
-            "factory.py": """from typing import overload
-class Fast:
-    def run(self): return 1
-class Safe:
-    def run(self): return 0
-@overload
-def worker(kind: int) -> Fast: ...
-@overload
-def worker(kind: str) -> Safe: ...
-def worker(kind): return Fast() if isinstance(kind, int) else Safe()
-""",
-            "app.py": """from factory import worker
-def apply(kind: int | str): return worker(kind).run()
-""",
-        }
         target = "factory.Fast.run"
-        result = self.edit(files, "factory.py", "return 1", "return 2", target)
+        result = self.edit_scenario("python/overloaded_bound_result", target)
         self.assert_calls(result, target, [("app.apply", "reaches")])
 
     def test_callback_uses_comprehension_variable(self):
@@ -788,26 +573,8 @@ def default(): return Formatter()
 
     def test_overridden_accessors(self):
         """An overriding setter inherits the base setter's promise."""
-        files = {
-            "model.py": """class Meter:
-    @property
-    def value(self) -> int: return self._value
-    @value.setter
-    def value(self, n: int): self._value = n
-class Gauge(Meter):
-    @property
-    def value(self) -> int: return abs(self._value)
-    @value.setter
-    def value(self, n: int): self._value = abs(n)
-""",
-            "app.py": """from model import Meter, Gauge
-def poll(m: Meter): return m.value
-def zero(m: Meter): m.value = 0
-def calibrate(g: Gauge): g.value = 1
-""",
-        }
         getter, setter = "model.Gauge.value", "model.Gauge.value#2"
-        result = self.edit(files, "model.py", "abs(n)", "max(0, n)", getter, setter)
+        result = self.edit_scenario("python/overridden_accessors", getter, setter)
         self.assertEqual(
             result.obligations(),
             {(getter, "model.Meter.value"), (setter, "model.Meter.value#2")},
@@ -862,25 +629,8 @@ def collect(row: Draft, rows: list[Product]):
 
     def test_overload_accepting_a_functor(self):
         """A hand-over to a callback parameter can appear only in an overload signature."""
-        files = {
-            "engine.py": """from typing import Protocol, overload
-class Check(Protocol):
-    def __call__(self, n: int) -> bool: ...
-@overload
-def accept(check: Check, n: int) -> bool: ...
-@overload
-def accept(check: None, n: int) -> None: ...
-def accept(check, n):
-    if check is not None: return check(n)
-""",
-            "app.py": """from engine import accept
-class Positive:
-    def __call__(self, n: int) -> bool: return n > 0
-def keep(n: int): return accept(Positive(), n)
-""",
-        }
         target = "app.Positive.__call__"
-        result = self.edit(files, "app.py", "n > 0", "n >= 0", target)
+        result = self.edit_scenario("python/overload_accepting_a_functor", target)
         self.assertIn((target, "engine.Check.__call__"), result.obligations())
         self.assertIn("app.keep", result.answers(target, kind="select"))
 
@@ -915,45 +665,8 @@ def initialize(): return configure(debug=Plain())
 
     def test_three_level_nonlocal_and_order(self):
         """Three-level nonlocal resolves to the declaring outer function even when written after."""
-        files = {
-            "shapes.py": """class Circle:
-    def draw(self): return 1
-class Square:
-    def draw(self): return 2
-""",
-            "app.py": """from shapes import Circle, Square
-def outer_late():
-    def mid():
-        def inner():
-            nonlocal x
-            x = Circle()
-        inner()
-    x = Square()
-    mid()
-    return x.draw()
-def outer_passthrough():
-    def mid():
-        nonlocal x
-        def inner():
-            nonlocal x
-            x = Circle()
-        inner()
-    x = Square()
-    mid()
-    return x.draw()
-def outer_walrus(items: list[Circle]):
-    def mid():
-        def inner():
-            nonlocal x
-            return [x for item in items if (x := item)]
-        inner()
-    x = Square()
-    mid()
-    return x.draw()
-""",
-        }
         circle, square = "shapes.Circle.draw", "shapes.Square.draw"
-        result = self.edit(files, "shapes.py", "return 1", "return 10", circle, square)
+        result = self.edit_scenario("python/three_level_nonlocal_and_order", circle, square)
         self.assertEqual(
             result.answers(circle, kind="call"),
             {
@@ -973,84 +686,8 @@ def outer_walrus(items: list[Circle]):
 
     def test_property_decorators_and_custom_setter_suffix(self):
         """Cached properties and functional setters act as accessors; custom .setter does not."""
-        files = {
-            "base.py": """class BaseProp:
-    @property
-    def item(self) -> int: return 1
-""",
-            "shapes.py": """class Circle:
-    def draw(self): return 1
-""",
-            "app.py": """import builtins
-from builtins import property as prop
-import functools as ft
-from functools import cached_property as cp
-from typing import Protocol
-from base import BaseProp
-from shapes import Circle
-
-class HasItem(Protocol):
-    @property
-    def item(self) -> Circle: ...
-
-class CachedDirect:
-    @ft.cached_property
-    def item(self) -> Circle: return Circle()
-
-class CachedAlias:
-    @cp
-    def item(self) -> Circle: return Circle()
-
-class AliasedProp:
-    @prop
-    def item(self) -> Circle: return Circle()
-
-class BuiltinProp:
-    @builtins.property
-    def item(self) -> Circle: return Circle()
-
-class FunctionalBox:
-    def _get(self) -> Circle: return Circle()
-    item = prop(_get)
-    @item.setter
-    def item(self, value: Circle): pass
-
-class SubProp(BaseProp):
-    @BaseProp.item.setter
-    def item(self, value: int): pass
-
-class Router:
-    def setter(self, fn): return fn
-
-router = Router()
-
-class App:
-    @router.setter
-    def handle(self): return 1
-    @router.setter
-    def setter(self): return 2
-
-def read_cached(a: CachedDirect, b: CachedAlias, c: AliasedProp, d: BuiltinProp):
-    return a.item.draw(), b.item.draw(), c.item.draw(), d.item.draw()
-
-def read_proto(h: HasItem):
-    return h.item
-
-def write_func(f: FunctionalBox):
-    f.item = Circle()
-
-def write_sub(s: SubProp):
-    s.item = 2
-
-def run_app(a: App):
-    return a.handle(), a.setter()
-""",
-        }
-        result = self.edit(
-            files,
-            "shapes.py",
-            "return 1",
-            "return 2",
+        result = self.edit_scenario(
+            "python/property_decorators_and_custom_setter_suffix",
             "shapes.Circle.draw",
             "app.FunctionalBox.item",
             "app.SubProp.item",
@@ -1099,42 +736,14 @@ def run_app(a: App):
 
     def test_dynamic_lookup_patch_object_and_operator_helpers(self):
         """Aliased/kwarg patch.object and operator methodcaller/attrgetter record lookups."""
-        files = {
-            "shapes.py": """class Circle:
-    title = "circle"
-    def draw(self): return 1
-""",
-            "app.py": """import operator as op
-from operator import attrgetter as ag, methodcaller as mc
-from unittest.mock import patch as p
-from shapes import Circle
-
-def static_lookups(c: Circle, key: str):
-    with p.object(Circle, "draw"):
-        pass
-    with p.object(Circle, attribute="draw"):
-        pass
-    op.methodcaller("draw")(c)
-    mc("draw")(c)
-    ag("title")(c)
-    op.attrgetter("nested.draw")(c)
-
-def dynamic_lookups(c: Circle, attr_name: str):
-    with p.object(Circle, attr_name):
-        pass
-    with p.object(Circle, attribute=attr_name):
-        pass
-    mc(attr_name)(c)
-    ag(attr_name)(c)
-""",
-        }
-        result = self.edit(files, "shapes.py", "return 1", "return 2", "shapes.Circle.draw")
+        files = load_scenario("python/dynamic_lookup_patch_object_and_operator_helpers/before")
+        result = self.edit_scenario(
+            "python/dynamic_lookup_patch_object_and_operator_helpers", "shapes.Circle.draw"
+        )
         lookups = result.sites("shapes.Circle.draw", owner="app.static_lookups", kind="lookup")
         self.assertEqual(len(lookups), 5)
         self.assertTrue(all(s["answer"] == "unknown" for s in lookups))
-        dyn_lints = [
-            d for d in result.lint["diagnostics"] if d["kind"] == "dynamic_lookup"
-        ]
+        dyn_lints = [d for d in result.lint["diagnostics"] if d["kind"] == "dynamic_lookup"]
         self.assertEqual(len(dyn_lints), 4)
         static_start = files["app.py"].index("def static_lookups")
         dyn_start = files["app.py"].index("def dynamic_lookups")
@@ -1143,87 +752,15 @@ def dynamic_lookups(c: Circle, attr_name: str):
 
     def test_python_soundness_and_edge_regressions(self):
         """Cover match-or, mocker.patch.object, cross-file compat, setters, receivers, walrus."""
-        files = {
-            "compat.py": "from functools import cached_property\nfrom typing import cast\n",
-            "shapes.py": """class Circle:
-    def draw(self): return 1
-class Square:
-    def draw(self): return 2
-class Box:
-    def __init__(self, item): self.item = item
-DEFAULT_SHAPE = Square()
-""",
-            "api.py": """class Handler:
-    def setter(self, fn): return fn
-handler = Handler()
-""",
-            "app.py": """from compat import cached_property, cast
-import shapes
-from shapes import Circle, Square, Box
-import api
-
-def match_or_soundness(b: Box):
-    match b:
-        case Box(item=(Circle() | shapes.DEFAULT_SHAPE) as c):
-            c.draw()
-
-def pytest_mocker(mocker):
-    mocker.patch.object(Circle, "draw")
-
-def cross_file_cast(x):
-    cast(Circle, x).draw()
-    cast(val=x, typ=Circle).draw()
-
-def late_typing_cast(x):
-    y = t.cast(Circle, x)
-    return y.draw()
-
-def empty_star_and_walrus():
-    first, *mid, last = (Square(), Circle())
-    z = Square()
-    (z := Circle()).draw()
-    return first, mid, last, z
-
-class Base:
-    @property
-    def item(self) -> Circle: return Circle()
-
-class MidBase(Base):
-    pass
-
-class Child(MidBase):
-    @MidBase.item.setter
-    def item(self, v: Circle) -> None: pass
-
-    @cached_property
-    def cached(self) -> Circle: return Circle()
-
-    @api.handler.setter
-    def not_a_setter(self) -> None: pass
-
-    def set_val(self: "Child"):
-        self.val = Circle()
-
-    @classmethod
-    def configure(cls: type["Child"]):
-        cls.shared = Circle()
-
-def use_child(c: Child):
-    c.cached.draw()
-    c.val.draw()
-    c.shared.draw()
-
-import typing as t
-""",
-        }
-        result = self.edit(files, "shapes.py", "return 2", "return 3", "shapes.Square.draw")
+        result = self.edit_scenario(
+            "python/python_soundness_and_edge_regressions", "shapes.Square.draw"
+        )
         # `(Circle() | DEFAULT_SHAPE) as c` must NOT falsely rule out Square.draw!
         match_hits = result.sites("shapes.Square.draw", owner="app.match_or_soundness")
         self.assertEqual([s["answer"] for s in match_hits], ["unknown"])
 
-        circle = self.compare(
-            files,
-            {"shapes.py": files["shapes.py"].replace("return 1", "return 9")},
+        circle = self.compare_scenario(
+            "python/python_soundness_and_edge_regressions_2",
             ["shapes.Circle.draw"],
             outline=["app.py"],
         )
@@ -1260,9 +797,7 @@ import typing as t
             ["reaches", "reaches", "reaches"],
         )
         # `@MidBase.item.setter` is a setter (`set`), `@api.handler.setter` stays `method`.
-        outline = {
-            (u["name"], u["kind"]) for u in circle.outlines["app.py"]["units"]
-        }
+        outline = {(u["name"], u["kind"]) for u in circle.outlines["app.py"]["units"]}
         self.assertIn(("Child.item", "set"), outline)
         self.assertIn(("Child.cached", "get"), outline)
         self.assertIn(("Child.not_a_setter", "method"), outline)

@@ -1,0 +1,7 @@
+ok:
+  _target_: app.run
+cycle: &c
+  next: *c
+bad_merge:
+  <<: 123
+  _target_: app.run

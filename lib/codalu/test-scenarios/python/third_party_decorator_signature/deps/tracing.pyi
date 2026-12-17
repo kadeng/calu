@@ -1,0 +1,3 @@
+from typing import Callable, TypeVar
+R = TypeVar("R")
+def traced(fn: Callable[..., R]) -> Callable[..., R]: ...

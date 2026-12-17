@@ -1,0 +1,1 @@
+export function record(text:string) { return text }

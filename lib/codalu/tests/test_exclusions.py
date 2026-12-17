@@ -19,19 +19,10 @@ class StructuralDispatch(Scenario):
 
     def test_dataclass_keeps_the_last_witness(self):
         """Removing a direct call leaves the transfer through Frame's generated initializer."""
-        after = (
-            DRAWABLE
-            + """from dataclasses import dataclass
-@dataclass
-class Frame:
-    item: Drawable
-def show(d: Drawable): d.draw()
-def render(f: Frame): f.item.draw()
-def main(): render(Frame(Circle()))
-"""
-        )
         target = "m.Circle.draw"
-        r = self.compare({"m.py": after + "show(Circle())\n"}, {"m.py": after}, [target])
+        r = self.compare_scenario(
+            "cross-language/exclusions_dataclass_keeps_the_last_witness", [target]
+        )
         self.assertEqual(r.diff["removed_obligations"], [])
         for old, count in [(True, 2), (False, 1)]:
             (obligation,) = r.bindings[old]["obligations"]
@@ -48,21 +39,10 @@ def main(): render(Frame(Circle()))
 
         An excluded field mustn't consume the first positional argument.
         """
-        common = (
-            DRAWABLE
-            + """from dataclasses import dataclass as record, field
-@record
-class Base:
-    unused: int = field(init=False)
-    name: str
-@record
-class Frame(Base):
-"""
-        )
-        before = common + "    item: Drawable = field(kw_only=True)\nFrame('a', item=Circle())\n"
-        after = common + "    item: Drawable = field(default_factory=Circle)\nFrame('a')\n"
         target = "m.Circle.draw"
-        r = self.compare({"m.py": before}, {"m.py": after}, [target])
+        r = self.compare_scenario(
+            "cross-language/exclusions_generated_fields_and_factory", [target]
+        )
         for old in (True, False):
             self.assertEqual(r.obligations(old=old), {(target, "m.Drawable.draw")})
 
@@ -184,34 +164,9 @@ def run(b: Base): return b.check()
 
     def test_null_only_receiver_and_global_nonlocal(self):
         """Null-only field evidence stays unknown; global/nonlocal assignments resolve."""
-        source = """class Mailer:
-    def send(self): return 1
-class Square:
-    def send(self): return 2
-class Job:
-    def __init__(self):
-        self.mail = None
-    def run(self):
-        return self.mail.send()
-def typed_opt(x: Square | None):
-    return x.send()
-_client = None
-def init_global():
-    global _client
-    _client = Mailer()
-def use_global():
-    return _client.send()
-def use_nonlocal():
-    holder = None
-    def init():
-        nonlocal holder
-        holder = Mailer()
-    init()
-    return holder.send()
-"""
         target = "m.Mailer.send"
-        r = self.compare(
-            {"m.py": source}, {"m.py": source.replace("return 1", "return 9")}, [target]
+        r = self.compare_scenario(
+            "cross-language/exclusions_null_only_receiver_and_global_nonlocal", [target]
         )
         self.assertEqual(
             r.answers(target, kind="call"),
@@ -225,21 +180,9 @@ def use_nonlocal():
 
     def test_optional_import(self):
         """An import and its fallback remain candidates through a renamed re-export."""
-        files = {
-            "fast.py": "def save(): pass",
-            "m.py": """try: from fast import save
-except ImportError:
-    def save(): pass
-def run(): save()
-""",
-            "client.py": "from m import save as publish\ndef go(): publish()",
-        }
         local, external = "m.save", "fast.save"
-        r = self.compare(
-            files,
-            {"m.py": files["m.py"].replace("pass", "return 1")},
-            [local, external],
-            gaps={"m.py"},
+        r = self.compare_scenario(
+            "cross-language/exclusions_optional_import", [local, external], gaps={"m.py"}
         )
         for target in (local, external):
             for old in (True, False):

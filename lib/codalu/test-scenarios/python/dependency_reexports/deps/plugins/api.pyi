@@ -1,0 +1,3 @@
+from typing import Protocol
+class Plugin(Protocol):
+    def activate(self): ...

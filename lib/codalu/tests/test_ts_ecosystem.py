@@ -242,18 +242,8 @@ export function read(p:Promise<string>) {
 
     def test_express_handler_reexport(self):
         """Swapping an Express route handler's re-export changes the untouched registration."""
-        files = {
-            "express.d.ts": "export interface Router { post(path:string, handler:()=>void): void }",
-            "disk.ts": "export function save() { return 1 }",
-            "cloud.ts": "export function save() { return 2 }",
-            "storage/index.ts": 'export { save as put } from "../disk.js"',
-            "server.ts": """import type { Router } from "./express"
-import { put as store } from "./storage/index.js"
-export function install(router:Router) { router.post("/write", store) }
-""",
-        }
         a, b = "disk.save", "cloud.save"
-        review = self.change(files, "storage/index.ts", "disk.js", "cloud.js", a, b)
+        review = self.compare_scenario("typescript/express_handler_reexport", [a, b])
         self.assertTrue({a, b}.issubset(review.diff["candidates"]))
         self.assertTrue(any(d["old"] == a and d["new"] == b for d in review.diff["bindings"]))
         for old, chosen, other in ((True, a, b), (False, b, a)):
@@ -267,25 +257,8 @@ export function install(router:Router) { router.post("/write", store) }
 
     def test_observable_pipeline(self):
         """A predicate is passed directly. A conversion runs inside a map callback."""
-        files = {
-            "rxjs.d.ts": """export interface Observable<T> {
-    pipe(...steps: Array<(item:T) => unknown>): Observable<T>
-}
-export declare function filter<T>(fn: (value:T) => boolean): (value:T) => T
-export declare function map<T>(fn: (value:T) => T): (value:T) => T
-""",
-            "clean.ts": """export function valid(x:number) { return x > 0 }
-export function convert(x:number) { return x * 10 }
-""",
-            "stream.ts": """import { Observable, filter, map } from "./rxjs"
-import { valid, convert } from "./clean"
-export function transform(input:Observable<number>) {
-    return input.pipe(filter(valid), map((x:number) => convert(x)))
-}
-""",
-        }
         a, b = "clean.valid", "clean.convert"
-        review = self.change(files, "clean.ts", "x > 0", "x >= 0", a, b)
+        review = self.compare_scenario("typescript/observable_pipeline", [a, b])
         self.assert_calls(review, a, [("stream.transform", "reaches")], kinds=("reference",))
         self.assert_calls(review, a, [])
         self.assert_calls(review, b, [("stream.transform", "reaches")])
@@ -382,17 +355,8 @@ export function Form() { return <Submit onClick={save} /> }
 
     def test_namespaced_component(self):
         """A namespace-qualified JSX tag selects a component in that namespace only."""
-        files = {
-            "edit.tsx": "export function Panel() { return null }",
-            "view.tsx": "export function Panel() { return null }",
-            "page.tsx": """import * as Edit from "./edit"
-import * as View from "./view"
-export function Editor() { return <Edit.Panel /> }
-export function Reader() { return <View.Panel /> }
-""",
-        }
         target = "edit.Panel"
-        review = self.change(files, "edit.tsx", "return null", "return 'edit'", target)
+        review = self.compare_scenario("typescript/namespaced_component", [target])
         self.assertEqual(
             review.answers(target, path="page.tsx"),
             {"page.Editor": "reaches", "page.Reader": "ruled_out"},
@@ -400,38 +364,8 @@ export function Reader() { return <View.Panel /> }
 
     def test_effect_and_cleanup(self):
         """Both setup and cleanup calls count without predicting when React runs them."""
-        files = {
-            "react.d.ts": """export declare function useEffect(
-    effect: () => void | (() => void), dependencies: readonly unknown[]
-): void
-""",
-            "socket.ts": """export class Room {
-    connect(): void {}
-    disconnect(): void {}
-}
-""",
-            "chat.tsx": """import { useEffect } from "./react"
-import type { Room } from "./socket"
-export function Chat({ room }: { room: Room }) {
-    useEffect(() => {
-        room.connect()
-        return () => room.disconnect()
-    }, [room])
-    return null
-}
-export function ChatProps(props: { room: Room }) {
-    useEffect(() => {
-        props.room.connect()
-        return () => props.room.disconnect()
-    }, [props.room])
-    return null
-}
-""",
-        }
         targets = ["socket.Room.connect", "socket.Room.disconnect"]
-        review = self.change(
-            files, "socket.ts", "disconnect(): void {}", "disconnect(): void { return }", *targets
-        )
+        review = self.compare_scenario("typescript/effect_and_cleanup", [*targets])
         for target in targets:
             self.assert_calls(
                 review, target, [("chat.Chat", "reaches"), ("chat.ChatProps", "reaches")]
@@ -439,17 +373,8 @@ export function ChatProps(props: { room: Room }) {
 
     def test_memo_component_reference(self):
         """The file initializer picks the component passed to memo."""
-        files = {
-            "react.d.ts": "export declare function memo<T>(component:T): T",
-            "row.tsx": "export function Row() { return null }",
-            "list.tsx": """import { memo } from "./react"
-import { Row } from "./row"
-export const Cached = memo(Row)
-export function List() { return <Cached /> }
-""",
-        }
         target = "row.Row"
-        review = self.change(files, "row.tsx", "return null", "return 'entry'", target)
+        review = self.compare_scenario("typescript/memo_component_reference", [target])
         self.assert_calls(review, target, [("list", "reaches")], kinds=("reference",))
         self.assert_calls(review, target, [])
 
@@ -530,30 +455,9 @@ class LibraryContracts(Application):
 
     def test_sdk_slot(self):
         """A declaration file can bind an app strategy to a documented SDK interface."""
-        files = {
-            "sdk.d.ts": """export interface Sender {
-    /** Send one message to the selected channel. */
-    send(message:string): void
-}
-export declare function install(sender: Sender): void
-""",
-            "app.ts": """import { install } from "./sdk.js"
-import type { Sender } from "./sdk.js"
-export class Mail { send(message:string) { return message } }
-export class Unused { send(message:string) { return message } }
-export function register() { install(new Mail()) }
-export function dispatch(sender: Sender) { sender.send("go") }
-""",
-        }
         target, other = "app.Mail.send", "app.Unused.send"
-        review = self.change(
-            files,
-            "app.ts",
-            "class Mail { send(message:string) { return message }",
-            "class Mail { send(message:string) { return message.trim() }",
-            target,
-            other,
-            settings={"judgement": ["app.ts"]},
+        review = self.compare_scenario(
+            "typescript/sdk_slot", [target, other], settings={"judgement": ["app.ts"]}
         )
         self.assert_calls(review, target, [("app.dispatch", "covered")])
         self.assert_calls(review, other, [("app.dispatch", "covered")])
@@ -568,22 +472,8 @@ export function dispatch(sender: Sender) { sender.send("go") }
 
     def test_strategy_constructor(self):
         """A constructor parameter property stores a strategy behind its interface."""
-        files = {
-            "tasks.ts": """interface Task {
-    /** Finish this task synchronously. */
-    run(): void
-}
-class Upload { run() { return 1 } }
-class Preview { run() { return 2 } }
-class Queue {
-    constructor(private job: Task) {}
-    tick() { this.job.run() }
-}
-export function makeQueue() { return new Queue(new Upload()) }
-"""
-        }
         a, b = "tasks.Upload.run", "tasks.Preview.run"
-        review = self.change(files, "tasks.ts", "new Upload()", "new Preview()", a, b)
+        review = self.compare_scenario("typescript/strategy_constructor", [a, b])
         for old, chosen, other in ((True, a, b), (False, b, a)):
             self.assert_calls(review, chosen, [("tasks.Queue.tick", "covered")], old=old)
             self.assert_calls(review, other, [("tasks.Queue.tick", "covered")], old=old)
@@ -596,22 +486,8 @@ export function makeQueue() { return new Queue(new Upload()) }
 
     def test_strategy_collection(self):
         """Assigning a strategy array creates the obligation that covers loop dispatch."""
-        files = {
-            "renderer.ts": """interface Filter {
-    /** Return one filtered row. */
-    apply(row:string): string
-}
-class Trim { apply(row:string) { return row.trim() } }
-class Lower { apply(row:string) { return row.toLowerCase() } }
-const filters: Filter[] = [new Trim()]
-export function pipeline(row:string) {
-    for (const step of filters) row = step.apply(row)
-    return row
-}
-"""
-        }
         first, second = "renderer.Trim.apply", "renderer.Lower.apply"
-        review = self.change(files, "renderer.ts", "new Trim()", "new Lower()", first, second)
+        review = self.compare_scenario("typescript/strategy_collection", [first, second])
         for old, chosen, other in ((True, first, second), (False, second, first)):
             self.assert_calls(review, chosen, [("renderer.pipeline", "covered")], old=old)
             self.assert_calls(review, other, [("renderer.pipeline", "covered")], old=old)
@@ -624,21 +500,8 @@ export function pipeline(row:string) {
 
     def test_reexported_strategy_choice(self):
         """A re-export alone can change which implementation owes a method contract."""
-        files = {
-            "disk.ts": "export class Store { write() { return 1 } }",
-            "cloud.ts": "export class Store { write() { return 2 } }",
-            "provider.ts": 'export { Store } from "./disk"',
-            "app.ts": """import { Store } from "./provider"
-interface Writer {
-    /** Persist the message. */
-    write(): number
-}
-function flush(out: Writer) { return out.write() }
-export function backup() { return flush(new Store()) }
-""",
-        }
         a, b = "disk.Store.write", "cloud.Store.write"
-        review = self.change(files, "provider.ts", "disk", "cloud", a, b)
+        review = self.compare_scenario("typescript/reexported_strategy_choice", [a, b])
         self.assertTrue({"disk.Store", "cloud.Store"}.issubset(review.diff["candidates"]))
         for old, chosen, other in ((True, a, b), (False, b, a)):
             compat = {
@@ -652,52 +515,16 @@ export function backup() { return flush(new Store()) }
 
     def test_factory_result_from_declaration(self):
         """A library's declared return can reach an app method through another module."""
-        files = {
-            "model.ts": """export class Account { refresh() { return 1 } }
-export class Session { refresh() { return 2 } }
-""",
-            "client.d.ts": """import type { Account, Session } from "./model"
-export declare function getAccount(): Account
-export declare function getSession(): Session
-""",
-            "app.ts": """import { getAccount, getSession } from "./client"
-export function refreshAccount() { return getAccount().refresh() }
-export function refreshSession() { return getSession().refresh() }
-""",
-        }
         target = "model.Session.refresh"
-        review = self.change(files, "model.ts", "return 2", "return 3", target)
+        review = self.compare_scenario("typescript/factory_result_from_declaration", [target])
         self.assert_calls(
             review, target, [("app.refreshAccount", "ruled_out"), ("app.refreshSession", "reaches")]
         )
 
     def test_arrow_class_fields_and_static_methods(self):
         """Treat arrow fields as bound methods and exclude static methods from interfaces."""
-        source = """export interface Closeable {
-    /** Close this handle. */
-    close(): void
-}
-export class Base {
-    close(): void {}
-}
-export class Handle extends Base implements Closeable {
-    helper(): void {}
-    close = () => { this.helper() }
-}
-export class StructuralHandle {
-    close = () => {}
-}
-export class StaticOnly {
-    static close(): void {}
-}
-export function finish(c: Closeable): void { c.close() }
-export function viaSub(h: Handle): void { h.close() }
-export function viaStatic(): void { StaticOnly.close() }
-"""
-        edited = source.replace("helper(): void {}", "helper(): void { return }")
-        review = self.compare(
-            {"app.ts": source},
-            {"app.ts": edited},
+        review = self.compare_scenario(
+            "typescript/arrow_class_fields_and_static_methods",
             [
                 "app.Base.close",
                 "app.Handle.close",
@@ -757,47 +584,8 @@ export function viaStatic(): void { StaticOnly.close() }
 
     def test_commonjs_exports_and_require_aliases(self):
         """Track CommonJS module.exports, exports.x, export =, and destructured require aliases."""
-        files = {
-            "store.cjs": """function save() {}
-function drop() {}
-module.exports = { save, remove: drop }
-""",
-            "props.cjs": """exports.ping = function() {}
-""",
-            "solo.cjs": """function solo() {}
-module.exports = solo
-""",
-            "compat.ts": """export = class Client {
-    run(): void {}
-}
-""",
-            "app.cjs": """const { save: renamedSave } = require("./store")
-const { remove } = require("./store")
-const props = require("./props")
-const runSolo = require("./solo")
-function callRenamed() { renamedSave() }
-function callAlias() { remove() }
-function callProp() { props.ping() }
-function callSolo() { runSolo() }
-function shadowed(require) {
-    const { save } = require("./store")
-    return save()
-}
-module.exports = { callRenamed, callAlias, callProp, callSolo, shadowed }
-""",
-            "ts_app.ts": """import Client = require("./compat")
-export function exec(): void { new Client().run() }
-""",
-        }
         targets = ["store.save", "store.drop", "props.ping", "solo.solo", "compat.Client.run"]
-        edited_store = files["store.cjs"].replace(
-            "function save() {}", "function save() { return 1 }"
-        )
-        review = self.compare(
-            files,
-            {"store.cjs": edited_store},
-            targets,
-        )
+        review = self.compare_scenario("typescript/commonjs_exports_and_require_aliases", targets)
         self.assert_calls(
             review,
             "store.save",
@@ -814,51 +602,8 @@ export function exec(): void { new Client().run() }
 
     def test_destructuring_params_locals_loops_and_assign(self):
         """Destructured object/array bindings resolve methods and emit member reads."""
-        files = {
-            "ns.ts": "export function save() {}\nexport function ignore() {}",
-            "app.ts": """import * as ns from "./ns"
-export interface Closeable {
-    /** Close resource. */
-    close(): void
-}
-export class File implements Closeable {
-    close(): void {}
-}
-export class Other {
-    close(): void {}
-}
-export function viaParam({ close }: Closeable): void { close() }
-export function viaRenamed({ close: shut }: File): void { shut() }
-export function viaLocal(f: File): void {
-    const { close } = f
-    close()
-}
-export function viaLoop(files: File[]): void {
-    for (const { close } of files) close()
-}
-export function viaArray(pair: [File, Other]): void {
-    const [first] = pair
-    first.close()
-}
-export function viaAssign(f: File): void {
-    let close = () => {}
-    ({ close } = f)
-    close()
-}
-export function viaNs(): void {
-    const { save: s } = ns
-    s()
-}
-export function negative({ close }: Other): void { close() }
-""",
-        }
-        edited_app = files["app.ts"].replace(
-            "close(): void {}\n}", "close(): void { return }\n}", 1
-        )
-        review = self.compare(
-            files,
-            {"app.ts": edited_app},
-            ["app.File.close", "ns.save"],
+        review = self.compare_scenario(
+            "typescript/destructuring_params_locals_loops_and_assign", ["app.File.close", "ns.save"]
         )
         self.assert_calls(
             review,
@@ -883,65 +628,8 @@ export function negative({ close }: Other): void { close() }
 
     def test_ts_ir_and_ast_regressions(self):
         """Cover shadowed re-exports, static accessors, block scopes, CJS chains, and TS writes."""
-        files = {
-            "other.ts": "export function run(): number { return 1 }\n",
-            "mid.ts": """function run(): number { return 2 }
-export { run } from "./other"
-export function localCall(): number { return run() }
-""",
-            "consumer.ts": """import * as mid from "./mid"
-export function extCall(): number { return mid.run() }
-""",
-            "blocks.ts": """export class Circle { draw(): void {} }
-export class Square { draw(): void {} }
-export interface Props { room: Circle }
-export function testScopes(flag: boolean, props: Props): void {
-    const t = new Circle()
-    if (flag) {
-        let t = new Square()
-        t.draw()
-    }
-    t.draw()
-    const { room }: { room: Circle } = props
-    room.draw()
-}
-""",
-            "comments.ts": """export interface Named {
-    /** Name. */
-    name(): string
-}
-// do not export
-// codalu: implements Named
-class Hidden {
-    name(): string { return "x" }
-}
-export function useHidden(h: Hidden): string { return h.name() }
-""",
-            "accessors.ts": """export class Cfg {
-    static get mode(): string { return "a" }
-    static set mode(_v: string) {}
-    val: number = 0
-}
-export function mutate(c: Cfg): void {
-    c.val! = 1
-}
-""",
-            "leaf.cjs": """function leafFn() { return 1 }
-function helperFn() { return 2 }
-module.exports = leafFn
-module.exports.helper = helperFn
-""",
-            "chain.cjs": """module.exports = require("./leaf")
-""",
-            "cjs_use.cjs": """const leaf = require("./chain")
-function runLeaf() { return leaf() }
-function runHelper() { return leaf.helper() }
-module.exports = { runLeaf, runHelper }
-""",
-        }
-        review = self.compare(
-            files,
-            {"other.ts": "export function run(): number { return 3 }\n"},
+        review = self.compare_scenario(
+            "typescript/ts_ir_and_ast_regressions",
             [
                 "other.run",
                 "mid.run",
@@ -981,9 +669,7 @@ module.exports = { runLeaf, runHelper }
         obs = review.obligations()
         self.assertIn(("comments.Hidden.name", "comments.Named.name"), obs)
         # `static get mode` / `static set mode` preserve accessor kinds; `c.val! = 1` emits Write.
-        outline = {
-            (u["name"], u["kind"]) for u in review.outlines["accessors.ts"]["units"]
-        }
+        outline = {(u["name"], u["kind"]) for u in review.outlines["accessors.ts"]["units"]}
         self.assertIn(("Cfg.mode", "get"), outline)
         self.assertIn(("Cfg.mode#2", "set"), outline)
         # Chained CJS `module.exports = require("./leaf")` + callable with attached `.helper`.

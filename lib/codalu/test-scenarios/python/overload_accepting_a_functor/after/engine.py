@@ -1,0 +1,9 @@
+from typing import Protocol, overload
+class Check(Protocol):
+    def __call__(self, n: int) -> bool: ...
+@overload
+def accept(check: Check, n: int) -> bool: ...
+@overload
+def accept(check: None, n: int) -> None: ...
+def accept(check, n):
+    if check is not None: return check(n)

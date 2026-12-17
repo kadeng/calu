@@ -47,15 +47,9 @@ class Layout(Scenario):
         The temporary workers run outside this fixture's root. Neither the
         import nor the caller should depend on their working directory.
         """
-        files = {
-            "src/main.py": "from vendor import Base\nclass Local(Base):\n    def run(self): pass",
-            "tests/client.py": "from main import Local\ndef check(x: Local): x.run()",
-            "stubs/vendor.pyi": "class Base:\n    def run(self): ...",
-        }
         target = "main.Local.run"
-        r = self.compare(
-            files,
-            {"src/main.py": files["src/main.py"].replace("pass", "return 1")},
+        r = self.compare_scenario(
+            "config/checkout_relative_options",
             [target],
             settings={
                 "analysis": ["src", "tests"],
@@ -112,11 +106,6 @@ class Layout(Scenario):
 
     def test_ambiguous_dependency(self):
         """Two declared providers produce a gap instead of a directory-order choice."""
-        files = {
-            "left/src/log.py": "def record(): return 'a'",
-            "right/src/log.py": "def record(): return 'b'",
-            "app/src/main.py": "from log import record\ndef run(): record()",
-        }
         settings = {
             "projects": [
                 project("right"),
@@ -124,9 +113,8 @@ class Layout(Scenario):
                 project("app", depends_on=["right", "left"]),
             ]
         }
-        r = self.compare(
-            files,
-            {"left/src/log.py": "def record(): return 'c'"},
+        r = self.compare_scenario(
+            "cross-language/ambiguous_dependency",
             ["left::log.record", "right::log.record"],
             settings=settings,
             gaps=["app/src/main.py"],
@@ -136,15 +124,9 @@ class Layout(Scenario):
 
     def test_package_and_test_roots(self):
         """A test imports through the project's package initializer and source root."""
-        files = {
-            "api/src/shop/__init__.py": "from .backend import upload",
-            "api/src/shop/backend.py": "def upload(): pass",
-            "api/tests/check.py": "from shop import upload\ndef check(): upload()",
-        }
         target = "api::shop.backend.upload"
-        r = self.compare(
-            files,
-            {"api/src/shop/backend.py": "def upload(): return 1"},
+        r = self.compare_scenario(
+            "cross-language/package_and_test_roots",
             [target],
             settings={"projects": [project("api")], "judgement": ["api/tests"]},
         )
@@ -176,26 +158,10 @@ class Layout(Scenario):
         The binary declares its own function with that spelling. Every
         qualified call must still follow the right import or crate root.
         """
-        files = {
-            "file-io/src/lib.rs": "mod load; pub use load::{load, Options};",
-            "file-io/src/load.rs": "pub struct Options; pub fn load() {}",
-            "file-io/src/main.rs": """
-use file_io::load as read;
-fn load() {}
-fn main() { read(); crate::load(); }
-""",
-            "file-io/tests/load.rs": "use file_io::load; fn check() { load(); }",
-            "app/src/lib.rs": """
-use file_io::{load as fetch, Options};
-fn run() { fetch(); file_io::load(); }
-""",
-            "other/src/lib.rs": "fn run() { file_io::load(); }",
-        }
         target = "file-io::crate.load.load"
         binary = "file-io::binary.load"
-        r = self.compare(
-            files,
-            {"file-io/src/load.rs": files["file-io/src/load.rs"].replace("{}", "{ return; }")},
+        r = self.compare_scenario(
+            "cross-language/rust_workspace",
             [target, binary],
             settings={
                 "projects": [
@@ -223,18 +189,10 @@ fn run() { fetch(); file_io::load(); }
 
     def test_nested_rust_reexport(self):
         """Resolve a bare child import relative to mod.rs before looking at the crate root."""
-        files = {
-            "io/src/lib.rs": "mod join; pub mod reports;",
-            "io/src/join.rs": "pub fn merge() {}",
-            "io/src/reports/mod.rs": "mod join; pub use join::merge;",
-            "io/src/reports/join.rs": "pub fn merge() {}",
-            "io/tests/check.rs": "use io::reports::merge; fn test() { merge(); }",
-        }
         target = "io::crate.reports.join.merge"
         top = "io::crate.join.merge"
-        r = self.compare(
-            files,
-            {"io/src/reports/mod.rs": "mod join; pub use crate::join::merge;"},
+        r = self.compare_scenario(
+            "cross-language/nested_rust_reexport",
             [target, top],
             settings={"projects": [project("io")]},
         )
@@ -287,17 +245,8 @@ fn run() { fetch(); file_io::load(); }
         same import paths in all four versions of the temporary checkout.
         """
         target = "lib::app.run"
-        files = {
-            "lib/src/app.py": "def run(): pass",
-            "app/src/conf.yml": "task: {_target_: app:run}",
-            "app/src/client.py": 'def entry(app): return "app:run"',
-            "app/src/style.ts": 'export function entry(app: string) { return "app:run" }',
-            "other/src/app.py": "def run(): pass",
-            "other/src/conf.yml": "task: {_target_: app.run}",
-        }
-        result = self.compare(
-            files,
-            {"lib/src/app.py": "def run(): return 1"},
+        result = self.compare_scenario(
+            "config/text_names",
             [target],
             settings={
                 "projects": [project("app", depends_on=["lib"]), project("lib"), project("other")]
@@ -310,30 +259,10 @@ fn run() { fetch(); file_io::load(); }
 
     def test_project_library_contracts(self):
         """Recognize library idioms after qualifying the stub with a project name."""
-        source = """from torch.nn import Module
-from contextlib import closing as managed
-from copy import copy as clone
-class Model(Module):
-    def forward(self, x): return x
-    def close(self): pass
-def predict(m: Model, x):
-    other = clone(m)
-    with managed(other):
-        return other(x)
-"""
         forward = "app::main.Model.forward"
         close = "app::main.Model.close"
-        files = {
-            "app/src/main.py": source,
-            "app/stubs/torch/nn/__init__.pyi": (
-                "class Module:\n    def forward(self, x): ...\n    def __call__(self, *args): ..."
-            ),
-            "app/stubs/contextlib.pyi": "def closing(obj): ...",
-            "app/stubs/copy.pyi": "def copy(obj): ...",
-        }
-        result = self.compare(
-            files,
-            {"app/src/main.py": source.replace("return x", "return x + 1")},
+        result = self.compare_scenario(
+            "cross-language/project_library_contracts",
             [forward, close],
             settings={"projects": [project("app", search_roots=["stubs"])]},
         )
@@ -381,18 +310,10 @@ def predict(m: Model, x):
 
     def test_imported_submodule_changes(self):
         """Switching the imported submodule must invalidate links even if both bind vendor."""
-        app = "import vendor.first\ndef show(): vendor.first.run()"
-        files = {
-            "app/src/main.py": app,
-            "app/stubs/vendor/__init__.pyi": "",
-            "app/stubs/vendor/first.pyi": "def run(): ...",
-            "app/stubs/vendor/second.pyi": "def run(): ...",
-        }
         original = "app::vendor.first.run"
         replacement = "app::vendor.second.run"
-        result = self.compare(
-            files,
-            {"app/src/main.py": app.replace("first", "second")},
+        result = self.compare_scenario(
+            "cross-language/imported_submodule_changes",
             [original, replacement],
             settings={"projects": [project("app", search_roots=["stubs"])]},
         )
@@ -475,8 +396,7 @@ def predict(m: Model, x):
         """Restore external submodule and lazy re-export dependencies in overlays."""
         stubs = {
             "stubs/vendor/__init__.pyi": (
-                "from ._a import BaseA as BaseA\n"
-                "from ._b import BaseB as BaseB\n"
+                "from ._a import BaseA as BaseA\nfrom ._b import BaseB as BaseB\n"
             ),
             "stubs/vendor/_a.pyi": "class BaseA:\n    def fa(self) -> None: ...\n",
             "stubs/vendor/_b.pyi": "class BaseB:\n    def fb(self) -> None: ...\n",
@@ -485,9 +405,7 @@ def predict(m: Model, x):
         before = {
             **stubs,
             "app.py": (
-                "import vendor\n"
-                "class LocalA(vendor.BaseA):\n"
-                "    def fa(self) -> None: pass\n"
+                "import vendor\nclass LocalA(vendor.BaseA):\n    def fa(self) -> None: pass\n"
             ),
         }
         edited = {
@@ -515,21 +433,7 @@ def predict(m: Model, x):
 
     def test_overlay_ts_value_aliases(self):
         """Restore TypeScript value_aliases re-exports incrementally in overlay views."""
-        ts_before = {
-            "impl.ts": "export function run(): number { return 1; }\n",
-            "barrel.ts": "export const go = 0;\n",
-            "main.ts": (
-                "import { go } from './barrel';\n"
-                "export function invoke(): number { return go(); }\n"
-            ),
-        }
-        ts_edited = {
-            "barrel.ts": (
-                "import { run } from './impl';\n"
-                "export const go = run;\n"
-            )
-        }
-        ts_rev = self.compare(ts_before, ts_edited, ["impl.run"])
+        ts_rev = self.compare_scenario("cross-language/overlay_ts_value_aliases", ["impl.run"])
         self.assertEqual(
             sorted((s["owner"], s["kind"], s["answer"]) for s in ts_rev.sites("impl.run")),
             [
@@ -569,18 +473,8 @@ def predict(m: Model, x):
 
     def test_rust_ambiguous_path_mount_emits_gap(self):
         """Emit an explicit coverage gap when one #[path] file with super:: has two parents."""
-        files = {
-            "src/lib.rs": (
-                '#[path = "shared.rs"]\nmod a;\n'
-                "mod sub;\n"
-                "pub fn top() {}\n"
-            ),
-            "src/sub.rs": '#[path = "shared.rs"]\nmod b;\npub fn top() {}\n',
-            "src/shared.rs": "pub fn go() { super::top(); }\n",
-        }
-        r = self.compare(
-            files,
-            {"src/lib.rs": files["src/lib.rs"] + "pub fn extra() {}\n"},
+        r = self.compare_scenario(
+            "cross-language/rust_ambiguous_path_mount_emits_gap",
             ["crate.top"],
             gaps={"src/shared.rs": "ambiguous Rust module mount"},
         )
@@ -588,16 +482,8 @@ def predict(m: Model, x):
 
     def test_exclude_globs(self):
         """Apply glob patterns in exclude across both directory scans and overlay validation."""
-        files = {
-            "src/real.py": "def save(): return 1\n",
-            "src/caller.py": "from src.real import save\ndef run(): return save()\n",
-            "src/foo.gen.py": "from src.real import save\ndef gen(): return save()\n",
-            "web/node_modules/pkg.py": "from src.real import save\ndef nm(): return save()\n",
-            "packages/core/build/out.py": "def broken(\n",
-        }
-        r = self.compare(
-            files,
-            {"src/real.py": "def save(): return 2\n"},
+        r = self.compare_scenario(
+            "config/exclude_globs",
             ["src.real.save"],
             settings={"exclude": ["*.gen.py", "**/node_modules", "packages/*/build"]},
         )
@@ -660,9 +546,7 @@ def predict(m: Model, x):
                     self.assertIn("src/ext_dir", by_path)
                     self.assertNotIn("skip/excluded_link.py", by_path)
                     self.assertNotIn("note_link.txt", by_path)
-                    utf8_gap = [
-                        g for p, gs in by_path.items() if "bad_" in p for g in gs
-                    ]
+                    utf8_gap = [g for p, gs in by_path.items() if "bad_" in p for g in gs]
                     self.assertEqual(utf8_gap[0]["cause"], "non-UTF8 path")
                     if chmod_locked:
                         self.assertIn("locked_dir", by_path)
@@ -678,8 +562,7 @@ def predict(m: Model, x):
                         files={"src/real.py": "def run(): return 2\n"},
                     )
                     base_gaps = {
-                        (g["path"], g.get("cause") or g.get("io"))
-                        for g in snap["coverage_gaps"]
+                        (g["path"], g.get("cause") or g.get("io")) for g in snap["coverage_gaps"]
                     }
                     over_gaps = {
                         (g["path"], g.get("cause") or g.get("io"))
@@ -759,8 +642,7 @@ def predict(m: Model, x):
                 "fn bin_helper() {}\nfn main() { bin_helper(); app::helper(); }\n"
             ),
             "app/src/bin/worker/main.rs": (
-                "pub fn worker_only() {}\n"
-                "fn main() { worker_only(); my_lib::A::get(); }\n"
+                "pub fn worker_only() {}\nfn main() { worker_only(); my_lib::A::get(); }\n"
             ),
             "app/src/conf.json": json.dumps(
                 {
@@ -881,10 +763,7 @@ def predict(m: Model, x):
                 "}\n"
             ),
             "src/config.rs": "pub fn load() -> u32 { 1 }\n",
-            "src/main.rs": (
-                "mod cli;\n"
-                "fn main() { let _ = crate::cli::go(); }\n"
-            ),
+            "src/main.rs": ("mod cli;\nfn main() { let _ = crate::cli::go(); }\n"),
             "src/cli.rs": "pub fn go() -> u32 { 2 }\n",
             "src/bin/tool.rs": (
                 '#[path = "../shared.rs"]\n'
@@ -892,11 +771,7 @@ def predict(m: Model, x):
                 "pub fn tool_fn() {}\n"
                 "fn main() { shared::run(); }\n"
             ),
-            "src/shared.rs": (
-                '#[path = "leaf.rs"]\n'
-                "mod leaf;\n"
-                "pub fn run() { leaf::go(); }\n"
-            ),
+            "src/shared.rs": ('#[path = "leaf.rs"]\nmod leaf;\npub fn run() { leaf::go(); }\n'),
             "src/leaf.rs": "pub fn go() { super::super::tool_fn(); crate::tool_fn(); }\n",
             "src/bin/worker/main.rs": "mod sub;\nfn main() {}\n",
             "src/bin/worker/sub/main.rs": "pub fn nested() {}\n",
@@ -905,8 +780,7 @@ def predict(m: Model, x):
             "b.ts": "export function foo(): number { return 1 }\n",
             "a.ts": 'export * from "./b"\nexport function callA(): number { return 0 }\n',
             "use_a.ts": (
-                'import { foo } from "./a"\n'
-                "export function callFoo(): number { return foo() }\n"
+                'import { foo } from "./a"\nexport function callFoo(): number { return foo() }\n'
             ),
         }
         r = self.compare(
@@ -930,8 +804,7 @@ def predict(m: Model, x):
         self.assertEqual(r.sites("binary.cli.go", answer="reaches")[0]["owner"], "binary.main")
         # 2-hop `#[path]` from `bin/tool.rs` resolves `super::super::tool_fn` and `crate::tool_fn`.
         tool_hits = [
-            (s["owner"], s["answer"])
-            for s in r.sites("bin.tool.tool_fn", answer="reaches")
+            (s["owner"], s["answer"]) for s in r.sites("bin.tool.tool_fn", answer="reaches")
         ]
         self.assertEqual(len(tool_hits), 2)
         # Disjoint inline `mod a` / `mod b` `use child::f;` resolve with zero ambiguity gaps.
@@ -963,9 +836,7 @@ def predict(m: Model, x):
             (sym_root / "use.py").write_text("from app import run\ndef go(): return run()\n")
             os.symlink(sym_root / "app.py", sym_root / "link.py")
             v1 = w.call("open", root=sym_dir)
-            self.assertTrue(
-                any(g.get("cause") == "symlink skipped" for g in v1["coverage_gaps"])
-            )
+            self.assertTrue(any(g.get("cause") == "symlink skipped" for g in v1["coverage_gaps"]))
             v2 = w.call(
                 "view",
                 base=v1["view"],

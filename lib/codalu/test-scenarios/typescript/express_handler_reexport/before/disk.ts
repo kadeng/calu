@@ -1,0 +1,1 @@
+export function save() { return 1 }

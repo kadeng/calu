@@ -1,0 +1,1 @@
+def entry(app): return "app:run"

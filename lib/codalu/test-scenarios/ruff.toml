@@ -1,0 +1,5 @@
+# Test scenarios intentionally include unformatted code, unused imports,
+# missing annotations, and deliberate syntax errors for Codalu's test suite.
+# Excluding all files here keeps repo-wide `ruff check .` and
+# `ruff format --check .` clean without editing the parent project's config.
+exclude = ["**"]

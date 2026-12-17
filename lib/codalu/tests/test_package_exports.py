@@ -12,17 +12,9 @@ class PackageExports(Scenario):
 
     def test_missing_forwarding_module(self):
         """A consumed public name in an ordinary module needs a provider too."""
-        before = {
-            "local.py": "def save(): pass",
-            "facade.py": "from local import save as send",
-            "app.py": "from facade import send as publish\ndef run(): publish()",
-        }
         target = "local.save"
-        result = self.compare(
-            before,
-            {"facade.py": "from missing import save as send"},
-            [target],
-            gaps=["facade.py"],
+        result = self.compare_scenario(
+            "python/missing_forwarding_module", [target], gaps=["facade.py"]
         )
         self.assert_calls(result, target, [("app.run", "reaches")], old=True)
         self.assert_calls(result, target, [("app.run", "unknown")])
@@ -49,32 +41,17 @@ class PackageExports(Scenario):
 
     def test_use_through_module(self):
         """An attribute lookup on an imported module also consumes its forwarded name."""
-        result = self.compare(
-            {
-                "local.py": "def save(): pass",
-                "facade.py": "from local import save as send",
-                "app.py": "import facade as api\ndef run(): api.send()",
-            },
-            {"facade.py": "from missing import save as send"},
-            ["local.save"],
-            gaps=["facade.py"],
+        result = self.compare_scenario(
+            "python/use_through_module", ["local.save"], gaps=["facade.py"]
         )
         self.assert_calls(result, "local.save", [("app.run", "reaches")], old=True)
         self.assert_calls(result, "local.save", [("app.run", "unknown")])
 
     def test_repair_missing_forwarded_name(self):
         """The old view keeps its gap even after the new provider supplies the export."""
-        before = {
-            "local.py": "def load(): pass",
-            "facade.py": "from local import save as send",
-            "app.py": "from facade import send as publish\ndef run(): publish()",
-        }
         target = "local.save"
-        result = self.compare(
-            before,
-            {"local.py": "def load(): pass\ndef save(): pass"},
-            [target],
-            gaps=["facade.py"],
+        result = self.compare_scenario(
+            "python/repair_missing_forwarded_name", [target], gaps=["facade.py"]
         )
         self.assert_calls(result, target, [("app.run", "reaches")])
         self.assertEqual(result.bindings[False]["coverage_gaps"], [])
@@ -84,22 +61,8 @@ class PackageExports(Scenario):
 
     def test_conditional_value_reexport(self):
         """Swapping one branch of a value alias changes its possible public destinations."""
-        source = """from store import local, disk, remote
-if flag:
-    send = local
-else:
-    send = disk
-"""
         local, disk, remote = "store.local", "store.disk", "store.remote"
-        result = self.compare(
-            {
-                "store.py": "def local(): pass\ndef disk(): pass\ndef remote(): pass",
-                "facade.py": source,
-                "app.py": "from facade import send as publish\ndef run(): publish()",
-            },
-            {"facade.py": source.replace("send = disk", "send = remote")},
-            [local, disk, remote],
-        )
+        result = self.compare_scenario("python/conditional_value_reexport", [local, disk, remote])
         self.assertTrue({disk, remote} <= set(result.diff["candidates"]))
         self.assertIn({"name": "facade.send", "old": disk, "new": None}, result.diff["bindings"])
         self.assertIn({"name": "app.publish", "old": None, "new": remote}, result.diff["bindings"])
@@ -126,17 +89,9 @@ else:
 
     def test_missing_typescript_reexport(self):
         """Include the barrel and the previous caller when the new file doesn't exist."""
-        before = {
-            "local.ts": "export function save() {}",
-            "barrel.ts": 'export {save as send} from "./local.js"',
-            "app.ts": 'import {send as publish} from "./barrel"; function run() { publish() }',
-        }
         target = "local.save"
-        result = self.compare(
-            before,
-            {"barrel.ts": 'export {save as send} from "./missing.js"'},
-            [target],
-            gaps=["barrel.ts"],
+        result = self.compare_scenario(
+            "typescript/missing_typescript_reexport", [target], gaps=["barrel.ts"]
         )
         self.assert_calls(result, target, [("app.run", "reaches")], old=True)
         self.assert_calls(result, target, [("app.run", "unknown")])
@@ -167,16 +122,7 @@ else:
     def test_lost_star_export(self):
         """Deleting a wildcard provider leaves a gap in the re-exporting module."""
         target = "local.save"
-        result = self.compare(
-            {
-                "local.ts": "export function save() {}",
-                "barrel.ts": 'export * from "./local.js"',
-                "app.ts": 'import {save} from "./barrel"; function run() { save() }',
-            },
-            {"local.ts": None},
-            [target],
-            gaps=["barrel.ts"],
-        )
+        result = self.compare_scenario("typescript/lost_star_export", [target], gaps=["barrel.ts"])
         self.assert_calls(result, target, [("app.run", "reaches")], old=True)
         self.assert_calls(result, target, [("app.run", "unknown")])
         self.assertIn(target, result.diff["candidates"])
@@ -184,32 +130,8 @@ else:
     def test_redirect_save(self):
         """Keep the old and new endpoints, even through a second package or value alias."""
         old, new = "mylib.local.save", "lylib.remote.save"
-        files = {
-            "mylib/local.py": "def save(): return 'local'",
-            "lylib/remote.py": "def save(): return 'remote'",
-            "mylib/__init__.py": "from mylib.local import save",
-            "lylib/__init__.py": "",
-            "facade/__init__.py": "from mylib import save as store",
-            "client.py": """import mylib
-import mylib as disk
-from mylib import save
-from mylib import save as write
-from facade import store as put
-publish = write
-def by_module(): mylib.save()
-def by_alias(): disk.save()
-def bare(): save()
-def renamed(): write()
-def indirect(): put()
-def by_value(): publish()
-def register(): return mylib.save
-""",
-        }
-        result = self.compare(
-            files,
-            {"mylib/__init__.py": "from lylib.remote import save"},
-            [old, new],
-            inspect=["client.indirect"],
+        result = self.compare_scenario(
+            "python/redirect_save", [old, new], inspect=["client.indirect"]
         )
         self.assertEqual([u["id"] for u in result.diff["units"]], ["mylib"])
         self.assertTrue({old, new} <= set(result.diff["candidates"]))
@@ -236,16 +158,7 @@ def register(): return mylib.save
     def test_redirect_relative_module(self):
         """A module swap changes the functions available through the public prefix."""
         left, right = "lib.disk.save", "lib.cloud.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from . import disk as storage",
-                "lib/disk.py": "def save(): pass",
-                "lib/cloud.py": "def save(): pass",
-                "use.py": "from lib import storage as store\ndef backup(): store.save()",
-            },
-            {"lib/__init__.py": "from . import cloud as storage"},
-            [left, right],
-        )
+        result = self.compare_scenario("python/redirect_relative_module", [left, right])
         self.assertTrue({left, right} <= set(result.diff["candidates"]))
         self.assertEqual(result.answers(left, old=True, kind="call"), {"use.backup": "reaches"})
         self.assertEqual(result.answers(right, kind="call"), {"use.backup": "reaches"})
@@ -253,16 +166,7 @@ def register(): return mylib.save
     def test_redirect_class(self):
         """An annotation using an exported class can change the receiver of a method."""
         left, right = "lib.disk.Writer.save", "lib.cloud.Writer.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import Writer",
-                "lib/disk.py": "class Writer:\n    def save(self): pass",
-                "lib/cloud.py": "class Writer:\n    def save(self): pass",
-                "use.py": "from lib import Writer\ndef backup(store: Writer): store.save()",
-            },
-            {"lib/__init__.py": "from .cloud import Writer"},
-            [left, right],
-        )
+        result = self.compare_scenario("python/redirect_class", [left, right])
         self.assertTrue({left, right} <= set(result.diff["candidates"]))
         self.assertEqual(result.answers(left, old=True, kind="call"), {"use.backup": "reaches"})
         self.assertEqual(result.answers(right, kind="call"), {"use.backup": "reaches"})
@@ -270,15 +174,8 @@ def register(): return mylib.save
     def test_unreadable_replacement(self):
         """Keep the old caller pending when a replacement declaration is unavailable."""
         target = "lib.disk.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save",
-                "lib/disk.py": "def save(): pass",
-                "use.py": "from lib import save as put\ndef backup(): put()",
-            },
-            {"lib/__init__.py": "from missing.cloud import save"},
-            [target],
-            gaps=["lib/__init__.py"],
+        result = self.compare_scenario(
+            "python/unreadable_replacement", [target], gaps=["lib/__init__.py"]
         )
         self.assertIn(target, result.diff["candidates"])
         self.assertEqual(result.answers(target, old=True, kind="call"), {"use.backup": "reaches"})
@@ -287,16 +184,8 @@ def register(): return mylib.save
     def test_missing_member_in_existing_module(self):
         """A successful import of the module alone cannot explain a missing export."""
         target = "lib.disk.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save",
-                "lib/disk.py": "def save(): pass",
-                "lib/cloud.py": "def load(): pass",
-                "use.py": "from lib import save as put\ndef backup(): put()",
-            },
-            {"lib/__init__.py": "from .cloud import save"},
-            [target],
-            gaps=["lib/__init__.py"],
+        result = self.compare_scenario(
+            "python/missing_member_in_existing_module", [target], gaps=["lib/__init__.py"]
         )
         gap = next(g for g in result.diff["coverage_gaps"] if g.get("name") == "lib.save")
         self.assertEqual(gap["destination"], "lib.cloud.save")
@@ -307,13 +196,8 @@ def register(): return mylib.save
     def test_export_lost_without_import_edit(self):
         """A named project must notice when the provider stops defining a public name."""
         target = "main::lib.disk.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save, FORMAT",
-                "lib/disk.py": "FORMAT = 'json'\ndef save(): pass",
-                "use.py": "from lib import save\ndef backup(): save()",
-            },
-            {"lib/disk.py": "FORMAT = 'json'\ndef save_as(): pass"},
+        result = self.compare_scenario(
+            "python/export_lost_without_import_edit",
             [target],
             gaps=["lib/__init__.py"],
             settings={"projects": [{"name": "main", "root": "."}]},
@@ -326,31 +210,14 @@ def register(): return mylib.save
     def test_exported_type_alias(self):
         """Resolve an imported type alias in its defining module, outside the caller."""
         implementation = "lib.disk.Writer.save"
-        source = "class Writer:\n    def save(self): pass\ntype Stores = list[Writer]"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import Stores",
-                "lib/disk.py": source,
-                "use.py": "from lib import Stores as Group\ndef backup(g: Group): g[0].save()",
-            },
-            {"lib/disk.py": source.replace("pass", "return 1")},
-            [implementation],
-        )
+        result = self.compare_scenario("python/exported_type_alias", [implementation])
         self.assertEqual(result.answers(implementation, kind="call"), {"use.backup": "reaches"})
 
     def test_wildcard_replacement(self):
         """Leave a gap when a wildcard could redirect names beyond the known exports."""
         target = "lib.disk.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save",
-                "lib/disk.py": "def save(): pass",
-                "lib/cloud.py": "def save(): pass",
-                "use.py": "from lib import save\ndef backup(): save()",
-            },
-            {"lib/__init__.py": "from .cloud import *"},
-            [target],
-            gaps=["lib/__init__.py"],
+        result = self.compare_scenario(
+            "python/wildcard_replacement", [target], gaps=["lib/__init__.py"]
         )
         self.assertTrue(any("wildcard" in g["cause"] for g in result.diff["coverage_gaps"]))
         self.assertEqual(result.answers(target, old=True, kind="call"), {"use.backup": "reaches"})
@@ -359,29 +226,14 @@ def register(): return mylib.save
     def test_broken_initializer(self):
         """The current parse gap must invalidate the callers of the old export."""
         target = "lib.disk.save"
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save",
-                "lib/disk.py": "def save(): pass",
-                "use.py": "from lib import save as put\ndef backup(): put()",
-            },
-            {"lib/__init__.py": "from .cloud import ("},
-            [target],
-            gaps=["lib/__init__.py"],
+        result = self.compare_scenario(
+            "python/broken_initializer", [target], gaps=["lib/__init__.py"]
         )
         self.assertIn(target, result.diff["candidates"])
         self.assertEqual(result.answers(target, kind="call"), {"use.backup": "unknown"})
 
     def test_unchanged_destination(self):
         """Changing the import spelling alone leaves the resolved binding unchanged."""
-        result = self.compare(
-            {
-                "lib/__init__.py": "from .disk import save",
-                "lib/disk.py": "def save(): pass",
-                "use.py": "from lib import save\ndef backup(): save()",
-            },
-            {"lib/__init__.py": "from lib.disk import save"},
-            ["lib.disk.save"],
-        )
+        result = self.compare_scenario("python/unchanged_destination", ["lib.disk.save"])
         self.assertEqual(result.diff["bindings"], [])
         self.assertNotIn("lib.disk.save", result.diff["candidates"])

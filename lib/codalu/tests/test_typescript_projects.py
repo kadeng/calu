@@ -45,17 +45,7 @@ class TypeScriptProjects(Scenario):
 
     def test_receivers(self):
         """Narrow base types, retain unknowns and distinguish optional and union access."""
-        result = self.drawing("""
-function abstract(x: Shape) { x.draw() }
-function exact(x: Circle) { x.draw() }
-function narrow(x: Shape) { if (x instanceof Circle) x.draw() }
-function unchecked(x: any) { x.draw() }
-function optional(x: Square | null) { x?.draw() }
-function union(x: Circle | Square) { x.draw() }
-function callOptional(x: Circle) { x.draw?.() }
-function bracket(x: Circle) { x["draw"]() }
-function constructed() { new Circle().draw() }
-""")
+        result = self.compare_scenario("typescript/receivers", [TARGET])
         self.assert_calls(
             result,
             TARGET,
@@ -75,21 +65,8 @@ function constructed() { new Circle().draw() }
 
     def test_structural_transfer(self):
         """A hand-over binds overrides and reaches base interfaces transitively."""
-        source = """interface Drawable {
-    /** Draw on this canvas. */
-    draw(): void
-}
-interface Colored extends Drawable { color(): string }
-class Ball { draw() {} color() { return "red" } }
-class Blue extends Ball { draw() {} }
-class Other { draw() {} }
-function render(x: Drawable) { x.draw() }
-function relay(y: Colored) { render(y) }
-function run() { relay(new Ball()) }
-"""
-        result = self.compare(
-            {"app.ts": source},
-            {"app.ts": source.replace("this canvas", "the current canvas")},
+        result = self.compare_scenario(
+            "typescript/structural_transfer",
             ["app.Drawable.draw", "app.Ball.draw", "app.Blue.draw", "app.Other.draw"],
         )
         self.assertEqual(
@@ -202,19 +179,7 @@ function both(c: Count) { c.value++; c.value += 1 }
 
     def test_reexports(self):
         """Swap the re-export and follow both aliases to the untouched caller."""
-        files = {
-            "local.ts": "export function save() {}",
-            "remote.ts": "export function save() {}",
-            "facade.ts": 'export { save as send } from "./local.js"',
-            "app.ts": (
-                'import { send as publish } from "./facade.js"\nexport function run() { publish() }'
-            ),
-        }
-        result = self.compare(
-            files,
-            {"facade.ts": files["facade.ts"].replace("local", "remote")},
-            ["local.save", "remote.save"],
-        )
+        result = self.compare_scenario("typescript/reexports", ["local.save", "remote.save"])
         self.assertTrue({"local.save", "remote.save"}.issubset(result.diff["candidates"]))
         for old, target in [(True, "local.save"), (False, "remote.save")]:
             self.assert_calls(result, target, [("app.run", "reaches")], old=old)
@@ -274,32 +239,8 @@ function report(values: [number, number]) { printVal(...values) }
 
     def test_tsconfig_paths_and_baseurl(self):
         """Resolve TypeScript path aliases and re-link cleanly when tsconfig.json changes."""
-        tsconfig_old = """{
-            // JSONC comment and trailing comma must parse cleanly without YAML gaps
-            "compilerOptions": {
-                "baseUrl": ".",
-                "paths": {
-                    "@/*": ["src/*"],
-                    "@utils": ["src/utils/index.ts"],
-                },
-            },
-        }
-        """
-        tsconfig_new = tsconfig_old.replace('["src/*"]', '["alt/*"]')
-        files = {
-            "tsconfig.json": tsconfig_old,
-            "src/storage.ts": "export function save(x: string): void {}",
-            "alt/storage.ts": "export function save(x: string): void {}",
-            "src/utils/index.ts": "export function fmt(x: string): string { return x }",
-            "src/app.ts": (
-                'import { save as persist } from "@/storage"\n'
-                'import { fmt } from "@utils"\n'
-                'export function run(v: string): void { persist(fmt(v)) }\n'
-            ),
-        }
-        result = self.compare(
-            files,
-            {"tsconfig.json": tsconfig_new},
+        result = self.compare_scenario(
+            "typescript/tsconfig_paths_and_baseurl",
             ["src.storage.save", "alt.storage.save", "src.utils.index.fmt"],
         )
         self.assert_calls(result, "src.storage.save", [("src.app.run", "reaches")], old=True)
@@ -310,53 +251,15 @@ function report(values: [number, number]) { printVal(...values) }
 
     def test_tsconfig_invalid_fallback(self):
         """A broken tsconfig reports a gap while relative imports still resolve."""
-        files = {
-            "tsconfig.json": "{ invalid json",
-            "local.ts": "export function save(): void {}",
-            "app.ts": 'import { save } from "./local"\nexport function run(): void { save() }\n',
-        }
-        result = self.compare(
-            files,
-            {"local.ts": "export function save(): void { return }"},
-            ["local.save"],
-            gaps=["tsconfig.json"],
+        result = self.compare_scenario(
+            "typescript/tsconfig_invalid_fallback", ["local.save"], gaps=["tsconfig.json"]
         )
         self.assert_calls(result, "local.save", [("app.run", "reaches")])
 
     def test_structural_type_alias_and_property_signatures(self):
         """Object-type aliases, intersections, function properties and optional members."""
-        source = """export type Drawable = {
-    /** Draw onto a canvas. */
-    draw: (canvas: string[]) => void;
-    readonly width: number;
-    label?: string;
-}
-export type ColoredDrawable = Drawable & {
-    color(): string;
-}
-export class Card {
-    width: number = 10;
-    draw(canvas: string[]): void {}
-}
-export class PaintedCard {
-    get width(): number { return 5 }
-    draw(canvas: string[]): void {}
-    color(): string { return "red" }
-}
-export class BrokenCard {
-    draw(canvas: string[]): void {}
-}
-export function render(d: Drawable): void { d.draw([]) }
-export function renderColored(d: ColoredDrawable): void { d.draw([]) }
-"""
-        edited = source.replace(
-            "draw(canvas: string[]): void {}\n}",
-            "draw(canvas: string[], extra: number): void {}\n}",
-            1,
-        )
-        result = self.compare(
-            {"app.ts": source},
-            {"app.ts": edited},
+        result = self.compare_scenario(
+            "typescript/structural_type_alias_and_property_signatures",
             ["app.Card.draw", "app.PaintedCard.draw", "app.BrokenCard.draw"],
             settings={
                 "declared_bindings": [{"provider": "app.Card", "protocol": "app.Drawable"}],
@@ -389,25 +292,8 @@ export function renderColored(d: ColoredDrawable): void { d.draw([]) }
 
     def test_inline_codalu_implements_comment(self):
         """Inline // codalu: implements comments create conformance bindings and unmatches."""
-        source = """export interface Drawable { draw(): void }
-// codalu: implements Drawable
-export class Banner {
-    draw(): void {}
-}
-export class Badge { // codalu: implements Drawable
-    draw(): void {}
-}
-/*
- * codalu: implements Drawable
- */
-export class Ribbon {
-    draw(): void {}
-}
-export function render(d: Drawable): void { d.draw() }
-"""
-        result = self.compare(
-            {"app.ts": source},
-            {"app.ts": source.replace("draw(): void {}", "renderSelf(): void {}", 1)},
+        result = self.compare_scenario(
+            "typescript/inline_codalu_implements_comment",
             ["app.Banner.draw", "app.Badge.draw", "app.Ribbon.draw"],
         )
         obligations = {
@@ -448,38 +334,8 @@ function paint(s: AnyShape): void { s.draw() }
 
     def test_lexical_reassignment_in_callbacks_loops_and_aliases(self):
         """Reassignments to outer let bindings update declaring scope across closures and loops."""
-        source = """class Local { open(): void {} }
-class Remote { open(): void {} }
-function shortFn(): void {}
-function longFn(): void {}
-export function inCallback(items: number[]): void {
-    let t = new Local()
-    items.forEach(() => { t = new Remote() })
-    t.open()
-}
-export function inForOf(items: number[]): void {
-    let t = new Local()
-    for (const _ of items) { t = new Remote() }
-    t.open()
-}
-export function innerShadow(items: number[]): void {
-    let t = new Local()
-    items.forEach(() => { let t = new Remote(); return t })
-    t.open()
-}
-export let active = new Local()
-export function swapActive(): void { active = new Remote() }
-export function readActive(): void { active.open() }
-export let calc = shortFn
-export function swapCalc(): void { calc = longFn }
-export function runCalc(): void { calc() }
-"""
-        edited = source.replace(
-            "Remote { open(): void {} }", "Remote { open(): void { return } }"
-        )
-        result = self.compare(
-            {"app.ts": source},
-            {"app.ts": edited},
+        result = self.compare_scenario(
+            "typescript/lexical_reassignment_in_callbacks_loops_and_aliases",
             ["app.Remote.open", "app.longFn", "app.shortFn"],
         )
         self.assert_calls(
@@ -497,20 +353,8 @@ export function runCalc(): void { calc() }
 
     def test_reexport_does_not_shadow_local_scope(self):
         """Ensure export { run } from does not shadow local scope in the barrel."""
-        files = {
-            "other.ts": "export function run(): void {}",
-            "mid.ts": """function run(): void {}
-export { run } from "./other"
-export function callLocal(): void { run() }
-""",
-            "app.ts": """import { run } from "./mid"
-export function callPublic(): void { run() }
-""",
-        }
-        result = self.compare(
-            files,
-            {"other.ts": "export function run(): void { return }"},
-            ["mid.run", "other.run"],
+        result = self.compare_scenario(
+            "typescript/reexport_does_not_shadow_local_scope", ["mid.run", "other.run"]
         )
         self.assert_calls(
             result,
@@ -525,24 +369,8 @@ export function callPublic(): void { run() }
 
     def test_diamond_star_exports_and_barrel_cycle(self):
         """Diamond export * and cyclic barrels sharing one origin converge without false gaps."""
-        files = {
-            "base.ts": "export function save(): void {}",
-            "left.ts": 'export * from "./base"',
-            "right.ts": 'export * from "./base"',
-            "cycle_a.ts": 'export * from "./base"\nexport * from "./cycle_b"',
-            "cycle_b.ts": 'export * from "./cycle_a"',
-            "diamond.ts": 'export * from "./left"\nexport * from "./right"',
-            "clash_a.ts": "export function clash(): void {}",
-            "clash_b.ts": "export function clash(): void {}",
-            "clash_barrel.ts": 'export * from "./clash_a"\nexport * from "./clash_b"',
-            "app.ts": """import { save } from "./diamond"
-import * as cyc from "./cycle_b"
-export function useAll(): void { save(); cyc.save() }
-""",
-        }
-        result = self.compare(
-            files,
-            {"base.ts": "export function save(): void { return }"},
+        result = self.compare_scenario(
+            "typescript/diamond_star_exports_and_barrel_cycle",
             ["base.save"],
             gaps=["clash_barrel.ts"],
         )
@@ -556,20 +384,8 @@ export function useAll(): void { save(); cyc.save() }
 
     def test_aliased_reexport_and_tsconfig_extends_gaps(self):
         """Path-aliased missing re-exports and broken tsconfig extends emit coverage gaps."""
-        files_alias = {
-            "tsconfig.json": '{"compilerOptions":{"paths":{"@/*":["src/*"]}}}',
-            "src/mod.ts": "export function present(): void {}",
-            "barrel.ts": (
-                'export { present } from "@/mod"\n'
-                'export { missing } from "@/mod"\n'
-                'export { nope } from "@/absent"\n'
-                'export { External } from "react"\n'
-            ),
-            "app.ts": 'import { present } from "./barrel"\nexport function run() { present() }',
-        }
-        res_alias = self.compare(
-            files_alias,
-            {"src/mod.ts": "export function present(): void { return }"},
+        res_alias = self.compare_scenario(
+            "typescript/aliased_reexport_and_tsconfig_extends_gaps",
             ["src.mod.present"],
             gaps=["barrel.ts"],
         )
@@ -579,14 +395,8 @@ export function useAll(): void { save(); cyc.save() }
         self.assertTrue(any("@/absent.nope" in c for c in causes))
         self.assertFalse(any("react" in c for c in causes))
 
-        files_ext = {
-            "tsconfig.json": '{"extends": "./missing.base.json", "compilerOptions": {}}',
-            "local.ts": "export function save(): void {}",
-            "app.ts": 'import { save } from "./local"\nexport function run(): void { save() }',
-        }
-        res_ext = self.compare(
-            files_ext,
-            {"local.ts": "export function save(): void { return }"},
+        res_ext = self.compare_scenario(
+            "typescript/aliased_reexport_and_tsconfig_extends_gaps_2",
             ["local.save"],
             gaps=["tsconfig.json"],
         )
@@ -594,28 +404,8 @@ export function useAll(): void { save(); cyc.save() }
 
     def test_generalized_codalu_implements_comments(self):
         """Support single-line JSDoc, starless blocks, tabs, generics, and multiline export."""
-        source = """export interface Alpha { run(): void }
-export interface Gen<T> { get(k: T): void }
-export interface Multi<K, V> { put(k: K, v: V): void }
-
-/** codalu: implements Alpha */
-export class OneLineDoc { run(): void {} }
-
-/*
-  codalu: implements Alpha;
-*/
-export class StarlessBlock { run(): void {} }
-
-// codalu: implements	Gen<string>, Multi<string, number>;
-export
-class MultilineGeneric {
-    get(k: string): void {}
-    put(k: string, v: number): void {}
-}
-"""
-        result = self.compare(
-            {"app.ts": source},
-            {"app.ts": source.replace("run(): void {}", "run(): void { return }", 1)},
+        result = self.compare_scenario(
+            "typescript/generalized_codalu_implements_comments",
             [
                 "app.OneLineDoc.run",
                 "app.StarlessBlock.run",
@@ -652,9 +442,7 @@ class MultilineGeneric {
             with Worker(BINARY) as client:
                 v0 = client.call("open", root=str(root))["view"]
                 extended_tsconfig = '{"extends": "./base.json"}'
-                overlay = client.call(
-                    "view", base=v0, files={"tsconfig.json": extended_tsconfig}
-                )
+                overlay = client.call("view", base=v0, files={"tsconfig.json": extended_tsconfig})
                 self.assertEqual(overlay["coverage_gaps"], [])
                 files_disk = dict(files)
                 files_disk["tsconfig.json"] = extended_tsconfig
@@ -662,9 +450,7 @@ class MultilineGeneric {
                 cold = client.call("open", root=str(root))
                 self.assertEqual(cold["coverage_gaps"], [])
                 self.assertEqual(overlay["view"], cold["view"])
-                imp = client.call(
-                    "impact", old=v0, new=overlay["view"], targets=["src.mod.save"]
-                )
+                imp = client.call("impact", old=v0, new=overlay["view"], targets=["src.mod.save"])
                 ans = {
                     (s["view"], s["owner"]): s["answer"]
                     for s in imp["sites"]
@@ -672,14 +458,8 @@ class MultilineGeneric {
                 }
                 self.assertEqual(ans[overlay["view"], "app.run"], "reaches")
 
-        broken_files = {
-            "tsconfig.json": '{"extends": "./bad_base.json"}',
-            "bad_base.json": "{broken",
-            "app.ts": "export function ok(): void {}",
-        }
-        res_broken = self.compare(
-            broken_files,
-            {"app.ts": "export function ok(): void { return }"},
+        res_broken = self.compare_scenario(
+            "typescript/non_tsconfig_extends_overlay_and_broken_base",
             ["app.ok"],
             gaps=["tsconfig.json"],
         )
@@ -688,39 +468,8 @@ class MultilineGeneric {
 
     def test_optional_interface_reverse_accessors_promise_union_and_alias_implement(self):
         """Optional interfaces, set-before-get accessors, Promise unions, and alias comments."""
-        source = """export interface Hooks { onClose?(): void }
-// codalu: implements Hooks
-export class HookImpl { onClose(): void {} }
-export class DirectImpl { onClose(): void {} }
-export function stop(h: Hooks): void { h.onClose?.() }
-export function boot(): void { stop(new DirectImpl()) }
-
-export interface HasVal { val: number }
-export class RevVal {
-    set val(_v: number) {}
-    get val(): number { return 1 }
-}
-export function readVal(h: HasVal): number { return h.val }
-
-export class Uploaded { open(): void {} }
-export class Local { open(): void {} }
-async function getOpt(): Promise<Uploaded | null> { return new Uploaded() }
-async function getEither(c: boolean): Promise<Uploaded | Local> {
-    return c ? new Uploaded() : new Local()
-}
-export async function usePromises(c: boolean): Promise<void> {
-    (await getOpt())?.open();
-    (await getEither(c)).open();
-}
-
-export interface Alpha { run(): void }
-export type AlphaAlias = Alpha
-// codalu: implements AlphaAlias
-export class ViaAlias { run(): void {} }
-"""
-        r = self.compare(
-            {"app.ts": source},
-            {"app.ts": source.replace("return 1", "return 2")},
+        r = self.compare_scenario(
+            "typescript/optional_interface_reverse_accessors_promise_union_and_alias_implement",
             [
                 "app.HookImpl.onClose",
                 "app.DirectImpl.onClose",
@@ -735,15 +484,11 @@ export class ViaAlias { run(): void {} }
             for o in r.bindings[False]["obligations"]
         }
         self.assertIn(("app.HookImpl.onClose", "app.Hooks.onClose", "conformance"), obligations)
-        self.assertIn(
-            ("app.DirectImpl.onClose", "app.Hooks.onClose", "compatibility"), obligations
-        )
+        self.assertIn(("app.DirectImpl.onClose", "app.Hooks.onClose", "compatibility"), obligations)
         self.assertIn(("app.RevVal.val#2", "app.HasVal.val", "potential"), obligations)
         self.assertIn(("app.ViaAlias.run", "app.Alpha.run", "conformance"), obligations)
         self.assertEqual(r.answers("app.HookImpl.onClose", kind="call"), {"app.stop": "covered"})
-        self.assertEqual(
-            r.answers("app.DirectImpl.onClose", kind="call"), {"app.stop": "covered"}
-        )
+        self.assertEqual(r.answers("app.DirectImpl.onClose", kind="call"), {"app.stop": "covered"})
         self.assertEqual(r.answers("app.RevVal.val#2", kind="read"), {"app.readVal": "covered"})
         self.assertEqual(
             sorted(

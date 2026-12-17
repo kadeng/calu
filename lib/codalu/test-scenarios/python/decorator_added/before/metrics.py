@@ -1,0 +1,1 @@
+def measured(fn): return fn

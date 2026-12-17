@@ -4,7 +4,7 @@ Each test writes fixtures into a temporary checkout and starts local ``codalu``
 workers without importing or executing any fixture code.
 """
 
-from scenario import BINARY, Scenario, Worker, write_files
+from scenario import BINARY, Scenario, Worker, copy_scenario
 
 
 class Annotations(Scenario):
@@ -105,38 +105,9 @@ class DuckTypes(Scenario):
 
     def test_python_profiles_protocols_external_and_noise_filtering(self):
         """Group untyped/Any member uses, match existing protocols, and skip typed/module calls."""
-        write_files(
+        copy_scenario(
+            "cross-language/duck_types_python_profiles_protocols_external_and_noise_filtering",
             self.root,
-            {
-                "io_types.py": (
-                    "from typing import Protocol\n"
-                    "class Flushable(Protocol):\n"
-                    "    @property\n"
-                    "    def closed(self) -> bool: ...\n"
-                    "    def flush(self) -> None: ...\n"
-                    "class DiskLog:\n"
-                    "    closed: bool = False\n"
-                    "    def flush(self) -> None: pass\n"
-                    "class MemLog:\n"
-                    "    closed: bool = False\n"
-                    "    def flush(self) -> None: pass\n"
-                ),
-                "app.py": (
-                    "import json\n"
-                    "from pathlib import Path\n"
-                    "from typing import Any\n"
-                    "from io_types import DiskLog\n"
-                    "def drain(obj):\n"
-                    "    if not obj.closed:\n"
-                    "        obj.flush()\n"
-                    "def shutdown(handle: Any) -> None:\n"
-                    "    handle.close()\n"
-                    "def typed(p: Path, log: DiskLog) -> str:\n"
-                    "    log.flush()\n"
-                    "    json.loads('{}')\n"
-                    "    return p.read_text()\n"
-                ),
-            },
         )
         with Worker(BINARY) as w:
             view = w.call("open", root=str(self.root))["view"]
@@ -156,9 +127,7 @@ class DuckTypes(Scenario):
             self.assertEqual(shutdown["matching_protocols"], [])
 
             # Excluding external members drops `handle.close()` (no project `close`), keeps `drain`.
-            proj_only = w.call(
-                "duck_types", view=view, path="app.py", include_external=False
-            )
+            proj_only = w.call("duck_types", view=view, path="app.py", include_external=False)
             self.assertEqual(
                 [(p["owner"], p["receiver"]) for p in proj_only["profiles"]],
                 [("app.drain", "obj")],
@@ -172,35 +141,8 @@ class DuckTypes(Scenario):
 
     def test_origin_fanout_and_typescript_interface_matching(self):
         """Rank shared unannotated factories by fan-out and match TypeScript structural types."""
-        write_files(
-            self.root,
-            {
-                "factory.py": "def open_sink(): return make()\n",
-                "users.py": (
-                    "from factory import open_sink\n"
-                    "def a():\n"
-                    "    s = open_sink()\n"
-                    "    s.flush()\n"
-                    "    s.close()\n"
-                    "def b():\n"
-                    "    s = open_sink()\n"
-                    "    s.flush()\n"
-                ),
-                "ui.ts": (
-                    "export interface Drawable {\n"
-                    "    draw(): void;\n"
-                    "    readonly width: number;\n"
-                    "}\n"
-                    "export function render(item: any): number {\n"
-                    "    item.draw();\n"
-                    "    return item.width;\n"
-                    "}\n"
-                    "export function typedRender(item: Drawable): number {\n"
-                    "    item.draw();\n"
-                    "    return item.width;\n"
-                    "}\n"
-                ),
-            },
+        copy_scenario(
+            "cross-language/duck_types_origin_fanout_and_typescript_interface_matching", self.root
         )
         with Worker(BINARY) as w:
             view = w.call("open", root=str(self.root))["view"]
@@ -222,28 +164,8 @@ class DuckTypes(Scenario):
 
     def test_edge_cases_plain_js_skipped_and_subtree_filter(self):
         """Skip plain JS and external calls; trace self attrs, object top types and path prefix."""
-        write_files(
-            self.root,
-            {
-                "pkg/worker.py": (
-                    "import sqlite3\n"
-                    "class Worker:\n"
-                    "    def __init__(self, client):\n"
-                    "        self.client = client\n"
-                    "    def stop(self) -> None:\n"
-                    "        self.client.write('a')\n"
-                    "        self.client.write('a', 'b')\n"
-                    "        self.client.mode = 'closed'\n"
-                    "        self.client.close()\n"
-                    "def close_obj(x: object) -> None:\n"
-                    "    x.close()\n"
-                    "def external_db() -> None:\n"
-                    "    conn = sqlite3.connect(':memory:')\n"
-                    "    conn.close()\n"
-                ),
-                "other/ignored.py": "def f(x):\n    x.close()\n",
-                "web/legacy.js": "function drain(obj) { obj.flush(); obj.close(); }\n",
-            },
+        copy_scenario(
+            "cross-language/duck_types_edge_cases_plain_js_skipped_and_subtree_filter", self.root
         )
         with Worker(BINARY) as w:
             view = w.call("open", root=str(self.root))["view"]
@@ -274,59 +196,9 @@ class DuckTypes(Scenario):
 
     def test_top_type_normalization_namespaces_callbacks_and_arity(self):
         """Normalize top types across unions/aliases, handle modules/callbacks, and check arity."""
-        write_files(
+        copy_scenario(
+            "cross-language/duck_types_top_type_normalization_namespaces_callbacks_and_arity",
             self.root,
-            {
-                "helper.py": (
-                    "import sqlite3\n"
-                    "from typing import Any\n"
-                    "DEFAULT_CLIENT = sqlite3\n"
-                    "GLOBAL_ANY: Any = build()\n"
-                    "def open_sink(): return build()\n"
-                ),
-                "shapes.py": (
-                    "from typing import Protocol\n"
-                    "class TwoArgProtocol(Protocol):\n"
-                    "    def draw(self, x: int, y: int) -> None: ...\n"
-                    "class ZeroArg:\n"
-                    "    def draw(self) -> None: pass\n"
-                    "class TwoArg:\n"
-                    "    def draw(self, x: int, y: int) -> None: pass\n"
-                    "class AttrHolder:\n"
-                    "    mode: str\n"
-                    "    alias_fn = lambda self: None\n"
-                    "def free_only_func(): pass\n"
-                ),
-                "app.py": (
-                    "import storage\n"
-                    "from typing import Any as Anything, Optional\n"
-                    "from helper import GLOBAL_ANY, open_sink\n"
-                    "class Box:\n"
-                    "    def __init__(self, x: object) -> None:\n"
-                    "        self.x = x\n"
-                    "    def run(self, a: Optional[Anything], b: object) -> None:\n"
-                    "        a.draw()\n"
-                    "        y = b\n"
-                    "        y.close()\n"
-                    "        self.x.close()\n"
-                    "        open_sink().flush()\n"
-                    "        GLOBAL_ANY.flush()\n"
-                    "        storage.get()\n"
-                    "def check_attr(h):\n"
-                    "    h.mode\n"
-                    "    h.free_only_func()\n"
-                ),
-                "ui.ts": (
-                    "export class Conn { close(): void {} }\n"
-                    "export function typedItems(items: Conn[], bag: any | null): void {\n"
-                    "    items.forEach(item => item.close());\n"
-                    "    bag.flush();\n"
-                    "}\n"
-                    "export function untypedItems(raw: any[]): void {\n"
-                    "    raw.forEach(x => x.close());\n"
-                    "}\n"
-                ),
-            },
         )
         with Worker(BINARY) as w:
             view = w.call("open", root=str(self.root))["view"]
