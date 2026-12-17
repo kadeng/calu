@@ -8,8 +8,8 @@
 
 use super::{
     File, Map, Set, Site, SiteKind, Unit, View, Witness, bare, calls, indexed_path, join, last,
-    matches_target, parent, python_builtin, python_exports, relative, relative_in, transfers,
-    types, unscoped,
+    matches_target, parent, python_builtin, python_exports, relative_in, transfers, types,
+    unscoped,
 };
 use crate::Access;
 use rayon::prelude::*;
@@ -300,7 +300,7 @@ impl View {
         if self
             .defs
             .get(target)
-            .is_some_and(|(path, _)| path.ends_with(".rs"))
+            .is_some_and(|(path, _)| self.files[path].language.is_rust())
             && self.obligations.contains_key(&(id.clone(), target.into()))
         {
             // In Rust, a concrete receiver can invoke a trait method by name. When the
@@ -662,10 +662,10 @@ impl View {
             // (`class C(metaclass=Meta)`) invokes `__call__` whenever `f(...)` or `C()` runs.
             let mut explicit_other_meta = Set::new();
             for (id, (p, idx)) in self.defs.iter() {
-                if !p.ends_with(".py") && !p.ends_with(".pyi") {
+                let f = &self.files[p];
+                if !f.language.is_python() {
                     continue;
                 }
-                let f = &self.files[p];
                 let u = &f.facts.units[*idx];
                 if u.decorators.iter().any(|dec| {
                     let resolved = self.resolve(f, parent(&u.name), dec);
@@ -893,7 +893,7 @@ impl View {
                 work.extend(entries.iter().map(|j| *j as usize));
             }
         };
-        if unscoped(&f.module).starts_with("@config/") || path.ends_with(".rs") {
+        if unscoped(&f.module).starts_with("@config/") || f.language.is_rust() {
             for source in &plan.sources {
                 search(source.rsplit('/').next().unwrap_or(source));
             }
@@ -938,7 +938,7 @@ impl View {
             || touches_pkg
             || plan.ctor
         {
-            let is_py = path.ends_with(".py") || path.ends_with(".pyi");
+            let is_py = f.language.is_python();
             let value_call = plan.callable && is_py && scan_typed;
             let attributes = plan.implicit && !plan.callable && !plan.module_getattr && is_py;
             let constructor = plan.ctor && (plan.member == "constructor" || is_py);
@@ -1156,7 +1156,7 @@ impl View {
         // In Python, attributes and locals are often initialized to `None` and populated
         // later without a type annotation. If `None` is the *only* recorded binding, keep
         // the site `unknown` rather than letting `dispatch` rule it out as dead code.
-        let null_only = (ctx.path.ends_with(".py") || ctx.path.ends_with(".pyi"))
+        let null_only = ctx.file.language.is_python()
             && !types.is_empty()
             && types
                 .iter()
@@ -1634,7 +1634,7 @@ impl View {
             if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
                 return None;
             }
-            let raw = relative(f, path, &s.expr);
+            let raw = relative_in(f, path, scope, &s.expr);
             if raw != plan.target
                 && !raw
                     .strip_prefix(plan.target)
@@ -1646,7 +1646,7 @@ impl View {
             }
             (
                 "reaches",
-                if path.ends_with(".rs") {
+                if f.language.is_rust() {
                     "Rust import names module"
                 } else {
                     "import executes module"
@@ -1660,7 +1660,7 @@ impl View {
             )
             && {
                 let raw = if matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
-                    relative(f, path, &s.expr)
+                    relative_in(f, path, scope, &s.expr)
                 } else {
                     direct.clone()
                 };
@@ -1873,7 +1873,7 @@ impl View {
             && self
                 .defs
                 .get(plan.target)
-                .is_some_and(|(p, _)| p.ends_with(".rs"))
+                .is_some_and(|(p, _)| self.files[p].language.is_rust())
         {
             (
                 "ruled_out",

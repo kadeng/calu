@@ -200,7 +200,7 @@ pub(super) fn link(
 ) {
     let by_path: Map<_, _> = files
         .iter()
-        .filter(|(path, _)| path.ends_with(".rs"))
+        .filter(|(_, f)| f.language.is_rust())
         .map(|(path, f)| (path.clone(), f.module.clone()))
         .collect();
     let by_module: Map<_, _> = by_path
@@ -217,7 +217,7 @@ pub(super) fn link(
     // point so multi-hop `#[path]` chains from `bin/*` or integration tests carry
     // the mounting crate's `crate::` root all the way down.
     let mut raw_mounts: Vec<(String, String, String)> = Vec::new();
-    for (decl_path, decl) in files.iter().filter(|(path, _)| path.ends_with(".rs")) {
+    for (decl_path, decl) in files.iter().filter(|(_, f)| f.language.is_rust()) {
         let decl_inline = inline_modules(&decl.facts);
         let bin_root = is_bin_root_file(decl);
         for (name, raw) in &decl.facts.imports {
@@ -273,7 +273,7 @@ pub(super) fn link(
         }
     }
 
-    for (path, file) in files.iter_mut().filter(|(path, _)| path.ends_with(".rs")) {
+    for (path, file) in files.iter_mut().filter(|(_, f)| f.language.is_rust()) {
         let f = Arc::make_mut(file);
         let (project, module) = f.module.split_once("::").unwrap_or(("", &f.module));
         let project = project.to_owned();

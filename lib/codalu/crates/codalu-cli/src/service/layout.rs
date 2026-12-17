@@ -448,9 +448,10 @@ impl Layout {
             && (self.projects.is_empty() || self.roots.iter().any(|r| overlaps(&r.path)))
     }
 
-    /// Fast-path link reuse across body-only edits: copy `module`, `is_test`,
-    /// `links`, and `star_exports` from `previous` onto edited files when
-    /// nothing that affects module resolution changed.
+    /// Fast-path link reuse across body-only edits: copy `module`, `source_root`,
+    /// `is_test`, `links`, `module_exports`, `default_export`, `parent_modules`,
+    /// and `scoped_links` from `previous` onto edited files when nothing that
+    /// affects module resolution changed.
     ///
     /// Returns `false` (leaving `files` untouched for full relinking) if any of
     /// these invalidation conditions holds:
@@ -459,16 +460,17 @@ impl Layout {
     ///   per-project `search_roots` are configured (external dependency
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
-    ///   `exports`, `export_all`, `value_aliases`, or `raw_config` (such as
-    ///   `tsconfig.json`),
+    ///   `exports`, `export_all`, `reexports`, `cjs_export`, `submodules`,
+    ///   `value_aliases`, `raw_config` (such as `tsconfig.json`), or `ts_config`
+    ///   (or, when JS/TS re-exports exist, a JS/TS file's top-level names),
     /// - any edited file changed its `dependencies::import_sites` sequence or
     ///   (when `search_roots` are configured) its `dependencies::seed_project_refs`
     ///   target requests,
     /// - any edited `.rs` file changed its literal `include!` paths, inline
-    ///   `mod` declarations, `super::` references, or (when binaries/configs
-    ///   depend on crate layout) path module heads or unit/import names, or
-    /// - in multi-project mode (or when multiple Rust crates exist), any edited
-    ///   file changed its qualified `text_names`.
+    ///   `mod` declarations, or (when configs reference `crate::*` across
+    ///   multiple crates) unit/import names, or
+    /// - in multi-project mode (or when configs exist alongside multiple Rust
+    ///   crates), any edited file changed its qualified `text_names`.
     ///
     /// Args:
     /// - `files`: Newly parsed files for the snapshot, updated in place on success.
@@ -559,9 +561,9 @@ impl Layout {
                     && js_top_level_names(a) != js_top_level_names(b)
                 || !dependencies::import_sites(file).eq(dependencies::import_sites(old))
                 || has_search_roots
-                    && (path.ends_with(".py") || path.ends_with(".pyi"))
+                    && file.language.is_python()
                     && !dependencies::seed_refs_match(path, old, file, &project_modules(old))
-                || path.ends_with(".rs")
+                || file.language.is_rust()
                     && (!super::rust::includes(a).eq(super::rust::includes(b))
                         || super::rust::inline_modules(a) != super::rust::inline_modules(b)
                         || has_config_crate_refs
@@ -601,8 +603,8 @@ impl Layout {
     /// `search_roots` resolve against `checkout/<project.root>` and take
     /// priority over shared roots.
     ///
-    /// In multi-project mode, files are partitioned by owning project, links
-    /// and star exports are cleared, Python dependencies are loaded per project
+    /// In multi-project mode, files are partitioned by owning project, per-view
+    /// link and export tables are cleared, Python dependencies are loaded per project
     /// (suppressing `"missing dependency declaration"` gaps that another
     /// `depends_on` project supplies), and every module and `@deps/` key is
     /// prefixed with `<project>::` / `@deps/<project>/`. May read Python files
@@ -659,20 +661,20 @@ impl Layout {
                 file.module = module(rel);
                 file.source_root = root.path.to_string_lossy().into_owned();
                 file.is_test = root.test;
-                if path.ends_with(".rs") {
+                if file.language.is_rust() {
                     rust_rel.insert(path.clone(), rel.to_owned());
                     rust_group.insert(path.clone(), (root.project.clone(), root.path.clone()));
                 }
             } else {
                 let file = Arc::make_mut(file);
                 file.source_root.clear();
-                if path.ends_with(".rs") {
+                if file.language.is_rust() {
                     file.module = module(path);
                     rust_rel.insert(path.clone(), path.clone());
                     rust_group.insert(path.clone(), (String::new(), PathBuf::new()));
                 }
             }
-            if path.ends_with(".rs") {
+            if file.language.is_rust() {
                 let file = Arc::make_mut(file);
                 if file.is_test {
                     file.module = format!(
@@ -688,11 +690,11 @@ impl Layout {
         // `bin.rs` / `bin/mod.rs` library module exists in the same crate root.
         let groups_with_bin_mod: BTreeSet<_> = files
             .iter()
-            .filter(|(p, f)| p.ends_with(".rs") && !f.is_test && f.module == "crate.bin")
+            .filter(|(_, f)| f.language.is_rust() && !f.is_test && f.module == "crate.bin")
             .filter_map(|(p, _)| rust_group.get(p).cloned())
             .collect();
         for (path, file) in files.iter_mut() {
-            if !path.ends_with(".rs") || file.is_test {
+            if !file.language.is_rust() || file.is_test {
                 continue;
             }
             let Some(group) = rust_group.get(path) else {
@@ -870,8 +872,8 @@ impl Layout {
         // `main.rs` / `bin/*` coexist in the same project.
         let mut rust_crates: Map<String, BTreeSet<String>> = Map::new();
         let mut rust_symbols: Map<(String, String), BTreeSet<String>> = Map::new();
-        for (path, f) in files.iter() {
-            if !path.ends_with(".rs") {
+        for f in files.values() {
+            if !f.language.is_rust() {
                 continue;
             }
             let (proj, unprefixed) = f.module.split_once("::").unwrap_or(("", &f.module));
@@ -952,7 +954,7 @@ impl Layout {
             }
         }
         for (path, f) in files.iter_mut() {
-            if path.ends_with(".rs") {
+            if f.language.is_rust() {
                 continue;
             }
             let f = Arc::make_mut(f);
