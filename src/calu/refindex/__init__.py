@@ -18,6 +18,9 @@ that one can be exchanged for another (the owner's requirement 52):
   missing.
 - `CbmIndex` (`cbm.py`): asks the code graph of codebase-memory-mcp. No setup, many
   languages, and it finds fewer referrers than a language server.
+- `CodaluIndex` (`codalu.py`): asks a long-lived `codalu serve` subprocess (`lib/codalu`).
+  Implements both `ReferenceIndex` and `Resolver`, exposes structural protocol matches,
+  protocol unmatches, and decorator targets, and degrades safely on gaps or missing binaries.
 - `CombinedIndex` (`combined.py`): the word search first, then a fast index, then a model
   (`judge.py`) for the places nothing cheaper could decide.
 

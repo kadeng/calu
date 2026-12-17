@@ -720,3 +720,67 @@ def run():
             result.answers(target, expression="pkg.Other"),
             {"app.run": "reaches"},
         )
+
+    def test_forwarding_and_decoration(self):
+        """Track generic/named forwarders and plain/factory decorators with on_definition."""
+        source = """from functools import wraps
+
+def log_calls(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapper
+
+def retry(times: int):
+    def decorate(fn):
+        @wraps(fn)
+        def inner(*args, **kwargs):
+            return fn(*args, **kwargs)
+        return inner
+    return decorate
+
+def call_with_log(fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+def target(x: int) -> int:
+    return x + 1
+
+def proxy(*args, **kwargs):
+    return target(*args, **kwargs)
+
+@log_calls
+def fetch_token(user: str) -> str:
+    return user
+
+@retry(3)
+def sync_data() -> None:
+    call_with_log(target, 1)
+
+def main():
+    fetch_token("a")
+    sync_data()
+    proxy(1)
+"""
+        result = self.compare(
+            {"app.py": source},
+            {"app.py": source.replace("return x + 1", "return x + 2")},
+            ["app.log_calls", "app.retry", "app.target", "app.fetch_token", "app.call_with_log"],
+        )
+        # Decorator sites carry on_definition naming the decorated function.
+        (dec_site,) = result.sites("app.log_calls", kind="decorate")
+        self.assertEqual(dec_site["answer"], "reaches")
+        self.assertEqual(dec_site["on_definition"], "app.fetch_token")
+        (factory_site,) = result.sites("app.retry", kind="call")
+        self.assertEqual(factory_site["answer"], "reaches")
+        self.assertEqual(factory_site["on_definition"], "app.sync_data")
+        # Callers of fetch_token are found directly even though @log_calls wraps it.
+        self.assertEqual(result.answers("app.fetch_token", kind="call"), {"app.main": "reaches"})
+        # Named forwarder (proxy) and generic forwarder selector (sync_data) both reach target.
+        self.assertEqual(result.answers("app.target", kind="call"), {"app.proxy": "reaches"})
+        self.assertEqual(
+            result.answers("app.target", kind="reference"), {"app.sync_data": "reaches"}
+        )
+        # Generic forwarder callers are found directly.
+        self.assertEqual(
+            result.answers("app.call_with_log", kind="call"), {"app.sync_data": "reaches"}
+        )
