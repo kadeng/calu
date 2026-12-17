@@ -4,7 +4,11 @@ The tests write files to temporary directories and start local workers. They
 never import fixture modules or ask an editor to discover project settings.
 """
 
+import json
+import os
 import tempfile
+import time
+import unittest
 from pathlib import Path
 
 from scenario import BINARY, Scenario, Worker, write_files
@@ -461,6 +465,401 @@ def predict(m: Model, x):
                 [{"name": "first", "root": "a"}, {"name": "second", "root": "a"}],
                 [{"name": "outside", "root": "../other"}],
                 [project("a", depends_on=["other"])],
+                [project("a", depends_on=["a"])],
+                [project("a", depends_on=["b"]), project("b", depends_on=["a"])],
             ]:
                 with self.assertRaises(ValueError):
                     w.call("open", root=str(self.root), projects=projects)
+
+    def test_overlay_seed_project_refs(self):
+        """Restore external submodule and lazy re-export dependencies in overlays."""
+        stubs = {
+            "stubs/vendor/__init__.pyi": (
+                "from ._a import BaseA as BaseA\n"
+                "from ._b import BaseB as BaseB\n"
+            ),
+            "stubs/vendor/_a.pyi": "class BaseA:\n    def fa(self) -> None: ...\n",
+            "stubs/vendor/_b.pyi": "class BaseB:\n    def fb(self) -> None: ...\n",
+            "stubs/vendor/sub.pyi": "class Base:\n    def run(self) -> None: ...\n",
+        }
+        before = {
+            **stubs,
+            "app.py": (
+                "import vendor\n"
+                "class LocalA(vendor.BaseA):\n"
+                "    def fa(self) -> None: pass\n"
+            ),
+        }
+        edited = {
+            "app.py": (
+                "import vendor\n"
+                "class LocalA(vendor.BaseA):\n"
+                "    def fa(self) -> None: pass\n"
+                "class LocalB(vendor.BaseB):\n"
+                "    def fb(self) -> None: pass\n"
+                "class Local(vendor.sub.Base):\n"
+                "    def run(self) -> None: pass\n"
+                "def caller(x: vendor.sub.Base) -> None:\n"
+                "    x.run()\n"
+            )
+        }
+        r = self.compare(
+            before,
+            edited,
+            ["vendor._b.BaseB.fb", "vendor.sub.Base.run"],
+            settings={"search_roots": ["stubs"], "exclude": ["stubs"]},
+        )
+        self.assertIn(("app.LocalB.fb", "vendor._b.BaseB.fb"), r.obligations())
+        self.assertIn(("app.Local.run", "vendor.sub.Base.run"), r.obligations())
+        self.assertEqual(r.answers("vendor.sub.Base.run"), {"app.caller": "reaches"})
+
+    def test_overlay_ts_value_aliases(self):
+        """Restore TypeScript value_aliases re-exports incrementally in overlay views."""
+        ts_before = {
+            "impl.ts": "export function run(): number { return 1; }\n",
+            "barrel.ts": "export const go = 0;\n",
+            "main.ts": (
+                "import { go } from './barrel';\n"
+                "export function invoke(): number { return go(); }\n"
+            ),
+        }
+        ts_edited = {
+            "barrel.ts": (
+                "import { run } from './impl';\n"
+                "export const go = run;\n"
+            )
+        }
+        ts_rev = self.compare(ts_before, ts_edited, ["impl.run"])
+        self.assertEqual(
+            sorted((s["owner"], s["kind"], s["answer"]) for s in ts_rev.sites("impl.run")),
+            [
+                ("barrel", "reference", "reaches"),
+                ("main.invoke", "call", "reaches"),
+            ],
+        )
+
+    def test_tsconfig_extends_and_references_non_tsconfig_json(self):
+        """Retain raw_config for non-tsconfig JSON files via tsconfig extends and references."""
+        files = {
+            "tsconfig.json": json.dumps(
+                {"files": [], "references": [{"path": "./configs/app_ref.json"}]}
+            ),
+            "configs/app_ref.json": json.dumps(
+                {"extends": "./base.json", "include": ["../src/**/*"]}
+            ),
+            "configs/base.json": (
+                "// shared aliases (baseUrl is relative to configs/)\n"
+                '{"compilerOptions": {"baseUrl": "..", "paths": {"@app/*": ["src/*"]}}}\n'
+            ),
+            "src/util.ts": "export function ping(): number { return 1; }\n",
+            "src/app.ts": (
+                "import { ping } from '@app/util';\n"
+                "export function run(): number { return ping(); }\n"
+            ),
+        }
+        r = self.compare(
+            files,
+            {"src/util.ts": "export function ping(): number { return 2; }\n"},
+            ["src.util.ping"],
+        )
+        self.assertEqual(
+            sorted((s["owner"], s["kind"], s["answer"]) for s in r.sites("src.util.ping")),
+            [("src.app.run", "call", "reaches")],
+        )
+
+    def test_rust_ambiguous_path_mount_emits_gap(self):
+        """Emit an explicit coverage gap when one #[path] file with super:: has two parents."""
+        files = {
+            "src/lib.rs": (
+                '#[path = "shared.rs"]\nmod a;\n'
+                "mod sub;\n"
+                "pub fn top() {}\n"
+            ),
+            "src/sub.rs": '#[path = "shared.rs"]\nmod b;\npub fn top() {}\n',
+            "src/shared.rs": "pub fn go() { super::top(); }\n",
+        }
+        r = self.compare(
+            files,
+            {"src/lib.rs": files["src/lib.rs"] + "pub fn extra() {}\n"},
+            ["crate.top"],
+            gaps={"src/shared.rs": "ambiguous Rust module mount"},
+        )
+        self.assertEqual(r.sites("crate.top", answer="reaches"), [])
+
+    def test_exclude_globs(self):
+        """Apply glob patterns in exclude across both directory scans and overlay validation."""
+        files = {
+            "src/real.py": "def save(): return 1\n",
+            "src/caller.py": "from src.real import save\ndef run(): return save()\n",
+            "src/foo.gen.py": "from src.real import save\ndef gen(): return save()\n",
+            "web/node_modules/pkg.py": "from src.real import save\ndef nm(): return save()\n",
+            "packages/core/build/out.py": "def broken(\n",
+        }
+        r = self.compare(
+            files,
+            {"src/real.py": "def save(): return 2\n"},
+            ["src.real.save"],
+            settings={"exclude": ["*.gen.py", "**/node_modules", "packages/*/build"]},
+        )
+        self.assertEqual(
+            sorted((s["owner"], s["kind"], s["answer"]) for s in r.sites("src.real.save")),
+            [("src.caller.run", "call", "reaches")],
+        )
+        with Worker(BINARY) as w:
+            view = w.call(
+                "open",
+                root=str(self.root),
+                exclude=["*.gen.py", "**/node_modules", "packages/*/build"],
+            )["view"]
+            for blocked in [
+                "src/other.gen.py",
+                "web/node_modules/extra.py",
+                "packages/core/build/extra.py",
+            ]:
+                with self.assertRaises(ValueError):
+                    w.call("view", base=view, files={blocked: "x = 1\n"})
+
+    def test_symlinks_non_utf8_paths_and_walk_io_gaps(self):
+        """Emit explicit coverage gaps for symlinks, non-UTF8 filenames and unreadable dirs."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            outside = Path(folder) / "outside_dir"
+            outside.mkdir()
+            (outside / "shared.py").write_text("def shared(): return 1\n")
+            write_files(
+                root,
+                {
+                    "src/real.py": "def run(): return 1\n",
+                    "src/caller.py": "from src.real import run\ndef go(): return run()\n",
+                    "ignored.txt": "plain text\n",
+                    "skip/hidden.py": "def hidden(): return 1\n",
+                },
+            )
+            os.symlink(root / "src/real.py", root / "src/link_inside.py")
+            os.symlink(root / "missing.py", root / "src/broken_link.py")
+            os.symlink(outside, root / "src/ext_dir")
+            os.symlink(root / "src/real.py", root / "skip/excluded_link.py")
+            os.symlink(root / "ignored.txt", root / "note_link.txt")
+            with open(os.fsencode(str(root / "src")) + b"/bad_\xff.py", "wb") as handle:
+                handle.write(b"def bad_name(): return 1\n")
+
+            locked = root / "locked_dir"
+            locked.mkdir()
+            chmod_locked = os.geteuid() != 0
+            if chmod_locked:
+                os.chmod(locked, 0o000)
+            try:
+                with Worker(BINARY) as w:
+                    snap = w.call("open", root=str(root), exclude=["outside_dir", "skip"])
+                    by_path = {}
+                    for gap in snap["coverage_gaps"]:
+                        by_path.setdefault(gap["path"], []).append(gap)
+                    self.assertIn("src/link_inside.py", by_path)
+                    self.assertEqual(by_path["src/link_inside.py"][0]["cause"], "symlink skipped")
+                    self.assertIn("src/broken_link.py", by_path)
+                    self.assertIn("src/ext_dir", by_path)
+                    self.assertNotIn("skip/excluded_link.py", by_path)
+                    self.assertNotIn("note_link.txt", by_path)
+                    utf8_gap = [
+                        g for p, gs in by_path.items() if "bad_" in p for g in gs
+                    ]
+                    self.assertEqual(utf8_gap[0]["cause"], "non-UTF8 path")
+                    if chmod_locked:
+                        self.assertIn("locked_dir", by_path)
+                        self.assertIn("io", by_path["locked_dir"][0])
+                    imp = w.call("impact", view=snap["view"], targets=["src.real.run"])
+                    self.assertEqual(
+                        sorted((s["owner"], s["answer"]) for s in imp["sites"]),
+                        [("src.caller.go", "reaches")],
+                    )
+                    overlaid = w.call(
+                        "view",
+                        base=snap["view"],
+                        files={"src/real.py": "def run(): return 2\n"},
+                    )
+                    base_gaps = {
+                        (g["path"], g.get("cause") or g.get("io"))
+                        for g in snap["coverage_gaps"]
+                    }
+                    over_gaps = {
+                        (g["path"], g.get("cause") or g.get("io"))
+                        for g in overlaid["coverage_gaps"]
+                    }
+                    self.assertEqual(over_gaps, base_gaps)
+            finally:
+                if chmod_locked:
+                    os.chmod(locked, 0o755)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX inode and ctime metadata required")
+    def test_unix_stamp_cache_hit_and_full_hash(self):
+        """Reuse stale-mtime stamps unless ctime changes or full_hash=True is requested."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            a_py = root / "a.py"
+            b_py = root / "b.py"
+            write_files(
+                root,
+                {
+                    "a.py": "def one(): return 1\ndef two(): return 2\n",
+                    "b.py": "from a import one, two\ndef call(): return one()\n",
+                },
+            )
+            old_ts = time.time() - 10.0
+            os.utime(a_py, (old_ts, old_ts))
+            os.utime(b_py, (old_ts, old_ts))
+            with Worker(BINARY) as w:
+                v1 = w.call("open", root=str(root))["view"]
+                # Same byte length and preserved mtime (>2s old), but ctime advances.
+                b_py.write_bytes(b"from a import one, two\ndef call(): return two()\n")
+                os.utime(b_py, (old_ts, old_ts))
+                v2 = w.call("view", base=v1)["view"]
+                imp = w.call("impact", old=v1, new=v2, targets=["a.two"])
+                answers = {
+                    (s["view"], s["owner"]): s["answer"]
+                    for s in imp["sites"]
+                    if s["kind"] == "call"
+                }
+                self.assertEqual(answers.get((v1, "b.call")), None)
+                self.assertEqual(answers.get((v2, "b.call")), "reaches")
+                v3 = w.call("view", base=v2, full_hash=True)["view"]
+                self.assertEqual(v3, v2)
+
+    def test_rust_binaries_module_links_and_cross_project_config(self):
+        """Isolate Rust binary crates, fix child/inline/path super links, and resolve config."""
+        before = {
+            "my-lib/src/lib.rs": "pub struct A;\nimpl A { pub fn get() {} }\n",
+            "app/src/lib.rs": (
+                '#[path = "custom/a.rs"]\nmod backend;\n'
+                "mod custom;\nmod bar;\nmod foo;\n"
+                "pub fn helper() {}\n"
+                "pub fn top_fn() {}\n"
+                "pub fn only_lib() {}\n"
+                "mod child { pub fn f() {} }\n"
+                "mod inner {\n"
+                "    pub mod child { pub fn f() {} }\n"
+                "    use child::f;\n"
+                "    pub fn run() { f(); }\n"
+                "}\n"
+                "mod has_stub {\n"
+                '    #[path = "stub.rs"]\n'
+                "    mod mock;\n"
+                "    use mock::send;\n"
+                "    pub fn go() { send(); }\n"
+                "}\n"
+            ),
+            "app/src/custom/mod.rs": "pub fn top_fn() {}\n",
+            "app/src/custom/a.rs": "pub fn run_a() { super::top_fn(); }\n",
+            "app/src/bar.rs": "pub fn f() {}\n",
+            "app/src/foo/bar.rs": "pub fn f() {}\n",
+            "app/src/foo.rs": "mod bar;\nuse bar as b;\npub fn c2() { b::f(); }\n",
+            "app/src/has_stub/stub.rs": "pub fn send() {}\n",
+            "app/src/main.rs": "mod cli;\nfn main() { cli::cmd(); }\n",
+            "app/src/cli.rs": "pub fn cmd() { my_lib::A::get(); }\n",
+            "app/src/bin/tool.rs": (
+                "fn bin_helper() {}\nfn main() { bin_helper(); app::helper(); }\n"
+            ),
+            "app/src/bin/worker/main.rs": (
+                "pub fn worker_only() {}\n"
+                "fn main() { worker_only(); my_lib::A::get(); }\n"
+            ),
+            "app/src/conf.json": json.dumps(
+                {
+                    "a": "my_lib::A::get",
+                    "b": "my-lib::A::get",
+                    "c": "crate::cli::cmd",
+                    "d": "::crate::only_lib",
+                    "e": "crate::worker_only",
+                }
+            ),
+        }
+        r = self.compare(
+            before,
+            {"app/src/custom/a.rs": "pub fn run_a() { super::top_fn(); super::top_fn(); }\n"},
+            [
+                "my-lib::crate.A.get",
+                "app::crate.helper",
+                "app::bin.tool.bin_helper",
+                "app::bin.worker.worker_only",
+                "app::binary.cli.cmd",
+                "app::crate.only_lib",
+                "app::crate.top_fn",
+                "app::crate.foo.bar.f",
+                "app::crate.inner.child.f",
+                "app::crate.has_stub.stub.send",
+            ],
+            settings={
+                "projects": [
+                    project("my-lib"),
+                    project("app", depends_on=["my-lib"]),
+                ]
+            },
+        )
+        self.assertEqual(
+            sorted(
+                (json.dumps(s["owner"], sort_keys=True), s["kind"], s["answer"])
+                for s in r.sites("my-lib::crate.A.get")
+            ),
+            sorted(
+                (json.dumps(owner, sort_keys=True), kind, ans)
+                for owner, kind, ans in [
+                    ("app::bin.worker.main", "call", "reaches"),
+                    ("app::binary.cli.cmd", "call", "reaches"),
+                    ({"key_path": "a", "path": "app/src/conf.json"}, "name_in_text", "reaches"),
+                    ({"key_path": "b", "path": "app/src/conf.json"}, "name_in_text", "reaches"),
+                ]
+            ),
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("app::crate.helper")],
+            [("app::bin.tool.main", "reaches")],
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("app::bin.tool.bin_helper")],
+            [("app::bin.tool.main", "reaches")],
+        )
+        self.assertEqual(
+            sorted(
+                (json.dumps(s["owner"], sort_keys=True), s["answer"])
+                for s in r.sites("app::bin.worker.worker_only")
+            ),
+            sorted(
+                (json.dumps(owner, sort_keys=True), ans)
+                for owner, ans in [
+                    ("app::bin.worker.main", "reaches"),
+                    ({"key_path": "e", "path": "app/src/conf.json"}, "reaches"),
+                ]
+            ),
+        )
+        self.assertEqual(
+            sorted(
+                (json.dumps(s["owner"], sort_keys=True), s["answer"])
+                for s in r.sites("app::binary.cli.cmd")
+            ),
+            sorted(
+                (json.dumps(owner, sort_keys=True), ans)
+                for owner, ans in [
+                    ("app::binary.main", "reaches"),
+                    ({"key_path": "c", "path": "app/src/conf.json"}, "reaches"),
+                ]
+            ),
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("app::crate.only_lib")],
+            [({"key_path": "d", "path": "app/src/conf.json"}, "reaches")],
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("app::crate.top_fn", answer="reaches")],
+            [("app::crate.custom.a.run_a", "reaches"), ("app::crate.custom.a.run_a", "reaches")],
+        )
+        self.assertEqual(
+            sorted((s["owner"], s["answer"]) for s in r.sites("app::crate.foo.bar.f")),
+            [("app::crate.foo.c2", "reaches"), ("app::crate.inner.run", "ruled_out")],
+        )
+        self.assertEqual(
+            sorted((s["owner"], s["answer"]) for s in r.sites("app::crate.inner.child.f")),
+            [("app::crate.foo.c2", "ruled_out"), ("app::crate.inner.run", "reaches")],
+        )
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("app::crate.has_stub.stub.send")],
+            [("app::crate.has_stub.go", "reaches")],
+        )

@@ -63,8 +63,125 @@ fn identifier(part: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
 
+/// Check whether the leading segment of a `::`-separated path is a valid
+/// identifier or hyphenated crate prefix (such as `my-lib` in `my-lib::A::get`).
+///
+/// Args:
+/// - `part`: First component before `::`.
+///
+/// Returns:
+/// `true` when `part` starts with an alphabetic character, `_`, or `$`, does
+/// not end with `-`, and contains only alphanumeric, `_`, `$`, or `-`.
+fn crate_identifier(part: &str) -> bool {
+    let mut chars = part.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$'))
+        && !part.ends_with('-')
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '-'))
+}
+
+/// Strip trailing `:<digits>` line/column suffixes (such as `:42` or `:42:10`)
+/// without disturbing `::` or colon-separated symbol names such as `app:run`.
+///
+/// Args:
+/// - `raw`: Candidate token possibly suffixed with line or column numbers.
+///
+/// Returns:
+/// Borrowed prefix with trailing numeric `:N` segments removed.
+fn strip_line_suffix(mut raw: &str) -> &str {
+    while let Some((head, tail)) = raw.rsplit_once(':') {
+        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) || head.ends_with(':') {
+            break;
+        }
+        raw = head;
+    }
+    raw
+}
+
+/// Normalize a candidate qualified token into a dot-separated symbol name if
+/// every segment is a valid identifier (allowing `-` only in the crate segment
+/// before `::`).
+///
+/// Args:
+/// - `seg`: Candidate token stripped of leading/trailing punctuation and numeric `:line` suffixes.
+///
+/// Returns:
+/// `Some(dotted_name)` when `seg` contains at least one `.` or `:` separator and
+/// all segments validate, or `None` otherwise.
+fn qualified_name(seg: &str) -> Option<String> {
+    if seg.contains("::") {
+        let mut parts = seg.split("::");
+        let first = parts.next()?;
+        if !first.split('.').all(crate_identifier) {
+            return None;
+        }
+        // Only allow hyphenated crate names in the leading segment before `::`
+        // when the leading segment has no internal dots.
+        if first.contains('-') && first.contains('.') {
+            return None;
+        }
+        if !parts.all(|p| !p.is_empty() && p.split(['.', ':']).all(identifier)) {
+            return None;
+        }
+        let name = seg.replace("::", ".").replace(':', ".");
+        return name.contains('.').then_some(name);
+    }
+    let name = seg.replace(':', ".");
+    (name.contains('.') && name.split('.').all(identifier)).then_some(name)
+}
+
+/// Split a scalar into slices outside `${...}` interpolations (respecting nested
+/// braces), tagging each slice that immediately follows an interpolation so a
+/// leading `/` or `\` separator (as in `${dir}/app.py`) is not treated as root.
+///
+/// Args:
+/// - `value`: Trimmed scalar string.
+///
+/// Returns:
+/// Non-empty `(slice, after_interpolation)` pairs borrowed from `value`.
+fn outside_interpolations(value: &str) -> Vec<(&str, bool)> {
+    if !value.contains("${") {
+        return vec![(value, false)];
+    }
+    let bytes = value.as_bytes();
+    let mut out = vec![];
+    let mut start = 0;
+    let mut after_interp = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"${") {
+            if i > start {
+                out.push((&value[start..i], after_interp));
+            }
+            let mut depth = 1usize;
+            let mut j = i + 2;
+            while j < bytes.len() && depth > 0 {
+                if bytes[j] == b'{' {
+                    depth += 1;
+                } else if bytes[j] == b'}' {
+                    depth -= 1;
+                }
+                j += 1;
+            }
+            if depth > 0 {
+                return out;
+            }
+            start = j;
+            i = j;
+            after_interp = true;
+        } else {
+            i += 1;
+        }
+    }
+    if start < bytes.len() {
+        out.push((&value[start..], after_interp));
+    }
+    out
+}
+
 /// Split a scalar or raw document into maximal path/name tokens while trimming
-/// trailing `.` and `:` punctuation (such as sentence-ending periods).
+/// trailing `.`, `:`, and `-` punctuation (such as sentence-ending periods).
 ///
 /// Keeping adjacent dotted or path-separated components in one token prevents
 /// suffix matching from firing on individual fragments of a longer name.
@@ -79,7 +196,7 @@ fn tokens(value: &str) -> impl Iterator<Item = &str> {
         .split(|c: char| {
             !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | ':' | '/' | '\\' | '-'))
         })
-        .map(|s| s.trim_end_matches(['.', ':']))
+        .map(|s| s.trim_end_matches(['.', ':', '-']))
         .filter(|s| !s.is_empty())
 }
 
@@ -144,14 +261,19 @@ pub(super) fn broken(text: &str, cause: String) -> Facts {
 
 /// Record candidate code-reference sites for one decoded configuration scalar.
 ///
-/// Empty values and strings containing `"${"` (unresolved interpolations) are
-/// skipped. When `value` appears literally inside `text[range]`, each matched
-/// token keeps its exact sub-range; otherwise (for example, escaped scalars or
-/// YAML aliases) the full token `range` is used. Recognizes:
+/// Text inside `${...}` interpolations is skipped without dropping surrounding
+/// qualified names or source paths in the same scalar. When `value` appears
+/// literally inside `text[range]`, each matched token keeps its exact
+/// sub-range; otherwise (for example, YAML block scalars `|`/`>`) each token
+/// is searched sequentially inside `text[range]` with identifier-boundary checks
+/// before falling back to the full token `range` (as for escaped strings or
+/// YAML aliases). Recognizes:
 /// - full source paths containing whitespace (`SiteKind::SourcePath`),
 /// - bare identifiers when `lookup` is true (`SiteKind::Lookup`), and
 /// - dotted or colon-separated tokens inside larger strings as `SourcePath`
-///   and/or `NameInText` (normalizing `\` to `/` and `::`/`:` to `.`).
+///   and/or `NameInText` (normalizing `\` to `/`, stripping numeric `:line`
+///   suffixes and leading punctuation, splitting `/` path prefixes, and
+///   normalizing `::`/`:` to `.`).
 ///
 /// Args:
 /// - `facts`: File facts receiving module-owned sites (owner `0`).
@@ -169,17 +291,54 @@ pub(super) fn scalar(
     lookup: bool,
 ) {
     let value = value.trim();
-    if value.is_empty() || value.contains("${") {
+    if value.is_empty() {
         return;
     }
+    let has_interp = value.contains("${");
     let literal = text[range.clone()].find(value).map(|i| i + range.start);
-    let mut record = |token: &str, kind, name: &str| {
-        let span = if let Some(start) = literal {
+    let mut cursor = range.start;
+    let mut span_for = |token: &str| -> Range<usize> {
+        if let Some(start) = literal {
             let first = start + (token.as_ptr() as usize - value.as_ptr() as usize);
-            first..first + token.len()
+            return first..first + token.len();
+        }
+        let mut pos = cursor;
+        while let Some(rel) = text[pos..range.end].find(token) {
+            let start = pos + rel;
+            let end = start + token.len();
+            let left_ok = !token
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                || text[range.start..start]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')));
+            let right_ok = !token
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                || text[end..range.end]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')));
+            if left_ok && right_ok {
+                cursor = end;
+                return start..end;
+            }
+            pos = end;
+        }
+        range.clone()
+    };
+    let sub_span = |outer: &str, outer_span: &Range<usize>, sub: &str| -> Range<usize> {
+        if *outer_span != range {
+            let delta = sub.as_ptr() as usize - outer.as_ptr() as usize;
+            outer_span.start + delta..outer_span.start + delta + sub.len()
         } else {
             range.clone()
-        };
+        }
+    };
+    let mut push_site = |span: Range<usize>, kind, name: &str| {
         if !span.is_empty() {
             facts.site(
                 0,
@@ -191,37 +350,97 @@ pub(super) fn scalar(
             );
         }
     };
-    if value.contains(char::is_whitespace) && source_path(value) {
-        record(value, SiteKind::SourcePath, &value.replace('\\', "/"));
-    }
-    if lookup && identifier(value) {
-        record(value, SiteKind::Lookup, value);
-        return;
-    }
-    if !value.contains(['.', ':']) {
-        return;
-    }
-    for token in tokens(value) {
-        if !token.contains(['.', ':']) {
+
+    for (chunk, after_interp) in outside_interpolations(value) {
+        let trimmed = chunk.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        if source_path(token) {
-            record(token, SiteKind::SourcePath, &token.replace('\\', "/"));
+        let path_candidate = strip_line_suffix(if after_interp {
+            trimmed.trim_start_matches(['/', '\\'])
+        } else {
+            trimmed
+        });
+        if path_candidate.contains(char::is_whitespace) && source_path(path_candidate) {
+            let span = span_for(path_candidate);
+            push_site(
+                span,
+                SiteKind::SourcePath,
+                &path_candidate.replace('\\', "/"),
+            );
         }
-        let name = token.replace("::", ".").replace(':', ".");
-        if name.contains('.') && name.split('.').all(identifier) {
-            record(token, SiteKind::NameInText, &name);
+        if lookup && !has_interp && identifier(trimmed) {
+            let span = span_for(trimmed);
+            push_site(span, SiteKind::Lookup, trimmed);
+            return;
+        }
+        if !trimmed.contains(['.', ':']) {
+            continue;
+        }
+        for raw_tok in tokens(trimmed) {
+            if !raw_tok.contains(['.', ':']) {
+                continue;
+            }
+            let tok_span = span_for(raw_tok);
+            let path_tok = strip_line_suffix(if after_interp {
+                raw_tok.trim_start_matches(['/', '\\'])
+            } else {
+                raw_tok
+            });
+            if !path_tok.is_empty() && source_path(path_tok) {
+                push_site(
+                    sub_span(raw_tok, &tok_span, path_tok),
+                    SiteKind::SourcePath,
+                    &path_tok.replace('\\', "/"),
+                );
+                if raw_tok.contains(['/', '\\']) {
+                    continue;
+                }
+            }
+            if raw_tok.contains("://") {
+                continue;
+            }
+            for part in raw_tok.split(['/', '\\']) {
+                let seg = strip_line_suffix(part.trim_matches(['.', ':', '-']));
+                if !seg.contains(['.', ':']) {
+                    continue;
+                }
+                if let Some(name) = qualified_name(seg) {
+                    push_site(
+                        sub_span(raw_tok, &tok_span, seg),
+                        SiteKind::NameInText,
+                        &name,
+                    );
+                }
+            }
         }
     }
+}
+
+/// Extract the raw XML element qualified name (preserving any `ns:` prefix) and
+/// its byte range in `text`.
+///
+/// Args:
+/// - `node`: XML element node.
+/// - `text`: Original UTF-8 XML document.
+///
+/// Returns:
+/// `(qname, byte_range)` sliced right after the opening `<`.
+fn xml_qname<'a>(node: roxmltree::Node<'_, '_>, text: &'a str) -> (&'a str, Range<usize>) {
+    let start = node.range().start + 1;
+    let end = text[start..node.range().end]
+        .find(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))
+        .map_or(node.range().end, |i| start + i);
+    (&text[start..end], start..end)
 }
 
 /// Extract qualified names and source paths from an XML document without
 /// allowing DTDs or external entity reads (`roxmltree` forbids DTDs by default).
 ///
-/// Inspects dotted element tag names (such as qualified Java/Python class tags),
-/// attribute names and values, and element text nodes while ignoring comments
-/// and processing instructions. Nesting deeper than 128 elements or any XML
-/// parse error falls back to [`broken`].
+/// Inspects dotted or namespaced element tag names (such as qualified Python
+/// class tags or `<app:run />`), attribute qnames and values, and element text
+/// nodes while ignoring comments and processing instructions. Nesting deeper
+/// than 128 elements or any XML parse error falls back to [`broken`].
 ///
 /// Args:
 /// - `text`: UTF-8 XML document.
@@ -239,7 +458,7 @@ pub(super) fn xml(text: &str) -> Facts {
         let mut parts: Vec<_> = node
             .ancestors()
             .filter(|n| n.is_element())
-            .map(|n| n.tag_name().name())
+            .map(|n| xml_qname(n, text).0)
             .take(129)
             .collect();
         if parts.len() > 128 {
@@ -247,30 +466,25 @@ pub(super) fn xml(text: &str) -> Facts {
         }
         parts.reverse();
         let path = parts.join("/");
-        let tag = node.tag_name().name();
-        if tag.contains('.') {
-            let start = node.range().start + 1;
-            if let Some(i) = text[start..].find(tag) {
+        let (tag, tag_range) = xml_qname(node, text);
+        if tag.contains(['.', ':']) {
+            scalar(&mut facts, text, tag_range, tag, &path, false);
+        }
+        for attribute in node.attributes() {
+            let qname = text
+                .get(attribute.range_qname())
+                .unwrap_or(attribute.name());
+            let key = format!("{path}/@{qname}");
+            if qname != "xmlns" && !qname.starts_with("xmlns:") {
                 scalar(
                     &mut facts,
                     text,
-                    start + i..start + i + tag.len(),
-                    tag,
-                    &path,
+                    attribute.range_qname(),
+                    qname,
+                    &key,
                     false,
                 );
             }
-        }
-        for attribute in node.attributes() {
-            let key = format!("{path}/@{}", attribute.name());
-            scalar(
-                &mut facts,
-                text,
-                attribute.range_qname(),
-                attribute.name(),
-                &key,
-                false,
-            );
             scalar(
                 &mut facts,
                 text,

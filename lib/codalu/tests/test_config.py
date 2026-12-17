@@ -5,8 +5,12 @@ second read of the source, or a read outside the caller's chosen checkout.
 """
 
 import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
 
-from scenario import Scenario
+from scenario import BINARY, Scenario, Worker, write_files
 
 SOURCE = "class ParserConfig:\n    def get(self): return 0\n"
 TARGET = "com.codalu.ParserConfig.get"
@@ -161,3 +165,245 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
                     r.sites(TARGET, path=config, old=True, kind="text", answer="unknown")
                 )
                 self.assertFalse(r.sites(TARGET, path=config))
+
+    def test_interpolations_adjacent_tokens_and_nested_gaps(self):
+        """Extract tokens around interpolations and report nested interpolations under targets."""
+        app = "class Encoder:\n    def __init__(self, opts=None): pass\ndef run(): pass\n"
+        yaml_cfg = (
+            'cmd: "python -m app.run --dir ${out_dir}"\n'
+            'items:\n  - "call app.run ${arg}"\n'
+            "train:\n  _target_: app.Encoder\n  opts:\n    dir: ${run.dir}\n"
+        )
+        json_cfg = "\ufeff" + json.dumps(
+            {
+                "cmd": "app.run ${x}",
+                "nested": {"_target_": "app.Encoder", "opts": {"d": "${y}"}},
+            }
+        )
+        xml_cfg = '<cfg cmd="app.run ${x}"><p>${y}/app.py</p></cfg>\n'
+        r = self.compare(
+            {"app.py": app, "a.yaml": yaml_cfg, "b.json": json_cfg, "c.xml": xml_cfg},
+            {"app.py": app + "\ndef extra(): pass\n"},
+            ["app.run", "app.Encoder.__init__"],
+            gaps={"a.yaml": "interpolation", "b.json": "interpolation"},
+        )
+        run_hits = r.sites("app.run", answer="reaches")
+        self.assertEqual(
+            sorted((s["path"], s["owner"]["key_path"]) for s in run_hits),
+            [
+                ("a.yaml", "cmd"),
+                ("a.yaml", "items[0]"),
+                ("b.json", "cmd"),
+                ("c.xml", "cfg/@cmd"),
+            ],
+        )
+        enc_hits = r.sites("app.Encoder.__init__", answer="reaches")
+        self.assertEqual(
+            sorted((s["path"], s["owner"]["key_path"]) for s in enc_hits),
+            [("a.yaml", "train._target_"), ("b.json", "nested._target_")],
+        )
+        xml_paths = r.sites("app.run", path="c.xml", kind="source_path", answer="unknown")
+        self.assertEqual([s["owner"]["key_path"] for s in xml_paths], ["cfg/p"])
+
+    def test_token_boundaries_and_xml_namespaces(self):
+        """Strip punctuation and path prefixes around tokens and preserve XML namespace prefixes."""
+        app = "def run(): return 1\n"
+        yaml_cfg = (
+            'a: ".app.run"\n'
+            'b: ":app.run"\n'
+            'c: "-app.run"\n'
+            'd: "prefix/app.run"\n'
+            'e: "app.py:42"\n'
+        )
+        xml_cfg = '<cfg xmlns:app="https://example.com" app:run="enabled"><app:run /></cfg>\n'
+        r = self.compare(
+            {"app.py": app, "bounds.yaml": yaml_cfg, "ns.xml": xml_cfg},
+            {"app.py": app + "def unused(): pass\n"},
+            ["app.run"],
+        )
+        run_sites = r.sites("app.run")
+        self.assertEqual(
+            sorted((s["path"], s["owner"]["key_path"], s["kind"], s["answer"]) for s in run_sites),
+            [
+                ("bounds.yaml", "a", "name_in_text", "reaches"),
+                ("bounds.yaml", "b", "name_in_text", "reaches"),
+                ("bounds.yaml", "c", "name_in_text", "reaches"),
+                ("bounds.yaml", "d", "name_in_text", "reaches"),
+                ("bounds.yaml", "e", "source_path", "unknown"),
+                ("ns.xml", "cfg/@app:run", "name_in_text", "reaches"),
+                ("ns.xml", "cfg/app:run", "name_in_text", "reaches"),
+            ],
+        )
+
+    def test_broken_dtd_and_complex_yaml_fallbacks(self):
+        """Degrade XML DTDs and complex YAML mapping keys safely with coverage gaps."""
+        app = "def save(): return 1\n"
+        r = self.compare(
+            {
+                "app.py": app,
+                "complex.yaml": "? [a, b]\n: app.save\n",
+                "dtd.xml": '<!DOCTYPE cfg [<!ENTITY e "x">]><cfg run="app.save" />\n',
+            },
+            {"app.py": app + "\n"},
+            ["app.save"],
+            gaps=["complex.yaml", "dtd.xml"],
+        )
+        self.assertEqual(
+            sorted((s["path"], s["kind"], s["answer"]) for s in r.sites("app.save")),
+            [
+                ("complex.yaml", "text", "unknown"),
+                ("dtd.xml", "text", "unknown"),
+            ],
+        )
+
+
+class ProtocolAndCli(unittest.TestCase):
+    """Verify strict protocol validation, error codes, non-UTF8 config handling and CLI queries."""
+
+    def test_non_utf8_config_preserves_qualified_names(self):
+        """Preserve qualified tokens in non-UTF8 configs even under config_names='qualified'."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, {"app.py": "def save(): return 1\n"})
+            (root / "bad.yaml").write_bytes(b"a: \xff\nb: app.save\n")
+            (root / "bad.json").write_bytes(b'{"a": "\xff", "b": "app.save"}')
+            with Worker(BINARY) as w:
+                for mode in ("lookups", "qualified"):
+                    with self.subTest(config_names=mode):
+                        snap = w.call("open", root=str(root), config_names=mode)
+                        self.assertEqual(
+                            {g["path"] for g in snap["coverage_gaps"]},
+                            {"bad.yaml", "bad.json"},
+                        )
+                        imp = w.call("impact", view=snap["view"], targets=["app.save"])
+                        self.assertEqual(
+                            sorted((s["path"], s["kind"], s["answer"]) for s in imp["sites"]),
+                            [("bad.json", "text", "unknown"), ("bad.yaml", "text", "unknown")],
+                        )
+
+    def test_strict_validation_error_codes_and_null_files_refresh(self):
+        """Reject unknown fields, split -32601/-32602, and refresh disk on files=null."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, {"app.py": "def run(): return 1\n"})
+            with subprocess.Popen(
+                [BINARY, "serve"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as proc:
+                assert proc.stdin and proc.stdout
+                requests = [
+                    {"jsonrpc": "2.0", "id": 1, "method": "nope", "params": {}},
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "open",
+                        "params": {"root": str(root), "config_names": "short"},
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "open",
+                        "params": {"root": str(root), "excludes": ["a.yaml"]},
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "open",
+                        "params": {
+                            "root": str(root),
+                            "declared_bindings": [
+                                {"provider": "a", "protocol": "b", "extra": 1}
+                            ],
+                        },
+                    },
+                ]
+                proc.stdin.write("\n".join(json.dumps(r) for r in requests) + "\n")
+                proc.stdin.flush()
+                proc.stdin.close()
+                replies = [json.loads(proc.stdout.readline()) for _ in requests]
+                proc.wait(timeout=10)
+            self.assertEqual(
+                [r["error"]["code"] for r in replies], [-32601, -32602, -32602, -32602]
+            )
+            self.assertIn("unknown field", replies[2]["error"]["message"])
+
+            with Worker(BINARY) as w:
+                base = w.call("open", root=str(root))
+                overlay = w.call(
+                    "view",
+                    base=base["view"],
+                    files={"app.py": "def run(): return 2\ndef overlay_only(): return 0\n"},
+                )
+                write_files(root, {"app.py": "def run(): return 3\ndef disk_only(): return 0\n"})
+                refreshed = w.call("view", base=overlay["view"], files=None)
+                outline = w.call("outline", view=refreshed["view"], path="app.py")
+                unit_names = {u["name"] for u in outline["units"]}
+                self.assertIn("disk_only", unit_names)
+                self.assertNotIn("overlay_only", unit_names)
+
+    def test_cli_query_validation_and_single_view_semantics(self):
+        """Validate CLI query parameters and avoid attaching old views to single-view commands."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, {"app.py": "def run(): return 1\n", "broken.py": "def bad(\n"})
+            for bad_method, bad_params in [
+                ("impact", {"targets": ["app.run"], "config_names": "short"}),
+                ("open", {"excludes": ["app.py"]}),
+                ("stats", {"unknown_flag": True}),
+            ]:
+                proc = subprocess.run(
+                    [BINARY, "query", bad_method, str(root), json.dumps(bad_params)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(proc.returncode, 0, (bad_method, bad_params))
+
+            stats = json.loads(
+                subprocess.check_output(
+                    [
+                        BINARY,
+                        "query",
+                        "stats",
+                        str(root),
+                        json.dumps({"files": {"broken.py": "def fixed(): pass\n"}}),
+                    ],
+                    text=True,
+                )
+            )
+            self.assertEqual(stats["coverage_gaps"], [])
+
+            bindings = json.loads(
+                subprocess.check_output(
+                    [
+                        BINARY,
+                        "query",
+                        "bindings",
+                        str(root),
+                        json.dumps({"files": {"broken.py": "def fixed(): pass\n"}}),
+                    ],
+                    text=True,
+                )
+            )
+            self.assertEqual(bindings["coverage_gaps"], [])
+
+            diff = json.loads(
+                subprocess.check_output(
+                    [
+                        BINARY,
+                        "query",
+                        "changes",
+                        str(root),
+                        json.dumps({"files": {"app.py": "def renamed(): return 1\n"}}),
+                    ],
+                    text=True,
+                )
+            )
+            self.assertEqual(diff["candidates"], ["app", "app.renamed", "app.run"])
+            self.assertEqual(
+                {u["id"] for u in diff["units"]},
+                {"app", "app.renamed", "app.run"},
+            )

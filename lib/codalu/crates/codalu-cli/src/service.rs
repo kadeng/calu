@@ -156,6 +156,263 @@ fn dialect(path: &str) -> String {
     path.rsplit('.').next().unwrap_or("").to_owned()
 }
 
+/// Build raw-config-only [`Facts`] for TypeScript/JavaScript configuration files
+/// so `oxc_resolver` receives JSONC text verbatim without YAML extraction gaps.
+///
+/// Args:
+/// - `text`: Decoded UTF-8 JSONC configuration text.
+///
+/// Returns:
+/// [`Facts`] carrying `raw_config = Some(text)` and finalized unit hashes.
+fn tsconfig_facts(text: &str) -> Facts {
+    let mut facts = Facts::new(text);
+    facts.raw_config = Some(text.to_owned());
+    facts.finish(text)
+}
+
+/// Check whether `path` is a `package.json` or `package-lock.json` manifest that
+/// should not be exposed to `oxc_resolver` unless explicitly extended by a tsconfig.
+///
+/// Args:
+/// - `path`: Checkout-relative path.
+///
+/// Returns:
+/// `true` when the filename is `package.json` or `package-lock.json`.
+fn is_package_manifest(path: &str) -> bool {
+    matches!(
+        Path::new(path).file_name().and_then(|n| n.to_str()),
+        Some("package.json" | "package-lock.json")
+    )
+}
+
+/// Build fallback [`Facts`] after a decode error or parser panic, preserving
+/// qualified configuration names via [`config::broken`] when `path` is a
+/// non-tsconfig configuration file.
+///
+/// Args:
+/// - `path`: Checkout-relative file path.
+/// - `data`: Raw file bytes.
+/// - `reason`: Coverage gap diagnostic message.
+///
+/// Returns:
+/// Fallback [`Facts`] containing uncertain sites and `reason` in `gaps`.
+fn broken_for(path: &str, data: &[u8], reason: String) -> Facts {
+    let lossy = String::from_utf8_lossy(data);
+    if config::supported(path) && !is_ts_config(path) {
+        config::broken(&lossy, reason)
+    } else {
+        Facts::broken(&lossy, reason)
+    }
+}
+
+/// Strip `//` line comments, `/* ... */` block comments, and trailing commas
+/// before `]` or `}` from a JSONC `tsconfig.json` buffer so `serde_json` can
+/// inspect `"extends"` and `"references"`.
+///
+/// Args:
+/// - `raw`: Raw JSONC configuration text.
+///
+/// Returns:
+/// Normalized JSON text preserving string literals.
+fn jsonc_to_json(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                out.push_str(&raw[start..i]);
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b',' => {
+                let mut j = i + 1;
+                while j < bytes.len() {
+                    if bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    } else if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'/' {
+                        j += 2;
+                        while j < bytes.len() && bytes[j] != b'\n' {
+                            j += 1;
+                        }
+                    } else if j + 1 < bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                        j += 2;
+                        while j + 1 < bytes.len() && !(bytes[j] == b'*' && bytes[j + 1] == b'/') {
+                            j += 1;
+                        }
+                        j = (j + 2).min(bytes.len());
+                    } else {
+                        break;
+                    }
+                }
+                if j < bytes.len() && matches!(bytes[j], b']' | b'}') {
+                    i += 1;
+                } else {
+                    out.push(',');
+                    i += 1;
+                }
+            }
+            _ => {
+                let ch = raw[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// Resolve a relative `tsconfig.json` `extends` or `references` entry against
+/// `dir` inside `files` without reading disk.
+///
+/// Args:
+/// - `files`: Indexed snapshot files.
+/// - `dir`: Directory containing the referencing config file.
+/// - `spec`: Relative path or extensionless JSON reference (for example `"./base"`).
+///
+/// Returns:
+/// Matching `.json` key in `files`, if present.
+fn resolve_ts_config_target(files: &Files, dir: &Path, spec: &str) -> Option<String> {
+    if !spec.starts_with('.') && !spec.contains('/') {
+        return None;
+    }
+    let mut candidates = vec![spec.to_owned()];
+    if !spec.ends_with(".json") {
+        candidates.push(format!("{spec}.json"));
+        candidates.push(format!("{spec}/tsconfig.json"));
+    }
+    candidates.into_iter().find_map(|cand| {
+        let key = codalu_core::resolve::indexed_path(Path::new(""), dir, &cand)?;
+        (key.ends_with(".json") && files.contains_key(&key)).then_some(key)
+    })
+}
+
+/// Discover non-`tsconfig*` `.json` files transitively referenced via `"extends"`
+/// or `"references"` from any `tsconfig*`/`jsconfig*` file in `files`.
+///
+/// Args:
+/// - `files`: Indexed snapshot files.
+///
+/// Returns:
+/// Set of checkout-relative `.json` paths reachable from TS/JS config roots.
+fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
+    let mut extended = BTreeSet::new();
+    if !files
+        .keys()
+        .any(|p| codalu_typescript::handles(Path::new(p)))
+    {
+        return extended;
+    }
+    let mut queue: Vec<String> = files.keys().filter(|p| is_ts_config(p)).cloned().collect();
+    while let Some(cfg_path) = queue.pop() {
+        let Some(raw) = files
+            .get(&cfg_path)
+            .and_then(|f| f.facts.raw_config.as_deref())
+        else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<V>(&jsonc_to_json(raw)) else {
+            continue;
+        };
+        let dir = Path::new(&cfg_path).parent().unwrap_or(Path::new(""));
+        let mut specs = Vec::new();
+        match &parsed["extends"] {
+            V::String(s) => specs.push(s.as_str()),
+            V::Array(items) => {
+                specs.extend(items.iter().filter_map(V::as_str));
+            }
+            _ => {}
+        }
+        if let Some(refs) = parsed["references"].as_array() {
+            specs.extend(refs.iter().filter_map(|r| r["path"].as_str()));
+        }
+        for spec in specs {
+            if let Some(target) = resolve_ts_config_target(files, dir, spec)
+                && extended.insert(target.clone())
+                && !is_ts_config(&target)
+            {
+                queue.push(target);
+            }
+        }
+    }
+    extended
+}
+
+/// Promote `.json` files referenced by `tsconfig.json` `extends`/`references`
+/// to raw JSONC tsconfig [`Facts`] (suppressing YAML JSONC parse gaps), and
+/// restore YAML config extraction if a later overlay drops the reference.
+///
+/// Args:
+/// - `files`: Snapshot files updated in place before link reuse and `link_modules`.
+fn reconcile_ts_configs(files: &mut Files) {
+    let extended = ts_extended_configs(files);
+    for (path, file) in files.iter_mut() {
+        if !path.ends_with(".json") || is_ts_config(path) {
+            continue;
+        }
+        if extended.contains(path) {
+            if let Some(raw) = &file.facts.raw_config
+                && (!file.facts.sites.is_empty() || !file.facts.gaps.is_empty())
+            {
+                Arc::make_mut(file).facts = Arc::new(tsconfig_facts(raw));
+            }
+        } else if file.facts.sites.is_empty()
+            && file.facts.gaps.is_empty()
+            && let Some(raw) = file.facts.raw_config.clone()
+            && !raw.trim().is_empty()
+        {
+            let mut facts = yaml::extract(&raw);
+            if !is_package_manifest(path) {
+                facts.raw_config = Some(raw);
+            }
+            Arc::make_mut(file).facts = Arc::new(facts);
+        }
+    }
+}
+
+/// Extract the filesystem path associated with a directory-walk [`ignore::Error`],
+/// if the error reports one.
+///
+/// Args:
+/// - `err`: Error yielded by `ignore::WalkBuilder`.
+///
+/// Returns:
+/// Borrowed path referenced by `err`, or `None` if unavailable.
+fn walk_error_path(err: &ignore::Error) -> Option<&Path> {
+    match err {
+        ignore::Error::WithPath { path, .. } => Some(path.as_path()),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            walk_error_path(err)
+        }
+        ignore::Error::Loop { child, .. } => Some(child.as_path()),
+        ignore::Error::Partial(errs) => errs.iter().find_map(walk_error_path),
+        _ => None,
+    }
+}
+
 /// Decode and extract syntax `Facts` from raw bytes without opening `path`.
 ///
 /// Reuse tiers:
@@ -164,11 +421,12 @@ fn dialect(path: &str) -> String {
 ///    therefore pass `old` only for the same path under unchanged settings.
 /// 2. Otherwise, if [`Pool`] already holds `(dialect(path), hash)`, reuses its
 ///    `Arc<Facts>` inside a fresh `File`.
-/// 3. Otherwise decodes and parses inside `panic::catch_unwind`. Decoding
-///    errors (PEP 263/BOM for Python, strict UTF-8 for other formats), syntax
-///    errors, and caught parser panics all fall back to `Facts::broken` (word
-///    hits plus a coverage gap). The global panic hook is not suppressed here,
-///    so caught panics may still print to stderr.
+/// 3. Otherwise decodes (stripping an optional leading UTF-8 BOM for non-Python
+///    files and using PEP 263 decoding for Python) and parses inside
+///    `panic::catch_unwind`. Decoding errors, syntax errors, and caught parser
+///    panics fall back to [`config::broken`] for non-tsconfig configuration files
+///    and `Facts::broken` otherwise. The global panic hook is not suppressed
+///    here, so caught panics may still print to stderr.
 ///
 /// Args:
 /// - `path`: Path used to select the adapter, dialect, and provisional module name.
@@ -206,7 +464,9 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
                 Ok(s) => codalu_python::extract(&s, path.ends_with(".pyi")),
                 Err(e) => Facts::broken(&String::from_utf8_lossy(data), format!("{e:?}")),
             }
-        } else if let Ok(text) = std::str::from_utf8(data) {
+        } else if let Ok(text) =
+            std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
+        {
             if path.ends_with(".rs") {
                 codalu_rust::extract(text)
             } else if path.ends_with(".xml") {
@@ -214,19 +474,22 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
             } else if is_ts_config(path) {
                 // Keep raw JSONC verbatim for `oxc_resolver`; `yaml::extract` rejects JSONC
                 // comments/trailing commas and does not populate `raw_config`.
-                let mut facts = Facts::new(text);
-                facts.raw_config = Some(text.to_owned());
-                facts.finish(text)
+                tsconfig_facts(text)
             } else if config::supported(path) {
-                yaml::extract(text)
+                let mut facts = yaml::extract(text);
+                if path.ends_with(".json") && text.len() <= 512 * 1024 && !is_package_manifest(path)
+                {
+                    facts.raw_config = Some(text.to_owned());
+                }
+                facts
             } else {
                 codalu_typescript::extract(text, Path::new(path))
             }
         } else {
-            Facts::broken(&String::from_utf8_lossy(data), "invalid UTF-8".into())
+            broken_for(path, data, "invalid UTF-8".into())
         }
     })
-    .unwrap_or_else(|_| Facts::broken(&String::from_utf8_lossy(data), "parser panic".into()));
+    .unwrap_or_else(|_| broken_for(path, data, "parser panic".into()));
     Arc::new(File {
         module: module(path),
         links: Map::new(),
@@ -303,6 +566,9 @@ struct Snapshot {
     /// link gaps do not disable `restore_links` or incremental `View::refresh`
     /// on body-only edits.
     io_clean: bool,
+    /// Directory-walk and file-read coverage gaps (I/O failures, skipped symlinks,
+    /// and non-UTF8 filenames) inherited by overlays unless overwritten.
+    scan_gaps: Vec<V>,
     /// Link and dependency coverage gaps for this snapshot's module graph,
     /// carried forward unchanged whenever `restore_links` reuses prior links.
     link_gaps: Vec<V>,
@@ -445,21 +711,14 @@ impl Snapshot {
         let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
         let mut read_start = start;
-        let mut files = if let Some(overlay) =
+        let (mut files, scan_gaps) = if let Some(overlay) =
             p.get("files").filter(|v| !v.is_null() && base.is_some())
         {
             let previous = base.ok_or("overlay requires base")?;
             let mut files = previous.index.files.clone();
             stamps = previous.stamps.clone();
             scanned = previous.scanned;
-            gaps = base
-                .unwrap()
-                .index
-                .gaps
-                .iter()
-                .filter(|g| g.get("io").is_some())
-                .cloned()
-                .collect();
+            let mut scan_gaps = previous.scan_gaps.clone();
             for (path, value) in overlay.as_object().ok_or("files must be an object")? {
                 if !Path::new(path)
                     .components()
@@ -472,7 +731,7 @@ impl Snapshot {
                 {
                     return Err(format!("invalid overlay path {path}"));
                 }
-                gaps.retain(|g| g["path"] != *path);
+                scan_gaps.retain(|g| g["path"] != *path);
                 // Drop any disk stamp so a later disk refresh rereads this path
                 // instead of mistaking the pre-overlay disk stamp for the overlay text.
                 stamps.remove(path);
@@ -484,7 +743,8 @@ impl Snapshot {
                     files.insert(path.clone(), file);
                 }
             }
-            files
+            gaps = scan_gaps.clone();
+            (files, scan_gaps)
         } else {
             let mut paths = vec![];
             let filter_root = root.clone();
@@ -495,18 +755,34 @@ impl Snapshot {
                 .filter_entry(move |e| {
                     let rel = e.path().strip_prefix(&filter_root).unwrap_or(e.path());
                     e.file_name() != ".git"
-                        && filter.includes(rel, e.file_type().is_some_and(|t| t.is_dir()))
+                        && filter.includes(
+                            rel,
+                            e.file_type().is_some_and(|t| t.is_dir() || t.is_symlink()),
+                        )
                 })
                 .build()
             {
                 match entry {
+                    Ok(e) if e.depth() > 0 && e.path_is_symlink() => {
+                        let is_dir_or_untyped = std::fs::metadata(e.path())
+                            .map_or_else(|_| e.path().extension().is_none(), |m| m.is_dir());
+                        if supported(e.path()) || is_dir_or_untyped {
+                            let rel = e
+                                .path()
+                                .strip_prefix(&root)
+                                .unwrap_or(e.path())
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            gaps.push(json!({"path": rel, "cause": "symlink skipped"}));
+                        }
+                    }
                     Ok(e) if e.file_type().is_some_and(|t| t.is_file()) && supported(e.path()) => {
-                        let path = e
-                            .path()
-                            .strip_prefix(&root)
-                            .unwrap()
-                            .to_str()
-                            .ok_or("non-UTF8 path")?;
+                        let rel = e.path().strip_prefix(&root).unwrap();
+                        let Some(path) = rel.to_str() else {
+                            let display = rel.to_string_lossy().replace('\\', "/");
+                            gaps.push(json!({"path": display, "cause": "non-UTF8 path"}));
+                            continue;
+                        };
                         // All client-visible keys use '/' so a disk scan and an
                         // editor overlay agree on the identity of the same file.
                         paths.push(if cfg!(windows) {
@@ -515,7 +791,17 @@ impl Snapshot {
                             path.to_owned()
                         });
                     }
-                    Err(e) => gaps.push(json!({"io":e.to_string()})),
+                    Err(e) => {
+                        let path = walk_error_path(&e)
+                            .map(|p| {
+                                p.strip_prefix(&root)
+                                    .unwrap_or(p)
+                                    .to_string_lossy()
+                                    .replace('\\', "/")
+                            })
+                            .unwrap_or_default();
+                        gaps.push(json!({"path": path, "io": e.to_string()}));
+                    }
                     _ => {}
                 }
             }
@@ -570,13 +856,16 @@ impl Snapshot {
                     Err(e) => gaps.push(json!({"path":path,"io":e.to_string()})),
                 }
             }
-            files
+            let scan_gaps = gaps.clone();
+            (files, scan_gaps)
         };
+        reconcile_ts_configs(&mut files);
         timings.insert("read_and_parse", read_start.elapsed().as_micros());
         let link_start = Instant::now();
-        // Only I/O gaps are in `gaps` so far; tracking `io_clean` separately from
-        // `link_gaps` lets body-only edits reuse links and run `View::refresh`
-        // even when a checkout has standing missing-dependency or link gaps.
+        // Only I/O, symlink, and non-UTF8 scan gaps are in `gaps` so far; tracking
+        // `io_clean` separately from `link_gaps` lets body-only edits reuse links
+        // and run `View::refresh` even when a checkout has standing missing-dependency
+        // or link gaps.
         let io_clean = gaps.is_empty();
         let reused = io_clean
             && base.is_some_and(|previous| {
@@ -622,6 +911,7 @@ impl Snapshot {
                     settings,
                     index: previous.index.clone(),
                     io_clean,
+                    scan_gaps,
                     link_gaps,
                     file_ids,
                     timings,
@@ -669,6 +959,7 @@ impl Snapshot {
                 settings,
                 index: Arc::new(index),
                 io_clean,
+                scan_gaps,
                 link_gaps,
                 file_ids,
                 timings,
@@ -731,6 +1022,14 @@ impl Server {
             if base.is_none() {
                 for view in self.views.values() {
                     for (path, file) in &view.index.files {
+                        if !is_ts_config(path)
+                            && path.ends_with(".json")
+                            && file.facts.sites.is_empty()
+                            && file.facts.gaps.is_empty()
+                            && file.facts.raw_config.is_some()
+                        {
+                            continue;
+                        }
                         pool.insert((dialect(path), file.hash.clone()), file.facts.clone());
                     }
                 }
@@ -740,7 +1039,7 @@ impl Server {
             *self.handles.entry(id.clone()).or_default() += 1;
             // The same immutable facts may now have fresher disk stamps.
             // A synthetic overlay must not replace an equivalent disk scan.
-            if p.get("files").is_none() {
+            if p.get("files").is_none_or(V::is_null) {
                 self.views.insert(id, v);
             } else {
                 self.views.entry(id).or_insert(v);
@@ -994,7 +1293,12 @@ pub fn run(args: &[String]) -> Result<()> {
                         match answer {
                             Ok(data) => json!({"jsonrpc":"2.0","id":id,"result":data}),
                             Err(message) => {
-                                json!({"jsonrpc":"2.0","id":id,"error":{"code":if message.starts_with("unknown variant"){-32601}else{-32602},"message":message}})
+                                let code = if !crate::protocol::is_method(method) {
+                                    -32601
+                                } else {
+                                    -32602
+                                };
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
                             }
                         }
                     }
@@ -1006,25 +1310,33 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
-    let (method,root,mut params) = match args {
+    let (method, root, params) = match args {
         [m, r] if m == "lint" || m == "stats" || m == "duck_types" => (m.as_str(), r, json!({})),
         [m,r,t @ ..] if m=="impact" && !t.is_empty() => ("impact",r,json!({"targets":t})),
         [q,m,r] if q=="query" => (m.as_str(),r,json!({})),
         [q,m,r,p] if q=="query" => (m.as_str(),r,serde_json::from_str(p).map_err(|e|format!("{e}"))?),
         _=>return Err("expected serve, schema, stats ROOT, lint ROOT, duck_types ROOT, impact ROOT TARGET... or query METHOD ROOT [JSON_PARAMS]".into())
     };
-    if !params.is_object() {
-        return Err("expected parameter object".into());
+    let (open_params, view_params, mut query_params) =
+        crate::protocol::validate_cli_query(method, root, &params)?;
+    let opened = server.request("open", &open_params)?;
+    let old_view = opened["view"].clone();
+    let active_view = if let Some(mut vp) = view_params {
+        vp["base"] = old_view.clone();
+        server.request("view", &vp)?["view"].clone()
+    } else {
+        old_view.clone()
+    };
+    if method == "changes" {
+        query_params["old"] = old_view;
+        query_params["new"] = active_view;
+    } else {
+        query_params["view"] = active_view;
+        if method == "impact" && old_view != query_params["view"] {
+            query_params["old"] = old_view;
+        }
     }
-    params["root"] = json!(root);
-    let opened = server.request("open", &params)?;
-    params["view"] = opened["view"].clone();
-    if params.get("files").is_some_and(|v| !v.is_null()) {
-        params["base"] = opened["view"].clone();
-        params["old"] = opened["view"].clone();
-        params["view"] = server.request("view", &params)?["view"].clone();
-    }
-    let answer = server.request(method, &params)?;
+    let answer = server.request(method, &query_params)?;
     println!("{}", serde_json::to_string_pretty(&answer).unwrap());
     Ok(())
 }

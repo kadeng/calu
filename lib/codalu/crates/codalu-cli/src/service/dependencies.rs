@@ -659,6 +659,50 @@ fn seed_project_refs(
     }
 }
 
+/// Check whether two versions of a checkout Python file seed the exact same
+/// on-demand dependency module and symbol requests via [`seed_project_refs`].
+///
+/// Uses `old`'s prepared `module` and `links` for both snapshots so relative
+/// imports resolve identically before full linking runs.
+///
+/// Args:
+/// - `path`: Checkout-relative path of the Python file.
+/// - `old`: Previously linked file from the base snapshot.
+/// - `new_file`: Newly parsed file for the same path.
+/// - `project_modules`: Unprefixed module names belonging to the same project.
+///
+/// Returns:
+/// `true` when [`seed_project_refs`] requests the identical `(wanted_modules, pending_symbols)` set.
+pub(super) fn seed_refs_match(
+    path: &str,
+    old: &File,
+    new_file: &File,
+    project_modules: &BTreeSet<String>,
+) -> bool {
+    let mut old_wanted = BTreeSet::new();
+    let mut old_pending = BTreeMap::new();
+    seed_project_refs(
+        path,
+        old,
+        project_modules,
+        &mut old_wanted,
+        &mut old_pending,
+    );
+    let mut probe = new_file.clone();
+    probe.module.clone_from(&old.module);
+    probe.links.clone_from(&old.links);
+    let mut new_wanted = BTreeSet::new();
+    let mut new_pending = BTreeMap::new();
+    seed_project_refs(
+        path,
+        &probe,
+        project_modules,
+        &mut new_wanted,
+        &mut new_pending,
+    );
+    old_wanted == new_wanted && old_pending == new_pending
+}
+
 /// Load reachable Python dependency declarations on demand from `search_roots`
 /// and report missing-dependency coverage gaps.
 ///
