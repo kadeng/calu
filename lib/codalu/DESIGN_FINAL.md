@@ -607,7 +607,7 @@ process** (`codalu serve`), and **native Rust parsers** per language (`ruff_pyth
 | `unit`, `outline`, `types` | Single unit contract/span; file outline; project type list & hierarchy. |
 | `bindings` | Obligations and structural protocol matches of a unit, or bindings established by a file. |
 | `callees` | Definitions called inside a unit, with their contract parts (§12, item 4). |
-| `lint`, `stats` | Missing-annotation/claim diagnostics; counts by answer & cause, timings, limits. |
+| `lint`, `duck_types`, `stats` | Missing-annotation/claim diagnostics; grouped implicit duck-typing profiles & protocol suggestions (§8); counts by answer & cause, timings, limits. |
 
 Unit identity in a view is `(path, qualname, kind, overload/accessor discriminator)`. A
 rename shows up as one removed unit and one added unit. Lost views, timeouts, and
@@ -628,6 +628,32 @@ cancellations return JSON-RPC errors — never an empty success list.
   unit — plus unchecked claims (§4.7) and dynamic lookups. Required boundary annotations
   stay compatible with existing checkers. Autofixes come after Stage 2, verified against an
   overlay view with the fix applied, and are never auto-applied.
+- **Implicit duck-typing & missing-contract scan (`duck_types`):** Extends the linter's
+  `unknown`-receiver analysis into a structured scan an LLM or developer can run to find
+  where formalizing a contract (with an existing `Protocol`, a new `Protocol`, or a concrete
+  type annotation) would make implicit assumptions explicit and reduce future `unknown`s:
+  1. **Scope & detection:** Scan member calls (`obj.close()`, `obj.flush()`) and attribute
+     reads (`obj.status`) in review scope whose receiver has no concrete class or named
+     protocol in `bases` (unannotated parameter, `Any`/`object`, or return value of an
+     unannotated factory). Unlike `lint`'s `receiver` check, include calls to non-project /
+     stdlib method names (like `close`, `read`, `write`) by default (`include_external: true`)
+     so file-like and context-like duck typing is surfaced too. Optional `path` filter scopes
+     the scan to one file or subtree.
+  2. **Grouping by `(owner, receiver)` and root `origin`:** Aggregate all members invoked or
+     read on the same untyped receiver inside a unit into one profile (`owner`, `receiver`,
+     `origin`, `called_methods` with observed arities, `read_attributes`, and `sites`). Also
+     return an `origins` summary ranked by fan-out (how many sites and units trace back to one
+     unannotated factory or helper) so an LLM can annotate the highest-leverage chokepoints
+     first.
+  3. **Candidate matching:** For each profile's observed member set, report:
+     - `matching_protocols`: existing named `Protocol`s / TypeScript `interface`s / structural
+       `type` aliases that already supply those members (so the LLM can reuse an existing
+       contract instead of inventing one).
+     - `matching_classes`: concrete project classes that supply all observed members (helping
+       the LLM choose between a concrete type, a small union, or a new `Protocol`).
+  4. **Read-only core:** `codalu` only emits the compact structured report (in milliseconds
+     over the existing view tables); deciding whether and how to annotate stays with the LLM
+     or developer.
 - **Languages (`R18`, `R30`):** Python first, then TypeScript. Include one structural
   TypeScript case in the Stage 1 corpus so the shared core/reply schema is sanity-checked
   early. For Rust and Kotlin (Stage 5), evaluate native tools (`rust-analyzer`, JetBrains
@@ -741,6 +767,11 @@ in that scope.
     `C.__call__` reports selectors (instantiation, typed pass/return/store, class
     references, callable decorators, metaclasses) and typed receiver calls — never a
     repo-wide scan of every anonymous untyped `f(...)` call.
+11. **Implicit duck-typing scan (2026-12-17, §7, §8).** Add a read-only `duck_types` query
+    that groups untyped/`Any` receiver member uses (`obj.close()`, `obj.flush()`) by
+    `(owner, receiver)` and root `origin`, ranks high-leverage unannotated origins by fan-out,
+    and lists matching existing `Protocol`s and concrete project classes so an LLM can
+    propose formal annotations where helpful.
 
 ---
 
