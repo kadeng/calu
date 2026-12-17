@@ -165,6 +165,17 @@ async def test_the_honesty_commands_become_requests_and_print_their_answers(caps
     assert "[honesty] the content of build/gen.py (bbbbbbbbbbbb) was already certified" in out
 
 
+async def test_the_stop_of_a_review_says_whether_one_was_running(capsys):
+    """`/honesty-review-stop` sends `honesty.review.stop` and prints what the session answered."""
+    con, client = console({"honesty.review.stop": {"stopped": 1}})
+    await con.line("/honesty-review-stop")
+    assert "[honesty] the review was stopped" in capsys.readouterr().out
+    client.results["honesty.review.stop"] = {"stopped": 0}
+    await con.line("/honesty-review-stop")
+    assert "[honesty] no review is running" in capsys.readouterr().out
+    assert client.sent == [("honesty.review.stop", {}), ("honesty.review.stop", {})]
+
+
 async def test_a_review_is_requested_in_the_background_and_its_answer_printed(capsys):
     """`/honesty-review` does not hold up the next line: a review can take minutes."""
     con, client = console({"honesty.review": {"ran": False, "problem": "The model failed."}})

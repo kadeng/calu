@@ -16,8 +16,6 @@ that one can be exchanged for another (the owner's requirement 52):
   `lsp.LspNavigator` is the one built: a language server, basedpyright by default
   (`lsp.lsp_index`). Fast and exact for one language; what it cannot work out is silently
   missing.
-- `CbmIndex` (`cbm.py`): asks the code graph of codebase-memory-mcp. No setup, many
-  languages, and it finds fewer referrers than a language server.
 - `CombinedIndex` (`combined.py`): the word search first, then a fast index, then a model
   (`judge.py`) for the places nothing cheaper could decide.
 
@@ -25,10 +23,9 @@ that one can be exchanged for another (the owner's requirement 52):
 merely because they know nothing. What they cannot decide is reported as unclear, and a
 checker reads those places.
 
-`NavigatorIndex` and `CbmIndex` do not follow this rule. They report only the places they
-confirm and no unclear ones, and a place they cannot work out is missing from the answer.
-They are meant as the fast stage of `CombinedIndex`, where the word search finds the places
-they miss.
+`NavigatorIndex` does not follow this rule. It reports only the places it confirms and no
+unclear ones, and a place it cannot work out is missing from the answer. It is meant as the
+fast stage of `CombinedIndex`, where the word search finds the places it misses.
 
 Importing this package does not load a model library. `judge` and `combined` use Pydantic
 AI; import them by their module names.

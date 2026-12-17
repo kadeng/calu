@@ -58,7 +58,7 @@ from calu import asuser, herd
 from calu.acp.modes import LADDER, PERMISSION_NAMES
 from calu.checkouts import WORKTREES, checkout_name
 from calu.controls import visible
-from calu.homes import short_path
+from calu.homes import tilde_path
 from calu.protocol.messages import (
     ENDED_WITH_SESSION,
     SWITCHABLE_PERMISSION_MODES,
@@ -4417,6 +4417,29 @@ class CaluApp(App[None]):
 
         self._spawn(run())
 
+    def _cmd_honesty_review_stop(self, rest: str) -> None:
+        """Ask calu to stop the running honesty review (`/honesty-review-stop`).
+
+        The composer's header says how many reviews were stopped, or that none ran.
+
+        Args:
+            rest: Ignored.
+        """
+
+        async def run() -> None:
+            """Send the request and say what the session answered."""
+            outcome = await self.actions.honesty_review_stop()
+            answer = outcome.data if isinstance(outcome.data, dict) else {}
+            if not outcome.ok:
+                self.report(outcome)
+            elif not answer.get("stopped"):
+                self.flash("no honesty review is running")
+            else:
+                self.flash("the honesty review was stopped; /honesty-review starts the next one")
+            self.render_all()
+
+        self._spawn(run())
+
     # ------------------------------------------------------------------ git program
 
     def _run_program(self, argv: Sequence[str], cwd: str) -> int:
@@ -5272,7 +5295,7 @@ def session_row_text(row: herd.SessionRow, width: int, state_width: int = 10) ->
         The line starts with the first 8 characters of the id (enough for `/switch`), then the
         state with the number of open decisions, then the session's name in quotes if it has
         one. Next come host and directory, with the session user's home as `~`
-        (`calu.homes.short_path`; cut at its beginning with `…` if the line would be too
+        (`calu.homes.tilde_path`; cut at its beginning with `…` if the line would be too
         long). Last come how long the state has lasted, and "SILENT" with the minutes for a
         session whose process stopped reporting.
 
@@ -5286,7 +5309,7 @@ def session_row_text(row: herd.SessionRow, width: int, state_width: int = 10) ->
     if row.stale:
         tail += f"  SILENT for {row.silent_for_s / 60:.0f} min"
     head = f"{row.id[:8]}  {state:<{state_width}}  {name}"
-    place = f"{row.hostname}:{short_path(row.directory, row.os_user, row.hostname)}"
+    place = f"{row.hostname}:{tilde_path(row.directory, row.os_user, row.hostname)}"
     room = max(12, width - 2 - len(head) - len(tail))
     if len(place) > room:
         place = "…" + place[-(room - 1) :]

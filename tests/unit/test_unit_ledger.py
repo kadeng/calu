@@ -4,9 +4,8 @@ The sequences are those of `agent/records/notes/units-review-soundness.md`, sect
 reduced to the units of one file.
 """
 
-from calu.refindex.navigator import OutlineUnit
 from calu.unit_ledger import UnitLedger
-from calu.unit_texts import TOP, UnitText, own_texts
+from calu.unit_texts import TOP, OutlineUnit, UnitText, own_texts
 
 PATH = "lib.py"
 
