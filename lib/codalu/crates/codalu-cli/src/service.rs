@@ -445,7 +445,9 @@ impl Snapshot {
         let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
         let mut read_start = start;
-        let mut files = if let Some(overlay) = p.get("files").filter(|_| base.is_some()) {
+        let mut files = if let Some(overlay) =
+            p.get("files").filter(|v| !v.is_null() && base.is_some())
+        {
             let previous = base.ok_or("overlay requires base")?;
             let mut files = previous.index.files.clone();
             stamps = previous.stamps.clone();
@@ -582,7 +584,7 @@ impl Snapshot {
                     && layout.restore_links(
                         &mut files,
                         &previous.index.files,
-                        p.get("files").is_some(),
+                        p.get("files").is_some_and(|v| !v.is_null()),
                         &settings,
                     )
             });
@@ -783,7 +785,11 @@ impl Server {
                 json!({"path":path,"content_hash":f.hash,"module":f.module,"units":f.facts.units,"python_exports":v.file_python_exports(path),"project":f.module.split_once("::").map(|p|p.0),"root_kind":if path.starts_with("@deps/") {"dependency"}else if f.is_test {"test"}else {"source"}})
             }
             "bindings" => {
-                let name = p.get("target").map(|_| target()).transpose()?;
+                let name = p
+                    .get("target")
+                    .filter(|v| !v.is_null())
+                    .map(|_| target())
+                    .transpose()?;
                 let mut b = v.bindings(name.as_deref());
                 let mut matches = v.protocol_matches(name.as_deref());
                 if let Some(path) = p["path"].as_str() {
@@ -1013,7 +1019,7 @@ pub fn run(args: &[String]) -> Result<()> {
     params["root"] = json!(root);
     let opened = server.request("open", &params)?;
     params["view"] = opened["view"].clone();
-    if params.get("files").is_some() {
+    if params.get("files").is_some_and(|v| !v.is_null()) {
         params["base"] = opened["view"].clone();
         params["old"] = opened["view"].clone();
         params["view"] = server.request("view", &params)?["view"].clone();
