@@ -286,8 +286,8 @@ value aliases like `publish = save` with `Facts::alias_value`.
 If resolving the destination depends on which other files exist in the view
 (like TypeScript's extensionless imports or `tsconfig.json` paths), add a
 linking pass in `Snapshot::read` before `View::build` / `View::refresh`,
-storing resolved destinations in `File.links` and wildcard exports in
-`File.star_exports`. Keep those view-specific links off `Facts` so two views
+storing resolved destinations in `File.links` and external module re-exports in
+`File.module_exports`. Keep those view-specific links off `Facts` so two views
 can share the same `Facts` with different link targets.
 
 Add tests for the re-export swap, for breaking and restoring an export (verify

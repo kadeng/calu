@@ -617,9 +617,13 @@ impl Layout {
             let file = Arc::make_mut(files.get_mut(path).unwrap());
             let old = &previous[path];
             file.module.clone_from(&old.module);
+            file.source_root.clone_from(&old.source_root);
             file.is_test = old.is_test;
             file.links.clone_from(&old.links);
-            file.star_exports.clone_from(&old.star_exports);
+            file.module_exports.clone_from(&old.module_exports);
+            file.default_export.clone_from(&old.default_export);
+            file.parent_module.clone_from(&old.parent_module);
+            file.scoped_links.clone_from(&old.scoped_links);
         }
         true
     }
@@ -854,8 +858,12 @@ impl Layout {
                     .ok_or("file outside project roots")?;
                 (root.project.clone(), path)
             };
-            Arc::make_mut(&mut file).links.clear();
-            Arc::make_mut(&mut file).star_exports.clear();
+            let file_mut = Arc::make_mut(&mut file);
+            file_mut.links.clear();
+            file_mut.module_exports.clear();
+            file_mut.default_export = None;
+            file_mut.parent_module = None;
+            file_mut.scoped_links.clear();
             groups.entry(name).or_default().insert(path, file);
         }
         let available: Map<_, _> = groups

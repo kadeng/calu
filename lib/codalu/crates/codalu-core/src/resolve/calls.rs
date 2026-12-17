@@ -11,156 +11,69 @@
 //!   method, allowing a same-named free function target to be ruled out.
 
 use super::{File, Site, Unit, View, bare, last, parent, python_builtin, transfers, types};
+use crate::Language;
 
-/// Advance `i` past the closing delimiter matching `open`/`close` starting at `sig[i]`.
-///
-/// Args:
-/// - `sig`: Source header text containing balanced brackets and optional string literals.
-/// - `i`: Byte offset of the opening `open` byte in `sig`.
-/// - `open`: Opening delimiter byte (`b'['` or `b'('`).
-/// - `close`: Matching closing delimiter byte (`b']'` or `b')'`).
-///
-/// Returns:
-/// Byte offset immediately after the matching `close`, or `sig.len()` if unbalanced.
-fn skip_balanced(sig: &str, mut i: usize, open: u8, close: u8) -> usize {
-    let bytes = sig.as_bytes();
-    let mut depth = 0_usize;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-        } else if b == b'\'' || b == b'"' {
-            quote = Some(b);
-        } else if b == open {
-            depth += 1;
-        } else if b == close {
-            depth -= 1;
-            if depth == 0 {
-                return i + 1;
-            }
-        }
-        i += 1;
-    }
-    bytes.len()
+/// Structured view of one written argument expression from [`Site::args`], interpreted
+/// according to the calling file's [`Language`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParsedArg<'a> {
+    /// Ordinary positional argument expression.
+    Positional(&'a str),
+    /// Named keyword argument `(param_name, value_expr)` (Python only).
+    Keyword(&'a str, &'a str),
+    /// Variadic spread argument (`*args` / `**kwargs` in Python, `...args` in JS/TS).
+    Spread(&'a str),
 }
 
-/// Extract the `metaclass=<expr>` keyword value from a Python class definition header,
-/// ignoring decorators, comments, string literals, base class names containing `metaclass`,
-/// and unrelated keyword arguments.
+/// Classify one raw argument expression from a call site using the calling file's language.
+///
+/// Only Python supports keyword arguments (`name=value`) and `*`/`**` spreads; TypeScript
+/// and JavaScript use `...` spreads and treat `x = 1` as a positional assignment expression;
+/// Rust has only positional arguments.
 ///
 /// Args:
-/// - `u`: Unit whose `signature` holds the declaration header.
+/// - `lang`: Source language of the file containing the call site.
+/// - `raw`: Raw argument expression string from `Site::args`.
 ///
 /// Returns:
-/// Raw metaclass expression when `u` is a class whose header specifies `metaclass=...`.
-pub(super) fn class_metaclass(u: &Unit) -> Option<&str> {
-    if u.kind != "class" {
-        return None;
-    }
-    let sig = u.signature.as_str();
-    let bytes = sig.as_bytes();
-    let mut i = 0;
-    let mut depth = 0_usize;
-    let mut quote: Option<&'static [u8]> = None;
-    let mut in_comment = false;
-    while i < bytes.len() {
-        if in_comment {
-            if bytes[i] == b'\n' {
-                in_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(q) = quote {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if bytes[i..].starts_with(q) {
-                i += q.len();
-                quote = None;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-        match bytes[i] {
-            b'#' if depth == 0 => {
-                in_comment = true;
-                i += 1;
-                continue;
-            }
-            b'\'' => {
-                quote = Some(if bytes[i..].starts_with(b"'''") {
-                    b"'''"
-                } else {
-                    b"'"
-                });
-                i += quote.unwrap().len();
-                continue;
-            }
-            b'"' => {
-                quote = Some(if bytes[i..].starts_with(b"\"\"\"") {
-                    b"\"\"\""
-                } else {
-                    b"\""
-                });
-                i += quote.unwrap().len();
-                continue;
-            }
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b'c' if depth == 0
-                && bytes[i..].starts_with(b"class")
-                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
-                && bytes.get(i + 5).is_some_and(|b| b.is_ascii_whitespace()) =>
+/// Parsed [`ParsedArg`] distinguishing positional, keyword, and spread arguments.
+pub(super) fn parse_call_arg(lang: Language, raw: &str) -> ParsedArg<'_> {
+    let trimmed = raw.trim();
+    match lang {
+        Language::Python => {
+            if let Some(rest) = trimmed
+                .strip_prefix("**")
+                .or_else(|| trimmed.strip_prefix('*'))
             {
-                let mut pos = i + 5;
-                while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
-                    pos += 1;
-                }
-                let name_start = pos;
-                while bytes
-                    .get(pos)
-                    .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'[' | b'(' | b':'))
-                {
-                    pos += 1;
-                }
-                if &sig[name_start..pos] != last(&u.name) {
-                    i += 1;
-                    continue;
-                }
-                while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
-                    pos += 1;
-                }
-                if bytes.get(pos) == Some(&b'[') {
-                    pos = skip_balanced(sig, pos, b'[', b']');
-                    while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
-                        pos += 1;
-                    }
-                }
-                if bytes.get(pos) != Some(&b'(') {
-                    return None;
-                }
-                let end = skip_balanced(sig, pos, b'(', b')');
-                let inner = sig.get(pos + 1..end.saturating_sub(1))?;
-                return types::parts(inner, ',').into_iter().find_map(|arg| {
-                    transfers::split_kwarg(arg)
-                        .and_then(|(k, v)| (k == "metaclass" && !v.is_empty()).then_some(v))
-                });
+                ParsedArg::Spread(rest.trim())
+            } else if let Some((name, value)) = transfers::split_kwarg(trimmed) {
+                ParsedArg::Keyword(name, value)
+            } else {
+                ParsedArg::Positional(trimmed)
             }
-            _ => {}
         }
-        i += 1;
+        Language::TypeScript | Language::JavaScript => {
+            if let Some(rest) = trimmed.strip_prefix("...") {
+                ParsedArg::Spread(rest.trim())
+            } else {
+                ParsedArg::Positional(trimmed)
+            }
+        }
+        Language::Rust | Language::Config | Language::Other => ParsedArg::Positional(trimmed),
     }
-    None
+}
+
+/// Return the explicit metaclass expression extracted from a Python class definition's AST.
+///
+/// Args:
+/// - `u`: Unit declaration, expected to have `kind == "class"` for classes.
+///
+/// Returns:
+/// The written metaclass expression when `u` is a class with `metaclass=...`, else `None`.
+pub(super) fn class_metaclass(u: &Unit) -> Option<&str> {
+    (u.kind == "class")
+        .then_some(u.metaclass.as_deref())
+        .flatten()
 }
 
 /// Extract the lookup spelling for a call expression, stripping any trailing generic
@@ -181,20 +94,24 @@ pub(super) fn spelling(expr: &str) -> &str {
 /// Check whether a call's written argument count fits `unit` or any of its overloads.
 ///
 /// Conservatively returns `true` whenever `bound_arity` is absent (variadic, wrapped, or
-/// unknown signature) or any written argument starts with `*` (`*args` / `**kwargs` spread).
+/// unknown signature) or any written argument is a spread (`*args`/`**kwargs` or `...args`).
 ///
 /// Args:
 /// - `unit`: Candidate constructor or method unit.
 /// - `site`: Call site carrying the written argument expressions in `site.args`.
+/// - `lang`: Source language of the file containing `site`.
 ///
 /// Returns:
 /// False only if `unit` and all of its overloads have bounded arities that reject `site.args.len()`.
-pub(super) fn accepts(unit: &Unit, site: &Site) -> bool {
+pub(super) fn accepts(unit: &Unit, site: &Site, lang: Language) -> bool {
     let count = site.args.len() as u32;
     unit.bound_arity
         .is_none_or(|(min, max)| (min..=max).contains(&count))
-        || site.args.iter().any(|a| a.trim_start().starts_with('*'))
-        || unit.overloads.iter().any(|u| accepts(u, site))
+        || site
+            .args
+            .iter()
+            .any(|a| matches!(parse_call_arg(lang, a), ParsedArg::Spread(_)))
+        || unit.overloads.iter().any(|u| accepts(u, site, lang))
 }
 
 impl View {
@@ -246,7 +163,7 @@ impl View {
         {
             let id = self.resolve(f, scope, base);
             if let Some((path, index)) = self.defs.get(&id)
-                && (path.ends_with(".py") || path.ends_with(".pyi"))
+                && self.files[path].language.is_python()
                 && self.bases.contains_key(&id)
             {
                 let facts = &self.files[path].facts;
@@ -266,7 +183,7 @@ impl View {
         {
             let id = self.resolve(f, scope, base.trim_end_matches('.'));
             if let Some((path, _)) = self.defs.get(&id)
-                && !(path.ends_with(".py") || path.ends_with(".pyi"))
+                && !self.files[path].language.is_python()
             {
                 return id;
             }
@@ -370,17 +287,19 @@ impl View {
                     };
                     let def_file = &self.files[def_path];
                     let u = &def_file.facts.units[*idx];
-                    u.kind == "method"
+                    self.unit_kind(&id) == Some("method")
                         && u.decorators.iter().all(|d| {
                             let resolved = self.resolve(def_file, parent(&u.name), d);
                             matches!(
-                                resolved.as_str(),
+                                self.library_name(&resolved).unwrap_or(&resolved),
                                 "staticmethod"
                                     | "classmethod"
                                     | "builtins.staticmethod"
                                     | "builtins.classmethod"
                                     | "typing.override"
                                     | "typing_extensions.override"
+                                    | "typing.final"
+                                    | "typing_extensions.final"
                                     | "abc.abstractmethod"
                                     | "functools.lru_cache"
                                     | "functools.cache"
@@ -409,28 +328,22 @@ impl View {
         })
     }
 
-    /// Check whether a Python binding is guaranteed to hold an ordinary instance rather
-    /// than a class object, so indirect calls `expr(...)` can skip constructor matching.
+    /// Check whether a Python expression's resolved candidate types guarantee an ordinary
+    /// instance rather than a class object or metaclass, so indirect calls `expr(...)` can
+    /// skip constructor matching.
     ///
-    /// Conservatively returns `false` when:
-    /// - `expr` is `cls` (a `@classmethod` receiver holds a class object even though its
-    ///   binding records the class name directly).
-    /// - `bindings` contains a deferred assignment (`=...`), because `Lookup::infer` resolves
-    ///   `x = MyClass` to `MyClass` — indistinguishable from an instance annotation `x: MyClass`.
-    /// - `types` is empty or contains only `None`/`NoneType` (may be assigned a class later).
-    /// - Any candidate type is not a concrete Python instance or inherits from `type` (a
-    ///   metaclass instance constructs classes when called).
+    /// Because bare Python class references (`x = MyClass`) resolve to `type[MyClass]` rather
+    /// than `MyClass`, only genuine instance types (not `type[...]`, not `"?"`, not `None`-only,
+    /// and not subclasses of `type`) pass this check.
     ///
     /// Args:
     /// - `expr`: Local or field expression being called.
-    /// - `bindings`: Raw recorded annotations and deferred initializers for `expr`.
     /// - `types`: Resolved candidate types for `expr`.
     ///
     /// Returns:
     /// True only when all recorded evidence rules out `expr` holding a class or metaclass.
-    pub(super) fn instance_only(&self, expr: &str, bindings: &[String], types: &[String]) -> bool {
+    pub(super) fn instance_only(&self, expr: &str, types: &[String]) -> bool {
         last(expr) != "cls"
-            && !bindings.iter().any(|v| v.starts_with('='))
             && !types.is_empty()
             && !types
                 .iter()

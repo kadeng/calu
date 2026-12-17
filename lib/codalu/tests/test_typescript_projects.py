@@ -146,7 +146,7 @@ function run(draw: (x: Circle) => void) { draw(new Circle()) }
             [
                 ("drawing.paint", "reaches"),
                 ("drawing.skipped", "ruled_out"),
-                ("drawing.mapAll", "unknown"),
+                ("drawing.mapAll", "reaches"),
             ],
         )
         self.assertIn("paint", {u["name"] for u in result.outlines["drawing.ts"]["units"]})

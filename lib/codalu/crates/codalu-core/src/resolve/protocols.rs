@@ -76,28 +76,32 @@ fn method_compatible(view: &View, decl_id: &str, impl_id: &str) -> bool {
     let (Some(decl), Some(implementation)) = (view.unit(decl_id), view.unit(impl_id)) else {
         return true;
     };
-    if implementation.decorators.iter().any(|d| d == "static")
-        && !decl.decorators.iter().any(|d| d == "static")
-    {
+    if implementation.is_static && !decl.is_static {
         return false;
     }
-    if decl.kind != implementation.kind
-        && !(decl.kind == "method" && implementation.kind == "function")
-    {
+    let decl_kind = view.unit_kind(decl_id).unwrap_or(decl.kind);
+    let impl_kind = view.unit_kind(impl_id).unwrap_or(implementation.kind);
+    if decl_kind != impl_kind && !(decl_kind == "method" && impl_kind == "function") {
         return false;
     }
     match (&decl.call_shape, &implementation.call_shape) {
         (Some(d), Some(i)) => {
-            if decl.kind == "method"
-                && implementation.kind == "function"
+            if decl_kind == "method"
+                && impl_kind == "function"
                 && view
                     .defs
                     .get(impl_id)
-                    .is_some_and(|(p, _)| p.ends_with(".py") || p.ends_with(".pyi"))
-                && !implementation
-                    .decorators
-                    .iter()
-                    .any(|dec| last(dec) == "staticmethod")
+                    .is_some_and(|(p, _)| view.files[p].language.is_python())
+                && !implementation.decorators.iter().any(|dec| {
+                    view.defs.get(impl_id).is_some_and(|(p, _)| {
+                        let f = &view.files[p];
+                        let resolved = view.resolve(f, parent(&implementation.name), dec);
+                        matches!(
+                            view.library_name(&resolved),
+                            Some("staticmethod" | "builtins.staticmethod")
+                        )
+                    })
+                })
             {
                 if i.max_pos == Some(0) {
                     return false;
@@ -162,8 +166,7 @@ pub(super) fn mismatches(
         if role.attr_only {
             let has_prop = view
                 .readable_member(class, m)
-                .and_then(|id| view.unit(&id))
-                .is_some_and(|u| u.kind == "get");
+                .is_some_and(|id| view.unit_kind(&id) == Some("get"));
             if !has_prop && !has_attribute(view, class, m) {
                 bad.insert(m.clone());
             }
@@ -171,8 +174,7 @@ pub(super) fn mismatches(
         }
         let decl_id = &role.decl_id;
         let Some(impl_id) = view.corresponding(class, decl_id) else {
-            if view.unit(decl_id).is_some_and(|u| u.kind == "get") && has_attribute(view, class, m)
-            {
+            if view.unit_kind(decl_id) == Some("get") && has_attribute(view, class, m) {
                 continue;
             }
             bad.insert(m.clone());
@@ -385,11 +387,11 @@ impl View {
             .collect();
         let mut by_member: Map<&str, Set<String>> = Map::new();
         for (id, (path, idx)) in self.defs.iter() {
-            if path.ends_with(".rs") {
+            if self.files[path].language.is_rust() {
                 continue;
             }
             let u = &self.files[path].facts.units[*idx];
-            if u.decorators.iter().any(|d| d == "static") {
+            if u.is_static {
                 continue;
             }
             let m = last(id);

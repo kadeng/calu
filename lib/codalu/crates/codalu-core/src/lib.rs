@@ -21,6 +21,439 @@ use std::collections::{BTreeMap, BTreeSet};
 use thin_vec::ThinVec;
 pub mod resolve;
 
+/// Source language of an indexed file, used by [`resolve::View`] to apply language-specific
+/// scoping, call-argument, and dispatch rules without repeatedly inspecting filename suffixes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    /// Python source or type stub (`.py`, `.pyi`).
+    Python,
+    /// TypeScript source or declaration (`.ts`, `.tsx`, `.mts`, `.cts`).
+    TypeScript,
+    /// JavaScript source (`.js`, `.jsx`, `.mjs`, `.cjs`).
+    JavaScript,
+    /// Rust source (`.rs`).
+    Rust,
+    /// Structured configuration file (YAML, JSON, TOML, XML, `.ini`, `.cfg`, etc.).
+    Config,
+    /// Any other file kind without language-specific rules.
+    #[default]
+    Other,
+}
+
+impl Language {
+    /// Infer the source language from a normalized checkout-relative file path.
+    ///
+    /// Args:
+    /// - `path`: Checkout-relative file path.
+    ///
+    /// Returns:
+    /// Matching [`Language`] variant based on the path extension.
+    pub fn from_path(path: &str) -> Self {
+        if path.ends_with(".py") || path.ends_with(".pyi") {
+            Self::Python
+        } else if path.ends_with(".ts")
+            || path.ends_with(".tsx")
+            || path.ends_with(".mts")
+            || path.ends_with(".cts")
+        {
+            Self::TypeScript
+        } else if path.ends_with(".js")
+            || path.ends_with(".jsx")
+            || path.ends_with(".mjs")
+            || path.ends_with(".cjs")
+        {
+            Self::JavaScript
+        } else if path.ends_with(".rs") {
+            Self::Rust
+        } else if path.ends_with(".yaml")
+            || path.ends_with(".yml")
+            || path.ends_with(".json")
+            || path.ends_with(".toml")
+            || path.ends_with(".xml")
+            || path.ends_with(".ini")
+            || path.ends_with(".cfg")
+        {
+            Self::Config
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Check whether this file is Python source or a `.pyi` type stub.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Python`].
+    pub fn is_python(self) -> bool {
+        self == Self::Python
+    }
+
+    /// Check whether this file is Rust source.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Rust`].
+    pub fn is_rust(self) -> bool {
+        self == Self::Rust
+    }
+
+    /// Check whether this file is TypeScript or JavaScript source.
+    ///
+    /// Returns:
+    /// `true` for [`Language::TypeScript`] or [`Language::JavaScript`].
+    pub fn is_js_ts(self) -> bool {
+        matches!(self, Self::TypeScript | Self::JavaScript)
+    }
+}
+
+/// Check whether a top-level Python module name belongs to the Python standard library
+/// or `typing_extensions`.
+///
+/// Shared by dependency discovery in `codalu-cli` and package re-export gap checks in
+/// `codalu-core` so both layers agree on which imports need no local stub package.
+///
+/// Args:
+/// - `top`: Leading module segment (before the first `.`).
+///
+/// Returns:
+/// `true` when `top` names a standard-library module or `typing_extensions`.
+pub fn is_python_stdlib(top: &str) -> bool {
+    matches!(
+        top,
+        "__future__"
+            | "_thread"
+            | "abc"
+            | "aifc"
+            | "annotationlib"
+            | "antigravity"
+            | "argparse"
+            | "array"
+            | "ast"
+            | "asynchat"
+            | "asyncio"
+            | "asyncore"
+            | "atexit"
+            | "audioop"
+            | "base64"
+            | "bdb"
+            | "binascii"
+            | "bisect"
+            | "builtins"
+            | "bz2"
+            | "calendar"
+            | "cgi"
+            | "cgitb"
+            | "chunk"
+            | "cmath"
+            | "cmd"
+            | "code"
+            | "codecs"
+            | "codeop"
+            | "collections"
+            | "colorsys"
+            | "compileall"
+            | "compression"
+            | "concurrent"
+            | "configparser"
+            | "contextlib"
+            | "contextvars"
+            | "copy"
+            | "copyreg"
+            | "cProfile"
+            | "crypt"
+            | "csv"
+            | "ctypes"
+            | "curses"
+            | "dataclasses"
+            | "datetime"
+            | "dbm"
+            | "decimal"
+            | "difflib"
+            | "dis"
+            | "distutils"
+            | "doctest"
+            | "email"
+            | "encodings"
+            | "ensurepip"
+            | "enum"
+            | "errno"
+            | "faulthandler"
+            | "fcntl"
+            | "filecmp"
+            | "fileinput"
+            | "fnmatch"
+            | "fractions"
+            | "ftplib"
+            | "functools"
+            | "gc"
+            | "genericpath"
+            | "getopt"
+            | "getpass"
+            | "gettext"
+            | "glob"
+            | "graphlib"
+            | "grp"
+            | "gzip"
+            | "hashlib"
+            | "heapq"
+            | "hmac"
+            | "html"
+            | "http"
+            | "idlelib"
+            | "imaplib"
+            | "imghdr"
+            | "imp"
+            | "importlib"
+            | "inspect"
+            | "io"
+            | "ipaddress"
+            | "itertools"
+            | "json"
+            | "keyword"
+            | "lib2to3"
+            | "linecache"
+            | "locale"
+            | "logging"
+            | "lzma"
+            | "mailbox"
+            | "mailcap"
+            | "marshal"
+            | "math"
+            | "mimetypes"
+            | "mmap"
+            | "modulefinder"
+            | "msilib"
+            | "msvcrt"
+            | "multiprocessing"
+            | "netrc"
+            | "nis"
+            | "nntplib"
+            | "nt"
+            | "ntpath"
+            | "nturl2path"
+            | "numbers"
+            | "opcode"
+            | "operator"
+            | "optparse"
+            | "os"
+            | "ossaudiodev"
+            | "pathlib"
+            | "pdb"
+            | "pickle"
+            | "pickletools"
+            | "pipes"
+            | "pkgutil"
+            | "platform"
+            | "plistlib"
+            | "poplib"
+            | "posix"
+            | "posixpath"
+            | "pprint"
+            | "profile"
+            | "pstats"
+            | "pty"
+            | "pwd"
+            | "py_compile"
+            | "pyclbr"
+            | "pydoc"
+            | "pydoc_data"
+            | "pyexpat"
+            | "queue"
+            | "quopri"
+            | "random"
+            | "re"
+            | "readline"
+            | "reprlib"
+            | "resource"
+            | "rlcompleter"
+            | "runpy"
+            | "sched"
+            | "secrets"
+            | "select"
+            | "selectors"
+            | "shelve"
+            | "shlex"
+            | "shutil"
+            | "signal"
+            | "site"
+            | "smtpd"
+            | "smtplib"
+            | "sndhdr"
+            | "socket"
+            | "socketserver"
+            | "spwd"
+            | "sqlite3"
+            | "sre_compile"
+            | "sre_constants"
+            | "sre_parse"
+            | "ssl"
+            | "stat"
+            | "statistics"
+            | "string"
+            | "stringprep"
+            | "struct"
+            | "subprocess"
+            | "sunau"
+            | "symtable"
+            | "sys"
+            | "sysconfig"
+            | "syslog"
+            | "tabnanny"
+            | "tarfile"
+            | "telnetlib"
+            | "tempfile"
+            | "termios"
+            | "test"
+            | "textwrap"
+            | "this"
+            | "threading"
+            | "time"
+            | "timeit"
+            | "tkinter"
+            | "token"
+            | "tokenize"
+            | "tomllib"
+            | "trace"
+            | "traceback"
+            | "tracemalloc"
+            | "tty"
+            | "turtle"
+            | "turtledemo"
+            | "types"
+            | "typing"
+            | "typing_extensions"
+            | "unicodedata"
+            | "unittest"
+            | "urllib"
+            | "uu"
+            | "uuid"
+            | "venv"
+            | "warnings"
+            | "wave"
+            | "weakref"
+            | "webbrowser"
+            | "winreg"
+            | "winsound"
+            | "wsgiref"
+            | "xdrlib"
+            | "xml"
+            | "xmlrpc"
+            | "zipapp"
+            | "zipfile"
+            | "zipimport"
+            | "zlib"
+            | "zoneinfo"
+    )
+}
+
+/// Map a Python data-model dunder method name to its language-wide convention ID when
+/// Python's own data model replaces per-caller review (comparison, arithmetic, hashing,
+/// iteration, formatting, copying, pickling, finalization, container indexing).
+///
+/// Open-ended hooks (`__init__`, `__new__`, `__call__`, `__enter__`/`__exit__`,
+/// `__aenter__`/`__aexit__`, `__await__`, and attribute-access hooks `__getattr__`,
+/// `__getattribute__`, `__setattr__`, `__delattr__`) are deliberately excluded because
+/// their behavior is class-specific and their callers must still be surfaced.
+///
+/// Shared by `codalu-python` and `codalu-rust` (PyO3 `#[pymethods]`) so both emit the
+/// exact same convention contracts.
+///
+/// Args:
+/// - `name`: Unqualified Python method name (for example `"__iter__"` or `"__repr__"`).
+///
+/// Returns:
+/// `Some("convention.<name>")` for a recognized Python data-model hook, or `None`.
+pub fn python_magic_convention(name: &str) -> Option<String> {
+    let known = matches!(
+        name,
+        "__str__"
+            | "__repr__"
+            | "__format__"
+            | "__bytes__"
+            | "__bool__"
+            | "__len__"
+            | "__length_hint__"
+            | "__hash__"
+            | "__eq__"
+            | "__ne__"
+            | "__lt__"
+            | "__le__"
+            | "__gt__"
+            | "__ge__"
+            | "__iter__"
+            | "__next__"
+            | "__reversed__"
+            | "__aiter__"
+            | "__anext__"
+            | "__contains__"
+            | "__getitem__"
+            | "__setitem__"
+            | "__delitem__"
+            | "__missing__"
+            | "__add__"
+            | "__radd__"
+            | "__iadd__"
+            | "__sub__"
+            | "__rsub__"
+            | "__isub__"
+            | "__mul__"
+            | "__rmul__"
+            | "__imul__"
+            | "__matmul__"
+            | "__rmatmul__"
+            | "__imatmul__"
+            | "__truediv__"
+            | "__rtruediv__"
+            | "__itruediv__"
+            | "__floordiv__"
+            | "__rfloordiv__"
+            | "__ifloordiv__"
+            | "__mod__"
+            | "__rmod__"
+            | "__imod__"
+            | "__divmod__"
+            | "__rdivmod__"
+            | "__pow__"
+            | "__rpow__"
+            | "__ipow__"
+            | "__lshift__"
+            | "__rlshift__"
+            | "__ilshift__"
+            | "__rshift__"
+            | "__rrshift__"
+            | "__irshift__"
+            | "__and__"
+            | "__rand__"
+            | "__iand__"
+            | "__xor__"
+            | "__rxor__"
+            | "__ixor__"
+            | "__or__"
+            | "__ror__"
+            | "__ior__"
+            | "__neg__"
+            | "__pos__"
+            | "__abs__"
+            | "__invert__"
+            | "__complex__"
+            | "__int__"
+            | "__float__"
+            | "__index__"
+            | "__round__"
+            | "__trunc__"
+            | "__floor__"
+            | "__ceil__"
+            | "__fspath__"
+            | "__copy__"
+            | "__deepcopy__"
+            | "__reduce__"
+            | "__reduce_ex__"
+            | "__getstate__"
+            | "__setstate__"
+            | "__sizeof__"
+            | "__del__"
+    );
+    known.then(|| format!("convention.{name}"))
+}
+
 /// Compute a content-addressed identifier for raw bytes, independent of file path.
 ///
 /// Args:
@@ -164,6 +597,18 @@ pub struct Unit {
     /// that is not required for structural protocol conformance.
     #[serde(skip)]
     pub optional: bool,
+    /// True when this member belongs only to the class/constructor namespace and is not
+    /// callable on instances (such as JS/TS `static` methods and `static get`/`set` accessors).
+    /// Python `@staticmethod` remains instance-callable and leaves this `false`.
+    #[serde(skip)]
+    pub is_static: bool,
+    /// True when this declaration is a Rust `trait` item (as opposed to a struct or enum),
+    /// extracted directly from the AST rather than parsed back out of `signature`.
+    #[serde(skip)]
+    pub is_trait: bool,
+    /// Explicit Python metaclass expression (`class C(metaclass=Meta):`) extracted from the AST.
+    #[serde(skip)]
+    pub metaclass: Option<String>,
     /// Own-text BLAKE3 digest after [`Facts::finish`]. Covers `doc`, the unit's own source
     /// bytes, and direct children's names (excluding child bodies) so editing a method body
     /// does not mark its enclosing class as changed. Before [`Facts::finish`], holds the
@@ -389,9 +834,19 @@ pub struct Facts {
     /// marks an ambiguous binding whose candidates live in `alternatives`; `"*"` marks a
     /// wildcard import.
     pub imports: BTreeMap<String, String>,
-    /// JavaScript/TypeScript binding name to `(module_specifier, export_name)`, resolved
-    /// against `tsconfig`/package layout when building a view.
+    /// JavaScript/TypeScript import binding name to `(module_specifier, export_name)`,
+    /// resolved against `tsconfig`/package layout when building a view.
     pub specifiers: BTreeMap<String, (String, String)>,
+    /// JavaScript/TypeScript named re-exports (`export { a as b } from "./m"`,
+    /// `export * as ns from "./m"`), mapping `exported_name -> (module_specifier, original_name)`
+    /// without mixing re-exports into local lexical import bindings.
+    pub reexports: BTreeMap<String, (String, String)>,
+    /// CommonJS or TypeScript `export =` single-value module export (`module.exports = val`),
+    /// storing the file-local unit, value, or import spelling exported as the module value.
+    pub cjs_export: Option<String>,
+    /// Out-of-line Rust child module declarations (`mod foo;` without an inline body),
+    /// used by layout linking to build the real module tree instead of guessing from call sites.
+    pub submodules: BTreeSet<String>,
     /// Top-level names explicitly exported by this file.
     pub exports: BTreeSet<String>,
     /// File-local declaration name to its native-to-Python export metadata.
@@ -400,8 +855,10 @@ pub struct Facts {
     pub external_contracts: BTreeMap<String, String>,
     /// Out-of-line implementation blocks (e.g. Rust `impl`) linked after imports resolve.
     pub impl_blocks: Vec<ImplBlock>,
-    /// File-local method unit name to its raw trait path from `impl Trait for Type`.
-    pub impl_traits: BTreeMap<String, String>,
+    /// File-local method unit name to `(enclosing_scope, raw_trait_path)` from `impl Trait for Type`.
+    /// Storing `enclosing_scope` explicitly allows non-path receiver types without relying on
+    /// `parent(parent(local_method))`.
+    pub impl_traits: BTreeMap<String, (String, String)>,
     /// Raw module specifiers from wildcard re-exports (`export * from ...`) in source order.
     pub export_all: Vec<String>,
     /// Candidate raw destinations for imports that received conflicting bindings in `imports`.

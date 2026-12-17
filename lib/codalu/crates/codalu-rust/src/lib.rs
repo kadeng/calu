@@ -807,7 +807,9 @@ impl<'s> Collector<'s> {
             && let Some(contract) = &self.contract
         {
             let unit_name = self.f.units[index].name.clone();
-            self.f.impl_traits.insert(unit_name, contract.clone());
+            self.f
+                .impl_traits
+                .insert(unit_name, (self.module.clone(), contract.clone()));
             self.implementations
                 .push((index, self.module.clone(), contract.clone()));
         }
@@ -1473,7 +1475,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_item_trait(&mut self, x: &ast::ItemTrait) {
         let name = self.name(&id(&x.ident));
         let bases = self.bounds(&x.supertraits);
-        self.declaration(
+        let idx = self.declaration(
             x.span(),
             name.clone(),
             "class",
@@ -1481,6 +1483,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             x.brace_token.span.open().byte_range().start,
             bases,
         );
+        self.f.units[idx].is_trait = true;
         let old = std::mem::replace(&mut self.class, name);
         for item in &x.items {
             self.visit_trait_item(item);

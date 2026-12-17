@@ -12,41 +12,53 @@
 //! Ambiguous branches are retained in `alternatives` so reverse lookup searches every
 //! possible destination, while forward expansion returns `"?"` so ambiguity never proves dispatch.
 
-use super::{File, Map, Set, SiteKind, View, join, last, parent, relative};
+use super::{File, Map, Set, SiteKind, View, join, last, parent, relative_in, rust_traits};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Collect all import, wildcard-export, and simple value-alias bindings from one file,
-/// deferring multi-hop expansion until every file's table is populated.
+/// Collect all import, external module-export, default-export, and simple value-alias
+/// bindings from one file, deferring multi-hop expansion until every file's table is populated.
+///
+/// External module exports (`file.module_exports`) are collected separately from local
+/// lexical `aliases` so a module's re-exports (`export { run } from "./other"`, `export *`)
+/// never shadow its own private local definitions while still resolving for external callers.
 ///
 /// Ambiguous bindings (conflicting imports, an import overwritten by a local assignment,
 /// a Python fallback `def` sharing an import's name, or a multi-branch value alias) store
 /// `""` in `aliases` and record every candidate destination in `alternatives`.
 ///
 /// Args:
-/// - `path`: Checkout-relative path used to resolve relative imports and detect Python files.
-/// - `file`: Linked file contributing its module name, `star_exports`, and `Facts`.
-/// - `aliases`: Qualified-name alias table to extend.
+/// - `path`: Checkout-relative path used to resolve relative imports.
+/// - `file`: Linked file contributing its module name, `module_exports`, `default_export`, and `Facts`.
+/// - `aliases`: Qualified-name local alias table to extend.
+/// - `module_exports`: Qualified-name external module export table to extend.
+/// - `module_defaults`: Module ID to resolved CJS / `export =` single-value export map.
 /// - `alternatives`: Qualified-name map to extend with candidate destinations for ambiguous aliases.
 pub(super) fn collect(
     path: &str,
     file: &File,
     aliases: &mut Map<String, String>,
+    module_exports: &mut Map<String, String>,
+    module_defaults: &mut Map<String, String>,
     alternatives: &mut Map<String, Vec<String>>,
 ) {
     let f = &file.facts;
-    for (name, dest) in &file.star_exports {
-        aliases.insert(join(&file.module, name), dest.clone());
+    for (name, dest) in &file.module_exports {
+        module_exports.insert(join(&file.module, name), dest.clone());
+    }
+    if let Some(default_dest) = &file.default_export {
+        module_defaults.insert(file.module.clone(), default_dest.clone());
     }
     for (name, raw) in &f.imports {
         let key = join(&file.module, name);
-        let mut dest = relative(file, path, raw);
+        let scope = parent(name);
+        let mut dest = relative_in(file, path, scope, raw);
         if let Some(options) = f.alternatives.get(name) {
             alternatives.insert(
                 key.clone(),
                 options
                     .iter()
-                    .map(|raw| relative(file, path, raw))
+                    .map(|raw| relative_in(file, path, scope, raw))
                     .collect::<Vec<_>>(),
             );
         } else if f.types.contains_key(name) {
@@ -54,9 +66,7 @@ pub(super) fn collect(
             // destination in the reverse index, but never use it as proof.
             alternatives.insert(key.clone(), vec![std::mem::take(&mut dest)]);
         }
-        if (path.ends_with(".py") || path.ends_with(".pyi"))
-            && f.units.iter().any(|u| u.name == *name)
-        {
+        if file.language.is_python() && f.units.iter().any(|u| u.name == *name) {
             // A fallback definition can share the name of an optional import.
             // Source order alone doesn't tell us which branch ran.
             let options = alternatives.entry(key.clone()).or_default();
@@ -91,12 +101,12 @@ pub(super) fn collect(
                 raw.clone()
             };
             let head = raw.split('.').next().unwrap_or(raw);
-            let dest = if path.ends_with(".rs")
+            let dest = if file.language.is_rust()
                 && (raw.starts_with('.')
                     || matches!(head, "crate" | "std" | "core" | "alloc")
                     || file.links.contains_key(head))
             {
-                relative(file, path, raw)
+                relative_in(file, path, scope, raw)
             } else {
                 join(&file.module, &reference)
             };
@@ -204,15 +214,29 @@ impl View {
                 }
             }
         }
-        // Pass 2: record resolved trait contracts for all same-file and cross-file trait methods.
+        // Pass 2: record resolved trait contracts for all same-file and cross-file trait methods
+        // and classify external standard/serde trait contracts post-link.
         let mut contracts = Vec::new();
+        let mut conventions = Vec::new();
+        let mut externals = Vec::new();
         for file in self.files.values() {
-            for (local_method, raw_trait) in &file.facts.impl_traits {
+            for (local_method, (scope, raw_trait)) in &file.facts.impl_traits {
                 let id = join(&file.module, local_method);
-                // `local_method` is `<scope>.<Type>.<method>`; two `parent` steps recover `<scope>`.
-                let scope = parent(parent(local_method));
                 let trait_id = self.resolve_name(file, scope, raw_trait, true);
                 let class = self.declaring_type(&id).to_owned();
+                if let Some(classified) =
+                    rust_traits::classify(self, file, scope, raw_trait, &trait_id)
+                {
+                    let method = last(&id);
+                    match classified {
+                        rust_traits::RustTraitContract::Convention(conv) => {
+                            conventions.push((id.clone(), join(&conv, method)));
+                        }
+                        rust_traits::RustTraitContract::External(ext) => {
+                            externals.push((id.clone(), join(ext, method)));
+                        }
+                    }
+                }
                 contracts.push((id, class, trait_id));
             }
         }
@@ -224,6 +248,12 @@ impl View {
                     .entry((class, trait_id, m))
                     .or_insert(id);
             }
+        }
+        if !conventions.is_empty() {
+            Arc::make_mut(&mut self.resolved_conventions).extend(conventions);
+        }
+        if !externals.is_empty() {
+            Arc::make_mut(&mut self.resolved_externals).extend(externals);
         }
         // Pass 3: bounded blanket impls (`impl<T: Bound> Trait for T`).
         // Iterate up to 8 rounds so chained blankets (`A -> B -> C`) converge while
@@ -337,11 +367,11 @@ impl View {
     ) -> Map<String, Set<String>> {
         let mut conditional = Map::new();
         for key in self.aliases.keys() {
-            let result = self.bounded_expansion(key);
+            let result = self.bounded_expansion(None, key);
             let exhausted = result.is_none();
             let dest = result.unwrap_or_else(|| "?".into());
             let choices = if dest == "?" {
-                let (names, limited) = self.alias_choices(key, alternatives);
+                let (names, limited) = self.alias_choices(None, key, alternatives);
                 if limited || exhausted {
                     let mut owner = parent(key);
                     while !owner.is_empty() && !self.defs.contains_key(owner) {
@@ -366,9 +396,22 @@ impl View {
                 }
             }
         }
+        // Index renamed external module exports (`export { secret as pub_fn } from ...`)
+        // into `spellings` so impact queries find callers using the exported name.
+        for key in self.module_exports.keys() {
+            let dest = self
+                .bounded_expansion(None, key)
+                .unwrap_or_else(|| "?".into());
+            if dest != "?" && last(key) != last(&dest) {
+                Arc::make_mut(&mut self.spellings)
+                    .entry(dest)
+                    .or_default()
+                    .insert(last(key).to_owned());
+            }
+        }
         for (path, file) in &self.files {
             if !path.starts_with("@deps/")
-                && (path.ends_with(".py") || path.ends_with(".pyi"))
+                && file.language.is_python()
                 && file.facts.imports.contains_key("*")
             {
                 self.gaps
@@ -380,217 +423,6 @@ impl View {
         self.gaps.extend(export_gaps);
         self.export_gaps_span = (start, self.gaps.len());
         conditional
-    }
-
-    /// Check whether a top-level Python module name belongs to the Python standard
-    /// library or `typing_extensions`, matching `codalu-cli`'s dependency discovery.
-    ///
-    /// Args:
-    /// - `top`: Leading module segment (before the first `.`).
-    ///
-    /// Returns:
-    /// `true` when `top` names a standard library package or `typing_extensions`.
-    fn is_python_stdlib(top: &str) -> bool {
-        matches!(
-            top,
-            "__future__"
-                | "_thread"
-                | "abc"
-                | "annotationlib"
-                | "antigravity"
-                | "argparse"
-                | "array"
-                | "ast"
-                | "asyncio"
-                | "atexit"
-                | "base64"
-                | "bdb"
-                | "binascii"
-                | "bisect"
-                | "builtins"
-                | "bz2"
-                | "cProfile"
-                | "calendar"
-                | "cmath"
-                | "cmd"
-                | "code"
-                | "codecs"
-                | "codeop"
-                | "collections"
-                | "colorsys"
-                | "compileall"
-                | "compression"
-                | "concurrent"
-                | "configparser"
-                | "contextlib"
-                | "contextvars"
-                | "copy"
-                | "copyreg"
-                | "csv"
-                | "ctypes"
-                | "curses"
-                | "dataclasses"
-                | "datetime"
-                | "dbm"
-                | "decimal"
-                | "difflib"
-                | "dis"
-                | "doctest"
-                | "email"
-                | "encodings"
-                | "ensurepip"
-                | "enum"
-                | "errno"
-                | "faulthandler"
-                | "fcntl"
-                | "filecmp"
-                | "fileinput"
-                | "fnmatch"
-                | "fractions"
-                | "ftplib"
-                | "functools"
-                | "gc"
-                | "genericpath"
-                | "getopt"
-                | "getpass"
-                | "gettext"
-                | "glob"
-                | "graphlib"
-                | "grp"
-                | "gzip"
-                | "hashlib"
-                | "heapq"
-                | "hmac"
-                | "html"
-                | "http"
-                | "idlelib"
-                | "imaplib"
-                | "importlib"
-                | "inspect"
-                | "io"
-                | "ipaddress"
-                | "itertools"
-                | "json"
-                | "keyword"
-                | "linecache"
-                | "locale"
-                | "logging"
-                | "lzma"
-                | "mailbox"
-                | "marshal"
-                | "math"
-                | "mimetypes"
-                | "mmap"
-                | "modulefinder"
-                | "msvcrt"
-                | "multiprocessing"
-                | "netrc"
-                | "nt"
-                | "ntpath"
-                | "nturl2path"
-                | "numbers"
-                | "opcode"
-                | "operator"
-                | "optparse"
-                | "os"
-                | "pathlib"
-                | "pdb"
-                | "pickle"
-                | "pickletools"
-                | "pkgutil"
-                | "platform"
-                | "plistlib"
-                | "poplib"
-                | "posix"
-                | "posixpath"
-                | "pprint"
-                | "profile"
-                | "pstats"
-                | "pty"
-                | "pwd"
-                | "py_compile"
-                | "pyclbr"
-                | "pydoc"
-                | "pydoc_data"
-                | "pyexpat"
-                | "queue"
-                | "quopri"
-                | "random"
-                | "re"
-                | "readline"
-                | "reprlib"
-                | "resource"
-                | "rlcompleter"
-                | "runpy"
-                | "sched"
-                | "secrets"
-                | "select"
-                | "selectors"
-                | "shelve"
-                | "shlex"
-                | "shutil"
-                | "signal"
-                | "site"
-                | "smtplib"
-                | "socket"
-                | "socketserver"
-                | "sqlite3"
-                | "sre_compile"
-                | "sre_constants"
-                | "sre_parse"
-                | "ssl"
-                | "stat"
-                | "statistics"
-                | "string"
-                | "stringprep"
-                | "struct"
-                | "subprocess"
-                | "symtable"
-                | "sys"
-                | "sysconfig"
-                | "syslog"
-                | "tabnanny"
-                | "tarfile"
-                | "tempfile"
-                | "termios"
-                | "textwrap"
-                | "this"
-                | "threading"
-                | "time"
-                | "timeit"
-                | "tkinter"
-                | "token"
-                | "tokenize"
-                | "tomllib"
-                | "trace"
-                | "traceback"
-                | "tracemalloc"
-                | "tty"
-                | "turtle"
-                | "turtledemo"
-                | "types"
-                | "typing"
-                | "typing_extensions"
-                | "unicodedata"
-                | "unittest"
-                | "urllib"
-                | "uuid"
-                | "venv"
-                | "warnings"
-                | "wave"
-                | "weakref"
-                | "webbrowser"
-                | "winreg"
-                | "winsound"
-                | "wsgiref"
-                | "xml"
-                | "xmlrpc"
-                | "zipapp"
-                | "zipfile"
-                | "zipimport"
-                | "zlib"
-                | "zoneinfo"
-        )
     }
 
     /// Check for a qualified call such as `api.save()` in a module that
@@ -650,7 +482,7 @@ impl View {
             }
         }
         for (path, file) in &self.files {
-            if path.starts_with("@deps/") || !(path.ends_with(".py") || path.ends_with(".pyi")) {
+            if path.starts_with("@deps/") || !file.language.is_python() {
                 continue;
             }
             let initializer = matches!(
@@ -687,7 +519,7 @@ impl View {
                 if destination != "?" {
                     let Some((provider, _)) = self.defs.get(parent(&destination)) else {
                         let top = parent(&destination).split('.').next().unwrap_or("");
-                        if !initializer && !Self::is_python_stdlib(top) {
+                        if !initializer && !crate::is_python_stdlib(top) {
                             gaps.push(json!({"path":path,"name":public,"destination":destination,
                                 "cause":"missing re-export provider"}));
                         }
@@ -721,7 +553,8 @@ impl View {
     fn rust_module_prefix(&self, prefix: &str, name: &str) -> bool {
         prefix.len() < name.len()
             && self.defs.get(prefix).is_some_and(|(path, i)| {
-                path.ends_with(".rs") && self.files[path].facts.units[*i].kind == "module"
+                self.files[path].language.is_rust()
+                    && self.files[path].facts.units[*i].kind == "module"
             })
     }
 
@@ -733,6 +566,8 @@ impl View {
     /// 1,024 distinct spellings (returning partial results with `limited = true`).
     ///
     /// Args:
+    /// - `origin`: Calling module when expanding a lexical reference inside that module,
+    ///   or `None` for external / cross-module lookups.
     /// - `id`: Qualified name to expand.
     /// - `alternatives`: Candidate destinations for ambiguous aliases.
     ///
@@ -740,13 +575,14 @@ impl View {
     /// `(spellings, limited)` where `limited` is true if the 1,024-name budget was exceeded.
     fn alias_choices(
         &self,
+        origin: Option<&str>,
         id: &str,
         alternatives: &Map<String, Vec<String>>,
     ) -> (Set<String>, bool) {
-        let mut queue = vec![id.to_owned()];
+        let mut queue = vec![(id.to_owned(), origin.map(str::to_owned))];
         let mut seen = Set::new();
         let mut result = Set::new();
-        while let Some(n) = queue.pop() {
+        while let Some((n, cur_origin)) = queue.pop() {
             if !seen.insert(n.clone()) {
                 continue;
             }
@@ -758,36 +594,92 @@ impl View {
                 continue;
             }
             let mut prefix = n.as_str();
+            let mut matched = false;
             loop {
+                if cur_origin.as_deref().is_none_or(|m| parent(prefix) != m)
+                    && let Some(dest) = self.module_exports.get(prefix)
+                {
+                    matched = true;
+                    if !dest.is_empty() {
+                        queue.push((format!("{}{}", dest, &n[prefix.len()..]), None));
+                    }
+                    break;
+                }
                 if let Some(dest) = self.aliases.get(prefix) {
+                    matched = true;
                     if self.rust_module_prefix(prefix, &n) {
-                        result.insert(n);
+                        result.insert(n.clone());
                     } else if let Some(options) = alternatives.get(prefix) {
                         for choice in options {
                             if choice == prefix {
                                 // The local definition is itself a terminal choice.
                                 result.insert(n.clone());
                             } else {
-                                queue.push(format!("{}{}", choice, &n[prefix.len()..]));
+                                queue.push((format!("{}{}", choice, &n[prefix.len()..]), None));
                             }
                         }
                     } else if !dest.is_empty() {
-                        queue.push(format!("{}{}", dest, &n[prefix.len()..]));
+                        queue.push((format!("{}{}", dest, &n[prefix.len()..]), None));
                     }
                     break;
                 }
                 if !prefix.contains('.') {
-                    result.insert(n);
                     break;
                 }
                 prefix = parent(prefix);
+            }
+            if !matched {
+                if let Some(default_dest) = self.resolve_module_default(cur_origin.as_deref(), &n) {
+                    queue.push((default_dest, None));
+                } else {
+                    result.insert(n);
+                }
             }
         }
         (result, false)
     }
 
-    /// Resolve re-exports and renamed modules, preserving any unbound suffix.
-    /// The longest alias prefix takes precedence at each step.
+    /// Resolve a CJS / `export =` single-value module export for `cur` when no explicit
+    /// named export or local alias matched.
+    ///
+    /// Matches either:
+    /// - Exact module ID (`cur == mod_id`) when `mod_id` has a `default_export`, or
+    /// - A member access `mod_id.rest` when `cur` is absent from `defs`, `aliases`, and
+    ///   `module_exports` (allowing `module.exports = MyClass; C.staticMethod()` while
+    ///   preserving `module.exports = main; module.exports.helper = helper` via `module_exports`).
+    ///
+    /// Args:
+    /// - `origin`: Calling module (skipped so a module doesn't rewrite itself during local lookup).
+    /// - `cur`: Current qualified name being expanded.
+    ///
+    /// Returns:
+    /// Rewritten target spelling when a single-value module export applies, else `None`.
+    fn resolve_module_default(&self, origin: Option<&str>, cur: &str) -> Option<String> {
+        if origin != Some(cur)
+            && let Some(dest) = self.module_defaults.get(cur)
+        {
+            return Some(dest.clone());
+        }
+        if self.defs.contains_key(cur)
+            || self.aliases.contains_key(cur)
+            || self.module_exports.contains_key(cur)
+        {
+            return None;
+        }
+        let mut prefix = parent(cur);
+        while !prefix.is_empty() {
+            if origin != Some(prefix)
+                && let Some(dest) = self.module_defaults.get(prefix)
+            {
+                return Some(format!("{}{}", dest, &cur[prefix.len()..]));
+            }
+            prefix = parent(prefix);
+        }
+        None
+    }
+
+    /// Resolve re-exports and renamed modules from an external (module-boundary) viewpoint,
+    /// preserving any unbound suffix. The longest alias prefix takes precedence at each step.
     ///
     /// Args:
     /// - `n`: Name in the view's qualified namespace.
@@ -795,22 +687,43 @@ impl View {
     /// Returns:
     /// Terminal spelling, possibly external, or `?` after ambiguity or 32 rewrites.
     pub(super) fn expand(&self, n: &str) -> String {
-        self.bounded_expansion(n).unwrap_or_else(|| "?".into())
+        self.bounded_expansion(None, n)
+            .unwrap_or_else(|| "?".into())
     }
 
-    /// Rewrite `n` through `aliases` (longest matching prefix at each step), distinguishing
-    /// ambiguous bindings from cycle/budget exhaustion.
+    /// Resolve re-exports and aliases starting from lexical lookup inside `origin` module.
+    ///
+    /// While `cur` stays inside `origin`, `module_exports` for `origin` are skipped so a
+    /// module's re-exports never shadow its own private local helpers. Once an alias crosses
+    /// into another module, `origin` clears and external `module_exports` / `module_defaults`
+    /// take effect.
+    ///
+    /// Args:
+    /// - `origin`: Module where the lookup started, or `None` for cross-module lookup.
+    /// - `n`: Name in the view's qualified namespace.
+    ///
+    /// Returns:
+    /// Terminal spelling, possibly external, or `?` after ambiguity or 32 rewrites.
+    pub(super) fn expand_from(&self, origin: Option<&str>, n: &str) -> String {
+        self.bounded_expansion(origin, n)
+            .unwrap_or_else(|| "?".into())
+    }
+
+    /// Rewrite `n` through `module_exports`, `aliases`, and `module_defaults` (longest matching
+    /// prefix at each step), distinguishing ambiguous bindings from cycle/budget exhaustion.
     ///
     /// Stops immediately on out-of-line Rust `impl` methods (`impl_owners`), Rust module
     /// prefixes, or a self-alias that points to a real definition in `defs`. An empty alias
     /// or a self-alias absent from `defs` returns `Some("?")`; exceeding 32 hops returns `None`.
     ///
     /// Args:
-    /// - `n`: Qualified name whose longest alias prefix is rewritten at each hop.
+    /// - `origin`: Calling module when expanding a lexical reference inside that module,
+    ///   or `None` once a module boundary has been crossed.
+    /// - `n`: Qualified name whose longest prefix is rewritten at each hop.
     ///
     /// Returns:
     /// `Some(resolved)` on clean termination, `Some("?")` on ambiguity, or `None` after 32 hops.
-    fn bounded_expansion(&self, n: &str) -> Option<String> {
+    fn bounded_expansion(&self, mut origin: Option<&str>, n: &str) -> Option<String> {
         let mut cur = n.to_string();
         for _ in 0..32 {
             // Its lexical parent may import the receiver under a different
@@ -819,7 +732,25 @@ impl View {
                 return Some(cur);
             }
             let mut key = cur.as_str();
+            let mut rewritten = false;
             loop {
+                if origin.is_none_or(|m| parent(key) != m)
+                    && let Some(dest) = self.module_exports.get(key)
+                {
+                    if dest.is_empty() {
+                        return Some("?".into());
+                    }
+                    if dest == key && self.defs.contains_key(key) {
+                        return Some(cur);
+                    }
+                    if dest == key {
+                        return Some("?".into());
+                    }
+                    cur = format!("{}{}", dest, &cur[key.len()..]);
+                    origin = None;
+                    rewritten = true;
+                    break;
+                }
                 if let Some(a) = self.aliases.get(key) {
                     if self.rust_module_prefix(key, &cur) || a == key && self.defs.contains_key(key)
                     {
@@ -828,13 +759,31 @@ impl View {
                     if a.is_empty() || a == key {
                         return Some("?".into());
                     }
-                    cur = format!("{}{}", a, &cur[key.len()..]);
+                    let next = format!("{}{}", a, &cur[key.len()..]);
+                    if origin.is_some_and(|m| {
+                        a != m && !a.strip_prefix(m).is_some_and(|rest| rest.starts_with('.'))
+                    }) {
+                        origin = None;
+                    }
+                    cur = next;
+                    rewritten = true;
                     break;
                 }
                 if !key.contains('.') {
-                    return Some(cur);
+                    break;
                 }
                 key = parent(key);
+            }
+            if !rewritten {
+                if let Some(default_dest) = self.resolve_module_default(origin, &cur) {
+                    if default_dest == cur {
+                        return Some(cur);
+                    }
+                    cur = default_dest;
+                    origin = None;
+                    continue;
+                }
+                return Some(cur);
             }
         }
         None

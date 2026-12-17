@@ -125,93 +125,6 @@ fn rename(attrs: &[Attribute]) -> Option<String> {
     )
 }
 
-/// Map a Python data-model dunder method name to its language-wide convention
-/// contract ID when implemented inside `#[pymethods]`.
-///
-/// Matches the same recognized hooks as `codalu-python` (equality/ordering,
-/// hashing, string/bytes/numeric conversions, container access/iteration,
-/// copying/pickling, finalization, and arithmetic operators) while excluding
-/// open-ended hooks such as `__call__`, `__enter__`/`__exit__`, and `__getattr__`.
-///
-/// Args:
-/// - `name`: Exported Python method name.
-///
-/// Returns:
-/// `Some("convention.<name>")` for a recognized Python data-model hook, or `None`.
-fn magic_convention(name: &str) -> Option<String> {
-    let method = name.strip_prefix("__")?.strip_suffix("__")?;
-    let arithmetic = |op: &str| {
-        matches!(
-            op,
-            "add"
-                | "sub"
-                | "mul"
-                | "matmul"
-                | "truediv"
-                | "floordiv"
-                | "mod"
-                | "pow"
-                | "lshift"
-                | "rshift"
-                | "and"
-                | "xor"
-                | "or"
-        )
-    };
-    let known = matches!(
-        method,
-        "hash"
-            | "eq"
-            | "ne"
-            | "lt"
-            | "le"
-            | "gt"
-            | "ge"
-            | "repr"
-            | "str"
-            | "bytes"
-            | "format"
-            | "bool"
-            | "len"
-            | "length_hint"
-            | "copy"
-            | "deepcopy"
-            | "del"
-            | "getitem"
-            | "setitem"
-            | "delitem"
-            | "missing"
-            | "iter"
-            | "next"
-            | "aiter"
-            | "anext"
-            | "reversed"
-            | "contains"
-            | "index"
-            | "complex"
-            | "float"
-            | "int"
-            | "round"
-            | "trunc"
-            | "floor"
-            | "ceil"
-            | "divmod"
-            | "rdivmod"
-            | "neg"
-            | "pos"
-            | "abs"
-            | "invert"
-            | "fspath"
-            | "sizeof"
-            | "getstate"
-            | "setstate"
-            | "reduce"
-            | "reduce_ex"
-    ) || arithmetic(method)
-        || method.strip_prefix(['r', 'i']).is_some_and(arithmetic);
-    known.then(|| format!("convention.{name}"))
-}
-
 /// Determine whether a named field on a `#[pyclass]` struct exports a Python
 /// getter and/or setter via `#[pyclass(get_all, set_all)]` or `#[pyo3(get, set)]`.
 ///
@@ -298,7 +211,7 @@ fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
 ///   segment), [`PythonOperation::Getter`] (`#[getter]`),
 ///   [`PythonOperation::Setter`] (`#[setter]`), or [`PythonOperation::Callable`]
 ///   otherwise (plus an external `convention.<dunder>` obligation when
-///   [`magic_convention`] recognizes the method name).
+///   [`codalu_core::python_magic_convention`] recognizes the method name).
 ///
 /// Non-PyO3 declarations leave `facts.python_exports` unchanged. Panics if
 /// `index` is out of bounds for `facts.units`.
@@ -341,7 +254,7 @@ pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], metho
     let unit_name = unit.name.clone();
     if methods
         && operation == PythonOperation::Callable
-        && let Some(contract) = magic_convention(&name)
+        && let Some(contract) = codalu_core::python_magic_convention(&name)
     {
         facts.external_contracts.insert(unit_name.clone(), contract);
     }

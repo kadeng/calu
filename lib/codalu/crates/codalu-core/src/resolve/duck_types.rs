@@ -7,9 +7,7 @@
 //! each receiver's observed member set against project protocols and concrete classes so an
 //! engineer or agent can see where formalizing a `Protocol` or type annotation helps most.
 
-use super::{
-    Access, File, Map, Set, SiteKind, View, join, last, parent, python_builtin, transfers, types,
-};
+use super::{Access, File, Map, Set, SiteKind, View, join, last, parent, python_builtin, types};
 use crate::CallShape;
 use rayon::prelude::*;
 use serde_json::{Value, json};
@@ -360,14 +358,15 @@ impl CandidateIndex {
                 continue;
             }
             let u = &view.files[path].facts.units[*idx];
-            if u.decorators.iter().any(|d| d == "static") {
+            if u.is_static {
                 continue;
             }
             let m = last(id);
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
             }
-            if matches!(u.kind, "method" | "function") {
+            let kind = view.unit_kind(id).unwrap_or(u.kind);
+            if matches!(kind, "method" | "function") {
                 direct_methods
                     .entry(class.to_owned())
                     .or_default()
@@ -389,7 +388,7 @@ impl CandidateIndex {
                         entry.push((u.call_shape.clone(), u.bound_arity));
                     }
                 }
-            } else if matches!(u.kind, "get" | "set") {
+            } else if matches!(kind, "get" | "set") {
                 direct_attrs
                     .entry(class.to_owned())
                     .or_default()
@@ -618,16 +617,6 @@ impl View {
                         if is_namespace_or_global(self, f, scope, path, x) {
                             return None;
                         }
-                        if let Some((key, vals)) = self.binding(f, scope, x)
-                            && vals.len() == 1
-                            && vals[0] == "?"
-                            && key.contains("<local@")
-                            && let Some(cb_types) =
-                                self.ts_callback_element_types(f, parent(key), last(key))
-                            && !cb_types.iter().any(|t| is_untyped_or_top(t))
-                        {
-                            return None;
-                        }
                         let evidence = self.evidence(f, scope, x);
                         let untyped = evidence.types.is_empty()
                             || evidence.types.iter().any(|k| is_untyped_or_top(k));
@@ -687,12 +676,12 @@ impl View {
                             let mut kw_names = Vec::new();
                             let mut has_spread = false;
                             for arg in &s.args {
-                                if arg.trim_start().starts_with('*') {
-                                    has_spread = true;
-                                } else if let Some((kw, _)) = transfers::split_kwarg(arg) {
-                                    kw_names.push(kw.to_owned());
-                                } else {
-                                    pos += 1;
+                                match super::calls::parse_call_arg(f.language, arg) {
+                                    super::calls::ParsedArg::Spread(_) => has_spread = true,
+                                    super::calls::ParsedArg::Keyword(kw, _) => {
+                                        kw_names.push(kw.to_owned());
+                                    }
+                                    super::calls::ParsedArg::Positional(_) => pos += 1,
                                 }
                             }
                             acc.observed_calls.entry(m.to_owned()).or_default().push(

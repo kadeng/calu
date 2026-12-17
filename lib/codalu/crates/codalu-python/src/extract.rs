@@ -25,95 +25,6 @@ use ruff_python_parser::{ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
 
-/// Map a Python dunder method to a language-wide convention ID when its
-/// standard data-model contract replaces per-caller review.
-///
-/// Recognized hooks include equality/ordering, hashing, string/bytes/numeric
-/// conversions, container access/iteration, copying/pickling, finalization
-/// (`__del__`), and arithmetic operators (including reflected `r*` and in-place
-/// `i*` variants). Open-ended hooks such as `__call__`, `__enter__`/`__exit__`,
-/// `__getattr__`, and `__await__` are intentionally excluded because they carry
-/// domain-specific behavior and still need per-caller review.
-///
-/// Args:
-/// - `name`: Unqualified method name, including any leading and trailing `__`.
-///
-/// Returns:
-/// `Some("convention.<name>")` for a recognized data-model hook, or `None`.
-fn convention(name: &str) -> Option<String> {
-    let method = name.strip_prefix("__")?.strip_suffix("__")?;
-    let arithmetic = |op: &str| {
-        matches!(
-            op,
-            "add"
-                | "sub"
-                | "mul"
-                | "matmul"
-                | "truediv"
-                | "floordiv"
-                | "mod"
-                | "pow"
-                | "lshift"
-                | "rshift"
-                | "and"
-                | "xor"
-                | "or"
-        )
-    };
-    let known = matches!(
-        method,
-        "hash"
-            | "eq"
-            | "ne"
-            | "lt"
-            | "le"
-            | "gt"
-            | "ge"
-            | "repr"
-            | "str"
-            | "bytes"
-            | "format"
-            | "bool"
-            | "len"
-            | "length_hint"
-            | "copy"
-            | "deepcopy"
-            | "del"
-            | "getitem"
-            | "setitem"
-            | "delitem"
-            | "missing"
-            | "iter"
-            | "next"
-            | "aiter"
-            | "anext"
-            | "reversed"
-            | "contains"
-            | "index"
-            | "complex"
-            | "float"
-            | "int"
-            | "round"
-            | "trunc"
-            | "floor"
-            | "ceil"
-            | "divmod"
-            | "rdivmod"
-            | "neg"
-            | "pos"
-            | "abs"
-            | "invert"
-            | "fspath"
-            | "sizeof"
-            | "getstate"
-            | "setstate"
-            | "reduce"
-            | "reduce_ex"
-    ) || arithmetic(method)
-        || method.strip_prefix(['r', 'i']).is_some_and(arithmetic);
-    known.then(|| format!("convention.{name}"))
-}
-
 /// Parse one decoded Python buffer into file-local [`Facts`] without reading
 /// imported files or executing Python.
 ///
@@ -1796,11 +1707,17 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     };
                     decorators.push(decorator);
                 }
-                let bases = if let Some(a) = &c.arguments {
+                let (bases, metaclass) = if let Some(a) = &c.arguments {
                     self.visit_arguments(a);
-                    a.args.iter().map(|e| self.src(e).to_string()).collect()
+                    let bases = a.args.iter().map(|e| self.src(e).to_string()).collect();
+                    let metaclass = a.keywords.iter().find_map(|k| {
+                        (k.arg.as_deref() == Some("metaclass"))
+                            .then(|| self.access(&k.value))
+                            .filter(|s| !s.is_empty())
+                    });
+                    (bases, metaclass)
                 } else {
-                    vec![]
+                    (vec![], None)
                 };
                 let body_start = c
                     .body
@@ -1814,6 +1731,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         kind: "class",
                         decorators,
                         bases,
+                        metaclass,
                         ..Default::default()
                     },
                     &c.body,
@@ -1985,7 +1903,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         kind,
                         returns,
                         convention: if kind == "method" {
-                            convention(d.name.as_str())
+                            codalu_core::python_magic_convention(d.name.as_str())
                         } else {
                             None
                         },

@@ -440,8 +440,8 @@ def sync(store: Store): store.publish()
                 if s["kind"] == "construct"
             },
             {
-                ("ctors.via_all", "f.cls", "unknown"),
-                ("ctors.via_all", "CLASSES[0]", "unknown"),
+                ("ctors.via_all", "f.cls", "reaches"),
+                ("ctors.via_all", "CLASSES[0]", "reaches"),
                 ("ctors.via_all", "get_cls()", "reaches"),
                 ("ctors.via_all", "GLOBAL_CLS", "reaches"),
                 ("ctors.via_all", "c", "reaches"),

@@ -90,6 +90,7 @@ pub fn extract(text: &str, path: &Path) -> Facts {
         temp_counter: 0,
         typed: mode.is_typescript(),
         access: None,
+        callback_elem: None,
     };
     v.visit_program(&parsed.program);
     v.f.finish(text)
@@ -134,6 +135,9 @@ struct Collector<'s> {
     typed: bool,
     /// Exact target span and mutation kind for an enclosing assignment, update, or `delete`.
     access: Option<(Span, Mutation)>,
+    /// Deferred element expression (`=outer_scope\0recv#iter`) passed into the first unannotated
+    /// parameter of an inline collection callback (`items.forEach(x => ...)`).
+    callback_elem: Option<String>,
 }
 impl<'s> Collector<'s> {
     /// Slice the exact UTF-8 source text for an AST span.
@@ -1093,14 +1097,23 @@ impl<'s> Collector<'s> {
             )
         });
         let scope_name = self.name("");
-        for (pattern, span, annotation, initializer, property) in regular.chain(rest) {
+        let mut pending_cb = self.callback_elem.take();
+        for (idx, (pattern, span, annotation, initializer, property)) in
+            regular.chain(rest).enumerate()
+        {
             let raw_name = self.src(span);
+            let cb_elem = if idx == 0 && annotation.is_none() {
+                pending_cb.take()
+            } else {
+                None
+            };
             let ty =
                 annotation.map_or_else(|| "?".to_owned(), |a| self.type_text(&a.type_annotation));
+            let binding_val = cb_elem.as_deref().unwrap_or(&ty);
             match pattern {
                 BindingPattern::BindingIdentifier(ident) => {
                     let key = self.name(ident.name.as_str());
-                    self.f.bind(key.clone(), ty.clone());
+                    self.f.bind(key.clone(), binding_val.to_owned());
                     if let Some(a) = annotation {
                         self.bind_type_annotation(&key, &a.type_annotation);
                     } else if let Some(init) = initializer {
@@ -1113,7 +1126,7 @@ impl<'s> Collector<'s> {
                 _ => {
                     let base = self.fresh_temp("param");
                     let base_key = self.name(&base);
-                    self.f.bind(base_key.clone(), ty.clone());
+                    self.f.bind(base_key.clone(), binding_val.to_owned());
                     if let Some(a) = annotation {
                         self.bind_type_annotation(&base_key, &a.type_annotation);
                     } else if let Some(init) = initializer {
@@ -2554,19 +2567,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         for dec in &x.decorators {
             self.visit_decorator(dec);
         }
-        let kind = if x.r#static {
-            "static"
-        } else {
-            match x.kind {
-                MethodDefinitionKind::Get => "get",
-                MethodDefinitionKind::Set => "set",
-                _ => "method",
-            }
+        let kind = match x.kind {
+            MethodDefinitionKind::Get => "get",
+            MethodDefinitionKind::Set => "set",
+            _ => "method",
         };
         let mut span = x.span;
         if let Some(dec) = x.decorators.first() {
             span.start = span.start.min(dec.span.start);
         }
+        let prev_len = self.f.units.len();
         self.function_in(
             self.scope,
             &x.value,
@@ -2576,12 +2586,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             None,
             x.optional,
         );
+        if x.r#static && self.f.units.len() > prev_len {
+            self.f.units[prev_len].is_static = true;
+        }
     }
 
     /// Index a class field (`PropertyDefinition`), promoting arrow-function and
-    /// function-expression field initializers to real `"method"`/`"static"` units
-    /// with class `this` bound, while binding ordinary fields to their declared
-    /// type or normalized initializer expression.
+    /// function-expression field initializers to real `"method"` units (with
+    /// `is_static` set for `static` fields) and class `this` bound, while binding
+    /// ordinary fields to their declared type or normalized initializer expression.
     ///
     /// Args:
     /// - `x`: Class field definition with optional annotation, initializer, and decorators.
@@ -2590,13 +2603,14 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_decorator(dec);
         }
         let name = self.property_name(&x.key);
-        let kind = if x.r#static { "static" } else { "method" };
+        let kind = "method";
         let mut span = x.span;
         if let Some(dec) = x.decorators.first() {
             span.start = span.start.min(dec.span.start);
         }
         let fallback_sig = Self::fn_type_sig(x.type_annotation.as_deref());
         if let Some(init) = &x.value {
+            let prev_len = self.f.units.len();
             match Self::unwrap_parens(init) {
                 Expression::ArrowFunctionExpression(a) => {
                     self.arrow_in(
@@ -2609,6 +2623,9 @@ impl<'a> Visit<'a> for Collector<'_> {
                         true,
                         x.optional,
                     );
+                    if x.r#static && self.f.units.len() > prev_len {
+                        self.f.units[prev_len].is_static = true;
+                    }
                     return;
                 }
                 Expression::FunctionExpression(f) => {
@@ -2621,6 +2638,9 @@ impl<'a> Visit<'a> for Collector<'_> {
                         fallback_sig,
                         x.optional,
                     );
+                    if x.r#static && self.f.units.len() > prev_len {
+                        self.f.units[prev_len].is_static = true;
+                    }
                     return;
                 }
                 _ => {}
@@ -3056,18 +3076,50 @@ impl<'a> Visit<'a> for Collector<'_> {
                 "dynamic require".into(),
             ));
         }
+        let callee = self.callee(&x.callee);
+        let cb_iter = callee.rsplit_once('.').and_then(|(recv, method)| {
+            matches!(
+                method,
+                "forEach"
+                    | "map"
+                    | "filter"
+                    | "find"
+                    | "some"
+                    | "every"
+                    | "flatMap"
+                    | "findIndex"
+                    | "findLast"
+            )
+            .then(|| format!("={}\0{recv}#iter", self.f.scope_name(self.scope)))
+        });
         self.site(
             x.span,
             SiteKind::Call,
-            &self.callee(&x.callee),
+            &callee,
             x.arguments
                 .iter()
                 .map(|a| self.src(a.span()).into())
                 .collect(),
         );
         self.receiver(&x.callee);
-        for arg in &x.arguments {
+        for (idx, arg) in x.arguments.iter().enumerate() {
+            let is_cb = idx == 0
+                && cb_iter.is_some()
+                && arg.as_expression().is_some_and(|e| {
+                    matches!(
+                        Self::unwrap_parens(e),
+                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                    )
+                });
+            let prev_cb = if is_cb {
+                self.callback_elem.replace(cb_iter.clone().unwrap())
+            } else {
+                None
+            };
             self.visit_argument(arg);
+            if is_cb {
+                self.callback_elem = prev_cb;
+            }
         }
     }
     /// Record `new Foo(...)` as a `SiteKind::Call` with its callee and argument
@@ -3076,18 +3128,50 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Constructor `new` expression.
     fn visit_new_expression(&mut self, x: &NewExpression<'a>) {
+        let callee = self.callee(&x.callee);
+        let cb_iter = callee.rsplit_once('.').and_then(|(recv, method)| {
+            matches!(
+                method,
+                "forEach"
+                    | "map"
+                    | "filter"
+                    | "find"
+                    | "some"
+                    | "every"
+                    | "flatMap"
+                    | "findIndex"
+                    | "findLast"
+            )
+            .then(|| format!("={}\0{recv}#iter", self.f.scope_name(self.scope)))
+        });
         self.site(
             x.span,
             SiteKind::Call,
-            &self.callee(&x.callee),
+            &callee,
             x.arguments
                 .iter()
                 .map(|a| self.src(a.span()).into())
                 .collect(),
         );
         self.receiver(&x.callee);
-        for arg in &x.arguments {
+        for (idx, arg) in x.arguments.iter().enumerate() {
+            let is_cb = idx == 0
+                && cb_iter.is_some()
+                && arg.as_expression().is_some_and(|e| {
+                    matches!(
+                        Self::unwrap_parens(e),
+                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                    )
+                });
+            let prev_cb = if is_cb {
+                self.callback_elem.replace(cb_iter.clone().unwrap())
+            } else {
+                None
+            };
             self.visit_argument(arg);
+            if is_cb {
+                self.callback_elem = prev_cb;
+            }
         }
     }
     /// Record an `instanceof` type guard for `self.owner`, then walk both

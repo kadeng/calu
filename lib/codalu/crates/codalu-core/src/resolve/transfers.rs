@@ -260,24 +260,34 @@ impl View {
         }
         let mut pairs = vec![];
         if let Some((receiver, m)) = site.expr.rsplit_once('.') {
-            for class in self.types_cached(cache, f, scope, receiver) {
-                *limited |= class.contains(types::BUDGET);
-                if let Some(method) = self.member(&class, m) {
-                    calls.push((method.clone(), bound_offset(self, &method)));
+            for raw_class in self.types_cached(cache, f, scope, receiver) {
+                *limited |= raw_class.contains(types::BUDGET);
+                let classes: Vec<&str> = types::unwrap_type_of(self, &raw_class)
+                    .unwrap_or_else(|| vec![raw_class.as_str()]);
+                for class in classes {
+                    if let Some(method) = self.member(class, m) {
+                        calls.push((method.clone(), bound_offset(self, &method)));
+                    }
                 }
             }
         }
         for (id, skip) in calls {
             for (pos, param, slot) in slots.get(&id).into_iter().flatten() {
                 let named = site.args.iter().find_map(|arg| {
-                    split_kwarg(arg)
-                        .filter(|(name, _)| name == param)
-                        .map(|(_, v)| v)
+                    match super::calls::parse_call_arg(f.language, arg) {
+                        super::calls::ParsedArg::Keyword(name, v) if name == param => Some(v),
+                        _ => None,
+                    }
                 });
                 if let Some(arg) = named.or_else(|| {
                     pos.checked_sub(skip)
                         .and_then(|i| site.args.get(i).map(|a| a.as_str()))
-                        .filter(|a| split_kwarg(a).is_none())
+                        .filter(|a| {
+                            !matches!(
+                                super::calls::parse_call_arg(f.language, a),
+                                super::calls::ParsedArg::Keyword(_, _)
+                            )
+                        })
                 }) {
                     pairs.push((slot.clone(), arg));
                 }
