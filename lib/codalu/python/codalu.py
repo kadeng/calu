@@ -358,6 +358,9 @@ def observations(root, view, source_roots=()):
             if caller and code.co_name == "<module>":
                 return module_name(code.co_filename)
             return None
+        module = module_name(code.co_filename)
+        if not module:
+            return None
         if (
             code.co_name == "__annotate__"
             and code.co_firstlineno not in defined_annotate_lines(code.co_filename)
@@ -371,8 +374,7 @@ def observations(root, view, source_roots=()):
             if not caller or ".<" not in name:
                 return None
             name = name.partition(".<")[0]
-        module = module_name(code.co_filename)
-        return module + "." + name if module else None
+        return module + "." + name
 
     @lru_cache(maxsize=2048)
     def positions(code):
@@ -577,7 +579,7 @@ def compare_observations(worker, view, rows):
                     match = _trace_answer(row, cached[0].get(owner, ()), cached[1])
                     if match is not None:
                         break
-            if convention and not sites:
+            if match is None and convention and not sites:
                 # Confirm the caller is an indexed unit in this view before
                 # crediting a convention obligation without per-site evidence.
                 if owner not in known_owners:

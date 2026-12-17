@@ -33,6 +33,7 @@ usage: codalu serve
        codalu query METHOD ROOT [JSON_PARAMS]
        codalu impact ROOT TARGET...
        codalu lint ROOT
+       codalu duck_types ROOT
        codalu parse-check [options] PATH...
 
 parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs and .rs file below the

@@ -657,7 +657,15 @@ impl View {
                             }
                             for m in members {
                                 let decl = next.member(r, m).unwrap_or_else(|| join(r, m));
-                                let id = next.member(k, m).unwrap_or_else(|| k.clone());
+                                let id = match next.member(k, m) {
+                                    Some(id) => id,
+                                    None if next.unit(&decl).is_some_and(|u| u.kind == "get")
+                                        && protocols::has_attribute(&next, k, m) =>
+                                    {
+                                        continue;
+                                    }
+                                    None => k.clone(),
+                                };
                                 if id != decl {
                                     let entry = obs.entry((id, decl)).or_default();
                                     if !entry.contains(&witness) {

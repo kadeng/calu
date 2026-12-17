@@ -394,12 +394,18 @@ export class Banner {
 export class Badge { // codalu: implements Drawable
     draw(): void {}
 }
+/*
+ * codalu: implements Drawable
+ */
+export class Ribbon {
+    draw(): void {}
+}
 export function render(d: Drawable): void { d.draw() }
 """
         result = self.compare(
             {"app.ts": source},
             {"app.ts": source.replace("draw(): void {}", "renderSelf(): void {}", 1)},
-            ["app.Banner.draw", "app.Badge.draw"],
+            ["app.Banner.draw", "app.Badge.draw", "app.Ribbon.draw"],
         )
         obligations = {
             (o["implementation"], o["declaration"], o["check"])
@@ -411,6 +417,7 @@ export function render(d: Drawable): void { d.draw() }
             {
                 ("app.Banner.draw", "app.Drawable.draw", "conformance"),
                 ("app.Badge.draw", "app.Drawable.draw", "conformance"),
+                ("app.Ribbon.draw", "app.Drawable.draw", "conformance"),
             },
         )
         # Neither Banner nor Badge should be pending since both are explicitly bound by comment.

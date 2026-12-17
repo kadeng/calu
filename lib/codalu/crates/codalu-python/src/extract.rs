@@ -925,7 +925,8 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 let is_static = decorators
                     .iter()
                     .any(|dec| dec.rsplit('.').next() == Some("staticmethod"));
-                let skip_receiver = usize::from(kind == "method" && !is_static);
+                let skip_receiver =
+                    usize::from(matches!(kind, "method" | "get" | "set" | "delete") && !is_static);
                 // Plain methods bind `self` implicitly (and `@classmethod` binds
                 // `cls`), while `@staticmethod` does not. Unknown decorators can
                 // wrap the callable with a different parameter list, so only

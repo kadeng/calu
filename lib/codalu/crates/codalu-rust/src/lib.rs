@@ -516,8 +516,9 @@ impl<'s> Collector<'s> {
     /// `self.f.type_bounds` under the current scope.
     ///
     /// Inline type parameters without trait bounds start as `"?"`. Each
-    /// `where` type predicate replaces any prior entry for that bounded type
-    /// (producing `""` if the `where` predicate lists only lifetime bounds).
+    /// `where` type predicate with trait bounds merges into (or replaces `"?"`
+    /// on) any existing entry for that bounded type; lifetime-only `where`
+    /// predicates leave existing trait bounds intact.
     ///
     /// Args:
     /// - `g`: Generic parameters and optional `where` clause on a function or `impl`.
@@ -532,9 +533,16 @@ impl<'s> Collector<'s> {
         for predicate in g.where_clause.iter().flat_map(|w| &w.predicates) {
             if let ast::WherePredicate::Type(t) = predicate {
                 let bound = self.bounds(&t.bounds).join("|");
-                self.f
-                    .type_bounds
-                    .insert(self.name(&self.ty(&t.bounded_ty)), bound);
+                if !bound.is_empty() {
+                    let key = self.name(&self.ty(&t.bounded_ty));
+                    let merged = match self.f.type_bounds.get(&key).map(String::as_str) {
+                        Some(existing) if !existing.is_empty() && existing != "?" => {
+                            format!("{existing}|{bound}")
+                        }
+                        _ => bound,
+                    };
+                    self.f.type_bounds.insert(key, merged);
+                }
             }
         }
     }
@@ -906,10 +914,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// [`Collector::impl_target`] (skipping non-path targets entirely). Detects
     /// blanket impls (`impl<T: Bound> Trait for T`) via
     /// [`Collector::blanket_bounds`]; an unbounded blanket impl (`impl<T> Trait for T`)
-    /// records a coverage gap and leaves `blanket_bounds` empty. Propagates
-    /// `impl`-level generics (`self.impl_generics`) and `#[pymethods]` status
-    /// (`self.python_methods`) to all methods in the block, then restores all
-    /// enclosing state.
+    /// records a coverage gap and omits pushing an `ImplBlock` so it can't collide
+    /// with a concrete type named `T`. Propagates `impl`-level generics
+    /// (`self.impl_generics`) and `#[pymethods]` status (`self.python_methods`)
+    /// to all methods in the block, then restores all enclosing state.
     ///
     /// Args:
     /// - `x`: Inherent or trait `impl` block.
@@ -917,12 +925,14 @@ impl<'a> Visit<'a> for Collector<'_> {
         let Some(receiver) = self.impl_target(x.self_ty.as_ref()) else {
             return;
         };
+        let mut unbounded_blanket = false;
         let blanket_bounds = match self.blanket_bounds(&x.generics, &receiver) {
             Some(bounds) if bounds.is_empty() => {
                 self.f.gaps.push(format!(
                     "unbounded blanket Rust impl for {receiver} at line {}",
                     x.span().start().line
                 ));
+                unbounded_blanket = true;
                 vec![]
             }
             Some(bounds) => bounds,
@@ -946,13 +956,15 @@ impl<'a> Visit<'a> for Collector<'_> {
                 indices.push(index);
             }
         }
-        self.f.impl_blocks.push(ImplBlock {
-            scope,
-            receiver,
-            contract: self.contract.clone(),
-            methods: indices,
-            blanket_bounds,
-        });
+        if !unbounded_blanket {
+            self.f.impl_blocks.push(ImplBlock {
+                scope,
+                receiver,
+                contract: self.contract.clone(),
+                methods: indices,
+                blanket_bounds,
+            });
+        }
         self.class = old;
         self.contract = before;
         self.impl_generics = prev_generics;

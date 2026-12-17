@@ -1005,7 +1005,7 @@ pub fn run(args: &[String]) -> Result<()> {
         [m,r,t @ ..] if m=="impact" && !t.is_empty() => ("impact",r,json!({"targets":t})),
         [q,m,r] if q=="query" => (m.as_str(),r,json!({})),
         [q,m,r,p] if q=="query" => (m.as_str(),r,serde_json::from_str(p).map_err(|e|format!("{e}"))?),
-        _=>return Err("expected serve, schema, stats ROOT, lint ROOT, impact ROOT TARGET... or query METHOD ROOT [JSON_PARAMS]".into())
+        _=>return Err("expected serve, schema, stats ROOT, lint ROOT, duck_types ROOT, impact ROOT TARGET... or query METHOD ROOT [JSON_PARAMS]".into())
     };
     if !params.is_object() {
         return Err("expected parameter object".into());
