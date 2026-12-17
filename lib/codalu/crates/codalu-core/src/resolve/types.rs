@@ -13,7 +13,7 @@
 //!   type claims and upstream diagnostic origins (missing/imprecise annotations, unknown
 //!   decorators, missing callables, and recursive assignments).
 
-use super::{File, SiteKind, View, bare, join, last, parent, transfers};
+use super::{File, SiteKind, View, bare, calls, join, last, parent};
 use crate::Unit;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -607,11 +607,7 @@ impl<'a> Lookup<'a> {
         if raw == "tuple[]" {
             return vec!["tuple[]".into()];
         }
-        let is_rs = self
-            .view
-            .defs
-            .get(&f.module)
-            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        let is_rs = f.language.is_rust();
         if let Some(inner) = raw.strip_suffix('?') {
             let results = self.infer(f, scope, inner.trim(), depth + 1);
             if is_rs {
@@ -830,7 +826,8 @@ impl<'a> Lookup<'a> {
                 return out;
             }
         }
-        if let Some((_, args)) = call
+        if f.language.is_python()
+            && let Some((_, args)) = call
             && matches!(
                 self.view.library_name(&resolved),
                 Some("typing.cast" | "typing_extensions.cast" | "cast")
@@ -852,8 +849,18 @@ impl<'a> Lookup<'a> {
             let call_args = parts(args, ',');
             let target_ty = call_args
                 .iter()
-                .find_map(|a| a.trim().strip_prefix("typ=").map(str::trim))
-                .or_else(|| call_args.first().copied())
+                .find_map(|a| match calls::parse_call_arg(f.language, a) {
+                    calls::ParsedArg::Keyword("typ", v) => Some(v),
+                    _ => None,
+                })
+                .or_else(|| {
+                    call_args
+                        .first()
+                        .and_then(|a| match calls::parse_call_arg(f.language, a) {
+                            calls::ParsedArg::Positional(v) => Some(v),
+                            _ => None,
+                        })
+                })
                 .unwrap_or("")
                 .trim_matches(['\'', '"']);
             return self.annotation(f, scope, target_ty, depth + 1);
@@ -959,14 +966,18 @@ impl<'a> Lookup<'a> {
                             out.extend(parts(val, '|').into_iter().map(str::to_owned));
                             let default_expr = call_args
                                 .iter()
-                                .find_map(|a| {
-                                    transfers::split_kwarg(a)
-                                        .filter(|(k_name, _)| *k_name == "default")
-                                        .map(|(_, v)| v)
+                                .find_map(|a| match calls::parse_call_arg(f.language, a) {
+                                    calls::ParsedArg::Keyword("default", v) => Some(v),
+                                    _ => None,
                                 })
                                 .or_else(|| {
-                                    call_args.get(1).copied().filter(|a| {
-                                        !a.is_empty() && transfers::split_kwarg(a).is_none()
+                                    call_args.get(1).and_then(|a| {
+                                        match calls::parse_call_arg(f.language, a) {
+                                            calls::ParsedArg::Positional(v) if !v.is_empty() => {
+                                                Some(v)
+                                            }
+                                            _ => None,
+                                        }
                                     })
                                 });
                             if let Some(default_arg) = default_expr {
@@ -1088,11 +1099,7 @@ impl<'a> Lookup<'a> {
                 self.view.resolve(f, scope, class.trim())
             )];
         }
-        let is_rs = self
-            .view
-            .defs
-            .get(&f.module)
-            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        let is_rs = f.language.is_rust();
         if !is_rs
             && let Some(item) = ty.strip_suffix("[]")
             && !item.is_empty()

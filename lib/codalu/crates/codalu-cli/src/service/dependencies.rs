@@ -526,11 +526,10 @@ pub(super) fn python(
         .filter_map(V::as_str)
         .map(|s| Path::new(s).canonicalize().map_err(|e| e.to_string()))
         .collect::<Result<Vec<_>>>()?;
-    let python_file = |path: &str| path.ends_with(".py") || path.ends_with(".pyi");
     if !roots.is_empty() {
         let mut cached = Map::new();
         files.retain(|path, f| {
-            if path.starts_with("@deps/") && python_file(path) {
+            if path.starts_with("@deps/") && f.language.is_python() {
                 cached.insert(f.module.clone(), (path.clone(), f.clone()));
                 return false;
             }
@@ -539,7 +538,7 @@ pub(super) fn python(
         let project_modules: BTreeSet<String> = files.values().map(|f| f.module.clone()).collect();
         let mut wanted_modules = BTreeSet::new();
         let mut pending_symbols: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (path, f) in files.iter().filter(|(p, _)| python_file(p)) {
+        for (path, f) in files.iter().filter(|(_, f)| f.language.is_python()) {
             for raw in imports(path, f) {
                 request_target(
                     &raw,
@@ -630,7 +629,7 @@ pub(super) fn python(
     }
     let modules: BTreeSet<_> = files.values().map(|f| f.module.as_str()).collect();
     for (path, file) in files.iter() {
-        if path.starts_with("@deps/") || !python_file(path) {
+        if path.starts_with("@deps/") || !file.language.is_python() {
             continue;
         }
         // A package exposes bindings to unchanged consumers. Losing one is a

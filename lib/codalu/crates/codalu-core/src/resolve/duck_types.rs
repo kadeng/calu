@@ -8,7 +8,7 @@
 //! engineer or agent can see where formalizing a `Protocol` or type annotation helps most.
 
 use super::{Access, File, Map, Set, SiteKind, View, join, last, parent, python_builtin, types};
-use crate::CallShape;
+use crate::{CallShape, Language};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
@@ -98,17 +98,12 @@ struct OriginAcc {
 /// such as Rust, Kotlin, or Java.
 ///
 /// Args:
-/// - `path`: Checkout-relative source path.
+/// - `file`: Indexed file to test.
 ///
 /// Returns:
 /// True for Python (`.py`, `.pyi`) and TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`) files.
-fn supports_duck_typing(path: &str) -> bool {
-    path.ends_with(".py")
-        || path.ends_with(".pyi")
-        || path.ends_with(".ts")
-        || path.ends_with(".tsx")
-        || path.ends_with(".mts")
-        || path.ends_with(".cts")
+fn supports_duck_typing(file: &File) -> bool {
+    matches!(file.language, Language::Python | Language::TypeScript)
 }
 
 /// Check whether a path matches an optional file or directory prefix filter.
@@ -223,12 +218,11 @@ fn is_literal_receiver(expr: &str) -> bool {
 /// - `view`: Snapshot for module and binding lookup.
 /// - `file`: File containing the site.
 /// - `scope`: Lexical scope of the site.
-/// - `path`: Checkout-relative path of `file`.
 /// - `x`: Receiver expression before the member dot.
 ///
 /// Returns:
 /// True when `x` is a literal, known module/definition, unshadowed import, or language global.
-fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: &str) -> bool {
+fn is_namespace_or_global(view: &View, file: &File, scope: &str, x: &str) -> bool {
     if is_literal_receiver(x) {
         return true;
     }
@@ -242,7 +236,7 @@ fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: 
     if view.binding(file, scope, root).is_some() {
         return false;
     }
-    let py = path.ends_with(".py") || path.ends_with(".pyi");
+    let py = file.language.is_python();
     if py && is_python_global(root) || !py && is_js_global(root) {
         return true;
     }
@@ -578,7 +572,7 @@ impl View {
             .filter(|(path, f)| {
                 f.review
                     && !path.starts_with("@deps/")
-                    && supports_duck_typing(path)
+                    && supports_duck_typing(f)
                     && matches_path_filter(path, options.path)
             })
             .collect();
@@ -614,7 +608,7 @@ impl View {
                     let scope = f.facts.scope_name(s.scope);
                     let cache_key = (scope.to_owned(), x.to_owned());
                     let cached = receiver_cache.entry(cache_key).or_insert_with(|| {
-                        if is_namespace_or_global(self, f, scope, path, x) {
+                        if is_namespace_or_global(self, f, scope, x) {
                             return None;
                         }
                         let evidence = self.evidence(f, scope, x);

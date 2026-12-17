@@ -105,7 +105,8 @@ fn module(p: &str) -> String {
 /// Cross-view cache of parsed syntax keyed by `(dialect, content_hash)`.
 ///
 /// Only immutable syntax `Facts` are shared here: checkout-specific state
-/// (`module`, `links`, `star_exports`, `is_test`, `review`) lives on `File`
+/// (`module`, `source_root`, `links`, `module_exports`, `default_export`,
+/// `parent_modules`, `scoped_links`, `is_test`, `review`) lives on `File`
 /// outside `Facts` so different paths or review scopes never bleed across views.
 type Pool = Map<(String, String), Arc<Facts>>;
 
@@ -328,10 +329,7 @@ fn resolve_ts_config_target(
 /// Set of checkout-relative `.json` paths reachable from TS/JS config roots.
 fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
     let mut extended = BTreeSet::new();
-    if !files
-        .keys()
-        .any(|p| codalu_typescript::handles(Path::new(p)))
-    {
+    if !files.values().any(|f| f.language.is_js_ts()) {
         return extended;
     }
     let mut queue: Vec<String> = files.keys().filter(|p| is_ts_config(p)).cloned().collect();
@@ -458,13 +456,13 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
     {
         return old.clone();
     }
-    let python = path.ends_with(".py") || path.ends_with(".pyi");
+    let language = codalu_core::Language::from_path(path);
     if !pool.is_empty()
         && let Some(facts) = pool.get(&(dialect(path), hash.clone()))
     {
         return Arc::new(File {
             module: module(path),
-            language: codalu_core::Language::from_path(path),
+            language,
             source_root: String::new(),
             links: Map::new(),
             module_exports: Map::new(),
@@ -478,7 +476,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         });
     }
     let facts = std::panic::catch_unwind(|| {
-        if python {
+        if language.is_python() {
             match codalu_python::decode(data) {
                 Ok(s) => codalu_python::extract(&s, path.ends_with(".pyi")),
                 Err(e) => Facts::broken(&String::from_utf8_lossy(data), format!("{e:?}")),
@@ -486,7 +484,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         } else if let Ok(text) =
             std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
         {
-            if path.ends_with(".rs") {
+            if language.is_rust() {
                 codalu_rust::extract(text)
             } else if path.ends_with(".xml") {
                 config::xml(text)
@@ -511,7 +509,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
     .unwrap_or_else(|_| broken_for(path, data, "parser panic".into()));
     Arc::new(File {
         module: module(path),
-        language: codalu_core::Language::from_path(path),
+        language,
         source_root: String::new(),
         links: Map::new(),
         module_exports: Map::new(),

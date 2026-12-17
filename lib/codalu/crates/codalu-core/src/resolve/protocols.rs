@@ -404,10 +404,9 @@ impl View {
             }
             for class in providers.get(owner).into_iter().flatten() {
                 if !self.protocols.contains(class)
-                    && self
-                        .defs
-                        .get(class)
-                        .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
+                    && self.defs.get(class).is_some_and(|(p, _)| {
+                        !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                    })
                 {
                     by_member.entry(m).or_default().insert(class.clone());
                 }
@@ -429,10 +428,9 @@ impl View {
             }
             for class in providers.get(owner).into_iter().flatten() {
                 if !self.protocols.contains(class)
-                    && self
-                        .defs
-                        .get(class)
-                        .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
+                    && self.defs.get(class).is_some_and(|(p, _)| {
+                        !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                    })
                 {
                     by_member.entry(m).or_default().insert(class.clone());
                 }
@@ -440,8 +438,8 @@ impl View {
         }
         // Also index class/instance attributes so classes satisfying a protocol's
         // `@property` or attribute annotation via `self.<attr>` or a dataclass field match.
-        for (path, file) in &self.files {
-            if path.ends_with(".rs") {
+        for file in self.files.values() {
+            if file.language.is_rust() {
                 continue;
             }
             for key in file.facts.types.keys() {
@@ -457,10 +455,9 @@ impl View {
                 }
                 for class in providers.get(&owner).into_iter().flatten() {
                     if !self.protocols.contains(class)
-                        && self
-                            .defs
-                            .get(class)
-                            .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
+                        && self.defs.get(class).is_some_and(|(p, _)| {
+                            !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                        })
                     {
                         by_member.entry(attr).or_default().insert(class.clone());
                     }

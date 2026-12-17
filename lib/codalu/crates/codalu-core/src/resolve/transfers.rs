@@ -198,7 +198,7 @@ impl View {
         for (id, (p, i)) in self.defs.iter() {
             let file = &self.files[p];
             let unit = &file.facts.units[*i];
-            if unit.kind == "class" && (p.ends_with(".py") || p.ends_with(".pyi")) {
+            if unit.kind == "class" && file.language.is_python() {
                 self.generated_slots(id, role_names, &mut slots);
             }
             for signature in std::iter::once(unit).chain(&unit.overloads) {
@@ -324,7 +324,7 @@ impl View {
     ) -> FileTransfers {
         let mut transfers = vec![];
         let mut gap = None;
-        if path.starts_with("@deps/") || path.ends_with(".rs") {
+        if path.starts_with("@deps/") || f.language.is_rust() {
             return (transfers, gap);
         }
         let mut cache = types::QueryCache::default();

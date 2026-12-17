@@ -1466,10 +1466,7 @@ impl View {
         mut scope: &str,
         n: &str,
     ) -> Option<(&'a String, &'a Vec<String>)> {
-        let is_rs = self
-            .defs
-            .get(&f.module)
-            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        let is_rs = f.language.is_rust();
         loop {
             let key = join(scope, n);
             if let Some(pair) = f.facts.types.get_key_value(&key) {
@@ -1958,7 +1955,7 @@ impl View {
                 || self
                     .defs
                     .get(c)
-                    .is_some_and(|(path, _)| path.ends_with(".rs"))
+                    .is_some_and(|(path, _)| self.files[path].language.is_rust())
             {
                 continue;
             }
@@ -2487,7 +2484,7 @@ impl View {
             s.kind,
             SiteKind::Alias | SiteKind::Import | SiteKind::NameInText | SiteKind::Text
         ) {
-            self.expand(&relative(f, path, &s.expr))
+            self.expand(&relative_in(f, path, scope, &s.expr))
         } else if s.kind == SiteKind::Call && s.access != Access::Path {
             self.callee(f, scope, &s.expr)
         } else {
