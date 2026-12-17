@@ -219,6 +219,88 @@ fn path_name(p: &ast::Path) -> String {
         .join(".")
 }
 
+/// Extract the normalized name of a struct/tuple-struct member (`field` or `"0"`).
+///
+/// Args:
+/// - `member`: Named identifier or unnamed tuple index member.
+///
+/// Returns:
+/// Identifier string without `r#`, or the decimal tuple index.
+fn member_name(member: &ast::Member) -> String {
+    match member {
+        ast::Member::Named(ident) => id(ident),
+        ast::Member::Unnamed(index) => index.index.to_string(),
+    }
+}
+
+/// Check whether a pattern is a rest-bound identifier (`rest @ ..`), which
+/// matches a subslice rather than a single element.
+///
+/// Args:
+/// - `pat`: Pattern element inside a tuple, tuple-struct, or slice pattern.
+///
+/// Returns:
+/// `true` when `pat` binds a slice/rest subpattern via `@ ..`.
+fn is_rest_ident(pat: &Pat) -> bool {
+    matches!(
+        pat,
+        Pat::Ident(p) if p.subpat.as_ref().is_some_and(|(_, sub)| matches!(sub.as_ref(), Pat::Rest(_)))
+    )
+}
+
+/// Unwrap reference, parenthesized, and grouped wrappers around a Rust `Type`.
+///
+/// Args:
+/// - `t`: Rust type node to unwrap.
+///
+/// Returns:
+/// Innermost non-reference, non-grouped `Type`.
+fn unwrap_type(mut t: &Type) -> &Type {
+    loop {
+        match t {
+            Type::Reference(r) => t = &r.elem,
+            Type::Group(g) => t = &g.elem,
+            Type::Paren(p) => t = &p.elem,
+            _ => return t,
+        }
+    }
+}
+
+/// Extract the inner element `Type` when matching `Some(x)` against
+/// `Option<T>` or `Ok(x)` against `Result<T, E>` in a typed pattern.
+///
+/// Args:
+/// - `ts`: Tuple-struct pattern (`Some(...)` or `Ok(...)`).
+/// - `ty`: Unwrapped type annotation paired with `ts`.
+///
+/// Returns:
+/// First generic type argument `T` when the outer type and variant match, or `None`.
+fn unwrap_option_result_type<'t>(ts: &ast::PatTupleStruct, ty: &'t Type) -> Option<&'t Type> {
+    if ts.elems.len() != 1 || matches!(ts.elems[0], Pat::Rest(_)) || is_rest_ident(&ts.elems[0]) {
+        return None;
+    }
+    let variant = ts.path.segments.last().map(|s| id(&s.ident))?;
+    let expected_type = match variant.as_str() {
+        "Some" => "Option",
+        "Ok" => "Result",
+        _ => return None,
+    };
+    let Type::Path(tp) = ty else {
+        return None;
+    };
+    let seg = tp.path.segments.last()?;
+    if id(&seg.ident) != expected_type {
+        return None;
+    }
+    let ast::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    args.args.iter().find_map(|arg| match arg {
+        ast::GenericArgument::Type(inner) => Some(inner),
+        _ => None,
+    })
+}
+
 impl<'s> Collector<'s> {
     /// Slice the exact UTF-8 source text for a `proc_macro2::Span`.
     ///
@@ -282,17 +364,18 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Translate a `self.*` or `super.*` path into a file-relative dotted path
-    /// (`.` for the file's own module, `..` for its parent, etc.).
+    /// Translate a `self`, `super`, `self.*`, or `super.*` path into a
+    /// file-relative dotted path (`.` for the file's own module, `..` for its
+    /// parent, etc.).
     ///
-    /// Each `super.` pops one segment from `self.module` (enclosing inline
-    /// `mod` blocks) until reaching file root, after which each additional
-    /// `super.` adds another leading `.`. Keeping paths relative to the file
-    /// allows single-file [`Facts`] to remain independent of where the file is
-    /// mounted in a crate.
+    /// Each `super` segment pops one segment from `self.module` (enclosing
+    /// inline `mod` blocks) until reaching file root, after which each
+    /// additional `super` adds another leading `.`. Keeping paths relative to
+    /// the file allows single-file [`Facts`] to remain independent of where the
+    /// file is mounted in a crate.
     ///
     /// Args:
-    /// - `path`: Dotted path starting with `self.` or `super.`.
+    /// - `path`: Dotted path equal to or starting with `self` or `super`.
     ///
     /// Returns:
     /// File-relative dotted path with one or more leading dots.
@@ -300,19 +383,29 @@ impl<'s> Collector<'s> {
         let mut tail = path;
         let mut scope = self.module.as_str();
         let mut levels = 1;
-        while let Some(rest) = tail.strip_prefix("super.") {
+        loop {
+            if let Some(rest) = tail.strip_prefix("super.") {
+                tail = rest;
+            } else if tail == "super" {
+                tail = "";
+            } else {
+                break;
+            }
             if scope.is_empty() {
                 levels += 1;
             } else {
                 scope = scope.rsplit_once('.').map_or("", |p| p.0);
             }
-            tail = rest;
+            if tail.is_empty() {
+                break;
+            }
         }
-        format!(
-            "{}{}",
-            ".".repeat(levels),
-            join(scope, tail.trim_start_matches("self."))
-        )
+        let suffix = if tail == "self" {
+            ""
+        } else {
+            tail.trim_start_matches("self.")
+        };
+        format!("{}{}", ".".repeat(levels), join(scope, suffix))
     }
     /// Normalize a syntactic Rust path for lookup before crate-level linking.
     ///
@@ -416,9 +509,42 @@ impl<'s> Collector<'s> {
             _ => "?".into(),
         }
     }
-    /// Recover the underlying type path of an `impl` target by recursively
-    /// unwrapping references, grouping/parentheses, and `Box`/`Arc`/`Rc`/`Pin`
-    /// wrappers (using the first type argument).
+    /// Recursively unwrap references, grouping/parentheses, and
+    /// `Box`/`Arc`/`Rc`/`Pin` wrappers (via the first type argument) around an
+    /// `impl` self type.
+    ///
+    /// Args:
+    /// - `t`: Self type written on an inherent or trait `impl` block.
+    ///
+    /// Returns:
+    /// Innermost unwrapped `Type`.
+    fn unwrap_impl_type<'t>(&self, mut t: &'t Type) -> &'t Type {
+        loop {
+            match t {
+                Type::Reference(r) => t = &r.elem,
+                Type::Group(g) => t = &g.elem,
+                Type::Paren(g) => t = &g.elem,
+                Type::Path(p) => {
+                    if let Some(seg) = p.path.segments.last()
+                        && matches!(seg.ident.to_string().as_str(), "Box" | "Arc" | "Rc" | "Pin")
+                        && let ast::PathArguments::AngleBracketed(a) = &seg.arguments
+                        && let Some(inner) = a.args.iter().find_map(|arg| match arg {
+                            ast::GenericArgument::Type(ty) => Some(ty),
+                            _ => None,
+                        })
+                    {
+                        t = inner;
+                        continue;
+                    }
+                    return t;
+                }
+                _ => return t,
+            }
+        }
+    }
+
+    /// Recover the underlying type path of an `impl` target by unwrapping
+    /// references, grouping/parentheses, and `Box`/`Arc`/`Rc`/`Pin` wrappers.
     ///
     /// Args:
     /// - `t`: Self type written on an inherent or trait `impl` block.
@@ -427,24 +553,110 @@ impl<'s> Collector<'s> {
     /// Normalized dotted type path without generic arguments, or `None` for
     /// non-path targets (such as slices, tuples, trait objects, or raw pointers).
     fn impl_target(&self, t: &Type) -> Option<String> {
-        match t {
-            Type::Reference(r) => self.impl_target(&r.elem),
-            Type::Group(g) => self.impl_target(&g.elem),
-            Type::Paren(g) => self.impl_target(&g.elem),
-            Type::Path(p) => {
-                if let Some(seg) = p.path.segments.last()
-                    && matches!(seg.ident.to_string().as_str(), "Box" | "Arc" | "Rc" | "Pin")
-                    && let ast::PathArguments::AngleBracketed(a) = &seg.arguments
-                    && let Some(inner) = a.args.iter().find_map(|arg| match arg {
-                        ast::GenericArgument::Type(ty) => Some(ty),
-                        _ => None,
-                    })
-                {
-                    return self.impl_target(inner);
-                }
-                Some(self.path(&p.path))
-            }
+        match self.unwrap_impl_type(t) {
+            Type::Path(p) => Some(self.path(&p.path)),
             _ => None,
+        }
+    }
+
+    /// Sanitize an arbitrary Rust `Type` into an identifier-safe tag containing
+    /// only ASCII alphanumerics and underscores for synthetic `impl` target names.
+    ///
+    /// Args:
+    /// - `t`: Rust type node to summarize.
+    ///
+    /// Returns:
+    /// Identifier-safe string with no `.`, `#`, or bracket delimiters.
+    fn type_tag(&self, t: &Type) -> String {
+        let clean = |s: &str| {
+            s.chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                .collect::<String>()
+        };
+        match unwrap_type(t) {
+            Type::Path(p) => clean(&self.path(&p.path)),
+            Type::Slice(s) => format!("slice_{}", self.type_tag(&s.elem)),
+            Type::Array(a) => format!("array_{}", self.type_tag(&a.elem)),
+            Type::Tuple(t) if t.elems.is_empty() => "unit".into(),
+            Type::Tuple(t) => format!(
+                "tuple_{}",
+                t.elems
+                    .iter()
+                    .map(|e| self.type_tag(e))
+                    .collect::<Vec<_>>()
+                    .join("_")
+            ),
+            Type::TraitObject(_) => "dyn".into(),
+            Type::BareFn(_) => "fn".into(),
+            Type::Ptr(p) => format!("ptr_{}", self.type_tag(&p.elem)),
+            Type::Never(_) => "never".into(),
+            _ => "other".into(),
+        }
+    }
+
+    /// Synthesize a deterministic, dot-free receiver unit prefix for a non-path
+    /// `impl` target (such as `[u8]`, `(u32, u32)`, `dyn Trait`, `fn()`, or `*const T`).
+    ///
+    /// Starts with `@` and avoids `.`, `#`, `[`, `]`, `<`, `>`, `(`, and `)`
+    /// so `codalu-core` never mistakes it for a module hierarchy, generic type,
+    /// or duplicate suffix.
+    ///
+    /// Args:
+    /// - `t`: Self type written on a non-path `impl` block.
+    ///
+    /// Returns:
+    /// Synthetic receiver identifier starting with `@`.
+    fn non_path_impl_target(&self, t: &Type) -> String {
+        match self.unwrap_impl_type(t) {
+            Type::Slice(s) => format!("@slice_{}", self.type_tag(&s.elem)),
+            Type::Array(a) => format!("@array_{}", self.type_tag(&a.elem)),
+            Type::Tuple(t) if t.elems.is_empty() => "@unit".into(),
+            Type::Tuple(t) => format!(
+                "@tuple_{}",
+                t.elems
+                    .iter()
+                    .map(|e| self.type_tag(e))
+                    .collect::<Vec<_>>()
+                    .join("_")
+            ),
+            Type::TraitObject(t) => {
+                let bounds = self.bounds(&t.bounds);
+                if bounds.is_empty() {
+                    "@dyn".into()
+                } else {
+                    format!("@dyn_{}", bounds.join("_").replace('.', "_"))
+                }
+            }
+            Type::BareFn(_) => "@fn".into(),
+            Type::Ptr(p) => format!("@ptr_{}", self.type_tag(&p.elem)),
+            Type::Never(_) => "@never".into(),
+            Type::Macro(m) => format!("@macro_{}", path_name(&m.mac.path).replace('.', "_")),
+            _ => "@impl".into(),
+        }
+    }
+
+    /// Extract a plain non-generic path string from a `type` alias RHS when
+    /// it can double as a value/constructor path alias without `crate.` or `.`
+    /// prefixes.
+    ///
+    /// Args:
+    /// - `t`: Right-hand side `Type` of a non-generic `type` alias item.
+    ///
+    /// Returns:
+    /// Dotted path string for an unparameterized `Type::Path`, or `None`.
+    fn simple_path_alias(&self, mut t: &Type) -> Option<String> {
+        loop {
+            match t {
+                Type::Group(g) => t = &g.elem,
+                Type::Paren(p) => t = &p.elem,
+                Type::Path(p)
+                    if p.qself.is_none()
+                        && p.path.segments.iter().all(|s| s.arguments.is_empty()) =>
+                {
+                    return Some(self.path(&p.path));
+                }
+                _ => return None,
+            }
         }
     }
 
@@ -645,18 +857,29 @@ impl<'s> Collector<'s> {
         }
         self.generics(&sig.generics);
         for param in &sig.inputs {
-            let (n, ty) = match param {
-                ast::FnArg::Receiver(_) => ("self".to_owned(), self.class.clone()),
-                ast::FnArg::Typed(v) => (
-                    match v.pat.as_ref() {
-                        Pat::Ident(p) => id(&p.ident),
-                        other => self.src(other.span()).to_owned(),
-                    },
-                    self.ty(&v.ty),
-                ),
-            };
-            self.f.bind(self.name(&n), ty.clone());
-            self.f.units[i].params.push((n, ty));
+            match param {
+                ast::FnArg::Receiver(_) => {
+                    let n = "self".to_owned();
+                    let ty = self.class.clone();
+                    self.f.bind(self.name(&n), ty.clone());
+                    self.f.units[i].params.push((n, ty));
+                }
+                ast::FnArg::Typed(v) => {
+                    let ty = self.ty(&v.ty);
+                    let n = match v.pat.as_ref() {
+                        Pat::Ident(p) if p.subpat.is_none() => {
+                            let name = id(&p.ident);
+                            self.f.bind(self.name(&name), ty.clone());
+                            name
+                        }
+                        other => {
+                            self.bind_typed_pattern(other, &v.ty);
+                            self.src(other.span()).to_owned()
+                        }
+                    };
+                    self.f.units[i].params.push((n, ty));
+                }
+            }
         }
         if let ast::ReturnType::Type(_, t) = &sig.output {
             self.f.units[i].returns = self.ty(t);
@@ -674,15 +897,16 @@ impl<'s> Collector<'s> {
         (self.scope, self.owner) = before;
     }
 
-    /// Recursively record named `use` imports and re-exports into `self.f.imports`
-    /// and `self.f.sites`.
+    /// Recursively record `use` imports, re-exports, and glob imports into
+    /// `self.f.imports` and `self.f.sites`.
     ///
     /// Grouped `self` (`use a::b::{self, c}` or `use a::b::{self as x}`) strips
     /// `.self` and binds the parent module name (or alias). Glob imports
-    /// (`use foo::*`) are skipped. `self.` and `super.` paths are normalized via
-    /// [`Self::relative`], while `crate.` and external crate paths stay as
-    /// written for crate-level linking. Emits `SiteKind::Alias` for renames and
-    /// `SiteKind::Import` otherwise.
+    /// (`use foo::*`) record `"*"` under the current scope so wildcard imports
+    /// remain visible to resolution and impact queries. `self` and `super`
+    /// paths are normalized via [`Self::relative`], while `crate.` and external
+    /// crate paths stay as written for crate-level linking. Emits
+    /// `SiteKind::Alias` for renames and `SiteKind::Import` otherwise.
     ///
     /// Args:
     /// - `prefix`: Accumulated dotted path prefix from outer `UseTree::Path` nodes.
@@ -699,7 +923,7 @@ impl<'s> Collector<'s> {
                 }
                 return;
             }
-            ast::UseTree::Glob(_) => return,
+            ast::UseTree::Glob(_) => (join(prefix, "*"), "*".to_owned(), false),
             ast::UseTree::Name(n) => (join(prefix, &id(&n.ident)), id(&n.ident), false),
             ast::UseTree::Rename(n) => (join(prefix, &id(&n.ident)), id(&n.rename), true),
         };
@@ -709,7 +933,10 @@ impl<'s> Collector<'s> {
             }
             full = module.into();
         }
-        let dst = if full.starts_with("super.") || full.starts_with("self.") {
+        let dst = if matches!(full.as_str(), "super" | "self")
+            || full.starts_with("super.")
+            || full.starts_with("self.")
+        {
             self.relative(&full)
         } else {
             full
@@ -727,15 +954,81 @@ impl<'s> Collector<'s> {
         );
     }
 
+    /// Return the inner argument of a standard smart-pointer constructor
+    /// (`Box::new(x)`, `Arc::new(x)`, `Rc::new(x)`, `Pin::new(x)`) when the
+    /// wrapper type is not locally shadowed by a project type or import.
+    ///
+    /// Args:
+    /// - `c`: Parsed function call expression.
+    ///
+    /// Returns:
+    /// The wrapped inner argument expression when `c` constructs a standard
+    /// smart pointer, or `None` otherwise.
+    fn smart_pointer_new_arg<'a>(&self, c: &'a ast::ExprCall) -> Option<&'a Expr> {
+        if c.args.len() != 1 {
+            return None;
+        }
+        let Expr::Path(p) = c.func.as_ref() else {
+            return None;
+        };
+        if p.qself.is_some() {
+            return None;
+        }
+        let segments: Vec<String> = p.path.segments.iter().map(|s| id(&s.ident)).collect();
+        if segments.last().map(String::as_str) != Some("new") || segments.len() < 2 {
+            return None;
+        }
+        let wrapper = &segments[segments.len() - 2];
+        let std_qualified = segments.len() > 2
+            && matches!(segments[0].as_str(), "std" | "alloc" | "core")
+            && matches!(wrapper.as_str(), "Box" | "Arc" | "Rc" | "Pin");
+        if std_qualified {
+            return Some(&c.args[0]);
+        }
+        if segments.len() != 2 {
+            return None;
+        }
+        let is_local_class = |scope_name: &str| {
+            self.f
+                .units
+                .iter()
+                .any(|u| u.kind == "class" && u.name == join(scope_name, wrapper))
+        };
+        if is_local_class(&self.module) || is_local_class(self.f.scope_name(self.scope)) {
+            return None;
+        }
+        let imported = self
+            .f
+            .imports
+            .get(&self.name(wrapper))
+            .or_else(|| self.f.imports.get(&join(&self.module, wrapper)));
+        if let Some(dest) = imported {
+            let std_wrapper = matches!(
+                dest.as_str(),
+                "std.boxed.Box"
+                    | "alloc.boxed.Box"
+                    | "std.sync.Arc"
+                    | "alloc.sync.Arc"
+                    | "std.rc.Rc"
+                    | "alloc.rc.Rc"
+                    | "std.pin.Pin"
+                    | "core.pin.Pin"
+            );
+            return std_wrapper.then(|| &c.args[0]);
+        }
+        matches!(wrapper.as_str(), "Box" | "Arc" | "Rc" | "Pin").then(|| &c.args[0])
+    }
+
     /// Convert an expression into a normalized lookup spelling for deferred
     /// type or call resolution.
     ///
-    /// Unwraps borrows (`&expr`) and parentheses, encodes struct literals
-    /// `Foo { ... }` as `"Foo()"` (matching constructor call syntax), collapses
-    /// UFCS paths `<T as Trait>::item` to `<base_type>.<item>` (stripping
-    /// generic brackets; assumes `p.path.segments` is non-empty), normalizes
-    /// ordinary paths via [`Self::path`], and falls back to raw source with
-    /// `::` replaced by `.`.
+    /// Unwraps borrows (`&expr`), dereferences (`*expr`), groups, and
+    /// parentheses; unwraps standard smart-pointer `new(expr)` constructors;
+    /// strips turbofish arguments and normalizes `self`/`super` paths across
+    /// calls, method calls, fields, indexing, `?`, and `.await`; encodes struct
+    /// literals `Foo { ... }` as `"Foo()"`; collapses UFCS paths
+    /// `<T as Trait>::item` to `<base_type>.<item>`; and falls back to raw
+    /// source with `::` replaced by `.`.
     ///
     /// Args:
     /// - `expr`: Rust expression in the current module scope.
@@ -746,6 +1039,8 @@ impl<'s> Collector<'s> {
         match expr {
             Expr::Reference(r) => self.value(&r.expr),
             Expr::Paren(p) => self.value(&p.expr),
+            Expr::Group(g) => self.value(&g.expr),
+            Expr::Unary(u) if matches!(u.op, ast::UnOp::Deref(_)) => self.value(&u.expr),
             Expr::Struct(s) => format!("{}()", self.path(&s.path)),
             Expr::Path(p) if p.qself.is_some() => {
                 let raw = self.ty(&p.qself.as_ref().unwrap().ty);
@@ -753,27 +1048,209 @@ impl<'s> Collector<'s> {
                 join(base, &id(&p.path.segments.last().unwrap().ident))
             }
             Expr::Path(p) => self.path(&p.path),
+            Expr::Call(c) => {
+                if let Some(arg) = self.smart_pointer_new_arg(c) {
+                    return self.value(arg);
+                }
+                let args = c
+                    .args
+                    .iter()
+                    .map(|a| self.value(a))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({args})", self.value(&c.func))
+            }
+            Expr::MethodCall(m) => {
+                let args = m
+                    .args
+                    .iter()
+                    .map(|a| self.value(a))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}.{}({args})", self.value(&m.receiver), id(&m.method))
+            }
+            Expr::Field(f) => join(&self.value(&f.base), &member_name(&f.member)),
+            Expr::Index(ix) => format!("{}[{}]", self.value(&ix.expr), self.value(&ix.index)),
+            Expr::Try(t) => format!("{}?", self.value(&t.expr)),
+            Expr::Await(a) => format!("{}.await", self.value(&a.base)),
             _ => self.src(expr.span()).replace("::", "."),
         }
     }
-    /// Bind pattern variables to a type or deferred value expression.
+
+    /// Bind pattern variables using an explicit Rust type AST (`ty`) rather
+    /// than a deferred `=` value expression.
     ///
-    /// Handles bare identifiers (`Pat::Ident`), reference patterns (`&x`),
-    /// explicit type ascriptions (`x: Foo`, preferring the explicit type over
-    /// `value`), and tuple destructuring (`(a, b)`, projecting `#0`, `#1`, ...).
-    /// Struct, slice, wildcard, and other complex patterns are silently skipped.
+    /// Extracts element types for tuples, slices/arrays, and `Some`/`Ok` on
+    /// `Option<T>`/`Result<T, E>`, and taints any nested bindings inside
+    /// non-projectable patterns (such as arbitrary struct/enum destructuring or
+    /// rest slices) with `"?"` so shadowed outer bindings never falsely rule
+    /// out callers.
     ///
     /// Args:
     /// - `pat`: Pattern introducing local bindings.
-    /// - `value`: Candidate type or deferred value expression (`=expr`, `=iter#iter`, `"?"`).
+    /// - `ty`: Explicit Rust type annotation matched against `pat`.
+    fn bind_typed_pattern(&mut self, pat: &Pat, ty: &Type) {
+        let unwrapped = unwrap_type(ty);
+        match pat {
+            Pat::Ident(p) => {
+                self.f.bind(self.name(&id(&p.ident)), self.ty(ty));
+                if let Some((_, sub)) = &p.subpat {
+                    self.bind_typed_pattern(sub, ty);
+                }
+            }
+            Pat::Reference(p) => self.bind_typed_pattern(&p.pat, ty),
+            Pat::Paren(p) => self.bind_typed_pattern(&p.pat, ty),
+            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty),
+            Pat::Tuple(t) => {
+                let elems = match unwrapped {
+                    Type::Tuple(tt) => Some(&tt.elems),
+                    _ => None,
+                };
+                let mut saw_rest = false;
+                for (i, p) in t.elems.iter().enumerate() {
+                    if matches!(p, Pat::Rest(_)) {
+                        saw_rest = true;
+                        continue;
+                    }
+                    if !saw_rest
+                        && !is_rest_ident(p)
+                        && let Some(elem_ty) = elems.and_then(|e| e.get(i))
+                    {
+                        self.bind_typed_pattern(p, elem_ty);
+                    } else {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::Slice(s) => {
+                let elem_ty = match unwrapped {
+                    Type::Slice(ts) => Some(ts.elem.as_ref()),
+                    Type::Array(ta) => Some(ta.elem.as_ref()),
+                    _ => None,
+                };
+                for p in &s.elems {
+                    if matches!(p, Pat::Rest(_)) {
+                        continue;
+                    }
+                    if !is_rest_ident(p)
+                        && let Some(et) = elem_ty
+                    {
+                        self.bind_typed_pattern(p, et);
+                    } else {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::TupleStruct(ts) => {
+                if let Some(inner_ty) = unwrap_option_result_type(ts, unwrapped) {
+                    self.bind_typed_pattern(&ts.elems[0], inner_ty);
+                } else {
+                    for p in &ts.elems {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::Struct(ps) => {
+                for fp in &ps.fields {
+                    self.bind_pattern(&fp.pat, "?");
+                }
+            }
+            Pat::Or(o) => {
+                for case in &o.cases {
+                    self.bind_typed_pattern(case, ty);
+                }
+            }
+            _ => self.bind_pattern(pat, "?"),
+        }
+    }
+
+    /// Bind pattern variables to a deferred value expression (`=scope\0expr`)
+    /// or `"?"`.
+    ///
+    /// Recursively handles identifiers (including `x @ pat`), references,
+    /// parenthesized patterns, type ascriptions (delegating to
+    /// [`Self::bind_typed_pattern`]), tuples (`#i`), `Some`/`Ok` (`#0`), other
+    /// tuple-structs (`.i`), named struct patterns (`.field`), slices (`#iter`),
+    /// and `or` patterns. Unknown or rest-shifted subpatterns receive `"?"` so
+    /// shadowed identifiers never inherit an unrelated outer type.
+    ///
+    /// Args:
+    /// - `pat`: Pattern introducing local bindings.
+    /// - `value`: Deferred value expression (`=scope\0expr`) or `"?"`.
     fn bind_pattern(&mut self, pat: &Pat, value: &str) {
         match pat {
-            Pat::Ident(p) => self.f.bind(self.name(&id(&p.ident)), value.into()),
+            Pat::Ident(p) => {
+                self.f.bind(self.name(&id(&p.ident)), value.into());
+                if let Some((_, sub)) = &p.subpat {
+                    self.bind_pattern(sub, value);
+                }
+            }
             Pat::Reference(p) => self.bind_pattern(&p.pat, value),
-            Pat::Type(t) => self.bind_pattern(&t.pat, &self.ty(&t.ty)),
+            Pat::Paren(p) => self.bind_pattern(&p.pat, value),
+            Pat::Type(t) => self.bind_typed_pattern(&t.pat, &t.ty),
             Pat::Tuple(t) => {
+                let mut saw_rest = false;
                 for (i, p) in t.elems.iter().enumerate() {
-                    self.bind_pattern(p, &format!("{value}#{i}"));
+                    if matches!(p, Pat::Rest(_)) {
+                        saw_rest = true;
+                        continue;
+                    }
+                    if !saw_rest && !is_rest_ident(p) && value.starts_with('=') {
+                        self.bind_pattern(p, &format!("{value}#{i}"));
+                    } else {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::TupleStruct(ts) => {
+                let unwrap_variant = ts.elems.len() == 1
+                    && ts
+                        .path
+                        .segments
+                        .last()
+                        .is_some_and(|s| matches!(id(&s.ident).as_str(), "Some" | "Ok"));
+                let mut saw_rest = false;
+                for (i, p) in ts.elems.iter().enumerate() {
+                    if matches!(p, Pat::Rest(_)) {
+                        saw_rest = true;
+                        continue;
+                    }
+                    if !saw_rest && !is_rest_ident(p) && value.starts_with('=') {
+                        if unwrap_variant {
+                            self.bind_pattern(p, &format!("{value}#0"));
+                        } else {
+                            self.bind_pattern(p, &format!("{value}.{i}"));
+                        }
+                    } else {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::Struct(ps) => {
+                for fp in &ps.fields {
+                    if value.starts_with('=') {
+                        let field = member_name(&fp.member);
+                        self.bind_pattern(&fp.pat, &format!("{value}.{field}"));
+                    } else {
+                        self.bind_pattern(&fp.pat, "?");
+                    }
+                }
+            }
+            Pat::Slice(s) => {
+                for p in &s.elems {
+                    if matches!(p, Pat::Rest(_)) {
+                        continue;
+                    }
+                    if !is_rest_ident(p) && value.starts_with('=') {
+                        self.bind_pattern(p, &format!("{value}#iter"));
+                    } else {
+                        self.bind_pattern(p, "?");
+                    }
+                }
+            }
+            Pat::Or(o) => {
+                for case in &o.cases {
+                    self.bind_pattern(case, value);
                 }
             }
             _ => {}
@@ -830,17 +1307,76 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_item_use(&mut self, x: &ast::ItemUse) {
         self.import("", &x.tree);
     }
-    /// Record a `type Alias = Target;` declaration in `self.f.value_aliases`
-    /// using the normalized right-hand type.
+    /// Record a `type Alias = Target;` declaration in `self.f.type_aliases`
+    /// (storing `"?"` for generic aliases) and, for simple non-generic paths,
+    /// also in `self.f.value_aliases` so path-alias diffs and constructors
+    /// track reassignments.
     ///
     /// Args:
     /// - `x`: Type alias item in the current scope.
     fn visit_item_type(&mut self, x: &ast::ItemType) {
-        self.f.alias_value(self.name(&id(&x.ident)), self.ty(&x.ty));
+        let name = self.name(&id(&x.ident));
+        if x.generics.type_params().next().is_some() {
+            self.f.type_aliases.insert(name, "?".into());
+            return;
+        }
+        let ty = self.ty(&x.ty);
+        self.f.type_aliases.insert(name.clone(), ty);
+        if let Some(simple) = self.simple_path_alias(&x.ty) {
+            self.f.alias_value(name, simple);
+        }
+    }
+    /// Record a `const NAME: Type = ...;` item's declared type in `self.f.types`
+    /// and descend into its initializer expression.
+    ///
+    /// Args:
+    /// - `x`: Module- or block-level constant item.
+    fn visit_item_const(&mut self, x: &ast::ItemConst) {
+        self.f.bind(self.name(&id(&x.ident)), self.ty(&x.ty));
+        visit::visit_item_const(self, x);
+    }
+    /// Record a `static NAME: Type = ...;` item's declared type in `self.f.types`
+    /// and descend into its initializer expression.
+    ///
+    /// Args:
+    /// - `x`: Module- or block-level static item.
+    fn visit_item_static(&mut self, x: &ast::ItemStatic) {
+        self.f.bind(self.name(&id(&x.ident)), self.ty(&x.ty));
+        visit::visit_item_static(self, x);
+    }
+    /// Record an associated `const NAME: Type = ...;` inside an `impl` block
+    /// under `self.class` and descend into its initializer expression.
+    ///
+    /// Args:
+    /// - `x`: Associated constant item inside an `impl` block.
+    fn visit_impl_item_const(&mut self, x: &ast::ImplItemConst) {
+        let key = if self.class.is_empty() {
+            self.name(&id(&x.ident))
+        } else {
+            join(&self.class, &id(&x.ident))
+        };
+        self.f.bind(key, self.ty(&x.ty));
+        visit::visit_impl_item_const(self, x);
+    }
+    /// Record an associated `const NAME: Type;` inside a `trait` block under
+    /// `self.class` and descend into any default initializer expression.
+    ///
+    /// Args:
+    /// - `x`: Associated constant declaration inside a `trait` block.
+    fn visit_trait_item_const(&mut self, x: &ast::TraitItemConst) {
+        let key = if self.class.is_empty() {
+            self.name(&id(&x.ident))
+        } else {
+            join(&self.class, &id(&x.ident))
+        };
+        self.f.bind(key, self.ty(&x.ty));
+        visit::visit_trait_item_const(self, x);
     }
     /// Define a `"class"` unit for a struct, extract any container and field
-    /// `#[serde(...)]` callback paths via `attributes::serde`, and bind each
-    /// field (using `"0"`, `"1"`, ... for tuple structs) to its normalized type.
+    /// `#[serde(...)]` callback paths via `attributes::serde`, bind each field
+    /// (using `"0"`, `"1"`, ... for tuple structs) to its normalized type, and
+    /// register PyO3 field getter/setter units for `#[pyclass(get_all, set_all)]`
+    /// or `#[pyo3(get, set)]`.
     ///
     /// Args:
     /// - `x`: Named, tuple, or unit struct declaration.
@@ -858,26 +1394,70 @@ impl<'a> Visit<'a> for Collector<'_> {
         for (i, field) in x.fields.iter().enumerate() {
             attributes::serde(&mut self.f, index, &field.attrs);
             let n = field.ident.as_ref().map_or_else(|| i.to_string(), id);
-            self.f.bind(join(&name, &n), self.ty(&field.ty));
+            let field_ty = self.ty(&field.ty);
+            self.f.bind(join(&name, &n), field_ty.clone());
+            if field.ident.is_some() {
+                let (get, set, py_name) = pyo3::field_accessors(&x.attrs, &field.attrs, &n);
+                if get {
+                    let u = self.declaration(
+                        field.span(),
+                        join(&name, &n),
+                        "get",
+                        &field.attrs,
+                        field.span().byte_range().end,
+                        vec![],
+                    );
+                    self.f.units[u].returns = field_ty.clone();
+                    pyo3::export_field(
+                        &mut self.f,
+                        u,
+                        py_name.clone(),
+                        codalu_core::PythonOperation::Getter,
+                    );
+                }
+                if set {
+                    let u = self.declaration(
+                        field.span(),
+                        join(&name, &n),
+                        "set",
+                        &field.attrs,
+                        field.span().byte_range().end,
+                        vec![],
+                    );
+                    self.f.units[u].params.push(("value".to_owned(), field_ty));
+                    pyo3::export_field(
+                        &mut self.f,
+                        u,
+                        py_name,
+                        codalu_core::PythonOperation::Setter,
+                    );
+                }
+            }
         }
     }
-    /// Define a single `"class"` unit for an enum and extract any `#[serde(...)]`
+    /// Define a single `"class"` unit for an enum, register file-relative
+    /// `<Enum>.<Variant>` aliases pointing back to the enum so variant paths and
+    /// constructors resolve on `impact(<Enum>)`, and extract any `#[serde(...)]`
     /// callback paths from the enum, its variants, and variant fields via
     /// `attributes::serde`.
     ///
     /// Args:
     /// - `x`: Enum declaration, including all variants and fields.
     fn visit_item_enum(&mut self, x: &ast::ItemEnum) {
+        let name = self.name(&id(&x.ident));
         let index = self.declaration(
             x.span(),
-            self.name(&id(&x.ident)),
+            name.clone(),
             "class",
             &x.attrs,
             x.span().byte_range().end,
             vec![],
         );
         attributes::serde(&mut self.f, index, &x.attrs);
+        let target = format!(".{name}");
         for variant in &x.variants {
+            let vname = id(&variant.ident);
+            self.f.alias(join(&name, &vname), target.clone());
             attributes::serde(&mut self.f, index, &variant.attrs);
             for field in &variant.fields {
                 attributes::serde(&mut self.f, index, &field.attrs);
@@ -911,32 +1491,47 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// pushing an [`ImplBlock`] for local fold-in or cross-file linking.
     ///
     /// Unwraps references and smart pointers on the target via
-    /// [`Collector::impl_target`] (skipping non-path targets entirely). Detects
-    /// blanket impls (`impl<T: Bound> Trait for T`) via
-    /// [`Collector::blanket_bounds`]; an unbounded blanket impl (`impl<T> Trait for T`)
-    /// records a coverage gap and omits pushing an `ImplBlock` so it can't collide
-    /// with a concrete type named `T`. Propagates `impl`-level generics
-    /// (`self.impl_generics`) and `#[pymethods]` status (`self.python_methods`)
-    /// to all methods in the block, then restores all enclosing state.
+    /// [`Collector::impl_target`]. For non-path targets (such as slices, tuples,
+    /// `dyn Trait`, fn pointers, or raw pointers), records a coverage gap and
+    /// uses a synthetic dot-free target via [`Collector::non_path_impl_target`]
+    /// so inner calls and trait obligations are still extracted instead of
+    /// silently dropped. Detects blanket impls (`impl<T: Bound> Trait for T`)
+    /// via [`Collector::blanket_bounds`]; an unbounded blanket impl
+    /// (`impl<T> Trait for T`) records a coverage gap and omits pushing an
+    /// `ImplBlock` so it can't collide with a concrete type named `T`.
+    /// Propagates `impl`-level generics (`self.impl_generics`) and `#[pymethods]`
+    /// status (`self.python_methods`) to all methods in the block, then restores
+    /// all enclosing state.
     ///
     /// Args:
     /// - `x`: Inherent or trait `impl` block.
     fn visit_item_impl(&mut self, x: &ast::ItemImpl) {
-        let Some(receiver) = self.impl_target(x.self_ty.as_ref()) else {
-            return;
-        };
-        let mut unbounded_blanket = false;
-        let blanket_bounds = match self.blanket_bounds(&x.generics, &receiver) {
-            Some(bounds) if bounds.is_empty() => {
+        let (receiver, non_path) = match self.impl_target(x.self_ty.as_ref()) {
+            Some(receiver) => (receiver, false),
+            None => {
                 self.f.gaps.push(format!(
-                    "unbounded blanket Rust impl for {receiver} at line {}",
+                    "non-path Rust impl target at line {}",
                     x.span().start().line
                 ));
-                unbounded_blanket = true;
-                vec![]
+                (self.non_path_impl_target(x.self_ty.as_ref()), true)
             }
-            Some(bounds) => bounds,
-            None => vec![],
+        };
+        let mut unbounded_blanket = false;
+        let blanket_bounds = if non_path {
+            vec![]
+        } else {
+            match self.blanket_bounds(&x.generics, &receiver) {
+                Some(bounds) if bounds.is_empty() => {
+                    self.f.gaps.push(format!(
+                        "unbounded blanket Rust impl for {receiver} at line {}",
+                        x.span().start().line
+                    ));
+                    unbounded_blanket = true;
+                    vec![]
+                }
+                Some(bounds) => bounds,
+                None => vec![],
+            }
         };
         let scope = self.f.scope_name(self.scope).to_owned();
         let name = join(&scope, &receiver);
@@ -956,7 +1551,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 indices.push(index);
             }
         }
-        if !unbounded_blanket {
+        if !unbounded_blanket && !non_path {
             self.f.impl_blocks.push(ImplBlock {
                 scope,
                 receiver,
@@ -1083,40 +1678,140 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.site(
             x.span(),
             SiteKind::Read,
-            &self.src(x.span()).replace("::", "."),
+            &join(&self.value(&x.base), &member_name(&x.member)),
             vec![],
         );
         self.visit_expr(&x.base);
     }
     /// Visit a `let` binding, walking the initializer and any `else` diverging
-    /// branch and binding the pattern via [`Collector::bind_pattern`] to `={value}`
-    /// (or `"?"` when uninitialized).
+    /// branch before binding the pattern via [`Collector::bind_pattern`] to
+    /// `={scope}\0{value}` (or `"?"` when uninitialized).
     ///
     /// Args:
     /// - `x`: Local `let` statement, optionally uninitialized or `let ... else`.
     fn visit_local(&mut self, x: &ast::Local) {
         if let Some(init) = &x.init {
             self.visit_expr(&init.expr);
-            self.bind_pattern(&x.pat, &format!("={}", self.value(&init.expr)));
             if let Some((_, e)) = &init.diverge {
                 self.visit_expr(e);
             }
+            let value = format!(
+                "={}\0{}",
+                self.f.scope_name(self.scope),
+                self.value(&init.expr)
+            );
+            self.bind_pattern(&x.pat, &value);
         } else {
             self.bind_pattern(&x.pat, "?");
         }
     }
+    /// Visit an `if let` or `while let` pattern-matching expression, evaluating
+    /// its scrutinee in the current scope and introducing a fresh `Scope::Local`
+    /// for the bound pattern variables so chained `let` conditions and the
+    /// following branch body see them without leaking to sibling branches.
+    ///
+    /// Args:
+    /// - `x`: `let pat = expr` condition expression.
+    fn visit_expr_let(&mut self, x: &ast::ExprLet) {
+        let prev = self.scope;
+        let origin = self.f.scope_name(prev).to_owned();
+        self.visit_expr(&x.expr);
+        let parent = self.f.scope_name(prev).to_owned();
+        self.scope = self.f.local_scope(&parent);
+        let value = format!("={origin}\0{}", self.value(&x.expr));
+        self.bind_pattern(&x.pat, &value);
+    }
+    /// Visit an `if` / `if let` expression with isolated `Scope::Local` scopes
+    /// for its `then` and `else` branches so condition and block bindings do not
+    /// escape to sibling code.
+    ///
+    /// Args:
+    /// - `x`: Conditional expression, optionally with `let` bindings or an `else` branch.
+    fn visit_expr_if(&mut self, x: &ast::ExprIf) {
+        let old = self.scope;
+        self.visit_expr(&x.cond);
+        let cond_scope = self.scope;
+        let then_parent = self.f.scope_name(cond_scope).to_owned();
+        self.scope = self.f.local_scope(&then_parent);
+        self.visit_block(&x.then_branch);
+        self.scope = old;
+        if let Some((_, else_branch)) = &x.else_branch {
+            let else_parent = self.f.scope_name(old).to_owned();
+            self.scope = self.f.local_scope(&else_parent);
+            self.visit_expr(else_branch);
+            self.scope = old;
+        }
+    }
+    /// Visit a `while` / `while let` loop with isolated condition and body
+    /// scopes so pattern and local bindings stay confined to the loop.
+    ///
+    /// Args:
+    /// - `x`: Conditional loop expression.
+    fn visit_expr_while(&mut self, x: &ast::ExprWhile) {
+        let old = self.scope;
+        self.visit_expr(&x.cond);
+        let cond_scope = self.scope;
+        let body_parent = self.f.scope_name(cond_scope).to_owned();
+        self.scope = self.f.local_scope(&body_parent);
+        self.visit_block(&x.body);
+        self.scope = old;
+    }
+    /// Visit an unconditional `loop` inside a fresh `Scope::Local` so bindings
+    /// inside the loop body do not leak outward.
+    ///
+    /// Args:
+    /// - `x`: Infinite `loop { ... }` expression.
+    fn visit_expr_loop(&mut self, x: &ast::ExprLoop) {
+        let old = self.scope;
+        self.scope = self.f.local_scope(&self.name(""));
+        self.visit_block(&x.body);
+        self.scope = old;
+    }
+    /// Visit a nested block expression `{ ... }` inside a fresh `Scope::Local`
+    /// so inner `let` bindings do not shadow outer variables after the block.
+    ///
+    /// Args:
+    /// - `x`: Block expression, optionally labeled or `unsafe`.
+    fn visit_expr_block(&mut self, x: &ast::ExprBlock) {
+        let old = self.scope;
+        self.scope = self.f.local_scope(&self.name(""));
+        self.visit_block(&x.block);
+        self.scope = old;
+    }
+    /// Visit a `match` expression: evaluate the scrutinee in the enclosing
+    /// scope, then bind each arm's pattern inside its own fresh `Scope::Local`
+    /// before visiting any guard and arm body.
+    ///
+    /// Args:
+    /// - `x`: Pattern-matching expression and its arms.
+    fn visit_expr_match(&mut self, x: &ast::ExprMatch) {
+        self.visit_expr(&x.expr);
+        let old = self.scope;
+        let origin = self.f.scope_name(old).to_owned();
+        let value = format!("={origin}\0{}", self.value(&x.expr));
+        for arm in &x.arms {
+            self.scope = self.f.local_scope(&origin);
+            self.bind_pattern(&arm.pat, &value);
+            if let Some((_, guard)) = &arm.guard {
+                self.visit_expr(guard);
+            }
+            self.visit_expr(&arm.body);
+            self.scope = old;
+        }
+    }
     /// Visit a `for` loop: walk the iterable in the enclosing scope, then bind
-    /// the loop pattern to `={iter}#iter` inside a fresh `Scope::Local` so the
-    /// loop variable does not leak into sibling code while uses in the body
-    /// remain owned by `self.owner`.
+    /// the loop pattern to `={scope}\0{iter}#iter` inside a fresh
+    /// `Scope::Local` so the loop variable does not leak into sibling code while
+    /// uses in the body remain owned by `self.owner`.
     ///
     /// Args:
     /// - `x`: `for pat in expr { body }` expression.
     fn visit_expr_for_loop(&mut self, x: &ast::ExprForLoop) {
         self.visit_expr(&x.expr);
         let old = self.scope;
-        self.scope = self.f.local_scope(&self.name(""));
-        self.bind_pattern(&x.pat, &format!("={}#iter", self.value(&x.expr)));
+        let origin = self.f.scope_name(old).to_owned();
+        self.scope = self.f.local_scope(&origin);
+        self.bind_pattern(&x.pat, &format!("={origin}\0{}#iter", self.value(&x.expr)));
         self.visit_block(&x.body);
         self.scope = old;
     }
@@ -1160,9 +1855,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// (computed `include_str!`/`include_bytes!` do not).
     ///
     /// Walks all token trees iteratively (avoiding recursion overflow on deeply
-    /// nested delimiters), emitting `SiteKind::Macro` for every identifier and
-    /// every identifier-like word inside literals (computing exact sub-literal
-    /// byte offsets from `self.src(span)`).
+    /// nested delimiters), emitting `SiteKind::Macro` for identifier tokens
+    /// while skipping string, char, byte, and numeric literal tokens so prose
+    /// inside formatting or logging macros does not generate noisy false hits.
     ///
     /// Args:
     /// - `node`: Macro invocation or `macro_rules!` body in the current unit.
@@ -1197,27 +1892,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 Some(TokenTree::Ident(name)) => {
                     self.site(name.span(), SiteKind::Macro, &id(&name), vec![])
                 }
-                Some(TokenTree::Literal(literal)) => {
-                    let span = literal.span();
-                    let raw = self.src(span);
-                    for word in raw
-                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .filter(|part| part.starts_with(|c: char| c.is_alphabetic() || c == '_'))
-                    {
-                        let start = span.byte_range().start
-                            + (word.as_ptr() as usize - raw.as_ptr() as usize);
-                        self.f.site(
-                            self.owner,
-                            start as u32,
-                            (start + word.len()) as u32,
-                            SiteKind::Macro,
-                            word,
-                            vec![],
-                        );
-                        self.f.sites.last_mut().unwrap().scope = self.scope;
-                    }
-                }
-                Some(TokenTree::Punct(_)) => {}
+                Some(TokenTree::Literal(_) | TokenTree::Punct(_)) => {}
             }
         }
     }
@@ -1240,5 +1915,80 @@ impl<'a> Visit<'a> for Collector<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract;
+
+    /// Verifies `type_aliases` and `value_aliases` emission for path, generic,
+    /// and relative Rust `type` aliases.
+    #[test]
+    fn extracts_type_aliases_and_value_aliases() {
+        let src = r#"
+            type CrateAlias = crate::store::Local;
+            type SuperAlias = super::store::Local;
+            type Boxed = Box<Item>;
+            type Wrapped = Wrapper<Item>;
+            type Param<T> = Wrapper<T>;
+        "#;
+        let facts = extract(src);
+        assert_eq!(
+            facts.type_aliases.get("CrateAlias").map(String::as_str),
+            Some("crate.store.Local")
+        );
+        assert_eq!(
+            facts.type_aliases.get("SuperAlias").map(String::as_str),
+            Some("..store.Local")
+        );
+        assert_eq!(
+            facts.type_aliases.get("Boxed").map(String::as_str),
+            Some("Item")
+        );
+        assert_eq!(
+            facts.type_aliases.get("Wrapped").map(String::as_str),
+            Some("Wrapper[Item]")
+        );
+        assert_eq!(
+            facts.type_aliases.get("Param").map(String::as_str),
+            Some("?")
+        );
+        assert_eq!(
+            facts.value_aliases.get("CrateAlias"),
+            Some(&vec!["crate.store.Local".to_string()])
+        );
+        assert_eq!(
+            facts.value_aliases.get("SuperAlias"),
+            Some(&vec!["..store.Local".to_string()])
+        );
+        assert!(!facts.value_aliases.contains_key("Boxed"));
+        assert!(!facts.value_aliases.contains_key("Wrapped"));
+        assert!(!facts.value_aliases.contains_key("Param"));
+    }
+
+    /// Verifies glob imports and `super::{self as ...}` / `self::{self as ...}` aliases
+    /// are recorded cleanly in `facts.imports`.
+    #[test]
+    fn extracts_glob_and_self_alias_imports() {
+        let src = r#"
+            use crate::prelude::*;
+            use super::{self as root_mod};
+            mod bg {
+                use super::io::*;
+                use self::{self as me};
+            }
+        "#;
+        let facts = extract(src);
+        assert_eq!(
+            facts.imports.get("*").map(String::as_str),
+            Some("crate.prelude.*")
+        );
+        assert_eq!(
+            facts.imports.get("root_mod").map(String::as_str),
+            Some("..")
+        );
+        assert_eq!(facts.imports.get("bg.*").map(String::as_str), Some(".io.*"));
+        assert_eq!(facts.imports.get("bg.me").map(String::as_str), Some(".bg"));
     }
 }

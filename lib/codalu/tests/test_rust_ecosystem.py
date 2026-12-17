@@ -21,12 +21,20 @@ impl Note { fn check(&self) -> bool { false } }
 fn pending(orders: &[Order]) { for order in orders { order.check(); } }
 fn archived(orders: Vec<Order>) { for order in orders { order.check(); } }
 fn annotate(notes: Vec<Note>) { for note in notes { note.check(); } }
+fn iterated(orders: &[Order]) { for order in orders.iter() { order.check(); } }
 """
         target = "crate.Order.check"
         review = self.change(source, "true", "false", target)
-        for owner in ("crate.pending", "crate.archived"):
-            self.check_use(review, target, owner, answers=("reaches", "unknown"))
-        self.check_use(review, target, "crate.annotate", answers=("ruled_out", "unknown"))
+        self.assert_calls(
+            review,
+            target,
+            [
+                ("crate.pending", "reaches"),
+                ("crate.archived", "reaches"),
+                ("crate.annotate", "ruled_out"),
+                ("crate.iterated", "unknown"),
+            ],
+        )
 
     def test_for_each_closure(self):
         """A closure can capture a receiver even when the iterator item is unknown."""
@@ -78,7 +86,7 @@ fn replay(pending: &BTreeMap<u64, Job>) {
 """
         target = "crate.Job.send"
         review = self.change(source, "seq + 1", "seq", target)
-        self.check_use(review, target, "crate.replay", answers=("reaches", "unknown"))
+        self.check_use(review, target, "crate.replay", answers=("unknown",))
 
 
 class RustStandardContracts(RustProgram):
@@ -93,12 +101,9 @@ class RustStandardContracts(RustProgram):
             declaration: Expected method in the standard library.
             owner: Function using the method implicitly.
         """
-        method = declaration.rsplit(".", 1)[1]
         for old in (True, False):
             pairs = review.obligations(old=old)
-            self.assertTrue(
-                {(target, declaration), (target, "convention." + method)} & pairs, pairs
-            )
+            self.assertIn((target, declaration), pairs)
             self.assertEqual(review.sites(target, old=old, owner=owner, kind="call"), [])
 
     def test_iterator_next(self):
