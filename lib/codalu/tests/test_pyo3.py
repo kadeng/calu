@@ -186,3 +186,49 @@ def after(lib): return lib.Network()
             self.assertEqual(
                 {h["owner"] for h in hits}, {"client.fit", "client.build", "client.after"}
             )
+
+    def test_pyo3_call_operation_and_hydra_target(self):
+        """PyO3 __call__ finds Python class selectors and Hydra YAML _target_ entries."""
+        rust = """#[pyclass(name = "Scorer", module = "native")]
+pub struct PyScorer;
+#[pyo3::pymethods]
+impl PyScorer {
+    #[new]
+    fn create() -> Self { PyScorer }
+    fn __call__(&self, text: &str) -> u32 { 1 }
+}
+"""
+        caller = """from native import Scorer as S
+def make(): return S()
+def direct(lib): return lib.Scorer()
+def explicit(obj): return obj.__call__("x")
+def renamed(lib): return lib.Ranker()
+def unrelated(fn): return fn("x")
+"""
+        config = """trainer:
+  _target_: native.Scorer
+  lr: 0.01
+ignored:
+  name: Scorer
+"""
+        call_id = "crate.PyScorer.__call__"
+        ctor_id = "crate.PyScorer.create"
+        r = self.compare(
+            {"lib.rs": rust, "client.py": caller, "conf.yaml": config},
+            {"lib.rs": rust.replace('"Scorer"', '"Ranker"')},
+            [call_id, ctor_id],
+        )
+        self.assertIn(call_id, r.diff["candidates"])
+        for old in (True, False):
+            py_hits = r.sites(call_id, old=old, path="client.py")
+            self.assertEqual(
+                {h["owner"] for h in py_hits},
+                {"client", "client.make", "client.direct", "client.explicit", "client.renamed"},
+            )
+            self.assertFalse(r.sites(call_id, old=old, owner="client.unrelated"))
+        for target in (call_id, ctor_id):
+            yaml_hits = r.sites(target, old=True, path="conf.yaml", kind="name_in_text")
+            self.assertEqual(len(yaml_hits), 1, (target, yaml_hits))
+            self.assertEqual(yaml_hits[0]["key_path"], "trainer._target_")
+            self.assertEqual(yaml_hits[0]["arguments"], ["lr"])
+            self.assertEqual(yaml_hits[0]["answer"], "unknown")

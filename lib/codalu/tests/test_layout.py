@@ -418,6 +418,33 @@ def predict(m: Model, x):
             with self.assertRaises(ValueError):
                 w.call("view", base=snap["view"], files={"src/ignored/conflict.py": ""})
 
+    def test_hidden_and_gitignored_worktrees_excluded(self):
+        """Hidden worktree folders and ignored build dirs do not pollute the active checkout."""
+        files = {
+            "src/storage.py": "def save(x: int) -> int:\n    return x\n",
+            "src/app.py": "from storage import save\ndef run() -> int:\n    return save(1)\n",
+            ".worktrees/feature-a/.git": "gitdir: ../../.git/worktrees/feature-a\n",
+            ".worktrees/feature-a/src/storage.py": "def save(x: int) -> int:\n    return x + 1\n",
+            ".worktrees/feature-a/src/app.py": (
+                "from storage import save\n"
+                "def stale_worktree_caller() -> int:\n"
+                "    return save(2)\n"
+            ),
+            ".worktrees/feature-a/src/broken.py": "def broken(\n",
+            "build/generated.py": "from storage import save\ndef gen(): return save(3)\n",
+        }
+        r = self.compare(
+            files,
+            {"src/storage.py": "def save(x: int) -> int:\n    return x + 10\n"},
+            ["storage.save"],
+            settings={
+                "source_roots": ["src"],
+                "exclude": [".worktrees", "build"],
+            },
+        )
+        self.assertEqual(r.bindings[False]["coverage_gaps"], [])
+        self.assert_calls(r, "storage.save", [("app.run", "reaches")])
+
     def test_invalid_layout(self):
         """Reject paths outside the checkout, unknown projects and tied roots."""
         with Worker(BINARY) as w:

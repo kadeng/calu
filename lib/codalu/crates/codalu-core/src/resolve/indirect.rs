@@ -55,7 +55,20 @@ impl Indirect {
                     export.operation,
                     export.name
                 );
-                result.bindings.entry(name).or_default().insert(id);
+                result.bindings.entry(name).or_default().insert(id.clone());
+                if export.operation == crate::PythonOperation::Callable
+                    && export.name == "__call__"
+                    && let Some(class_export) = view.python_class_export(&id)
+                {
+                    let class_key = format!(
+                        "{} {} {:?} {}",
+                        class_export.library,
+                        parent(&id),
+                        class_export.operation,
+                        class_export.name
+                    );
+                    result.bindings.entry(class_key).or_default().insert(id);
+                }
             }
             for (table, items) in &file.facts.callback_tables {
                 let id = join(&file.module, table);

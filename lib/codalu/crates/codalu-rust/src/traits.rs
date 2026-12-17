@@ -76,20 +76,10 @@ fn standard(name: &str) -> Option<String> {
                         | "UpperExp"
                         | "Pointer"
                 ),
-                "convert" => matches!(
-                    item,
-                    "From" | "Into" | "TryFrom" | "TryInto" | "AsRef" | "AsMut"
-                ),
+                "convert" => matches!(item, "Into" | "TryInto" | "AsRef" | "AsMut"),
                 "cmp" => matches!(item, "PartialEq" | "Ord" | "PartialOrd"),
                 "borrow" => matches!(item, "Borrow" | "BorrowMut" | "ToOwned"),
-                _ => matches!(
-                    path,
-                    "clone.Clone"
-                        | "hash.Hash"
-                        | "default.Default"
-                        | "str.FromStr"
-                        | "string.ToString"
-                ),
+                _ => matches!(path, "clone.Clone" | "hash.Hash" | "string.ToString"),
             };
             if !known {
                 return None;
@@ -103,11 +93,10 @@ fn standard(name: &str) -> Option<String> {
             | "ExactSizeIterator"
             | "FromIterator"
             | "Extend" => join("iter", name),
-            "From" | "Into" | "TryFrom" | "TryInto" | "AsRef" | "AsMut" => join("convert", name),
+            "Into" | "TryInto" | "AsRef" | "AsMut" => join("convert", name),
             "PartialEq" | "Ord" | "PartialOrd" => join("cmp", name),
             "Drop" => "ops.Drop".into(),
             "Clone" => "clone.Clone".into(),
-            "Default" => "default.Default".into(),
             "ToOwned" => "borrow.ToOwned".into(),
             "ToString" => "string.ToString".into(),
             _ => return None,
@@ -149,6 +138,10 @@ pub(super) fn contracts(facts: &mut Facts, implementations: Vec<(usize, String, 
             continue;
         }
         let contract = match name.as_str() {
+            "Default" | "std.default.Default" | "core.default.Default" => "std.default.Default",
+            "From" | "std.convert.From" | "core.convert.From" => "std.convert.From",
+            "TryFrom" | "std.convert.TryFrom" | "core.convert.TryFrom" => "std.convert.TryFrom",
+            "FromStr" | "std.str.FromStr" | "core.str.FromStr" => "std.str.FromStr",
             "Future" | "std.future.Future" | "core.future.Future" => "std.future.Future",
             "IntoFuture" | "std.future.IntoFuture" | "core.future.IntoFuture" => {
                 "std.future.IntoFuture"

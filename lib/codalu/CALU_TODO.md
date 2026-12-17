@@ -30,9 +30,11 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for Codalu's full specification and
 - **What:** Maintain one long-lived `codalu serve` worker per checkout (or worktree) and
   compare two immutable views on each review batch: `old` = last judged state, `new` =
   current state (`view(base=old, files=...)` for overlays or `view(base=old)` for disk
-  refreshes). Pass checkout-relative `analysis` / `source_roots` / `exclude` scopes and
-  optional `search_roots` (for example the project's virtualenv `site-packages`, which
-  Codalu now loads on demand without stdlib gap storms).
+  refreshes). Pass checkout-relative `analysis` / `source_roots` / `exclude` scopes
+  (explicitly excluding nested or hidden git worktrees such as `.worktrees/`, build
+  artifacts, `node_modules`, `target/`, and gitignored directories) and optional
+  `search_roots` (for example the project's virtualenv `site-packages`, which Codalu now
+  loads on demand without stdlib gap storms).
 - **Why:** Comparing `old` and `new` catches edits that change behavior without touching
   callers (re-export swaps, base-class changes, deleted definitions, and protocol
   decouplings). Reusing one worker keeps single-file body refreshes under ~10 ms.
