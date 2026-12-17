@@ -1224,8 +1224,8 @@ impl<'a> Visitor<'a> for Collector<'_> {
     ///   tuple second arguments).
     /// - `getattr`/`setattr`/`hasattr`/`delattr` and `*.patch.object` emit
     ///   `SiteKind::Lookup` when the second positional argument is a dot-free
-    ///   string literal, or `LintKind::DynamicLookup` otherwise unless the first
-    ///   positional argument is a string literal.
+    ///   string literal, or `LintKind::DynamicLookup` when the attribute name is
+    ///   computed or absent.
     /// - Direct call callees skip re-visiting bare `Name` callees so the callee
     ///   is not double-counted as a `Reference`, while attribute callees pass
     ///   their object through [`Collector::receiver`].
@@ -1310,7 +1310,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         if !l.value.to_str().contains('.') {
                             self.site(l, SiteKind::Lookup, l.value.to_str(), vec![]);
                         }
-                    } else if !matches!(c.arguments.args.first(), Some(Expr::StringLiteral(_))) {
+                    } else {
                         self.f.lint.push((
                             e.start().to_u32(),
                             LintKind::DynamicLookup,
