@@ -1265,6 +1265,7 @@ impl View {
         let Some(f) = self.files.get(path) else {
             return Vec::new();
         };
+        let line_of = |offset: u32| f.facts.newlines.partition_point(|n| *n < offset) + 1;
         f.facts
             .units
             .iter()
@@ -1272,6 +1273,8 @@ impl View {
                 let id = join(&f.module, &u.name);
                 let mut unit_json = json!(u);
                 if let Some(obj) = unit_json.as_object_mut() {
+                    obj.insert("line".into(), json!(line_of(u.start)));
+                    obj.insert("end_line".into(), json!(line_of(u.end.saturating_sub(1))));
                     if let Some(&kind) = self.resolved_kinds.get(&id) {
                         obj.insert("kind".into(), json!(kind));
                     }

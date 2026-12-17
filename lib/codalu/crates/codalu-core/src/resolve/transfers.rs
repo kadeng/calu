@@ -54,6 +54,35 @@ pub(super) fn split_kwarg(arg: &str) -> Option<(&str, &str)> {
     Some((name, right.trim()))
 }
 
+/// Check whether `expected` is a named protocol in `roles` or a generic container
+/// wrapping one (up to nesting depth 12).
+///
+/// Mirrors [`match_types`]'s container projection so [`View::scan_file_transfers`]
+/// skips inferring argument expressions for generic annotations (such as
+/// `tuple[Command, ...]` or `dict[str, Callable[...]]`) that contain no protocol role.
+///
+/// Args:
+/// - `expected`: Resolved type of a receiving parameter, variable, or return slot.
+/// - `roles`: Non-empty named protocols and their required members.
+/// - `depth`: Current generic container nesting depth (stops at 12).
+///
+/// Returns:
+/// True when `expected` can match at least one protocol in `roles`.
+fn contains_role(expected: &str, roles: &Roles, depth: usize) -> bool {
+    if roles.contains_key(expected) {
+        return true;
+    }
+    if types::generic(expected).is_none() {
+        return false;
+    }
+    if depth >= 12 {
+        return true;
+    }
+    types::element(expected, None, true)
+        .into_iter()
+        .any(|slot| slot != "?" && contains_role(&slot, roles, depth + 1))
+}
+
 /// Pair a concrete supplied type `given` with a protocol `expected`, recursively
 /// projecting through generic containers (such as `list[Sink]` or `dict[str, Sink]`).
 ///
@@ -347,15 +376,17 @@ impl View {
             let mut pairs = Set::new();
             for (expected, arg) in expected_slots {
                 limited |= expected.contains(types::BUDGET);
-                if roles.contains_key(&expected) || types::generic(&expected).is_some() {
+                if contains_role(&expected, roles, 0) {
                     for given in self.types_cached(&mut cache, f, scope, arg) {
                         limited |= match_types(&expected, &given, roles, &mut pairs, 0);
                     }
                 }
             }
             if limited && gap.is_none() {
-                gap = Some(serde_json::json!({"path":path, "start":s.start,
-                    "cause":"structural hand-over lookup budget exhausted"}));
+                gap = Some(
+                    serde_json::json!({"path":path, "start":s.start, "scope":"hand_over",
+                    "cause":"structural hand-over lookup budget exhausted"}),
+                );
             }
             for (provider, role) in pairs {
                 // Forwarding a value already declared as P doesn't select

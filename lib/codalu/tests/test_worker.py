@@ -506,6 +506,31 @@ def run():
         self.assertEqual(cold_v2["coverage_gaps"], [])
         self.assertEqual(refreshed_v2["coverage_gaps"], [])
 
+    def test_outline_emits_one_based_lines_and_skips_nested_git_worktrees(self):
+        """`outline` reports 1-based line spans and disk scans skip nested `.git` checkouts."""
+        (self.root / "app.py").write_text(
+            "def first():\n"
+            "    return 1\n\n"
+            "class Box:\n"
+            "    def run(self):\n"
+            "        return 2\n"
+        )
+        nested = self.root / ".worktrees" / "wt1"
+        nested.mkdir(parents=True)
+        (nested / ".git").write_text("gitdir: /tmp/fake\n")
+        (nested / "ignored.py").write_text("def hidden():\n    return 0\n")
+
+        opened = self.ask("open", root=str(self.root))
+        self.assertEqual(opened["coverage_gaps"], [])
+        self.assertEqual(opened["files"], 1)
+
+        outline = self.ask("outline", view=opened["view"], path="app.py")
+        by_name = {u["name"]: (u["line"], u["end_line"]) for u in outline["units"]}
+        self.assertEqual(by_name[""], (1, 6))
+        self.assertEqual(by_name["first"], (1, 2))
+        self.assertEqual(by_name["Box"], (4, 6))
+        self.assertEqual(by_name["Box.run"], (5, 6))
+
 
 if __name__ == "__main__":
     unittest.main()
