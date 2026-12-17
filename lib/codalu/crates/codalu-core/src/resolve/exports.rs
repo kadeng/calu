@@ -335,11 +335,11 @@ impl View {
 
     /// Flag Python wildcard imports and broken public re-exports as coverage gaps.
     ///
-    /// Emits `"unresolved wildcard import"` for any Python file (including `@deps/`) that
-    /// contains a `from ... import *` binding. For project Python files outside `@deps/`,
-    /// verifies top-level imported names that act as public exports: every import in a
-    /// package initializer (`__init__.py` / `__init__.pyi`), plus any import in an ordinary
-    /// module that another file re-imports or calls through the module namespace.
+    /// Emits `"unresolved wildcard import"` for project Python files (outside `@deps/`)
+    /// that contain a `from ... import *` binding, and verifies top-level imported names
+    /// that act as public exports: every import in a package initializer
+    /// (`__init__.py` / `__init__.pyi`), plus any import in an ordinary module that
+    /// another file re-imports or calls through the module namespace.
     ///
     /// Multi-hop chains are checked once at the module where the chain breaks, and exports
     /// pointing to module variables, type aliases, or `TypeVar`s are accepted without a
@@ -362,16 +362,14 @@ impl View {
             }
         }
         for (path, file) in &self.files {
-            // Resolving public names requires knowing what a wildcard
-            // provides. Scanning a package for attribute spellings doesn't.
-            if (path.ends_with(".py") || path.ends_with(".pyi"))
-                && file.facts.imports.contains_key("*")
-            {
-                self.gaps
-                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
-            }
             if path.starts_with("@deps/") || !(path.ends_with(".py") || path.ends_with(".pyi")) {
                 continue;
+            }
+            // Resolving public names requires knowing what a wildcard
+            // provides. Scanning a package for attribute spellings doesn't.
+            if file.facts.imports.contains_key("*") {
+                self.gaps
+                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
             }
             let initializer = matches!(
                 path.rsplit('/').next(),
