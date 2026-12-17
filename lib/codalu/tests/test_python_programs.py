@@ -412,7 +412,7 @@ def preview(n: int, style: Decimal): return style(n)
         )
 
     def test_automatic_functor_selectors(self):
-        """A callable class is an Operation: report selectors and typed calls, not anonymous Callable."""
+        """A callable class is an Operation: report selectors and typed calls."""
         files = {
             "worker.py": """from collections.abc import Callable
 class Format:
@@ -501,7 +501,7 @@ def render(value: int):
             )
 
     def test_functor_protocol_structural_match(self):
-        """A callable class matching a named Protocol gets a potential match covering protocol calls."""
+        """A callable class matching a named Protocol gets a potential match."""
         files = {
             "app.py": """from typing import Any, Protocol
 class Check(Protocol):
@@ -880,7 +880,7 @@ def keep(n: int): return accept(Positive(), n)
         self.assertIn("app.keep", result.answers(target, kind="select"))
 
     def test_different_keyword_does_not_supply_a_callback(self):
-        """A value passed by a different keyword stays potential until passed to the protocol slot."""
+        """A different keyword stays potential until passed to the protocol slot."""
         files = {
             "engine.py": """from typing import Protocol
 class Render(Protocol):

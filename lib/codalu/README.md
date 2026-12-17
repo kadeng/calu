@@ -150,9 +150,16 @@ shapes. An independent promise that every shape is drawable still holds.
 The worker reports the evidence. The reviewer decides whether the
 agreement holds.
 
-- `check: "conformance"` means Codalu found a declared relationship or
-  a language convention. `check: "compatibility"` means it found code
-  that uses the value in that role. Both require a verdict.
+- `check: "conformance"` means Codalu found a declared relationship (inheritance,
+  an inline `# codalu: implements Proto` comment, caller-supplied `declared_bindings`,
+  or a language convention). `check: "compatibility"` means code directly passes a
+  value into that role. `check: "potential"` means a class structurally matches a
+  named `Protocol` (method names and relaxed call signatures, plus attributes for
+  read-only `@property` requirements) and hasn't been confirmed or excluded yet.
+- Pass `declared_bindings` and `excluded_bindings` (`[{"provider": ..., "protocol": ...}]`)
+  to `open` or `view` to supply cached oracle verdicts. Pending matches appear in
+  `protocol_matches` on `bindings`, `impact`, and `changes`; if an edit breaks a
+  previously matching class, `changes` reports it in `protocol_unmatches`.
 - If a required method disappears, `implementation` can name the class
   and `unresolved_member` the method. Check for a dynamically supplied
   implementation before drawing a conclusion.
@@ -161,12 +168,9 @@ agreement holds.
   implementation. For example, a sort function can call any comparator
   it was given. The caller chose the one that logs every comparison.
 
-A second class with a method named `draw` may have nothing to do with
-`Drawable`. With no evidence connecting them, Codalu keeps the possible
-dispatch visible as `unknown` with `review: false`. If a value of unknown
-type goes into `render`, look for a `hand_over` site at that input.
-A missed input can leave no review task, so this distinction matters
-when checking the index against real code.
+Every `unknown` site carries `review: true` so nothing gets silently dropped.
+A caller with many `unknown` sites can bulk-prefilter them with a few lines of
+context before running full honesty reviews.
 
 Codalu doesn't interpret prose. If a docstring promises that every
 `Shape` works as a `Drawable`, a reviewer should check that promise.
@@ -194,9 +198,14 @@ you rely on.
 
 ### Python and native extensions
 
-A callable object can lead to its `__call__` method. A `with` statement
-can invoke `__enter__` and `__exit__`. For operations such as `len(x)`,
-iteration and `copy.copy(x)`, look in `bindings` for the obligation to
+Callable classes (`__call__`) follow the Operation model: querying `C.__call__`
+reports the places that select `C` (construction, typed hand-overs, class
+references, `@C` callable decorators, and metaclasses) together with calls on
+receivers typed as `C`, a subclass, or a bound named `Protocol` — without scanning
+every unrelated untyped function call in the repo. A `with` statement can invoke
+`__enter__` and `__exit__`, and importing a lazy export from a package with
+module-level `__getattr__` (PEP 562) reaches that hook. For operations such as
+`len(x)`, iteration and `copy.copy(x)`, look in `bindings` for the obligation to
 the Python convention. These checks don't list every use individually.
 
 **PyTorch.** If `model` is a known `torch.nn.Module` subclass,
@@ -333,14 +342,14 @@ two views, each site and coverage gap carries the ID of its view.
 
 | Request | Parameters and result |
 | --- | --- |
-| `open` | `root` and optional scopes. Returns a view ID and scan summary. |
-| `view` | `base` and optional `files`. Returns another handle, possibly with the same ID. |
+| `open` | `root` and optional scopes or `declared_bindings`/`excluded_bindings`. Returns a view ID and scan summary. |
+| `view` | `base` and optional `files` or updated `declared_bindings`/`excluded_bindings`. Returns another handle, possibly with the same ID. |
 | `release` | `view`. Release once per successful open or view. Process exit frees all handles. |
-| `changes` | `old`, `new`. Reports changed units, bindings and obligations. |
-| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from. |
+| `changes` | `old`, `new`. Reports changed units, bindings, obligations, `protocol_matches`, and `protocol_unmatches`. |
+| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline. The type hierarchy covers the view. |
-| `bindings` | `view`, optional `target` or witness `path`. Lists obligations and their evidence. |
+| `bindings` | `view`, optional `target` or witness `path`. Lists obligations, witnesses, and pending `protocol_matches`. |
 | `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |
 
 If the worker stops, discard its handles. Reopen the checkout and supply the old
@@ -420,40 +429,24 @@ That saves you from reading unrelated Rust calls to methods named `new`.
 ### Installed packages
 
 You can pass `search_roots` to `open` with directories containing Python packages
-or stubs. The worker reads declarations without importing the packages. Run it
-as an ordinary user who can read the files you intend to inspect.
-
-`Worker.scan_package(directory, cache)` writes a list of attribute names
-to a local cache keyed by package contents. Pass the list back in
-`packages`, keyed by import name. A package can forward an
-object to another package, so a matching name is only a clue.
+or stubs (for example `.venv/lib/python3.14/site-packages`). The worker loads
+declarations on demand — reading only the modules and re-exported bases, aliases,
+or signatures referenced by project files — without importing any code or flooding
+missing-dependency gaps for the Python standard library. Run it as an ordinary
+user who can read the files you intend to inspect.
 
 ### Checking against a test run
 
 `codalu.observations(root, view)` records Python calls in the current
-thread during a test, including calls made as a module loads. Run
-`codalu.compare_observations(worker, view, rows)` before passing the observations
-to `impact`. Each pair contains the observation and the static answer that
-explains it. A `convention` match means there's an obligation for an operation
-like `len` for which the design deliberately skips individual sites.
-`None` means the call is unexplained. A site with `review: false` and
-no obligation can’t explain a dispatch. An exclusion at the observed
-position also fails the check. When the runtime supplies no column, a
-second call on the same line can make the result ambiguous. Use
-`codalu.missing_edges` to see the unexplained calls. Check gaps separately.
-
-### Trying type information in memory
-
-The [type tools](python/codalu_tools.py) let you try two experiments.
-`suggest_none_returns` tries a narrow set of return annotations in an overlay.
-It checks that the edit parses and removes the expected lint messages, then
-returns the proposed source for you to review. It never writes the file.
-
-`probe_type` starts a local basedpyright language server on a temporary copy
-of the Python sources you supply. It checks that the files match the view
-before asking about one variable. To try the answer, pass a list of
-`{view, path, start, receiver_type}` objects in `type_hints` to `impact`.
-Hints apply only to unresolved receivers in that view. Use a trusted server.
+thread during a test, including calls made as a module loads, and filters out
+PEP 649 compiler-generated `__annotate__` frames while keeping any explicit
+`def __annotate__` written in source. Run `codalu.compare_observations(worker, view, rows)`
+to compare those observations against independent static `impact` answers. Each
+pair contains the observation and the static answer that explains it. A `convention`
+match means there's an obligation for an operation like `len` for which the design
+deliberately skips individual sites. `None` means the call is unexplained. An
+exclusion at the observed position always fails the check. Use `codalu.missing_edges`
+to see the unexplained calls, and check coverage gaps separately.
 
 ## Running the tests
 
@@ -475,7 +468,7 @@ edits without executing the old code.
 
 With Calu's development environment active, `python tools/check_trace.py`
 traces the process identity tests and compares observed calls by owner and
-line. Use `--expanded` for nine unit test files. You can pass `--root` to
+line. Use `--expanded` for twenty-one unit test suites. You can pass `--root` to
 select another trusted Calu checkout. The script runs those tests locally.
 `python tools/compare_calu.py` compares three targets with Calu's word
 search and prints timings and unmatched locations. For a larger sample,
@@ -483,9 +476,6 @@ search and prints timings and unmatched locations. For a larger sample,
 changes to Calu's Python code in temporary directories. It compares caller
 counts and records the word hits you should inspect. It doesn't run the
 archived code or make model requests.
-
-To include the language server tests, set `CODALU_TYPE_SERVER` to the
-absolute path of `basedpyright-langserver`.
 
 For the API contracts, including private helpers, build the local docs.
 
@@ -523,9 +513,10 @@ renamed Python class and its constructor in separate files. A query for the
 constructor may miss Python callers even when a query for the class finds
 them. See [the remaining work](TODO.md) for examples and test results.
 
-The worker shares unchanged syntax with the base view and reuses lookup
-tables for simple body edits. Changes to declarations, imports or the
-places where values pass to an interface can still require a full rebuild.
+The worker shares unchanged syntax with the base view and reuses lookup tables
+for function-body edits (recomputing transfer evidence only for the edited files,
+even when local variables or site indices change). Changes to declarations,
+imports, or externally visible module/class bindings trigger a full rebuild.
 
 ## License
 

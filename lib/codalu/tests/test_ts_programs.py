@@ -293,7 +293,7 @@ export function release(b: Buffer) { finish(b) }
         self.assert_calls(review, "devices.Idle.flush", [("ports.finish", "covered")])
 
     def test_unknown_hand_over(self):
-        """A structural match starts as potential and upgrades to compatibility on direct hand-over."""
+        """A structural match starts potential and upgrades on direct hand-over."""
         source = """interface Port { send(): void }
 class Pipe { send() {} }
 function submit(p: Port) { p.send() }

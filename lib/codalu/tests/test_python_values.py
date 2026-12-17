@@ -90,7 +90,7 @@ def make(): return Factory[int]()
         self.assertEqual(r.answers(target, kind="construct"), {"app.make": "unknown"})
 
     def test_value_call_candidates(self):
-        """Under the Operation rule, __call__ finds typed calls and selectors without scanning untyped calls."""
+        """Under the Operation rule, __call__ reports typed calls and selectors only."""
         source = """from typing import Any
 class Logger:
     def __call__(self, msg, *, detail=None): pass
@@ -131,7 +131,7 @@ def uncertain(fn: Any, extra):
             self.assertIn("app.Writer.logger", r.answers(target, kind="select", old=old))
 
     def test_operation_decorators_metaclasses_and_globals(self):
-        """Operation __call__ tracks callable decorators, metaclasses, and imported typed globals."""
+        """Operation __call__ tracks callable decorators, metaclasses and typed globals."""
         files = {
             "ops.py": """class Cached:
     def __init__(self, fn): self.fn = fn
@@ -600,7 +600,7 @@ def fetch(d: dict): return d.get("k")
         self.assertEqual(result.answers(target, kind="call"), {"app.fetch": "unknown"})
 
     def test_class_as_value_and_generic_alias_constructors(self):
-        """Track self.cls(), higher-order class values, import None fallbacks and generic aliases."""
+        """Track self.cls(), class values, None fallbacks and generic aliases."""
         files = {
             "types_mod.py": """from typing import Generic, TypeVar
 T = TypeVar("T")
