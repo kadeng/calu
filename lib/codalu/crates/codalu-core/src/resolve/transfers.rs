@@ -34,6 +34,26 @@ pub(super) fn mentions(text: &str, names: &Set<String>) -> bool {
         .any(|part| !part.is_empty() && names.contains(part))
 }
 
+/// Split a standalone keyword argument (`name = value`) while rejecting comparisons,
+/// walrus assignments, and arrow functions (`==`, `!=`, `<=`, `>=`, `:=`, `=>`).
+///
+/// Args:
+/// - `arg`: Raw argument expression text.
+///
+/// Returns:
+/// `(trimmed_param_name, trimmed_value)` when `arg` is a standalone keyword argument.
+pub(super) fn split_kwarg(arg: &str) -> Option<(&str, &str)> {
+    let (left, right) = arg.split_once('=')?;
+    if right.starts_with(['=', '>']) {
+        return None;
+    }
+    let name = left.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((name, right.trim()))
+}
+
 /// Pair a concrete supplied type `given` with a protocol `expected`, recursively
 /// projecting through generic containers (such as `list[Sink]` or `dict[str, Sink]`).
 ///
@@ -250,21 +270,14 @@ impl View {
         for (id, skip) in calls {
             for (pos, param, slot) in slots.get(&id).into_iter().flatten() {
                 let named = site.args.iter().find_map(|arg| {
-                    arg.split_once('=')
-                        .filter(|(name, _)| name.trim() == param)
-                        .map(|(_, v)| v.trim())
+                    split_kwarg(arg)
+                        .filter(|(name, _)| name == param)
+                        .map(|(_, v)| v)
                 });
                 if let Some(arg) = named.or_else(|| {
                     pos.checked_sub(skip)
                         .and_then(|i| site.args.get(i).map(|a| a.as_str()))
-                        .filter(|a| {
-                            // Exclude keyword arguments (`other=val`) from positional slots
-                            // while still allowing `==` comparisons and JS `=>` arrow functions.
-                            !a.split_once('=').is_some_and(|(key, value)| {
-                                !value.starts_with(['=', '>'])
-                                    && key.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
-                            })
-                        })
+                        .filter(|a| split_kwarg(a).is_none())
                 }) {
                     pairs.push((slot.clone(), arg));
                 }

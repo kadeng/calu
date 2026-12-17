@@ -14,7 +14,7 @@
 //! 3. Remaining structural matches stay in `pending_matches` so the caller can query an
 //!    LLM oracle once per `(class, protocol)` pair and feed the verdict back via [`ProtocolConfig`].
 
-use super::{Map, Set, View, Witness, join, last, parent};
+use super::{Map, Set, View, Witness, bare, join, last, parent};
 use crate::CallShape;
 use serde_json::{Value, json};
 
@@ -27,8 +27,36 @@ pub struct ProtocolConfig {
     pub excluded: Vec<(String, String)>,
 }
 
-/// Qualified protocol ID to the method names it requires.
-pub(super) type Roles = Map<String, Set<String>>;
+/// One required or optional member slot on a named protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RoleDecl {
+    /// Qualified protocol declaration ID (or synthetic `<protocol>.<attr>` for attribute-only fields).
+    pub decl_id: String,
+    /// True when the protocol marks this member optional (e.g. `onClose?()`).
+    pub optional: bool,
+    /// True when declared via a PEP 544 attribute annotation without a backing `Unit`.
+    pub attr_only: bool,
+}
+
+/// Map an accession kind string (`"get"`, `"set"`, `"delete"`, or method/function) into
+/// a canonical [`Roles`] key so getters, setters, deleters, and methods stay distinct.
+///
+/// Args:
+/// - `kind`: Declaration `Unit::kind`.
+///
+/// Returns:
+/// `"get"`, `"set"`, `"delete"`, or `""` for callable/method members.
+pub(super) fn role_kind_key(kind: &str) -> &'static str {
+    match kind {
+        "get" => "get",
+        "set" => "set",
+        "delete" => "delete",
+        _ => "",
+    }
+}
+
+/// Qualified protocol ID to its declared `(member_name, kind_key) -> RoleDecl`.
+pub(super) type Roles = Map<String, Map<(String, &'static str), RoleDecl>>;
 
 /// Check whether a candidate member satisfies a protocol member's kind and relaxed signature.
 ///
@@ -48,13 +76,40 @@ fn method_compatible(view: &View, decl_id: &str, impl_id: &str) -> bool {
     let (Some(decl), Some(implementation)) = (view.unit(decl_id), view.unit(impl_id)) else {
         return true;
     };
+    if implementation.decorators.iter().any(|d| d == "static")
+        && !decl.decorators.iter().any(|d| d == "static")
+    {
+        return false;
+    }
     if decl.kind != implementation.kind
         && !(decl.kind == "method" && implementation.kind == "function")
     {
         return false;
     }
     match (&decl.call_shape, &implementation.call_shape) {
-        (Some(d), Some(i)) => CallShape::matches_protocol(d, i),
+        (Some(d), Some(i)) => {
+            if decl.kind == "method"
+                && implementation.kind == "function"
+                && view
+                    .defs
+                    .get(impl_id)
+                    .is_some_and(|(p, _)| p.ends_with(".py") || p.ends_with(".pyi"))
+                && !implementation
+                    .decorators
+                    .iter()
+                    .any(|dec| last(dec) == "staticmethod")
+            {
+                if i.max_pos == Some(0) {
+                    return false;
+                }
+                let mut bound = i.clone();
+                bound.min_pos = bound.min_pos.saturating_sub(1);
+                bound.max_pos = bound.max_pos.map(|m| m.saturating_sub(1));
+                CallShape::matches_protocol(d, &bound)
+            } else {
+                CallShape::matches_protocol(d, i)
+            }
+        }
         _ => true,
     }
 }
@@ -83,54 +138,72 @@ pub(super) fn has_attribute(view: &View, class: &str, m: &str) -> bool {
 
 /// Collect the required members of `protocol` that `class` lacks or implements incompatibly.
 ///
-/// Under PEP 544, a read-only `@property` (`kind == "get"`) on `protocol` is satisfied
-/// when `class` or an ancestor records a plain attribute via [`has_attribute`].
+/// Under PEP 544, a read-only `@property` (`kind == "get"`) or attribute annotation
+/// (`attr_only == true`) on `protocol` is satisfied when `class` or an ancestor records a
+/// plain attribute via [`has_attribute`] or defines a `@property` getter.
 ///
 /// Args:
 /// - `view`: Linked snapshot with class hierarchies and declarations.
 /// - `class`: Concrete project class ID.
-/// - `protocol`: Named protocol ID.
-/// - `members`: Required member names for `protocol` (in sorted `BTreeSet` order).
+/// - `members`: Protocol member slots for `protocol`.
 ///
 /// Returns:
 /// Sorted names of required members that are missing or have incompatible kinds/signatures.
 pub(super) fn mismatches(
     view: &View,
     class: &str,
-    protocol: &str,
-    members: &Set<String>,
+    members: &Map<(String, &'static str), RoleDecl>,
 ) -> Vec<String> {
-    let mut bad = vec![];
-    for m in members {
-        let decl_id = view
-            .member(protocol, m)
-            .unwrap_or_else(|| join(protocol, m));
-        let Some(impl_id) = view.member(class, m) else {
-            if view.unit(&decl_id).is_some_and(|u| u.kind == "get") && has_attribute(view, class, m)
+    let mut bad = Set::new();
+    for ((m, _), role) in members {
+        if role.optional {
+            continue;
+        }
+        if role.attr_only {
+            let has_prop = view
+                .readable_member(class, m)
+                .and_then(|id| view.unit(&id))
+                .is_some_and(|u| u.kind == "get");
+            if !has_prop && !has_attribute(view, class, m) {
+                bad.insert(m.clone());
+            }
+            continue;
+        }
+        let decl_id = &role.decl_id;
+        let Some(impl_id) = view.corresponding(class, decl_id) else {
+            if view.unit(decl_id).is_some_and(|u| u.kind == "get") && has_attribute(view, class, m)
             {
                 continue;
             }
-            bad.push(m.clone());
+            bad.insert(m.clone());
             continue;
         };
-        if !method_compatible(view, &decl_id, &impl_id) {
-            bad.push(m.clone());
+        if !method_compatible(view, decl_id, &impl_id) {
+            bad.insert(m.clone());
         }
     }
-    bad
+    bad.into_iter().collect()
 }
 
-/// Resolve a class or protocol spelling from [`ProtocolConfig`] without failing on stale
-/// or ambiguous cached entries (for example, a class renamed or deleted in a newer snapshot).
+/// Resolve a class or protocol spelling from [`ProtocolConfig`] while surfacing
+/// ambiguous spellings as coverage gaps (ignoring unknown stale cache entries).
 ///
 /// Args:
 /// - `view`: Snapshot whose definitions to search.
 /// - `name`: Qualified ID or unique suffix from [`ProtocolConfig::declared`] or [`ProtocolConfig::excluded`].
+/// - `gaps`: Sink for coverage gaps when `name` matches multiple definitions.
 ///
 /// Returns:
 /// Qualified ID if present and unambiguous in this view, otherwise `None`.
-fn resolve_config_id(view: &View, name: &str) -> Option<String> {
-    view.target(name).ok()
+fn resolve_config_id(view: &View, name: &str, gaps: &mut Vec<Value>) -> Option<String> {
+    match view.target(name) {
+        Ok(id) => Some(id),
+        Err(msg) if msg.starts_with("ambiguous unit ") => {
+            gaps.push(json!({"name": name, "cause": msg}));
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 /// Output of [`View::analyze_protocols`] covering structural matches, explicit bindings,
@@ -146,6 +219,8 @@ pub(super) struct ProtocolAnalysis {
     pub pending_matches: Set<(String, String)>,
     /// Explicit witnesses from [`ProtocolConfig::declared`] and inline `codalu: implements` comments.
     pub explicit_witnesses: Map<(String, String), Vec<Witness>>,
+    /// Coverage gaps for ambiguous entries in [`ProtocolConfig`].
+    pub gaps: Vec<Value>,
 }
 
 impl View {
@@ -172,6 +247,7 @@ impl View {
     ) -> ProtocolAnalysis {
         let mut bound_pairs = Set::new();
         let mut explicit_witnesses: Map<(String, String), Vec<Witness>> = Map::new();
+        let mut gaps = vec![];
 
         // 1. Inheritance bindings (class explicitly lists protocol as a base).
         for protocol in roles.keys() {
@@ -183,7 +259,7 @@ impl View {
         }
 
         // 2. Inline `codalu: implements Proto` comments (Python `#` / TypeScript `//`),
-        // propagated to concrete subclasses.
+        // propagated to concrete subclasses. Resolve through type aliases and generics.
         for (path, file) in &self.files {
             if path.starts_with("@deps/") {
                 continue;
@@ -193,27 +269,29 @@ impl View {
                 if !self.bases.contains_key(&class_id) {
                     continue;
                 }
-                let proto_id = self.resolve(file, parent(local_class), raw_proto);
-                if !roles.contains_key(&proto_id) {
-                    continue;
-                }
                 let witness = Witness::Comment {
                     path: path.clone(),
                     start: *start,
                     end: *end,
                 };
-                for c in providers
-                    .get(&class_id)
-                    .cloned()
-                    .unwrap_or_else(|| Set::from([class_id.clone()]))
-                {
-                    if !self.protocols.contains(&c) {
-                        bound_pairs.insert((c.clone(), proto_id.clone()));
-                        explicit_witnesses
-                            .entry((c.clone(), proto_id.clone()))
-                            .or_default()
-                            .push(witness.clone());
-                        providers.entry(proto_id.clone()).or_default().insert(c);
+                for resolved in self.declared(file, parent(local_class), raw_proto) {
+                    let proto_id = bare(&resolved).to_owned();
+                    if !roles.contains_key(&proto_id) {
+                        continue;
+                    }
+                    for c in providers
+                        .get(&class_id)
+                        .cloned()
+                        .unwrap_or_else(|| Set::from([class_id.clone()]))
+                    {
+                        if !self.protocols.contains(&c) {
+                            bound_pairs.insert((c.clone(), proto_id.clone()));
+                            explicit_witnesses
+                                .entry((c.clone(), proto_id.clone()))
+                                .or_default()
+                                .push(witness.clone());
+                            providers.entry(proto_id.clone()).or_default().insert(c);
+                        }
                     }
                 }
             }
@@ -223,8 +301,8 @@ impl View {
         // propagated to concrete subclasses.
         for (raw_provider, raw_proto) in &self.protocol_config.declared {
             let (Some(provider_id), Some(proto_id)) = (
-                resolve_config_id(self, raw_provider),
-                resolve_config_id(self, raw_proto),
+                resolve_config_id(self, raw_provider, &mut gaps),
+                resolve_config_id(self, raw_proto, &mut gaps),
             ) else {
                 continue;
             };
@@ -247,17 +325,23 @@ impl View {
             }
         }
 
-        // 4. Direct typed hand-overs run before exclusions so static evidence of a value
-        // actually reaching a protocol slot overrides a stale exclusion.
-        for (t, r, _) in direct_transfers {
-            if !roles.contains_key(r) {
-                continue;
-            }
-            for c in providers.get(t).cloned().unwrap_or_default() {
-                if !self.protocols.contains(&c) {
-                    bound_pairs.insert((c.clone(), r.clone()));
-                    providers.entry(r.clone()).or_default().insert(c);
+        // 4. Direct typed hand-overs iterate to a fixed point so multi-hop protocol-to-protocol
+        // transfers converge independently of file traversal order.
+        loop {
+            let mut changed = false;
+            for (t, r, _) in direct_transfers {
+                if !roles.contains_key(r) {
+                    continue;
                 }
+                for c in providers.get(t).cloned().unwrap_or_default() {
+                    if !self.protocols.contains(&c) {
+                        changed |= bound_pairs.insert((c.clone(), r.clone()));
+                        changed |= providers.entry(r.clone()).or_default().insert(c);
+                    }
+                }
+            }
+            if !changed {
+                break;
             }
         }
 
@@ -266,8 +350,8 @@ impl View {
         let mut excluded_pairs = Set::new();
         for (raw_provider, raw_proto) in &self.protocol_config.excluded {
             let (Some(provider_id), Some(proto_id)) = (
-                resolve_config_id(self, raw_provider),
-                resolve_config_id(self, raw_proto),
+                resolve_config_id(self, raw_provider, &mut gaps),
+                resolve_config_id(self, raw_proto, &mut gaps),
             ) else {
                 continue;
             };
@@ -288,16 +372,24 @@ impl View {
         }
 
         // 6. Structural protocol matching: concrete project classes against non-empty named
-        // protocols (excluding `@deps/` and `.rs` files, since Rust traits are nominal).
-        // Invert by required member name so each protocol only checks classes that have its
-        // rarest required member.
+        // protocols (excluding `@deps/` and `.rs` files as candidate classes, while still
+        // indexing `@deps/` base members inherited by concrete project classes).
         let required_names: Set<&str> = roles
             .values()
-            .flat_map(|members| members.iter().map(String::as_str))
+            .flat_map(|members| {
+                members
+                    .iter()
+                    .filter(|(_, role)| !role.optional)
+                    .map(|((m, _), _)| m.as_str())
+            })
             .collect();
         let mut by_member: Map<&str, Set<String>> = Map::new();
-        for (id, (path, _)) in self.defs.iter() {
-            if path.starts_with("@deps/") || path.ends_with(".rs") {
+        for (id, (path, idx)) in self.defs.iter() {
+            if path.ends_with(".rs") {
+                continue;
+            }
+            let u = &self.files[path].facts.units[*idx];
+            if u.decorators.iter().any(|d| d == "static") {
                 continue;
             }
             let m = last(id);
@@ -319,10 +411,35 @@ impl View {
                 }
             }
         }
+        // Index class-level aliases and imports (e.g. `draw = _draw` or `from other import draw`).
+        for alias_id in self.aliases.keys() {
+            let m = last(alias_id);
+            if !required_names.contains(m) {
+                continue;
+            }
+            let owner = parent(alias_id);
+            if !self.bases.contains_key(owner) {
+                continue;
+            }
+            let target = self.expand(alias_id);
+            if !self.defs.contains_key(&target) {
+                continue;
+            }
+            for class in providers.get(owner).into_iter().flatten() {
+                if !self.protocols.contains(class)
+                    && self
+                        .defs
+                        .get(class)
+                        .is_some_and(|(p, _)| !p.starts_with("@deps/") && !p.ends_with(".rs"))
+                {
+                    by_member.entry(m).or_default().insert(class.clone());
+                }
+            }
+        }
         // Also index class/instance attributes so classes satisfying a protocol's
-        // `@property` via `self.<attr>` or a dataclass field enter candidate matching.
+        // `@property` or attribute annotation via `self.<attr>` or a dataclass field match.
         for (path, file) in &self.files {
-            if path.starts_with("@deps/") || path.ends_with(".rs") {
+            if path.ends_with(".rs") {
                 continue;
             }
             for key in file.facts.types.keys() {
@@ -351,16 +468,26 @@ impl View {
         let mut structural_matches = Set::new();
         let mut pending_matches = Set::new();
         for (protocol, members) in roles {
-            let Some(candidates) = members
+            let required: Vec<&str> = members
                 .iter()
-                .map(|m| by_member.get(m.as_str()))
+                .filter(|(_, role)| !role.optional)
+                .map(|((m, _), _)| m.as_str())
+                .collect();
+            // All-optional interfaces (`interface Hooks { onClose?(): void }`) only take
+            // explicit bindings, exclusions, or transfers; never match arbitrary classes.
+            if required.is_empty() {
+                continue;
+            }
+            let Some(candidates) = required
+                .into_iter()
+                .map(|m| by_member.get(m))
                 .min_by_key(|set| set.map_or(0, Set::len))
                 .flatten()
             else {
                 continue;
             };
             for class in candidates {
-                if mismatches(self, class, protocol, members).is_empty() {
+                if mismatches(self, class, members).is_empty() {
                     let pair = (class.clone(), protocol.clone());
                     structural_matches.insert(pair.clone());
                     if !bound_pairs.contains(&pair) && !excluded_pairs.contains(&pair) {
@@ -380,6 +507,7 @@ impl View {
             excluded_pairs,
             pending_matches,
             explicit_witnesses,
+            gaps,
         }
     }
 
@@ -401,12 +529,12 @@ impl View {
             .get(protocol)
             .into_iter()
             .flatten()
-            .filter_map(|m| {
-                let impl_id = self.member(class, m)?;
-                let decl_id = self
-                    .member(protocol, m)
-                    .unwrap_or_else(|| join(protocol, m));
-                Some(json!({"member": m, "implementation": impl_id, "declaration": decl_id}))
+            .filter_map(|((m, _), role)| {
+                if role.attr_only {
+                    return None;
+                }
+                let impl_id = self.corresponding(class, &role.decl_id)?;
+                Some(json!({"member": m, "implementation": impl_id, "declaration": role.decl_id}))
             })
             .collect();
         let (path, start, end, hash) = self
@@ -447,6 +575,14 @@ impl View {
                         || self.declaring_type(t) == protocol
                         || self.member(class, last(t)).as_deref() == Some(t)
                         || self.member(protocol, last(t)).as_deref() == Some(t)
+                        || self.protocol_roles.get(protocol).is_some_and(|roles| {
+                            roles.values().any(|role| {
+                                !role.attr_only
+                                    && (role.decl_id == t
+                                        || self.corresponding(class, &role.decl_id).as_deref()
+                                            == Some(t))
+                            })
+                        })
                 })
             })
             .map(|(c, p)| self.protocol_match_json(c, p))
@@ -478,11 +614,14 @@ impl View {
             .filter(|(c, p)| {
                 !self.structural_matches.contains(&(c.clone(), p.clone()))
                     && self.bases.contains_key(c)
-                    && self.protocol_roles.contains_key(p)
+                    && self
+                        .protocol_roles
+                        .get(p)
+                        .is_some_and(|roles| roles.values().any(|r| !r.optional))
             })
             .map(|(c, p)| {
                 let members = &self.protocol_roles[p];
-                let bad = mismatches(self, c, p, members);
+                let bad = mismatches(self, c, members);
                 let pair = (c.clone(), p.clone());
                 json!({
                     "provider": c,

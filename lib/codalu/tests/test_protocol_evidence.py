@@ -6,7 +6,7 @@ and whether incompatible behavior also contradicts an actual promise.
 """
 
 # The scenario harness adds this checkout's Python client to sys.path.
-from scenario import Scenario  # ruff: ignore[unsorted-imports]
+from scenario import Scenario, Worker  # ruff: ignore[unsorted-imports]
 from codalu import conflict_unit
 
 SHAPES = """from typing import Protocol
@@ -311,3 +311,192 @@ def start(r: Runner) -> int:
                 for m in r.bindings[False]["protocol_matches"]
             )
         )
+
+    def test_transitive_protocol_transfers_order_independent(self):
+        """Iterate transitive protocol transfers to fixed point regardless of filename order."""
+        defs = """from typing import Protocol
+class P1(Protocol):
+    def m1(self): ...
+class P2(Protocol):
+    def m1(self): ...
+class Impl:
+    def m1(self): pass
+def take_p1(x: P1): x.m1()
+def take_p2(x: P2): x.m1()
+"""
+        for prev_files, forward_name, supply_name in [
+            ({}, "a_forward.py", "z_supply.py"),
+            ({"a_forward.py": None, "z_supply.py": None}, "z_forward.py", "a_supply.py"),
+        ]:
+            for old_name in prev_files:
+                (self.root / old_name).unlink(missing_ok=True)
+            with self.subTest(forward_name=forward_name, supply_name=supply_name):
+                files = {
+                    "defs.py": defs,
+                    forward_name: "from defs import P1, take_p2\ndef fwd(x: P1): take_p2(x)\n",
+                    supply_name: "from defs import Impl, take_p1\ndef feed(): take_p1(Impl())\n",
+                }
+                r = self.compare(
+                    files,
+                    {"defs.py": defs + "\n"},
+                    ["defs.Impl.m1"],
+                    settings={
+                        "excluded_bindings": [
+                            {"provider": "defs.Impl", "protocol": "defs.P2"}
+                        ]
+                    },
+                )
+                self.assertEqual(
+                    r.answers("defs.Impl.m1", expression="x.m1"),
+                    {"defs.take_p1": "covered", "defs.take_p2": "covered"},
+                )
+                self.assertIn(("defs.Impl.m1", "defs.P2.m1"), r.obligations())
+
+    def test_call_shape_pos_or_kw_and_property_order_obligations(self):
+        """Positional-or-keyword params match kw-only and read-write property obligations match."""
+        source = """from typing import Protocol
+
+class Sender(Protocol):
+    def send(self, *, msg: str) -> None: ...
+
+class ConcreteSender:
+    def send(self, msg: str) -> None: pass
+
+class HasVal(Protocol):
+    @property
+    def val(self) -> int: ...
+    @val.setter
+    def val(self, v: int) -> None: ...
+
+class BaseVal:
+    @property
+    def val(self) -> int: return 1
+
+class ReverseVal(BaseVal):
+    @val.setter
+    def val(self, v: int) -> None: pass
+    @property
+    def val(self) -> int: return super().val
+
+def run(s: Sender, h: HasVal) -> int:
+    s.send(msg="hi")
+    h.val = 5
+    return h.val
+"""
+        r = self.compare(
+            {"app.py": source},
+            {"app.py": source.replace("return 1", "return 2")},
+            [
+                "app.ConcreteSender.send",
+                "app.ReverseVal.val",
+                "app.ReverseVal.val#2",
+                "app.BaseVal.val",
+            ],
+        )
+        self.assertEqual(
+            r.answers("app.ConcreteSender.send", expression="s.send"),
+            {"app.run": "covered"},
+        )
+        self.assertIn(("app.ConcreteSender.send", "app.Sender.send"), r.obligations())
+        # Setter-before-getter order in ReverseVal must emit obligations for BOTH setter and getter!
+        self.assertIn(("app.ReverseVal.val", "app.HasVal.val#2"), r.obligations())
+        self.assertIn(("app.ReverseVal.val#2", "app.HasVal.val"), r.obligations())
+        self.assertEqual(
+            r.answers("app.BaseVal.val", expression="super().val"),
+            {"app.ReverseVal.val#2": "reaches"},
+        )
+
+    def test_asyncio_protocol_attr_alias_all_optional_getattr_and_ambiguous_config(self):
+        """Cover asyncio.Protocol, attr/alias protocols, optional hooks, __getattr__, and gaps."""
+        source = """import asyncio
+from typing import Protocol
+
+def _draw(self) -> None: pass
+
+class NetProto(asyncio.Protocol):
+    def data_received(self, data: bytes) -> None: pass
+
+class AttrOnly(Protocol):
+    flag: bool
+
+class DrawAlias(Protocol):
+    def draw(self) -> None: ...
+
+class Canvas:
+    flag: bool = True
+    draw = _draw
+
+class DynBase:
+    def __getattr__(self, name: str): return lambda: None
+
+class DynChild(DynBase):
+    pass
+
+class OptionalHooks(Protocol):
+    def on_done(self) -> None: ...
+
+# codalu: implements OptionalHooks
+class HookImpl:
+    pass
+
+def use(d: DrawAlias, a: AttrOnly) -> None:
+    d.draw()
+
+def use_hooks(h: OptionalHooks) -> None:
+    pass
+
+def call_dyn(d: DynChild) -> None:
+    d.draw()
+
+use_hooks(HookImpl())
+"""
+        r = self.compare(
+            {"app.py": source},
+            {
+                "app.py": source.replace(
+                    "def _draw(self) -> None: pass", "def _draw(self) -> None: return None"
+                )
+            },
+            ["app._draw", "app.DrawAlias.draw", "app.NetProto.data_received"],
+        )
+        # Canvas.draw = _draw reaches via DrawAlias even with AttrOnly present, while
+        # DynChild degrades safely to unknown rather than false ruled_out.
+        self.assertEqual(
+            r.answers("app._draw", expression="d.draw"),
+            {"app.use": "covered", "app.call_dyn": "unknown"},
+        )
+        self.assertIn(("app._draw", "app.DrawAlias.draw"), r.obligations())
+        # asyncio.Protocol must NOT appear as a structural protocol match!
+        self.assertFalse(
+            any(m["protocol"] == "app.NetProto" for m in r.bindings[False]["protocol_matches"])
+        )
+        # DynChild inherits DynBase.__getattr__, so d.draw() degrades to unknown (never
+        # ruled_out against DrawAlias)!
+        self.assertEqual(
+            r.answers("app.DrawAlias.draw", owner="app.call_dyn"),
+            {"app.call_dyn": "unknown"},
+        )
+        # Ambiguous/missing configured declared_bindings emits an explicit coverage gap.
+        from scenario import BINARY as BIN
+
+        (self.root / "dup1.py").write_text(
+            "class Dup:\n    def m(self): pass\n"
+            "from typing import Protocol\nclass P(Protocol):\n    def m(self): ...\n"
+        )
+        (self.root / "dup2.py").write_text("class Dup:\n    def m(self): pass\n")
+        with Worker(BIN) as w:
+            opened = w.call(
+                "open",
+                root=str(self.root),
+                declared_bindings=[
+                    {"provider": "Dup", "protocol": "dup1.P"}
+                ],
+            )
+            bindings = w.call("bindings", view=opened["view"])
+            self.assertTrue(
+                any(
+                    "missing" in g["cause"] or "ambiguous" in g["cause"]
+                    for g in bindings["coverage_gaps"]
+                ),
+                bindings["coverage_gaps"],
+            )

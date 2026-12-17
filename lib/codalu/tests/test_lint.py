@@ -271,3 +271,115 @@ class DuckTypes(Scenario):
 
             obj_prof = by_owner["pkg.worker.close_obj", "x"]
             self.assertEqual(obj_prof["called_methods"], [{"name": "close", "arities": [0]}])
+
+    def test_top_type_normalization_namespaces_callbacks_and_arity(self):
+        """Normalize top types across unions/aliases, handle modules/callbacks, and check arity."""
+        write_files(
+            self.root,
+            {
+                "helper.py": (
+                    "import sqlite3\n"
+                    "from typing import Any\n"
+                    "DEFAULT_CLIENT = sqlite3\n"
+                    "GLOBAL_ANY: Any = build()\n"
+                    "def open_sink(): return build()\n"
+                ),
+                "shapes.py": (
+                    "from typing import Protocol\n"
+                    "class TwoArgProtocol(Protocol):\n"
+                    "    def draw(self, x: int, y: int) -> None: ...\n"
+                    "class ZeroArg:\n"
+                    "    def draw(self) -> None: pass\n"
+                    "class TwoArg:\n"
+                    "    def draw(self, x: int, y: int) -> None: pass\n"
+                    "class AttrHolder:\n"
+                    "    mode: str\n"
+                    "    alias_fn = lambda self: None\n"
+                    "def free_only_func(): pass\n"
+                ),
+                "app.py": (
+                    "import storage\n"
+                    "from typing import Any as Anything, Optional\n"
+                    "from helper import GLOBAL_ANY, open_sink\n"
+                    "class Box:\n"
+                    "    def __init__(self, x: object) -> None:\n"
+                    "        self.x = x\n"
+                    "    def run(self, a: Optional[Anything], b: object) -> None:\n"
+                    "        a.draw()\n"
+                    "        y = b\n"
+                    "        y.close()\n"
+                    "        self.x.close()\n"
+                    "        open_sink().flush()\n"
+                    "        GLOBAL_ANY.flush()\n"
+                    "        storage.get()\n"
+                    "def check_attr(h):\n"
+                    "    h.mode\n"
+                    "    h.free_only_func()\n"
+                ),
+                "ui.ts": (
+                    "export class Conn { close(): void {} }\n"
+                    "export function typedItems(items: Conn[], bag: any | null): void {\n"
+                    "    items.forEach(item => item.close());\n"
+                    "    bag.flush();\n"
+                    "}\n"
+                    "export function untypedItems(raw: any[]): void {\n"
+                    "    raw.forEach(x => x.close());\n"
+                    "}\n"
+                ),
+            },
+        )
+        with Worker(BINARY) as w:
+            view = w.call("open", root=str(self.root))["view"]
+            py = w.call("duck_types", view=view, path="app.py")
+            by_key = {(p["owner"], p["receiver"]): p for p in py["profiles"]}
+            self.assertEqual(
+                set(by_key),
+                {
+                    ("app.Box.run", "a"),
+                    ("app.Box.run", "y"),
+                    ("app.Box.run", "self.x"),
+                    ("app.Box.run", "open_sink()"),
+                    ("app.Box.run", "GLOBAL_ANY"),
+                    ("app.check_attr", "h"),
+                },
+            )
+            # `a.draw()` with 0 args matches ZeroArg and rejects TwoArg/TwoArgProtocol.
+            self.assertEqual(by_key["app.Box.run", "a"]["matching_classes"], ["shapes.ZeroArg"])
+            self.assertEqual(by_key["app.Box.run", "a"]["matching_protocols"], [])
+            # `storage.get()` (module namespace) is skipped while `open_sink().flush()` and
+            # `GLOBAL_ANY.flush()` remain profiled.
+
+            # `include_external=False` keeps `AttrHolder.mode` and drops `free_only_func`.
+            internal = w.call("duck_types", view=view, path="app.py", include_external=False)
+            check_prof = next(
+                p
+                for p in internal["profiles"]
+                if (p["owner"], p["receiver"]) == ("app.check_attr", "h")
+            )
+            self.assertEqual(check_prof["read_attributes"], ["mode"])
+            self.assertEqual(check_prof["called_methods"], [])
+
+            # TS typed `items.forEach(item => item.close())` is skipped, while `bag` and
+            # untyped `raw` remain flagged without leaking `<local@N>` in origins.
+            ts = w.call("duck_types", view=view, path="ui.ts")
+            ts_receivers = {(p["owner"], p["receiver"]) for p in ts["profiles"]}
+            self.assertEqual(
+                ts_receivers,
+                {("ui.typedItems", "bag"), ("ui.untypedItems", "x")},
+            )
+            for orig in ts["origins"]:
+                self.assertNotIn("<local@", orig["name"])
+
+    def test_empty_list_and_lint_branches(self):
+        """Empty list literal retains unknown element uncertainty without collapsing unions."""
+        source = (
+            "class Circle:\n"
+            "    def draw(self) -> None: pass\n"
+            "def f() -> None:\n"
+            "    items = []\n"
+            "    items[0].draw()\n"
+        )
+        r = self.compare({"app.py": source}, {"app.py": source + "\n"}, ["app.Circle.draw"])
+        self.assertEqual(
+            r.answers("app.Circle.draw", expression="items[0].draw"), {"app.f": "unknown"}
+        )

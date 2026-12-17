@@ -13,7 +13,7 @@
 //!   type claims and upstream diagnostic origins (missing/imprecise annotations, unknown
 //!   decorators, missing callables, and recursive assignments).
 
-use super::{File, View, bare, join, last, parent};
+use super::{File, SiteKind, View, bare, join, last, parent, transfers};
 use crate::Unit;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -81,7 +81,7 @@ pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
 ///
 /// Returns:
 /// `Some((trimmed_prefix, trimmed_inner))`, or `None` if `expr` lacks a matching trailing pair.
-fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)> {
+pub(super) fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)> {
     let base = expr.strip_suffix(close)?;
     let mut depth = 0;
     let mut quote = None;
@@ -163,10 +163,12 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
                 return items.into_iter().map(str::to_owned).collect();
             }
         }
-        "dict" | "Dict" | "Mapping" | "MutableMapping" | "Map" | "Record" => usize::from(subscript),
-        "list" | "List" | "Sequence" | "tuple" | "Tuple" | "Set" | "set" | "frozenset"
-        | "Iterable" | "Iterator" | "Generator" | "AsyncIterator" | "AsyncIterable"
-        | "AsyncGenerator" | "Array" | "ReadonlyArray" | "Vec" | "Option" | "Result" => 0,
+        "dict" | "Dict" | "Mapping" | "MutableMapping" | "Map" | "ReadonlyMap" | "Record"
+        | "defaultdict" | "OrderedDict" => usize::from(subscript),
+        "list" | "List" | "Sequence" | "MutableSequence" | "Collection" | "deque" | "tuple"
+        | "Tuple" | "Set" | "set" | "frozenset" | "FrozenSet" | "ReadonlySet" | "Iterable"
+        | "Iterator" | "Generator" | "AsyncIterator" | "AsyncIterable" | "AsyncGenerator"
+        | "Array" | "ReadonlyArray" | "Vec" | "Option" | "Result" => 0,
         _ => return unknown(),
     };
     items.get(field).map_or_else(unknown, |value| {
@@ -180,6 +182,167 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
 /// A single unknown candidate.
 fn unknown() -> Vec<String> {
     vec![UNKNOWN.into()]
+}
+
+/// Check whether a single scalar type spelling represents an unknown or top type.
+///
+/// Args:
+/// - `ty`: Resolved scalar type spelling without top-level `|` unions.
+///
+/// Returns:
+/// True for unknown markers (`?`, `?budget`) and Python/TypeScript top types (`Any`, `any`, `unknown`, `object`).
+pub(super) fn is_top_scalar(ty: &str) -> bool {
+    matches!(
+        ty,
+        UNKNOWN
+            | BUDGET
+            | "Any"
+            | "typing.Any"
+            | "typing_extensions.Any"
+            | "any"
+            | "unknown"
+            | "object"
+            | "builtins.object"
+    )
+}
+
+/// Check whether a resolved type or any nested union arm or container element is an unknown or top type.
+///
+/// Args:
+/// - `ty`: Resolved type spelling.
+///
+/// Returns:
+/// True when `ty`, any arm of its unions, or any generic element type is unknown or top-typed.
+pub(super) fn contains_top_type(ty: &str) -> bool {
+    if ty.contains('|') {
+        let items = parts(ty, '|');
+        if items.len() > 1 {
+            return items.into_iter().any(contains_top_type);
+        }
+    }
+    if is_top_scalar(ty) {
+        return true;
+    }
+    if let Some(inner) = ty.strip_suffix("[]") {
+        return !inner.is_empty() && inner != "tuple" && contains_top_type(inner);
+    }
+    if let Some((_, args)) = generic(ty) {
+        return parts(args, ',').into_iter().any(contains_top_type);
+    }
+    false
+}
+
+/// Strip synthetic local-scope markers (`<local@N>`) from recorded origin names so
+/// user-facing diagnostics and `duck_types` reports name enclosing functions cleanly.
+///
+/// Args:
+/// - `name`: Raw scope-qualified symbol or variable name.
+///
+/// Returns:
+/// Origin name with `<local@N>` segments removed.
+fn clean_origin_name(name: &str) -> String {
+    if !name.contains("<local@") {
+        return name.to_owned();
+    }
+    let cleaned = name
+        .split('.')
+        .filter(|seg| !(seg.starts_with("<local@") && seg.ends_with('>')))
+        .collect::<Vec<_>>()
+        .join(".");
+    if cleaned.is_empty() {
+        name.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+/// Substitute `Self` references (`typing.Self`, `typing_extensions.Self`, or bare `Self`)
+/// inside a resolved return or container type with `class_id`.
+///
+/// Args:
+/// - `ty`: Resolved type string, possibly containing `Self` inside generics or unions.
+/// - `class_id`: Concrete or declaring receiver class ID to substitute.
+///
+/// Returns:
+/// Updated type string with `Self` replaced by `class_id`.
+fn substitute_self(ty: &str, class_id: &str) -> String {
+    if matches!(ty, "typing.Self" | "typing_extensions.Self" | "Self") {
+        return class_id.to_owned();
+    }
+    if !ty.contains("Self") {
+        return ty.to_owned();
+    }
+    let mut out = ty.to_owned();
+    for marker in ["typing.Self", "typing_extensions.Self"] {
+        if out.contains(marker) {
+            out = out.replace(marker, class_id);
+        }
+    }
+    // Also replace bare `Self` when delimited by non-identifier/non-dot boundaries.
+    let bytes = out.as_bytes();
+    let mut replaced = String::with_capacity(out.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"Self") {
+            let left_ok = i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric()
+                    || bytes[i - 1] == b'_'
+                    || bytes[i - 1] == b'.');
+            let right_ok = bytes
+                .get(i + 4)
+                .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'_' || *b == b'.'));
+            if left_ok && right_ok {
+                replaced.push_str(class_id);
+                i += 4;
+                continue;
+            }
+        }
+        let ch = out[i..].chars().next().unwrap();
+        replaced.push(ch);
+        i += ch.len_utf8();
+    }
+    replaced
+}
+
+/// Extract the first parameter name of an unannotated arrow or `function(x)` callback expression.
+///
+/// Returns `None` when the first parameter carries an explicit type annotation (`(x: T) => ...`)
+/// so explicit `: any` annotations stay marked imprecise.
+///
+/// Args:
+/// - `raw`: Raw argument source text from a `SiteKind::Call`.
+///
+/// Returns:
+/// Unannotated first parameter identifier if `raw` is a callback expression.
+fn first_callback_param(raw: &str) -> Option<&str> {
+    let trimmed = raw
+        .trim()
+        .strip_prefix("async ")
+        .unwrap_or(raw.trim())
+        .trim();
+    let param = if let Some(rest) = trimmed.strip_prefix("function") {
+        let open = rest.find('(')?;
+        let close = rest[open + 1..].find(')')?;
+        rest[open + 1..open + 1 + close].split(',').next()?
+    } else {
+        let arrow_pos = trimmed.find("=>")?;
+        let lhs = trimmed[..arrow_pos].trim();
+        let inner = lhs
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(lhs);
+        inner.split(',').next()?
+    };
+    let p = param.trim();
+    if p.is_empty()
+        || p.contains(':')
+        || !p
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    {
+        return None;
+    }
+    Some(p)
 }
 
 /// What receiver lookup found and where its assumptions came from.
@@ -227,22 +390,116 @@ impl<'a> Lookup<'a> {
             let Some((path, _)) = self.view.defs.get(&file.module) else {
                 return;
             };
-            let item = json!({"path":path,"content_hash":file.hash,"name":name,"cause":reason,"start":offset});
+            let clean = clean_origin_name(name);
+            let item = json!({"path":path,"content_hash":file.hash,"name":clean,"cause":reason,"start":offset});
             if !info.origins.contains(&item) {
                 info.origins.push(item);
             }
         }
     }
 
+    /// Infer the element type for an unannotated callback parameter inside an inline
+    /// collection callback (`items.forEach(x => ...)`, `items.map(...)`, etc.) when the
+    /// enclosing collection's type is known.
+    ///
+    /// Args:
+    /// - `file`: File containing the inline callback scope.
+    /// - `scope`: Inline local scope (`<outer>.<local@N>`).
+    /// - `param`: Parameter identifier bound to `"?"` in `scope`.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// Concrete element types if the enclosing call is a typed collection callback, else `None`.
+    fn callback_element_types(
+        &mut self,
+        file: &'a File,
+        scope: &str,
+        param: &str,
+        depth: u8,
+    ) -> Option<Vec<String>> {
+        let (outer_scope, _) = scope.rsplit_once(".<local@")?;
+        let mut min_start = u32::MAX;
+        let mut max_end = 0_u32;
+        for s in &file.facts.sites {
+            if file.facts.scope_name(s.scope) == scope {
+                min_start = min_start.min(s.start);
+                max_end = max_end.max(s.end);
+            }
+        }
+        if min_start > max_end {
+            return None;
+        }
+        let call_site = file
+            .facts
+            .sites
+            .iter()
+            .filter(|s| {
+                s.kind == SiteKind::Call
+                    && file.facts.scope_name(s.scope) == outer_scope
+                    && s.start <= min_start
+                    && max_end <= s.end
+            })
+            .min_by_key(|s| s.end - s.start)?;
+        let (recv, method) = call_site.expr.rsplit_once('.')?;
+        if !matches!(
+            method,
+            "forEach" | "map" | "filter" | "find" | "some" | "every" | "flatMap" | "findIndex"
+        ) {
+            return None;
+        }
+        let cb_arg = call_site.args.first()?;
+        if first_callback_param(cb_arg) != Some(param) {
+            return None;
+        }
+        let mut out = vec![];
+        for container in self.infer(file, outer_scope, recv, depth + 1) {
+            out.extend(element(&container, None, true));
+        }
+        if out.is_empty() || out.iter().all(|t| t == UNKNOWN) {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// Invoke a resolved callable value (`__call__`, or `type[C]` construction) and substitute
+    /// any `Self` in its return type with `ty`.
+    ///
+    /// Args:
+    /// - `ty`: Candidate type of the callee expression.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// Resulting candidate return types from calling `ty`.
+    fn call_value(&mut self, ty: &str, depth: u8) -> Vec<String> {
+        if let Some((base, args)) = generic(ty)
+            && matches!(
+                self.view.library_name(base).unwrap_or(base),
+                "type" | "builtins.type" | "typing.Type" | "typing_extensions.Type"
+            )
+        {
+            return parts(args, '|').into_iter().map(str::to_owned).collect();
+        }
+        if let Some(method) = self.view.member(ty, "__call__") {
+            return self
+                .result(&method, true, depth + 1)
+                .into_iter()
+                .map(|r| substitute_self(&r, ty))
+                .collect();
+        }
+        unknown()
+    }
+
     /// Resolve the type produced by referencing or calling an indexed declaration `id`.
     ///
     /// Classes return `[id]` even when `!called` (allowing `cls = MyClass` aliases to stay
     /// visible); other non-getter units return `["?"]` when `!called` because referencing a
-    /// function does not invoke it. Recognizes single-decorator `@contextlib.contextmanager`
-    /// and `@contextlib.asynccontextmanager` (wrapping the yielded type in `ContextManager`).
+    /// function does not invoke it. Recognizes `@contextlib.contextmanager` and
+    /// `@contextlib.asynccontextmanager` (including alongside safe stacked decorators such as
+    /// `@staticmethod`/`@classmethod`, wrapping the yielded type in `ContextManager`).
     /// When `u.overloads` is non-empty, resolves return types from the overload signatures
-    /// rather than the implementation header. Records origins for unrecognized decorators,
-    /// missing return annotations, and imprecise (`Any`/`any`/`unknown`) returns.
+    /// (including `u` itself when `u.overload` is true for `.pyi` stub-only overloads).
+    /// Records origins for unrecognized decorators, missing return annotations, and imprecise
+    /// (`Any`/`any`/`unknown`/`object`) returns.
     ///
     /// Args:
     /// - `id`: Qualified declaration ID.
@@ -263,23 +520,32 @@ impl<'a> Lookup<'a> {
         if !called && u.kind != "get" {
             return unknown();
         }
-        if let [decorator] = u.decorators.as_slice() {
-            let id = self.view.resolve(file, parent(&u.name), decorator);
-            let context = match self.view.library_name(&id) {
-                Some("contextlib.contextmanager") => Some("typing.ContextManager"),
-                Some("contextlib.asynccontextmanager") => Some("typing.AsyncContextManager"),
-                _ => None,
-            };
-            if let Some(manager) = context {
-                return self
-                    .annotation(file, &u.name, &u.returns, depth + 1)
-                    .iter()
-                    .flat_map(|ty| element(ty, None, false))
-                    .map(|item| format!("{manager}[{item}]"))
-                    .collect();
+        let mut context_mgr = None;
+        let mut all_safe = true;
+        for raw in &u.decorators {
+            let resolved = self.view.resolve(file, parent(&u.name), raw);
+            match self.view.library_name(&resolved) {
+                Some("contextlib.contextmanager") => context_mgr = Some("typing.ContextManager"),
+                Some("contextlib.asynccontextmanager") => {
+                    context_mgr = Some("typing.AsyncContextManager")
+                }
+                _ if !self.view.preserves_decorator(file, u, raw) => {
+                    all_safe = false;
+                }
+                _ => {}
             }
         }
-        if !self.view.preserves_result(file, u) {
+        if let Some(manager) = context_mgr
+            && all_safe
+        {
+            return self
+                .annotation(file, &u.name, &u.returns, depth + 1)
+                .iter()
+                .flat_map(|ty| element(ty, None, false))
+                .map(|item| format!("{manager}[{item}]"))
+                .collect();
+        }
+        if !all_safe || (context_mgr.is_none() && !self.view.preserves_result(file, u)) {
             self.origin(file, &u.name, "unrecognized decorator", Some(u.start));
             return unknown();
         }
@@ -287,14 +553,22 @@ impl<'a> Lookup<'a> {
             self.origin(file, &u.name, "missing return annotation", Some(u.start));
             return unknown();
         }
-        let signatures = if u.overloads.is_empty() {
-            std::slice::from_ref(u)
+        let mut signatures: Vec<&Unit> = if u.overloads.is_empty() {
+            vec![u]
         } else {
-            &u.overloads
+            let mut list: Vec<&Unit> = u.overloads.iter().collect();
+            if u.overload && !u.returns.is_empty() {
+                list.push(u);
+            }
+            list
         };
+        if signatures.is_empty() {
+            signatures.push(u);
+        }
         let mut out = vec![];
         for signature in signatures {
-            if matches!(last(&signature.returns), "Any" | "any" | "unknown") {
+            let annotated = self.annotation(file, &u.name, &signature.returns, depth + 1);
+            if annotated.iter().any(|t| contains_top_type(t)) {
                 self.origin(
                     file,
                     &u.name,
@@ -302,7 +576,7 @@ impl<'a> Lookup<'a> {
                     Some(signature.start),
                 );
             }
-            out.extend(self.annotation(file, &u.name, &signature.returns, depth + 1));
+            out.extend(annotated);
         }
         out
     }
@@ -378,29 +652,69 @@ impl<'a> Lookup<'a> {
     /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal yields `[]`.
     fn infer_uncached(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         self.remaining -= 1;
-        let text = ungroup(expr.trim()).trim_end_matches(['?', '!']);
+        let raw = ungroup(expr.trim());
+        if raw == "tuple[]" {
+            return vec!["tuple[]".into()];
+        }
+        let is_rs = self
+            .view
+            .defs
+            .get(&f.module)
+            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        if let Some(inner) = raw.strip_suffix('?') {
+            let results = self.infer(f, scope, inner.trim(), depth + 1);
+            if is_rs {
+                return results
+                    .into_iter()
+                    .flat_map(|ty| {
+                        if let Some((base, _)) = generic(&ty)
+                            && matches!(last(base), "Result" | "Option")
+                        {
+                            element(&ty, Some(0), false)
+                        } else if matches!(ty.as_str(), UNKNOWN | BUDGET) {
+                            vec![ty]
+                        } else {
+                            unknown()
+                        }
+                    })
+                    .collect();
+            }
+            return results;
+        }
+        let text = raw.trim_end_matches('!');
         let e = text.strip_prefix("new ").unwrap_or(text).trim();
         if let Some(inner) = e.strip_prefix("await ") {
             return self
                 .infer(f, scope, inner, depth + 1)
                 .into_iter()
-                .map(|ty| {
+                .flat_map(|ty| {
                     if let Some((base, arg)) = generic(&ty)
                         && matches!(last(base), "Promise" | "Awaitable" | "Coroutine")
                     {
-                        return parts(arg, ',').last().unwrap_or(&UNKNOWN).to_string();
+                        let ret = parts(arg, ',').last().copied().unwrap_or(UNKNOWN);
+                        return parts(ret, '|').into_iter().map(str::to_owned).collect();
                     }
-                    ty
+                    vec![ty]
                 })
                 .collect();
         }
-        if e == "super()" || e == "super" {
+        if let Some(inner) = e.strip_suffix(".await") {
             return self
-                .view
-                .bases
-                .get(&join(&f.module, parent(scope)))
-                .cloned()
-                .unwrap_or_else(unknown);
+                .infer(f, scope, inner.trim(), depth + 1)
+                .into_iter()
+                .flat_map(|ty| {
+                    if let Some((base, arg)) = generic(&ty)
+                        && matches!(last(base), "Future" | "IntoFuture")
+                    {
+                        let inner = arg.strip_prefix("Output=").unwrap_or(arg);
+                        return parts(inner, '|').into_iter().map(str::to_owned).collect();
+                    }
+                    vec![ty]
+                })
+                .collect();
+        }
+        if let Some(supers) = self.view.super_candidates(f, scope, e) {
+            return supers;
         }
         if let Some((inner, index)) = e.rsplit_once('#')
             && (index.parse::<usize>().is_ok() || matches!(index, "iter" | "aiter"))
@@ -449,22 +763,31 @@ impl<'a> Lookup<'a> {
                     let (origin, expr) = x.split_once('\0').unwrap_or((parent(key), x));
                     out.extend(self.infer(f, origin, expr, depth + 1));
                 } else {
-                    if matches!(last(value), "Any" | "any" | "unknown" | "?") {
+                    let resolved = self.annotation(f, parent(key), value, depth + 1);
+                    if resolved.iter().any(|t| contains_top_type(t)) {
                         self.origin(f, key, "missing or imprecise annotation", None);
                     }
-                    out.extend(self.annotation(f, parent(key), value, depth + 1));
+                    out.extend(resolved);
                 }
             }
             self.active.pop();
             return out;
         }
         if let Some(("", values)) = suffix(e, '[', ']') {
-            return parts(values, ',')
+            if values.is_empty() {
+                return vec!["list[?]".into()];
+            }
+            let out: Vec<String> = parts(values, ',')
                 .into_iter()
                 .filter(|item| !item.is_empty())
                 .flat_map(|item| self.infer(f, scope, item, depth + 1))
                 .map(|item| format!("list[{item}]"))
                 .collect();
+            return if out.is_empty() {
+                vec!["list[?]".into()]
+            } else {
+                out
+            };
         }
         if let Some((seq, index)) = suffix(e, '[', ']') {
             return self
@@ -525,7 +848,18 @@ impl<'a> Lookup<'a> {
             return out;
         }
         if self.view.defs.contains_key(&resolved) {
-            return self.result(&resolved, call.is_some(), depth);
+            let decl_class = self.view.declaring_type(&resolved);
+            return self
+                .result(&resolved, call.is_some(), depth)
+                .into_iter()
+                .map(|ty| {
+                    if self.view.bases.contains_key(decl_class) {
+                        substitute_self(&ty, decl_class)
+                    } else {
+                        ty
+                    }
+                })
+                .collect();
         }
         // Resolve an imported module global or class attribute (e.g. `from app.ui import console`).
         if let Some((path, i)) = self.view.defs.get(parent(&resolved)) {
@@ -540,11 +874,7 @@ impl<'a> Lookup<'a> {
                 }
                 let mut out = vec![];
                 for k in candidate_types {
-                    if let Some(method) = self.view.member(&k, "__call__") {
-                        out.extend(self.result(&method, true, depth + 1));
-                    } else {
-                        out.push(UNKNOWN.into());
-                    }
+                    out.extend(self.call_value(&k, depth));
                 }
                 return out;
             }
@@ -560,31 +890,35 @@ impl<'a> Lookup<'a> {
         if call.is_some() && self.view.binding(f, scope, name).is_some() {
             let mut out = vec![];
             for k in self.infer(f, scope, name, depth + 1) {
-                if let Some(method) = self.view.member(&k, "__call__") {
-                    out.extend(self.result(&method, true, depth + 1));
-                } else {
-                    out.push(UNKNOWN.into());
-                }
+                out.extend(self.call_value(&k, depth));
             }
             return out;
         }
-        if let Some((recv, member)) = name.rsplit_once('.') {
-            let m = member.trim();
+        if let Some((recv, raw_member)) = name.rsplit_once('.') {
+            let trimmed_member = raw_member.trim();
+            let m = if call.is_some() && trimmed_member.ends_with('>') {
+                generic(trimmed_member)
+                    .map_or(trimmed_member, |p| p.0)
+                    .trim_end_matches('.')
+            } else {
+                trimmed_member
+            };
+            let call_args: Vec<&str> = call.map(|(_, args)| parts(args, ',')).unwrap_or_default();
             let mut out = vec![];
             for k in self.infer(f, scope, recv, depth + 1) {
                 if k == BUDGET {
                     out.push(k);
                     continue;
                 }
-                if let Some(id) = self.view.member(&k, m) {
+                if let Some(id) = self.view.readable_member(&k, m) {
+                    let is_getter = self.view.unit(&id).is_some_and(|u| u.kind == "get");
                     for ty in self.result(&id, call.is_some(), depth) {
-                        out.push(
-                            if matches!(ty.as_str(), "typing.Self" | "typing_extensions.Self") {
-                                k.clone()
-                            } else {
-                                ty
-                            },
-                        );
+                        let resolved = substitute_self(&ty, &k);
+                        if call.is_some() && is_getter {
+                            out.extend(self.call_value(&resolved, depth));
+                        } else {
+                            out.push(resolved);
+                        }
                     }
                 } else if call.is_some()
                     && let Some((base, args)) = generic(&k)
@@ -609,18 +943,57 @@ impl<'a> Lookup<'a> {
                     );
                 } else if let Some((base, args)) = generic(&k)
                     && call.is_some()
-                    && matches!(last(base), "dict" | "Dict" | "Mapping" | "MutableMapping")
+                    && matches!(
+                        last(base),
+                        "dict"
+                            | "Dict"
+                            | "Mapping"
+                            | "MutableMapping"
+                            | "Map"
+                            | "ReadonlyMap"
+                            | "defaultdict"
+                            | "OrderedDict"
+                    )
                 {
                     let p = parts(args, ',');
                     let key = p.first().unwrap_or(&UNKNOWN);
                     let val = p.get(1).unwrap_or(&UNKNOWN);
-                    out.push(match m {
-                        "keys" => format!("Iterable[{key}]"),
-                        "values" => format!("Iterable[{val}]"),
-                        "items" => format!("Iterable[tuple[{key},{val}]]"),
-                        "get" => val.to_string(),
-                        _ => UNKNOWN.into(),
-                    });
+                    match m {
+                        "keys" => out.push(format!("Iterable[{key}]")),
+                        "values" => out.push(format!("Iterable[{val}]")),
+                        "items" | "entries" => out.push(format!("Iterable[tuple[{key},{val}]]")),
+                        "get" => {
+                            out.extend(parts(val, '|').into_iter().map(str::to_owned));
+                            let default_expr = call_args
+                                .iter()
+                                .find_map(|a| {
+                                    transfers::split_kwarg(a)
+                                        .filter(|(k_name, _)| *k_name == "default")
+                                        .map(|(_, v)| v)
+                                })
+                                .or_else(|| {
+                                    call_args.get(1).copied().filter(|a| {
+                                        !a.is_empty() && transfers::split_kwarg(a).is_none()
+                                    })
+                                });
+                            if let Some(default_arg) = default_expr {
+                                out.extend(self.infer(f, scope, default_arg, depth + 1));
+                            }
+                        }
+                        _ => out.push(UNKNOWN.into()),
+                    }
+                } else if let Some((base, _)) = generic(&k)
+                    && call.is_some()
+                    && matches!(last(base), "Option" | "Result")
+                    && matches!(m, "unwrap" | "expect" | "unwrap_or")
+                {
+                    out.extend(element(&k, Some(0), false));
+                    if m == "unwrap_or"
+                        && let Some(default_arg) = call_args.first()
+                        && !default_arg.is_empty()
+                    {
+                        out.extend(self.infer(f, scope, default_arg, depth + 1));
+                    }
                 } else {
                     let field = self.view.ancestors(&k).iter().find_map(|owner| {
                         let (path, i) = self.view.defs.get(owner)?;
@@ -632,14 +1005,27 @@ impl<'a> Lookup<'a> {
                             .then_some((file, class))
                     });
                     if let Some((file, class)) = field {
+                        let mut resolved_field = vec![];
                         for ty in self.infer(file, class, m, depth + 1) {
                             if !self.view.defs.contains_key(&ty)
                                 && f.facts.type_bounds.contains_key(&join(scope, last(&ty)))
                             {
-                                out.extend(self.annotation(f, scope, last(&ty), depth + 1));
+                                resolved_field.extend(self.annotation(
+                                    f,
+                                    scope,
+                                    last(&ty),
+                                    depth + 1,
+                                ));
                             } else {
-                                out.push(ty);
+                                resolved_field.push(substitute_self(&ty, &k));
                             }
+                        }
+                        if call.is_some() {
+                            for ft in resolved_field {
+                                out.extend(self.call_value(&ft, depth));
+                            }
+                        } else {
+                            out.extend(resolved_field);
                         }
                     } else {
                         out.push(UNKNOWN.into())
@@ -677,9 +1063,22 @@ impl<'a> Lookup<'a> {
             return vec![BUDGET.into()];
         }
         self.remaining -= 1;
-        let ty = ungroup(text.trim().trim_matches(['\'', '"']));
+        let raw_ty = ungroup(text.trim());
+        if raw_ty.contains('|') {
+            let items = parts(raw_ty, '|');
+            if items.len() > 1 {
+                return items
+                    .iter()
+                    .flat_map(|item| self.annotation(f, scope, item, depth + 1))
+                    .collect();
+            }
+        }
+        let ty = ungroup(raw_ty.trim_matches(['\'', '"']));
         if ty.is_empty() || ty == UNKNOWN {
             return unknown();
+        }
+        if ty == "tuple[]" {
+            return vec!["tuple[]".into()];
         }
         if ty.contains('|') {
             let items = parts(ty, '|');
@@ -696,7 +1095,15 @@ impl<'a> Lookup<'a> {
                 self.view.resolve(f, scope, class.trim())
             )];
         }
-        if let Some(item) = ty.strip_suffix("[]") {
+        let is_rs = self
+            .view
+            .defs
+            .get(&f.module)
+            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        if !is_rs
+            && let Some(item) = ty.strip_suffix("[]")
+            && !item.is_empty()
+        {
             return vec![format!(
                 "Array[{}]",
                 self.annotation(f, scope, item, depth + 1).join("|")
@@ -708,6 +1115,39 @@ impl<'a> Lookup<'a> {
             match last(&name) {
                 "Optional" | "Annotated" | "Final" | "ClassVar" | "Required" | "NotRequired" => {
                     return self.annotation(f, scope, items[0], depth + 1);
+                }
+                "Readonly" | "Partial" if !self.view.bases.contains_key(&name) => {
+                    return self.annotation(f, scope, items[0], depth + 1);
+                }
+                "NonNullable" if !self.view.bases.contains_key(&name) => {
+                    let filtered: Vec<String> = self
+                        .annotation(f, scope, items[0], depth + 1)
+                        .into_iter()
+                        .filter(|t| {
+                            !matches!(t.as_str(), "null" | "undefined" | "None" | "NoneType")
+                        })
+                        .collect();
+                    return if filtered.is_empty() {
+                        unknown()
+                    } else {
+                        filtered
+                    };
+                }
+                "Awaited" if !self.view.bases.contains_key(&name) => {
+                    return self
+                        .annotation(f, scope, items[0], depth + 1)
+                        .into_iter()
+                        .flat_map(|t| {
+                            if let Some((b, arg)) = generic(&t)
+                                && matches!(last(b), "Promise" | "Awaitable" | "Coroutine")
+                            {
+                                let ret = parts(arg, ',').last().copied().unwrap_or(UNKNOWN);
+                                parts(ret, '|').into_iter().map(str::to_owned).collect()
+                            } else {
+                                vec![t]
+                            }
+                        })
+                        .collect();
                 }
                 "Union" => {
                     return items
@@ -749,14 +1189,91 @@ impl<'a> Lookup<'a> {
 }
 
 impl View {
+    /// Check whether a single decorator spelling on `u` preserves `u`'s declared return type.
+    ///
+    /// Args:
+    /// - `f`: File defining the decorated declaration.
+    /// - `u`: Unit carrying written decorator spellings.
+    /// - `raw`: One raw decorator spelling from `u.decorators`.
+    ///
+    /// Returns:
+    /// True when `raw` is a known identity/metadata decorator or trusted callable-preserving wrapper.
+    fn preserves_decorator(&self, f: &File, u: &Unit, raw: &str) -> bool {
+        let name = self.resolve(f, parent(&u.name), raw);
+        if matches!(
+            name.as_str(),
+            "property"
+                | "staticmethod"
+                | "classmethod"
+                | "builtins.property"
+                | "builtins.staticmethod"
+                | "builtins.classmethod"
+                | "typing.overload"
+                | "typing.override"
+                | "typing_extensions.override"
+                | "typing.final"
+                | "typing_extensions.final"
+                | "abc.abstractmethod"
+                | "functools.lru_cache"
+                | "functools.cache"
+                | "functools.cached_property"
+        ) || matches!(last(raw), "setter" | "deleter" | "getter")
+            || self.preserving_decorators.contains(&name)
+        {
+            return true;
+        }
+        let Some((dec_path, _)) = self.defs.get(&name) else {
+            return false;
+        };
+        let dec_file = &self.files[dec_path];
+        let Some(d) = self.unit(&name) else {
+            return false;
+        };
+        let Some((_, ty)) = d.params.first() else {
+            return false;
+        };
+        if *ty != d.returns {
+            return false;
+        }
+        let bound_opt = dec_file
+            .facts
+            .type_bounds
+            .get(&join(&d.name, ty))
+            .or_else(|| dec_file.facts.type_bounds.get(ty));
+        if bound_opt.is_some_and(|t| t.contains("Callable")) {
+            return true;
+        }
+        if let Some((base, args)) = generic(ty)
+            && last(base) == "Callable"
+        {
+            let items = parts(args, ',');
+            let Some(&ret) = items.last() else {
+                return false;
+            };
+            let ret_is_var = dec_file.facts.type_bounds.contains_key(&join(&d.name, ret))
+                || dec_file.facts.type_bounds.contains_key(ret);
+            if ret_is_var {
+                return true;
+            }
+            let declared_ret = self.declared(dec_file, parent(&d.name), ret);
+            if declared_ret.iter().any(|t| contains_top_type(t)) {
+                return false;
+            }
+            return !u.returns.is_empty()
+                && declared_ret == self.declared(f, parent(&u.name), &u.returns);
+        }
+        false
+    }
+
     /// Check whether every decorator on `u` is trusted to preserve its declared return type.
     ///
     /// Accepts built-in/stdlib non-transforming decorators (`property`, `staticmethod`,
-    /// `classmethod`, `overload`, `override`, `abstractmethod`, `lru_cache`, `cache`,
+    /// `classmethod`, `overload`, `override`, `final`, `abstractmethod`, `lru_cache`, `cache`,
     /// `cached_property`, `.setter`/`.deleter`/`.getter`), user-configured
     /// `View::preserving_decorators`, and indexed project decorators whose first parameter
-    /// annotation string equals their return annotation string and names `Callable` (or a
-    /// module-level `TypeVar` bounded by a `Callable` type).
+    /// annotation equals their return annotation via a `Callable`-bounded `TypeVar` or
+    /// `Callable[P, R]` with a `TypeVar` or matching concrete return type (never untyped
+    /// `Callable[..., Any] -> Callable[..., Any]`).
     ///
     /// Args:
     /// - `f`: File defining the decorated declaration.
@@ -765,37 +1282,9 @@ impl View {
     /// Returns:
     /// True when every decorator on `u` is trusted to leave `u.returns` valid.
     fn preserves_result(&self, f: &File, u: &Unit) -> bool {
-        u.decorators.iter().all(|raw| {
-            let name = self.resolve(f, parent(&u.name), raw);
-            if matches!(
-                name.as_str(),
-                "property"
-                    | "staticmethod"
-                    | "classmethod"
-                    | "typing.overload"
-                    | "typing.override"
-                    | "typing_extensions.override"
-                    | "abc.abstractmethod"
-                    | "functools.lru_cache"
-                    | "functools.cache"
-                    | "functools.cached_property"
-            ) || matches!(last(raw), "setter" | "deleter" | "getter")
-                || self.preserving_decorators.contains(&name)
-            {
-                return true;
-            }
-            self.unit(&name).is_some_and(|d| {
-                d.params.first().is_some_and(|(_, ty)| {
-                    *ty == d.returns
-                        && (ty.contains("Callable")
-                            || self.files[&self.defs[&name].0]
-                                .facts
-                                .type_bounds
-                                .get(ty)
-                                .is_some_and(|t| t.contains("Callable")))
-                })
-            })
-        })
+        u.decorators
+            .iter()
+            .all(|raw| self.preserves_decorator(f, u, raw))
     }
 
     /// Resolve a standalone annotation with a fresh budget and no diagnostics.
@@ -890,6 +1379,33 @@ impl View {
         };
         info.types = lookup.infer(f, scope, expr, 0);
         info
+    }
+
+    /// Infer the element type of an unannotated TypeScript callback parameter when the
+    /// enclosing collection call (`items.forEach(x => ...)` / `items.map(...)`) has known elements.
+    ///
+    /// Args:
+    /// - `f`: File containing the callback parameter.
+    /// - `scope`: Enclosing `<local@N>` scope of the callback parameter.
+    /// - `param`: Parameter identifier name.
+    ///
+    /// Returns:
+    /// Element candidate types when the enclosing container has resolved element types, else `None`.
+    pub(super) fn ts_callback_element_types(
+        &self,
+        f: &File,
+        scope: &str,
+        param: &str,
+    ) -> Option<Vec<String>> {
+        let mut lookup = Lookup {
+            view: self,
+            remaining: 128,
+            active: Vec::new(),
+            cycled: false,
+            evidence: None,
+            cache: None,
+        };
+        lookup.callback_element_types(f, scope, param, 0)
     }
 }
 

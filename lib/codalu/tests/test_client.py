@@ -209,12 +209,14 @@ class ClientTests(unittest.TestCase):
                 "def task(): pass\ndef run(): task()",
                 "def task(): return 3\ndef run(): task()",
                 "task",
+                "app.run",
             ),
             (
                 "app.py",
                 "def f(): pass\ndef apply(f): f()",
                 "def f(): return 3\ndef apply(f): f()",
                 "f",
+                "app.apply",
             ),
             (
                 "app.py",
@@ -222,16 +224,18 @@ class ClientTests(unittest.TestCase):
                 "from threading import Thread\nclass Task(Thread):\n    def run(self): pass"
                 "\ndef dispatch(t:Task): t.start()",
                 "Task.run",
+                "app.dispatch",
             ),
             (
                 "app.ts",
                 "class Ball { draw() {} }",
                 "class Ball { draw() {} }\nfunction use(b:Ball) { b.draw() }",
                 "Ball.draw",
+                "app.use",
             ),
-            ("app.ts", "function save() {}", "function save() { return 1 } save()", "save"),
+            ("app.ts", "function save() {}", "function save() { return 1 } save()", "save", None),
         ]
-        for index, (path, before, after, target) in enumerate(cases):
+        for index, (path, before, after, target, owner) in enumerate(cases):
             with self.subTest(index=index):
                 root = self.root / str(index)
                 root.mkdir()
@@ -243,6 +247,13 @@ class ClientTests(unittest.TestCase):
                 if target == "f":
                     self.assertEqual(expected["counts"], {"unknown": 1})
                 expected.pop("query_us")
+                expected_changes = self.call("changes", old=base, new=overlay)
+                expected_changes.pop("query_us")
+                expected_callees = (
+                    self.call("callees", view=overlay, target=owner) if owner else None
+                )
+                if expected_callees is not None:
+                    expected_callees.pop("query_us")
                 (root / path).write_text(after)
                 with codalu.Worker(BINARY) as restarted:
                     for client, view in [
@@ -253,25 +264,49 @@ class ClientTests(unittest.TestCase):
                         actual = client.call("impact", view=view, targets=[target])
                         actual.pop("query_us")
                         self.assertEqual(actual, expected)
+                        if owner:
+                            callees = client.call("callees", view=view, target=owner)
+                            callees.pop("query_us")
+                            self.assertEqual(callees, expected_callees)
+                        base_view = base if client is self.worker else None
+                        if base_view is not None:
+                            changes = client.call("changes", old=base_view, new=view)
+                            changes.pop("query_us")
+                            self.assertEqual(changes, expected_changes)
 
     def test_incomplete_edits(self):
-        """Every prefix of these sample files must yield an outline or an explicit gap."""
+        """Prefixes stay valid, malformed ones emit gaps, and full files outline cleanly."""
         base = self.call("open", root=str(self.root))["view"]
-        for path, text in {
-            "x.py": "class Tree:\n    def draw(self): return self.枝.draw('🍃')",
-            "x.ts": "class Tree { draw() { this.枝.draw('🍃'); } }",
-            "x.tsx": "function Tree() { return <Branch label='🍃'/> }",
-            "x.rs": 'fn draw(x: &Tree) { assert!(x.枝.draw("🍃")); }',
-            "x.yaml": "tree:\n  _target_: garden.Tree\n  title: 🍃",
-            "x.json": '{"tree":"garden.Tree", "title":"🍃"}',
-            "x.xml": '<tree class="garden.Tree">🍃</tree>',
-        }.items():
+        samples = {
+            "x.py": (
+                "class Tree:\n    def draw(self): return self.枝.draw('🍃')",
+                {"", "Tree", "Tree.draw"},
+            ),
+            "x.ts": (
+                "class Tree { draw() { this.枝.draw('🍃'); } }",
+                {"", "Tree", "Tree.draw"},
+            ),
+            "x.tsx": ("function Tree() { return <Branch label='🍃'/> }", {"", "Tree"}),
+            "x.rs": ('fn draw(x: &Tree) { assert!(x.枝.draw("🍃")); }', {"", "draw"}),
+            "x.yaml": ("tree:\n  _target_: garden.Tree\n  title: 🍃", {""}),
+            "x.json": ('{"tree":"garden.Tree", "title":"🍃"}', {""}),
+            "x.xml": ('<tree class="garden.Tree">🍃</tree>', {""}),
+        }
+        for path, (text, final_units) in samples.items():
+            saw_gap = False
             for n in range(len(text) + 1):
                 snapshot = self.call("view", base=base, files={path: text[:n]})
                 view = snapshot["view"]
                 outline = self.call("outline", view=view, path=path)
-                self.assertTrue(outline["units"] or outline["coverage_gaps"])
+                names = {u["name"] for u in outline["units"]}
+                self.assertIn("", names)
+                if outline["coverage_gaps"]:
+                    saw_gap = True
+                if n == len(text):
+                    self.assertEqual(outline["coverage_gaps"], [], (path, outline))
+                    self.assertEqual(names, final_units, (path, outline))
                 self.call("release", view=view)
+            self.assertTrue(saw_gap, f"expected at least one incomplete-prefix gap for {path}")
 
     def test_wildcard_gap(self):
         """Report a coverage gap when a module uses an unresolvable wildcard import."""

@@ -7,7 +7,7 @@
 //! (unless proven to resolve to a pure-Python definition) so a reviewer can verify
 //! whether the extension module is actually loaded there.
 
-use super::{Map, SiteKind, View, join, last};
+use super::{Map, Set, SiteKind, View, join, last, unscoped};
 use crate::{PythonExport, PythonOperation};
 use std::borrow::Cow;
 
@@ -20,6 +20,10 @@ use std::borrow::Cow;
 pub(super) struct PythonNames {
     /// Exported spelling or alias basename to the candidate [`PythonExport`] metadata entries.
     names: Map<String, Vec<PythonExport>>,
+    /// Unscoped qualified alias paths (e.g. `ext.exported_name`) targeting this native export.
+    aliased_qualified: Set<String>,
+    /// Python class names exported by this target or its owning `#[pyclass]`.
+    class_names: Set<String>,
 }
 
 impl View {
@@ -112,6 +116,12 @@ impl View {
     pub(super) fn python_names(&self, id: &str, other: &Self) -> PythonNames {
         let mut result = PythonNames::default();
         let mut add = |export: PythonExport| {
+            if matches!(
+                export.operation,
+                PythonOperation::Class | PythonOperation::Constructor
+            ) {
+                result.class_names.insert(export.name.clone());
+            }
             let entries = result.names.entry(export.name.clone()).or_default();
             if entries.contains(&export) {
                 return;
@@ -120,11 +130,10 @@ impl View {
             for (dest, aliases) in self.spellings.iter() {
                 if last(dest) == export.name {
                     for alias in aliases {
-                        result
-                            .names
-                            .entry(alias.clone())
-                            .or_default()
-                            .push(export.clone());
+                        let alias_entries = result.names.entry(alias.clone()).or_default();
+                        if !alias_entries.contains(&export) {
+                            alias_entries.push(export.clone());
+                        }
                     }
                 }
             }
@@ -140,11 +149,44 @@ impl View {
                 }
             }
         }
+        for view in [self, other] {
+            for alias_key in view.aliases.keys() {
+                if view.expand(alias_key) == id {
+                    result
+                        .aliased_qualified
+                        .insert(unscoped(alias_key).to_owned());
+                    result.aliased_qualified.insert(alias_key.clone());
+                    if let Some(export) = view.python_export(id).map(Cow::into_owned) {
+                        let alias_entries =
+                            result.names.entry(last(alias_key).to_owned()).or_default();
+                        if !alias_entries.contains(&export) {
+                            alias_entries.push(export);
+                        }
+                    }
+                }
+            }
+        }
         result
     }
 }
 
 impl PythonNames {
+    /// Return exported Python class names associated with this target (class, constructor, or `__call__`).
+    ///
+    /// Returns:
+    /// Borrowed set of Python class names exported for this native target.
+    pub(super) fn class_names(&self) -> &Set<String> {
+        &self.class_names
+    }
+
+    /// Return all exported spellings and alias basenames tracked for this native target.
+    ///
+    /// Returns:
+    /// Iterator over Python spellings and alias names.
+    pub(super) fn spellings(&self) -> impl Iterator<Item = &str> + '_ {
+        self.names.keys().map(String::as_str)
+    }
+
     /// Return the exported spellings to search in `path`, if this target is a Python export
     /// and `path` is a Python or configuration file (`.py`, `.pyi`, `.yaml`, `.yml`, `.json`, `.xml`).
     ///
@@ -196,7 +238,11 @@ impl PythonNames {
             // matched via an alias spelling rather than `export.name` itself, require the
             // site's own import resolution to point at `export.name` (or be ambiguous `"?"`)
             // so unrelated uses of that alias name in other files are not flagged.
-            if spelling != export.name && last(direct) != export.name && direct != "?" {
+            if spelling != export.name
+                && last(direct) != export.name
+                && direct != "?"
+                && !self.aliased_qualified.contains(direct)
+            {
                 continue;
             }
             let operation = match (export.operation, kind) {
@@ -204,6 +250,7 @@ impl PythonNames {
                 (PythonOperation::Class | PythonOperation::Constructor, SiteKind::Call) => {
                     SiteKind::Construct
                 }
+                (PythonOperation::Constructor, SiteKind::Reference) => SiteKind::Select,
                 (PythonOperation::Constructor, _) => continue,
                 (PythonOperation::Getter, SiteKind::Read)
                 | (PythonOperation::Setter, SiteKind::Write) => kind,
