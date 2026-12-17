@@ -732,12 +732,17 @@ def tables(items: list[Table]): return [lambda row: c.render(row) for c in items
 """,
         }
         target = "renderers.Chart.render"
-        result = self.edit(files, "renderers.py", "str(row)", "repr(row)", target)
-        # A default captures a value, but a caller can still supply a different c.
+        table = "renderers.Table.render"
+        result = self.edit(files, "renderers.py", "str(row)", "repr(row)", target, table)
+        # Default captures Chart (reaches), while a caller could still supply Table (unknown).
         (chart,) = result.sites(target, owner="app.charts", kind="call")
-        self.assertIn(chart["answer"], {"unknown", "reaches"})
+        self.assertEqual(chart["answer"], "reaches")
         self.assertEqual(
             result.answers(target, owner="app.tables", kind="call"), {"app.tables": "ruled_out"}
+        )
+        self.assertEqual(
+            result.answers(table, kind="call"),
+            {"app.charts": "unknown", "app.tables": "reaches"},
         )
 
     def test_decorated_class(self):
@@ -907,3 +912,225 @@ def initialize(): return configure(debug=Plain())
                 result.answers(target, old=old, expression="render.label"),
                 {"engine.configure": "covered"},
             )
+
+    def test_three_level_nonlocal_and_order(self):
+        """Three-level nonlocal resolves to the declaring outer function even when written after."""
+        files = {
+            "shapes.py": """class Circle:
+    def draw(self): return 1
+class Square:
+    def draw(self): return 2
+""",
+            "app.py": """from shapes import Circle, Square
+def outer_late():
+    def mid():
+        def inner():
+            nonlocal x
+            x = Circle()
+        inner()
+    x = Square()
+    mid()
+    return x.draw()
+def outer_passthrough():
+    def mid():
+        nonlocal x
+        def inner():
+            nonlocal x
+            x = Circle()
+        inner()
+    x = Square()
+    mid()
+    return x.draw()
+def outer_walrus(items: list[Circle]):
+    def mid():
+        def inner():
+            nonlocal x
+            return [x for item in items if (x := item)]
+        inner()
+    x = Square()
+    mid()
+    return x.draw()
+""",
+        }
+        circle, square = "shapes.Circle.draw", "shapes.Square.draw"
+        result = self.edit(files, "shapes.py", "return 1", "return 10", circle, square)
+        self.assertEqual(
+            result.answers(circle, kind="call"),
+            {
+                "app.outer_late": "reaches",
+                "app.outer_passthrough": "reaches",
+                "app.outer_walrus": "reaches",
+            },
+        )
+        self.assertEqual(
+            result.answers(square, kind="call"),
+            {
+                "app.outer_late": "reaches",
+                "app.outer_passthrough": "reaches",
+                "app.outer_walrus": "reaches",
+            },
+        )
+
+    def test_property_decorators_and_custom_setter_suffix(self):
+        """Cached properties and functional setters act as accessors; custom .setter does not."""
+        files = {
+            "base.py": """class BaseProp:
+    @property
+    def item(self) -> int: return 1
+""",
+            "shapes.py": """class Circle:
+    def draw(self): return 1
+""",
+            "app.py": """from builtins import property as prop
+import functools as ft
+from functools import cached_property as cp
+from typing import Protocol
+from base import BaseProp
+from shapes import Circle
+
+class HasItem(Protocol):
+    @property
+    def item(self) -> Circle: ...
+
+class CachedDirect:
+    @ft.cached_property
+    def item(self) -> Circle: return Circle()
+
+class CachedAlias:
+    @cp
+    def item(self) -> Circle: return Circle()
+
+class AliasedProp:
+    @prop
+    def item(self) -> Circle: return Circle()
+
+class FunctionalBox:
+    def _get(self) -> Circle: return Circle()
+    item = prop(_get)
+    @item.setter
+    def item(self, value: Circle): pass
+
+class SubProp(BaseProp):
+    @BaseProp.item.setter
+    def item(self, value: int): pass
+
+class Router:
+    def setter(self, fn): return fn
+
+router = Router()
+
+class App:
+    @router.setter
+    def handle(self): return 1
+    @router.setter
+    def setter(self): return 2
+
+def read_cached(a: CachedDirect, b: CachedAlias):
+    return a.item.draw(), b.item.draw()
+
+def read_proto(h: HasItem):
+    return h.item
+
+def write_func(f: FunctionalBox):
+    f.item = Circle()
+
+def write_sub(s: SubProp):
+    s.item = 2
+
+def run_app(a: App):
+    return a.handle(), a.setter()
+""",
+        }
+        result = self.edit(
+            files,
+            "shapes.py",
+            "return 1",
+            "return 2",
+            "shapes.Circle.draw",
+            "app.FunctionalBox.item",
+            "app.SubProp.item",
+            "app.App.handle",
+            "app.App.setter",
+        )
+        self.assertEqual(
+            result.answers("shapes.Circle.draw", kind="call"),
+            {"app.read_cached": "reaches"},
+        )
+        self.assertEqual(
+            len(result.sites("shapes.Circle.draw", owner="app.read_cached", kind="call")),
+            2,
+        )
+        self.assertEqual(
+            result.answers("app.FunctionalBox.item", kind="write"),
+            {"app.write_func": "reaches", "app.write_sub": "ruled_out"},
+        )
+        self.assertEqual(
+            result.answers("app.SubProp.item", kind="write"),
+            {"app.write_func": "ruled_out", "app.write_sub": "reaches"},
+        )
+        self.assertEqual(
+            result.answers("app.App.handle", kind="call"),
+            {"app.run_app": "reaches"},
+        )
+        self.assertEqual(
+            result.answers("app.App.setter", kind="call"),
+            {"app.run_app": "reaches"},
+        )
+        item_obligations = {
+            (o["implementation"], o["declaration"])
+            for o in result.bindings[False]["obligations"]
+            if o["declaration"] == "app.HasItem.item"
+        }
+        self.assertEqual(
+            item_obligations,
+            {
+                ("app.CachedDirect.item", "app.HasItem.item"),
+                ("app.CachedAlias.item", "app.HasItem.item"),
+                ("app.AliasedProp.item", "app.HasItem.item"),
+                ("base.BaseProp.item", "app.HasItem.item"),
+            },
+        )
+
+    def test_dynamic_lookup_patch_object_and_operator_helpers(self):
+        """Aliased/kwarg patch.object and operator methodcaller/attrgetter record lookups."""
+        files = {
+            "shapes.py": """class Circle:
+    title = "circle"
+    def draw(self): return 1
+""",
+            "app.py": """import operator as op
+from operator import attrgetter as ag, methodcaller as mc
+from unittest.mock import patch as p
+from shapes import Circle
+
+def static_lookups(c: Circle, key: str):
+    with p.object(Circle, "draw"):
+        pass
+    with p.object(Circle, attribute="draw"):
+        pass
+    op.methodcaller("draw")(c)
+    mc("draw")(c)
+    ag("title")(c)
+    op.attrgetter("nested.draw")(c)
+
+def dynamic_lookups(c: Circle, attr_name: str):
+    with p.object(Circle, attr_name):
+        pass
+    with p.object(Circle, attribute=attr_name):
+        pass
+    mc(attr_name)(c)
+    ag(attr_name)(c)
+""",
+        }
+        result = self.edit(files, "shapes.py", "return 1", "return 2", "shapes.Circle.draw")
+        lookups = result.sites("shapes.Circle.draw", owner="app.static_lookups", kind="lookup")
+        self.assertEqual(len(lookups), 5)
+        self.assertTrue(all(s["answer"] == "unknown" for s in lookups))
+        dyn_lints = [
+            d for d in result.lint["diagnostics"] if d["kind"] == "dynamic_lookup"
+        ]
+        self.assertEqual(len(dyn_lints), 4)
+        static_start = files["app.py"].index("def static_lookups")
+        dyn_start = files["app.py"].index("def dynamic_lookups")
+        self.assertTrue(all(d["start"] >= dyn_start for d in dyn_lints))
+        self.assertTrue(all(d["start"] > static_start for d in dyn_lints))

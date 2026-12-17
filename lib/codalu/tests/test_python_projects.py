@@ -393,3 +393,243 @@ def fn(x:Right): return len(x)
         self.assertIn(("app.Left.sync", "app.Right.sync"), result.obligations())
         self.assertIn((targets[2], "convention.__len__"), result.obligations())
         self.assertEqual(result.sites(targets[2]), [])
+
+    def test_aliased_typevars_and_constrained_bounds(self):
+        """Aliased and constrained TypeVars and PEP 695 tuple bounds preserve alternatives."""
+        result = self.drawing("""
+import typing as t
+from typing import TypeVar as TV
+TV2 = t.TypeVar
+class Triangle:
+    def draw(self) -> None: pass
+T1 = t.TypeVar("T1", bound=Shape)
+T2 = TV("T2", bound=Shape)
+T3 = TV2("T3", Circle, Square)
+def use_mod(x: T1): x.draw()
+def use_alias(x: T2): x.draw()
+def use_constrained(x: T3): x.draw()
+def use_pep695[T: (Circle, Square)](x: T): x.draw()
+def use_quoted[T: ("Circle", "Square")](x: T): x.draw()
+def use_unrelated(x: Triangle): x.draw()
+""")
+        self.assertEqual(
+            result.answers(TARGET, kind="call"),
+            {
+                "drawing.use_mod": "covered",
+                "drawing.use_alias": "covered",
+                "drawing.use_constrained": "reaches",
+                "drawing.use_pep695": "reaches",
+                "drawing.use_quoted": "reaches",
+                "drawing.use_unrelated": "ruled_out",
+            },
+        )
+
+    def test_isinstance_aliases_and_unions(self):
+        """Builtins-qualified, aliased, and PEP 604 union guards narrow; shadowed ones do not."""
+        result = self.drawing("""
+import builtins
+from builtins import isinstance as isa
+class Triangle(Shape):
+    def draw(self) -> None: pass
+def by_builtins(x: Shape):
+    if builtins.isinstance(x, Circle): x.draw()
+def by_alias(x: Shape):
+    if isa(x, Circle | Triangle): x.draw()
+def by_nested(x: Shape):
+    if builtins.isinstance(x, (Triangle | Circle, Square)): x.draw()
+def shadowed(x: Shape):
+    def isinstance(a, b): return False
+    if isinstance(x, Circle): x.draw()
+""")
+        self.assertEqual(
+            result.answers(TARGET, kind="call"),
+            {
+                "drawing.by_builtins": "reaches",
+                "drawing.by_alias": "reaches",
+                "drawing.by_nested": "reaches",
+                "drawing.shadowed": "covered",
+            },
+        )
+
+    def test_unpacking_and_walrus_bindings(self):
+        """Starred, list, attribute unpacking and walrus bindings beat prior confounders."""
+        result = self.drawing("""
+class Holder:
+    def __init__(self):
+        self.a = Square()
+        self.b = Square()
+    def set_pair(self):
+        self.a, self.b = (Circle(), Square())
+    def use_a(self):
+        return self.a.draw()
+def starred_head(pair: tuple[Square, Square, Circle]):
+    last = Square()
+    *head, last = pair
+    last.draw()
+    head[0].draw()
+def starred_mid(pair: tuple[Square, Square, Circle]):
+    last = Square()
+    first, *mid, last = pair
+    first.draw()
+    last.draw()
+def list_target(pair: tuple[Circle, Square]):
+    a = Square()
+    [a, b] = pair
+    a.draw()
+    b.draw()
+def loop_starred(rows: list[tuple[Square, Circle]]):
+    last = Square()
+    for *_, last in rows:
+        last.draw()
+def loop_list_target(rows: list[tuple[Circle, Square]]):
+    a = Square()
+    for [a, b] in rows:
+        a.draw()
+def walrus_branch(cond: bool):
+    x = Square()
+    if cond and (x := Circle()):
+        x.draw()
+def walrus_comp(xs: list[Circle]):
+    y = Square()
+    return [y.draw() for x in xs if (y := x)]
+def walrus_inline():
+    return (z := Circle()).draw()
+""")
+        self.assertEqual(
+            result.answers(TARGET, kind="call"),
+            {
+                "drawing.Holder.use_a": "reaches",
+                "drawing.starred_head": "reaches",
+                "drawing.starred_mid": "reaches",
+                "drawing.list_target": "ruled_out",
+                "drawing.loop_starred": "reaches",
+                "drawing.loop_list_target": "reaches",
+                "drawing.walrus_branch": "reaches",
+                "drawing.walrus_comp": "reaches",
+                "drawing.walrus_inline": "reaches",
+            },
+        )
+        # Verify list_target's first element `a` is reaches and `b` is ruled_out for Circle.
+        self.assertCountEqual(
+            [
+                (s["expression"], s["answer"])
+                for s in result.sites(TARGET, owner="drawing.list_target")
+            ],
+            [("a.draw", "reaches"), ("b.draw", "ruled_out")],
+        )
+        # Verify starred_mid's `first` is ruled_out (not shifted!) while `last` reaches Circle.
+        self.assertCountEqual(
+            [
+                (s["expression"], s["answer"])
+                for s in result.sites(TARGET, owner="drawing.starred_mid")
+            ],
+            [("first.draw", "ruled_out"), ("last.draw", "reaches")],
+        )
+
+    def test_explicit_self_cls_and_staticmethod(self):
+        """Honor explicit self/cls annotations and do not auto-type staticmethod params."""
+        source = DRAWING + """
+from typing import Self
+class Holder:
+    def draw(self) -> None: pass
+    @staticmethod
+    def run_static(cls: Circle): cls.draw()
+    @staticmethod
+    def untyped_static(cls): cls.draw()
+    def second_param(self, cls): cls.draw()
+    def explicit_self(self: Self): self.draw()
+class Mixin:
+    def draw(self) -> None: pass
+    def go(self: Circle): self.draw()
+"""
+        result = self.compare(
+            {"drawing.py": source},
+            {"drawing.py": redraw(source)},
+            [TARGET, "drawing.Holder.draw", "drawing.Mixin.draw"],
+        )
+        self.assertEqual(
+            result.answers(TARGET, kind="call"),
+            {
+                "drawing.Holder.run_static": "reaches",
+                "drawing.Holder.untyped_static": "unknown",
+                "drawing.Holder.second_param": "unknown",
+                "drawing.Holder.explicit_self": "ruled_out",
+                "drawing.Mixin.go": "reaches",
+            },
+        )
+        self.assertEqual(
+            result.answers("drawing.Holder.draw", kind="call"),
+            {
+                "drawing.Holder.run_static": "ruled_out",
+                "drawing.Holder.untyped_static": "unknown",
+                "drawing.Holder.second_param": "unknown",
+                "drawing.Holder.explicit_self": "reaches",
+                "drawing.Mixin.go": "ruled_out",
+            },
+        )
+        boundary_msgs = {
+            d["message"] for d in result.lint["diagnostics"] if d["kind"] == "boundary"
+        }
+        self.assertIn("missing annotation for cls", boundary_msgs)
+
+    def test_match_or_and_nested_as_patterns(self):
+        """Match OR patterns narrow the subject and nested `as` patterns bind inner types."""
+        result = self.drawing("""
+class Triangle(Shape):
+    def draw(self) -> None: pass
+class Box:
+    item: Shape
+def or_match(x: Shape):
+    match x:
+        case Circle() | Triangle():
+            x.draw()
+def nested_as_clean(b: Box):
+    match b:
+        case Box(item=Circle() as c):
+            c.draw()
+def nested_as_prior(b: Box):
+    c = Square()
+    match b:
+        case Box(item=Circle() as c):
+            c.draw()
+""")
+        self.assertEqual(
+            result.answers(TARGET, kind="call"),
+            {
+                "drawing.or_match": "reaches",
+                "drawing.nested_as_clean": "reaches",
+                "drawing.nested_as_prior": "reaches",
+            },
+        )
+        square = "drawing.Square.draw"
+        square_src = (
+            DRAWING
+            + """
+class Triangle(Shape):
+    def draw(self) -> None: pass
+class Box:
+    item: Shape
+def or_match(x: Shape):
+    match x:
+        case Circle() | Triangle():
+            x.draw()
+def nested_as_clean(b: Box):
+    match b:
+        case Box(item=Circle() as c):
+            c.draw()
+"""
+        )
+        result_sq = self.compare(
+            {"drawing.py": square_src},
+            {
+                "drawing.py": square_src.replace(
+                    "class Square(Shape):\n    def draw(self) -> None: pass",
+                    "class Square(Shape):\n    def draw(self) -> None: return 1",
+                )
+            },
+            [square],
+        )
+        self.assertEqual(
+            result_sq.answers(square, kind="call"),
+            {"drawing.or_match": "covered", "drawing.nested_as_clean": "ruled_out"},
+        )
