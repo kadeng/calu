@@ -155,7 +155,7 @@ enum Command {
     /// Supply `files` to apply an in-memory overlay (replacing full file contents
     /// or deleting paths mapped to `null`) without rescanning checkout files on
     /// disk; newly needed Python dependencies may still be read from configured
-    /// `search_roots`. Omit `files` (do not pass `null`) to reread the checkout
+    /// `search_roots`. Omit `files` (or pass `null`) to reread the checkout
     /// from disk.
     View {
         /// Live view handle supplying the checkout root, settings, and baseline file contents.
@@ -242,7 +242,7 @@ enum Command {
     Bindings {
         /// Live view ID whose obligations and protocol matches to inspect.
         view: String,
-        /// Restrict results to obligations and protocol matches involving this unit at either endpoint. Omit (do not pass `null`) for all pairs.
+        /// Restrict results to obligations and protocol matches involving this unit at either endpoint. Omit (or pass `null`) for all pairs.
         target: Option<String>,
         /// Require at least one supporting witness in this path for obligations, or match this path on protocol matches.
         path: Option<String>,
