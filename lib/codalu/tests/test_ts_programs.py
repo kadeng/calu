@@ -693,3 +693,157 @@ function demo(p:Preview) { return p.send.bind(p) }
             [("view.install", "reaches"), ("view.demo", "ruled_out")],
             kinds=("read", "reference"),
         )
+
+    def test_exported_const_arrow_docstring(self):
+        """Editing a JSDoc comment before export const fn = ... attaches only to that unit."""
+        source = """export class Disk { save(): void {} }
+/** Persist disk state. */
+export const persist = (d: Disk) => d.save()
+export const untouched = (d: Disk) => d.save()
+"""
+        review = self.compare(
+            {"store.ts": source},
+            {"store.ts": source.replace("Persist disk state.", "Flush disk buffer.")},
+            [],
+            outline=["store.ts"],
+        )
+        self.assertEqual(review.diff["candidates"], ["store.persist"])
+        unit = next(u for u in review.outlines["store.ts"]["units"] if u["name"] == "persist")
+        self.assertIn("Flush disk buffer.", unit["doc"])
+
+    def test_non_null_callee_optional_cast_and_satisfies(self):
+        """Normalize non-null !, optional chains inside casts, <T> assertions, and satisfies."""
+        source = """export interface Saver { save(): void }
+export class Disk implements Saver { save(): void {} }
+export class Other { save(): void {} }
+export interface Holder { item?: Disk | Other }
+export function viaNonNull(d: Disk | null): void { d!.save!() }
+export function viaOptCast(h: Holder | null): void { (h?.item as Disk).save() }
+export function viaAngleCast(h: Holder | null): void { (<Disk>h?.item).save() }
+export function viaSatisfies(): void {
+    const ok = new Disk() satisfies Saver
+    ok.save()
+}
+export function negativeAsConst(h: Holder | null): void {
+    const c = (h?.item as const)
+    return void c
+}
+"""
+        edited = source.replace(
+            "Disk implements Saver { save(): void {} }",
+            "Disk implements Saver { save(): void { return } }",
+        )
+        review = self.compare(
+            {"app.ts": source},
+            {"app.ts": edited},
+            ["app.Disk.save"],
+        )
+        self.assert_calls(
+            review,
+            "app.Disk.save",
+            [
+                ("app.viaNonNull", "reaches"),
+                ("app.viaOptCast", "reaches"),
+                ("app.viaAngleCast", "reaches"),
+                ("app.viaSatisfies", "reaches"),
+            ],
+        )
+        claims = [c for c in review.lint["diagnostics"] if c["kind"] == "type_claim"]
+        self.assertEqual(len(claims), 2)
+        self.assertFalse(any("const" in c["message"] for c in claims))
+
+    def test_dynamic_import_and_lint(self):
+        """Static await import('./mod') links callers while dynamic specifiers emit lint."""
+        files = {
+            "mod.ts": "export function save(): void {}",
+            "app.ts": """export async function loadCall(): Promise<void> {
+    const m = await import("./mod")
+    m.save()
+}
+export async function loadSideEffect(): Promise<void> {
+    await import("./mod")
+}
+export async function loadDynamic(path: string): Promise<void> {
+    await import(path)
+}
+""",
+        }
+        review = self.compare(
+            files,
+            {"mod.ts": "export function save(): void { return }"},
+            ["mod", "mod.save"],
+        )
+        self.assert_calls(
+            review,
+            "mod",
+            [("app.loadCall", "reaches"), ("app.loadSideEffect", "reaches")],
+            kinds=("import",),
+        )
+        self.assert_calls(review, "mod.save", [("app.loadCall", "reaches")])
+        dyn = [d for d in review.lint["diagnostics"] if d["kind"] == "dynamic_lookup"]
+        self.assertEqual(len(dyn), 1)
+        self.assertEqual(dyn[0]["path"], "app.ts")
+        self.assertIn("dynamic import", dyn[0]["message"])
+
+    def test_namespaces_enums_class_exprs_this_param_and_field_init(self):
+        """Support namespaces, enums, default classes, explicit this, and this.dep inits."""
+        source = """export enum Mode { Fast, Slow }
+export class Dep { run(): void {} }
+export namespace Geom {
+    export class Pt { move(): void {} }
+    export function area(p: Pt): void { p.move() }
+}
+export namespace Geom {
+    export function reset(p: Pt): void { p.move() }
+}
+export namespace Geom.Utils {
+    export function scale(p: Geom.Pt): void { p.move() }
+}
+export class Box {
+    dep: Dep = new Dep()
+    runner = this.dep
+    go(): void { this.runner.run() }
+}
+export function withThis(this: Box): void { this.dep.run() }
+export function useNs(p: Geom.Pt, m: Mode): Mode {
+    Geom.area(p)
+    Geom.reset(p)
+    Geom.Utils.scale(p)
+    return Mode.Fast
+}
+export const Anon = class {
+    ping(): void {}
+}
+export function callAnon(a: InstanceType<typeof Anon>): void { new Anon().ping(); void a }
+export default class {
+    pong(): void {}
+}
+"""
+        review = self.compare(
+            {"app.ts": source},
+            {"app.ts": source.replace("move(): void {}", "move(): void { return }")},
+            ["app.Geom.Pt.move", "app.Dep.run", "app.Anon.ping", "app.default.pong"],
+            outline=["app.ts"],
+        )
+        unit_names = {u["name"]: u["kind"] for u in review.outlines["app.ts"]["units"]}
+        self.assertEqual(unit_names["Mode"], "class")
+        self.assertEqual(unit_names["Geom"], "module")
+        self.assertEqual(unit_names["Geom.Utils"], "module")
+        self.assertEqual(unit_names["Geom.reset"], "function")
+        self.assertEqual(unit_names["Anon"], "class")
+        self.assertEqual(unit_names["default"], "class")
+        self.assert_calls(
+            review,
+            "app.Geom.Pt.move",
+            [
+                ("app.Geom.area", "reaches"),
+                ("app.Geom.reset", "reaches"),
+                ("app.Geom.Utils.scale", "reaches"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            "app.Dep.run",
+            [("app.Box.go", "reaches"), ("app.withThis", "reaches")],
+        )
+        self.assert_calls(review, "app.Anon.ping", [("app.callAnon", "reaches")])

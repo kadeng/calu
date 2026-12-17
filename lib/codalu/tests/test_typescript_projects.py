@@ -442,3 +442,195 @@ function paint(s: AnyShape): void { s.draw() }
         )
         self.assert_calls(result, "app.Circle.draw", [("app.paint", "reaches")])
         self.assert_calls(result, "app.Other.draw", [("app.paint", "ruled_out")])
+
+    def test_lexical_reassignment_in_callbacks_loops_and_aliases(self):
+        """Reassignments to outer let bindings update declaring scope across closures and loops."""
+        source = """class Local { open(): void {} }
+class Remote { open(): void {} }
+function shortFn(): void {}
+function longFn(): void {}
+export function inCallback(items: number[]): void {
+    let t = new Local()
+    items.forEach(() => { t = new Remote() })
+    t.open()
+}
+export function inForOf(items: number[]): void {
+    let t = new Local()
+    for (const _ of items) { t = new Remote() }
+    t.open()
+}
+export function innerShadow(items: number[]): void {
+    let t = new Local()
+    items.forEach(() => { let t = new Remote(); return t })
+    t.open()
+}
+export let active = new Local()
+export function swapActive(): void { active = new Remote() }
+export function readActive(): void { active.open() }
+export let calc = shortFn
+export function swapCalc(): void { calc = longFn }
+export function runCalc(): void { calc() }
+"""
+        edited = source.replace(
+            "Remote { open(): void {} }", "Remote { open(): void { return } }"
+        )
+        result = self.compare(
+            {"app.ts": source},
+            {"app.ts": edited},
+            ["app.Remote.open", "app.longFn", "app.shortFn"],
+        )
+        self.assert_calls(
+            result,
+            "app.Remote.open",
+            [
+                ("app.inCallback", "reaches"),
+                ("app.inForOf", "reaches"),
+                ("app.innerShadow", "ruled_out"),
+                ("app.readActive", "reaches"),
+            ],
+        )
+        self.assert_calls(result, "app.longFn", [("app.runCalc", "unknown")])
+        self.assert_calls(result, "app.shortFn", [("app.runCalc", "unknown")])
+
+    def test_reexport_does_not_shadow_local_scope(self):
+        """Ensure export { run } from does not shadow local scope in the barrel."""
+        files = {
+            "other.ts": "export function run(): void {}",
+            "mid.ts": """function run(): void {}
+export { run } from "./other"
+export function callLocal(): void { run() }
+""",
+            "app.ts": """import { run } from "./mid"
+export function callPublic(): void { run() }
+""",
+        }
+        result = self.compare(
+            files,
+            {"other.ts": "export function run(): void { return }"},
+            ["mid.run", "other.run"],
+        )
+        self.assert_calls(
+            result,
+            "mid.run",
+            [("mid.callLocal", "reaches"), ("app.callPublic", "ruled_out")],
+        )
+        self.assert_calls(
+            result,
+            "other.run",
+            [("mid.callLocal", "ruled_out"), ("app.callPublic", "reaches")],
+        )
+
+    def test_diamond_star_exports_and_barrel_cycle(self):
+        """Diamond export * and cyclic barrels sharing one origin converge without false gaps."""
+        files = {
+            "base.ts": "export function save(): void {}",
+            "left.ts": 'export * from "./base"',
+            "right.ts": 'export * from "./base"',
+            "cycle_a.ts": 'export * from "./base"\nexport * from "./cycle_b"',
+            "cycle_b.ts": 'export * from "./cycle_a"',
+            "diamond.ts": 'export * from "./left"\nexport * from "./right"',
+            "clash_a.ts": "export function clash(): void {}",
+            "clash_b.ts": "export function clash(): void {}",
+            "clash_barrel.ts": 'export * from "./clash_a"\nexport * from "./clash_b"',
+            "app.ts": """import { save } from "./diamond"
+import * as cyc from "./cycle_b"
+export function useAll(): void { save(); cyc.save() }
+""",
+        }
+        result = self.compare(
+            files,
+            {"base.ts": "export function save(): void { return }"},
+            ["base.save"],
+            gaps=["clash_barrel.ts"],
+        )
+        self.assert_calls(
+            result, "base.save", [("app.useAll", "reaches"), ("app.useAll", "reaches")]
+        )
+        self.assertEqual(
+            [g["cause"] for g in result.bindings[False]["coverage_gaps"]],
+            ["ambiguous wildcard re-export clash"],
+        )
+
+    def test_aliased_reexport_and_tsconfig_extends_gaps(self):
+        """Path-aliased missing re-exports and broken tsconfig extends emit coverage gaps."""
+        files_alias = {
+            "tsconfig.json": '{"compilerOptions":{"paths":{"@/*":["src/*"]}}}',
+            "src/mod.ts": "export function present(): void {}",
+            "barrel.ts": (
+                'export { present } from "@/mod"\n'
+                'export { missing } from "@/mod"\n'
+                'export { nope } from "@/absent"\n'
+                'export { External } from "react"\n'
+            ),
+            "app.ts": 'import { present } from "./barrel"\nexport function run() { present() }',
+        }
+        res_alias = self.compare(
+            files_alias,
+            {"src/mod.ts": "export function present(): void { return }"},
+            ["src.mod.present"],
+            gaps=["barrel.ts"],
+        )
+        self.assert_calls(res_alias, "src.mod.present", [("app.run", "reaches")])
+        causes = [g["cause"] for g in res_alias.bindings[False]["coverage_gaps"]]
+        self.assertTrue(any("@/mod.missing" in c for c in causes))
+        self.assertTrue(any("@/absent.nope" in c for c in causes))
+        self.assertFalse(any("react" in c for c in causes))
+
+        files_ext = {
+            "tsconfig.json": '{"extends": "./missing.base.json", "compilerOptions": {}}',
+            "local.ts": "export function save(): void {}",
+            "app.ts": 'import { save } from "./local"\nexport function run(): void { save() }',
+        }
+        res_ext = self.compare(
+            files_ext,
+            {"local.ts": "export function save(): void { return }"},
+            ["local.save"],
+            gaps=["tsconfig.json"],
+        )
+        self.assert_calls(res_ext, "local.save", [("app.run", "reaches")])
+
+    def test_generalized_codalu_implements_comments(self):
+        """Support single-line JSDoc, starless blocks, tabs, generics, and multiline export."""
+        source = """export interface Alpha { run(): void }
+export interface Gen<T> { get(k: T): void }
+export interface Multi<K, V> { put(k: K, v: V): void }
+
+/** codalu: implements Alpha */
+export class OneLineDoc { run(): void {} }
+
+/*
+  codalu: implements Alpha;
+*/
+export class StarlessBlock { run(): void {} }
+
+// codalu: implements	Gen<string>, Multi<string, number>;
+export
+class MultilineGeneric {
+    get(k: string): void {}
+    put(k: string, v: number): void {}
+}
+"""
+        result = self.compare(
+            {"app.ts": source},
+            {"app.ts": source.replace("run(): void {}", "run(): void { return }", 1)},
+            [
+                "app.OneLineDoc.run",
+                "app.StarlessBlock.run",
+                "app.MultilineGeneric.get",
+                "app.MultilineGeneric.put",
+            ],
+        )
+        conformance = {
+            (o["implementation"], o["declaration"], o["check"])
+            for o in result.bindings[False]["obligations"]
+        }
+        self.assertEqual(
+            conformance,
+            {
+                ("app.OneLineDoc.run", "app.Alpha.run", "conformance"),
+                ("app.StarlessBlock.run", "app.Alpha.run", "conformance"),
+                ("app.MultilineGeneric.get", "app.Gen.get", "conformance"),
+                ("app.MultilineGeneric.put", "app.Multi.put", "conformance"),
+            },
+        )
+        self.assertEqual(result.bindings[False]["protocol_matches"], [])

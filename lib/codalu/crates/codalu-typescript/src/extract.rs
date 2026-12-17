@@ -18,10 +18,25 @@
 use codalu_core::{CallShape, Facts, LintKind, Scope, SiteKind, Unit, join};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{Scoping, SemanticBuilder};
+use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
-use oxc_syntax::{operator::BinaryOperator, scope::ScopeFlags};
-use std::path::Path;
+use oxc_syntax::{
+    operator::{AssignmentOperator, BinaryOperator},
+    scope::{ScopeFlags, ScopeId},
+};
+use std::{collections::HashMap, path::Path};
+
+/// Internal prefix in [`Facts::specifiers`] used to pass non-binding re-export
+/// targets (`export { a as b } from ...` and `export * as ns from ...`) to
+/// [`crate::link_modules`] without polluting `Facts::imports` with local bindings.
+pub(crate) const REEXPORT_PREFIX: &str = "\0reexport\0";
+
+/// Internal member marker used in [`Facts::specifiers`] for whole-module
+/// CommonJS imports (`const x = require("./mod")`, `import x = require("./mod")`)
+/// so [`crate::link_modules`] forwards to `"module.exports"` only when the target
+/// exports a single value (`module.exports = ...` / `export = ...`), while keeping
+/// module-level `SiteKind::Import` sites linked to the module unit itself.
+pub(crate) const CJS_EXPORT_MARKER: &str = "\0cjs";
 
 /// Parse one decoded JS/TS/JSX buffer into unlinked file-local [`Facts`].
 ///
@@ -33,7 +48,8 @@ use std::path::Path;
 ///
 /// Seeds `Facts::exports` from Oxc's module record and runs
 /// `SemanticBuilder::new_compiler()` so identifier references can distinguish
-/// runtime reads from type-only or write-only positions.
+/// runtime reads from type-only or write-only positions and assignments resolve
+/// to their declaring lexical scope.
 ///
 /// Args:
 /// - `text`: Decoded UTF-8 source small enough for Oxc's `u32` byte spans.
@@ -65,10 +81,13 @@ pub fn extract(text: &str, path: &Path) -> Facts {
     let analysis = SemanticBuilder::new_compiler().build(&parsed.program);
     let mut v = Collector {
         text,
+        comments: &parsed.program.comments,
         f,
         owner: 0,
         scope: Scope::Unit(0),
         scoping: analysis.semantic.scoping(),
+        oxc_scopes: HashMap::new(),
+        temp_counter: 0,
         typed: mode.is_typescript(),
         access: None,
     };
@@ -91,19 +110,26 @@ enum Mutation {
 /// Traversal state for indexing one parsed JS/TS file into [`Facts`].
 ///
 /// Tracks `owner` (review unit) separately from `scope` (lexical lookup), uses
-/// Oxc's `scoping` to ignore type-only and write-only identifier references,
-/// and propagates `access` only to the exact span of a mutated property target.
+/// Oxc's `scoping` to ignore type-only and write-only identifier references and
+/// resolve declaring scopes on assignments, and propagates `access` only to the
+/// exact span of a mutated property target.
 struct Collector<'s> {
     /// Decoded UTF-8 source buffer used to slice exact AST spans.
     text: &'s str,
+    /// Comments collected by Oxc in source order with exact spans and kinds.
+    comments: &'s [Comment],
     /// Accumulated file-local facts being constructed.
     f: Facts,
     /// Unit index credited with executing sites (stays at enclosing owner inside classes/callbacks).
     owner: usize,
     /// Active lexical scope (either a declaration unit or a local callback/loop scope).
     scope: Scope,
-    /// Oxc semantic scoping table for filtering type-only and write-only identifier references.
+    /// Oxc semantic scoping table for filtering references and resolving declaring scopes.
     scoping: &'s Scoping,
+    /// Mapping from Oxc `ScopeId`s entered by Codalu to the corresponding [`Scope`].
+    oxc_scopes: HashMap<ScopeId, Scope>,
+    /// Monotonic counter for synthetic destructuring/parameter/loop base placeholders.
+    temp_counter: u32,
     /// `true` for TypeScript dialects (enables missing-annotation boundary lints).
     typed: bool,
     /// Exact target span and mutation kind for an enclosing assignment, update, or `delete`.
@@ -165,13 +191,161 @@ impl<'s> Collector<'s> {
         key
     }
 
-    /// Find a single `/** ... */` JSDoc block immediately preceding a declaration,
-    /// skipping trailing `declare`, `default`, and `export` modifiers in that
-    /// reverse syntactic order (e.g. `export default` or `export declare`).
+    /// Allocate a fresh synthetic local placeholder name (e.g. `<param@0>`, `<destr@1>`).
     ///
-    /// Requires `doc.matches("*/").count() == 1` so an earlier `/**` cannot
-    /// accidentally span across an intervening `/* ... */` comment. Panics if
-    /// `at` is out of bounds or not a UTF-8 character boundary in `self.text`.
+    /// Args:
+    /// - `prefix`: Human-readable tag indicating the placeholder's origin.
+    ///
+    /// Returns:
+    /// Distinct file-local placeholder identifier.
+    fn fresh_temp(&mut self, prefix: &str) -> String {
+        let id = self.temp_counter;
+        self.temp_counter += 1;
+        format!("<{prefix}@{id}>")
+    }
+
+    /// Resolve an Oxc semantic [`SymbolId`] to its declaring Codalu [`Scope`].
+    ///
+    /// Walks Oxc's parent scope chain from `symbol_scope_id(sym_id)` until
+    /// hitting a scope registered in `self.oxc_scopes` (falling back to the
+    /// top-level module scope `Scope::Unit(0)`).
+    ///
+    /// Args:
+    /// - `sym_id`: Semantic symbol identifier from `self.scoping`.
+    ///
+    /// Returns:
+    /// The Codalu lexical [`Scope`] owning `sym_id`.
+    fn symbol_scope(&self, sym_id: SymbolId) -> Scope {
+        for sid in self
+            .scoping
+            .scope_ancestors(self.scoping.symbol_scope_id(sym_id))
+        {
+            if let Some(&scope) = self.oxc_scopes.get(&sid) {
+                return scope;
+            }
+        }
+        Scope::Unit(0)
+    }
+
+    /// Resolve the declaring Codalu [`Scope`] for a [`BindingIdentifier`],
+    /// honoring `var` hoisting out of block/`for..of` scopes via `self.scoping`.
+    ///
+    /// Args:
+    /// - `id`: Binding identifier AST node.
+    ///
+    /// Returns:
+    /// Declaring [`Scope`], or `self.scope` if Oxc recorded no symbol ID.
+    fn binding_scope(&self, id: &BindingIdentifier) -> Scope {
+        id.symbol_id
+            .get()
+            .map_or(self.scope, |sym| self.symbol_scope(sym))
+    }
+
+    /// Resolve the declaring Codalu [`Scope`] for an [`IdentifierReference`],
+    /// finding outer `let`/`var` bindings when reassigned inside loops, arrows,
+    /// or inner functions.
+    ///
+    /// Args:
+    /// - `id`: Identifier reference AST node.
+    ///
+    /// Returns:
+    /// Declaring [`Scope`] when bound by Oxc semantic analysis, otherwise `self.scope`.
+    fn reference_scope(&self, id: &IdentifierReference) -> Scope {
+        id.reference_id
+            .get()
+            .and_then(|rid| self.scoping.get_reference(rid).symbol_id())
+            .map_or(self.scope, |sym| self.symbol_scope(sym))
+    }
+
+    /// Check whether an identifier reference matches `name` and has no local
+    /// lexical declaration in `self.scoping` (e.g. global CommonJS `require`,
+    /// `module`, or `exports`).
+    ///
+    /// Args:
+    /// - `id`: Identifier reference node to inspect.
+    /// - `name`: Expected global identifier spelling.
+    ///
+    /// Returns:
+    /// `true` when `id` spells `name` and is not shadowed by a local binding.
+    fn is_unbound_global(&self, id: &IdentifierReference, name: &str) -> bool {
+        id.name == name
+            && id
+                .reference_id
+                .get()
+                .and_then(|rid| self.scoping.get_reference(rid).symbol_id())
+                .is_none()
+    }
+
+    /// Walk backward from `at` over leading modifier/declaration keywords
+    /// (`export`, `default`, `declare`, `abstract`, `const`, `let`, `var`) on
+    /// identifier boundaries so attached JSDoc and directive comments before
+    /// `export const fn = ...` or multiline `export\nclass C` are found.
+    ///
+    /// Args:
+    /// - `at`: Byte offset of the inner declaration node in `self.text`.
+    ///
+    /// Returns:
+    /// Byte offset immediately before any contiguous leading keywords.
+    fn decl_start(&self, at: u32) -> u32 {
+        let mut pos = (at as usize).min(self.text.len());
+        loop {
+            let trimmed = self.text[..pos].trim_end();
+            pos = trimmed.len();
+            let mut stripped = false;
+            for kw in [
+                "export", "default", "declare", "abstract", "const", "let", "var",
+            ] {
+                if let Some(before) = trimmed.strip_suffix(kw) {
+                    let boundary = before
+                        .chars()
+                        .next_back()
+                        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'));
+                    if boundary {
+                        pos = before.len();
+                        stripped = true;
+                        break;
+                    }
+                }
+            }
+            if !stripped {
+                return pos as u32;
+            }
+        }
+    }
+
+    /// Collect comments from `self.comments` immediately preceding `decl_start`
+    /// with only whitespace (and no blank lines) separating consecutive comments
+    /// and the declaration.
+    ///
+    /// Args:
+    /// - `at`: Declaration start byte offset before keyword stripping.
+    ///
+    /// Returns:
+    /// Contiguous leading comments in source order.
+    fn leading_comments(&self, at: u32) -> Vec<&'s Comment> {
+        let decl_start = self.decl_start(at);
+        let idx = self.comments.partition_point(|c| c.span.end <= decl_start);
+        let mut cursor = decl_start as usize;
+        let mut collected = vec![];
+        for c in self.comments[..idx].iter().rev() {
+            let end = c.span.end as usize;
+            if end > cursor {
+                continue;
+            }
+            let gap = &self.text[end..cursor];
+            if !gap.trim().is_empty() || gap.split('\n').count() > 2 {
+                break;
+            }
+            collected.push(c);
+            cursor = c.span.start as usize;
+        }
+        collected.reverse();
+        collected
+    }
+
+    /// Find the nearest `/** ... */` JSDoc block immediately preceding a
+    /// declaration (including across `export`, `default`, `declare`, `abstract`,
+    /// `const`, `let`, and `var` keywords or intervening line comments).
     ///
     /// Args:
     /// - `at`: Start byte offset of the declaration in `self.text`.
@@ -179,17 +353,18 @@ impl<'s> Collector<'s> {
     /// Returns:
     /// The matched JSDoc comment including `/**` and `*/`, or `""` if none matches.
     fn documentation(&self, at: u32) -> &'s str {
-        let mut text = self.text[..at as usize].trim_end();
-        for prefix in ["declare", "default", "export"] {
-            text = text.trim_end_matches(prefix).trim_end();
+        for c in self.leading_comments(at).into_iter().rev() {
+            if matches!(
+                c.kind,
+                CommentKind::SingleLineBlock | CommentKind::MultiLineBlock
+            ) {
+                let raw = self.src(c.span);
+                if raw.starts_with("/**") && raw.len() >= 5 {
+                    return raw;
+                }
+            }
         }
-        if !text.ends_with("*/") {
-            return "";
-        }
-        text.rfind("/**")
-            .map(|i| &text[i..])
-            .filter(|doc| doc.matches("*/").count() == 1)
-            .unwrap_or("")
+        ""
     }
 
     /// Register a declaration unit, extending `unit.start` backward to include
@@ -204,7 +379,7 @@ impl<'s> Collector<'s> {
     /// Args:
     /// - `span`: Complete declaration span in `self.text`.
     /// - `name`: Local declaration name or normalized property name.
-    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`).
+    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"static"`, `"module"`).
     /// - `end`: Exclusive byte end of the declaration header/signature.
     /// - `bases`: Written base classes, implemented interfaces, or `"Protocol"`.
     /// - `overload`: `true` for bodyless overload signatures that a later definition may absorb.
@@ -213,6 +388,34 @@ impl<'s> Collector<'s> {
     /// Index of the created or merged unit in `self.f.units`.
     fn define(
         &mut self,
+        span: Span,
+        name: &str,
+        kind: &'static str,
+        end: u32,
+        bases: Vec<String>,
+        overload: bool,
+    ) -> usize {
+        self.define_in(self.scope, span, name, kind, end, bases, overload)
+    }
+
+    /// Register a declaration unit inside an explicit lexical `target_scope`
+    /// (supporting `var`-hoisted functions alongside ordinary declarations).
+    ///
+    /// Args:
+    /// - `target_scope`: Lexical scope receiving the new unit's qualified name.
+    /// - `span`: Complete declaration span in `self.text`.
+    /// - `name`: Local declaration name or normalized property name.
+    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"static"`, `"module"`).
+    /// - `end`: Exclusive byte end of the declaration header/signature.
+    /// - `bases`: Written base classes, implemented interfaces, or `"Protocol"`.
+    /// - `overload`: `true` for bodyless overload signatures that a later definition may absorb.
+    ///
+    /// Returns:
+    /// Index of the created or merged unit in `self.f.units`.
+    #[allow(clippy::too_many_arguments)]
+    fn define_in(
+        &mut self,
+        target_scope: Scope,
         span: Span,
         name: &str,
         kind: &'static str,
@@ -235,9 +438,10 @@ impl<'s> Collector<'s> {
                 .rfind(doc)
                 .map_or(span.start, |i| i as u32)
         };
+        let qualified = join(self.f.scope_name(target_scope), name);
         self.f.define(
             Unit {
-                name: self.name(name),
+                name: qualified,
                 kind,
                 convention,
                 start,
@@ -252,20 +456,22 @@ impl<'s> Collector<'s> {
         )
     }
 
-    /// Push into a unit or expression-local lexical scope and return the prior
-    /// `(owner, scope)` pair so the caller can restore it on exit.
+    /// Push into a unit or expression-local lexical scope, record `oxc_scope`
+    /// in `self.oxc_scopes` when present, and return the prior `(owner, scope)`
+    /// pair so the caller can restore it on exit.
     ///
-    /// Named functions and methods become both the active `scope` and `owner`.
-    /// Classes (and interfaces/structural types) update only `scope`, keeping
-    /// `owner` at the enclosing unit; anonymous callbacks and `for..of` loops
-    /// (`id = None`) allocate a fresh `Scope::Local` while also keeping `owner`.
+    /// Named functions, methods, and namespaces become both the active `scope`
+    /// and `owner`. Classes (and interfaces/structural types) update only `scope`,
+    /// keeping `owner` at the enclosing unit; anonymous callbacks and `for..of`
+    /// loops (`id = None`) allocate a fresh `Scope::Local` while keeping `owner`.
     ///
     /// Args:
     /// - `id`: Target unit index in `self.f.units`, or `None` for a fresh local scope.
+    /// - `oxc_scope`: Oxc `ScopeId` of the entered AST node, if any.
     ///
     /// Returns:
     /// Previous `(owner, scope)` pair to restore after visiting the body.
-    fn enter(&mut self, id: Option<usize>) -> (usize, Scope) {
+    fn enter_oxc(&mut self, id: Option<usize>, oxc_scope: Option<ScopeId>) -> (usize, Scope) {
         let previous = (self.owner, self.scope);
         if let Some(i) = id {
             self.scope = Scope::Unit(i as u32);
@@ -274,6 +480,9 @@ impl<'s> Collector<'s> {
             }
         } else {
             self.scope = self.f.local_scope(&self.name(""));
+        }
+        if let Some(sid) = oxc_scope {
+            self.oxc_scopes.insert(sid, self.scope);
         }
         previous
     }
@@ -296,8 +505,540 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Bind formal parameters (including rest parameters) in the current scope
-    /// and populate signature metadata on named units.
+    /// Extract the static property name from a [`PropertyKey`], returning `None`
+    /// for dynamic computed keys so callers can emit `LintKind::DynamicLookup`.
+    ///
+    /// Args:
+    /// - `key`: AST property key from an object pattern, type literal, or object literal.
+    ///
+    /// Returns:
+    /// Static member spelling, or `None` for a dynamic expression key.
+    fn static_property_name(&self, key: &PropertyKey) -> Option<String> {
+        match key {
+            PropertyKey::StaticIdentifier(id) => Some(id.name.as_str().to_owned()),
+            PropertyKey::PrivateIdentifier(id) => Some(format!("#{}", id.name)),
+            PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+                s.value.as_str().map(str::to_owned)
+            }
+            PropertyKey::StaticNumericLiteral(n) => Some(self.src(n.span).to_owned()),
+            PropertyKey::NumericLiteral(n) => Some(self.src(n.span).to_owned()),
+            _ => None,
+        }
+    }
+
+    /// Normalize a TypeScript type AST node into a lookup string, converting
+    /// TypeScript tuple syntax (`[A, B]`) into `tuple[A, B]` so element
+    /// projections (`#0`, `#1`) resolve fixed-position tuple members uniformly.
+    ///
+    /// Args:
+    /// - `ty`: Parsed TypeScript type AST node.
+    ///
+    /// Returns:
+    /// Normalized type spelling for bindings, parameters, and return types.
+    fn type_text(&self, ty: &TSType) -> String {
+        match ty {
+            TSType::TSParenthesizedType(p) => self.type_text(&p.type_annotation),
+            TSType::TSNamedTupleMember(m) => self.tuple_element_text(&m.element_type),
+            TSType::TSTupleType(t)
+                if !t
+                    .element_types
+                    .iter()
+                    .any(|e| matches!(e, TSTupleElement::TSRestType(_))) =>
+            {
+                let items = t
+                    .element_types
+                    .iter()
+                    .map(|elem| self.tuple_element_text(elem))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("tuple[{items}]")
+            }
+            _ => self.src(ty.span()).to_owned(),
+        }
+    }
+
+    /// Render one element inside a [`TSTupleType`] as an element type string.
+    ///
+    /// Args:
+    /// - `elem`: Tuple element AST node (bare type, optional element, or named label).
+    ///
+    /// Returns:
+    /// Element type spelling, or `"?"` if an inner type cannot be extracted.
+    fn tuple_element_text(&self, elem: &TSTupleElement) -> String {
+        match elem {
+            TSTupleElement::TSOptionalType(opt) => self.type_text(&opt.type_annotation),
+            TSTupleElement::TSRestType(rest) => self.type_text(&rest.type_annotation),
+            _ => elem
+                .as_ts_type()
+                .map_or_else(|| "?".to_owned(), |t| self.type_text(t)),
+        }
+    }
+
+    /// Recursively bind inline object-type literal members (`{ room: Room }`)
+    /// under `prefix` in `self.f.types` so `props.room` and destructured
+    /// `{ room }: { room: Room }` parameters resolve without artificial locals.
+    ///
+    /// Args:
+    /// - `prefix`: File-local binding path owning the object-typed value.
+    /// - `ty`: TypeScript type AST node attached to that binding.
+    fn bind_type_annotation(&mut self, prefix: &str, ty: &TSType) {
+        match ty {
+            TSType::TSParenthesizedType(p) => self.bind_type_annotation(prefix, &p.type_annotation),
+            TSType::TSTypeLiteral(lit) => {
+                for member in &lit.members {
+                    if let TSSignature::TSPropertySignature(prop) = member
+                        && let Some(name) = self.static_property_name(&prop.key)
+                        && let Some(ta) = &prop.type_annotation
+                    {
+                        let key = join(prefix, &name);
+                        self.f
+                            .bind(key.clone(), self.type_text(&ta.type_annotation));
+                        self.bind_type_annotation(&key, &ta.type_annotation);
+                    }
+                }
+            }
+            TSType::TSIntersectionType(inter) => {
+                for arm in &inter.types {
+                    self.bind_type_annotation(prefix, arm);
+                }
+            }
+            TSType::TSUnionType(union) => {
+                for arm in &union.types {
+                    if !matches!(
+                        arm,
+                        TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_)
+                    ) {
+                        self.bind_type_annotation(prefix, arm);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Recursively bind a destructuring [`BindingPattern`] against `base`,
+    /// emitting `SiteKind::Read` for each object property extracted and
+    /// recording index projections (`#0`, `#1`, ...) for array patterns.
+    ///
+    /// Args:
+    /// - `pat`: Destructuring or identifier binding pattern.
+    /// - `base`: Normalized expression or synthetic temp representing the pattern's input.
+    /// - `assign_scope`: Lexical scope name where `base` resolves (for cross-scope defaults/bindings).
+    /// - `alias_top`: When `true` and `base` is a static path at module scope, also record `value_aliases`.
+    fn bind_pattern(
+        &mut self,
+        pat: &BindingPattern,
+        base: &str,
+        assign_scope: &str,
+        alias_top: bool,
+    ) {
+        match pat {
+            BindingPattern::BindingIdentifier(id) => {
+                let decl_scope = self.binding_scope(id);
+                let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                let binding = if base == "?" {
+                    "?".to_owned()
+                } else if decl_scope == self.scope {
+                    format!("={base}")
+                } else {
+                    format!("={assign_scope}\0{base}")
+                };
+                self.f.bind(key.clone(), binding);
+                if alias_top
+                    && base != "?"
+                    && decl_scope == Scope::Unit(0)
+                    && !base.starts_with('<')
+                {
+                    self.f.alias_value(key, base.to_owned());
+                }
+            }
+            BindingPattern::AssignmentPattern(ap) => {
+                self.bind_pattern(&ap.left, base, assign_scope, alias_top);
+                if let BindingPattern::BindingIdentifier(id) = &ap.left {
+                    let decl_scope = self.binding_scope(id);
+                    let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                    let rhs = self.expr_key(&ap.right);
+                    let binding = if decl_scope == self.scope {
+                        format!("={rhs}")
+                    } else {
+                        format!("={assign_scope}\0{rhs}")
+                    };
+                    self.f.bind(key, binding);
+                }
+            }
+            BindingPattern::ObjectPattern(obj) => {
+                for prop in &obj.properties {
+                    let Some(pname) = self.static_property_name(&prop.key) else {
+                        self.f.lint.push((
+                            prop.span.start,
+                            LintKind::DynamicLookup,
+                            "computed destructuring key".into(),
+                        ));
+                        self.bind_pattern(&prop.value, "?", assign_scope, false);
+                        continue;
+                    };
+                    if base == "?" {
+                        self.bind_pattern(&prop.value, "?", assign_scope, false);
+                    } else {
+                        let member_expr = join(base, &pname);
+                        self.site(prop.span, SiteKind::Read, &member_expr, vec![]);
+                        self.bind_pattern(&prop.value, &member_expr, assign_scope, alias_top);
+                    }
+                }
+                if let Some(rest) = &obj.rest {
+                    self.bind_pattern(&rest.argument, "?", assign_scope, false);
+                }
+            }
+            BindingPattern::ArrayPattern(arr) => {
+                for (idx, elem) in arr.elements.iter().enumerate() {
+                    if let Some(inner) = elem.as_binding_pattern() {
+                        if base == "?" {
+                            self.bind_pattern(inner, "?", assign_scope, false);
+                        } else {
+                            let elem_expr = format!("{base}#{idx}");
+                            self.bind_pattern(inner, &elem_expr, assign_scope, false);
+                        }
+                    }
+                }
+                if let Some(rest) = &arr.rest {
+                    self.bind_pattern(&rest.argument, "?", assign_scope, false);
+                }
+            }
+        }
+    }
+
+    /// Recursively bind an [`AssignmentTarget`] (`x`, `({ close } = obj)`,
+    /// `[a, b] = pair`, or member target) against `base` in each target
+    /// identifier's declaring scope.
+    ///
+    /// Args:
+    /// - `target`: Left-hand assignment target pattern or expression.
+    /// - `base`: Normalized expression or synthetic temp for the right-hand value.
+    /// - `assign_scope`: Lexical scope name where `base` is evaluated.
+    /// - `alias_target`: Optional static RHS spelling for updating module-level `value_aliases`.
+    fn bind_assignment_target(
+        &mut self,
+        target: &AssignmentTarget,
+        base: &str,
+        assign_scope: &str,
+        alias_target: Option<&str>,
+    ) {
+        match target {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                let decl_scope = self.reference_scope(id);
+                let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                let binding = if base == "?" {
+                    "?".to_owned()
+                } else {
+                    format!("={assign_scope}\0{base}")
+                };
+                self.f.bind(key.clone(), binding);
+                if let Some(rhs_alias) = alias_target
+                    && matches!(decl_scope, Scope::Unit(i) if self.f.units[i as usize].kind == "module")
+                {
+                    self.f.alias_value(key, rhs_alias.to_owned());
+                }
+            }
+            AssignmentTarget::TSAsExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            AssignmentTarget::TSSatisfiesExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            AssignmentTarget::TSNonNullExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            AssignmentTarget::TSTypeAssertion(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            AssignmentTarget::StaticMemberExpression(m) => {
+                if let Some(key) = self.member_target_key(&m.object, m.property.name.as_str()) {
+                    let binding = if base == "?" {
+                        "?".to_owned()
+                    } else {
+                        format!("={assign_scope}\0{base}")
+                    };
+                    self.f.bind(key, binding);
+                }
+            }
+            AssignmentTarget::PrivateFieldExpression(m) => {
+                let prop = format!("#{}", m.field.name);
+                if let Some(key) = self.member_target_key(&m.object, &prop) {
+                    let binding = if base == "?" {
+                        "?".to_owned()
+                    } else {
+                        format!("={assign_scope}\0{base}")
+                    };
+                    self.f.bind(key, binding);
+                }
+            }
+            AssignmentTarget::ComputedMemberExpression(_) => {}
+            AssignmentTarget::ObjectAssignmentTarget(obj) => {
+                for prop in &obj.properties {
+                    match prop {
+                        AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+                            let pname = p.binding.name.as_str();
+                            if base == "?" {
+                                self.bind_assignment_id(&p.binding, "?", assign_scope);
+                            } else {
+                                let member_expr = join(base, pname);
+                                self.site(p.span, SiteKind::Read, &member_expr, vec![]);
+                                self.bind_assignment_id(&p.binding, &member_expr, assign_scope);
+                            }
+                            if let Some(init) = &p.init {
+                                let rhs = self.expr_key(init);
+                                self.bind_assignment_id(&p.binding, &rhs, assign_scope);
+                            }
+                        }
+                        AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
+                            let Some(pname) = self.static_property_name(&p.name) else {
+                                self.f.lint.push((
+                                    p.span.start,
+                                    LintKind::DynamicLookup,
+                                    "computed destructuring key".into(),
+                                ));
+                                self.bind_assignment_maybe_default(&p.binding, "?", assign_scope);
+                                continue;
+                            };
+                            if base == "?" {
+                                self.bind_assignment_maybe_default(&p.binding, "?", assign_scope);
+                            } else {
+                                let member_expr = join(base, &pname);
+                                self.site(p.span, SiteKind::Read, &member_expr, vec![]);
+                                self.bind_assignment_maybe_default(
+                                    &p.binding,
+                                    &member_expr,
+                                    assign_scope,
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(rest) = &obj.rest {
+                    self.bind_assignment_target(&rest.target, "?", assign_scope, None);
+                }
+            }
+            AssignmentTarget::ArrayAssignmentTarget(arr) => {
+                for (idx, elem) in arr.elements.iter().enumerate() {
+                    if let Some(inner) = elem.as_assignment_target_maybe_default() {
+                        if base == "?" {
+                            self.bind_assignment_maybe_default(inner, "?", assign_scope);
+                        } else {
+                            let elem_expr = format!("{base}#{idx}");
+                            self.bind_assignment_maybe_default(inner, &elem_expr, assign_scope);
+                        }
+                    }
+                }
+                if let Some(rest) = &arr.rest {
+                    self.bind_assignment_target(&rest.target, "?", assign_scope, None);
+                }
+            }
+        }
+    }
+
+    /// Bind an [`IdentifierReference`] inside an assignment target in its
+    /// declaring scope.
+    ///
+    /// Args:
+    /// - `id`: Target identifier reference.
+    /// - `base`: Normalized RHS expression or `"?"`.
+    /// - `assign_scope`: Lexical scope name where `base` is evaluated.
+    fn bind_assignment_id(&mut self, id: &IdentifierReference, base: &str, assign_scope: &str) {
+        let decl_scope = self.reference_scope(id);
+        let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+        let binding = if base == "?" {
+            "?".to_owned()
+        } else {
+            format!("={assign_scope}\0{base}")
+        };
+        self.f.bind(key, binding);
+    }
+
+    /// Bind an [`AssignmentTargetMaybeDefault`] element in an object or array
+    /// assignment pattern.
+    ///
+    /// Args:
+    /// - `target`: Pattern element, optionally with an assignment default.
+    /// - `base`: Element projection expression or `"?"`.
+    /// - `assign_scope`: Lexical scope name where `base` and any default evaluate.
+    fn bind_assignment_maybe_default(
+        &mut self,
+        target: &AssignmentTargetMaybeDefault,
+        base: &str,
+        assign_scope: &str,
+    ) {
+        match target {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(def) => {
+                self.bind_assignment_target(&def.binding, base, assign_scope, None);
+                let rhs = self.expr_key(&def.init);
+                self.bind_assignment_target(&def.binding, &rhs, assign_scope, None);
+            }
+            _ => {
+                if let Some(inner) = target.as_assignment_target() {
+                    self.bind_assignment_target(inner, base, assign_scope, None);
+                }
+            }
+        }
+    }
+
+    /// Unwrap expression-wrapped assignment targets (`(x as any) = ...`, `x! = ...`)
+    /// to bind the underlying identifier or member target.
+    ///
+    /// Args:
+    /// - `expr`: Inner expression of a type-asserted or non-null assignment target.
+    /// - `base`: Normalized RHS expression.
+    /// - `assign_scope`: Lexical scope name where `base` is evaluated.
+    /// - `alias_target`: Optional static RHS spelling for module-level aliases.
+    fn bind_simple_expr_target(
+        &mut self,
+        expr: &Expression,
+        base: &str,
+        assign_scope: &str,
+        alias_target: Option<&str>,
+    ) {
+        match expr {
+            Expression::ParenthesizedExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            Expression::TSAsExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            Expression::TSSatisfiesExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            Expression::TSNonNullExpression(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            Expression::TSTypeAssertion(x) => {
+                self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
+            }
+            Expression::Identifier(id) => {
+                let decl_scope = self.reference_scope(id);
+                let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                self.f.bind(key.clone(), format!("={assign_scope}\0{base}"));
+                if let Some(rhs_alias) = alias_target
+                    && matches!(decl_scope, Scope::Unit(i) if self.f.units[i as usize].kind == "module")
+                {
+                    self.f.alias_value(key, rhs_alias.to_owned());
+                }
+            }
+            Expression::StaticMemberExpression(m) => {
+                if let Some(key) = self.member_target_key(&m.object, m.property.name.as_str()) {
+                    self.f.bind(key, format!("={assign_scope}\0{base}"));
+                }
+            }
+            Expression::PrivateFieldExpression(m) => {
+                let prop = format!("#{}", m.field.name);
+                if let Some(key) = self.member_target_key(&m.object, &prop) {
+                    self.f.bind(key, format!("={assign_scope}\0{base}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Compute the qualified binding key in `self.f.types` for a member
+    /// assignment target (`this.field`, `obj.field`, `obj.nested.field`).
+    ///
+    /// Resolves `this.<field>` to the enclosing class scope (honoring nested
+    /// regular functions vs arrows/methods/static blocks), and resolves
+    /// identifier-rooted member chains in the root identifier's declaring scope.
+    ///
+    /// Args:
+    /// - `object`: Receiver expression of the member target.
+    /// - `property`: Final property name being assigned.
+    ///
+    /// Returns:
+    /// Scoped key for `self.f.types`, or `None` for non-identifier compound receivers.
+    fn member_target_key(&self, object: &Expression, property: &str) -> Option<String> {
+        let mut chain = vec![property];
+        let mut cur = object;
+        loop {
+            match cur {
+                Expression::ParenthesizedExpression(p) => cur = &p.expression,
+                Expression::TSNonNullExpression(n) => cur = &n.expression,
+                Expression::ThisExpression(_) => {
+                    let prefix = match self.scope {
+                        Scope::Unit(u) if self.f.units[u as usize].kind == "class" => {
+                            self.f.units[u as usize].name.as_str()
+                        }
+                        _ => {
+                            let owner = &self.f.units[self.owner].name;
+                            owner.rsplit_once('.').map_or("", |p| p.0)
+                        }
+                    };
+                    chain.reverse();
+                    return Some(join(prefix, &chain.join(".")));
+                }
+                Expression::Identifier(id) => {
+                    let decl_scope = self.reference_scope(id);
+                    chain.push(id.name.as_str());
+                    chain.reverse();
+                    return Some(join(self.f.scope_name(decl_scope), &chain.join(".")));
+                }
+                Expression::StaticMemberExpression(m) => {
+                    chain.push(m.property.name.as_str());
+                    cur = &m.object;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Resolve a static RHS alias string suitable for [`Facts::alias_value`] on a
+    /// module-level binding when the RHS is a module-scope identifier or member path.
+    ///
+    /// Args:
+    /// - `expr`: Assigned RHS expression.
+    /// - `target_scope`: Declaring scope of the assigned variable (`Scope::Unit`).
+    ///
+    /// Returns:
+    /// Qualified file-local alias spelling when static, otherwise `None`.
+    fn static_value_alias(&self, expr: &Expression, target_scope: Scope) -> Option<String> {
+        let mut cur = expr;
+        loop {
+            match cur {
+                Expression::ParenthesizedExpression(p) => cur = &p.expression,
+                Expression::TSNonNullExpression(n) => cur = &n.expression,
+                Expression::Identifier(id) => {
+                    let rhs_scope = self.reference_scope(id);
+                    if rhs_scope == target_scope {
+                        return Some(id.name.as_str().to_owned());
+                    }
+                    if let Scope::Unit(u) = rhs_scope {
+                        return Some(join(&self.f.units[u as usize].name, id.name.as_str()));
+                    }
+                    return None;
+                }
+                Expression::StaticMemberExpression(m) => {
+                    let mut parts = vec![m.property.name.as_str()];
+                    let mut inner = &m.object;
+                    while let Expression::StaticMemberExpression(nested) = inner {
+                        parts.push(nested.property.name.as_str());
+                        inner = &nested.object;
+                    }
+                    if let Expression::Identifier(root) = inner {
+                        let rhs_scope = self.reference_scope(root);
+                        parts.push(root.name.as_str());
+                        parts.reverse();
+                        let joined = parts.join(".");
+                        if rhs_scope == target_scope {
+                            return Some(joined);
+                        }
+                        if let Scope::Unit(u) = rhs_scope {
+                            return Some(join(&self.f.units[u as usize].name, &joined));
+                        }
+                    }
+                    return None;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Bind formal parameters (including `this` parameter, destructured patterns,
+    /// default initializers, and rest parameters) in the current scope and populate
+    /// signature metadata on named units.
     ///
     /// When `id` is `Some`:
     /// - Copies parameters onto `unit.params` and binds TypeScript constructor
@@ -314,40 +1055,80 @@ impl<'s> Collector<'s> {
     /// Args:
     /// - `params`: Formal parameter list including optional rest parameter.
     /// - `returns`: Written return type annotation, if present.
+    /// - `fallback_returns`: Optional fallback return type from a surrounding field type signature.
+    /// - `fallback_params`: Optional fallback parameter types from a surrounding field type signature.
     /// - `id`: Target review unit index, or `None` for an anonymous callback.
     /// - `class`: Enclosing class name for constructor parameter properties, or `""` when not in a class.
     fn signature(
         &mut self,
         params: &FormalParameters,
         returns: Option<&TSTypeAnnotation>,
+        fallback_returns: Option<&TSType>,
+        fallback_params: Option<&FormalParameters>,
         id: Option<usize>,
         class: &str,
     ) {
-        let regular = params.items.iter().map(|p| {
+        let regular = params.items.iter().enumerate().map(|(idx, p)| {
+            let fallback_ann = fallback_params
+                .and_then(|fp| fp.items.get(idx))
+                .and_then(|fp| fp.type_annotation.as_deref());
             (
+                &p.pattern,
                 p.pattern.span(),
-                p.type_annotation.as_deref(),
+                p.type_annotation.as_deref().or(fallback_ann),
+                p.initializer.as_deref(),
                 p.accessibility.is_some() || p.readonly,
             )
         });
-        let rest = params
-            .rest
-            .iter()
-            .map(|p| (p.rest.argument.span(), p.type_annotation.as_deref(), false));
-        for (span, annotation, property) in regular.chain(rest) {
-            let name = self.src(span);
-            let ty = annotation.map_or("?", |a| self.src(a.type_annotation.span()));
-            self.f.bind(self.name(name), ty.into());
-            if let Some(i) = id {
-                self.f.units[i].params.push((name.into(), ty.into()));
-                if property && !class.is_empty() {
-                    self.f.bind(join(class, name), ty.into());
+        let rest = params.rest.iter().map(|p| {
+            let fallback_ann = fallback_params
+                .and_then(|fp| fp.rest.as_deref())
+                .and_then(|fr| fr.type_annotation.as_deref());
+            (
+                &p.rest.argument,
+                p.rest.argument.span(),
+                p.type_annotation.as_deref().or(fallback_ann),
+                None,
+                false,
+            )
+        });
+        let scope_name = self.name("");
+        for (pattern, span, annotation, initializer, property) in regular.chain(rest) {
+            let raw_name = self.src(span);
+            let ty =
+                annotation.map_or_else(|| "?".to_owned(), |a| self.type_text(&a.type_annotation));
+            match pattern {
+                BindingPattern::BindingIdentifier(ident) => {
+                    let key = self.name(ident.name.as_str());
+                    self.f.bind(key.clone(), ty.clone());
+                    if let Some(a) = annotation {
+                        self.bind_type_annotation(&key, &a.type_annotation);
+                    } else if let Some(init) = initializer {
+                        self.f.bind(key, format!("={}", self.expr_key(init)));
+                    }
+                    if property && !class.is_empty() && id.is_some() {
+                        self.f.bind(join(class, ident.name.as_str()), ty.clone());
+                    }
                 }
+                _ => {
+                    let base = self.fresh_temp("param");
+                    let base_key = self.name(&base);
+                    self.f.bind(base_key.clone(), ty.clone());
+                    if let Some(a) = annotation {
+                        self.bind_type_annotation(&base_key, &a.type_annotation);
+                    } else if let Some(init) = initializer {
+                        self.f.bind(base_key, format!("={}", self.expr_key(init)));
+                    }
+                    self.bind_pattern(pattern, &base, &scope_name, false);
+                }
+            }
+            if let Some(i) = id {
+                self.f.units[i].params.push((raw_name.into(), ty));
                 if self.typed && annotation.is_none() {
                     self.f.lint.push((
                         span.start,
                         LintKind::Boundary,
-                        format!("missing annotation for {name}"),
+                        format!("missing annotation for {raw_name}"),
                     ));
                 }
             }
@@ -369,7 +1150,9 @@ impl<'s> Collector<'s> {
                 has_kwargs: true,
             });
             if let Some(ret) = returns {
-                self.f.units[i].returns = self.src(ret.type_annotation.span()).into();
+                self.f.units[i].returns = self.type_text(&ret.type_annotation);
+            } else if let Some(ret_ty) = fallback_returns {
+                self.f.units[i].returns = self.type_text(ret_ty);
             } else {
                 let unit = &self.f.units[i];
                 if self.typed
@@ -391,15 +1174,16 @@ impl<'s> Collector<'s> {
     /// Named functions receive a review unit (with `overload = true` when
     /// bodyless, e.g. TypeScript overload signatures or `declare function`),
     /// while anonymous function expressions enter a local scope under the
-    /// enclosing owner. For `"method"`, `"get"`, and `"set"` kinds, binds `this`
-    /// to the enclosing class name. Visits parameter default expressions and the
+    /// enclosing owner. For `"method"`, `"get"`, `"set"`, and `"static"` kinds,
+    /// binds `this` to the enclosing class name; an explicit `this: T` parameter
+    /// also binds `this` to `T`. Visits parameter default expressions and the
     /// function body, then restores `(owner, scope)`.
     ///
     /// Args:
     /// - `x`: Parsed function AST node, possibly bodyless.
     /// - `span`: Declaration span (including any `const name =` wrapper when named from a variable).
     /// - `name`: Local unit name, or `None` for an anonymous function expression.
-    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, or `"set"`).
+    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, `"set"`, or `"static"`).
     fn function<'a>(
         &mut self,
         x: &Function<'a>,
@@ -407,23 +1191,69 @@ impl<'s> Collector<'s> {
         name: Option<&str>,
         kind: &'static str,
     ) {
+        self.function_in(self.scope, x, span, name, kind, None, false);
+    }
+
+    /// Index a function declaration or expression inside an explicit lexical
+    /// `target_scope`, optionally inheriting fallback parameter/return types
+    /// from an enclosing class field annotation and marking `optional`.
+    ///
+    /// Args:
+    /// - `target_scope`: Lexical scope receiving the unit when named.
+    /// - `x`: Parsed function AST node.
+    /// - `span`: Complete declaration span in `self.text`.
+    /// - `name`: Local unit name, or `None` for an anonymous function expression.
+    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, `"set"`, or `"static"`).
+    /// - `fallback_sig`: Optional enclosing `TSFunctionType` supplying fallback annotations.
+    /// - `optional`: Whether the owning class member is optional (`?`).
+    #[allow(clippy::too_many_arguments)]
+    fn function_in<'a>(
+        &mut self,
+        target_scope: Scope,
+        x: &Function<'a>,
+        span: Span,
+        name: Option<&str>,
+        kind: &'static str,
+        fallback_sig: Option<&TSFunctionType<'a>>,
+        optional: bool,
+    ) {
         let class = self.name("");
         let id = name.map(|n| {
-            self.define(
+            let idx = self.define_in(
+                target_scope,
                 span,
                 n,
                 kind,
                 x.body.as_ref().map_or(span.end, |b| b.span.start),
                 vec![],
                 x.body.is_none(),
-            )
+            );
+            if optional {
+                self.f.units[idx].optional = true;
+            }
+            idx
         });
-        let before = self.enter(id);
-        if matches!(kind, "method" | "get" | "set") {
+        let before = self.enter_oxc(id, x.scope_id.get());
+        if matches!(kind, "method" | "get" | "set" | "static") {
             self.f.bind(self.name("this"), class.clone());
         }
+        if let Some(this_param) = &x.this_param
+            && let Some(ta) = &this_param.type_annotation
+        {
+            self.f.bind(
+                self.name("this"),
+                self.src(ta.type_annotation.span()).into(),
+            );
+        }
         self.bounds(x.type_parameters.as_deref());
-        self.signature(&x.params, x.return_type.as_deref(), id, &class);
+        self.signature(
+            &x.params,
+            x.return_type.as_deref(),
+            fallback_sig.map(|f| &f.return_type.type_annotation),
+            fallback_sig.map(|f| f.params.as_ref()),
+            id,
+            &class,
+        );
         self.visit_formal_parameters(&x.params);
         if let Some(body) = &x.body {
             self.visit_function_body(body);
@@ -436,7 +1266,7 @@ impl<'s> Collector<'s> {
     ///
     /// When `name` is `Some` (e.g. `const f = (x): T => expr`), creates a named
     /// `"function"` unit; if the body is a concise expression rather than a
-    /// block, emits its return transfer site via [`Self::returned`] because
+    /// block, emits its return transfer site via [`Self::returned_expr`] because
     /// there is no `ReturnStatement` node. When `name` is `None`, uses a local
     /// scope under the enclosing owner.
     ///
@@ -445,30 +1275,88 @@ impl<'s> Collector<'s> {
     /// - `span`: Declaration or expression span for ownership.
     /// - `name`: Variable name for a named arrow, or `None` for an inline callback.
     fn arrow(&mut self, x: &ArrowFunctionExpression, span: Span, name: Option<&str>) {
-        let id = name.map(|n| self.define(span, n, "function", x.body.span().start, vec![], false));
-        let before = self.enter(id);
+        self.arrow_in(self.scope, x, span, name, "function", None, false, false);
+    }
+
+    /// Index an arrow function as either a free/variable-bound `"function"` or a
+    /// class-property `"method"`/`"static"` unit inside `target_scope`.
+    ///
+    /// Args:
+    /// - `target_scope`: Lexical scope receiving the unit when named.
+    /// - `x`: Arrow function expression.
+    /// - `span`: Declaration or expression span for ownership.
+    /// - `name`: Unit name, or `None` for an anonymous callback.
+    /// - `kind`: Unit category (`"function"`, `"method"`, or `"static"`).
+    /// - `fallback_sig`: Optional enclosing `TSFunctionType` supplying fallback annotations.
+    /// - `bind_this`: Whether to bind `this` to `target_scope` (true for class fields).
+    /// - `optional`: Whether the owning class member is optional (`?`).
+    #[allow(clippy::too_many_arguments)]
+    fn arrow_in<'a>(
+        &mut self,
+        target_scope: Scope,
+        x: &ArrowFunctionExpression<'a>,
+        span: Span,
+        name: Option<&str>,
+        kind: &'static str,
+        fallback_sig: Option<&TSFunctionType<'a>>,
+        bind_this: bool,
+        optional: bool,
+    ) {
+        let class = self.f.scope_name(target_scope).to_owned();
+        let id = name.map(|n| {
+            let idx = self.define_in(
+                target_scope,
+                span,
+                n,
+                kind,
+                x.body.span().start,
+                vec![],
+                false,
+            );
+            if optional {
+                self.f.units[idx].optional = true;
+            }
+            idx
+        });
+        let before = self.enter_oxc(id, x.scope_id.get());
+        if bind_this {
+            self.f.bind(self.name("this"), class);
+        }
         self.bounds(x.type_parameters.as_deref());
-        self.signature(&x.params, x.return_type.as_deref(), id, "");
+        self.signature(
+            &x.params,
+            x.return_type.as_deref(),
+            fallback_sig.map(|f| &f.return_type.type_annotation),
+            fallback_sig.map(|f| f.params.as_ref()),
+            id,
+            "",
+        );
         self.visit_formal_parameters(&x.params);
         if let Some(i) = id
-            && !matches!(x.body, ArrowFunctionBody::FunctionBody(_))
+            && let Some(expr) = x.body.as_expression()
         {
-            self.returned(x.body.span(), i);
+            self.returned_expr(expr, i);
         }
         self.visit_arrow_function_body(&x.body);
         (self.owner, self.scope) = before;
     }
 
     /// Emit a `SiteKind::Return` transfer site linking a returned expression to
-    /// unit `i`'s declared return type, if `unit.returns` is non-empty.
+    /// unit `i`'s declared return type, if `unit.returns` is non-empty, using
+    /// normalized expression spelling so `!`, `?.`, and `satisfies` match.
     ///
     /// Args:
-    /// - `span`: Span of the returned expression.
+    /// - `expr`: Returned expression AST node.
     /// - `i`: Index in `self.f.units` whose return annotation applies.
-    fn returned(&mut self, span: Span, i: usize) {
+    fn returned_expr(&mut self, expr: &Expression, i: usize) {
         let ty = self.f.units[i].returns.clone();
         if !ty.is_empty() {
-            self.site(span, SiteKind::Return, self.src(span), vec![ty]);
+            self.site(
+                expr.span(),
+                SiteKind::Return,
+                &self.expr_key(expr),
+                vec![ty],
+            );
         }
     }
 
@@ -494,12 +1382,96 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Build a normalized dotted lookup spelling for a call callee or member chain.
+    /// Build a normalized lookup spelling for an expression, consistently
+    /// normalizing optional chaining (`?.` -> `.`), stripping TypeScript
+    /// non-null assertions (`!`), unwrapping grouping parentheses, `satisfies`,
+    /// and `as const`, and preserving `expr as Type` spellings consistently
+    /// between `callee`, `visit_ts_as_expression`, and variable bindings.
     ///
-    /// Flattens static member chains (`a.b.c`) and computed string-literal keys
-    /// (`a["b"]`, substituting `""` if the literal contains a lone UTF-16
-    /// surrogate) via `join`, and normalizes optional chaining (`?.` -> `.`) so
-    /// optional and ordinary calls look up the same member name.
+    /// Args:
+    /// - `expr`: Arbitrary expression AST node.
+    ///
+    /// Returns:
+    /// Normalized expression spelling for bindings and site lookup.
+    fn expr_key(&self, expr: &Expression) -> String {
+        match expr {
+            Expression::ParenthesizedExpression(x) => self.expr_key(&x.expression),
+            Expression::TSNonNullExpression(x) => self.expr_key(&x.expression),
+            Expression::TSSatisfiesExpression(x) => self.expr_key(&x.expression),
+            Expression::TSTypeAssertion(x) => format!(
+                "{} as {}",
+                self.expr_key(&x.expression),
+                self.src(x.type_annotation.span())
+            ),
+            Expression::TSAsExpression(x) => {
+                let ty = self.src(x.type_annotation.span()).trim();
+                if ty == "const" {
+                    self.expr_key(&x.expression)
+                } else {
+                    format!("{} as {ty}", self.expr_key(&x.expression))
+                }
+            }
+            Expression::ChainExpression(x) => self.chain_key(&x.expression),
+            Expression::StaticMemberExpression(x) => {
+                join(&self.expr_key(&x.object), x.property.name.as_str())
+            }
+            Expression::PrivateFieldExpression(x) => {
+                join(&self.expr_key(&x.object), &format!("#{}", x.field.name))
+            }
+            Expression::ComputedMemberExpression(x)
+                if let Expression::StringLiteral(name) = &x.expression =>
+            {
+                join(&self.expr_key(&x.object), name.value.as_str().unwrap_or(""))
+            }
+            Expression::CallExpression(x) => {
+                let args = x
+                    .arguments
+                    .iter()
+                    .map(|a| self.src(a.span()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({args})", self.expr_key(&x.callee))
+            }
+            Expression::AwaitExpression(x) => format!("await {}", self.expr_key(&x.argument)),
+            _ => self.src(expr.span()).replace("?.", "."),
+        }
+    }
+
+    /// Normalize a [`ChainElement`] inside an optional-chaining expression.
+    ///
+    /// Args:
+    /// - `elem`: Optional-chaining element node.
+    ///
+    /// Returns:
+    /// Normalized dotted/call spelling with `?.` and trailing `!` removed.
+    fn chain_key(&self, elem: &ChainElement) -> String {
+        match elem {
+            ChainElement::StaticMemberExpression(x) => {
+                join(&self.expr_key(&x.object), x.property.name.as_str())
+            }
+            ChainElement::PrivateFieldExpression(x) => {
+                join(&self.expr_key(&x.object), &format!("#{}", x.field.name))
+            }
+            ChainElement::ComputedMemberExpression(x)
+                if let Expression::StringLiteral(name) = &x.expression =>
+            {
+                join(&self.expr_key(&x.object), name.value.as_str().unwrap_or(""))
+            }
+            ChainElement::TSNonNullExpression(x) => self.expr_key(&x.expression),
+            ChainElement::CallExpression(x) => {
+                let args = x
+                    .arguments
+                    .iter()
+                    .map(|a| self.src(a.span()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({args})", self.expr_key(&x.callee))
+            }
+            _ => self.src(elem.span()).replace("?.", "."),
+        }
+    }
+
+    /// Build a normalized dotted lookup spelling for a call callee or member chain.
     ///
     /// Args:
     /// - `expr`: Callee or member-chain receiver expression.
@@ -507,109 +1479,174 @@ impl<'s> Collector<'s> {
     /// Returns:
     /// Normalized dotted spelling for lookup.
     fn callee(&self, expr: &Expression) -> String {
-        match expr {
-            Expression::StaticMemberExpression(x) => {
-                join(&self.callee(&x.object), x.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(x)
-                if let Expression::StringLiteral(name) = &x.expression =>
-            {
-                join(&self.callee(&x.object), name.value.as_str().unwrap_or(""))
-            }
-            _ => self.src(expr.span()).replace("?.", "."),
-        }
+        self.expr_key(expr)
     }
 
     /// Visit nested expressions inside a call's callee without re-visiting the
-    /// callee's own final identifier, `super`, or static member access (which
-    /// would duplicate the call site as a standalone `Reference` or `Read`).
+    /// callee's own final identifier, `super`, or member access (which would
+    /// duplicate the call site as a standalone `Reference` or `Read`).
     ///
     /// For computed member calls (`obj[key]()`), visits both `obj` and `key`.
+    /// Unwraps `!`, parentheses, `satisfies`, and optional-chain wrappers.
     ///
     /// Args:
     /// - `expr`: Callee expression of a `CallExpression` or `NewExpression`.
     fn receiver(&mut self, expr: &Expression) {
         match expr {
             Expression::StaticMemberExpression(x) => self.visit_expression(&x.object),
+            Expression::PrivateFieldExpression(x) => self.visit_expression(&x.object),
             Expression::ComputedMemberExpression(x) => {
                 self.visit_expression(&x.object);
                 self.visit_expression(&x.expression);
             }
+            Expression::TSNonNullExpression(x) => self.receiver(&x.expression),
+            Expression::ParenthesizedExpression(x) => self.receiver(&x.expression),
+            Expression::TSSatisfiesExpression(x) => self.receiver(&x.expression),
+            Expression::ChainExpression(x) => match &x.expression {
+                ChainElement::StaticMemberExpression(m) => self.visit_expression(&m.object),
+                ChainElement::PrivateFieldExpression(m) => self.visit_expression(&m.object),
+                ChainElement::ComputedMemberExpression(m) => {
+                    self.visit_expression(&m.object);
+                    self.visit_expression(&m.expression);
+                }
+                ChainElement::TSNonNullExpression(n) => self.receiver(&n.expression),
+                ChainElement::CallExpression(c) => self.visit_call_expression(c),
+            },
             Expression::Identifier(_) | Expression::Super(_) => {}
             _ => self.visit_expression(expr),
         }
     }
 
-    /// Scan contiguous comment lines immediately above a class declaration and
-    /// its opening header lines (through the line containing `{`) for inline
-    /// `// codalu: implements Proto1, Proto2` or block-comment
-    /// `/* codalu: implements Proto1, Proto2 */` directives (including multiline
-    /// `* codalu: implements ...` continuation lines).
+    /// Split `tail` on commas outside balanced `<>`, `()`, `[]`, and `{}`
+    /// groups so generic directives like `Multi<string, number>` stay intact.
     ///
-    /// Walks backward over lines trimmed to start with `//`, `/*`, or `*`
-    /// (stopping at blank lines or code). On each scanned line, checks the
-    /// earliest `//` or `/*`, or a leading `*` continuation prefix. Matches
-    /// `codalu:` and `implements ` ASCII-case-insensitively while preserving
-    /// protocol name case, taking the first whitespace token of each
-    /// comma-separated entry. Panics if `class_start` or `body_start` is not a
-    /// valid UTF-8 boundary (or `class_start > self.text.len()`).
+    /// Args:
+    /// - `tail`: Comma-separated list of protocol names after `codalu: implements`.
+    ///
+    /// Returns:
+    /// Trimmed individual protocol entries in order.
+    fn split_directive_list(tail: &str) -> Vec<&str> {
+        let mut depth = 0_u32;
+        let mut start = 0;
+        let mut out = vec![];
+        for (i, c) in tail.char_indices() {
+            match c {
+                '<' | '(' | '[' | '{' => depth += 1,
+                '>' | ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    out.push(tail[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push(tail[start..].trim());
+        out
+    }
+
+    /// Extract a single protocol name from one entry of a `codalu: implements`
+    /// directive, preserving spaces inside `<...>` while stopping at trailing
+    /// punctuation (`;`) or prose comments outside brackets and stripping generic
+    /// type arguments so `Gen<string>` and `Multi<a, b>` resolve cleanly.
+    ///
+    /// Args:
+    /// - `entry`: One comma-separated entry from a `codalu: implements` directive.
+    ///
+    /// Returns:
+    /// Normalized protocol name, or `""` if empty.
+    fn parse_directive_proto(entry: &str) -> &str {
+        let trimmed = entry.trim();
+        let mut depth = 0_u32;
+        let mut end = trimmed.len();
+        for (i, c) in trimmed.char_indices() {
+            match c {
+                '<' | '(' | '[' | '{' => depth += 1,
+                '>' | ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ';' if depth == 0 => {
+                    end = i;
+                    break;
+                }
+                c if c.is_whitespace() && depth == 0 => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let token = trimmed[..end].trim().trim_end_matches(';').trim();
+        token.split(['<', '[']).next().unwrap_or(token).trim()
+    }
+
+    /// Scan contiguous comments immediately above a class declaration (across
+    /// multiline `export` / `default` / `declare` / `abstract` keywords) and
+    /// header comments through the line containing `{` for `codalu: implements`
+    /// directives.
+    ///
+    /// Handles `//`, single-line JSDoc (`/** codalu: implements A */`), starless
+    /// block comments (`/*\n  codalu: implements A\n*/`), multiline `*` blocks,
+    /// tabs/whitespace, trailing semicolons, and generic interface arguments
+    /// (`Gen<string>`, `Multi<a, b>`).
     ///
     /// Args:
     /// - `class`: File-local qualified class name receiving any declared bindings.
     /// - `class_start`: Start byte offset of the class declaration (including decorators).
     /// - `body_start`: Start byte offset of the class body `{`.
     fn scan_implements_comments(&mut self, class: &str, class_start: u32, body_start: u32) {
-        let mut scan_start = self.text[..class_start as usize]
-            .rfind('\n')
-            .map_or(0, |i| i + 1);
-        while scan_start > 0 {
-            let prev_end = scan_start - 1;
-            let prev_start = self.text[..prev_end].rfind('\n').map_or(0, |i| i + 1);
-            let line = self.text[prev_start..prev_end].trim();
-            if line.starts_with("//") || line.starts_with("/*") || line.starts_with('*') {
-                scan_start = prev_start;
-            } else {
-                break;
+        let body_idx = (body_start as usize).min(self.text.len());
+        let header_end = self.text[body_idx..]
+            .find('\n')
+            .map_or(self.text.len(), |i| body_idx + i + 1) as u32;
+        let mut candidates = self.leading_comments(class_start);
+        for c in self.comments {
+            if c.span.start >= class_start
+                && c.span.start < header_end
+                && !candidates
+                    .iter()
+                    .any(|prev| prev.span.start == c.span.start)
+            {
+                candidates.push(c);
             }
         }
-        let body_idx = (body_start as usize).min(self.text.len());
-        let scan_end = self.text[body_idx..]
-            .find('\n')
-            .map_or(self.text.len(), |i| body_idx + i + 1);
-        let mut offset = scan_start;
-        for line in self.text[scan_start..scan_end].split_inclusive('\n') {
-            let trimmed_start = line.trim_start();
-            let marker = match (line.find("//"), line.find("/*")) {
-                (Some(a), Some(b)) => Some(if a < b { (a, 2usize) } else { (b, 2usize) }),
-                (Some(a), None) => Some((a, 2usize)),
-                (None, Some(b)) => Some((b, 2usize)),
-                (None, None) => trimmed_start
-                    .starts_with('*')
-                    .then(|| (line.len() - trimmed_start.len(), 1usize)),
+        for c in candidates {
+            let is_block = matches!(
+                c.kind,
+                CommentKind::SingleLineBlock | CommentKind::MultiLineBlock
+            );
+            if !is_block && c.kind != CommentKind::Line {
+                continue;
+            }
+            let raw = self.src(c.span);
+            let body = if is_block {
+                raw.strip_prefix("/*")
+                    .and_then(|s| s.strip_suffix("*/"))
+                    .unwrap_or(raw)
+            } else {
+                raw.strip_prefix("//").unwrap_or(raw)
             };
-            if let Some((pos, prefix_len)) = marker {
-                let raw_comment = line[pos + prefix_len..].trim_end_matches(['\r', '\n']);
-                let comment = raw_comment.strip_suffix("*/").unwrap_or(raw_comment).trim();
-                let lower = comment.to_ascii_lowercase();
-                if let Some(rest) = lower
-                    .strip_prefix("codalu:")
-                    .map(|r| &comment[comment.len() - r.len()..])
-                {
-                    let rest = rest.trim();
+            let mut offset = c.span.start as usize + 2;
+            for raw_line in body.split_inclusive('\n') {
+                let line_clean = raw_line.trim_end_matches(['\r', '\n']);
+                let stripped = if is_block {
+                    line_clean.trim().trim_start_matches('*').trim()
+                } else {
+                    line_clean.trim()
+                };
+                let lower = stripped.to_ascii_lowercase();
+                if let Some(rest_len) = lower.strip_prefix("codalu:").map(str::len) {
+                    let rest = stripped[stripped.len() - rest_len..].trim();
                     let rest_lower = rest.to_ascii_lowercase();
-                    if let Some(tail) = rest_lower
-                        .strip_prefix("implements ")
-                        .map(|r| &rest[rest.len() - r.len()..])
+                    if let Some(after_kw) = rest_lower.strip_prefix("implements")
+                        && after_kw.starts_with(char::is_whitespace)
                     {
-                        let start = (offset + pos) as u32;
-                        let end = (offset + line.trim_end_matches(['\r', '\n']).len()) as u32;
-                        for part in tail.split(',') {
-                            let proto = part
-                                .split_whitespace()
-                                .next()
-                                .unwrap_or("")
-                                .trim_end_matches("*/")
-                                .trim();
+                        let tail = rest["implements".len()..].trim();
+                        let start = if c.span.start as usize == offset - 2 {
+                            c.span.start
+                        } else {
+                            offset as u32
+                        };
+                        let end = (offset + line_clean.len()).min(c.span.end as usize) as u32;
+                        for part in Self::split_directive_list(tail) {
+                            let proto = Self::parse_directive_proto(part);
                             if !proto.is_empty() {
                                 self.f.declared_bindings.push((
                                     class.to_owned(),
@@ -621,8 +1658,8 @@ impl<'s> Collector<'s> {
                         }
                     }
                 }
+                offset += raw_line.len();
             }
-            offset += line.len();
         }
     }
 
@@ -651,7 +1688,7 @@ impl<'s> Collector<'s> {
             bases,
             false,
         );
-        let before = self.enter(Some(idx));
+        let before = self.enter_oxc(Some(idx), x.scope_id.get());
         self.bounds(x.type_parameters.as_deref());
         for lit in literals {
             for member in &lit.members {
@@ -659,6 +1696,416 @@ impl<'s> Collector<'s> {
             }
         }
         (self.owner, self.scope) = before;
+    }
+
+    /// Register a named or anonymous class declaration/expression as a `"class"`
+    /// unit with its `extends` base, `implements` clauses, `codalu: implements`
+    /// comments, generic bounds, and member body.
+    ///
+    /// Args:
+    /// - `x`: Class AST node.
+    /// - `span`: Declaration span (including any `const Name =` or `export default` wrapper).
+    /// - `name`: Local class unit name (`"default"` for anonymous default export).
+    fn define_class<'a>(&mut self, x: &Class<'a>, mut span: Span, name: &str) {
+        let mut bases: Vec<_> = x
+            .heritage
+            .iter()
+            .map(|e| self.src(e.expression.span()).into())
+            .collect();
+        bases.extend(
+            x.implements
+                .iter()
+                .map(|e| self.src(e.expression.span()).to_string()),
+        );
+        if let Some(dec) = x.decorators.first() {
+            span.start = span.start.min(dec.span.start);
+        }
+        let idx = self.define(span, name, "class", x.body.span.start, bases, false);
+        let class_name = self.f.units[idx].name.clone();
+        self.scan_implements_comments(&class_name, span.start, x.body.span.start);
+        for dec in &x.decorators {
+            self.visit_decorator(dec);
+        }
+        if let Some(base) = &x.heritage {
+            self.visit_expression(&base.expression);
+        }
+        let before = self.enter_oxc(Some(idx), x.scope_id.get());
+        self.f.bind(self.name("this"), class_name);
+        self.bounds(x.type_parameters.as_deref());
+        self.visit_class_body(&x.body);
+        (self.owner, self.scope) = before;
+    }
+
+    /// Unwrap grouping parentheses around an expression.
+    ///
+    /// Args:
+    /// - `expr`: Expression AST node.
+    ///
+    /// Returns:
+    /// Innermost non-parenthesized expression.
+    fn unwrap_parens<'a>(mut expr: &'a Expression<'a>) -> &'a Expression<'a> {
+        while let Expression::ParenthesizedExpression(p) = expr {
+            expr = &p.expression;
+        }
+        expr
+    }
+
+    /// Extract a function-type signature from an optional type annotation,
+    /// unwrapping any surrounding TypeScript parenthesized type nodes.
+    ///
+    /// Args:
+    /// - `ta`: Optional type annotation attached to a field or variable binding.
+    ///
+    /// Returns:
+    /// Underlying [`TSFunctionType`] when `ta` annotates a function signature.
+    fn fn_type_sig<'a>(ta: Option<&'a TSTypeAnnotation<'a>>) -> Option<&'a TSFunctionType<'a>> {
+        let mut ty = &ta?.type_annotation;
+        while let TSType::TSParenthesizedType(p) = ty {
+            ty = &p.type_annotation;
+        }
+        match ty {
+            TSType::TSFunctionType(f) => Some(f.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// If `expr` is a static CommonJS `require("./mod")` call on an unbound
+    /// `require` identifier with a string literal path, return that module
+    /// specifier string.
+    ///
+    /// Args:
+    /// - `expr`: Candidate initializer or expression.
+    ///
+    /// Returns:
+    /// Static module specifier string when `expr` is `require("...")`.
+    fn require_source<'a>(&self, expr: &'a Expression<'a>) -> Option<&'a str> {
+        let Expression::CallExpression(call) = Self::unwrap_parens(expr) else {
+            return None;
+        };
+        let Expression::Identifier(callee) = Self::unwrap_parens(&call.callee) else {
+            return None;
+        };
+        if !self.is_unbound_global(callee, "require") {
+            return None;
+        }
+        let Some(Argument::StringLiteral(lit)) = call.arguments.first() else {
+            return None;
+        };
+        lit.value.as_str()
+    }
+
+    /// If `expr` is a static `import("./mod")` or `await import("./mod")`
+    /// expression with a string literal specifier, return that specifier.
+    ///
+    /// Args:
+    /// - `expr`: Candidate initializer or expression.
+    ///
+    /// Returns:
+    /// Static module specifier string when `expr` is `(await) import("...")`.
+    fn dynamic_import_source<'a>(&self, expr: &'a Expression<'a>) -> Option<&'a str> {
+        let inner = match Self::unwrap_parens(expr) {
+            Expression::AwaitExpression(a) => Self::unwrap_parens(&a.argument),
+            other => other,
+        };
+        let Expression::ImportExpression(imp) = inner else {
+            return None;
+        };
+        let Expression::StringLiteral(lit) = Self::unwrap_parens(&imp.source) else {
+            return None;
+        };
+        lit.value.as_str()
+    }
+
+    /// Bind CommonJS `const { a, b: c } = require("./mod")` or
+    /// `const { save: s } = await import("./a")` destructured imports into
+    /// `self.f.imports`, `self.f.specifiers`, and `Import`/`Alias` sites.
+    ///
+    /// Args:
+    /// - `pat`: Destructuring target pattern.
+    /// - `source`: Static module specifier string.
+    /// - `span`: Enclosing declarator span for fallback sites.
+    fn bind_destructured_module_import(&mut self, pat: &BindingPattern, source: &str, span: Span) {
+        match pat {
+            BindingPattern::BindingIdentifier(id) => {
+                let import_link = self.link(source, CJS_EXPORT_MARKER);
+                let site_link = self.link(source, "");
+                let decl_scope = self.binding_scope(id);
+                let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                self.f.alias(key, import_link);
+                self.site(span, SiteKind::Import, &site_link, vec![]);
+            }
+            BindingPattern::ObjectPattern(obj) => {
+                for prop in &obj.properties {
+                    let Some(imported) = self.static_property_name(&prop.key) else {
+                        self.f.lint.push((
+                            prop.span.start,
+                            LintKind::DynamicLookup,
+                            "computed destructuring key".into(),
+                        ));
+                        self.bind_pattern(&prop.value, "?", &self.name(""), false);
+                        continue;
+                    };
+                    let link = self.link(source, &imported);
+                    match &prop.value {
+                        BindingPattern::BindingIdentifier(id) => {
+                            let local = id.name.as_str();
+                            let decl_scope = self.binding_scope(id);
+                            self.f
+                                .alias(join(self.f.scope_name(decl_scope), local), link.clone());
+                            let kind = if imported != local {
+                                SiteKind::Alias
+                            } else {
+                                SiteKind::Import
+                            };
+                            self.site(prop.span, kind, &link, vec![]);
+                        }
+                        BindingPattern::AssignmentPattern(ap) => {
+                            if let BindingPattern::BindingIdentifier(id) = &ap.left {
+                                let local = id.name.as_str();
+                                let decl_scope = self.binding_scope(id);
+                                self.f.alias(
+                                    join(self.f.scope_name(decl_scope), local),
+                                    link.clone(),
+                                );
+                                let kind = if imported != local {
+                                    SiteKind::Alias
+                                } else {
+                                    SiteKind::Import
+                                };
+                                self.site(prop.span, kind, &link, vec![]);
+                            } else {
+                                let temp = self.fresh_temp("import");
+                                self.f.alias(self.name(&temp), link.clone());
+                                self.site(prop.span, SiteKind::Import, &link, vec![]);
+                                let scope_name = self.name("");
+                                self.bind_pattern(&ap.left, &temp, &scope_name, false);
+                            }
+                        }
+                        nested => {
+                            let temp = self.fresh_temp("import");
+                            self.f.alias(self.name(&temp), link.clone());
+                            self.site(prop.span, SiteKind::Import, &link, vec![]);
+                            let scope_name = self.name("");
+                            self.bind_pattern(nested, &temp, &scope_name, false);
+                        }
+                    }
+                }
+                if let Some(rest) = &obj.rest {
+                    self.bind_pattern(&rest.argument, "?", &self.name(""), false);
+                }
+            }
+            other => {
+                let temp = self.fresh_temp("import");
+                let link = self.link(source, "");
+                self.f.alias(self.name(&temp), link.clone());
+                self.site(span, SiteKind::Import, &link, vec![]);
+                let scope_name = self.name("");
+                self.bind_pattern(other, &temp, &scope_name, false);
+            }
+        }
+    }
+
+    /// Record a CommonJS exported property (`exports.x = rhs`, `module.exports.x = rhs`,
+    /// or one entry of `module.exports = { ... }`) in `self.f.exports`, creating
+    /// a module-level unit for function/arrow/class expressions or recording a
+    /// `value_aliases` / type binding for existing symbols and expressions.
+    ///
+    /// Args:
+    /// - `exported`: Public CommonJS export property name.
+    /// - `span`: Declaration or property span for unit creation.
+    /// - `rhs`: Exported value expression.
+    fn record_commonjs_property<'a>(&mut self, exported: &str, span: Span, rhs: &Expression<'a>) {
+        self.f.exports.insert(exported.to_owned());
+        match Self::unwrap_parens(rhs) {
+            Expression::ArrowFunctionExpression(a) => {
+                self.arrow_in(
+                    Scope::Unit(0),
+                    a,
+                    span,
+                    Some(exported),
+                    "function",
+                    None,
+                    false,
+                    false,
+                );
+            }
+            Expression::FunctionExpression(f) => {
+                self.function_in(
+                    Scope::Unit(0),
+                    f,
+                    span,
+                    Some(exported),
+                    "function",
+                    None,
+                    false,
+                );
+            }
+            Expression::ClassExpression(c) => {
+                let before = (self.owner, self.scope);
+                self.scope = Scope::Unit(0);
+                self.define_class(c, span, exported);
+                (self.owner, self.scope) = before;
+            }
+            other => {
+                if let Some(target) = self.static_value_alias(other, Scope::Unit(0))
+                    && target != exported
+                {
+                    self.f.alias_value(exported.to_owned(), target);
+                }
+                self.f.bind(
+                    exported.to_owned(),
+                    format!("={}\0{}", self.name(""), self.expr_key(other)),
+                );
+                self.visit_expression(rhs);
+            }
+        }
+    }
+
+    /// Record a whole-module CommonJS export (`module.exports = rhs` or
+    /// TypeScript `export = rhs`), expanding object-literal exports property by
+    /// property and exposing functions, classes, and values under `"module.exports"`.
+    ///
+    /// Args:
+    /// - `span`: Enclosing assignment or `export =` declaration span.
+    /// - `rhs`: Exported expression on the right-hand side.
+    fn export_commonjs_value<'a>(&mut self, span: Span, rhs: &Expression<'a>) {
+        match Self::unwrap_parens(rhs) {
+            Expression::ObjectExpression(obj) => {
+                for prop_kind in &obj.properties {
+                    match prop_kind {
+                        ObjectPropertyKind::ObjectProperty(prop) => {
+                            if let Some(name) = self.static_property_name(&prop.key) {
+                                self.record_commonjs_property(&name, prop.span, &prop.value);
+                            } else {
+                                self.f.lint.push((
+                                    prop.span.start,
+                                    LintKind::DynamicLookup,
+                                    "computed CommonJS export key".into(),
+                                ));
+                                self.visit_expression(&prop.value);
+                            }
+                        }
+                        ObjectPropertyKind::MethodProperty(m) => {
+                            if let Some(name) = self.static_property_name(&m.key) {
+                                self.f.exports.insert(name.clone());
+                                let kind = match m.kind {
+                                    ObjectMethodKind::Get => "get",
+                                    ObjectMethodKind::Set => "set",
+                                    ObjectMethodKind::Method => "function",
+                                };
+                                self.function_in(
+                                    Scope::Unit(0),
+                                    &m.value,
+                                    m.span,
+                                    Some(&name),
+                                    kind,
+                                    None,
+                                    false,
+                                );
+                            } else {
+                                self.f.lint.push((
+                                    m.span.start,
+                                    LintKind::DynamicLookup,
+                                    "computed CommonJS export key".into(),
+                                ));
+                                self.visit_function(&m.value, ScopeFlags::Function);
+                            }
+                        }
+                        ObjectPropertyKind::SpreadProperty(spread) => {
+                            self.f.lint.push((
+                                spread.span.start,
+                                LintKind::DynamicLookup,
+                                "spread in module.exports".into(),
+                            ));
+                            self.visit_expression(&spread.argument);
+                        }
+                    }
+                }
+            }
+            Expression::ArrowFunctionExpression(a) => {
+                self.f.exports.insert("module.exports".into());
+                self.arrow_in(
+                    Scope::Unit(0),
+                    a,
+                    span,
+                    Some("module.exports"),
+                    "function",
+                    None,
+                    false,
+                    false,
+                );
+            }
+            Expression::FunctionExpression(f) => {
+                let name = f.id.as_ref().map_or("module.exports", |i| i.name.as_str());
+                self.f.exports.insert("module.exports".into());
+                if name != "module.exports" {
+                    self.f.alias_value("module.exports".into(), name.to_owned());
+                }
+                self.function_in(Scope::Unit(0), f, span, Some(name), "function", None, false);
+            }
+            Expression::ClassExpression(c) => {
+                let name = c.id.as_ref().map_or("module.exports", |i| i.name.as_str());
+                self.f.exports.insert("module.exports".into());
+                if name != "module.exports" {
+                    self.f.alias_value("module.exports".into(), name.to_owned());
+                }
+                let before = (self.owner, self.scope);
+                self.scope = Scope::Unit(0);
+                self.define_class(c, span, name);
+                (self.owner, self.scope) = before;
+            }
+            other => {
+                self.f.exports.insert("module.exports".into());
+                if let Some(target) = self.static_value_alias(other, Scope::Unit(0)) {
+                    self.f.alias_value("module.exports".into(), target);
+                }
+                self.f.bind(
+                    "module.exports".into(),
+                    format!("={}\0{}", self.name(""), self.expr_key(other)),
+                );
+                self.visit_expression(rhs);
+            }
+        }
+    }
+
+    /// Handle CommonJS `exports.x = ...`, `module.exports.x = ...`, and
+    /// `module.exports = ...` assignments when `module` / `exports` are unbound globals.
+    ///
+    /// Args:
+    /// - `x`: Assignment expression whose LHS may target `exports` or `module.exports`.
+    ///
+    /// Returns:
+    /// `true` if `x` was handled as a CommonJS export assignment.
+    fn handle_commonjs_assignment<'a>(&mut self, x: &AssignmentExpression<'a>) -> bool {
+        if x.operator != AssignmentOperator::Assign {
+            return false;
+        }
+        let AssignmentTarget::StaticMemberExpression(lhs) = &x.left else {
+            return false;
+        };
+        let is_module_exports = match Self::unwrap_parens(&lhs.object) {
+            Expression::Identifier(id) => {
+                self.is_unbound_global(id, "module") && lhs.property.name == "exports"
+            }
+            _ => false,
+        };
+        if is_module_exports {
+            self.export_commonjs_value(x.span, &x.right);
+            return true;
+        }
+        let is_exports_prop = match Self::unwrap_parens(&lhs.object) {
+            Expression::Identifier(id) => self.is_unbound_global(id, "exports"),
+            Expression::StaticMemberExpression(inner) => {
+                matches!(Self::unwrap_parens(&inner.object), Expression::Identifier(id) if self.is_unbound_global(id, "module"))
+                    && inner.property.name == "exports"
+            }
+            _ => false,
+        };
+        if is_exports_prop {
+            self.record_commonjs_property(lhs.property.name.as_str(), x.span, &x.right);
+            return true;
+        }
+        false
     }
 
     /// Emit `Read`, `Write`, `Delete`, or both `Read`+`Write` for a property
@@ -689,6 +2136,18 @@ impl<'s> Collector<'s> {
 }
 
 impl<'a> Visit<'a> for Collector<'_> {
+    /// Record Oxc's root program scope as `Scope::Unit(0)` before walking
+    /// top-level declarations and statements.
+    ///
+    /// Args:
+    /// - `x`: Parsed program root AST node.
+    fn visit_program(&mut self, x: &Program<'a>) {
+        if let Some(sid) = x.scope_id.get() {
+            self.oxc_scopes.insert(sid, Scope::Unit(0));
+        }
+        walk::walk_program(self, x);
+    }
+
     /// Record import bindings and specifier links for every `import` statement.
     ///
     /// Type-only imports (`import type ...` and `import { type T }`) still
@@ -733,9 +2192,11 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Record named re-exports (`export { a as b } from "./m"`) in `exports`,
-    /// `imports`, and `specifiers`, emitting `SiteKind::Import` (same name) or
-    /// `SiteKind::Alias` (renamed) for value re-exports only.
+    /// Record named re-exports (`export { a as b } from "./m"`) in `exports` and
+    /// `specifiers` (under [`REEXPORT_PREFIX`]) without polluting `self.f.imports`,
+    /// because re-exports create no local lexical binding in JavaScript or TypeScript.
+    ///
+    /// Emits `SiteKind::Import` or `SiteKind::Alias` for value re-exports only.
     ///
     /// Args:
     /// - `x`: Re-export declaration with specifier list and source module.
@@ -745,7 +2206,10 @@ impl<'a> Visit<'a> for Collector<'_> {
             let name = self.src(sp.local.span());
             let exported = self.src(sp.exported.span());
             let dest = self.link(source, name);
-            self.f.alias(self.name(exported), dest.clone());
+            self.f.specifiers.insert(
+                format!("{REEXPORT_PREFIX}{exported}"),
+                (source.into(), name.into()),
+            );
             self.f.exports.insert(exported.into());
             if x.export_kind != ImportOrExportKind::Type
                 && sp.export_kind != ImportOrExportKind::Type
@@ -784,18 +2248,22 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Record `export * as ns from "./m"` as a namespace export alias and bare
-    /// `export * from "./m"` in `export_all` for [`crate::link_modules`] to
-    /// expand once the full snapshot is available. Emits `SiteKind::Import`
-    /// unless the declaration is `export type *`.
+    /// Record `export * as ns from "./m"` under [`REEXPORT_PREFIX`] in `specifiers`
+    /// without creating a local import binding, and bare `export * from "./m"` in
+    /// `export_all` for [`crate::link_modules`] to expand once the full snapshot
+    /// is available. Emits `SiteKind::Import` unless the declaration is `export type *`.
     ///
     /// Args:
     /// - `x`: Wildcard export declaration with optional exported namespace alias.
     fn visit_export_all_declaration(&mut self, x: &ExportAllDeclaration<'a>) {
-        let from = self.link(x.source.value.as_str().unwrap_or(""), "");
+        let source = x.source.value.as_str().unwrap_or("");
+        let from = self.link(source, "");
         if let Some(exported) = &x.exported {
             let name = self.src(exported.span());
-            self.f.alias(self.name(name), from.clone());
+            self.f.specifiers.insert(
+                format!("{REEXPORT_PREFIX}{name}"),
+                (source.into(), String::new()),
+            );
             self.f.exports.insert(name.into());
         } else {
             self.f.export_all.push(from.clone());
@@ -804,37 +2272,87 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.site(x.span, SiteKind::Import, &from, vec![]);
         }
     }
-    /// Record `"default"` in `exports` and alias `"default"` to a named
-    /// function, class, or identifier when present.
+
+    /// Record CommonJS `export = rhs` TypeScript assignment exports so
+    /// `import X = require("./mod")` and CommonJS consumers resolve exported members.
     ///
-    /// An anonymous `export default function() {}` gets its own `"function"`
-    /// unit named `"default"`. Other default declarations and expressions
-    /// (including anonymous default classes and arrow functions) are walked
-    /// normally without creating a `"default"` unit.
+    /// Args:
+    /// - `x`: TypeScript `export =` declaration node.
+    fn visit_ts_export_assignment(&mut self, x: &TSExportAssignment<'a>) {
+        self.export_commonjs_value(x.span, &x.expression);
+    }
+
+    /// Record `"default"` in `exports`, promote unnamed default-exported functions,
+    /// classes, and arrows to `"default"` review units, and alias or bind `"default"`
+    /// when re-exporting an existing symbol or expression.
     ///
     /// Args:
     /// - `x`: Default export declaration or expression.
     fn visit_export_default_declaration(&mut self, x: &ExportDefaultDeclaration<'a>) {
         self.f.exports.insert("default".into());
-        let name = match &x.declaration {
+        match &x.declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(f) => {
-                f.id.as_ref().map(|i| i.name.as_str())
+                if let Some(id) = &f.id {
+                    self.f
+                        .alias_value(self.name("default"), id.name.as_str().into());
+                    walk::walk_export_default_declaration(self, x);
+                } else {
+                    self.function(f, x.span, Some("default"), "function");
+                }
             }
             ExportDefaultDeclarationKind::ClassDeclaration(c) => {
-                c.id.as_ref().map(|i| i.name.as_str())
+                if let Some(id) = &c.id {
+                    self.f
+                        .alias_value(self.name("default"), id.name.as_str().into());
+                    walk::walk_export_default_declaration(self, x);
+                } else {
+                    self.define_class(c, x.span, "default");
+                }
             }
-            ExportDefaultDeclarationKind::Identifier(i) => Some(i.name.as_str()),
-            _ => None,
-        };
-        if let Some(name) = name {
-            self.f.alias_value(self.name("default"), name.into());
-        }
-        if let ExportDefaultDeclarationKind::FunctionDeclaration(f) = &x.declaration
-            && f.id.is_none()
-        {
-            self.function(f, f.span, Some("default"), "function");
-        } else {
-            walk::walk_export_default_declaration(self, x);
+            ExportDefaultDeclarationKind::TSInterfaceDeclaration(i) => {
+                self.f
+                    .alias_value(self.name("default"), i.id.name.as_str().into());
+                walk::walk_export_default_declaration(self, x);
+            }
+            _ => {
+                if let Some(expr) = x.declaration.as_expression() {
+                    match Self::unwrap_parens(expr) {
+                        Expression::ArrowFunctionExpression(a) => {
+                            self.arrow(a, x.span, Some("default"));
+                        }
+                        Expression::FunctionExpression(f) => {
+                            if let Some(id) = &f.id {
+                                self.f
+                                    .alias_value(self.name("default"), id.name.as_str().into());
+                                self.function(f, x.span, Some(id.name.as_str()), "function");
+                            } else {
+                                self.function(f, x.span, Some("default"), "function");
+                            }
+                        }
+                        Expression::ClassExpression(c) => {
+                            if let Some(id) = &c.id {
+                                self.f
+                                    .alias_value(self.name("default"), id.name.as_str().into());
+                                self.define_class(c, x.span, id.name.as_str());
+                            } else {
+                                self.define_class(c, x.span, "default");
+                            }
+                        }
+                        other => {
+                            if let Some(alias) = self.static_value_alias(other, Scope::Unit(0))
+                                && alias != "default"
+                            {
+                                self.f.alias_value(self.name("default"), alias);
+                            }
+                            self.f
+                                .bind(self.name("default"), format!("={}", self.expr_key(other)));
+                            self.visit_expression(expr);
+                        }
+                    }
+                } else {
+                    walk::walk_export_default_declaration(self, x);
+                }
+            }
         }
     }
 
@@ -849,41 +2367,17 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Class declaration or expression, possibly decorated.
     fn visit_class(&mut self, x: &Class<'a>) {
-        let Some(id) = &x.id else {
-            walk::walk_class(self, x);
+        if let Some(id) = &x.id {
+            self.define_class(x, x.span, id.name.as_str());
             return;
-        };
-        let mut bases: Vec<_> = x
-            .heritage
-            .iter()
-            .map(|e| self.src(e.expression.span()).into())
-            .collect();
-        bases.extend(
-            x.implements
-                .iter()
-                .map(|e| self.src(e.expression.span()).to_string()),
-        );
-        let mut span = x.span;
-        if let Some(dec) = x.decorators.first() {
-            span.start = span.start.min(dec.span.start);
         }
-        let idx = self.define(
-            span,
-            id.name.as_str(),
-            "class",
-            x.body.span.start,
-            bases,
-            false,
-        );
-        let class_name = self.f.units[idx].name.clone();
-        self.scan_implements_comments(&class_name, span.start, x.body.span.start);
         for dec in &x.decorators {
             self.visit_decorator(dec);
         }
         if let Some(base) = &x.heritage {
             self.visit_expression(&base.expression);
         }
-        let before = self.enter(Some(idx));
+        let before = self.enter_oxc(None, x.scope_id.get());
         self.bounds(x.type_parameters.as_deref());
         self.visit_class_body(&x.body);
         (self.owner, self.scope) = before;
@@ -909,7 +2403,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             bases,
             false,
         );
-        let before = self.enter(Some(idx));
+        let before = self.enter_oxc(Some(idx), x.scope_id.get());
         self.bounds(x.type_parameters.as_deref());
         self.visit_ts_interface_body(&x.body);
         (self.owner, self.scope) = before;
@@ -944,8 +2438,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             false,
         );
         self.f.units[id].optional = x.optional;
-        let before = self.enter(Some(id));
-        self.signature(&x.params, x.return_type.as_deref(), Some(id), "");
+        let before = self.enter_oxc(Some(id), None);
+        self.signature(
+            &x.params,
+            x.return_type.as_deref(),
+            None,
+            None,
+            Some(id),
+            "",
+        );
         (self.owner, self.scope) = before;
     }
     /// Expose an interface or object-type property signature as a structural
@@ -965,9 +2466,9 @@ impl<'a> Visit<'a> for Collector<'_> {
         {
             let id = self.define(x.span, &name, "method", x.span.end, vec![], false);
             self.f.units[id].optional = x.optional;
-            let before = self.enter(Some(id));
+            let before = self.enter_oxc(Some(id), None);
             self.bounds(f.type_parameters.as_deref());
-            self.signature(&f.params, Some(&f.return_type), Some(id), "");
+            self.signature(&f.params, Some(&f.return_type), None, None, Some(id), "");
             (self.owner, self.scope) = before;
             return;
         }
@@ -975,10 +2476,14 @@ impl<'a> Visit<'a> for Collector<'_> {
             .type_annotation
             .as_deref()
             .map_or("", |ta| self.src(ta.type_annotation.span()));
+        let key = self.name(&name);
         self.f.bind(
-            self.name(&name),
+            key.clone(),
             if ty.is_empty() { "?".into() } else { ty.into() },
         );
+        if let Some(ta) = &x.type_annotation {
+            self.bind_type_annotation(&key, &ta.type_annotation);
+        }
         let id = self.define(x.span, &name, "get", x.span.end, vec![], false);
         self.f.units[id].optional = x.optional;
         self.f.units[id].returns = ty.into();
@@ -995,7 +2500,11 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: TypeScript type alias declaration.
     fn visit_ts_type_alias_declaration(&mut self, x: &TSTypeAliasDeclaration<'a>) {
-        match &x.type_annotation {
+        let mut unwrapped = &x.type_annotation;
+        while let TSType::TSParenthesizedType(p) = unwrapped {
+            unwrapped = &p.type_annotation;
+        }
+        match unwrapped {
             TSType::TSTypeLiteral(lit) => {
                 self.define_structural_type(x, vec![], &[lit.as_ref()]);
             }
@@ -1045,38 +2554,88 @@ impl<'a> Visit<'a> for Collector<'_> {
         for dec in &x.decorators {
             self.visit_decorator(dec);
         }
-        let kind = match x.kind {
-            MethodDefinitionKind::Get => "get",
-            MethodDefinitionKind::Set => "set",
-            _ => "method",
+        let kind = if x.r#static {
+            "static"
+        } else {
+            match x.kind {
+                MethodDefinitionKind::Get => "get",
+                MethodDefinitionKind::Set => "set",
+                _ => "method",
+            }
         };
-        self.function(&x.value, x.span, Some(&self.property_name(&x.key)), kind);
+        let mut span = x.span;
+        if let Some(dec) = x.decorators.first() {
+            span.start = span.start.min(dec.span.start);
+        }
+        self.function_in(
+            self.scope,
+            &x.value,
+            span,
+            Some(&self.property_name(&x.key)),
+            kind,
+            None,
+            x.optional,
+        );
     }
-    /// Bind a class field's type annotation (or deferred `=<init>` expression if
-    /// unannotated) under the class scope, emit `SiteKind::Assign` when both an
-    /// annotation and initializer are present, and visit any decorators and
-    /// initializer expression.
+
+    /// Index a class field (`PropertyDefinition`), promoting arrow-function and
+    /// function-expression field initializers to real `"method"`/`"static"` units
+    /// with class `this` bound, while binding ordinary fields to their declared
+    /// type or normalized initializer expression.
     ///
     /// Args:
     /// - `x`: Class field definition with optional annotation, initializer, and decorators.
     fn visit_property_definition(&mut self, x: &PropertyDefinition<'a>) {
-        let key = self.name(&self.property_name(&x.key));
-        if let Some(ty) = &x.type_annotation {
-            let ty = self.src(ty.type_annotation.span());
-            self.f.bind(key, ty.into());
-            if let Some(init) = &x.value {
-                self.site(
-                    x.span,
-                    SiteKind::Assign,
-                    self.src(init.span()),
-                    vec![ty.into()],
-                );
-            }
-        } else if let Some(init) = &x.value {
-            self.f.bind(key, format!("={}", self.src(init.span())));
-        }
         for dec in &x.decorators {
             self.visit_decorator(dec);
+        }
+        let name = self.property_name(&x.key);
+        let kind = if x.r#static { "static" } else { "method" };
+        let mut span = x.span;
+        if let Some(dec) = x.decorators.first() {
+            span.start = span.start.min(dec.span.start);
+        }
+        let fallback_sig = Self::fn_type_sig(x.type_annotation.as_deref());
+        if let Some(init) = &x.value {
+            match Self::unwrap_parens(init) {
+                Expression::ArrowFunctionExpression(a) => {
+                    self.arrow_in(
+                        self.scope,
+                        a,
+                        span,
+                        Some(&name),
+                        kind,
+                        fallback_sig,
+                        true,
+                        x.optional,
+                    );
+                    return;
+                }
+                Expression::FunctionExpression(f) => {
+                    self.function_in(
+                        self.scope,
+                        f,
+                        span,
+                        Some(&name),
+                        kind,
+                        fallback_sig,
+                        x.optional,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let key = self.name(&name);
+        if let Some(ty_ann) = &x.type_annotation {
+            let ty = self.type_text(&ty_ann.type_annotation);
+            self.f.bind(key.clone(), ty.clone());
+            self.bind_type_annotation(&key, &ty_ann.type_annotation);
+            if let Some(init) = &x.value {
+                self.site(x.span, SiteKind::Assign, &self.expr_key(init), vec![ty]);
+            }
+        } else if let Some(init) = &x.value {
+            self.f.bind(key, format!("={}", self.expr_key(init)));
         }
         if let Some(v) = &x.value {
             self.visit_expression(v);
@@ -1099,23 +2658,129 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.site(
                 x.span,
                 SiteKind::Decorate,
-                self.src(x.expression.span()),
+                &self.expr_key(&x.expression),
                 vec![],
             );
         }
     }
-    /// Delegate a function declaration or function expression to [`Collector::function`],
-    /// giving named functions their own review unit and anonymous ones a local scope.
+
+    /// Model a TypeScript `namespace` (including dotted `namespace A.B {}` and
+    /// merged re-declarations) as nested `"module"` units so members qualify cleanly
+    /// as `A.B.fn` and resolve through `A.B.fn()` calls.
+    ///
+    /// Args:
+    /// - `x`: TypeScript namespace or module declaration node.
+    fn visit_ts_namespace_declaration(&mut self, x: &TSNamespaceDeclaration<'a>) {
+        let before = (self.owner, self.scope);
+        let mut cur = x;
+        loop {
+            let name = cur.id.name.as_str();
+            let qualified = self.name(name);
+            let idx = self
+                .f
+                .units
+                .iter()
+                .position(|u| u.name == qualified && matches!(u.kind, "module" | "class"))
+                .unwrap_or_else(|| {
+                    let body_start = match &cur.body {
+                        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => {
+                            inner.span.start
+                        }
+                        TSNamespaceDeclarationBody::TSModuleBlock(block) => block.span.start,
+                    };
+                    self.define(cur.span, name, "module", body_start, vec![], false)
+                });
+            self.enter_oxc(Some(idx), cur.scope_id.get());
+            match &cur.body {
+                TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => cur = inner,
+                TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+                    self.visit_ts_module_block(block);
+                    break;
+                }
+            }
+        }
+        (self.owner, self.scope) = before;
+    }
+
+    /// Model a TypeScript `enum` declaration as a `"class"` unit binding every
+    /// member back to the enum type and walking member initializers.
+    ///
+    /// Args:
+    /// - `x`: TypeScript `enum` declaration node.
+    fn visit_ts_enum_declaration(&mut self, x: &TSEnumDeclaration<'a>) {
+        let enum_name = x.id.name.as_str();
+        let idx = self.define(x.span, enum_name, "class", x.body.span.start, vec![], false);
+        let full_enum = self.f.units[idx].name.clone();
+        let before = self.enter_oxc(Some(idx), x.body.scope_id.get());
+        for member in &x.body.members {
+            let mname = match &member.id {
+                TSEnumMemberName::Identifier(id) => Some(id.name.as_str()),
+                TSEnumMemberName::String(s) | TSEnumMemberName::ComputedString(s) => {
+                    s.value.as_str()
+                }
+                TSEnumMemberName::ComputedTemplateString(_) => None,
+            };
+            if let Some(mname) = mname {
+                self.f.bind(self.name(mname), full_enum.clone());
+            }
+            if let Some(init) = &member.initializer {
+                self.visit_expression(init);
+            }
+        }
+        (self.owner, self.scope) = before;
+    }
+
+    /// Index TypeScript `import X = require("./mod")` and `import X = Namespace.Member`
+    /// declarations into `self.f.imports` / `self.f.value_aliases`.
+    ///
+    /// Args:
+    /// - `x`: TypeScript `import =` declaration node.
+    fn visit_ts_import_equals_declaration(&mut self, x: &TSImportEqualsDeclaration<'a>) {
+        let key = join(
+            self.f.scope_name(self.binding_scope(&x.id)),
+            x.id.name.as_str(),
+        );
+        match &x.module_reference {
+            TSModuleReference::ExternalModuleReference(ext) => {
+                let source = ext.expression.value.as_str().unwrap_or("");
+                let import_link = self.link(source, CJS_EXPORT_MARKER);
+                let site_link = self.link(source, "");
+                self.f.alias(key, import_link);
+                if x.import_kind != ImportOrExportKind::Type {
+                    self.site(x.span, SiteKind::Import, &site_link, vec![]);
+                }
+            }
+            TSModuleReference::IdentifierReference(id) => {
+                self.f.alias_value(key, id.name.as_str().into());
+                if x.import_kind != ImportOrExportKind::Type {
+                    self.visit_identifier_reference(id);
+                }
+            }
+            TSModuleReference::QualifiedName(q) => {
+                self.f.alias_value(key, self.src(q.span).into());
+            }
+        }
+    }
+
+    /// Delegate a function declaration or function expression to
+    /// [`Collector::function_in`] using its declaring lexical scope (honoring
+    /// `var`-style hoisting vs block scope via Oxc semantic info).
     ///
     /// Args:
     /// - `x`: Function declaration or expression.
     /// - `_flags`: Oxc scope flags, unused because ownership follows declaration syntax.
     fn visit_function(&mut self, x: &Function<'a>, _flags: ScopeFlags) {
-        self.function(
+        let target_scope =
+            x.id.as_ref()
+                .map_or(self.scope, |id| self.binding_scope(id));
+        self.function_in(
+            target_scope,
             x,
             x.span,
             x.id.as_ref().map(|i| i.name.as_str()),
             "function",
+            None,
+            false,
         );
     }
     /// Delegate an unattached arrow function expression to [`Collector::arrow`] with
@@ -1127,57 +2792,153 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_arrow_function_expression(&mut self, x: &ArrowFunctionExpression<'a>) {
         self.arrow(x, x.span, None);
     }
-    /// Index a variable declarator (`const`/`let`/`var`), recording annotations,
-    /// claims, named function units, top-level aliases, and deferred bindings.
-    ///
-    /// Uses the raw source of `x.id` as the binding key (does not unpack
-    /// destructuring patterns). When initialized with an arrow or function
-    /// expression, promotes it to a named `"function"` unit and returns early.
-    /// Records `value_aliases` for top-level (`self.owner == 0`) identifier or
-    /// static-member aliases. Keeps `=<expr>` for unannotated variables and also
-    /// for annotated `new ...` expressions so `const x: Base = new Impl()` can
-    /// narrow `x` to `Impl`.
+    /// Index a variable declarator (`const`/`let`/`var`), honoring Oxc's declaring
+    /// scope (for `var` hoisting vs block scope), unpacking object/array
+    /// destructuring via [`Collector::bind_pattern`], recognizing CommonJS `require`
+    /// and static `import(...)` imports, and promoting arrow, function, or
+    /// class-expression initializers to named review units.
     ///
     /// Args:
-    /// - `x`: Variable declarator with target pattern, optional type annotation, and optional initializer.
+    /// - `x`: Variable declarator with target pattern, optional type annotation, and initializer.
     fn visit_variable_declarator(&mut self, x: &VariableDeclarator<'a>) {
-        let name = self.src(x.id.span());
-        let key = self.name(name);
-        if let Some(a) = &x.type_annotation {
-            let ty = self.src(a.type_annotation.span());
-            self.f.bind(key.clone(), ty.into());
-            if let Some(expr) = &x.init {
-                self.site(
-                    x.span,
-                    SiteKind::Assign,
-                    self.src(expr.span()),
-                    vec![ty.into()],
-                );
-                self.f.claims.insert(key.clone(), a.span.start);
+        let assign_scope = self.name("");
+        if let Some(expr) = &x.init {
+            if let Some(source) = self.require_source(expr) {
+                self.bind_destructured_module_import(&x.id, source, x.span);
+                self.visit_binding_pattern(&x.id);
+                return;
+            }
+            if let Some(source) = self.dynamic_import_source(expr) {
+                self.bind_destructured_module_import(&x.id, source, x.span);
+                self.visit_binding_pattern(&x.id);
+                return;
+            }
+            if let Expression::StaticMemberExpression(m) = Self::unwrap_parens(expr)
+                && let Some(source) = self.require_source(&m.object)
+                && let BindingPattern::BindingIdentifier(id) = &x.id
+            {
+                let decl_scope = self.binding_scope(id);
+                let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                let link = self.link(source, m.property.name.as_str());
+                self.f.alias(key, link.clone());
+                let kind = if m.property.name.as_str() != id.name.as_str() {
+                    SiteKind::Alias
+                } else {
+                    SiteKind::Import
+                };
+                self.site(x.span, kind, &link, vec![]);
+                return;
             }
         }
-        if let Some(expr) = &x.init {
-            let raw = self.src(expr.span());
-            match expr {
-                Expression::ArrowFunctionExpression(a) => {
-                    self.arrow(a, x.span, Some(name));
-                    return;
+        match &x.id {
+            BindingPattern::BindingIdentifier(id) => {
+                let name = id.name.as_str();
+                let decl_scope = self.binding_scope(id);
+                let key = join(self.f.scope_name(decl_scope), name);
+                if let Some(a) = &x.type_annotation {
+                    let ty = self.type_text(&a.type_annotation);
+                    self.f.bind(key.clone(), ty.clone());
+                    self.bind_type_annotation(&key, &a.type_annotation);
+                    if let Some(expr) = &x.init {
+                        self.site(x.span, SiteKind::Assign, &self.expr_key(expr), vec![ty]);
+                        self.f.claims.insert(key.clone(), a.span.start);
+                    }
                 }
-                Expression::FunctionExpression(f) => {
-                    self.function(f, x.span, Some(name), "function");
-                    return;
+                if let Some(expr) = &x.init {
+                    match Self::unwrap_parens(expr) {
+                        Expression::ArrowFunctionExpression(a) => {
+                            self.arrow_in(
+                                decl_scope,
+                                a,
+                                x.span,
+                                Some(name),
+                                "function",
+                                Self::fn_type_sig(x.type_annotation.as_deref()),
+                                false,
+                                false,
+                            );
+                        }
+                        Expression::FunctionExpression(f) => {
+                            if let Some(inner) = &f.id
+                                && inner.name != name
+                                && decl_scope == Scope::Unit(0)
+                            {
+                                self.f.alias_value(key.clone(), inner.name.as_str().into());
+                            }
+                            self.function_in(
+                                decl_scope,
+                                f,
+                                x.span,
+                                Some(name),
+                                "function",
+                                Self::fn_type_sig(x.type_annotation.as_deref()),
+                                false,
+                            );
+                        }
+                        Expression::ClassExpression(c) => {
+                            let before = (self.owner, self.scope);
+                            self.scope = decl_scope;
+                            if let Some(inner) = &c.id
+                                && inner.name != name
+                                && decl_scope == Scope::Unit(0)
+                            {
+                                self.f.alias_value(key.clone(), inner.name.as_str().into());
+                            }
+                            self.define_class(c, x.span, name);
+                            (self.owner, self.scope) = before;
+                        }
+                        other => {
+                            if decl_scope == Scope::Unit(0)
+                                && let Some(alias) = self.static_value_alias(other, Scope::Unit(0))
+                            {
+                                self.f.alias_value(key.clone(), alias);
+                            }
+                            if x.type_annotation.is_none()
+                                || matches!(other, Expression::NewExpression(_))
+                            {
+                                let rhs_key = self.expr_key(expr);
+                                let binding = if decl_scope == self.scope {
+                                    format!("={rhs_key}")
+                                } else {
+                                    format!("={assign_scope}\0{rhs_key}")
+                                };
+                                self.f.bind(key, binding);
+                            }
+                            self.visit_expression(expr);
+                        }
+                    }
                 }
-                Expression::Identifier(_) | Expression::StaticMemberExpression(_)
-                    if self.owner == 0 =>
-                {
-                    self.f.alias_value(key.clone(), raw.into());
-                }
-                _ => {}
             }
-            if x.type_annotation.is_none() || matches!(expr, Expression::NewExpression(_)) {
-                self.f.bind(key, format!("={raw}"));
+            pattern => {
+                let direct_static = x.init.as_ref().and_then(|expr| {
+                    matches!(
+                        Self::unwrap_parens(expr),
+                        Expression::Identifier(_)
+                            | Expression::StaticMemberExpression(_)
+                            | Expression::ThisExpression(_)
+                    )
+                    .then(|| self.expr_key(expr))
+                });
+                let base = if let Some(static_rhs) = direct_static {
+                    static_rhs
+                } else {
+                    let temp = self.fresh_temp("destr");
+                    let temp_key = self.name(&temp);
+                    if let Some(a) = &x.type_annotation {
+                        let ty = self.type_text(&a.type_annotation);
+                        self.f.bind(temp_key.clone(), ty);
+                        self.bind_type_annotation(&temp_key, &a.type_annotation);
+                    } else if let Some(expr) = &x.init {
+                        self.f.bind(temp_key, format!("={}", self.expr_key(expr)));
+                    }
+                    temp
+                };
+                self.bind_pattern(pattern, &base, &assign_scope, self.scope == Scope::Unit(0));
+                self.visit_binding_pattern(pattern);
+                if let Some(expr) = &x.init {
+                    self.visit_expression(expr);
+                }
             }
-            self.visit_expression(expr);
         }
     }
     /// Emit a `SiteKind::Return` site against `self.owner`'s declared return
@@ -1185,7 +2946,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// return expression.
     ///
     /// Inside an inline callback (`Scope::Local`), `return` exits the callback
-    /// rather than `self.owner`, so `self.returned` is skipped.
+    /// rather than `self.owner`, so `self.returned_expr` is skipped.
     ///
     /// Args:
     /// - `x`: Return statement with optional return value.
@@ -1193,7 +2954,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(a) = &x.argument
             && matches!(self.scope, Scope::Unit(_))
         {
-            self.returned(a.span(), self.owner);
+            self.returned_expr(a, self.owner);
         }
         walk::walk_return_statement(self, x);
     }
@@ -1204,27 +2965,97 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: `for..of` / `for await..of` loop statement.
     fn visit_for_of_statement(&mut self, x: &ForOfStatement<'a>) {
+        let assign_scope = self.name("");
         self.visit_expression(&x.right);
-        let previous = self.enter(None);
-        if let ForStatementLeft::VariableDeclaration(decl) = &x.left {
-            for d in &decl.declarations {
-                self.f.bind(
-                    self.name(self.src(d.id.span())),
-                    format!("={}#iter", self.src(x.right.span())),
-                );
+        let rhs_iter = format!("{}#iter", self.expr_key(&x.right));
+        let previous = self.enter_oxc(None, x.scope_id.get());
+        match &x.left {
+            ForStatementLeft::VariableDeclaration(decl) => {
+                for d in &decl.declarations {
+                    if let BindingPattern::BindingIdentifier(id) = &d.id {
+                        let decl_scope = self.binding_scope(id);
+                        let key = join(self.f.scope_name(decl_scope), id.name.as_str());
+                        let binding = if decl_scope == self.scope {
+                            format!("={rhs_iter}")
+                        } else {
+                            format!("={assign_scope}\0{rhs_iter}")
+                        };
+                        self.f.bind(key, binding);
+                    } else {
+                        let temp = self.fresh_temp("loop");
+                        self.f
+                            .bind(self.name(&temp), format!("={assign_scope}\0{rhs_iter}"));
+                        self.bind_pattern(&d.id, &temp, &self.name(""), false);
+                        self.visit_binding_pattern(&d.id);
+                    }
+                }
+            }
+            other => {
+                if let Some(target) = other.as_assignment_target() {
+                    let temp = self.fresh_temp("loop");
+                    self.f
+                        .bind(self.name(&temp), format!("={assign_scope}\0{rhs_iter}"));
+                    let target_scope = self.name("");
+                    self.bind_assignment_target(target, &temp, &target_scope, None);
+                    self.visit_assignment_target(target);
+                }
             }
         }
         self.visit_statement(&x.body);
         (self.owner, self.scope) = previous;
     }
 
-    /// Record a `SiteKind::Call` with normalized callee and argument spellings,
-    /// then visit the receiver (via [`Collector::receiver`] to avoid duplicating the
-    /// callee) and all arguments.
+    /// Record dynamic `import(...)` expressions: literal specifiers emit
+    /// `SiteKind::Import` linked to the target module, while computed specifiers
+    /// emit `LintKind::DynamicLookup` and walk the specifier expression.
+    ///
+    /// Args:
+    /// - `x`: Dynamic `import(source, options?)` expression node.
+    fn visit_import_expression(&mut self, x: &ImportExpression<'a>) {
+        if let Expression::StringLiteral(s) = Self::unwrap_parens(&x.source)
+            && let Some(spec) = s.value.as_str()
+        {
+            let link = self.link(spec, "");
+            self.site(x.span, SiteKind::Import, &link, vec![]);
+        } else {
+            self.f.lint.push((
+                x.span.start,
+                LintKind::DynamicLookup,
+                "dynamic import".into(),
+            ));
+            self.visit_expression(&x.source);
+        }
+        if let Some(opts) = &x.options {
+            self.visit_expression(opts);
+        }
+    }
+
+    /// Record a `SiteKind::Call` with normalized callee and argument spellings
+    /// (intercepting unbound CommonJS `require(...)` calls as `SiteKind::Import`
+    /// or `LintKind::DynamicLookup`), then visit the receiver and all arguments.
     ///
     /// Args:
     /// - `x`: Function or method call expression, including optional calls (`f?.()`).
     fn visit_call_expression(&mut self, x: &CallExpression<'a>) {
+        if let Expression::Identifier(callee) = Self::unwrap_parens(&x.callee)
+            && self.is_unbound_global(callee, "require")
+        {
+            if let Some(Argument::StringLiteral(lit)) = x.arguments.first()
+                && let Some(spec) = lit.value.as_str()
+            {
+                let link = self.link(spec, "");
+                self.site(x.span, SiteKind::Import, &link, vec![]);
+                for arg in x.arguments.iter().skip(1) {
+                    self.visit_argument(arg);
+                }
+                return;
+            }
+            self.f.lint.push((
+                x.span.start,
+                LintKind::DynamicLookup,
+                "dynamic require".into(),
+            ));
+        }
         self.site(
             x.span,
             SiteKind::Call,
@@ -1268,46 +3099,101 @@ impl<'a> Visit<'a> for Collector<'_> {
         if x.operator == BinaryOperator::Instanceof {
             self.f.guard(
                 self.owner,
-                self.src(x.left.span()),
-                self.src(x.right.span()),
+                &self.expr_key(&x.left),
+                &self.expr_key(&x.right),
             );
         }
         walk::walk_binary_expression(self, x);
     }
-    /// Bind the full `expr as Type` spelling to its asserted type, record its
-    /// byte offset in `self.f.claims` so reviewers can verify the cast, and walk
-    /// the underlying expression.
+
+    /// Bind normalized `expr as Type` spellings (excluding `as const`) to their
+    /// asserted type, record the cast's byte offset in `self.f.claims` so
+    /// reviewers can audit the cast, and walk the underlying expression.
     ///
     /// Args:
     /// - `x`: TypeScript `as` type assertion expression.
     fn visit_ts_as_expression(&mut self, x: &TSAsExpression<'a>) {
-        let key = self.name(self.src(x.span));
-        self.f
-            .bind(key.clone(), self.src(x.type_annotation.span()).into());
-        self.f.claims.insert(key, x.span.start);
+        let ty = self.src(x.type_annotation.span()).trim();
+        if ty != "const" {
+            let key = self.name(&format!("{} as {ty}", self.expr_key(&x.expression)));
+            self.f.bind(key.clone(), ty.into());
+            self.f.claims.insert(key, x.span.start);
+        }
         self.visit_expression(&x.expression);
     }
-    /// Record an assignment binding and visit its LHS with the matching
-    /// [`Mutation`] mode (`Assign` for `=`, `Update` for compound operators like
-    /// `+=` that both read and write the target) before visiting the RHS.
+
+    /// Bind legacy `<Type>expr` assertions consistently with `expr as Type`
+    /// and record the cast byte offset in `self.f.claims`.
     ///
-    /// Assignments to `this.<field>` bind under the parent of `self.owner`'s
-    /// name (the enclosing class when inside a method) so other methods see the
-    /// field, while always tagging the deferred RHS with `self.name("")` so its
-    /// variables resolve in the assigning scope.
+    /// Args:
+    /// - `x`: TypeScript angle-bracket type assertion expression.
+    fn visit_ts_type_assertion(&mut self, x: &TSTypeAssertion<'a>) {
+        let ty = self.src(x.type_annotation.span()).trim();
+        if ty != "const" {
+            let key = self.name(&format!("{} as {ty}", self.expr_key(&x.expression)));
+            self.f.bind(key.clone(), ty.into());
+            self.f.claims.insert(key, x.span.start);
+        }
+        self.visit_expression(&x.expression);
+    }
+
+    /// Emit `SiteKind::Assign` for `expr satisfies Type` checks and walk the
+    /// underlying expression without overriding its inferred runtime type.
+    ///
+    /// Args:
+    /// - `x`: TypeScript `satisfies` expression node.
+    fn visit_ts_satisfies_expression(&mut self, x: &TSSatisfiesExpression<'a>) {
+        let ty = self.src(x.type_annotation.span());
+        self.site(
+            x.span,
+            SiteKind::Assign,
+            &self.expr_key(&x.expression),
+            vec![ty.into()],
+        );
+        self.visit_expression(&x.expression);
+    }
+
+    /// Record CommonJS exports (`exports.x = ...`, `module.exports = ...`) or
+    /// resolve assignment targets (`x = ...`, `({ a } = obj)`, `this.field = ...`)
+    /// into each variable's declaring scope, propagating RHS mutations and
+    /// module-level `value_aliases`, then walk LHS and RHS.
     ///
     /// Args:
     /// - `x`: Simple or compound assignment expression.
     fn visit_assignment_expression(&mut self, x: &AssignmentExpression<'a>) {
-        let dest = self.src(x.left.span());
-        let src = self.src(x.right.span());
-        let key = if let Some(field) = dest.strip_prefix("this.") {
-            let owner = &self.f.units[self.owner].name;
-            join(owner.rsplit_once('.').map_or("", |p| p.0), field)
-        } else {
-            self.name(dest)
-        };
-        self.f.bind(key, format!("={}\0{src}", self.name("")));
+        if self.handle_commonjs_assignment(x) {
+            return;
+        }
+        if matches!(
+            x.operator,
+            AssignmentOperator::Assign
+                | AssignmentOperator::LogicalOr
+                | AssignmentOperator::LogicalAnd
+                | AssignmentOperator::LogicalNullish
+        ) {
+            let assign_scope = self.name("");
+            let alias_target = (x.operator == AssignmentOperator::Assign)
+                .then(|| self.static_value_alias(&x.right, Scope::Unit(0)))
+                .flatten();
+            let base = if matches!(
+                &x.left,
+                AssignmentTarget::ObjectAssignmentTarget(_)
+                    | AssignmentTarget::ArrayAssignmentTarget(_)
+            ) && !matches!(
+                Self::unwrap_parens(&x.right),
+                Expression::Identifier(_)
+                    | Expression::StaticMemberExpression(_)
+                    | Expression::ThisExpression(_)
+            ) {
+                let temp = self.fresh_temp("assign");
+                self.f
+                    .bind(self.name(&temp), format!("={}", self.expr_key(&x.right)));
+                temp
+            } else {
+                self.expr_key(&x.right)
+            };
+            self.bind_assignment_target(&x.left, &base, &assign_scope, alias_target.as_deref());
+        }
         let old = self.access.replace((
             x.left.span(),
             if x.operator.is_assign() {
@@ -1354,6 +3240,19 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.member(
             x.span,
             &join(&self.callee(&x.object), x.property.name.as_str()),
+        );
+        self.visit_expression(&x.object);
+    }
+
+    /// Record a private field access (`this.#field` or `obj.#field`) using the
+    /// active [`Mutation`] mode (or `Read` by default), then visit its receiver.
+    ///
+    /// Args:
+    /// - `x`: Private field expression.
+    fn visit_private_field_expression(&mut self, x: &PrivateFieldExpression<'a>) {
+        self.member(
+            x.span,
+            &join(&self.callee(&x.object), &format!("#{}", x.field.name)),
         );
         self.visit_expression(&x.object);
     }
