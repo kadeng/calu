@@ -366,6 +366,45 @@ def render(x:Leaf): x.draw()
         sites = self.ask("impact", old=a, new=c, targets=["app.upload_key"])["sites"]
         self.assertEqual([s["view"] for s in sites], [a])
 
+    def test_incremental_body_refresh_matches_cold(self):
+        """Body edits shifting transfer indices or adding locals reuse index tables cleanly."""
+        pkg = {
+            "pkg/__init__.py": "from nonexistent_dep import helper\n",
+            "app.py": """from typing import Protocol
+class Sink(Protocol):
+    def send(self): ...
+class Writer:
+    def send(self): pass
+def emit(s: Sink): s.send()
+def run():
+    w = Writer()
+    emit(w)
+""",
+        }
+        for name, text in pkg.items():
+            full = self.root / name
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text)
+        opened = self.ask("open", root=str(self.root))
+        self.assertTrue(opened["coverage_gaps"])
+        edited = pkg["app.py"].replace(
+            "    w = Writer()\n", "    tmp = len([])\n    w = Writer()\n"
+        )
+        refreshed = self.ask("view", base=opened["view"], files={"app.py": edited})
+        self.assertNotIn("tables", refreshed["timings_us"])
+        (self.root / "app.py").write_text(edited)
+        cold = self.ask("open", root=str(self.root))
+        self.assertEqual(refreshed["view"], cold["view"])
+        self.assertEqual(refreshed["coverage_gaps"], cold["coverage_gaps"])
+        self.assertEqual(
+            self.ask("bindings", view=refreshed["view"])["obligations"],
+            self.ask("bindings", view=cold["view"])["obligations"],
+        )
+        self.assertEqual(
+            self.impact(refreshed["view"], "Writer.send"),
+            self.impact(cold["view"], "Writer.send"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

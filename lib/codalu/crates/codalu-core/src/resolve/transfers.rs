@@ -7,11 +7,15 @@
 
 use super::indirect;
 use super::protocols::Roles;
-use super::{File, Map, Set, Site, SiteKind, View, Witness, bare, last, parent, types};
+use super::{File, Map, Set, Site, SiteKind, View, bare, last, parent, types};
 use rayon::prelude::*;
+use serde_json::Value;
+use std::sync::Arc;
 
 /// Function ID to (parameter position, parameter name, resolved slot type) entries.
-type Slots = Map<String, Vec<(usize, String, String)>>;
+pub(super) type Slots = Map<String, Vec<(usize, String, String)>>;
+/// Per-file direct hand-overs `(provider, role, site_index)` and optional budget gap.
+pub(super) type FileTransfers = (Vec<(String, String, usize)>, Option<Value>);
 
 /// Avoid resolving annotations that can't refer to any known role.
 ///
@@ -192,6 +196,7 @@ impl View {
     /// - `scope`: Lexical scope of the call.
     /// - `site`: Call expression and argument list.
     /// - `slots`: Parameters qualified in their declaring scopes.
+    /// - `cache`: Per-file type lookup cache.
     /// - `limited`: Set to true if resolving a receiver exhausts the type budget.
     ///
     /// Returns:
@@ -202,6 +207,7 @@ impl View {
         scope: &str,
         site: &'a Site,
         slots: &Slots,
+        cache: &mut types::QueryCache,
         limited: &mut bool,
     ) -> Vec<(String, &'a str)> {
         let id = self.callee(f, scope, &site.expr);
@@ -220,7 +226,7 @@ impl View {
         }
         let mut pairs = vec![];
         if let Some((receiver, m)) = site.expr.rsplit_once('.') {
-            for class in self.types(f, scope, receiver) {
+            for class in self.types_cached(cache, f, scope, receiver) {
                 *limited |= class.contains(types::BUDGET);
                 if let Some(method) = self.member(&class, m) {
                     calls.push((method.clone(), bound_offset(self, &method)));
@@ -251,22 +257,90 @@ impl View {
         pairs
     }
 
+    /// Scan one file for direct typed hand-overs to named protocols, using a
+    /// per-file type cache so repeated receiver or argument lookups don't re-walk
+    /// the same expressions.
+    ///
+    /// Args:
+    /// - `path`: Indexed file path.
+    /// - `f`: Parsed and linked file at `path`.
+    /// - `roles`: Named protocols and the members each requires.
+    /// - `slots`: Qualified protocol-accepting parameter slots.
+    /// - `calls`: Callee spellings that can reach an entry in `slots`.
+    /// - `names`: Role spellings and alias names for quick annotation filtering.
+    ///
+    /// Returns:
+    /// Direct hand-overs `(provider, role, site_index)` and the first budget gap, if any.
+    pub(super) fn scan_file_transfers(
+        &self,
+        path: &str,
+        f: &File,
+        roles: &Roles,
+        slots: &Slots,
+        calls: &Set<String>,
+        names: &Set<String>,
+    ) -> FileTransfers {
+        let mut transfers = vec![];
+        let mut gap = None;
+        if path.starts_with("@deps/") || path.ends_with(".rs") {
+            return (transfers, gap);
+        }
+        let mut cache = types::QueryCache::default();
+        for (site, s) in f.facts.sites.iter().enumerate() {
+            let scope = f.facts.scope_name(s.scope);
+            let mut limited = false;
+            let expected_slots = match s.kind {
+                SiteKind::Assign | SiteKind::Return if mentions(&s.args[0], names) => self
+                    .declared(f, scope, &s.args[0])
+                    .into_iter()
+                    .map(|ty| (ty, s.expr.as_str()))
+                    .collect(),
+                SiteKind::Call
+                    if !s.args.is_empty() && calls.contains(super::calls::spelling(&s.expr)) =>
+                {
+                    self.arguments(f, scope, s, slots, &mut cache, &mut limited)
+                }
+                _ => continue,
+            };
+            let mut pairs = Set::new();
+            for (expected, arg) in expected_slots {
+                limited |= expected.contains(types::BUDGET);
+                if roles.contains_key(&expected) || types::generic(&expected).is_some() {
+                    for given in self.types_cached(&mut cache, f, scope, arg) {
+                        limited |= match_types(&expected, &given, roles, &mut pairs, 0);
+                    }
+                }
+            }
+            if limited && gap.is_none() {
+                gap = Some(serde_json::json!({"path":path, "start":s.start,
+                    "cause":"structural hand-over lookup budget exhausted"}));
+            }
+            for (provider, role) in pairs {
+                // Forwarding a value already declared as P doesn't select
+                // every concrete implementation supplied elsewhere as P.
+                if provider != role {
+                    transfers.push((provider, role, site));
+                }
+            }
+        }
+        (transfers, gap)
+    }
+
     /// Find direct typed hand-overs where project code passes a concrete value to a named protocol.
     /// Forwarding a value already typed as that role doesn't select a provider.
     /// Scan project code in parallel, omitting external declarations and Rust
-    /// impls. Retain the spelling filters needed to validate later refreshes.
-    /// Report the first location where a budget limited the search in each file.
+    /// impls. Retain the spelling filters, parameter slots and per-file results
+    /// needed for fast incremental refreshes.
     ///
     /// Args:
     /// - `roles`: Indexed named protocols and the members each requires.
-    ///
-    /// Returns:
-    /// Provider, role and witness triples in file and site order.
-    pub(super) fn transfers(&mut self, roles: &Roles) -> Vec<(String, String, Witness)> {
+    pub(super) fn compute_transfers(&mut self, roles: &Roles) {
         if roles.is_empty() {
             self.transfer_names.clear();
             self.role_names.clear();
-            return vec![];
+            self.transfer_slots = Arc::default();
+            self.file_transfers = Arc::new(vec![(vec![], None); self.paths.len()]);
+            return;
         }
         let mut names = Set::new();
         for role in roles.keys() {
@@ -311,63 +385,14 @@ impl View {
         self.role_names = names.clone();
         // The map's iteration order keeps witnesses deterministic across
         // indexing modes, including runs with different worker counts.
-        let per_file: Vec<_> = self
+        let per_file: Vec<FileTransfers> = self
             .paths
             .par_iter()
-            .enumerate()
-            .map(|(file, path)| {
-                let f = &self.files[path];
-                let mut transfers = vec![];
-                let mut gap = None;
-                if path.starts_with("@deps/") || path.ends_with(".rs") {
-                    return (transfers, gap);
-                }
-                for (site, s) in f.facts.sites.iter().enumerate() {
-                    let scope = f.facts.scope_name(s.scope);
-                    let mut limited = false;
-                    let slots = match s.kind {
-                        SiteKind::Assign | SiteKind::Return if mentions(&s.args[0], &names) => self
-                            .declared(f, scope, &s.args[0])
-                            .into_iter()
-                            .map(|ty| (ty, s.expr.as_str()))
-                            .collect(),
-                        SiteKind::Call
-                            if !s.args.is_empty()
-                                && calls.contains(super::calls::spelling(&s.expr)) =>
-                        {
-                            self.arguments(f, scope, s, &slots, &mut limited)
-                        }
-                        _ => continue,
-                    };
-                    let mut pairs = Set::new();
-                    for (expected, arg) in slots {
-                        limited |= expected.contains(types::BUDGET);
-                        if roles.contains_key(&expected) || types::generic(&expected).is_some() {
-                            for given in self.types(f, scope, arg) {
-                                limited |= match_types(&expected, &given, roles, &mut pairs, 0);
-                            }
-                        }
-                    }
-                    if limited && gap.is_none() {
-                        gap = Some(serde_json::json!({"path":path, "start":s.start,
-                            "cause":"structural hand-over lookup budget exhausted"}));
-                    }
-                    for (provider, role) in pairs {
-                        // Forwarding a value already declared as P doesn't select
-                        // every concrete implementation supplied elsewhere as P.
-                        if provider != role {
-                            transfers.push((provider, role, Witness::Transfer { file, site }));
-                        }
-                    }
-                }
-                (transfers, gap)
+            .map(|path| {
+                self.scan_file_transfers(path, &self.files[path], roles, &slots, &calls, &names)
             })
             .collect();
-        let mut result = vec![];
-        for (pairs, gap) in per_file {
-            result.extend(pairs);
-            self.gaps.extend(gap);
-        }
-        result
+        self.transfer_slots = Arc::new(slots);
+        self.file_transfers = Arc::new(per_file);
     }
 }
