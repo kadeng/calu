@@ -167,6 +167,7 @@ fn dialect(path: &str) -> String {
 fn tsconfig_facts(text: &str) -> Facts {
     let mut facts = Facts::new(text);
     facts.raw_config = Some(text.to_owned());
+    facts.ts_config = true;
     facts.finish(text)
 }
 
@@ -292,11 +293,18 @@ fn jsonc_to_json(raw: &str) -> String {
 /// - `files`: Indexed snapshot files.
 /// - `dir`: Directory containing the referencing config file.
 /// - `spec`: Relative path or extensionless JSON reference (for example `"./base"`).
+/// - `allow_bare_dir`: When `true` (for `"references"`), allow bare subdirectory names
+///   like `"sub"` resolving to `sub/tsconfig.json`.
 ///
 /// Returns:
 /// Matching `.json` key in `files`, if present.
-fn resolve_ts_config_target(files: &Files, dir: &Path, spec: &str) -> Option<String> {
-    if !spec.starts_with('.') && !spec.contains('/') {
+fn resolve_ts_config_target(
+    files: &Files,
+    dir: &Path,
+    spec: &str,
+    allow_bare_dir: bool,
+) -> Option<String> {
+    if !allow_bare_dir && !spec.starts_with('.') && !spec.contains('/') {
         return None;
     }
     let mut candidates = vec![spec.to_owned()];
@@ -338,19 +346,23 @@ fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
             continue;
         };
         let dir = Path::new(&cfg_path).parent().unwrap_or(Path::new(""));
-        let mut specs = Vec::new();
+        let mut specs: Vec<(&str, bool)> = Vec::new();
         match &parsed["extends"] {
-            V::String(s) => specs.push(s.as_str()),
+            V::String(s) => specs.push((s.as_str(), false)),
             V::Array(items) => {
-                specs.extend(items.iter().filter_map(V::as_str));
+                specs.extend(items.iter().filter_map(V::as_str).map(|s| (s, false)));
             }
             _ => {}
         }
         if let Some(refs) = parsed["references"].as_array() {
-            specs.extend(refs.iter().filter_map(|r| r["path"].as_str()));
+            specs.extend(
+                refs.iter()
+                    .filter_map(|r| r["path"].as_str())
+                    .map(|s| (s, true)),
+            );
         }
-        for spec in specs {
-            if let Some(target) = resolve_ts_config_target(files, dir, spec)
+        for (spec, allow_bare_dir) in specs {
+            if let Some(target) = resolve_ts_config_target(files, dir, spec, allow_bare_dir)
                 && extended.insert(target.clone())
                 && !is_ts_config(&target)
             {
@@ -365,6 +377,10 @@ fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
 /// to raw JSONC tsconfig [`Facts`] (suppressing YAML JSONC parse gaps), and
 /// restore YAML config extraction if a later overlay drops the reference.
 ///
+/// Uses the explicit `Facts::ts_config` flag so ordinary `.json` files (such as
+/// `{"port": 8080}` with no dotted sites) are never re-parsed or evicted from
+/// `Arc` sharing across overlays.
+///
 /// Args:
 /// - `files`: Snapshot files updated in place before link reuse and `link_modules`.
 fn reconcile_ts_configs(files: &mut Files) {
@@ -374,15 +390,13 @@ fn reconcile_ts_configs(files: &mut Files) {
             continue;
         }
         if extended.contains(path) {
-            if let Some(raw) = &file.facts.raw_config
-                && (!file.facts.sites.is_empty() || !file.facts.gaps.is_empty())
+            if !file.facts.ts_config
+                && let Some(raw) = &file.facts.raw_config
             {
                 Arc::make_mut(file).facts = Arc::new(tsconfig_facts(raw));
             }
-        } else if file.facts.sites.is_empty()
-            && file.facts.gaps.is_empty()
+        } else if file.facts.ts_config
             && let Some(raw) = file.facts.raw_config.clone()
-            && !raw.trim().is_empty()
         {
             let mut facts = yaml::extract(&raw);
             if !is_package_manifest(path) {
@@ -455,7 +469,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
             links: Map::new(),
             module_exports: Map::new(),
             default_export: None,
-            parent_module: None,
+            parent_modules: Vec::new(),
             scoped_links: Map::new(),
             is_test: false,
             review,
@@ -502,7 +516,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         links: Map::new(),
         module_exports: Map::new(),
         default_export: None,
-        parent_module: None,
+        parent_modules: Vec::new(),
         scoped_links: Map::new(),
         is_test: false,
         review,
@@ -872,11 +886,10 @@ impl Snapshot {
         reconcile_ts_configs(&mut files);
         timings.insert("read_and_parse", read_start.elapsed().as_micros());
         let link_start = Instant::now();
-        // Only I/O, symlink, and non-UTF8 scan gaps are in `gaps` so far; tracking
-        // `io_clean` separately from `link_gaps` lets body-only edits reuse links
-        // and run `View::refresh` even when a checkout has standing missing-dependency
-        // or link gaps.
-        let io_clean = gaps.is_empty();
+        // Only actual I/O errors invalidate incremental link reuse and `View::refresh`;
+        // standing deterministic scan gaps (such as skipped symlinks or non-UTF8 paths)
+        // are carried in `scan_gaps` without disabling incremental updates.
+        let io_clean = !gaps.iter().any(|g| g.get("io").is_some());
         let reused = io_clean
             && base.is_some_and(|previous| {
                 previous.io_clean
@@ -1032,12 +1045,7 @@ impl Server {
             if base.is_none() {
                 for view in self.views.values() {
                     for (path, file) in &view.index.files {
-                        if !is_ts_config(path)
-                            && path.ends_with(".json")
-                            && file.facts.sites.is_empty()
-                            && file.facts.gaps.is_empty()
-                            && file.facts.raw_config.is_some()
-                        {
+                        if !is_ts_config(path) && file.facts.ts_config {
                             continue;
                         }
                         pool.insert((dialect(path), file.hash.clone()), file.facts.clone());

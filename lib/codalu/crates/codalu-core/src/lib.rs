@@ -901,6 +901,10 @@ pub struct Facts {
     pub lint: Vec<(u32, LintKind, String)>,
     /// Raw text retained for resolver configuration files such as `tsconfig.json`.
     pub raw_config: Option<String>,
+    /// True when this file is parsed as a raw JSONC TypeScript/JavaScript config (either
+    /// directly via `tsconfig*`/`jsconfig*` or promoted via `extends`/`references`), so
+    /// reconciliation and caching never confuse ordinary `.json` files with promoted tsconfigs.
+    pub ts_config: bool,
 }
 
 /// Join two dot-separated path segments without creating leading, trailing, or doubled dots.
