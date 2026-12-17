@@ -58,7 +58,10 @@ impl CallShape {
     ///
     /// This check intentionally errs on the permissive side to avoid hiding real protocol
     /// candidates:
-    /// - Rejects when `implementation` requires more positional arguments than `decl`.
+    /// - Rejects when `implementation` requires more positional arguments than `decl`
+    ///   (allowing required keyword-only parameters in `decl` that `implementation` accepts
+    ///   as positional-or-keyword parameters to count toward `implementation`'s required
+    ///   positional slots).
     /// - Rejects when both specify a finite `max_pos` and `implementation` accepts fewer;
     ///   if either side has `max_pos == None` (variadic or unchecked), no upper bound is enforced.
     /// - Unless `implementation.has_kwargs`, requires every name in `decl.kw_only_names` to
@@ -73,7 +76,14 @@ impl CallShape {
     /// Returns:
     /// True when `implementation` passes these relaxed compatibility checks against `decl`.
     pub fn matches_protocol(decl: &Self, implementation: &Self) -> bool {
-        if implementation.min_pos > decl.min_pos {
+        let supplied_by_kw = decl
+            .required_kw
+            .iter()
+            .filter(|kw| {
+                implementation.kw_names.contains(kw) && !implementation.kw_only_names.contains(kw)
+            })
+            .count() as u32;
+        if implementation.min_pos > decl.min_pos + supplied_by_kw {
             return false;
         }
         if let (Some(dmax), Some(imax)) = (decl.max_pos, implementation.max_pos)

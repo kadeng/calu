@@ -406,6 +406,106 @@ def run():
             self.impact(cold["view"], "Writer.send"),
         )
 
+    def test_refresh_parity_exports_local_shadow_and_metaclass(self):
+        """Refresh matches cold open for export gaps, local shadows, and metaclass signatures."""
+        files = {
+            "a.py": "def save(): pass\n",
+            "mod_a.py": "from missing_dep import foo\n",
+            "proto.py": (
+                "from typing import Generic, Protocol, TypeVar\n"
+                "T = TypeVar('T')\n"
+                "class Sink(Protocol):\n"
+                "    def send(self): ...\n"
+                "class Writer:\n"
+                "    def send(self): pass\n"
+                "class Meta(type): pass\n"
+                "class Box(Generic[T]):\n"
+                "    def __init__(self, s: Sink): pass\n"
+            ),
+            "app.py": (
+                "import mod_a\n"
+                "def make(): return None\n"
+                "def f():\n"
+                "    from a import save\n"
+                "    save()\n"
+                "def emit():\n"
+                "    pass\n"
+            ),
+            "caller.py": "from proto import Box, Writer\ndef go(): Box[int](Writer())\n",
+        }
+        for name, text in files.items():
+            full = self.root / name
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text(text)
+        base = self.ask("open", root=str(self.root))
+        self.assertEqual(base["coverage_gaps"], [])
+
+        # Edit 1: body adds mod_a.foo() (calls_export gap) and shadows local import save = make().
+        app_v1 = (
+            "import mod_a\n"
+            "def make(): return None\n"
+            "def f():\n"
+            "    from a import save\n"
+            "    save = make()\n"
+            "    save()\n"
+            "def emit():\n"
+            "    mod_a.foo()\n"
+        )
+        # Edit 2: also change Box class signature to add metaclass=Meta.
+        proto_v1 = files["proto.py"].replace(
+            "class Box(Generic[T]):", "class Box(Generic[T], metaclass=Meta):"
+        )
+        refreshed = self.ask(
+            "view",
+            base=base["view"],
+            files={"app.py": app_v1, "proto.py": proto_v1},
+        )
+        (self.root / "app.py").write_text(app_v1)
+        (self.root / "proto.py").write_text(proto_v1)
+        cold = self.ask("open", root=str(self.root))
+
+        self.assertEqual(refreshed["view"], cold["view"])
+        self.assertEqual(refreshed["coverage_gaps"], cold["coverage_gaps"])
+        self.assertTrue(
+            any(
+                g.get("cause") == "missing re-export provider" and g.get("name") == "mod_a.foo"
+                for g in cold["coverage_gaps"]
+            ),
+            cold["coverage_gaps"],
+        )
+        for target in ("a.save", "proto.Writer.send"):
+            self.assertEqual(
+                self.impact(refreshed["view"], target),
+                self.impact(cold["view"], target),
+            )
+        ref_callees = self.ask("callees", view=refreshed["view"], target="app.f")
+        cold_callees = self.ask("callees", view=cold["view"], target="app.f")
+        ref_callees.pop("query_us")
+        cold_callees.pop("query_us")
+        self.assertEqual(ref_callees, cold_callees)
+        ref_changes = self.ask("changes", old=base["view"], new=refreshed["view"])
+        cold_changes = self.ask("changes", old=base["view"], new=cold["view"])
+        ref_changes.pop("query_us")
+        cold_changes.pop("query_us")
+        self.assertEqual(ref_changes, cold_changes)
+        ref_bindings = self.ask("bindings", view=refreshed["view"])
+        cold_bindings = self.ask("bindings", view=cold["view"])
+        ref_bindings.pop("query_us")
+        cold_bindings.pop("query_us")
+        self.assertEqual(ref_bindings, cold_bindings)
+
+        # Body edit removing mod_a.foo() must also clear the coverage gap incrementally.
+        refreshed_v2 = self.ask(
+            "view",
+            base=refreshed["view"],
+            files={"app.py": app_v1.replace("    mod_a.foo()\n", "    pass\n")},
+        )
+        (self.root / "app.py").write_text(app_v1.replace("    mod_a.foo()\n", "    pass\n"))
+        cold_v2 = self.ask("open", root=str(self.root))
+        self.assertEqual(refreshed_v2["view"], cold_v2["view"])
+        self.assertEqual(cold_v2["coverage_gaps"], [])
+        self.assertEqual(refreshed_v2["coverage_gaps"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

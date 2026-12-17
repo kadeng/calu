@@ -7,7 +7,10 @@
 //! each receiver's observed member set against project protocols and concrete classes so an
 //! engineer or agent can see where formalizing a `Protocol` or type annotation helps most.
 
-use super::{Access, File, Map, Set, SiteKind, View, join, last, python_builtin};
+use super::{
+    Access, File, Map, Set, SiteKind, View, join, last, parent, python_builtin, transfers, types,
+};
+use crate::CallShape;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
@@ -39,6 +42,22 @@ impl Default for DuckTypeOptions<'_> {
     }
 }
 
+/// Observed call signature details at one member call site for arity filtering.
+#[derive(Clone, Debug)]
+struct ObservedCall {
+    /// Total argument count (`s.args.len()`).
+    total: usize,
+    /// Number of positional arguments (not standalone `k=v` kwargs).
+    pos: usize,
+    /// Keyword argument names passed explicitly.
+    kw_names: Vec<String>,
+    /// True if `*args` or `**kwargs` spread appears, disabling strict upper-bound checks.
+    has_spread: bool,
+}
+
+/// Declared signature shape or `(min, max)` arity bound recorded for one candidate method.
+type MemberShape = (Option<CallShape>, Option<(u32, u32)>);
+
 /// Accumulated member uses for one `(path, owner, receiver)` key inside a single file.
 #[derive(Default)]
 struct ProfileAcc {
@@ -50,6 +69,8 @@ struct ProfileAcc {
     receiver: String,
     /// Called method name to the distinct argument counts observed.
     called_methods: Map<String, Set<usize>>,
+    /// Detailed call argument shapes per method name for arity compatibility filtering.
+    observed_calls: Map<String, Vec<ObservedCall>>,
     /// Attribute names read on this receiver (before filtering out called methods).
     read_attributes: Set<String>,
     /// Attribute names written on this receiver (before filtering out called methods).
@@ -121,16 +142,7 @@ fn matches_path_filter(path: &str, filter: Option<&str>) -> bool {
 /// Returns:
 /// True for unknown, `Any`, `any`, `unknown`, or Python `object` top types.
 fn is_untyped_or_top(ty: &str) -> bool {
-    matches!(
-        ty,
-        "?" | "Any"
-            | "typing.Any"
-            | "typing_extensions.Any"
-            | "any"
-            | "unknown"
-            | "object"
-            | "builtins.object"
-    )
+    types::is_top_scalar(ty)
 }
 
 /// Identify built-in JavaScript/TypeScript global namespaces that are not duck-typed values.
@@ -222,7 +234,10 @@ fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: 
     if is_literal_receiver(x) {
         return true;
     }
-    let root = x.split(['.', '(']).next().unwrap_or(x).trim();
+    if x.contains('(') || x.contains('[') {
+        return false;
+    }
+    let root = x.split('.').next().unwrap_or(x).trim();
     if root.is_empty() {
         return true;
     }
@@ -233,13 +248,26 @@ fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: 
     if py && is_python_global(root) || !py && is_js_global(root) {
         return true;
     }
-    // An unshadowed import such as `import json` or `import os` is a module/external namespace.
-    if file.facts.imports.contains_key(root) || file.facts.imports.contains_key(&join(scope, root))
-    {
-        return true;
-    }
     let resolved = view.resolve(file, scope, x);
     if view.defs.contains_key(&resolved) || view.files.values().any(|f| f.module == resolved) {
+        return true;
+    }
+    let root_resolved = view.resolve(file, scope, root);
+    if let Some((decl_path, idx)) = view.defs.get(parent(&root_resolved)) {
+        let decl_file = &view.files[decl_path];
+        let decl_scope = &decl_file.facts.units[*idx].name;
+        if decl_file
+            .facts
+            .types
+            .contains_key(&join(decl_scope, last(&root_resolved)))
+        {
+            return false;
+        }
+    }
+    // Any remaining unshadowed import (`import json`, `import os`, `sensor.os`) is a module
+    // or external namespace rather than a duck-typed project value.
+    if file.facts.imports.contains_key(root) || file.facts.imports.contains_key(&join(scope, root))
+    {
         return true;
     }
     false
@@ -256,6 +284,50 @@ struct CandidateIndex {
     class_methods: Map<String, Set<String>>,
     /// Attribute or method name to concrete project classes that define or inherit it.
     class_attrs: Map<String, Set<String>>,
+    /// `(type_id, method_name)` to declared signatures/arities (unit plus any overloads).
+    method_shapes: Map<(String, String), Vec<MemberShape>>,
+}
+
+/// Check whether an observed call site fits at least one signature of a candidate method.
+///
+/// Args:
+/// - `shapes`: Candidate method signatures/arities (empty if unknown).
+/// - `call`: Observed argument count, keyword names, and spread flag at the call site.
+///
+/// Returns:
+/// True unless every recorded signature rejects the call's arity or keyword arguments.
+fn call_fits_method(shapes: &[MemberShape], call: &ObservedCall) -> bool {
+    if call.has_spread || shapes.is_empty() {
+        return true;
+    }
+    shapes.iter().any(|(shape_opt, bound_opt)| {
+        if let Some(shape) = shape_opt {
+            if let Some(max_pos) = shape.max_pos
+                && call.pos as u32 > max_pos
+            {
+                return false;
+            }
+            if !shape.has_kwargs && call.kw_names.iter().any(|kw| !shape.kw_names.contains(kw)) {
+                return false;
+            }
+            let extra_pos = call
+                .kw_names
+                .iter()
+                .filter(|kw| shape.kw_names.contains(kw) && !shape.kw_only_names.contains(kw))
+                .count();
+            if ((call.pos + extra_pos) as u32) < shape.min_pos {
+                return false;
+            }
+            shape
+                .required_kw
+                .iter()
+                .all(|req| call.kw_names.contains(req))
+        } else if let Some((min, max)) = bound_opt {
+            (*min..=*max).contains(&(call.total as u32))
+        } else {
+            true
+        }
+    })
 }
 
 impl CandidateIndex {
@@ -276,6 +348,8 @@ impl CandidateIndex {
         let mut protocol_attrs: Map<String, Set<String>> = Map::new();
         let mut class_methods: Map<String, Set<String>> = Map::new();
         let mut class_attrs: Map<String, Set<String>> = Map::new();
+        let mut direct_shapes: Map<(String, String), Vec<MemberShape>> = Map::new();
+        let mut method_shapes: Map<(String, String), Vec<MemberShape>> = Map::new();
 
         // Collect all defined members (methods/functions and getters) and attribute bindings per class.
         let mut direct_methods: Map<String, Set<String>> = Map::new();
@@ -286,6 +360,9 @@ impl CandidateIndex {
                 continue;
             }
             let u = &view.files[path].facts.units[*idx];
+            if u.decorators.iter().any(|d| d == "static") {
+                continue;
+            }
             let m = last(id);
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
@@ -299,6 +376,19 @@ impl CandidateIndex {
                     .entry(class.to_owned())
                     .or_default()
                     .insert(m.to_owned());
+                let entry = direct_shapes
+                    .entry((class.to_owned(), m.to_owned()))
+                    .or_default();
+                if u.overloads.is_empty() {
+                    entry.push((u.call_shape.clone(), u.bound_arity));
+                } else {
+                    for o in &u.overloads {
+                        entry.push((o.call_shape.clone(), o.bound_arity));
+                    }
+                    if u.overload {
+                        entry.push((u.call_shape.clone(), u.bound_arity));
+                    }
+                }
             } else if matches!(u.kind, "get" | "set") {
                 direct_attrs
                     .entry(class.to_owned())
@@ -342,7 +432,13 @@ impl CandidateIndex {
             let mut attrs = Set::new();
             for anc in view.ancestors(class).iter() {
                 if let Some(ms) = direct_methods.get(anc) {
-                    methods.extend(ms.iter().cloned());
+                    for m in ms {
+                        if methods.insert(m.clone())
+                            && let Some(shapes) = direct_shapes.get(&(anc.clone(), m.clone()))
+                        {
+                            method_shapes.insert((class.clone(), m.clone()), shapes.clone());
+                        }
+                    }
                 }
                 if let Some(as_) = direct_attrs.get(anc) {
                     attrs.extend(as_.iter().cloned());
@@ -366,13 +462,15 @@ impl CandidateIndex {
             protocol_attrs,
             class_methods,
             class_attrs,
+            method_shapes,
         }
     }
 
-    /// Find every protocol or concrete class that supplies all observed methods and attributes.
+    /// Find every protocol or concrete class that supplies all observed methods (with compatible
+    /// call arities) and attributes.
     ///
     /// Args:
-    /// - `methods`: Method names called on the duck-typed receiver.
+    /// - `methods`: Detailed calls per method name observed on the duck-typed receiver.
     /// - `attrs`: Attribute names read or written on the duck-typed receiver.
     /// - `protocols`: True to query named protocols, false to query concrete classes.
     ///
@@ -380,7 +478,7 @@ impl CandidateIndex {
     /// Sorted list of matching qualified type IDs.
     fn matching(
         &self,
-        methods: &Map<String, Set<usize>>,
+        methods: &Map<String, Vec<ObservedCall>>,
         attrs: &Set<String>,
         protocols: bool,
     ) -> Vec<String> {
@@ -409,7 +507,16 @@ impl CandidateIndex {
         let first = sets[0];
         first
             .iter()
-            .filter(|cand| sets[1..].iter().all(|other| other.contains(*cand)))
+            .filter(|cand| {
+                sets[1..].iter().all(|other| other.contains(*cand))
+                    && methods.iter().all(|(m, calls)| {
+                        self.method_shapes
+                            .get(&((*cand).clone(), m.clone()))
+                            .is_none_or(|shapes| {
+                                calls.iter().all(|call| call_fits_method(shapes, call))
+                            })
+                    })
+            })
             .cloned()
             .collect()
     }
@@ -437,11 +544,33 @@ impl View {
     /// and `origins` (high-leverage unannotated parameters and factories ranked by fan-out).
     pub fn duck_types(&self, options: &DuckTypeOptions<'_>) -> Value {
         let project_members: Option<Set<&str>> = (!options.include_external).then(|| {
-            self.defs
+            let mut known: Set<&str> = self
+                .defs
                 .iter()
-                .filter(|(_, (path, _))| !path.starts_with("@deps/"))
+                .filter(|(id, (path, _))| {
+                    !path.starts_with("@deps/") && self.bases.contains_key(self.declaring_type(id))
+                })
                 .map(|(name, _)| last(name))
-                .collect()
+                .collect();
+            for alias_id in self.aliases.keys() {
+                if self.bases.contains_key(parent(alias_id)) {
+                    known.insert(last(alias_id));
+                }
+            }
+            for (path, file) in &self.files {
+                if path.starts_with("@deps/") {
+                    continue;
+                }
+                for key in file.facts.types.keys() {
+                    if let Some((owner_local, attr)) = key.rsplit_once('.')
+                        && !attr.is_empty()
+                        && self.bases.contains_key(&join(&file.module, owner_local))
+                    {
+                        known.insert(attr);
+                    }
+                }
+            }
+            known
         });
         let index = CandidateIndex::build(self);
         let eligible_files: Vec<(&String, &std::sync::Arc<File>)> = self
@@ -489,6 +618,16 @@ impl View {
                         if is_namespace_or_global(self, f, scope, path, x) {
                             return None;
                         }
+                        if let Some((key, vals)) = self.binding(f, scope, x)
+                            && vals.len() == 1
+                            && vals[0] == "?"
+                            && key.contains("<local@")
+                            && let Some(cb_types) =
+                                self.ts_callback_element_types(f, parent(key), last(key))
+                            && !cb_types.iter().any(|t| is_untyped_or_top(t))
+                        {
+                            return None;
+                        }
                         let evidence = self.evidence(f, scope, x);
                         let untyped = evidence.types.is_empty()
                             || evidence.types.iter().any(|k| is_untyped_or_top(k));
@@ -510,9 +649,17 @@ impl View {
                         // annotation such as `x: object` (which `types.rs` treats as a valid
                         // annotation rather than emitting a missing-annotation origin).
                         if evidence.origins.is_empty() {
-                            let explicit_top = self
-                                .binding(f, scope, x)
-                                .is_some_and(|(_, vals)| vals.iter().any(|v| is_untyped_or_top(v)));
+                            let explicit_top =
+                                self.binding(f, scope, x).is_some_and(|(key, vals)| {
+                                    vals.iter().any(|v| {
+                                        is_untyped_or_top(v)
+                                            || (!v.starts_with('=')
+                                                && self
+                                                    .declared(f, parent(key), v)
+                                                    .iter()
+                                                    .any(|t| is_untyped_or_top(t)))
+                                    })
+                                });
                             if !explicit_top {
                                 return None;
                             }
@@ -536,6 +683,26 @@ impl View {
                                 .entry(m.to_owned())
                                 .or_default()
                                 .insert(s.args.len());
+                            let mut pos = 0_usize;
+                            let mut kw_names = Vec::new();
+                            let mut has_spread = false;
+                            for arg in &s.args {
+                                if arg.trim_start().starts_with('*') {
+                                    has_spread = true;
+                                } else if let Some((kw, _)) = transfers::split_kwarg(arg) {
+                                    kw_names.push(kw.to_owned());
+                                } else {
+                                    pos += 1;
+                                }
+                            }
+                            acc.observed_calls.entry(m.to_owned()).or_default().push(
+                                ObservedCall {
+                                    total: s.args.len(),
+                                    pos,
+                                    kw_names,
+                                    has_spread,
+                                },
+                            );
                         }
                         SiteKind::Read => {
                             acc.read_attributes.insert(m.to_owned());
@@ -597,8 +764,8 @@ impl View {
                 entry.site_count += acc.sites.len();
                 entry.members.extend(all_members.iter().cloned());
             }
-            let matching_protocols = index.matching(&acc.called_methods, &all_attrs, true);
-            let all_classes = index.matching(&acc.called_methods, &all_attrs, false);
+            let matching_protocols = index.matching(&acc.observed_calls, &all_attrs, true);
+            let all_classes = index.matching(&acc.observed_calls, &all_attrs, false);
             let matching_class_count = all_classes.len();
             let matching_classes: Vec<String> =
                 all_classes.into_iter().take(MAX_MATCHING_CLASSES).collect();

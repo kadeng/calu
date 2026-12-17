@@ -164,12 +164,19 @@ pub struct View {
     incoming_gaps: Arc<Vec<Value>>,
     /// Gaps accumulated before per-file transfer scans (discovery, linking, syntax, duplicates, cycles).
     base_gaps: Arc<Vec<Value>>,
+    /// Inclusive-exclusive slice inside `base_gaps` occupied by `package_export_gaps`, refreshed
+    /// incrementally whenever edited files change export consumers.
+    export_gaps_span: (usize, usize),
     /// Inheritance, convention, and external-trait obligations before transfers and protocol analysis.
     base_obligations: Arc<Obligations>,
     /// Qualified unit ID to `(path, unit_index)`. Duplicate IDs emit a gap and keep the last path.
     pub defs: Arc<Map<String, (String, usize)>>,
     /// Qualified alias/re-export ID to raw target ID (empty string marks an ambiguous binding).
     aliases: Arc<Map<String, String>>,
+    /// Rust glob-import targets (`scope.*` -> expanded module prefixes) for `resolve_name`.
+    globs: Map<String, Vec<String>>,
+    /// Bare method names supplied by Rust blanket `impl`s with external unindexed bounds.
+    external_blanket_methods: Set<String>,
     /// Out-of-line Rust implementation method ID to its resolved receiver type ID.
     impl_owners: Arc<Map<String, String>>,
     /// Qualified Rust trait-impl method ID to the resolved trait ID it implements.
@@ -228,26 +235,30 @@ fn matches_target(id: &str, target: &str) -> bool {
     id == target
         || target
             .strip_prefix(id)
-            .is_some_and(|suffix| suffix.starts_with('#'))
+            .and_then(|suffix| suffix.strip_prefix('#'))
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Extract the bare identifier spelling used to look up a declaration.
 ///
-/// Strips any `#N` disambiguation suffix so repeated definitions (such as a getter
-/// and its setter, or conditional `def` branches) share the same reverse-index key.
+/// Strips any `#N` numeric duplicate disambiguation suffix (e.g. `draw#2` or `#secret#2`)
+/// when preceded by a non-empty name, preserving JS/TS private member names such as `#secret`.
 ///
 /// Args:
 /// - `name`: Dot-qualified ID or bare name, possibly carrying a `#N` suffix.
 ///
 /// Returns:
-/// Final dot-separated component before its first `#`.
+/// Final dot-separated component without any trailing `#N` duplicate suffix.
 pub fn last(name: &str) -> &str {
-    name.rsplit('.')
-        .next()
-        .unwrap_or(name)
-        .split('#')
-        .next()
-        .unwrap_or(name)
+    let segment = name.rsplit('.').next().unwrap_or(name);
+    if let Some((base, suffix)) = segment.rsplit_once('#')
+        && !base.is_empty()
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_digit())
+    {
+        return base;
+    }
+    segment
 }
 /// Strip any multi-project `project::` prefix to recover the module-relative import spelling.
 ///
@@ -426,7 +437,16 @@ fn visible_types_equal(a: &Facts, b: &Facts) -> bool {
         .filter(|u| u.kind == "class")
         .map(|u| u.name.as_str())
         .collect();
-    let is_visible = |key: &str| !key.contains('.') || classes.contains(parent(key));
+    let is_visible = |key: &str| {
+        !key.contains('.')
+            || classes.contains(parent(key))
+            || a.imports.contains_key(key)
+            || b.imports.contains_key(key)
+            || a.value_aliases.contains_key(key)
+            || b.value_aliases.contains_key(key)
+            || a.type_aliases.contains_key(key)
+            || b.type_aliases.contains_key(key)
+    };
     let mut left = a.types.iter().filter(|(k, _)| is_visible(k));
     let mut right = b.types.iter().filter(|(k, _)| is_visible(k));
     loop {
@@ -450,7 +470,9 @@ fn visible_types_equal(a: &Facts, b: &Facts) -> bool {
 fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
     x.name == y.name
         && x.kind == y.kind
+        && x.signature == y.signature
         && x.params == y.params
+        && x.bound_arity == y.bound_arity
         && x.call_shape == y.call_shape
         && x.decorators == y.decorators
         && x.convention == y.convention
@@ -561,9 +583,12 @@ impl View {
             gaps: self.gaps.clone(),
             incoming_gaps: self.incoming_gaps.clone(),
             base_gaps: self.base_gaps.clone(),
+            export_gaps_span: self.export_gaps_span,
             base_obligations: self.base_obligations.clone(),
             defs: self.defs.clone(),
             aliases: self.aliases.clone(),
+            globs: self.globs.clone(),
+            external_blanket_methods: self.external_blanket_methods.clone(),
             impl_owners: self.impl_owners.clone(),
             impl_contracts: self.impl_contracts.clone(),
             trait_impl_methods: self.trait_impl_methods.clone(),
@@ -593,6 +618,16 @@ impl View {
         let mut transfers_changed = false;
         let mut transfer_pairs_changed = false;
         let mut gaps_changed = false;
+        if !changed_indices.is_empty() {
+            let fresh_export_gaps = next.package_export_gaps();
+            let (start, end) = next.export_gaps_span;
+            if next.base_gaps[start..end] != fresh_export_gaps[..] {
+                let fresh_len = fresh_export_gaps.len();
+                Arc::make_mut(&mut next.base_gaps).splice(start..end, fresh_export_gaps);
+                next.export_gaps_span = (start, start + fresh_len);
+                gaps_changed = true;
+            }
+        }
         if !changed_indices.is_empty() && !next.protocol_roles.is_empty() {
             let mut updated = Vec::with_capacity(changed_indices.len());
             for &idx in &changed_indices {
@@ -655,19 +690,36 @@ impl View {
                             if next.protocols.contains(k) {
                                 continue;
                             }
-                            for m in members {
-                                let decl = next.member(r, m).unwrap_or_else(|| join(r, m));
-                                let id = match next.member(k, m) {
+                            for role in members.values() {
+                                if role.attr_only {
+                                    if protocols::has_attribute(&next, k, last(&role.decl_id))
+                                        || next
+                                            .readable_member(k, last(&role.decl_id))
+                                            .and_then(|id| next.unit(&id))
+                                            .is_some_and(|u| u.kind == "get")
+                                    {
+                                        continue;
+                                    }
+                                    let entry =
+                                        obs.entry((k.clone(), role.decl_id.clone())).or_default();
+                                    if !entry.contains(&witness) {
+                                        entry.push(witness.clone());
+                                    }
+                                    continue;
+                                }
+                                let decl = &role.decl_id;
+                                let m = last(decl);
+                                let id = match next.corresponding(k, decl) {
                                     Some(id) => id,
-                                    None if next.unit(&decl).is_some_and(|u| u.kind == "get")
+                                    None if next.unit(decl).is_some_and(|u| u.kind == "get")
                                         && protocols::has_attribute(&next, k, m) =>
                                     {
                                         continue;
                                     }
                                     None => k.clone(),
                                 };
-                                if id != decl {
-                                    let entry = obs.entry((id, decl)).or_default();
+                                if id != *decl {
+                                    let entry = obs.entry((id, decl.clone())).or_default();
                                     if !entry.contains(&witness) {
                                         entry.push(witness.clone());
                                     }
@@ -751,9 +803,12 @@ impl View {
             gaps,
             incoming_gaps,
             base_gaps: Arc::default(),
+            export_gaps_span: (0, 0),
             base_obligations: Arc::default(),
             defs: Arc::new(defs),
             aliases: Arc::new(aliases),
+            globs: Map::new(),
+            external_blanket_methods: Set::new(),
             impl_owners: Arc::default(),
             impl_contracts: Arc::default(),
             trait_impl_methods: Arc::default(),
@@ -819,6 +874,39 @@ impl View {
         }
         v.link_impls();
         let conditional = v.index_exports(&alternatives);
+        // Populate expanded glob targets (`use foo::*;` -> `"foo.*"`).
+        for (path, file) in &v.files {
+            if !path.ends_with(".rs") {
+                continue;
+            }
+            for (name, raw) in &file.facts.imports {
+                if last(name) != "*" {
+                    continue;
+                }
+                let entries: Vec<&str> = if let Some(alts) = file.facts.alternatives.get(name) {
+                    alts.iter().map(String::as_str).collect()
+                } else {
+                    vec![raw.as_str()]
+                };
+                let mut resolved = Vec::new();
+                for entry in entries {
+                    if let Some(base) = relative(file, path, entry).strip_suffix(".*") {
+                        let expanded = v.expand(base);
+                        let target = if expanded == "?" {
+                            base.to_owned()
+                        } else {
+                            expanded
+                        };
+                        if !resolved.contains(&target) {
+                            resolved.push(target);
+                        }
+                    }
+                }
+                if !resolved.is_empty() {
+                    v.globs.insert(join(&file.module, name), resolved);
+                }
+            }
+        }
         v.timings.insert("tables", now.elapsed().as_micros());
         // Rust `impl` blocks can appear in any order across files, so a type implementing
         // both `Super` and `Sub: Super` can end up with `bases = [Super, Sub]`. That order
@@ -839,12 +927,29 @@ impl View {
         if !reduced.is_empty() {
             Arc::make_mut(&mut v.bases).extend(reduced);
         }
-        // Both Python `Protocol` subclasses and TypeScript interfaces (tagged with base
-        // `"Protocol"` by the TS adapter) enter structural protocol analysis.
+        // Python structural protocols require resolved `typing.Protocol` or
+        // `typing_extensions.Protocol` (never `asyncio.Protocol`), whereas TypeScript
+        // interfaces and object-type aliases carry synthetic `"Protocol"` directly.
         v.protocols = v
             .bases
             .iter()
-            .filter(|(_, bases)| bases.iter().any(|b| last(b) == "Protocol"))
+            .filter(|(id, bases)| {
+                let Some((p, _)) = v.defs.get(*id) else {
+                    return false;
+                };
+                if p.ends_with(".py") || p.ends_with(".pyi") {
+                    bases.iter().any(|b| {
+                        matches!(
+                            v.library_name(b),
+                            Some("typing.Protocol" | "typing_extensions.Protocol")
+                        )
+                    })
+                } else if !p.ends_with(".rs") {
+                    bases.iter().any(|b| b == "Protocol")
+                } else {
+                    false
+                }
+            })
             .map(|(id, _)| id.clone())
             .collect();
         let mut orders = Map::new();
@@ -951,11 +1056,12 @@ impl View {
     /// Returns:
     /// The resolved spelling, an external name or `?` for an ambiguous alias.
     fn resolve_name(&self, f: &File, mut scope: &str, n: &str, qualified_path: bool) -> String {
-        if n.starts_with('.')
-            && let Some((path, _)) = self.defs.get(&f.module)
-            && path.ends_with(".rs")
-        {
-            return self.expand(&relative(f, path, n));
+        let is_rs = self
+            .defs
+            .get(&f.module)
+            .is_some_and(|(p, _)| p.ends_with(".rs"));
+        if n.starts_with('.') && is_rs {
+            return self.expand(&relative(f, &self.defs[&f.module].0, n));
         }
         if let Some(rest) = n.strip_prefix("crate.")
             && let Some(root) = f.links.get("crate")
@@ -974,7 +1080,17 @@ impl View {
             {
                 return self.expand(&join(&f.module, &join(scope, n)));
             }
-            if scope.is_empty() {
+            if is_rs
+                && let Some(matched) = self.resolve_glob_name(f, scope, first, n, qualified_path)
+            {
+                return matched;
+            }
+            if scope.is_empty()
+                || (is_rs
+                    && self
+                        .unit(&join(&f.module, scope))
+                        .is_some_and(|u| u.kind == "module"))
+            {
                 break;
             }
             scope = self.outer(f, scope);
@@ -991,6 +1107,76 @@ impl View {
             self.expand(n)
         }
     }
+
+    /// Search Rust glob imports (`use foo::*;`) active in `scope`, following transitive
+    /// glob re-exports (`pub use bar::*;`) up to 8 hops.
+    ///
+    /// Args:
+    /// - `f`: File in which the lookup occurs.
+    /// - `scope`: File-local lexical scope whose glob imports to inspect.
+    /// - `first`: Leading segment of `n`.
+    /// - `n`: Written dotted name being resolved.
+    /// - `qualified_path`: True when local values should be ignored.
+    ///
+    /// Returns:
+    /// Unique resolved target if found in indexed globs, `"?"` when ambiguous or shadowed by
+    /// an unindexed external glob (except explicit crate/stdlib/linked roots), else `None`.
+    fn resolve_glob_name(
+        &self,
+        f: &File,
+        scope: &str,
+        first: &str,
+        n: &str,
+        qualified_path: bool,
+    ) -> Option<String> {
+        let initial = self.globs.get(&join(&f.module, &join(scope, "*")))?;
+        let mut queue: Vec<String> = initial.clone();
+        let mut visited: Set<String> = Set::new();
+        let mut matches: Set<String> = Set::new();
+        let mut has_unindexed = false;
+        let mut hops = 0_usize;
+        while let Some(glob_mod) = queue.pop() {
+            if !visited.insert(glob_mod.clone()) || hops >= 64 {
+                continue;
+            }
+            hops += 1;
+            let indexed = self.defs.contains_key(&glob_mod)
+                || self.files.values().any(|other| other.module == glob_mod);
+            if !indexed {
+                has_unindexed = true;
+                continue;
+            }
+            let cand = join(&glob_mod, first);
+            let exists = self.defs.contains_key(&cand)
+                || self.aliases.contains_key(&cand)
+                || (!qualified_path
+                    && self.defs.get(&glob_mod).is_some_and(|(p, _)| {
+                        let mf = &self.files[p].facts;
+                        mf.types.contains_key(first) || mf.type_aliases.contains_key(first)
+                    }));
+            if exists {
+                matches.insert(self.expand(&join(&glob_mod, n)));
+            }
+            if let Some(nested) = self.globs.get(&join(&glob_mod, "*")) {
+                queue.extend(nested.iter().cloned());
+            }
+        }
+        if matches.len() == 1 {
+            return matches.into_iter().next();
+        }
+        if matches.len() > 1 {
+            return Some("?".into());
+        }
+        if has_unindexed
+            && !matches!(first, "crate" | "std" | "core" | "alloc")
+            && !f.links.contains_key(first)
+            && !self.defs.contains_key(n)
+        {
+            return Some("?".into());
+        }
+        None
+    }
+
     /// Find the nearest type evidence for a variable or field.
     ///
     /// Args:
@@ -1006,30 +1192,118 @@ impl View {
         mut scope: &str,
         n: &str,
     ) -> Option<(&'a String, &'a Vec<String>)> {
+        let is_rs = self
+            .defs
+            .get(&f.module)
+            .is_some_and(|(p, _)| p.ends_with(".rs"));
         loop {
             let key = join(scope, n);
             if let Some(pair) = f.facts.types.get_key_value(&key) {
                 return Some(pair);
             }
-            if scope.is_empty() {
+            if scope.is_empty()
+                || (is_rs
+                    && self
+                        .unit(&join(&f.module, scope))
+                        .is_some_and(|u| u.kind == "module"))
+            {
                 return None;
             }
             scope = self.outer(f, scope);
         }
     }
-    /// Look up type/initializer evidence for a local name or a `self.<field>` attribute
-    /// on the enclosing class hierarchy.
+
+    /// Find the enclosing class ID around `scope` (walking past nested functions, lambdas,
+    /// and comprehensions).
     ///
-    /// Falls back to searching `parent(scope)` and its ancestors only for single-level
-    /// `self.<field>` expressions when `scope` is a method directly inside a class.
+    /// Args:
+    /// - `f`: File containing `scope`.
+    /// - `scope`: Starting file-local scope string.
+    ///
+    /// Returns:
+    /// Qualified class ID, or `""` when `scope` is not inside a class.
+    fn enclosing_class(&self, f: &File, mut scope: &str) -> String {
+        while !scope.is_empty() {
+            let cand = join(&f.module, scope);
+            if self.bases.contains_key(&cand) {
+                return cand;
+            }
+            scope = parent(scope);
+        }
+        String::new()
+    }
+
+    /// Resolve `super()` / `super` / `super(Cls, obj)` to every next base class in any known
+    /// linearization of the enclosing (or specified) class and its subclasses (cooperative MRO).
+    ///
+    /// Args:
+    /// - `f`: File containing the `super` expression.
+    /// - `scope`: Lexical scope of the expression.
+    /// - `expr`: Normalized expression text without whitespace.
+    ///
+    /// Returns:
+    /// Candidate base class IDs when `expr` is a `super` form, otherwise `None`.
+    pub(super) fn super_candidates(
+        &self,
+        f: &File,
+        scope: &str,
+        expr: &str,
+    ) -> Option<Vec<String>> {
+        let start_class = if expr == "super()" || expr == "super" {
+            self.enclosing_class(f, scope)
+        } else {
+            let inner = expr
+                .strip_prefix("super(")
+                .and_then(|s| s.strip_suffix(')'))?;
+            let args = types::parts(inner, ',');
+            let first = args.first().copied()?.trim();
+            if first.is_empty() {
+                self.enclosing_class(f, scope)
+            } else {
+                self.resolve(f, scope, first)
+            }
+        };
+        if start_class.is_empty() || !self.bases.contains_key(&start_class) {
+            return Some(vec!["?".into()]);
+        }
+        let mut out = vec![];
+        let mut push_from = |receiver: &str| {
+            if let Some(order) = self.linearizations.get(receiver)
+                && let Some(pos) = order.iter().position(|c| c == &start_class)
+            {
+                for base in &order[pos + 1..] {
+                    if !out.contains(base) {
+                        out.push(base.clone());
+                    }
+                }
+            }
+        };
+        push_from(&start_class);
+        for provider in self.providers.get(&start_class).into_iter().flatten() {
+            push_from(provider);
+        }
+        if out.is_empty()
+            && let Some(direct) = self.bases.get(&start_class)
+        {
+            out.extend(direct.iter().cloned());
+        }
+        Some(if out.is_empty() {
+            vec!["?".into()]
+        } else {
+            out
+        })
+    }
+
+    /// Look up type/initializer evidence for a local name, enclosing-method `self.<field>`,
+    /// or imported/module-level typed global variable.
     ///
     /// Args:
     /// - `f`: File containing the expression.
     /// - `scope`: Local lexical scope at the site.
-    /// - `expr`: Local identifier or `self.<field>` expression.
+    /// - `expr`: Local identifier, `self.<field>`, or imported/module-global spelling.
     ///
     /// Returns:
-    /// Matching file-local binding key and its recorded type/initializer entries, if any.
+    /// Matching binding key and its recorded type/initializer entries, if any.
     fn value_binding<'a>(
         &'a self,
         f: &'a File,
@@ -1042,9 +1316,8 @@ impl View {
         if let Some(field) = expr.strip_prefix("self.")
             && !field.contains('.')
         {
-            let class_local = parent(scope);
-            if !class_local.is_empty() {
-                let class_id = join(&f.module, class_local);
+            let class_id = self.enclosing_class(f, scope);
+            if !class_id.is_empty() {
                 for owner in self.ancestors(&class_id).iter() {
                     if let Some((path, i)) = self.defs.get(owner) {
                         let owner_file = &self.files[path];
@@ -1060,7 +1333,39 @@ impl View {
                 }
             }
         }
+        let resolved = self.resolve(f, scope, expr);
+        if let Some((path, i)) = self.defs.get(parent(&resolved)) {
+            let decl_file = &self.files[path];
+            let decl_scope = &decl_file.facts.units[*i].name;
+            if let Some(pair) = decl_file
+                .facts
+                .types
+                .get_key_value(&join(decl_scope, last(&resolved)))
+            {
+                return Some(pair);
+            }
+        }
         None
+    }
+
+    /// Check whether a local binding in `f` at `scope` is conditionally shadowed by an import
+    /// of the same name at that variable's declaring scope.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: Local lexical scope at the site.
+    /// - `expr`: Identifier expression to check.
+    ///
+    /// Returns:
+    /// True if an import overlaps with the resolved binding of `expr`.
+    fn import_shadows_binding(&self, f: &File, scope: &str, expr: &str) -> bool {
+        if expr.contains('.') {
+            return false;
+        }
+        if let Some((key, _)) = self.binding(f, scope, expr) {
+            return f.facts.imports.contains_key(key) || f.facts.alternatives.contains_key(key);
+        }
+        false
     }
     /// Determine member precedence. When a C3 order isn't available,
     /// fall back to left-to-right depth-first order with duplicates removed.
@@ -1108,6 +1413,73 @@ impl View {
             })
             .find(|id| self.defs.contains_key(id))
     }
+    /// Find a directly declared member on a single `owner` matching `target`'s name and
+    /// accessor kind (never walking further ancestors).
+    ///
+    /// Args:
+    /// - `owner`: Qualified class or trait ID.
+    /// - `target`: Reference declaration ID supplying member name and optional accessor kind.
+    ///
+    /// Returns:
+    /// Member ID declared directly on `owner`, or `None`.
+    fn own_corresponding(&self, owner: &str, target: &str) -> Option<String> {
+        let name = last(target);
+        if let Some(kind @ ("get" | "set" | "delete")) = self.unit(target).map(|u| u.kind) {
+            let id = join(owner, name);
+            if self.unit(&id).is_some_and(|u| u.kind == kind) {
+                return Some(id);
+            }
+            let prefix = format!("{id}#");
+            return self
+                .defs
+                .range(prefix.clone()..)
+                .take_while(|(n, _)| n.starts_with(&prefix))
+                .find(|(n, _)| self.unit(n).is_some_and(|u| u.kind == kind))
+                .map(|(n, _)| n.clone());
+        }
+        let raw = join(owner, name);
+        let id = if self.aliases.contains_key(&raw) {
+            self.expand(&raw)
+        } else {
+            raw
+        };
+        self.defs.contains_key(&id).then_some(id)
+    }
+
+    /// Find the first readable member (`kind != "set" && kind != "delete"`) on `class` across
+    /// its ancestors, skipping setter-before-getter declarations or setter-only subclass overrides.
+    ///
+    /// Args:
+    /// - `class`: Qualified receiver class.
+    /// - `m`: Bare member name.
+    ///
+    /// Returns:
+    /// First non-mutating member ID in lookup order, or `None`.
+    pub(super) fn readable_member(&self, class: &str, m: &str) -> Option<String> {
+        let readable = |kind: &str| !matches!(kind, "set" | "delete");
+        for owner in self.ancestors(class).iter() {
+            let raw = join(owner, m);
+            let id = if self.aliases.contains_key(&raw) {
+                self.expand(&raw)
+            } else {
+                raw.clone()
+            };
+            if self.unit(&id).is_some_and(|u| readable(u.kind)) {
+                return Some(id);
+            }
+            let prefix = format!("{raw}#");
+            if let Some((name, _)) = self
+                .defs
+                .range(prefix.clone()..)
+                .take_while(|(n, _)| n.starts_with(&prefix))
+                .find(|(n, _)| self.unit(n).is_some_and(|u| readable(u.kind)))
+            {
+                return Some(name.clone());
+            }
+        }
+        None
+    }
+
     /// Find the member on `class` that implements the same operation as `target`.
     ///
     /// For property accessors (`"get"`, `"set"`, `"delete"`), matches by both bare name
@@ -1123,22 +1495,12 @@ impl View {
     /// First matching member ID in ancestor order, or `None` if not declared.
     fn corresponding(&self, class: &str, target: &str) -> Option<String> {
         let name = last(target);
-        let Some(kind @ ("get" | "set" | "delete")) = self.unit(target).map(|u| u.kind) else {
+        let Some("get" | "set" | "delete") = self.unit(target).map(|u| u.kind) else {
             return self.member(class, name);
         };
         for owner in self.ancestors(class).iter() {
-            let id = join(owner, name);
-            if self.unit(&id).is_some_and(|u| u.kind == kind) {
+            if let Some(id) = self.own_corresponding(owner, target) {
                 return Some(id);
-            }
-            let prefix = format!("{id}#");
-            if let Some((name, _)) = self
-                .defs
-                .range(prefix.clone()..)
-                .take_while(|(name, _)| name.starts_with(&prefix))
-                .find(|(name, _)| self.unit(name).is_some_and(|u| u.kind == kind))
-            {
-                return Some(name.clone());
             }
         }
         None
@@ -1226,33 +1588,74 @@ impl View {
             if matches!(m, "__init__" | "__new__" | "constructor") {
                 continue;
             }
-            if self.protocols.contains(c) && !u.optional {
-                roles.entry(c.into()).or_default().insert(m.into());
+            if self.protocols.contains(c) {
+                roles.entry(c.into()).or_default().insert(
+                    (m.into(), protocols::role_kind_key(u.kind)),
+                    protocols::RoleDecl {
+                        decl_id: n.clone(),
+                        optional: u.optional,
+                        attr_only: false,
+                    },
+                );
             }
             let own_contract = self.impl_contracts.get(n);
-            for base in self.ancestors(c).iter().skip(1) {
-                // For a Rust trait impl method (`impl TraitA for S`), only bind against
-                // `TraitA` and its supertraits — never against an unrelated `TraitB` that
-                // happens to define a method with the same name.
-                if let Some(contract) = own_contract
-                    && !self.ancestors(contract).iter().any(|a| a == base)
-                {
-                    continue;
+            // In Rust, inherent methods (`own_contract.is_none()`) never implement traits
+            // via type inheritance; only explicit `impl Trait for Type` methods carry trait obligations.
+            if own_contract.is_some() || !path.ends_with(".rs") {
+                for base in self.ancestors(c).iter().skip(1) {
+                    if let Some(contract) = own_contract
+                        && !self.ancestors(contract).iter().any(|a| a == base)
+                    {
+                        continue;
+                    }
+                    if let Some(d) = self.corresponding(base, n)
+                        && self.declaring_type(&d) == base
+                    {
+                        obs.entry((n.clone(), d))
+                            .or_default()
+                            .push(Witness::Inheritance(c.to_owned()));
+                    }
                 }
-                if let Some(d) = self.corresponding(base, n)
-                    && self.declaring_type(&d) == base
+            }
+        }
+        // Register PEP 544 attribute-only fields (`name: str`) declared directly in protocol bodies.
+        for role in &self.protocols {
+            if let Some((path, idx)) = self.defs.get(role) {
+                let facts = &self.files[path].facts;
+                let local = &facts.units[*idx].name;
+                let prefix = format!("{local}.");
+                for key in facts
+                    .types
+                    .range(prefix.clone()..)
+                    .map(|(k, _)| k)
+                    .take_while(|k| k.starts_with(&prefix))
                 {
-                    obs.entry((n.clone(), d))
-                        .or_default()
-                        .push(Witness::Inheritance(c.to_owned()));
+                    let attr = &key[prefix.len()..];
+                    if attr.is_empty() || attr.contains('.') {
+                        continue;
+                    }
+                    let entry = roles.entry(role.clone()).or_default();
+                    if !entry.keys().any(|(m, _)| m == attr) {
+                        entry.insert(
+                            (attr.to_owned(), "attr"),
+                            protocols::RoleDecl {
+                                decl_id: join(role, attr),
+                                optional: false,
+                                attr_only: true,
+                            },
+                        );
+                    }
                 }
             }
         }
         // Inherited protocols require their parent protocols' members as well.
         for role in &self.protocols {
-            for parent in self.ancestors(role).iter().skip(1) {
-                if let Some(names) = roles.get(parent).cloned() {
-                    roles.entry(role.clone()).or_default().extend(names);
+            for parent_role in self.ancestors(role).iter().skip(1) {
+                if let Some(parent_decls) = roles.get(parent_role).cloned() {
+                    let entry = roles.entry(role.clone()).or_default();
+                    for (key, decl) in parent_decls {
+                        entry.entry(key).or_insert(decl);
+                    }
                 }
             }
         }
@@ -1331,9 +1734,56 @@ impl View {
         }
         let roles = self.protocol_roles.clone();
         let analysis = self.analyze_protocols(&roles, &mut providers, &transfers);
-        // Add obligations from direct typed hand-overs. When a protocol requires a read-only
-        // `@property` (`kind == "get"`) and the class supplies it as a plain attribute (PEP 544),
-        // there is no separate method unit — skip rather than flagging an unresolved member.
+        self.gaps.extend(analysis.gaps);
+        // Add obligations from direct typed hand-overs, matching accessor kinds via
+        // `corresponding`. When a protocol requires a read-only `@property` (`kind == "get"`)
+        // or PEP 544 attribute annotation and the class supplies a plain attribute, skip
+        // rather than flagging an unresolved member.
+        let bind_role_member = |obs: &mut Obligations,
+                                class: &str,
+                                role: &protocols::RoleDecl,
+                                witness: Option<&Witness>| {
+            let m = last(&role.decl_id);
+            if role.attr_only {
+                if let Some(id) = self
+                    .readable_member(class, m)
+                    .filter(|id| self.unit(id).is_some_and(|u| u.kind == "get"))
+                {
+                    if id != role.decl_id
+                        && let Some(w) = witness
+                    {
+                        obs.entry((id, role.decl_id.clone()))
+                            .or_default()
+                            .push(w.clone());
+                    }
+                    return;
+                }
+                if protocols::has_attribute(self, class, m) {
+                    return;
+                }
+                if let Some(w) = witness {
+                    obs.entry((class.to_owned(), role.decl_id.clone()))
+                        .or_default()
+                        .push(w.clone());
+                }
+                return;
+            }
+            let decl = &role.decl_id;
+            let id = match self.corresponding(class, decl) {
+                Some(id) => id,
+                None if self.unit(decl).is_some_and(|u| u.kind == "get")
+                    && protocols::has_attribute(self, class, m) =>
+                {
+                    return;
+                }
+                None => class.to_owned(),
+            };
+            if id != *decl
+                && let Some(w) = witness
+            {
+                obs.entry((id, decl.clone())).or_default().push(w.clone());
+            }
+        };
         for (t, r, witness) in transfers {
             let Some(members) = roles.get(&r) else {
                 continue;
@@ -1342,20 +1792,8 @@ impl View {
                 if self.protocols.contains(k) {
                     continue;
                 }
-                for m in members {
-                    let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
-                    let id = match self.member(k, m) {
-                        Some(id) => id,
-                        None if self.unit(&decl).is_some_and(|u| u.kind == "get")
-                            && protocols::has_attribute(self, k, m) =>
-                        {
-                            continue;
-                        }
-                        None => k.clone(),
-                    };
-                    if id != decl {
-                        obs.entry((id, decl)).or_default().push(witness.clone());
-                    }
+                for role in members.values() {
+                    bind_role_member(&mut obs, k, role, Some(&witness));
                 }
             }
         }
@@ -1364,23 +1802,9 @@ impl View {
             let Some(members) = roles.get(protocol) else {
                 continue;
             };
-            for m in members {
-                let decl = self
-                    .member(protocol, m)
-                    .unwrap_or_else(|| join(protocol, m));
-                let id = match self.member(class, m) {
-                    Some(id) => id,
-                    None if self.unit(&decl).is_some_and(|u| u.kind == "get")
-                        && protocols::has_attribute(self, class, m) =>
-                    {
-                        continue;
-                    }
-                    None => class.clone(),
-                };
-                if id != decl {
-                    obs.entry((id, decl))
-                        .or_default()
-                        .extend(witnesses.iter().cloned());
+            for role in members.values() {
+                for w in witnesses {
+                    bind_role_member(&mut obs, class, role, Some(w));
                 }
             }
         }
@@ -1391,15 +1815,16 @@ impl View {
             let Some(members) = roles.get(protocol) else {
                 continue;
             };
-            for m in members {
-                let decl = self
-                    .member(protocol, m)
-                    .unwrap_or_else(|| join(protocol, m));
-                let Some(id) = self.member(class, m) else {
+            for role in members.values() {
+                if role.optional || role.attr_only {
+                    continue;
+                }
+                let decl = &role.decl_id;
+                let Some(id) = self.corresponding(class, decl) else {
                     continue;
                 };
-                if id != decl {
-                    let entry = obs.entry((id, decl)).or_default();
+                if id != *decl {
+                    let entry = obs.entry((id, decl.clone())).or_default();
                     if entry.is_empty() {
                         entry.push(Witness::Structural(class.clone()));
                     }
@@ -1772,11 +2197,16 @@ impl View {
     /// Returns:
     /// True only when every known provider and base can be checked and lacks it.
     fn lacks(&self, k: &str, m: &str) -> bool {
-        if self.protocols.contains(k) {
+        if self.protocols.contains(k) || self.external_blanket_methods.contains(m) {
             return false;
         }
         self.providers.get(k).is_some_and(|providers| {
             providers.iter().all(|c| {
+                // Ambiguous Rust multi-trait collision (`aliases[member] == ""`) means
+                // multiple trait impls provide `m`, so `c` definitely does not lack it.
+                if self.aliases.get(&join(c, m)).is_some_and(String::is_empty) {
+                    return false;
+                }
                 self.member(c, m).is_none()
                     && self.ancestors(c).iter().all(|base| {
                         if matches!(
@@ -1812,8 +2242,7 @@ impl View {
             let start = order.iter().position(|c| c == class)?;
             order[start + 1..]
                 .iter()
-                .map(|base| join(base, last(target)))
-                .find(|id| self.defs.contains_key(id))
+                .find_map(|base| self.own_corresponding(base, target))
         };
         if select(class)
             .as_deref()
@@ -1877,11 +2306,26 @@ impl View {
     /// Returns:
     /// `(answer, reason)` where `reason` is the declaration ID when `answer == "covered"`.
     fn dispatch(&self, k: &str, target: &str) -> (&'static str, String) {
+        self.dispatch_member(k, target, last(target))
+    }
+
+    /// Resolve member dispatch using a specific called member name `site_member` (allowing
+    /// class member aliases such as `Canvas.draw = _draw` to match `d.draw()` against protocols
+    /// and unrelated classes).
+    ///
+    /// Args:
+    /// - `k`: Candidate receiver type, including `"?"` and `"?budget"` markers.
+    /// - `target`: Qualified member or aliased function ID being investigated.
+    /// - `site_member`: Member identifier written at the call/access site.
+    ///
+    /// Returns:
+    /// `(answer, reason)` where `reason` is the declaration ID when `answer == "covered"`.
+    fn dispatch_member(&self, k: &str, target: &str, site_member: &str) -> (&'static str, String) {
         if matches!(k, "None" | "null" | "undefined" | "NoneType") {
             return ("ruled_out", "null receiver".into());
         }
         let class = self.declaring_type(target);
-        let m = last(target);
+        let m = site_member;
         // Python built-ins (e.g. `dict`, `str`) can be subclassed in project code, so
         // only rule out a built-in receiver when every known provider of `class.m` is a
         // concrete non-builtin Python class with no built-in ancestor.
@@ -1903,16 +2347,60 @@ impl View {
         if k == types::BUDGET {
             return ("unknown", "receiver lookup budget exhausted".into());
         }
-        let id = self.corresponding(k, target);
+        let lookup_member = |owner: &str| {
+            if m == last(target) {
+                self.corresponding(owner, target)
+            } else {
+                self.member(owner, m)
+            }
+        };
+        let id = lookup_member(k);
         if id.as_deref() == Some(target) {
-            return ("reaches", target.into());
+            return (
+                "reaches",
+                if m == last(target) {
+                    target.into()
+                } else {
+                    format!("member alias of {target}")
+                },
+            );
         }
+        let target_trait = self.impl_contracts.get(target);
+        let is_rust_trait = self.defs.get(k).is_some_and(|(p, i)| {
+            let u = &self.files[p].facts.units[*i];
+            p.ends_with(".rs")
+                && u.kind == "class"
+                && (u.signature.split_whitespace().any(|w| w == "trait")
+                    || self.impl_contracts.values().any(|tr| tr == k))
+        });
         let possible = self.providers.get(k).is_some_and(|providers| {
             providers.iter().any(|n| {
-                self.corresponding(n, target)
-                    .is_some_and(|c| matches_target(&c, target))
+                if is_rust_trait {
+                    if let Some(impl_id) =
+                        self.trait_impl_methods
+                            .get(&(n.clone(), k.to_owned(), m.to_owned()))
+                    {
+                        return matches_target(impl_id, target);
+                    }
+                    for anc in self.ancestors(k).iter().skip(1) {
+                        if let Some(impl_id) =
+                            self.trait_impl_methods
+                                .get(&(n.clone(), anc.clone(), m.to_owned()))
+                        {
+                            return matches_target(impl_id, target);
+                        }
+                    }
+                    return target_trait
+                        .is_some_and(|tr| tr == k || self.ancestors(k).iter().any(|a| a == tr));
+                }
+                lookup_member(n).is_some_and(|c| matches_target(&c, target))
+                    || target_trait.is_some_and(|tr| {
+                        self.trait_impl_methods
+                            .get(&(n.clone(), tr.clone(), m.to_owned()))
+                            .is_some_and(|c| matches_target(c, target))
+                    })
             })
-        }) || (self.impl_contracts.contains_key(target)
+        }) || ((target_trait.is_some() || m != last(target))
             && !self.bases.contains_key(class)
             && id
                 .as_ref()
@@ -1928,7 +2416,7 @@ impl View {
         };
         // In Rust, two unrelated traits can define methods with the same name. A call on
         // an unrelated trait/type `k` cannot dispatch to `impl target_trait for class`.
-        if let Some(target_trait) = self.impl_contracts.get(target)
+        if let Some(target_trait) = target_trait
             && k != class
             && self.bases.contains_key(k)
             && !self.ancestors(k).iter().any(|a| a == target_trait)
@@ -1969,12 +2457,31 @@ impl View {
             {
                 return ("ruled_out", format!("excluded protocol {k}"));
             }
-            // A class with `__getattr__` or an index signature might satisfy a protocol
-            // dynamically even though static structural matching did not find every member.
-            let dynamic = self.defs.get(class).is_some_and(|(path, i)| {
-                let f = &self.files[path].facts;
-                f.dynamic.contains(&f.units[*i].name)
-            });
+            // Any protocol whose declared members are all optional (`onClose?()`) cannot be
+            // ruled out merely by absence of an explicit binding if `class` wasn't excluded.
+            if self
+                .protocol_roles
+                .get(k)
+                .is_some_and(|roles| roles.values().all(|role| role.optional))
+            {
+                return (
+                    "unknown",
+                    format!("{class} may match optional protocol {k}"),
+                );
+            }
+            // A class, any ancestor, or any concrete subclass with `__getattr__` or an index
+            // signature might satisfy a protocol dynamically even without static members.
+            let is_dynamic = |c: &str| {
+                self.defs.get(c).is_some_and(|(path, i)| {
+                    let f = &self.files[path].facts;
+                    f.dynamic.contains(&f.units[*i].name)
+                })
+            };
+            let dynamic = self.ancestors(class).iter().any(|a| is_dynamic(a))
+                || self
+                    .providers
+                    .get(class)
+                    .is_some_and(|ps| ps.iter().any(|p| is_dynamic(p)));
             if dynamic {
                 return ("unknown", format!("dynamic class {class} may satisfy {k}"));
             }
@@ -1984,17 +2491,23 @@ impl View {
     }
     /// Identify files that can possibly produce or hold an expression typed as one of
     /// `target_types` (including through properties, return annotations, class fields,
-    /// module globals, type aliases, or aliased imports). Files outside this set cannot
-    /// yield any `target_types` value from `Lookup::infer`, so selector and Operation
-    /// scans can skip them safely.
+    /// module globals, type aliases, `TypeVar` bounds, or transitive chains). Iterates to
+    /// a fixed point so multi-hop aliases, factories, and globals never depend on file order.
     ///
     /// Args:
     /// - `target_types`: Qualified class or protocol IDs of interest for this query.
+    /// - `extra_tokens`: Additional initial tokens (such as `"Module"` or PyO3 class names).
+    /// - `include_unannotated_factories`: Include unannotated functions calling into `tokens`.
     ///
     /// Returns:
     /// Boolean mask aligned with `self.paths`; true means the file must be scanned.
-    fn relevant_files_for_types(&self, target_types: &Set<&str>) -> Vec<bool> {
-        if target_types.is_empty() {
+    fn relevant_files_for_types(
+        &self,
+        target_types: &Set<&str>,
+        extra_tokens: &Set<&str>,
+        include_unannotated_factories: bool,
+    ) -> Vec<bool> {
+        if target_types.is_empty() && extra_tokens.is_empty() {
             return vec![false; self.paths.len()];
         }
         let mut tokens: Set<String> = Set::new();
@@ -2004,83 +2517,119 @@ impl View {
                 tokens.extend(aliases.iter().cloned());
             }
         }
+        for &tok in extra_tokens {
+            tokens.insert(tok.to_owned());
+            if let Some(aliases) = self.spellings.get(tok) {
+                tokens.extend(aliases.iter().cloned());
+            }
+        }
         // Check whether a resolved type string mentions one of `target_types`
         // (either directly or inside a container/union such as `list[Console]`).
         let hits_target = |resolved: &str| {
             let b = bare(resolved);
-            target_types.contains(b) || target_types.iter().any(|&ty| resolved.contains(ty))
+            target_types.contains(b)
+                || target_types.iter().any(|&ty| resolved.contains(ty))
+                || extra_tokens.contains(last(b))
         };
-        // Find functions/properties returning a target type, module globals/class fields
-        // holding one, and type aliases/bounds resolving to one — resolving against
-        // `target_types` so unrelated same-named classes (e.g. `rich.console.Console`)
-        // don't pollute the token set.
-        let mut producer_tokens: Set<String> = Set::new();
-        for file in self.files.values() {
-            for u in &file.facts.units {
-                let mentions_any = transfers::mentions(&u.returns, &tokens)
-                    || u.overloads
-                        .iter()
-                        .any(|o| transfers::mentions(&o.returns, &tokens));
-                if !mentions_any {
-                    continue;
+        let add_unit_tokens = |tokens: &mut Set<String>, file: &File, unit_name: &str| -> bool {
+            let mut changed = false;
+            let name = last(unit_name);
+            if !name.is_empty() {
+                changed |= tokens.insert(name.to_owned());
+                let id = join(&file.module, unit_name);
+                if let Some(aliases) = self.spellings.get(&id) {
+                    for a in aliases {
+                        changed |= tokens.insert(a.clone());
+                    }
                 }
-                let resolved_match = self
-                    .declared(file, &u.name, &u.returns)
-                    .iter()
-                    .any(|t| hits_target(t))
-                    || u.overloads.iter().any(|o| {
-                        self.declared(file, &o.name, &o.returns)
+            }
+            changed
+        };
+        // Pass 1 (fixed point): functions/properties returning a target type (or `Self` on a
+        // target type), plus type aliases and type bounds resolving to a target type.
+        for _ in 0..32 {
+            let mut changed = false;
+            for file in self.files.values() {
+                for (unit_idx, u) in file.facts.units.iter().enumerate() {
+                    let mentions_any = transfers::mentions(&u.returns, &tokens)
+                        || u.overloads
+                            .iter()
+                            .any(|o| transfers::mentions(&o.returns, &tokens));
+                    if mentions_any {
+                        let resolved_match = self
+                            .declared(file, &u.name, &u.returns)
                             .iter()
                             .any(|t| hits_target(t))
-                    });
-                if resolved_match {
-                    let name = last(&u.name);
-                    if !name.is_empty() {
-                        producer_tokens.insert(name.to_owned());
-                        let id = join(&file.module, &u.name);
-                        if let Some(aliases) = self.spellings.get(&id) {
-                            producer_tokens.extend(aliases.iter().cloned());
+                            || u.overloads.iter().any(|o| {
+                                self.declared(file, &o.name, &o.returns)
+                                    .iter()
+                                    .any(|t| hits_target(t))
+                            });
+                        let self_match = (u.returns.contains("Self")
+                            || u.overloads.iter().any(|o| o.returns.contains("Self")))
+                            && target_types
+                                .contains(self.declaring_type(&join(&file.module, &u.name)));
+                        if resolved_match || self_match {
+                            changed |= add_unit_tokens(&mut tokens, file, &u.name);
+                        }
+                    } else if include_unannotated_factories
+                        && u.returns.is_empty()
+                        && u.overloads.is_empty()
+                        && u.kind == "function"
+                        && file
+                            .facts
+                            .sites
+                            .iter()
+                            .any(|s| s.owner == unit_idx && transfers::mentions(&s.expr, &tokens))
+                    {
+                        changed |= add_unit_tokens(&mut tokens, file, &u.name);
+                    }
+                }
+                for (alias, rhs) in file
+                    .facts
+                    .type_aliases
+                    .iter()
+                    .chain(&file.facts.type_bounds)
+                {
+                    if transfers::mentions(rhs, &tokens)
+                        && self
+                            .declared(file, parent(alias), rhs)
+                            .iter()
+                            .any(|t| hits_target(t))
+                    {
+                        changed |= add_unit_tokens(&mut tokens, file, alias);
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Pass 2 (fixed point): module globals, class fields, and aliased globals reaching targets.
+        for _ in 0..32 {
+            let mut changed = false;
+            for file in self.files.values() {
+                for (k, vals) in &file.facts.types {
+                    let cross_file =
+                        !k.contains('.') || self.bases.contains_key(&join(&file.module, parent(k)));
+                    if cross_file && vals.iter().any(|v| transfers::mentions(v, &tokens)) {
+                        let scope = parent(k);
+                        let var = last(k);
+                        let hits = self.types(file, scope, var).iter().any(|t| hits_target(t))
+                            || vals.iter().any(|v| {
+                                v.strip_prefix('=')
+                                    .is_some_and(|rhs| tokens.contains(last(rhs)))
+                            });
+                        if hits {
+                            changed |= add_unit_tokens(&mut tokens, file, k);
                         }
                     }
                 }
             }
-            for (alias, rhs) in file
-                .facts
-                .type_aliases
-                .iter()
-                .chain(&file.facts.type_bounds)
-            {
-                if transfers::mentions(rhs, &tokens)
-                    && self
-                        .declared(file, parent(alias), rhs)
-                        .iter()
-                        .any(|t| hits_target(t))
-                {
-                    producer_tokens.insert(last(alias).to_owned());
-                    let id = join(&file.module, alias);
-                    if let Some(aliases) = self.spellings.get(&id) {
-                        producer_tokens.extend(aliases.iter().cloned());
-                    }
-                }
+            if !changed {
+                break;
             }
         }
-        tokens.extend(producer_tokens);
-        // Also include module globals and class fields whose inferred type hits `target_types`.
-        let mut global_tokens: Set<String> = Set::new();
-        for file in self.files.values() {
-            for (k, vals) in &file.facts.types {
-                let cross_file =
-                    !k.contains('.') || self.bases.contains_key(&join(&file.module, parent(k)));
-                if cross_file && vals.iter().any(|v| transfers::mentions(v, &tokens)) {
-                    let scope = parent(k);
-                    let var = last(k);
-                    if self.types(file, scope, var).iter().any(|t| hits_target(t)) {
-                        global_tokens.insert(var.to_owned());
-                    }
-                }
-            }
-        }
-        tokens.extend(global_tokens);
         self.paths
             .iter()
             .map(|path| {
@@ -2196,11 +2745,21 @@ impl View {
         }
         let m = last(target);
         let class = if present.is_some() { self } else { other }.declaring_type(target);
+        let has_member_alias = unit.kind == "function"
+            && (self.obligations.keys().any(|(i, _)| i == target)
+                || self
+                    .aliases
+                    .keys()
+                    .any(|a| self.bases.contains_key(parent(a)) && self.expand(a) == target));
         let member_target = self.bases.contains_key(class)
             || self.impl_contracts.contains_key(target)
+            || has_member_alias
             || present.is_none()
                 && (other.bases.contains_key(class) || other.impl_contracts.contains_key(target));
-        let ctor = matches!(m, "__init__" | "__new__" | "constructor");
+        let pyo3_ctor = self
+            .python_export(target)
+            .is_some_and(|e| e.operation == crate::PythonOperation::Constructor);
+        let ctor = matches!(m, "__init__" | "__new__" | "constructor") || pyo3_ctor;
         let is_call_op = m == "__call__" && member_target;
         let select = is_call_op
             || (unit.kind != "class"
@@ -2217,15 +2776,20 @@ impl View {
                 if hierarchy
                     .corresponding(c, target)
                     .is_some_and(|id| matches_target(&id, target))
+                    || pyo3_ctor && c == class
                 {
                     names.insert(last(c));
                     classes.insert(c.as_str());
                 }
             }
+            if pyo3_ctor {
+                classes.insert(class);
+            }
         }
         if is_call_op {
             // A callable class used as a decorator (`@Cached def f()`) or metaclass
             // (`class C(metaclass=Meta)`) invokes `__call__` whenever `f(...)` or `C()` runs.
+            let mut explicit_other_meta = Set::new();
             for (id, (p, idx)) in self.defs.iter() {
                 if !p.ends_with(".py") && !p.ends_with(".pyi") {
                     continue;
@@ -2235,21 +2799,37 @@ impl View {
                 if u.decorators.iter().any(|dec| {
                     let resolved = self.resolve(f, parent(&u.name), dec);
                     classes.contains(resolved.as_str())
+                        || self
+                            .types(f, parent(&u.name), dec)
+                            .iter()
+                            .any(|t| classes.contains(t.as_str()))
                 }) {
                     decorated_callables.insert(id.as_str());
                     names.insert(last(id));
                 }
-                if u.kind == "class"
-                    && let Some((_, rest)) = u.signature.split_once("metaclass")
-                    && let Some((_, rhs)) = rest.split_once('=')
-                {
-                    let meta_raw = rhs.split([',', ')', ':']).next().unwrap_or("").trim();
-                    if !meta_raw.is_empty() {
-                        let resolved = self.resolve(f, parent(&u.name), meta_raw);
-                        if classes.contains(resolved.as_str()) {
-                            metaclass_targets.insert(id.as_str());
-                            names.insert(last(id));
-                        }
+                if let Some(meta_raw) = calls::class_metaclass(u) {
+                    let resolved = self.resolve(f, parent(&u.name), meta_raw);
+                    if classes.contains(resolved.as_str()) {
+                        metaclass_targets.insert(id.as_str());
+                        names.insert(last(id));
+                    } else {
+                        explicit_other_meta.insert(id.as_str());
+                    }
+                }
+            }
+            // Subclasses inherit their base class's metaclass unless overridden.
+            if !metaclass_targets.is_empty() {
+                let direct_meta = metaclass_targets.clone();
+                for c in self.bases.keys() {
+                    if !explicit_other_meta.contains(c.as_str())
+                        && self
+                            .ancestors(c)
+                            .iter()
+                            .skip(1)
+                            .any(|base| direct_meta.contains(base.as_str()))
+                    {
+                        metaclass_targets.insert(c.as_str());
+                        names.insert(last(c));
                     }
                 }
             }
@@ -2348,13 +2928,37 @@ impl View {
                 }
                 if module_call {
                     for c in self.bases.keys() {
-                        if self.ancestors(c).iter().any(|b| self.torch_module(b)) {
+                        let anc = self.ancestors(c);
+                        if anc.iter().any(|b| self.torch_module(b)) {
                             target_types.insert(c.as_str());
+                            for b in anc.iter() {
+                                if self.torch_module(b) {
+                                    // Leak-free lifetime: reference stored inside `self.bases`
+                                    if let Some(found) = self
+                                        .bases
+                                        .get(c)
+                                        .into_iter()
+                                        .flatten()
+                                        .find(|base| base.as_str() == b.as_str())
+                                    {
+                                        target_types.insert(found.as_str());
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            self.relevant_files_for_types(&target_types)
+            let mut extra_tokens: Set<&str> = Set::new();
+            if module_call {
+                extra_tokens.insert("Module");
+            }
+            if is_call_op {
+                for py_cls in python.class_names() {
+                    extra_tokens.insert(py_cls.as_str());
+                }
+            }
+            self.relevant_files_for_types(&target_types, &extra_tokens, module_call)
         } else {
             vec![false; self.paths.len()]
         };
@@ -2428,36 +3032,58 @@ impl View {
             plan.names.iter().copied().for_each(&mut search);
         }
         let scan_typed = plan.file_relevant[index];
-        if (plan.implicit && !plan.callable)
+        let pkg_mod = parent(plan.target);
+        let touches_pkg = plan.module_getattr
+            && (f.module == pkg_mod
+                || f.facts.imports.values().any(|raw| {
+                    let resolved = relative(f, path, raw);
+                    resolved == pkg_mod
+                        || resolved
+                            .strip_prefix(pkg_mod)
+                            .is_some_and(|rest| rest.starts_with('.'))
+                }));
+        if (plan.implicit && !plan.callable && !plan.module_getattr)
             || ((plan.callable || plan.select) && scan_typed)
             || plan.unit.kind == "module"
-            || plan.module_getattr
+            || touches_pkg
             || plan.ctor
         {
             let is_py = path.ends_with(".py") || path.ends_with(".pyi");
             let value_call = plan.callable && is_py && scan_typed;
-            let attributes = plan.implicit && !plan.callable && is_py;
+            let attributes = plan.implicit && !plan.callable && !plan.module_getattr && is_py;
             let constructor = plan.ctor && (plan.member == "constructor" || is_py);
             let scan_select = plan.select && scan_typed;
             for (j, s) in f.facts.sites.iter().enumerate() {
                 let site_scope = f.facts.scope_name(s.scope);
+                let direct_pkg = touches_pkg
+                    && (matches!(s.kind, SiteKind::Import | SiteKind::Alias)
+                        || matches!(s.kind, SiteKind::Read | SiteKind::Call)
+                            && (parent(&self.direct(path, f, s)) == pkg_mod
+                                || s.expr.rsplit_once('.').is_some_and(|(r, _)| {
+                                    self.resolve(f, site_scope, r) == pkg_mod
+                                })
+                                || matches!(
+                                    self.direct(path, f, s).as_str(),
+                                    "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
+                                )));
                 if s.kind == SiteKind::Call
                     && (attributes
                         || value_call
-                            && (s.expr.contains('.')
-                                || self.binding(f, site_scope, &s.expr).is_some()
-                                || f.facts.imports.contains_key(s.expr.as_str())
-                                || f.facts.imports.contains_key("*"))
                         || constructor
                             && (plan.member == "constructor" && s.expr == "super"
-                                || self.value_binding(f, site_scope, &s.expr).is_some()))
+                                || (s.expr.starts_with("super(") && s.expr.ends_with(')'))
+                                || self.value_binding(f, site_scope, &s.expr).is_some()
+                                || is_py
+                                    && s.expr.contains(['.', '[', '('])
+                                    && !self.defs.contains_key(&self.direct(path, f, s))))
                     || attributes
                         && matches!(s.kind, SiteKind::Read | SiteKind::Write | SiteKind::Delete)
                     || scan_select
                         && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
                         && (s.expr.contains('.') || self.binding(f, site_scope, &s.expr).is_some())
-                    || (plan.unit.kind == "module" || plan.module_getattr)
+                    || plan.unit.kind == "module"
                         && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
+                    || direct_pkg
                 {
                     work.insert(j);
                 }
@@ -2528,7 +3154,9 @@ impl View {
             ("forward", "__call__", SiteKind::Call) if plan.module_call => ctx.recv,
             ("run", "start", SiteKind::Call) if plan.thread_start => ctx.recv,
             (_, n, _)
-                if n == m
+                if (n == m
+                    && (self.bases.contains_key(plan.class)
+                        || self.impl_contracts.contains_key(plan.target)))
                     || self
                         .spellings
                         .get(plan.target)
@@ -2549,26 +3177,95 @@ impl View {
         let x = operand?;
         // Under the Operation rule, `__call__` (and PyTorch `model(x)`) only matches
         // calls whose callee resolves to a known type (target class, subclass, bound
-        // named protocol, or sibling Module). Use the fast type cache to skip untyped
-        // anonymous `fn(...)` calls before building full `Evidence`.
+        // named protocol, unstubbed `nn.Module`, PyO3 exported class, or unannotated `nn.Module`
+        // receiver). Use the fast type cache to skip untyped anonymous `fn(...)` calls before
+        // building full `Evidence`.
+        let matches_pyo3_class = |ty: &str| {
+            !plan.python.class_names().is_empty()
+                && plan.python.class_names().contains(last(bare(ty)))
+                && !self
+                    .defs
+                    .get(bare(ty))
+                    .is_some_and(|(p, _)| p.ends_with(".py"))
+        };
         if operation_call {
             let cached = self.types_cached(query_cache, ctx.file, ctx.scope, x);
+            let root = x.split('.').next().unwrap_or(x);
             let relevant = cached.iter().any(|t| {
+                if plan.module_call && self.torch_module(t) {
+                    return true;
+                }
+                if plan.module_call
+                    && (types::is_top_scalar(t) || matches!(t.as_str(), "None" | "NoneType"))
+                    && (self.binding(ctx.file, ctx.scope, root).is_some()
+                        || x.contains(['.', '[', '(']))
+                {
+                    return true;
+                }
+                if matches_pyo3_class(t) {
+                    return true;
+                }
                 if !self.bases.contains_key(t) {
                     return false;
                 }
                 let ans = self.dispatch(t, plan.target).0;
                 matches!(ans, "reaches" | "covered")
                     || (plan.module_call && self.ancestors(t).iter().any(|b| self.torch_module(b)))
-            });
+            }) || (cached.iter().any(|t| t == "?")
+                && types::suffix(x, '(', ')').is_some_and(|(callee_expr, _)| {
+                    let callee_id = self.resolve(ctx.file, ctx.scope, callee_expr);
+                    self.defs.get(&callee_id).is_some_and(|(cf, ci)| {
+                        let cfile = &self.files[cf];
+                        let cu = &cfile.facts.units[*ci];
+                        !cu.decorators.is_empty()
+                            && !cu.returns.is_empty()
+                            && self
+                                .declared(cfile, &cu.name, &cu.returns)
+                                .iter()
+                                .any(|dt| {
+                                    matches!(
+                                        self.dispatch(dt, plan.target).0,
+                                        "reaches" | "covered"
+                                    )
+                                })
+                    })
+                }));
             if !relevant {
                 return None;
             }
         }
         let evidence = self.evidence(ctx.file, ctx.scope, x);
-        let types = evidence.types;
+        let mut types = evidence.types;
         let claims = evidence.claims;
         let origins = evidence.origins;
+        // In Rust, intersection bounds (`dyn Draw + Send + Sync`, `<T: Draw + Clone>`) emit
+        // untracked auto/derivable marker traits alongside the local trait; ignore those markers
+        // when at least one non-marker type is known so `+ Send` doesn't degrade `covered`.
+        if ctx.path.ends_with(".rs") {
+            let is_rust_marker = |t: &str| {
+                !self.bases.contains_key(t)
+                    && (matches!(
+                        last(bare(t)),
+                        "Send"
+                            | "Sync"
+                            | "Unpin"
+                            | "Sized"
+                            | "Copy"
+                            | "Clone"
+                            | "Debug"
+                            | "PartialEq"
+                            | "Eq"
+                            | "PartialOrd"
+                            | "Ord"
+                            | "Hash"
+                            | "Default"
+                    ) || t.starts_with("std.marker.")
+                        || t.starts_with("core.marker."))
+            };
+            if types.iter().any(|t| t != "?" && !is_rust_marker(t)) {
+                types.retain(|t| !is_rust_marker(t));
+            }
+        }
         let mut best = ("unknown", "no receiver information".into());
         // In Python, attributes and locals are often initialized to `None` and populated
         // later without a type annotation. If `None` is the *only* recorded binding, keep
@@ -2583,15 +3280,10 @@ impl View {
         } else {
             let mut first = true;
             for t in types {
-                let result = if plan.module_call
-                    && last(&s.expr) != "forward"
-                    && self
-                        .member(&t, "__call__")
-                        .is_some_and(|d| !self.torch_module(parent(&d)))
-                {
+                let mut result = if operation_call && matches_pyo3_class(&t) {
                     (
                         "unknown",
-                        "override of Module.__call__ may bypass forward".into(),
+                        format!("possible PyO3 export {} in Python", last(bare(&t))),
                     )
                 } else if last(&s.expr) != m
                     && self
@@ -2599,15 +3291,22 @@ impl View {
                         .get(plan.target)
                         .is_some_and(|a| a.contains(last(&s.expr)))
                 {
-                    match self.member(&t, last(&s.expr)) {
-                        Some(id) if id == plan.target => {
-                            ("reaches", format!("member alias of {id}"))
-                        }
-                        _ => ("unknown", "ambiguous member alias".into()),
-                    }
+                    self.dispatch_member(&t, plan.target, last(&s.expr))
                 } else {
                     self.dispatch(&t, plan.target)
                 };
+                if plan.module_call
+                    && last(&s.expr) != "forward"
+                    && !matches!(result.0, "ruled_out")
+                    && self
+                        .member(&t, "__call__")
+                        .is_some_and(|d| !self.torch_module(parent(&d)))
+                {
+                    result = (
+                        "unknown",
+                        "override of Module.__call__ may bypass forward".into(),
+                    );
+                }
                 if first || rank(result.0) > rank(best.0) {
                     best = result;
                 }
@@ -2629,10 +3328,180 @@ impl View {
                 }
             }
         }
-        if matches!(x, "super()" | "super") {
-            best = self.super_dispatch(&join(&ctx.file.module, parent(ctx.scope)), plan.target);
+        if let Some(super_cls) = self.super_target_class(ctx.file, ctx.scope, x) {
+            best = self.super_dispatch(&super_cls, plan.target);
         }
         Some((best.0, best.1, claims, origins))
+    }
+
+    /// Parse a `super` receiver expression (`super()`, `super`, or `super(Cls, self)`) into
+    /// the qualified class whose subsequent MRO entries are searched.
+    ///
+    /// Args:
+    /// - `f`: File containing the `super` call.
+    /// - `scope`: Local lexical scope at the call site (possibly inside a comprehension).
+    /// - `expr`: Written receiver or callee expression.
+    ///
+    /// Returns:
+    /// Qualified class ID starting the `super` lookup, or `None` when `expr` is not `super`.
+    fn super_target_class(&self, f: &File, scope: &str, expr: &str) -> Option<String> {
+        if expr == "super()" || expr == "super" {
+            let cls = self.enclosing_class(f, scope);
+            return (!cls.is_empty()).then_some(cls);
+        }
+        let inner = expr.strip_prefix("super(")?.strip_suffix(')')?;
+        let args = types::parts(inner, ',');
+        let first = args.first().copied()?.trim();
+        let cls = if first.is_empty() {
+            self.enclosing_class(f, scope)
+        } else {
+            self.resolve(f, scope, first)
+        };
+        (!cls.is_empty() && self.bases.contains_key(&cls)).then_some(cls)
+    }
+
+    /// Check whether a Python module member resolved to `raw` already exists statically in
+    /// `pkg_mod` (either as a unit, alias/re-export, module variable, type alias, or export)
+    /// so PEP 562 module `__getattr__` won't run for that access.
+    ///
+    /// Args:
+    /// - `pkg_mod`: Qualified module ID defining `__getattr__`.
+    /// - `raw`: Resolved module-relative candidate (`pkg_mod.<attr>`).
+    ///
+    /// Returns:
+    /// True if `pkg_mod` defines, aliases, or exports `last(raw)`.
+    fn is_defined_in_module(&self, pkg_mod: &str, raw: &str) -> bool {
+        if self.defs.contains_key(raw) || self.aliases.contains_key(raw) {
+            return true;
+        }
+        let attr = last(raw);
+        let Some((p, _)) = self.defs.get(pkg_mod) else {
+            return false;
+        };
+        let pkg_facts = &self.files[p].facts;
+        pkg_facts.types.contains_key(attr)
+            || pkg_facts.type_aliases.contains_key(attr)
+            || pkg_facts.type_bounds.contains_key(attr)
+            || pkg_facts.exports.iter().any(|e| e == attr)
+    }
+
+    /// Check whether a resolved type string represents a class object wrapping one of
+    /// `classes` (`type[C]`, `Type[C]`, `typing.Type[C]`, etc., including unions inside `type[...]`).
+    ///
+    /// Args:
+    /// - `t`: Resolved candidate type string.
+    /// - `classes`: Set of implementing classes for the queried constructor.
+    ///
+    /// Returns:
+    /// `(exact_match, is_any_type_wrapper)` tuple.
+    fn classify_type_wrapper(&self, t: &str, classes: &Set<&str>) -> (bool, bool) {
+        let Some((base, args)) = types::generic(t) else {
+            return (false, false);
+        };
+        let lib = self.library_name(base).unwrap_or(base);
+        if !matches!(
+            lib,
+            "type" | "builtins.type" | "typing.Type" | "typing_extensions.Type"
+        ) {
+            return (false, false);
+        }
+        let arms = types::parts(args, '|');
+        let exact = arms.iter().any(|a| classes.contains(bare(a)));
+        let is_any = arms.iter().any(|a| types::contains_top_type(a));
+        (exact, is_any)
+    }
+
+    /// Resolve a config `SourcePath` or Rust `Include` literal against the file's directory,
+    /// ancestor project/source directories (for config files), and module-derived source roots.
+    ///
+    /// Args:
+    /// - `path`: Path of the file containing the site.
+    /// - `config`: True for `@config/` entries, false for code `include_str!` sites.
+    /// - `expr`: Raw written path literal.
+    /// - `sources`: Candidate defining file paths for the queried target.
+    ///
+    /// Returns:
+    /// Matched checkout-relative file path inside `sources`, if any.
+    fn resolve_source_path(
+        &self,
+        path: &str,
+        config: bool,
+        expr: &str,
+        sources: &Set<&str>,
+    ) -> Option<String> {
+        use std::path::Path;
+        let directory = Path::new(path).parent().unwrap_or(Path::new(""));
+        if let Some(found) =
+            indexed_path(&self.checkout, directory, expr).filter(|p| sources.contains(p.as_str()))
+        {
+            return Some(found);
+        }
+        if !config {
+            return None;
+        }
+        // Walk ancestors from the config directory toward checkout root (covering project root
+        // and parent source directories).
+        let mut anc = directory;
+        while let Some(parent_dir) = anc.parent() {
+            if let Some(found) = indexed_path(&self.checkout, parent_dir, expr)
+                .filter(|p| sources.contains(p.as_str()))
+            {
+                return Some(found);
+            }
+            anc = parent_dir;
+        }
+        if let Some(found) = indexed_path(&self.checkout, Path::new(""), expr)
+            .filter(|p| sources.contains(p.as_str()))
+        {
+            return Some(found);
+        }
+        // Also try source roots inferred from `(src_path, file.module)` when the config lives in a
+        // sibling directory (e.g. `app/conf/job.yaml` referencing `mod.py` in `app/src/mod.py`).
+        for &src_path in sources {
+            let Some(file) = self.files.get(src_path) else {
+                continue;
+            };
+            let (project_scoped, rel_mod) = match file.module.split_once("::") {
+                Some((_, tail)) => (true, tail),
+                None => (false, file.module.as_str()),
+            };
+            if rel_mod.starts_with("@") || rel_mod.is_empty() {
+                continue;
+            }
+            let is_pkg_init = matches!(
+                src_path.rsplit('/').next(),
+                Some("__init__.py" | "__init__.pyi" | "mod.rs" | "lib.rs" | "main.rs")
+            );
+            let segments = rel_mod.split('.').count() + usize::from(is_pkg_init);
+            let mut src_root = Path::new(src_path);
+            let mut ok = true;
+            for _ in 0..segments {
+                match src_root.parent() {
+                    Some(p) => src_root = p,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if project_scoped {
+                let project_root = src_root.parent().unwrap_or(src_root);
+                if !project_root.as_os_str().is_empty()
+                    && !Path::new(path).starts_with(project_root)
+                {
+                    continue;
+                }
+            }
+            if let Some(found) = indexed_path(&self.checkout, src_root, expr)
+                .filter(|p| sources.contains(p.as_str()))
+            {
+                return Some(found);
+            }
+        }
+        None
     }
 
     /// Classify one candidate site into an impact result row.
@@ -2678,19 +3547,7 @@ impl View {
         let closes_argument = plan.closing.is_some() && plan.closing == self.library_name(&direct);
         let config = unscoped(&f.module).starts_with("@config/");
         let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
-            use std::path::Path;
-            let directory = Path::new(path).parent().unwrap_or(Path::new(""));
-            let found = indexed_path(&self.checkout, directory, &s.expr)
-                .filter(|p| plan.sources.contains(p.as_str()))
-                .or_else(|| {
-                    if config {
-                        indexed_path(&self.checkout, Path::new(""), &s.expr)
-                            .filter(|p| plan.sources.contains(p.as_str()))
-                    } else {
-                        None
-                    }
-                });
-            let source = found?;
+            let source = self.resolve_source_path(path, config, &s.expr, &plan.sources)?;
             let reason = if s.kind == SiteKind::Include {
                 format!("{}! embeds {source}", s.args[0])
             } else {
@@ -2705,8 +3562,9 @@ impl View {
                         || direct != plan.target && !plan.classes.contains(direct.as_str())))
         {
             return None;
-        } else if plan.python.in_file(path).is_some() {
-            let (export, operation) = plan.python.candidate(&s.expr, &direct, s.kind)?;
+        } else if plan.python.in_file(path).is_some()
+            && let Some((export, operation)) = plan.python.candidate(&s.expr, &direct, s.kind)
+        {
             kind = operation;
             if self
                 .defs
@@ -2721,6 +3579,35 @@ impl View {
                 (
                     "ruled_out",
                     format!("resolves to Python definition {direct}"),
+                )
+            } else if s.access != Access::Path
+                && !matches!(
+                    operation,
+                    SiteKind::Construct
+                        | SiteKind::Select
+                        | SiteKind::Import
+                        | SiteKind::Text
+                        | SiteKind::Lookup
+                        | SiteKind::NameInText
+                )
+                && let Some(recv_expr) = recv
+                && {
+                    let ev = self.evidence(f, scope, recv_expr);
+                    !ev.types.is_empty()
+                        && ev.types.iter().all(|ty| {
+                            self.python_instance(ty)
+                                && !plan.python.class_names().contains(last(bare(ty)))
+                                && (self.member(ty, last(&s.expr)).is_some()
+                                    || self.lacks(ty, last(&s.expr)))
+                        })
+                }
+            {
+                (
+                    "ruled_out",
+                    format!(
+                        "receiver resolves to pure-Python type for {}",
+                        last(&s.expr)
+                    ),
                 )
             } else {
                 (
@@ -2773,14 +3660,42 @@ impl View {
                 } else {
                     direct.clone()
                 };
-                parent(&raw) == parent(plan.target) && !self.defs.contains_key(&raw)
+                parent(&raw) == parent(plan.target)
+                    && !self.is_defined_in_module(parent(plan.target), &raw)
             }
         {
             (
                 "reaches",
                 format!("module __getattr__ for {}", last(&s.expr)),
             )
-        } else if s.kind == SiteKind::Import {
+        } else if plan.module_getattr
+            && matches!(s.kind, SiteKind::Read | SiteKind::Call)
+            && ((parent(&direct) == parent(plan.target)
+                && self.is_defined_in_module(parent(plan.target), &direct))
+                || recv.is_some_and(|r| {
+                    self.resolve(f, scope, r) == parent(plan.target)
+                        && self.is_defined_in_module(
+                            parent(plan.target),
+                            &join(parent(plan.target), last(&s.expr)),
+                        )
+                }))
+        {
+            ("ruled_out", format!("resolves to module member {direct}"))
+        } else if plan.module_getattr
+            && matches!(s.kind, SiteKind::Read | SiteKind::Call)
+            && matches!(
+                direct.as_str(),
+                "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
+            )
+            && s.args
+                .first()
+                .is_some_and(|arg| self.resolve(f, scope, arg) == parent(plan.target))
+        {
+            (
+                "unknown",
+                format!("dynamic attribute lookup on {}", parent(plan.target)),
+            )
+        } else if plan.module_getattr || s.kind == SiteKind::Import {
             return None;
         } else if let Some(table) = indexed_table {
             (
@@ -2798,8 +3713,8 @@ impl View {
         } else if let Some(raw_trait) = &s.qualifier
             && let Some(raw_recv) = recv
         {
-            let resolved_trait = self.resolve(f, scope, raw_trait);
-            let resolved_recv = self.resolve(f, scope, raw_recv);
+            let resolved_trait = self.resolve_name(f, scope, raw_trait, true);
+            let resolved_recv = self.resolve_name(f, scope, raw_recv, true);
             let method_name = last(&s.expr);
             if !self.bases.contains_key(&resolved_recv) {
                 if self.bases.contains_key(&resolved_trait) {
@@ -2865,6 +3780,49 @@ impl View {
             ("reaches", format!("callable decorator on {direct}"))
         } else if plan.is_call_op
             && s.kind == SiteKind::Call
+            && let Some(recv_expr) = recv
+            && plan
+                .decorated_callables
+                .iter()
+                .any(|dc| last(dc) == last(&s.expr))
+            && let Some(dec_res) = {
+                let ev = self.evidence(f, scope, recv_expr);
+                let mut best: Option<(&'static str, String)> = None;
+                for t in &ev.types {
+                    let cand = if let Some(id) = self.member(t, last(&s.expr)) {
+                        if plan.decorated_callables.contains(id.as_str()) {
+                            Some(("reaches", format!("callable decorator on {id}")))
+                        } else {
+                            None
+                        }
+                    } else if self.providers.get(t).is_some_and(|ps| {
+                        ps.iter().any(|c| {
+                            self.member(c, last(&s.expr))
+                                .is_some_and(|id| plan.decorated_callables.contains(id.as_str()))
+                        })
+                    }) {
+                        Some(("covered", format!("callable decorator via {t}")))
+                    } else if types::is_top_scalar(t) {
+                        Some(("unknown", "possible callable decorator on receiver".into()))
+                    } else {
+                        None
+                    };
+                    if let Some(c) = cand
+                        && best.as_ref().is_none_or(|b| rank(c.0) > rank(b.0))
+                    {
+                        best = Some(c);
+                    }
+                }
+                if best.is_some() {
+                    claims = ev.claims;
+                    origins = ev.origins;
+                }
+                best
+            }
+        {
+            dec_res
+        } else if plan.is_call_op
+            && s.kind == SiteKind::Call
             && plan.metaclass_targets.contains(direct.as_str())
         {
             kind = SiteKind::Construct;
@@ -2892,6 +3850,11 @@ impl View {
             ("reaches", direct)
         } else if s.access == Access::Path && self.defs.contains_key(&direct) {
             if self
+                .obligations
+                .contains_key(&(direct.clone(), plan.target.into()))
+            {
+                ("reaches", format!("{direct} implements {}", plan.target))
+            } else if self
                 .obligations
                 .contains_key(&(plan.target.into(), direct.clone()))
             {
@@ -2932,18 +3895,45 @@ impl View {
             self.super_dispatch(&join(&f.module, parent(scope)), plan.target)
         } else if plan.ctor
             && s.kind == SiteKind::Call
+            && let Some(super_cls) = self.super_target_class(f, scope, &s.expr)
+        {
+            kind = SiteKind::Construct;
+            self.super_dispatch(&super_cls, plan.target)
+        } else if plan.ctor
+            && s.kind == SiteKind::Call
             && let Some((_, bindings)) = self.value_binding(f, scope, &s.expr)
         {
             kind = SiteKind::Construct;
             let types = self.types_cached(query_cache, f, scope, &s.expr);
-            if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
+            let shadowed_import = self.import_shadows_binding(f, scope, &s.expr)
+                && !self.binding(f, scope, &s.expr).is_some_and(|(key, _)| {
+                    let mut any = false;
+                    let all_non_ctor = f
+                        .facts
+                        .imports
+                        .get(key)
+                        .into_iter()
+                        .chain(f.facts.alternatives.get(key).into_iter().flatten())
+                        .all(|raw| {
+                            any = true;
+                            let dest = self.expand(&relative(f, path, raw));
+                            !plan.classes.contains(dest.as_str())
+                                && self.unit(&dest).is_some_and(|u| {
+                                    u.kind != "class" && !self.bases.contains_key(&dest)
+                                })
+                                && !plan.python.class_names().contains(last(&dest))
+                        });
+                    any && all_non_ctor
+                });
+            if path.ends_with(".py")
+                && !shadowed_import
+                && self.instance_only(&s.expr, bindings, &types)
+            {
                 return None;
             }
-            // Only filter indirect calls to an ordinary class. A value
-            // declared as type[Base] might be a subclass with a different
-            // signature. An explicit class alias is useful evidence even
-            // when an edit made the call invalid.
             if path.ends_with(".py")
+                && plan.python.class_names().is_empty()
+                && !shadowed_import
                 && !calls::accepts(plan.unit, s)
                 && last(&s.expr) != "cls"
                 && types.iter().all(|t| {
@@ -2953,12 +3943,30 @@ impl View {
             {
                 return None;
             }
-            if types.iter().any(|t| {
-                plan.classes.iter().any(|c| {
-                    t == &format!("type[{c}]")
-                        || t == &format!("Type[{c}]")
-                        || s.expr == "cls" && t == c
-                })
+            let pyo3_match = !plan.python.class_names().is_empty()
+                && (types.iter().any(|t| {
+                    plan.python.class_names().contains(last(bare(t)))
+                        || matches!(self.classify_type_wrapper(t, &plan.classes), (_, true))
+                        || types::generic(t).is_some_and(|(_, a)| {
+                            types::parts(a, '|')
+                                .into_iter()
+                                .any(|arm| plan.python.class_names().contains(last(bare(arm))))
+                        })
+                }) || bindings
+                    .iter()
+                    .any(|b| plan.python.spellings().any(|sp| b.contains(sp))));
+            if !plan.python.class_names().is_empty() {
+                if pyo3_match || shadowed_import {
+                    (
+                        "unknown",
+                        format!("possible PyO3 export {} in Python", plan.class),
+                    )
+                } else {
+                    return None;
+                }
+            } else if types.iter().any(|t| {
+                self.classify_type_wrapper(t, &plan.classes).0
+                    || (s.expr == "cls" && plan.classes.contains(t.as_str()))
             }) {
                 ("reaches", "declared class value".into())
             } else {
@@ -2966,12 +3974,78 @@ impl View {
             }
         } else if plan.ctor
             && s.kind == SiteKind::Call
+            && (path.ends_with(".py") || path.ends_with(".pyi"))
+            && s.expr.contains(['.', '[', '('])
+            && !self.defs.contains_key(&direct)
+            && let Some(ctor_hit) = {
+                let types = self.types_cached(query_cache, f, scope, &s.expr);
+                let exact_type = types
+                    .iter()
+                    .any(|t| self.classify_type_wrapper(t, &plan.classes).0);
+                let pyo3_wrap = !plan.python.class_names().is_empty()
+                    && types.iter().any(|t| {
+                        types::generic(t).is_some_and(|(_, a)| {
+                            types::parts(a, '|')
+                                .into_iter()
+                                .any(|arm| plan.python.class_names().contains(last(bare(arm))))
+                        })
+                    });
+                let any_type_wrap = types
+                    .iter()
+                    .any(|t| self.classify_type_wrapper(t, &plan.classes).1);
+                let from_class_field = s.expr.rsplit_once('.').is_some_and(|(recv_expr, field)| {
+                    self.types_cached(query_cache, f, scope, recv_expr)
+                        .iter()
+                        .any(|rt| {
+                            self.ancestors(rt).iter().any(|anc| {
+                                self.defs.get(anc).is_some_and(|(p, i)| {
+                                    let anc_facts = &self.files[p].facts;
+                                    anc_facts
+                                        .types
+                                        .get(&join(&anc_facts.units[*i].name, field))
+                                        .is_some_and(|vals| {
+                                            !self.instance_only(field, vals, &types)
+                                        })
+                                })
+                            }) || self.readable_member(rt, field).is_some_and(|m_id| {
+                                self.unit(&m_id).is_some_and(|u| u.kind == "get")
+                                    && types.iter().any(|t| types::is_top_scalar(t))
+                            })
+                        })
+                });
+                let from_class_list = s.expr.ends_with(']') && {
+                    let root = s.expr.split(['[', '.']).next().unwrap_or("");
+                    self.binding(f, scope, root)
+                        .is_some_and(|(_, bs)| bs.iter().any(|b| b.starts_with('=')))
+                        && types.iter().any(|t| plan.classes.contains(t.as_str()))
+                };
+                if exact_type && plan.python.class_names().is_empty() {
+                    Some(("reaches", "declared class value".into()))
+                } else if pyo3_wrap {
+                    Some((
+                        "unknown",
+                        format!("possible PyO3 export {} in Python", plan.class),
+                    ))
+                } else if any_type_wrap || from_class_field || from_class_list {
+                    Some(("unknown", "construction through value".into()))
+                } else {
+                    None
+                }
+            }
+        {
+            kind = SiteKind::Construct;
+            ctor_hit
+        } else if plan.ctor
+            && plan.python.in_file(path).is_none()
+            && s.kind == SiteKind::Call
             && plan.names.contains(calls::spelling(&s.expr))
             && calls::spelling(&s.expr) != plan.member
             && !self.defs.contains_key(&direct)
         {
             kind = SiteKind::Construct;
             ("unknown", format!("unresolved constructor {direct}"))
+        } else if plan.python.in_file(path).is_some() && !plan.callable {
+            return None;
         } else if plan.member_target {
             let ctx = SiteContext {
                 path,
@@ -2986,11 +4060,13 @@ impl View {
             claims = c;
             origins = o;
             (ans, rsn)
+        } else if plan.python.in_file(path).is_some() {
+            return None;
         } else if self.defs.contains_key(&direct) && self.binding(f, scope, &s.expr).is_none() {
             ("ruled_out", format!("resolves to {direct}"))
         } else {
             // A parameter called `run` could hold the target function.
-            // Its *value type*, when concrete, can tell us otherwise.
+            // Its *value type*, when concrete, can tell us otherwise (unless shadowed by an import).
             let concrete = if plan.unit.kind == "function"
                 && plan.unit.decorators.is_empty()
                 && path.ends_with(".py")
@@ -2998,7 +4074,9 @@ impl View {
                     .defs
                     .get(plan.target)
                     .is_some_and(|(p, _)| p.ends_with(".py"))
-                && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
+                && (recv.is_some()
+                    || (self.binding(f, scope, &s.expr).is_some()
+                        && !self.import_shadows_binding(f, scope, &s.expr)))
             {
                 let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
                 claims = evidence.claims;
@@ -3196,7 +4274,12 @@ impl View {
                 && let Some((x, m)) = s.expr.rsplit_once('.')
             {
                 for t in self.types(f, f.facts.scope_name(s.scope), x) {
-                    if let Some(id) = self.member(&t, m) {
+                    let resolved = if s.kind == SiteKind::Read {
+                        self.readable_member(&t, m)
+                    } else {
+                        self.member(&t, m)
+                    };
+                    if let Some(id) = resolved {
                         ids.insert(id);
                     }
                 }

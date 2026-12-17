@@ -10,7 +10,158 @@
 //! - [`View::bound_method`] proves when `obj.name()` definitely selects an ordinary bound
 //!   method, allowing a same-named free function target to be ruled out.
 
-use super::{File, Site, Unit, View, bare, last, parent, python_builtin, types};
+use super::{File, Site, Unit, View, bare, last, parent, python_builtin, transfers, types};
+
+/// Advance `i` past the closing delimiter matching `open`/`close` starting at `sig[i]`.
+///
+/// Args:
+/// - `sig`: Source header text containing balanced brackets and optional string literals.
+/// - `i`: Byte offset of the opening `open` byte in `sig`.
+/// - `open`: Opening delimiter byte (`b'['` or `b'('`).
+/// - `close`: Matching closing delimiter byte (`b']'` or `b')'`).
+///
+/// Returns:
+/// Byte offset immediately after the matching `close`, or `sig.len()` if unbalanced.
+fn skip_balanced(sig: &str, mut i: usize, open: u8, close: u8) -> usize {
+    let bytes = sig.as_bytes();
+    let mut depth = 0_usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'\'' || b == b'"' {
+            quote = Some(b);
+        } else if b == open {
+            depth += 1;
+        } else if b == close {
+            depth -= 1;
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Extract the `metaclass=<expr>` keyword value from a Python class definition header,
+/// ignoring decorators, comments, string literals, base class names containing `metaclass`,
+/// and unrelated keyword arguments.
+///
+/// Args:
+/// - `u`: Unit whose `signature` holds the declaration header.
+///
+/// Returns:
+/// Raw metaclass expression when `u` is a class whose header specifies `metaclass=...`.
+pub(super) fn class_metaclass(u: &Unit) -> Option<&str> {
+    if u.kind != "class" {
+        return None;
+    }
+    let sig = u.signature.as_str();
+    let bytes = sig.as_bytes();
+    let mut i = 0;
+    let mut depth = 0_usize;
+    let mut quote: Option<&'static [u8]> = None;
+    let mut in_comment = false;
+    while i < bytes.len() {
+        if in_comment {
+            if bytes[i] == b'\n' {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if bytes[i..].starts_with(q) {
+                i += q.len();
+                quote = None;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'#' if depth == 0 => {
+                in_comment = true;
+                i += 1;
+                continue;
+            }
+            b'\'' => {
+                quote = Some(if bytes[i..].starts_with(b"'''") {
+                    b"'''"
+                } else {
+                    b"'"
+                });
+                i += quote.unwrap().len();
+                continue;
+            }
+            b'"' => {
+                quote = Some(if bytes[i..].starts_with(b"\"\"\"") {
+                    b"\"\"\""
+                } else {
+                    b"\""
+                });
+                i += quote.unwrap().len();
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'c' if depth == 0
+                && bytes[i..].starts_with(b"class")
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+                && bytes.get(i + 5).is_some_and(|b| b.is_ascii_whitespace()) =>
+            {
+                let mut pos = i + 5;
+                while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
+                    pos += 1;
+                }
+                let name_start = pos;
+                while bytes
+                    .get(pos)
+                    .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'[' | b'(' | b':'))
+                {
+                    pos += 1;
+                }
+                if &sig[name_start..pos] != last(&u.name) {
+                    i += 1;
+                    continue;
+                }
+                while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
+                    pos += 1;
+                }
+                if bytes.get(pos) == Some(&b'[') {
+                    pos = skip_balanced(sig, pos, b'[', b']');
+                    while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace()) {
+                        pos += 1;
+                    }
+                }
+                if bytes.get(pos) != Some(&b'(') {
+                    return None;
+                }
+                let end = skip_balanced(sig, pos, b'(', b')');
+                let inner = sig.get(pos + 1..end.saturating_sub(1))?;
+                return types::parts(inner, ',').into_iter().find_map(|arg| {
+                    transfers::split_kwarg(arg)
+                        .and_then(|(k, v)| (k == "metaclass" && !v.is_empty()).then_some(v))
+                });
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
 
 /// Extract the lookup spelling for a call expression, stripping any trailing generic
 /// subscription (`Queue[str]` -> `"Queue"`).
@@ -64,20 +215,22 @@ impl View {
         self.linearizations.get(class).is_some_and(|order| {
             order.iter().all(|c| {
                 matches!(c.as_str(), "object" | "builtins.object" | "typing.Generic")
-                    || self.unit(c).is_some_and(|u| {
-                        u.decorators.is_empty() && !u.signature.contains("metaclass")
-                    })
+                    || self
+                        .unit(c)
+                        .is_some_and(|u| u.decorators.is_empty() && class_metaclass(u).is_none())
             })
         })
     }
 
     /// Resolve a callee expression, unwrapping Python generic class specializations
-    /// such as `Queue[str]()` to the underlying class ID.
+    /// (`Queue[str]()`) and TypeScript/Rust generic calls (`Box<Circle>()`, `makeBox<Circle>()`,
+    /// `make::<u32>()`) to the underlying declaration ID.
     ///
-    /// Subscripting an arbitrary class or value can run custom code (for example indexing a
-    /// callback table or invoking a custom `__class_getitem__`), so unwrapping applies only
-    /// when the base resolves to a Python class that declares type parameters or inherits
-    /// from `typing.Generic`, has no `metaclass`, and defines no `__class_getitem__`.
+    /// Subscripting an arbitrary Python class or value can run custom code (for example
+    /// indexing a callback table or invoking a custom `__class_getitem__`), so Python `[]`
+    /// unwrapping applies only when the base resolves to a Python class that declares type
+    /// parameters or inherits from `typing.Generic`, has no `metaclass`, and defines no
+    /// `__class_getitem__`.
     ///
     /// Args:
     /// - `f`: Calling file, which supplies local scopes and imports.
@@ -85,7 +238,7 @@ impl View {
     /// - `expr`: Callee expression without the argument list.
     ///
     /// Returns:
-    /// Qualified class ID for a plain generic specialization, otherwise the result of
+    /// Qualified declaration ID for a generic specialization, otherwise the result of
     /// `self.resolve(f, scope, expr)` (which may be unresolved).
     pub(super) fn callee(&self, f: &File, scope: &str, expr: &str) -> String {
         if expr.ends_with(']')
@@ -101,11 +254,21 @@ impl View {
                 let generic = facts.type_bounds.keys().any(|k| parent(k) == unit.name)
                     || self.ancestors(&id).iter().any(|c| c == "typing.Generic");
                 if generic
-                    && !unit.signature.contains("metaclass")
+                    && class_metaclass(unit).is_none()
                     && self.member(&id, "__class_getitem__").is_none()
                 {
                     return id;
                 }
+            }
+        }
+        if expr.ends_with('>')
+            && let Some((base, _)) = types::generic(expr)
+        {
+            let id = self.resolve(f, scope, base.trim_end_matches('.'));
+            if let Some((path, _)) = self.defs.get(&id)
+                && !(path.ends_with(".py") || path.ends_with(".pyi"))
+            {
+                return id;
             }
         }
         self.resolve(f, scope, expr)
@@ -202,20 +365,27 @@ impl View {
         self.providers.get(ty).is_some_and(|types| {
             types.iter().all(|c| {
                 self.member(c, name).is_some_and(|id| {
-                    self.unit(&id).is_some_and(|u| {
-                        u.kind == "method"
-                            && u.decorators.iter().all(|d| {
-                                matches!(
-                                    last(d),
-                                    "staticmethod"
-                                        | "classmethod"
-                                        | "override"
-                                        | "abstractmethod"
-                                        | "lru_cache"
-                                        | "cache"
-                                )
-                            })
-                    })
+                    let Some((def_path, idx)) = self.defs.get(&id) else {
+                        return false;
+                    };
+                    let def_file = &self.files[def_path];
+                    let u = &def_file.facts.units[*idx];
+                    u.kind == "method"
+                        && u.decorators.iter().all(|d| {
+                            let resolved = self.resolve(def_file, parent(&u.name), d);
+                            matches!(
+                                resolved.as_str(),
+                                "staticmethod"
+                                    | "classmethod"
+                                    | "builtins.staticmethod"
+                                    | "builtins.classmethod"
+                                    | "typing.override"
+                                    | "typing_extensions.override"
+                                    | "abc.abstractmethod"
+                                    | "functools.lru_cache"
+                                    | "functools.cache"
+                            )
+                        })
                 }) && self.ancestors(c).iter().all(|base| {
                     if matches!(
                         base.as_str(),

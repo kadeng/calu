@@ -13,7 +13,7 @@
 //! possible destination, while forward expansion returns `"?"` so ambiguity never proves dispatch.
 
 use super::{File, Map, Set, SiteKind, View, join, last, parent, relative};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Collect all import, wildcard-export, and simple value-alias bindings from one file,
@@ -90,7 +90,16 @@ pub(super) fn collect(
             } else {
                 raw.clone()
             };
-            let dest = join(&file.module, &reference);
+            let head = raw.split('.').next().unwrap_or(raw);
+            let dest = if path.ends_with(".rs")
+                && (raw.starts_with('.')
+                    || matches!(head, "crate" | "std" | "core" | "alloc")
+                    || file.links.contains_key(head))
+            {
+                relative(file, path, raw)
+            } else {
+                join(&file.module, &reference)
+            };
             if ambiguous {
                 let previous = aliases.insert(key.clone(), String::new());
                 let options = alternatives.entry(key.clone()).or_default();
@@ -116,53 +125,82 @@ impl View {
     /// 3. Blanket impls: fixed-point propagation (up to 8 rounds) so chained blanket impls
     ///    attach trait bases and fallback method aliases without creating hierarchy cycles.
     pub(super) fn link_impls(&mut self) {
-        // Pass 1: concrete out-of-line impl blocks.
+        // Pass 1: concrete out-of-line impl blocks. Process inherent impls before trait
+        // impls so cross-file inherent methods take precedence over trait impls on dot calls
+        // without clobbering `defs` with empty collision markers.
         let mut blanket_blocks = vec![];
+        let mut concrete_trait_blocks = vec![];
+        let mut inherent_aliases: Set<String> = Set::new();
         for (path, file) in &self.files {
             for (block_idx, block) in file.facts.impl_blocks.iter().enumerate() {
                 if !block.blanket_bounds.is_empty() {
                     blanket_blocks.push((path.clone(), block_idx));
                     continue;
                 }
+                if block.contract.is_some() {
+                    concrete_trait_blocks.push((path.clone(), block_idx));
+                    continue;
+                }
                 let class = self.resolve_name(file, &block.scope, &block.receiver, true);
                 if !self.bases.contains_key(&class) {
                     continue;
-                }
-                let contract = block
-                    .contract
-                    .as_ref()
-                    .map(|raw| self.resolve_name(file, &block.scope, raw, true));
-                if let Some(ref contract_id) = contract {
-                    let bases = Arc::make_mut(&mut self.bases).get_mut(&class).unwrap();
-                    if !bases.contains(contract_id) {
-                        bases.push(contract_id.clone());
-                    }
                 }
                 for &index in &block.methods {
                     let method = &file.facts.units[index];
                     let id = join(&file.module, &method.name);
                     let m = last(&method.name);
                     let member = join(&class, m);
-                    if let Some(ref contract_id) = contract {
-                        Arc::make_mut(&mut self.trait_impl_methods)
-                            .entry((class.clone(), contract_id.clone(), m.to_owned()))
-                            .or_insert_with(|| id.clone());
-                    }
                     if id == member {
                         continue;
                     }
                     Arc::make_mut(&mut self.impl_owners).insert(id.clone(), class.clone());
-                    if self.defs.contains_key(&member) || self.aliases.contains_key(&member) {
-                        // Two trait impls sharing a method name is standard Rust (disambiguated
-                        // via trait paths or UFCS); only duplicate inherent methods emit a gap.
-                        if contract.is_none() {
-                            self.gaps.push(json!({"path":path, "name":member,
-                                "cause":"multiple Rust implementations with the same member name"}));
-                        }
+                    if self.defs.contains_key(&member) || !inherent_aliases.insert(member.clone()) {
+                        self.gaps.push(json!({"path":path, "name":member,
+                            "cause":"multiple Rust implementations with the same member name"}));
                         Arc::make_mut(&mut self.aliases).insert(member, String::new());
                     } else {
                         Arc::make_mut(&mut self.aliases).insert(member, id);
                     }
+                }
+            }
+        }
+        for (path, block_idx) in concrete_trait_blocks {
+            let file = &self.files[&path];
+            let block = &file.facts.impl_blocks[block_idx];
+            let class = self.resolve_name(file, &block.scope, &block.receiver, true);
+            if !self.bases.contains_key(&class) {
+                continue;
+            }
+            let Some(contract_id) = block
+                .contract
+                .as_ref()
+                .map(|raw| self.resolve_name(file, &block.scope, raw, true))
+            else {
+                continue;
+            };
+            let bases = Arc::make_mut(&mut self.bases).get_mut(&class).unwrap();
+            if !bases.contains(&contract_id) {
+                bases.push(contract_id.clone());
+            }
+            for &index in &block.methods {
+                let method = &file.facts.units[index];
+                let id = join(&file.module, &method.name);
+                let m = last(&method.name);
+                let member = join(&class, m);
+                Arc::make_mut(&mut self.trait_impl_methods)
+                    .entry((class.clone(), contract_id.clone(), m.to_owned()))
+                    .or_insert_with(|| id.clone());
+                if id == member {
+                    continue;
+                }
+                Arc::make_mut(&mut self.impl_owners).insert(id.clone(), class.clone());
+                if self.defs.contains_key(&member) || inherent_aliases.contains(&member) {
+                    continue;
+                }
+                if self.aliases.contains_key(&member) {
+                    Arc::make_mut(&mut self.aliases).insert(member, String::new());
+                } else {
+                    Arc::make_mut(&mut self.aliases).insert(member, id);
                 }
             }
         }
@@ -207,15 +245,38 @@ impl View {
                 if bounds.is_empty() {
                     continue;
                 }
-                let contract = block
-                    .contract
-                    .as_ref()
-                    .map(|raw| self.resolve_name(file, &block.scope, raw, true));
                 let methods: Vec<String> = block
                     .methods
                     .iter()
                     .map(|&idx| join(&file.module, &file.facts.units[idx].name))
                     .collect();
+                // Require every indexed (or local crate-scoped) trait bound to match via
+                // `ancestors`. External auto-traits / derivable bounds (`Send`, `Sync`,
+                // `Clone`, etc. absent from `bases`) must not rule out matching types.
+                let mut indexed_bounds = Vec::new();
+                let mut has_external_bound = false;
+                for b in &bounds {
+                    if self.bases.contains_key(b)
+                        || b.starts_with("crate.")
+                        || b.contains("::crate.")
+                    {
+                        indexed_bounds.push(b.as_str());
+                    } else {
+                        has_external_bound = true;
+                    }
+                }
+                if indexed_bounds.is_empty() {
+                    if has_external_bound {
+                        for id in &methods {
+                            self.external_blanket_methods.insert(last(id).to_owned());
+                        }
+                    }
+                    continue;
+                }
+                let contract = block
+                    .contract
+                    .as_ref()
+                    .map(|raw| self.resolve_name(file, &block.scope, raw, true));
                 for ty in &all_types {
                     // Never attach a trait to itself or create a base cycle when a trait
                     // itself satisfies the blanket's bounds.
@@ -223,7 +284,10 @@ impl View {
                         continue;
                     }
                     let ancestors = self.ancestors(ty);
-                    if !bounds.iter().all(|b| ancestors.iter().any(|a| a == b)) {
+                    if !indexed_bounds
+                        .iter()
+                        .all(|b| ancestors.iter().any(|a| a == b))
+                    {
                         continue;
                     }
                     drop(ancestors);
@@ -302,8 +366,231 @@ impl View {
                 }
             }
         }
-        self.check_package_exports();
+        for (path, file) in &self.files {
+            if !path.starts_with("@deps/")
+                && (path.ends_with(".py") || path.ends_with(".pyi"))
+                && file.facts.imports.contains_key("*")
+            {
+                self.gaps
+                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
+            }
+        }
+        let start = self.gaps.len();
+        let export_gaps = self.package_export_gaps();
+        self.gaps.extend(export_gaps);
+        self.export_gaps_span = (start, self.gaps.len());
         conditional
+    }
+
+    /// Check whether a top-level Python module name belongs to the Python standard
+    /// library or `typing_extensions`, matching `codalu-cli`'s dependency discovery.
+    ///
+    /// Args:
+    /// - `top`: Leading module segment (before the first `.`).
+    ///
+    /// Returns:
+    /// `true` when `top` names a standard library package or `typing_extensions`.
+    fn is_python_stdlib(top: &str) -> bool {
+        matches!(
+            top,
+            "__future__"
+                | "_thread"
+                | "abc"
+                | "annotationlib"
+                | "antigravity"
+                | "argparse"
+                | "array"
+                | "ast"
+                | "asyncio"
+                | "atexit"
+                | "base64"
+                | "bdb"
+                | "binascii"
+                | "bisect"
+                | "builtins"
+                | "bz2"
+                | "cProfile"
+                | "calendar"
+                | "cmath"
+                | "cmd"
+                | "code"
+                | "codecs"
+                | "codeop"
+                | "collections"
+                | "colorsys"
+                | "compileall"
+                | "compression"
+                | "concurrent"
+                | "configparser"
+                | "contextlib"
+                | "contextvars"
+                | "copy"
+                | "copyreg"
+                | "csv"
+                | "ctypes"
+                | "curses"
+                | "dataclasses"
+                | "datetime"
+                | "dbm"
+                | "decimal"
+                | "difflib"
+                | "dis"
+                | "doctest"
+                | "email"
+                | "encodings"
+                | "ensurepip"
+                | "enum"
+                | "errno"
+                | "faulthandler"
+                | "fcntl"
+                | "filecmp"
+                | "fileinput"
+                | "fnmatch"
+                | "fractions"
+                | "ftplib"
+                | "functools"
+                | "gc"
+                | "genericpath"
+                | "getopt"
+                | "getpass"
+                | "gettext"
+                | "glob"
+                | "graphlib"
+                | "grp"
+                | "gzip"
+                | "hashlib"
+                | "heapq"
+                | "hmac"
+                | "html"
+                | "http"
+                | "idlelib"
+                | "imaplib"
+                | "importlib"
+                | "inspect"
+                | "io"
+                | "ipaddress"
+                | "itertools"
+                | "json"
+                | "keyword"
+                | "linecache"
+                | "locale"
+                | "logging"
+                | "lzma"
+                | "mailbox"
+                | "marshal"
+                | "math"
+                | "mimetypes"
+                | "mmap"
+                | "modulefinder"
+                | "msvcrt"
+                | "multiprocessing"
+                | "netrc"
+                | "nt"
+                | "ntpath"
+                | "nturl2path"
+                | "numbers"
+                | "opcode"
+                | "operator"
+                | "optparse"
+                | "os"
+                | "pathlib"
+                | "pdb"
+                | "pickle"
+                | "pickletools"
+                | "pkgutil"
+                | "platform"
+                | "plistlib"
+                | "poplib"
+                | "posix"
+                | "posixpath"
+                | "pprint"
+                | "profile"
+                | "pstats"
+                | "pty"
+                | "pwd"
+                | "py_compile"
+                | "pyclbr"
+                | "pydoc"
+                | "pydoc_data"
+                | "pyexpat"
+                | "queue"
+                | "quopri"
+                | "random"
+                | "re"
+                | "readline"
+                | "reprlib"
+                | "resource"
+                | "rlcompleter"
+                | "runpy"
+                | "sched"
+                | "secrets"
+                | "select"
+                | "selectors"
+                | "shelve"
+                | "shlex"
+                | "shutil"
+                | "signal"
+                | "site"
+                | "smtplib"
+                | "socket"
+                | "socketserver"
+                | "sqlite3"
+                | "sre_compile"
+                | "sre_constants"
+                | "sre_parse"
+                | "ssl"
+                | "stat"
+                | "statistics"
+                | "string"
+                | "stringprep"
+                | "struct"
+                | "subprocess"
+                | "symtable"
+                | "sys"
+                | "sysconfig"
+                | "syslog"
+                | "tabnanny"
+                | "tarfile"
+                | "tempfile"
+                | "termios"
+                | "textwrap"
+                | "this"
+                | "threading"
+                | "time"
+                | "timeit"
+                | "tkinter"
+                | "token"
+                | "tokenize"
+                | "tomllib"
+                | "trace"
+                | "traceback"
+                | "tracemalloc"
+                | "tty"
+                | "turtle"
+                | "turtledemo"
+                | "types"
+                | "typing"
+                | "typing_extensions"
+                | "unicodedata"
+                | "unittest"
+                | "urllib"
+                | "uuid"
+                | "venv"
+                | "warnings"
+                | "wave"
+                | "weakref"
+                | "webbrowser"
+                | "winreg"
+                | "winsound"
+                | "wsgiref"
+                | "xml"
+                | "xmlrpc"
+                | "zipapp"
+                | "zipfile"
+                | "zipimport"
+                | "zlib"
+                | "zoneinfo"
+        )
     }
 
     /// Check for a qualified call such as `api.save()` in a module that
@@ -333,19 +620,20 @@ impl View {
         })
     }
 
-    /// Flag Python wildcard imports and broken public re-exports as coverage gaps.
+    /// Compute coverage gaps for broken public Python re-exports.
     ///
-    /// Emits `"unresolved wildcard import"` for project Python files (outside `@deps/`)
-    /// that contain a `from ... import *` binding, and verifies top-level imported names
-    /// that act as public exports: every import in a package initializer
-    /// (`__init__.py` / `__init__.pyi`), plus any import in an ordinary module that
-    /// another file re-imports or calls through the module namespace.
+    /// Verifies top-level imported names that act as public exports: every import in a
+    /// package initializer (`__init__.py` / `__init__.pyi`), plus any import in an ordinary
+    /// module that another file re-imports or calls through the module namespace. Re-exported
+    /// names from external Python standard-library modules (`is_python_stdlib`) and missing
+    /// provider modules in package initializers are exempt. Kept side-effect-free so
+    /// [`View::refresh`] can recompute it whenever edited files add or remove `calls_export`
+    /// consumers.
     ///
-    /// Multi-hop chains are checked once at the module where the chain breaks, and exports
-    /// pointing to module variables, type aliases, or `TypeVar`s are accepted without a
-    /// unit in `defs`. Missing provider modules in package initializers are skipped here
-    /// because file discovery already reports them.
-    fn check_package_exports(&mut self) {
+    /// Returns:
+    /// List of JSON gap objects in deterministic file and import order.
+    pub(super) fn package_export_gaps(&self) -> Vec<Value> {
+        let mut gaps = vec![];
         // Assigning an imported constant to a local variable or class field
         // doesn't make its source module depend on a second export. Require
         // an actual import or a use via an imported namespace.
@@ -364,12 +652,6 @@ impl View {
         for (path, file) in &self.files {
             if path.starts_with("@deps/") || !(path.ends_with(".py") || path.ends_with(".pyi")) {
                 continue;
-            }
-            // Resolving public names requires knowing what a wildcard
-            // provides. Scanning a package for attribute spellings doesn't.
-            if file.facts.imports.contains_key("*") {
-                self.gaps
-                    .push(json!({"path":path,"cause":"unresolved wildcard import"}));
             }
             let initializer = matches!(
                 path.rsplit('/').next(),
@@ -404,14 +686,9 @@ impl View {
                 }
                 if destination != "?" {
                     let Some((provider, _)) = self.defs.get(parent(&destination)) else {
-                        if !initializer
-                            && !matches!(
-                                parent(&destination),
-                                "typing" | "typing_extensions" | "collections.abc" | "__future__"
-                            )
-                        {
-                            self.gaps
-                                .push(json!({"path":path,"name":public,"destination":destination,
+                        let top = parent(&destination).split('.').next().unwrap_or("");
+                        if !initializer && !Self::is_python_stdlib(top) {
+                            gaps.push(json!({"path":path,"name":public,"destination":destination,
                                 "cause":"missing re-export provider"}));
                         }
                         continue;
@@ -424,11 +701,11 @@ impl View {
                         continue;
                     }
                 }
-                self.gaps
-                    .push(json!({"path":path,"name":public,"destination":destination,
+                gaps.push(json!({"path":path,"name":public,"destination":destination,
                     "cause":"unresolved package export"}));
             }
         }
+        gaps
     }
 
     /// Keep Rust module paths separate from values. A crate can define a
