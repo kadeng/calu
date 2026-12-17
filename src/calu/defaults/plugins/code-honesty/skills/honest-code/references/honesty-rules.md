@@ -99,18 +99,74 @@ beyond defining the module's units (it prints, writes, sends, starts something, 
 state outside the module) must be named in the module's documentation, and a module that
 imports it has that effect too.
 
-## Protocols and interfaces
+## Protocols, duck typing, and implicit contracts
+
+### Named protocols and duck typing
 
 If the project passes a `Shape` where a `Drawable` is required, every shape that can
 arrive there must keep `Drawable`'s promises. Passing only a `Circle` doesn't commit
-unrelated shapes. Inheritance and promises in nearby documentation also count.
-Two types having a method called `draw` is no promise, even if they used to behave alike.
+unrelated shapes. Inheritance, explicit type annotations, and promises in nearby
+documentation also establish that binding. In duck-typed languages, a class can satisfy a
+named protocol without inheriting from it, including using plain attributes or fields where
+the protocol declares read-only properties.
 
-If a change breaks that agreement, report the conflict once on the edit that broke it.
+Sharing a method name or compatible parameter shape is not a binding by itself: a card
+`Deck` with `draw()` is not bound by `Drawable` just because both have a `draw` method.
+When a class looks structurally compatible with a named protocol without an explicit link,
+judge from its name, implementation, and comments whether it actually fills that role.
+
+When an edit changes a class so it stops matching a protocol it previously fulfilled
+(explicitly or implicitly) — by changing behaviour, altering a signature, or removing a
+required member — check where instances of that class are used. The project must either
+restore compatibility or stop relying on that role wherever it no longer holds.
+
+If a change breaks a protocol agreement, report the conflict once on the edit that broke it.
 It might have changed the implementation, changed the promise or introduced the use.
-Cite one example. The project can restore compatibility or stop relying on it wherever
-it doesn't hold. Check any independent promises that remain. Don't mark every caller
+Cite one example. Check any independent promises that remain. Don't mark every caller
 or guess the order of edits. A possible mismatch alone is no finding.
+
+### Anonymous callables and operations
+
+A named protocol carries a specific domain contract; an anonymous callable (`Callable`, a
+callback, a comparator) does not. The same holds for objects that represent an operation
+(callable classes with `__call__`, `Runnable`s, `Thread`s, or neural-network modules).
+
+- **Receiver:** A unit that accepts an anonymous callable or operation is honest when its
+  documentation states plainly that it invokes what it is given. If it requires specific
+  behaviour from that callable (such as purity, determinism, or no side effects), that
+  requirement must be stated explicitly or be completely obvious. It cannot vouch for what
+  a caller supplies.
+- **Operation:** The callable or operation class must accurately describe its own effects,
+  with its class name treated as part of its name (rule 1).
+- **Selector:** The unit that instantiates, passes, stores, or returns a concrete operation
+  bears the burden of meeting the receiver's stated requirements and covering the
+  operation's effects in its own name and documentation (for example, a report function
+  that sorts with a comparator which uploads every compared key must state that upload).
+
+### Forwarding and decoration
+
+- **Generic forwarders and decorators** (`call_with_log(fn, *args, **kwargs)`, `@log_calls`)
+  do not know what the wrapped callable does or what its signature is. Their contract
+  covers only what the wrapper adds or changes around forwarding the call (logging inputs
+  and outputs, acquiring a lock, retrying, caching). Changing the wrapped function does
+  not make a generic wrapper dishonest.
+- **Named forwarders** (`def proxy(*args, **kwargs): return target(*args, **kwargs)`) are
+  ordinary callers of `target` and must cover both `target`'s effects and what `proxy` adds.
+- **Decorated units** (`@log_calls def fetch_token(...)`) own the combined contract of
+  their own body plus every decorator stacked on them, because callers rely on the
+  decorated unit's name and documentation. If a decorator logs arguments and return values
+  and is applied to a function handling secrets, the decorated unit is dishonest unless
+  its contract covers that. Changing a decorator or its inner wrapper affects every unit
+  decorated with it.
+
+### Language conventions
+
+Standard language hooks (`__len__`, `__eq__`, `__hash__`, `__str__`, iteration, formatting,
+and equivalent built-in protocols) carry an implicit language-wide contract: callers expect
+the standard operation without surprising side effects. Putting hidden I/O, network calls,
+or state mutations behind them is dishonest. Hooks whose semantics are open-ended (such as
+`__call__`, `__enter__`/`__exit__`, or `__getattr__`) are judged where they are used or
+selected.
 
 ## Tests
 
