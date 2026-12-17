@@ -542,17 +542,17 @@ impl<'s> Collector<'s> {
 
     /// Scan contiguous comment lines immediately above a class declaration and
     /// its opening header lines (through the line containing `{`) for inline
-    /// `// codalu: implements Proto1, Proto2` or single-line
-    /// `/* codalu: implements Proto1, Proto2 */` directives.
+    /// `// codalu: implements Proto1, Proto2` or block-comment
+    /// `/* codalu: implements Proto1, Proto2 */` directives (including multiline
+    /// `* codalu: implements ...` continuation lines).
     ///
     /// Walks backward over lines trimmed to start with `//`, `/*`, or `*`
-    /// (stopping at blank lines or code). On each scanned line, checks the first
-    /// `//` (or `/*` if no `//` appears on that line); continuation lines that
-    /// start only with `*` are not parsed as directives. Matches `codalu:` and
-    /// `implements ` ASCII-case-insensitively while preserving protocol name
-    /// case, taking the first whitespace token of each comma-separated entry.
-    /// Panics if `class_start` or `body_start` is not a valid UTF-8 boundary
-    /// (or `class_start > self.text.len()`).
+    /// (stopping at blank lines or code). On each scanned line, checks the
+    /// earliest `//` or `/*`, or a leading `*` continuation prefix. Matches
+    /// `codalu:` and `implements ` ASCII-case-insensitively while preserving
+    /// protocol name case, taking the first whitespace token of each
+    /// comma-separated entry. Panics if `class_start` or `body_start` is not a
+    /// valid UTF-8 boundary (or `class_start > self.text.len()`).
     ///
     /// Args:
     /// - `class`: File-local qualified class name receiving any declared bindings.
@@ -578,10 +578,15 @@ impl<'s> Collector<'s> {
             .map_or(self.text.len(), |i| body_idx + i + 1);
         let mut offset = scan_start;
         for line in self.text[scan_start..scan_end].split_inclusive('\n') {
-            let marker = line
-                .find("//")
-                .map(|i| (i, 2usize))
-                .or_else(|| line.find("/*").map(|i| (i, 2usize)));
+            let trimmed_start = line.trim_start();
+            let marker = match (line.find("//"), line.find("/*")) {
+                (Some(a), Some(b)) => Some(if a < b { (a, 2usize) } else { (b, 2usize) }),
+                (Some(a), None) => Some((a, 2usize)),
+                (None, Some(b)) => Some((b, 2usize)),
+                (None, None) => trimmed_start
+                    .starts_with('*')
+                    .then(|| (line.len() - trimmed_start.len(), 1usize)),
+            };
             if let Some((pos, prefix_len)) = marker {
                 let raw_comment = line[pos + prefix_len..].trim_end_matches(['\r', '\n']);
                 let comment = raw_comment.strip_suffix("*/").unwrap_or(raw_comment).trim();

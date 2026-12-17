@@ -484,6 +484,7 @@ impl Draw for Circle { fn draw(&self) {} }
 fn direct(x: &Circle) { x.draw() }
 fn object(x: &dyn Draw) { x.draw() }
 fn bound<T: Draw>(x: T) { x.draw() }
+fn bound_static<T: Draw>(x: T) where T: 'static { x.draw() }
 fn opaque(x: impl Draw) { x.draw() }
 fn qualified<T>(x: &T) where T: Draw { x.draw() }
 """
@@ -499,6 +500,7 @@ fn qualified<T>(x: &T) where T: Draw { x.draw() }
                 ("crate.direct", "reaches"),
                 ("crate.object", "covered"),
                 ("crate.bound", "covered"),
+                ("crate.bound_static", "covered"),
                 ("crate.opaque", "covered"),
                 ("crate.qualified", "covered"),
             ],
