@@ -26,18 +26,6 @@ use oxc_syntax::{
 };
 use std::{collections::HashMap, path::Path};
 
-/// Internal prefix in [`Facts::specifiers`] used to pass non-binding re-export
-/// targets (`export { a as b } from ...` and `export * as ns from ...`) to
-/// [`crate::link_modules`] without polluting `Facts::imports` with local bindings.
-pub(crate) const REEXPORT_PREFIX: &str = "\0reexport\0";
-
-/// Internal member marker used in [`Facts::specifiers`] for whole-module
-/// CommonJS imports (`const x = require("./mod")`, `import x = require("./mod")`)
-/// so [`crate::link_modules`] forwards to `"module.exports"` only when the target
-/// exports a single value (`module.exports = ...` / `export = ...`), while keeping
-/// module-level `SiteKind::Import` sites linked to the module unit itself.
-pub(crate) const CJS_EXPORT_MARKER: &str = "\0cjs";
-
 /// Parse one decoded JS/TS/JSX buffer into unlinked file-local [`Facts`].
 ///
 /// Selects the Oxc grammar from `path` (enabling JSX automatically for plain
@@ -295,6 +283,13 @@ impl<'s> Collector<'s> {
         loop {
             let trimmed = self.text[..pos].trim_end();
             pos = trimmed.len();
+            // Never strip keywords from inside or at the end of a comment (`// do not export`).
+            let idx = self
+                .comments
+                .partition_point(|c| (c.span.start as usize) < pos);
+            if idx > 0 && (self.comments[idx - 1].span.end as usize) >= pos {
+                return pos as u32;
+            }
             let mut stripped = false;
             for kw in [
                 "export", "default", "declare", "abstract", "const", "let", "var",
@@ -658,16 +653,22 @@ impl<'s> Collector<'s> {
             }
             BindingPattern::AssignmentPattern(ap) => {
                 self.bind_pattern(&ap.left, base, assign_scope, alias_top);
+                let rhs = self.expr_key(&ap.right);
                 if let BindingPattern::BindingIdentifier(id) = &ap.left {
                     let decl_scope = self.binding_scope(id);
                     let key = join(self.f.scope_name(decl_scope), id.name.as_str());
-                    let rhs = self.expr_key(&ap.right);
                     let binding = if decl_scope == self.scope {
                         format!("={rhs}")
                     } else {
                         format!("={assign_scope}\0{rhs}")
                     };
                     self.f.bind(key, binding);
+                } else {
+                    let temp = self.fresh_temp("default");
+                    self.f
+                        .bind(self.name(&temp), format!("={assign_scope}\0{rhs}"));
+                    let local_scope = self.name("");
+                    self.bind_pattern(&ap.left, &temp, &local_scope, false);
                 }
             }
             BindingPattern::ObjectPattern(obj) => {
@@ -962,15 +963,26 @@ impl<'s> Collector<'s> {
                 Expression::ParenthesizedExpression(p) => cur = &p.expression,
                 Expression::TSNonNullExpression(n) => cur = &n.expression,
                 Expression::ThisExpression(_) => {
-                    let prefix = match self.scope {
-                        Scope::Unit(u) if self.f.units[u as usize].kind == "class" => {
-                            self.f.units[u as usize].name.as_str()
+                    // Walk enclosing units from `self.scope` / `self.owner` to find the
+                    // nearest `kind == "class"` owner so nested helper functions or
+                    // top-level `function init(this: Box)` don't bind to a wrong scope.
+                    let start_name = match self.scope {
+                        Scope::Unit(u) => self.f.units[u as usize].name.as_str(),
+                        Scope::Local(_) => self.f.units[self.owner].name.as_str(),
+                    };
+                    let mut cur = start_name;
+                    let class_name = loop {
+                        if let Some(u) = self.f.units.iter().find(|u| u.name == cur)
+                            && u.kind == "class"
+                        {
+                            break Some(u.name.as_str());
                         }
-                        _ => {
-                            let owner = &self.f.units[self.owner].name;
-                            owner.rsplit_once('.').map_or("", |p| p.0)
+                        match cur.rsplit_once('.') {
+                            Some((parent_name, _)) => cur = parent_name,
+                            None => break None,
                         }
                     };
+                    let prefix = class_name?;
                     chain.reverse();
                     return Some(join(prefix, &chain.join(".")));
                 }
@@ -1411,11 +1423,14 @@ impl<'s> Collector<'s> {
             Expression::ParenthesizedExpression(x) => self.expr_key(&x.expression),
             Expression::TSNonNullExpression(x) => self.expr_key(&x.expression),
             Expression::TSSatisfiesExpression(x) => self.expr_key(&x.expression),
-            Expression::TSTypeAssertion(x) => format!(
-                "{} as {}",
-                self.expr_key(&x.expression),
-                self.src(x.type_annotation.span())
-            ),
+            Expression::TSTypeAssertion(x) => {
+                let ty = self.src(x.type_annotation.span()).trim();
+                if ty == "const" {
+                    self.expr_key(&x.expression)
+                } else {
+                    format!("{} as {ty}", self.expr_key(&x.expression))
+                }
+            }
             Expression::TSAsExpression(x) => {
                 let ty = self.src(x.type_annotation.span()).trim();
                 if ty == "const" {
@@ -1840,12 +1855,11 @@ impl<'s> Collector<'s> {
     fn bind_destructured_module_import(&mut self, pat: &BindingPattern, source: &str, span: Span) {
         match pat {
             BindingPattern::BindingIdentifier(id) => {
-                let import_link = self.link(source, CJS_EXPORT_MARKER);
-                let site_link = self.link(source, "");
+                let link = self.link(source, "");
                 let decl_scope = self.binding_scope(id);
                 let key = join(self.f.scope_name(decl_scope), id.name.as_str());
-                self.f.alias(key, import_link);
-                self.site(span, SiteKind::Import, &site_link, vec![]);
+                self.f.alias(key, link.clone());
+                self.site(span, SiteKind::Import, &link, vec![]);
             }
             BindingPattern::ObjectPattern(obj) => {
                 for prop in &obj.properties {
@@ -2036,12 +2050,13 @@ impl<'s> Collector<'s> {
                 }
             }
             Expression::ArrowFunctionExpression(a) => {
-                self.f.exports.insert("module.exports".into());
+                self.f.cjs_export = Some("default".into());
+                self.f.exports.insert("default".into());
                 self.arrow_in(
                     Scope::Unit(0),
                     a,
                     span,
-                    Some("module.exports"),
+                    Some("default"),
                     "function",
                     None,
                     false,
@@ -2049,33 +2064,38 @@ impl<'s> Collector<'s> {
                 );
             }
             Expression::FunctionExpression(f) => {
-                let name = f.id.as_ref().map_or("module.exports", |i| i.name.as_str());
-                self.f.exports.insert("module.exports".into());
-                if name != "module.exports" {
-                    self.f.alias_value("module.exports".into(), name.to_owned());
-                }
+                let name = f.id.as_ref().map_or("default", |i| i.name.as_str());
+                self.f.cjs_export = Some(name.to_owned());
+                self.f.exports.insert(name.to_owned());
                 self.function_in(Scope::Unit(0), f, span, Some(name), "function", None, false);
             }
             Expression::ClassExpression(c) => {
-                let name = c.id.as_ref().map_or("module.exports", |i| i.name.as_str());
-                self.f.exports.insert("module.exports".into());
-                if name != "module.exports" {
-                    self.f.alias_value("module.exports".into(), name.to_owned());
-                }
+                let name = c.id.as_ref().map_or("default", |i| i.name.as_str());
+                self.f.cjs_export = Some(name.to_owned());
+                self.f.exports.insert(name.to_owned());
                 let before = (self.owner, self.scope);
                 self.scope = Scope::Unit(0);
                 self.define_class(c, span, name);
                 (self.owner, self.scope) = before;
             }
             other => {
-                self.f.exports.insert("module.exports".into());
-                if let Some(target) = self.static_value_alias(other, Scope::Unit(0)) {
-                    self.f.alias_value("module.exports".into(), target);
+                if let Some(source) = self.require_source(other) {
+                    let temp = self.fresh_temp("cjs");
+                    let link = self.link(source, "");
+                    self.f.alias(temp.clone(), link.clone());
+                    self.f.cjs_export = Some(temp);
+                    self.site(span, SiteKind::Import, &link, vec![]);
+                    return;
                 }
-                self.f.bind(
-                    "module.exports".into(),
-                    format!("={}\0{}", self.name(""), self.expr_key(other)),
-                );
+                if let Some(target) = self.static_value_alias(other, Scope::Unit(0)) {
+                    self.f.cjs_export = Some(target);
+                } else {
+                    self.f.cjs_export = Some("default".into());
+                    self.f.bind(
+                        "default".into(),
+                        format!("={}\0{}", self.name(""), self.expr_key(other)),
+                    );
+                }
                 self.visit_expression(rhs);
             }
         }
@@ -2206,7 +2226,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     /// Record named re-exports (`export { a as b } from "./m"`) in `exports` and
-    /// `specifiers` (under [`REEXPORT_PREFIX`]) without polluting `self.f.imports`,
+    /// `reexports` without polluting `self.f.imports` or `self.f.specifiers`,
     /// because re-exports create no local lexical binding in JavaScript or TypeScript.
     ///
     /// Emits `SiteKind::Import` or `SiteKind::Alias` for value re-exports only.
@@ -2219,10 +2239,9 @@ impl<'a> Visit<'a> for Collector<'_> {
             let name = self.src(sp.local.span());
             let exported = self.src(sp.exported.span());
             let dest = self.link(source, name);
-            self.f.specifiers.insert(
-                format!("{REEXPORT_PREFIX}{exported}"),
-                (source.into(), name.into()),
-            );
+            self.f
+                .reexports
+                .insert(exported.into(), (source.into(), name.into()));
             self.f.exports.insert(exported.into());
             if x.export_kind != ImportOrExportKind::Type
                 && sp.export_kind != ImportOrExportKind::Type
@@ -2261,10 +2280,10 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Record `export * as ns from "./m"` under [`REEXPORT_PREFIX`] in `specifiers`
-    /// without creating a local import binding, and bare `export * from "./m"` in
-    /// `export_all` for [`crate::link_modules`] to expand once the full snapshot
-    /// is available. Emits `SiteKind::Import` unless the declaration is `export type *`.
+    /// Record `export * as ns from "./m"` in `reexports` without creating a local
+    /// import binding, and bare `export * from "./m"` in `export_all` for
+    /// [`crate::link_modules`] to expand once the full snapshot is available.
+    /// Emits `SiteKind::Import` unless the declaration is `export type *`.
     ///
     /// Args:
     /// - `x`: Wildcard export declaration with optional exported namespace alias.
@@ -2273,10 +2292,9 @@ impl<'a> Visit<'a> for Collector<'_> {
         let from = self.link(source, "");
         if let Some(exported) = &x.exported {
             let name = self.src(exported.span());
-            self.f.specifiers.insert(
-                format!("{REEXPORT_PREFIX}{name}"),
-                (source.into(), String::new()),
-            );
+            self.f
+                .reexports
+                .insert(name.into(), (source.into(), String::new()));
             self.f.exports.insert(name.into());
         } else {
             self.f.export_all.push(from.clone());
@@ -2763,11 +2781,10 @@ impl<'a> Visit<'a> for Collector<'_> {
         match &x.module_reference {
             TSModuleReference::ExternalModuleReference(ext) => {
                 let source = ext.expression.value.as_str().unwrap_or("");
-                let import_link = self.link(source, CJS_EXPORT_MARKER);
-                let site_link = self.link(source, "");
-                self.f.alias(key, import_link);
+                let link = self.link(source, "");
+                self.f.alias(key, link.clone());
                 if x.import_kind != ImportOrExportKind::Type {
-                    self.site(x.span, SiteKind::Import, &site_link, vec![]);
+                    self.site(x.span, SiteKind::Import, &link, vec![]);
                 }
             }
             TSModuleReference::IdentifierReference(id) => {
@@ -2930,15 +2947,19 @@ impl<'a> Visit<'a> for Collector<'_> {
                 }
             }
             pattern => {
-                let direct_static = x.init.as_ref().and_then(|expr| {
-                    matches!(
-                        Self::unwrap_parens(expr),
-                        Expression::Identifier(_)
-                            | Expression::StaticMemberExpression(_)
-                            | Expression::ThisExpression(_)
-                    )
-                    .then(|| self.expr_key(expr))
-                });
+                let direct_static = if x.type_annotation.is_some() {
+                    None
+                } else {
+                    x.init.as_ref().and_then(|expr| {
+                        matches!(
+                            Self::unwrap_parens(expr),
+                            Expression::Identifier(_)
+                                | Expression::StaticMemberExpression(_)
+                                | Expression::ThisExpression(_)
+                        )
+                        .then(|| self.expr_key(expr))
+                    })
+                };
                 let base = if let Some(static_rhs) = direct_static {
                     static_rhs
                 } else {
@@ -2946,8 +2967,11 @@ impl<'a> Visit<'a> for Collector<'_> {
                     let temp_key = self.name(&temp);
                     if let Some(a) = &x.type_annotation {
                         let ty = self.type_text(&a.type_annotation);
-                        self.f.bind(temp_key.clone(), ty);
+                        self.f.bind(temp_key.clone(), ty.clone());
                         self.bind_type_annotation(&temp_key, &a.type_annotation);
+                        if let Some(expr) = &x.init {
+                            self.site(x.span, SiteKind::Assign, &self.expr_key(expr), vec![ty]);
+                        }
                     } else if let Some(expr) = &x.init {
                         self.f.bind(temp_key, format!("={}", self.expr_key(expr)));
                     }
@@ -2978,9 +3002,96 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_return_statement(self, x);
     }
+    /// Isolate block-scoped `let`/`const` declarations (`if (flag) { let t = ... }`)
+    /// into a fresh local scope whenever the block declares lexical bindings in Oxc,
+    /// while hoisted `var` bindings continue resolving to their enclosing function scope.
+    ///
+    /// Args:
+    /// - `x`: Block statement node with its Oxc `ScopeId`.
+    fn visit_block_statement(&mut self, x: &BlockStatement<'a>) {
+        if let Some(sid) = x.scope_id.get()
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk::walk_block_statement(self, x);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk::walk_block_statement(self, x);
+    }
+
+    /// Isolate `for (let x = ...; ...; ...)` lexical bindings in their own local scope.
+    ///
+    /// Args:
+    /// - `x`: C-style `for` loop statement.
+    fn visit_for_statement(&mut self, x: &ForStatement<'a>) {
+        if let Some(sid) = x.scope_id.get()
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk::walk_for_statement(self, x);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk::walk_for_statement(self, x);
+    }
+
+    /// Isolate `for (const k in obj)` lexical bindings in their own local scope.
+    ///
+    /// Args:
+    /// - `x`: `for..in` loop statement.
+    fn visit_for_in_statement(&mut self, x: &ForInStatement<'a>) {
+        if let Some(sid) = x.scope_id.get()
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk::walk_for_in_statement(self, x);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk::walk_for_in_statement(self, x);
+    }
+
+    /// Isolate `catch (err)` parameter and body bindings in their own local scope.
+    ///
+    /// Args:
+    /// - `x`: `catch` clause node.
+    fn visit_catch_clause(&mut self, x: &CatchClause<'a>) {
+        if let Some(sid) = x.scope_id.get()
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk::walk_catch_clause(self, x);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk::walk_catch_clause(self, x);
+    }
+
+    /// Isolate `switch` lexical bindings in their own local scope.
+    ///
+    /// Args:
+    /// - `x`: `switch` statement node.
+    fn visit_switch_statement(&mut self, x: &SwitchStatement<'a>) {
+        if let Some(sid) = x.scope_id.get()
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk::walk_switch_statement(self, x);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk::walk_switch_statement(self, x);
+    }
+
     /// Visit a `for..of` (or `for await..of`) statement, evaluating the iterable
     /// in the enclosing scope and binding any declared loop variable to
-    /// `={right}#iter` inside a fresh local scope for the loop body.
+    /// `={assign_scope}\0{right}#iter` inside a fresh local scope for the loop body.
     ///
     /// Args:
     /// - `x`: `for..of` / `for await..of` loop statement.
@@ -2995,12 +3106,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                     if let BindingPattern::BindingIdentifier(id) = &d.id {
                         let decl_scope = self.binding_scope(id);
                         let key = join(self.f.scope_name(decl_scope), id.name.as_str());
-                        let binding = if decl_scope == self.scope {
-                            format!("={rhs_iter}")
-                        } else {
-                            format!("={assign_scope}\0{rhs_iter}")
-                        };
-                        self.f.bind(key, binding);
+                        self.f.bind(key, format!("={assign_scope}\0{rhs_iter}"));
                     } else {
                         let temp = self.fresh_temp("loop");
                         self.f
@@ -3278,8 +3384,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             };
             self.bind_assignment_target(&x.left, &base, &assign_scope, alias_target.as_deref());
         }
+        let target_span = match &x.left {
+            AssignmentTarget::TSNonNullExpression(n) => n.expression.span(),
+            AssignmentTarget::TSAsExpression(a) => a.expression.span(),
+            AssignmentTarget::TSTypeAssertion(a) => a.expression.span(),
+            AssignmentTarget::TSSatisfiesExpression(a) => a.expression.span(),
+            other => other.span(),
+        };
         let old = self.access.replace((
-            x.left.span(),
+            target_span,
             if x.operator.is_assign() {
                 Mutation::Assign
             } else {
