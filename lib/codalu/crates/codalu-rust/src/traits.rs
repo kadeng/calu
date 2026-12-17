@@ -145,12 +145,12 @@ fn standard(name: &str) -> Option<String> {
 /// - Expands file-local imports, then checks [`standard`]: a match sets
 ///   `unit.convention` to `<canonical_trait>.<method>`.
 /// - Otherwise checks the external-contract list (`Default`, `From`, `TryFrom`,
-///   `FromStr`, `Future`, `IntoFuture`, `GlobalAlloc`, `Error`,
+///   `std::str::FromStr`, `Future`, `IntoFuture`, `GlobalAlloc`, `Error`,
 ///   `std::io::{Read, Write}`, `std::fmt::Write`, and
-///   `serde::{Serialize, Deserialize}` — note that bare `"FromStr"` is also
-///   recognized alongside `std.str.FromStr`/`core.str.FromStr` when unshadowed)
-///   and records `<canonical_trait>.<method>` in `facts.external_contracts`,
-///   preserving caller lookup alongside the external contract obligation.
+///   `serde::{Serialize, Deserialize}`) and records `<canonical_trait>.<method>`
+///   in `facts.external_contracts`, preserving caller lookup alongside the
+///   external contract obligation. Only prelude traits match bare names;
+///   `FromStr` requires an import or qualified `std`/`core` path.
 ///
 /// Panics if any `index` in `implementations` is out of bounds for `facts.units`.
 ///
@@ -187,7 +187,7 @@ pub(super) fn contracts(facts: &mut Facts, implementations: Vec<(usize, String, 
             "Default" | "std.default.Default" | "core.default.Default" => "std.default.Default",
             "From" | "std.convert.From" | "core.convert.From" => "std.convert.From",
             "TryFrom" | "std.convert.TryFrom" | "core.convert.TryFrom" => "std.convert.TryFrom",
-            "FromStr" | "std.str.FromStr" | "core.str.FromStr" => "std.str.FromStr",
+            "std.str.FromStr" | "core.str.FromStr" => "std.str.FromStr",
             "Future" | "std.future.Future" | "core.future.Future" => "std.future.Future",
             "IntoFuture" | "std.future.IntoFuture" | "core.future.IntoFuture" => {
                 "std.future.IntoFuture"
