@@ -58,8 +58,13 @@ def build():
                 self.assertEqual(
                     r.answers(target, expression=expr, old=old), {"app.build": "reaches"}
                 )
-        self.assertIn((listener, contract), r.obligations(old=True))
-        self.assertNotIn((listener, contract), r.obligations())
+        for old, expected_check in [(True, "compatibility"), (False, "potential")]:
+            (ob,) = [
+                o
+                for o in r.bindings[old]["obligations"]
+                if (o["implementation"], o["declaration"]) == (listener, contract)
+            ]
+            self.assertEqual(ob["check"], expected_check)
         self.assertIn(
             (listener, contract),
             {(o["implementation"], o["declaration"]) for o in r.diff["removed_obligations"]},
@@ -85,7 +90,7 @@ def make(): return Factory[int]()
         self.assertEqual(r.answers(target, kind="construct"), {"app.make": "unknown"})
 
     def test_value_call_candidates(self):
-        """Recognize ordinary calls without losing shadowed names or callable properties."""
+        """Under the Operation rule, __call__ finds typed calls and selectors without scanning untyped calls."""
         source = """from typing import Any
 class Logger:
     def __call__(self, msg, *, detail=None): pass
@@ -114,31 +119,58 @@ def uncertain(fn: Any, extra):
         )
         for old in (True, False):
             self.assertEqual(r.sites(target, owner="app.standard", old=old), [])
-            self.assertEqual(r.answers(target, expression="len", old=old), {"app.local": "reaches"})
+            self.assertEqual(
+                r.answers(target, expression="len", kind="call", old=old), {"app.local": "reaches"}
+            )
             self.assertEqual(r.sites(target, expression="writer.log", old=old), [])
             self.assertEqual(
-                r.answers(target, expression="writer.logger", old=old), {"app.display": "reaches"}
+                r.answers(target, expression="writer.logger", kind="call", old=old),
+                {"app.display": "reaches"},
             )
-            calls = r.sites(target, expression="fn", old=old)
-            self.assertEqual(len(calls), 4 if old else 3)
-            self.assertEqual({s["answer"] for s in calls}, {"unknown"})
+            self.assertEqual(r.sites(target, expression="fn", old=old), [])
+            self.assertIn("app.Writer.logger", r.answers(target, kind="select", old=old))
 
-    def test_rebound_and_wrapped_calls(self):
-        """An import alias and a wrapper with a different arity can both supply a functor."""
-        source = """from api import notify as print
-class Log:
-    @wrap
-    def __call__(self, message): pass
-def main(f):
-    print()
-    f()
-    f(1, 2)
-"""
-        target = "app.Log.__call__"
+    def test_operation_decorators_metaclasses_and_globals(self):
+        """Operation __call__ tracks callable decorators, metaclasses, and imported typed globals."""
+        files = {
+            "ops.py": """class Cached:
+    def __init__(self, fn): self.fn = fn
+    def __call__(self, *a): return self.fn(*a)
+class Meta(type):
+    def __call__(cls, *a): return super().__call__(*a)
+class Console:
+    def __call__(self, msg: str) -> None: pass
+console = Console()
+""",
+            "app.py": """from ops import Cached, Meta, console
+@Cached
+def compute(x: int) -> int: return x + 1
+class Widget(metaclass=Meta):
+    pass
+def main() -> int:
+    console("hi")
+    w = Widget()
+    return compute(5)
+""",
+        }
         r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("pass", "return 1")}, [target]
+            files,
+            {"ops.py": files["ops.py"].replace("pass", "return None")},
+            ["ops.Cached.__call__", "ops.Meta.__call__", "ops.Console.__call__"],
         )
-        self.assert_calls(r, target, [("app.main", "unknown")] * 3)
+        self.assertEqual(
+            r.answers("ops.Cached.__call__", expression="compute", kind="call"),
+            {"app.main": "reaches"},
+        )
+        self.assertIn("app", r.answers("ops.Cached.__call__", kind="decorate"))
+        self.assertEqual(
+            r.answers("ops.Meta.__call__", expression="Widget", kind="construct"),
+            {"app.main": "reaches"},
+        )
+        self.assertEqual(
+            r.answers("ops.Console.__call__", expression="console", kind="call"),
+            {"app.main": "reaches"},
+        )
 
     def test_constructor_arity(self):
         """Keep explicit class evidence, metaclasses, spreads and compatible factories."""

@@ -35,123 +35,6 @@ pub(super) fn accepts(unit: &Unit, site: &Site) -> bool {
         || unit.overloads.iter().any(|u| accepts(u, site))
 }
 
-/// Recognize common Python functions and classes whose identity is known
-/// without installing stubs. Check for shadowing separately.
-///
-/// Args:
-/// - `name`: Unqualified built-in or resolved standard library spelling.
-///
-/// Returns:
-/// True for a known callable. False leaves the use open for resolution.
-fn standard(name: &str) -> bool {
-    matches!(
-        name.strip_prefix("builtins.").unwrap_or(name),
-        "abs"
-            | "aiter"
-            | "all"
-            | "anext"
-            | "any"
-            | "ascii"
-            | "bin"
-            | "bool"
-            | "breakpoint"
-            | "bytearray"
-            | "bytes"
-            | "callable"
-            | "chr"
-            | "classmethod"
-            | "compile"
-            | "complex"
-            | "delattr"
-            | "dict"
-            | "dir"
-            | "divmod"
-            | "enumerate"
-            | "eval"
-            | "exec"
-            | "filter"
-            | "float"
-            | "format"
-            | "frozenset"
-            | "getattr"
-            | "globals"
-            | "hasattr"
-            | "hash"
-            | "hex"
-            | "id"
-            | "input"
-            | "int"
-            | "isinstance"
-            | "issubclass"
-            | "iter"
-            | "len"
-            | "list"
-            | "locals"
-            | "map"
-            | "max"
-            | "memoryview"
-            | "min"
-            | "next"
-            | "object"
-            | "oct"
-            | "open"
-            | "ord"
-            | "pow"
-            | "print"
-            | "property"
-            | "range"
-            | "repr"
-            | "reversed"
-            | "round"
-            | "set"
-            | "setattr"
-            | "slice"
-            | "sorted"
-            | "staticmethod"
-            | "str"
-            | "sum"
-            | "super"
-            | "tuple"
-            | "type"
-            | "vars"
-            | "zip"
-            | "Exception"
-            | "ValueError"
-            | "RuntimeError"
-            | "TypeError"
-            | "OSError"
-            | "KeyError"
-            | "AssertionError"
-            | "SystemExit"
-            | "NotImplementedError"
-            | "FileNotFoundError"
-            | "PermissionError"
-            | "TimeoutError"
-            | "asyncio.run"
-            | "asyncio.sleep"
-            | "asyncio.create_task"
-            | "asyncio.gather"
-            | "asyncio.Event"
-            | "asyncio.Lock"
-            | "asyncio.wait_for"
-            | "subprocess.run"
-            | "pathlib.Path"
-            | "os.close"
-            | "os.open"
-            | "os.getenv"
-            | "os.environ.get"
-            | "sys.exit"
-            | "json.loads"
-            | "json.dumps"
-            | "typing.cast"
-            | "re.compile"
-            | "time.monotonic"
-            | "time.sleep"
-            | "logging.getLogger"
-            | "dataclasses.replace"
-    )
-}
-
 impl View {
     /// Check whether an indirect constructor call can use its written arity.
     /// A decorator, custom metaclass or unresolved base might change the
@@ -209,38 +92,8 @@ impl View {
         self.resolve(f, scope, expr)
     }
 
-    /// Recognize a call to a standard Python function. For example a
-    /// parameter named `len` may be a project functor, even if no function
-    /// by that name is defined here.
-    ///
-    /// Args:
-    /// - `file`: Python source containing the call.
-    /// - `scope`: File-local lexical scope of the call.
-    /// - `expr`: Callee spelling in that scope.
-    /// - `direct`: Resolved name after imports and alias expansion.
-    ///
-    /// Returns:
-    /// True for a supported name without a conflicting local or project binding.
-    pub(super) fn standard_call(&self, file: &File, scope: &str, expr: &str, direct: &str) -> bool {
-        if !standard(direct)
-            || file.facts.imports.contains_key("*")
-            || self.defs.contains_key(direct)
-        {
-            return false;
-        }
-        let head = expr.split('.').next().unwrap_or(expr);
-        if self.binding(file, scope, head).is_some() {
-            return false;
-        }
-        if let Some((module, _)) = direct.split_once('.') {
-            return !self.defs.contains_key(module)
-                && (direct != expr || file.facts.imports.contains_key(head));
-        }
-        expr == direct && !file.facts.imports.contains_key(head)
-    }
-
     /// Test whether a named access selects an ordinary bound method.
-    /// A callable field or a property that returns a functor must still
+    /// A callable field, property or user-defined subclass of a built-in must still
     /// be considered, even when it has the same spelling as a method.
     ///
     /// Args:
@@ -248,23 +101,66 @@ impl View {
     /// - `name`: Bare attribute name.
     ///
     /// Returns:
-    /// True for a known built-in method or a plain method on a concrete
-    /// hierarchy without a conflicting field, wrapper or attribute hook.
+    /// True for a known built-in method (without overriding project subclasses) or
+    /// a plain method on a concrete hierarchy without a conflicting field, wrapper
+    /// or attribute hook.
     pub(super) fn bound_method(&self, ty: &str, name: &str) -> bool {
         if python_builtin(ty) {
-            return match last(bare(ty)) {
-                "list" | "List" => matches!(name, "append" | "extend" | "insert" | "pop" | "sort"),
+            let b = last(bare(ty));
+            let known = match b {
+                "list" | "List" => matches!(
+                    name,
+                    "append" | "extend" | "insert" | "pop" | "sort" | "copy" | "clear"
+                ),
                 "dict" | "Dict" => matches!(
                     name,
-                    "get" | "items" | "keys" | "values" | "update" | "pop" | "setdefault"
+                    "get"
+                        | "items"
+                        | "keys"
+                        | "values"
+                        | "update"
+                        | "pop"
+                        | "setdefault"
+                        | "copy"
+                        | "clear"
                 ),
-                "set" | "Set" => matches!(name, "add" | "remove" | "discard" | "update"),
+                "set" | "Set" => matches!(
+                    name,
+                    "add" | "remove" | "discard" | "update" | "copy" | "clear"
+                ),
                 "str" | "bytes" => matches!(
                     name,
-                    "join" | "split" | "strip" | "startswith" | "endswith" | "replace"
+                    "join"
+                        | "split"
+                        | "splitlines"
+                        | "strip"
+                        | "lstrip"
+                        | "rstrip"
+                        | "startswith"
+                        | "endswith"
+                        | "replace"
+                        | "lower"
+                        | "upper"
+                        | "encode"
+                        | "decode"
+                        | "removeprefix"
+                        | "removesuffix"
                 ),
                 _ => false,
             };
+            if !known {
+                return false;
+            }
+            // Do not exclude if any project class subclasses this built-in and could
+            // replace the attribute with a field, property or custom override.
+            let target_base = bare(ty);
+            let shadowed = self.bases.keys().any(|c| {
+                self.ancestors(c)
+                    .iter()
+                    .skip(1)
+                    .any(|base| bare(base) == target_base || last(bare(base)) == b)
+            });
+            return !shadowed;
         }
         if !self.python_instance(ty) {
             return false;
@@ -272,9 +168,32 @@ impl View {
         self.providers.get(ty).is_some_and(|types| {
             types.iter().all(|c| {
                 self.member(c, name).is_some_and(|id| {
-                    self.unit(&id)
-                        .is_some_and(|u| u.kind == "method" && u.decorators.is_empty())
+                    self.unit(&id).is_some_and(|u| {
+                        u.kind == "method"
+                            && u.decorators.iter().all(|d| {
+                                matches!(
+                                    last(d),
+                                    "staticmethod"
+                                        | "classmethod"
+                                        | "override"
+                                        | "abstractmethod"
+                                        | "lru_cache"
+                                        | "cache"
+                                )
+                            })
+                    })
                 }) && self.ancestors(c).iter().all(|base| {
+                    if matches!(
+                        base.as_str(),
+                        "object"
+                            | "builtins.object"
+                            | "typing.Generic"
+                            | "abc.ABC"
+                            | "enum.Enum"
+                            | "typing.NamedTuple"
+                    ) {
+                        return true;
+                    }
                     let Some((path, i)) = self.defs.get(base) else {
                         return false;
                     };

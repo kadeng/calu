@@ -84,41 +84,14 @@ struct Idiom {
     argument: Option<usize>,
 }
 
-/// A receiver type supplied by an external tool for one expression.
-/// Only the matching view, file and start byte can use this claim.
-#[derive(Deserialize, Serialize, JsonSchema)]
-struct TypeHint {
-    /// View ID whose exact contents the external tool inspected.
-    view: String,
-    /// Checkout-relative file containing the unknown use.
-    path: String,
-    /// First UTF-8 byte of the indexed expression, counting from zero.
-    start: u32,
-    /// Candidate type name, resolved in the expression's lexical scope.
-    receiver_type: String,
-}
-
-/// A caller observed reaching a target in a particular view. The line is
-/// one-based. Observations add positive evidence and never exclude other sites.
-#[derive(Deserialize, Serialize, JsonSchema)]
-struct Observation {
-    /// Current view ID for the code that actually ran.
-    view: String,
-    /// Qualified caller ID from the trace.
-    owner: String,
-    /// Qualified ID of the invoked implementation.
-    target: String,
-    /// One-based caller line where the trace observed the invocation.
-    line: usize,
-    /// Zero-based UTF-8 byte column, if the runtime supplies source positions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    column: Option<usize>,
-    /// Last one-based line in the runtime expression, when available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    end_line: Option<usize>,
-    /// Exclusive zero-based UTF-8 byte column on the last line, when available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    end_column: Option<usize>,
+/// Explicit relationship between a type and a named protocol supplied by the caller.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProtocolBinding {
+    /// Qualified class ID or unique suffix in the checkout.
+    provider: String,
+    /// Qualified protocol ID or unique suffix in the checkout.
+    protocol: String,
 }
 
 /// The method name determines the shape of `params`. Opening or deriving a
@@ -126,8 +99,6 @@ struct Observation {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "method", content = "params", rename_all = "lowercase")]
 enum Command {
-    /// Collect possible dependency member names from supplied buffers without retaining a view.
-    Scan { files: BTreeMap<String, String> },
     /// Read a checkout and its configured dependency roots and acquire the resulting view.
     Open {
         /// Checkout directory. Relative paths start at the worker's working directory.
@@ -152,8 +123,10 @@ enum Command {
         search_roots: Option<Vec<String>>,
         /// Additional calls with known argument or receiver dispatch.
         idioms: Option<Vec<Idiom>>,
-        /// Import name to possible attribute spellings from the dependency scan.
-        packages: Option<BTreeMap<String, Vec<String>>>,
+        /// Protocol bindings confirmed by the caller or LLM oracle.
+        declared_bindings: Option<Vec<ProtocolBinding>>,
+        /// Protocol pairs confirmed unrelated by the LLM oracle.
+        excluded_bindings: Option<Vec<ProtocolBinding>>,
     },
     /// Acquire a snapshot with the base's settings. With `files`, replace
     /// whole buffers or delete paths mapped to null. Omit it to reread disk.
@@ -164,6 +137,10 @@ enum Command {
         full_hash: Option<bool>,
         /// Checkout-relative paths mapped to complete replacement text or null for deletion.
         files: Option<BTreeMap<String, Option<String>>>,
+        /// Optional replacement list of caller-confirmed protocol bindings.
+        declared_bindings: Option<Vec<ProtocolBinding>>,
+        /// Optional replacement list of oracle-excluded protocol pairs.
+        excluded_bindings: Option<Vec<ProtocolBinding>>,
     },
     /// Drop one handle. The last release invalidates the view ID.
     Release { view: String },
@@ -181,10 +158,6 @@ enum Command {
         targets: Vec<String>,
         /// Include implementation choices even for documented declarations. Defaults to false.
         selectors: Option<bool>,
-        /// Calls observed in the current view. These only add positive sites.
-        observations: Option<Vec<Observation>>,
-        /// Candidate receiver types restricted to one version and exact use site.
-        type_hints: Option<Vec<TypeHint>>,
     },
     /// Report file, unit, site and obligation counts and indexing times.
     Stats { view: String },
@@ -192,8 +165,6 @@ enum Command {
     Types { view: String },
     /// Return diagnostics for files in judgement scope without changing their source.
     Lint { view: String },
-    /// List final components of dotted uses in this view.
-    Attributes { view: String },
     /// Return one declaration with its file identity and any enclosing class.
     Unit { view: String, target: String },
     /// List expressions owned by a unit and the declarations found for them.

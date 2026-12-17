@@ -26,7 +26,7 @@ class LibraryProjects(Scenario):
             targets: Qualified application units to check.
             libraries: Relative paths mapped to library source or stub text.
             paths: Optional additional application files by relative path.
-            settings: Extra open parameters, including idioms and package scans.
+            settings: Extra open parameters, including custom idioms.
 
         Returns:
             Review with both versions and their contract evidence.
@@ -100,7 +100,6 @@ def evaluate(model: nn.Module, batch): return model(batch)
     def forward(self, x): ...
 """
             },
-            packages={"torch": []},
         )
         self.assertEqual(
             r.answers(target, expression="model"),
@@ -268,50 +267,11 @@ def other(tag: Packet, data: Label): return pack(tag, data)
             ("v1", "v2"),
             [target],
             libraries={"archive.pyi": "def encode(tag, obj): ..."},
-            packages={"archive": []},
             idioms=[{"function": "archive.encode", "member": "to_bytes", "argument": 1}],
         )
         self.assertEqual(
             r.answers(target, expression="pack"),
             {"main.write": "reaches", "main.other": "ruled_out"},
-        )
-
-    def test_package_scan_global_positive(self):
-        """An adapter can forward to a second package that alone mentions flush."""
-        source = """from exporter import submit
-class Buffer:
-    def flush(self): pass
-def save(buf: Buffer): submit(buf)
-"""
-        r = self.project(
-            source,
-            ("pass", "print('sent')"),
-            ["main.Buffer.flush"],
-            libraries={"exporter.pyi": "def submit(stream): ..."},
-            packages={"exporter": [], "transport": ["flush"]},
-        )
-        self.assertEqual(
-            r.answers("main.Buffer.flush", expression="submit"), {"main.save": "unknown"}
-        )
-
-    def test_package_scan_global_negative(self):
-        """When all packages lack the name, only the explicit application call needs review."""
-        source = """from exporter import submit
-class Buffer:
-    def commit(self): pass
-def save(buf: Buffer): submit(buf)
-def local(buf: Buffer): buf.commit()
-"""
-        r = self.project(
-            source,
-            ("pass", "print('saved')"),
-            ["main.Buffer.commit"],
-            libraries={"exporter.pyi": "def submit(stream): ..."},
-            packages={"exporter": ["flush"], "transport": ["send"]},
-        )
-        self.assertEqual(
-            {s["owner"] for s in r.sites("main.Buffer.commit") if s["answer"] != "ruled_out"},
-            {"main.local"},
         )
 
     def test_dependency_base_extension(self):
@@ -421,8 +381,13 @@ def upload(*, body: Stream, key: str) -> None: ...
 """
             },
         )
+        bound = {
+            (o["implementation"], o["declaration"])
+            for o in r.bindings[False]["obligations"]
+            if o["check"] == "compatibility"
+        }
         self.assertEqual(
-            r.obligations(),
+            bound,
             {
                 ("main.Reader.read", "blobstore.Stream.read"),
                 ("main.Reader.seek", "blobstore.Stream.seek"),
@@ -476,7 +441,12 @@ class Client:
 """
             },
         )
-        self.assertEqual(r.obligations(), {("main.Producer.stream", "cloud.Payload.stream")})
+        bound = {
+            (o["implementation"], o["declaration"])
+            for o in r.bindings[False]["obligations"]
+            if o["check"] == "compatibility"
+        }
+        self.assertEqual(bound, {("main.Producer.stream", "cloud.Payload.stream")})
 
     def test_dependency_result(self):
         """The SDK's result type can exclude a project method with the same short name."""

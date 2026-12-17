@@ -15,8 +15,8 @@ mod layout;
 mod rust;
 mod yaml;
 use codalu_core::{
-    Facts, SiteKind, digest,
-    resolve::{File, Files, View},
+    Facts, digest,
+    resolve::{File, Files, ProtocolConfig, View},
 };
 use rayon::prelude::*;
 use serde_json::{Value as V, json};
@@ -233,6 +233,32 @@ fn string<'a>(p: &'a V, key: &str) -> Result<&'a str> {
         .as_str()
         .ok_or_else(|| format!("missing string {key}"))
 }
+/// Parse `declared_bindings` and `excluded_bindings` arrays from view settings.
+///
+/// Args:
+/// - `settings`: View settings JSON object.
+///
+/// Returns:
+/// Parsed protocol bindings and exclusions, or an error on malformed entries.
+fn protocol_config(settings: &V) -> Result<ProtocolConfig> {
+    let parse_pairs = |key: &str| -> Result<Vec<(String, String)>> {
+        let mut out = vec![];
+        if let Some(items) = settings[key].as_array() {
+            for item in items {
+                out.push((
+                    string(item, "provider")?.to_owned(),
+                    string(item, "protocol")?.to_owned(),
+                ));
+            }
+        }
+        Ok(out)
+    };
+    Ok(ProtocolConfig {
+        declared: parse_pairs("declared_bindings")?,
+        excluded: parse_pairs("excluded_bindings")?,
+    })
+}
+
 impl Snapshot {
     /// Derive the file portion of a view ID in path order. Reuse the individual
     /// digests of shared files so an edit doesn't need to fetch every content
@@ -286,7 +312,14 @@ impl Snapshot {
         let mut scanned = SystemTime::now();
         let mut stamps = Map::new();
         let (root, settings) = if let Some(v) = base {
-            (v.root.clone(), v.settings.clone())
+            let mut merged = v.settings.clone();
+            if p.get("declared_bindings").is_some() {
+                merged["declared_bindings"] = p["declared_bindings"].clone();
+            }
+            if p.get("excluded_bindings").is_some() {
+                merged["excluded_bindings"] = p["excluded_bindings"].clone();
+            }
+            (v.root.clone(), merged)
         } else {
             let path = Path::new(string(p, "root")?)
                 .canonicalize()
@@ -296,9 +329,10 @@ impl Snapshot {
             }
             (
                 path,
-                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"test_roots":p["test_roots"],"projects":p["projects"],"exclude":p["exclude"],"config_names":p["config_names"],"preserving_decorators":p["preserving_decorators"],"idioms":p["idioms"],"packages":p["packages"]}),
+                json!({"analysis":p["analysis"],"judgement":p["judgement"],"search_roots":p["search_roots"],"source_roots":p["source_roots"],"test_roots":p["test_roots"],"projects":p["projects"],"exclude":p["exclude"],"config_names":p["config_names"],"preserving_decorators":p["preserving_decorators"],"idioms":p["idioms"],"declared_bindings":p["declared_bindings"],"excluded_bindings":p["excluded_bindings"]}),
             )
         };
+        let proto_cfg = protocol_config(&settings)?;
         let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
         let mut read_start = start;
@@ -468,7 +502,7 @@ impl Snapshot {
         }
         let index_start = Instant::now();
         let mut index = match base.filter(|s| s.links_complete) {
-            Some(previous) => previous.index.refresh(files, gaps),
+            Some(previous) => previous.index.refresh(files, gaps, proto_cfg),
             None => View::build(
                 files,
                 gaps,
@@ -479,6 +513,7 @@ impl Snapshot {
                     .filter_map(V::as_str)
                     .map(str::to_owned)
                     .collect(),
+                proto_cfg,
             ),
         };
         timings.insert("index", index_start.elapsed().as_micros());
@@ -486,10 +521,6 @@ impl Snapshot {
         index.checkout.clone_from(&root);
         index.qualified_config_names = settings["config_names"] == "qualified";
         index.idioms.clear();
-        if !settings["packages"].is_null() {
-            index.packages =
-                serde_json::from_value(settings["packages"].clone()).map_err(|e| e.to_string())?;
-        }
         if let Some(items) = settings["idioms"].as_array() {
             for item in items {
                 index.idioms.push((
@@ -549,42 +580,6 @@ impl Server {
     /// Payload with applicable gaps, including both versions for comparisons.
     /// Bad inputs, stale views and cross-checkout comparisons return errors.
     fn request(&mut self, method: &str, p: &V) -> Result<V> {
-        if method == "scan" {
-            // Scan installed sources in bounded batches without building a project view.
-            let mut names = BTreeSet::new();
-            let mut gaps = vec![];
-            for (path, text) in p["files"].as_object().ok_or("expected sources")? {
-                if !supported(Path::new(path)) {
-                    return Err("unsupported package file".into());
-                }
-                let file = parse(
-                    path,
-                    text.as_str().ok_or("expected text")?.as_bytes(),
-                    None,
-                    false,
-                    &Pool::new(),
-                );
-                for cause in &file.facts.gaps {
-                    gaps.push(json!({"path":path,"cause":cause}));
-                }
-                for s in &file.facts.sites {
-                    if s.kind == SiteKind::Lookup {
-                        names.insert(s.expr.to_string());
-                    } else if matches!(
-                        s.kind,
-                        SiteKind::Call
-                            | SiteKind::Read
-                            | SiteKind::Write
-                            | SiteKind::Delete
-                            | SiteKind::Implicit
-                    ) && let Some((_, n)) = s.expr.rsplit_once('.')
-                    {
-                        names.insert(n.to_owned());
-                    }
-                }
-            }
-            return Ok(json!({"attributes":names,"coverage_gaps":gaps,"limits":LIMITS}));
-        }
         if method == "open" || method == "view" {
             let base = if method == "view" {
                 Some(self.get(string(p, "base")?)?)
@@ -634,15 +629,6 @@ impl Server {
         let start = Instant::now();
         let target = || v.target(string(p, "target")?);
         let mut data = match method {
-            "attributes" => {
-                let names: BTreeSet<_> = v
-                    .files
-                    .values()
-                    .flat_map(|f| &f.facts.sites)
-                    .filter_map(|s| s.expr.rsplit_once('.').map(|(_, n)| n))
-                    .collect();
-                json!({"attributes":names})
-            }
             "changes" => {
                 string(p, "old")?;
                 v.changes(&prev.index)
@@ -660,6 +646,7 @@ impl Server {
             "bindings" => {
                 let name = p.get("target").map(|_| target()).transpose()?;
                 let mut b = v.bindings(name.as_deref());
+                let mut matches = v.protocol_matches(name.as_deref());
                 if let Some(path) = p["path"].as_str() {
                     b.retain(|row| {
                         row["witnesses"]
@@ -668,8 +655,9 @@ impl Server {
                             .iter()
                             .any(|w| w["path"] == path || w["location"]["path"] == path)
                     });
+                    matches.retain(|row| row["path"] == path);
                 }
-                json!({"obligations":b})
+                json!({"obligations":b,"protocol_matches":matches})
             }
             "callees" => json!({"callees":v.callees(&target()?)}),
             "lint" => json!({"diagnostics":v.lint()}),
@@ -677,9 +665,11 @@ impl Server {
                 let names = p["targets"].as_array().ok_or("expected targets array")?;
                 let mut sites = vec![];
                 let mut bindings = vec![];
+                let mut proto_matches = vec![];
                 let mut counts = Map::new();
                 let mut searched = BTreeSet::new();
                 let mut emitted = BTreeSet::new();
+                let mut emitted_matches = BTreeSet::new();
                 for name in names {
                     let n = name.as_str().ok_or("invalid target")?;
                     let targets = [v, &prev.index]
@@ -704,14 +694,7 @@ impl Server {
                             continue;
                         }
                         let other = if key == id { &prev.index } else { v };
-                        let hints: Vec<_> = p["type_hints"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|h| h["view"] == key)
-                            .cloned()
-                            .collect();
-                        for mut s in view.impact(&t, p["selectors"] == true, other, &hints) {
+                        for mut s in view.impact(&t, p["selectors"] == true, other) {
                             *counts
                                 .entry(s["answer"].as_str().unwrap().to_owned())
                                 .or_insert(0usize) += 1;
@@ -729,40 +712,23 @@ impl Server {
                             b["view"] = json!(key);
                             bindings.push(b);
                         }
-                    }
-                }
-                for observation in p["observations"].as_array().into_iter().flatten() {
-                    if observation["view"] != id {
-                        return Err("observation belongs to a different view".into());
-                    }
-                    let observed = string(observation, "target")?;
-                    if !names.iter().any(|n| {
-                        n.as_str().and_then(|s| v.target(s).ok()).as_deref() == Some(observed)
-                    }) {
-                        continue;
-                    }
-                    let owner = v.target(string(observation, "owner")?)?;
-                    let (path, _) = &v.defs[&owner];
-                    if !v.files[path].review {
-                        continue;
-                    }
-                    let mut site = json!({"view":id,"path":path,"content_hash":v.files[path].hash,
-                        "owner":owner,"target":observed,"answer":"reaches","kind":"trace",
-                        "reason":"observed during a test run","line":observation["line"],
-                        "end_line":observation["line"]});
-                    for field in ["column", "end_line", "end_column"] {
-                        if let Some(value) = observation.get(field) {
-                            site[field] = value.clone();
+                        for mut m in view.protocol_matches(Some(&t)) {
+                            if !emitted_matches.insert((
+                                key,
+                                m["provider"].to_string(),
+                                m["protocol"].to_string(),
+                            )) {
+                                continue;
+                            }
+                            m["view"] = json!(key);
+                            proto_matches.push(m);
                         }
                     }
-                    sites.push(site);
-                    *counts.entry("reaches".into()).or_insert(0) += 1;
                 }
                 let mut causes = Map::new();
                 let mut owners = BTreeSet::new();
                 for s in &mut sites {
-                    let review = (s["answer"] == "unknown" || s["answer"] == "reaches")
-                        && s["review"] != false;
+                    let review = s["answer"] == "unknown" || s["answer"] == "reaches";
                     s["review"] = json!(review);
                     if s["answer"] == "unknown" {
                         *causes
@@ -779,6 +745,7 @@ impl Server {
                 // them into the reply instead of serializing them a second time.
                 report["sites"] = V::Array(sites);
                 report["obligations"] = V::Array(bindings);
+                report["protocol_matches"] = V::Array(proto_matches);
                 report
             }
             _ => return Err("unknown method".into()),

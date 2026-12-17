@@ -13,12 +13,16 @@
 mod calls;
 mod exports;
 mod indirect;
+mod protocols;
 mod python_exports;
 mod transfers;
 mod types;
 use crate::{Access, Facts, LintKind, Site, SiteKind, Unit, join};
+pub use protocols::ProtocolConfig;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap as Map, BTreeSet as Set},
     sync::Arc,
 };
@@ -57,19 +61,33 @@ enum Witness {
     Convention,
     /// Explicit implementation of a known external trait whose callers also need review.
     External,
+    /// Caller-supplied oracle verdict confirming `(provider, protocol)` is bound.
+    Declared,
+    /// Inline `# codalu: implements Proto` comment attached to a class.
+    Comment { path: String, start: u32, end: u32 },
     /// Position in the sorted path list and index in that file's sites.
     Transfer { file: usize, site: usize },
+    /// Unjudged structural match awaiting a one-shot LLM oracle decision.
+    Structural(String),
 }
 /// Decide which question the evidence supports. A use can require compatible
-/// behavior at the point of use without the class making a general promise.
+/// behavior at the point of use without the class making a general promise,
+/// and an unjudged structural match awaits a one-shot LLM oracle decision.
 ///
 /// Args:
 /// - `witnesses`: Nonempty evidence for one implementation and declaration.
 ///
 /// Returns:
-/// `compatibility` for use alone and `conformance` when an explicit contract also applies.
+/// `potential` for unjudged structural matches, `compatibility` for direct hand-overs
+/// alone, and `conformance` when an explicit contract (inheritance, comment, or
+/// caller-declared binding) applies.
 fn check_kind(witnesses: &[Witness]) -> &'static str {
     if witnesses
+        .iter()
+        .all(|w| matches!(w, Witness::Structural(_)))
+    {
+        "potential"
+    } else if witnesses
         .iter()
         .all(|w| matches!(w, Witness::Transfer { .. }))
     {
@@ -90,8 +108,6 @@ pub struct View {
     /// Calls known to invoke a member. Each tuple names the function, member
     /// and zero-based argument supplying the receiver (`None` for the call receiver).
     pub idioms: Vec<(String, String, Option<usize>)>,
-    /// Top-level dependency name to possible member names from package scans.
-    pub packages: Map<String, Set<String>>,
     /// Root for comparing absolute source paths in configuration. Never opened by the resolver.
     pub checkout: std::path::PathBuf,
     /// Ignore short names even in designated configuration lookup fields.
@@ -112,10 +128,14 @@ pub struct View {
     pub bases: Arc<Map<String, Vec<String>>>,
     linearizations: Arc<Map<String, Vec<String>>>,
     obligations: Arc<Obligations>,
-    /// Actual sites that supplied a value of unknown type to a protocol.
-    unresolved: Arc<Map<String, Set<Witness>>>,
     providers: Arc<Map<String, Set<String>>>,
     protocols: Set<String>,
+    protocol_config: ProtocolConfig,
+    protocol_roles: Arc<protocols::Roles>,
+    structural_matches: Arc<Set<(String, String)>>,
+    bound_pairs: Arc<Set<(String, String)>>,
+    excluded_pairs: Arc<Set<(String, String)>>,
+    pending_protocol_matches: Arc<Set<(String, String)>>,
     /// Additional decorators trusted to preserve a function's declared return type.
     pub preserving_decorators: Set<String>,
     spellings: Arc<Map<String, Set<String>>>,
@@ -297,11 +317,13 @@ impl View {
     /// Args:
     /// - `files`: Complete linked file set after the edit, with accurate content hashes.
     /// - `gaps`: Discovery and linking failures for the new contents.
+    /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for this view.
     ///
     /// Returns:
-    /// A consistent view. On a full rebuild `idioms` and `packages` start empty.
-    pub fn refresh(&self, files: Files, gaps: Vec<Value>) -> Self {
+    /// A consistent view. On a full rebuild `idioms` starts empty.
+    pub fn refresh(&self, files: Files, gaps: Vec<Value>, protocol_config: ProtocolConfig) -> Self {
         let reusable = gaps.is_empty()
+            && self.protocol_config == protocol_config
             && !self.gaps.iter().any(|g| g.get("io").is_some())
             && files.len() == self.files.len()
             && files
@@ -347,11 +369,13 @@ impl View {
                         || a.type_bounds != b.type_bounds
                         || a.type_aliases != b.type_aliases
                         || a.dynamic != b.dynamic
+                        || a.declared_bindings != b.declared_bindings
                         || a.units.len() != b.units.len()
                         || a.units.iter().zip(&b.units).any(|(x, y)| {
                             x.name != y.name
                                 || x.kind != y.kind
                                 || x.params != y.params
+                                || x.call_shape != y.call_shape
                                 || x.decorators != y.decorators
                                 || x.convention != y.convention
                                 || !x.overloads.is_empty()
@@ -363,9 +387,8 @@ impl View {
                         return false;
                     }
                     let relevant = |(_, s): &(usize, &Site)| {
-                        s.kind == SiteKind::Store
-                            || matches!(s.kind, SiteKind::Assign | SiteKind::Return)
-                                && transfers::mentions(&s.args[0], &self.role_names)
+                        matches!(s.kind, SiteKind::Assign | SiteKind::Return)
+                            && transfers::mentions(&s.args[0], &self.role_names)
                             || s.kind == SiteKind::Call
                                 && !s.args.is_empty()
                                 && self.transfer_names.contains(calls::spelling(&s.expr))
@@ -386,7 +409,12 @@ impl View {
                     }) && next.next().is_none()
                 });
         if !reusable {
-            let mut view = Self::build(files, gaps, self.preserving_decorators.clone());
+            let mut view = Self::build(
+                files,
+                gaps,
+                self.preserving_decorators.clone(),
+                protocol_config,
+            );
             view.checkout.clone_from(&self.checkout);
             view.qualified_config_names = self.qualified_config_names;
             return view;
@@ -402,16 +430,20 @@ impl View {
             bases: self.bases.clone(),
             linearizations: self.linearizations.clone(),
             obligations: self.obligations.clone(),
-            unresolved: self.unresolved.clone(),
             providers: self.providers.clone(),
             protocols: self.protocols.clone(),
+            protocol_config,
+            protocol_roles: self.protocol_roles.clone(),
+            structural_matches: self.structural_matches.clone(),
+            bound_pairs: self.bound_pairs.clone(),
+            excluded_pairs: self.excluded_pairs.clone(),
+            pending_protocol_matches: self.pending_protocol_matches.clone(),
             preserving_decorators: self.preserving_decorators.clone(),
             spellings: self.spellings.clone(),
             transfer_names: self.transfer_names.clone(),
             role_names: self.role_names.clone(),
             paths: self.paths.clone(),
             idioms: self.idioms.clone(),
-            packages: self.packages.clone(),
             checkout: self.checkout.clone(),
             qualified_config_names: self.qualified_config_names,
         }
@@ -425,11 +457,17 @@ impl View {
     /// - `files`: Complete set of linked files in checkout path order.
     /// - `gaps`: Failures to carry forward from discovery and linking.
     /// - `preserving_decorators`: Qualified decorators trusted to leave result annotations valid.
+    /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for this view.
     ///
     /// Returns:
     /// The indexed view with any additional syntax and hierarchy gaps.
     /// Duplicate IDs produce gaps and use the last entry in path order.
-    pub fn build(files: Files, mut gaps: Vec<Value>, preserving_decorators: Set<String>) -> Self {
+    pub fn build(
+        files: Files,
+        mut gaps: Vec<Value>,
+        preserving_decorators: Set<String>,
+        protocol_config: ProtocolConfig,
+    ) -> Self {
         let now = std::time::Instant::now();
         let mut defs = Map::new();
         let mut aliases = Map::new();
@@ -458,9 +496,14 @@ impl View {
             bases: Arc::default(),
             linearizations: Arc::default(),
             obligations: Arc::default(),
-            unresolved: Arc::default(),
             providers: Arc::default(),
             protocols: Set::new(),
+            protocol_config,
+            protocol_roles: Arc::default(),
+            structural_matches: Arc::default(),
+            bound_pairs: Arc::default(),
+            excluded_pairs: Arc::default(),
+            pending_protocol_matches: Arc::default(),
             preserving_decorators,
             spellings: Arc::default(),
             transfer_names: Set::new(),
@@ -468,7 +511,6 @@ impl View {
             paths,
             timings: Map::new(),
             idioms: vec![],
-            packages: Map::new(),
             checkout: std::path::PathBuf::new(),
             qualified_config_names: false,
         };
@@ -684,10 +726,10 @@ impl View {
     /// - `c`: Qualified class or leaf type name.
     ///
     /// Returns:
-    /// The class itself followed by each reachable base once.
-    fn ancestors(&self, c: &str) -> Vec<String> {
+    /// Borrowed precomputed linearization when available, or a computed ancestor list.
+    fn ancestors(&self, c: &str) -> Cow<'_, [String]> {
         if let Some(order) = self.linearizations.get(c) {
-            return order.clone();
+            return Cow::Borrowed(order.as_slice());
         }
         let mut todo = vec![c.to_string()];
         let mut result = vec![];
@@ -700,7 +742,7 @@ impl View {
             }
             result.push(n);
         }
-        result
+        Cow::Owned(result)
     }
     /// Find the declaration a lookup on a type selects before distinguishing accessors.
     ///
@@ -712,8 +754,8 @@ impl View {
     /// First indexed ID in lookup order, or `None` even if a dynamic fallback exists.
     fn member(&self, c: &str, m: &str) -> Option<String> {
         self.ancestors(c)
-            .into_iter()
-            .map(|n| join(&n, m))
+            .iter()
+            .map(|n| join(n, m))
             .map(|id| {
                 if self.aliases.contains_key(&id) {
                     self.expand(&id)
@@ -737,8 +779,8 @@ impl View {
         let Some(kind @ ("get" | "set" | "delete")) = self.unit(target).map(|u| u.kind) else {
             return self.member(class, name);
         };
-        for owner in self.ancestors(class) {
-            let id = join(&owner, name);
+        for owner in self.ancestors(class).iter() {
+            let id = join(owner, name);
             if self.unit(&id).is_some_and(|u| u.kind == kind) {
                 return Some(id);
             }
@@ -797,19 +839,15 @@ impl View {
     }
     /// Populate obligations and provider sets from the current hierarchy and
     /// structural hand-overs. Propagate providers and unresolved inputs across
-    /// chains of roles until neither changes, then deduplicate witnesses.
+    /// Collect obligations from inheritance, conventions, direct typed hand-overs,
+    /// caller/comment protocol declarations, and structural protocol matches.
     ///
     /// Run once after building the class and alias tables. A convention gets
     /// one obligation, and constructors are handled at their call sites.
     fn collect_obligations(&mut self) {
         let timer = std::time::Instant::now();
         let mut obs = Obligations::new();
-        let mut roles: Map<String, Set<String>> = Map::new();
-        roles.insert("typing.Callable".into(), Set::from(["__call__".into()]));
-        roles.insert(
-            "collections.abc.Callable".into(),
-            Set::from(["__call__".into()]),
-        );
+        let mut roles: protocols::Roles = Map::new();
         for (n, (path, i)) in self.defs.iter() {
             let u = &self.files[path].facts.units[*i];
             if let Some(contract) = self.files[path].facts.external_contracts.get(&u.name) {
@@ -834,8 +872,8 @@ impl View {
             if self.protocols.contains(c) {
                 roles.entry(c.into()).or_default().insert(m.into());
             }
-            for base in self.ancestors(c).into_iter().skip(1) {
-                if let Some(d) = self.corresponding(&base, n)
+            for base in self.ancestors(c).iter().skip(1) {
+                if let Some(d) = self.corresponding(base, n)
                     && self.declaring_type(&d) == base
                 {
                     obs.entry((n.clone(), d))
@@ -845,8 +883,8 @@ impl View {
             }
         }
         for role in &self.protocols {
-            for parent in self.ancestors(role).into_iter().skip(1) {
-                if let Some(names) = roles.get(&parent).cloned() {
+            for parent in self.ancestors(role).iter().skip(1) {
+                if let Some(names) = roles.get(parent).cloned() {
                     roles.entry(role.clone()).or_default().extend(names);
                 }
             }
@@ -857,8 +895,8 @@ impl View {
         self.timings
             .insert("transfers", timer.elapsed().as_micros());
         for c in self.bases.keys() {
-            for b in self.ancestors(c) {
-                providers.entry(b).or_default().insert(c.clone());
+            for b in self.ancestors(c).iter() {
+                providers.entry(b.clone()).or_default().insert(c.clone());
             }
         }
         for (c, bases) in self.bases.iter() {
@@ -866,7 +904,7 @@ impl View {
                 continue;
             }
             let mut picked = Map::new();
-            for a in self.ancestors(c) {
+            for a in self.ancestors(c).iter() {
                 let prefix = format!("{a}.");
                 for d in self
                     .defs
@@ -888,48 +926,59 @@ impl View {
                 }
             }
         }
-        loop {
-            let mut expand = false;
-            for (t, r, witness) in &transfers {
-                let from = providers.get(t).cloned().unwrap_or_default();
-                // Trace the uncertainty back to where the value entered the
-                // contract. A later consumer can rely on its declared type.
-                let mut origins = self.unresolved.get(t).cloned().unwrap_or_default();
-                if from.is_empty() && !roles.contains_key(t) {
-                    origins.insert(witness.clone());
-                }
-                if !origins.is_empty() {
-                    let entries = Arc::make_mut(&mut self.unresolved)
-                        .entry(r.clone())
-                        .or_default();
-                    let old = entries.len();
-                    entries.extend(origins);
-                    expand |= entries.len() != old;
-                }
-                for c in from {
-                    expand |= providers.entry(r.clone()).or_default().insert(c);
-                }
-            }
-            if !expand {
-                break;
-            }
-        }
+        let analysis = self.analyze_protocols(roles, &mut providers, &transfers);
+        // Add obligations from direct typed hand-overs.
         for (t, r, witness) in transfers {
+            let Some(members) = analysis.roles.get(&r) else {
+                continue;
+            };
             for k in providers.get(&t).into_iter().flatten() {
-                for m in &roles[&r] {
+                if self.protocols.contains(k) {
+                    continue;
+                }
+                for m in members {
                     let decl = self.member(&r, m).unwrap_or_else(|| join(&r, m));
-                    let id = if let Some(id) = self.member(k, m) {
-                        id
-                    } else if self.protocols.contains(&r) && !self.protocols.contains(k) {
-                        // Removing the last implementation doesn't remove its
-                        // callers' requirement. Ask about the supplying class.
-                        // A field or a dynamic hook could still satisfy it.
-                        k.clone()
-                    } else {
-                        continue;
-                    };
+                    let id = self.member(k, m).unwrap_or_else(|| k.clone());
                     if id != decl {
                         obs.entry((id, decl)).or_default().push(witness.clone());
+                    }
+                }
+            }
+        }
+        // Add obligations from caller-supplied `declared_bindings` and inline comments.
+        for ((class, protocol), witnesses) in &analysis.explicit_witnesses {
+            let Some(members) = analysis.roles.get(protocol) else {
+                continue;
+            };
+            for m in members {
+                let decl = self
+                    .member(protocol, m)
+                    .unwrap_or_else(|| join(protocol, m));
+                let id = self.member(class, m).unwrap_or_else(|| class.clone());
+                if id != decl {
+                    obs.entry((id, decl))
+                        .or_default()
+                        .extend(witnesses.iter().cloned());
+                }
+            }
+        }
+        // Add `potential` obligations for unjudged structural matches so calls through
+        // the protocol are `covered` pending a single LLM oracle check.
+        for (class, protocol) in &analysis.pending_matches {
+            let Some(members) = analysis.roles.get(protocol) else {
+                continue;
+            };
+            for m in members {
+                let decl = self
+                    .member(protocol, m)
+                    .unwrap_or_else(|| join(protocol, m));
+                let Some(id) = self.member(class, m) else {
+                    continue;
+                };
+                if id != decl {
+                    let entry = obs.entry((id, decl)).or_default();
+                    if entry.is_empty() {
+                        entry.push(Witness::Structural(class.clone()));
                     }
                 }
             }
@@ -938,6 +987,11 @@ impl View {
             let mut seen = Set::new();
             witnesses.retain(|w| seen.insert(w.clone()));
         }
+        self.protocol_roles = Arc::new(analysis.roles);
+        self.structural_matches = Arc::new(analysis.structural_matches);
+        self.bound_pairs = Arc::new(analysis.bound_pairs);
+        self.excluded_pairs = Arc::new(analysis.excluded_pairs);
+        self.pending_protocol_matches = Arc::new(analysis.pending_matches);
         self.providers = Arc::new(providers);
         self.obligations = Arc::new(obs);
     }
@@ -1053,11 +1107,19 @@ impl View {
             }
             Witness::Convention=>json!({"kind":"convention","path":self.defs[i].0}),
             Witness::External=>json!({"kind":"external_trait","path":self.defs[i].0}),
+            Witness::Declared=>json!({"kind":"declared","path":self.defs[i].0}),
+            Witness::Comment{path,start,end}=>json!({"kind":"comment","path":path,"content_hash":self.files[path].hash,"start":start,"end":end}),
             Witness::Transfer{file,site}=>json!({"kind":SiteKind::HandOver,"location":self.transfer_location(*file,*site)}),
+            Witness::Structural(c)=>{
+                let (path,_) = &self.defs[c];
+                let u=self.unit(c).unwrap();
+                json!({"kind":"structural","class":c,"path":path,"content_hash":self.files[path].hash,"start":u.start,"end":u.end})
+            }
         }).collect::<Vec<_>>();
-        let mut result = json!({"implementation":i,"declaration":d,"check":check_kind(witnesses),
+        let kind = check_kind(witnesses);
+        let mut result = json!({"implementation":i,"declaration":d,"check":kind,
                "documented":self.unit(d).is_some_and(|u|!u.doc.is_empty()),"witnesses":w});
-        if self.bases.contains_key(i) && check_kind(witnesses) == "compatibility" {
+        if self.bases.contains_key(i) && kind != "potential" {
             result["unresolved_member"] = json!(last(d));
         }
         result
@@ -1089,7 +1151,7 @@ impl View {
         if !matches!(self.unit(id).map(|u| u.kind), Some("module" | "class")) {
             return members;
         }
-        for owner in self.ancestors(id) {
+        for owner in self.ancestors(id).iter() {
             let prefix = format!("{owner}.");
             for name in self
                 .defs
@@ -1198,7 +1260,7 @@ impl View {
                 }
                 let mut members = Set::new();
                 for view in [old, self] {
-                    for base in view.ancestors(c) {
+                    for base in view.ancestors(c).iter() {
                         let prefix = format!("{base}.");
                         for n in view
                             .defs
@@ -1235,8 +1297,10 @@ impl View {
                 .map(|((i, d), w)| view.obligation(i, d, w))
                 .collect::<Vec<_>>()
         };
+        let (protocol_matches, protocol_unmatches) = self.protocol_diffs(old);
         json!({"units":units,"bindings":bindings,"candidates":targets,
-               "added_obligations":difference(self,old),"removed_obligations":difference(old,self)})
+               "added_obligations":difference(self,old),"removed_obligations":difference(old,self),
+               "protocol_matches":protocol_matches,"protocol_unmatches":protocol_unmatches})
     }
     /// Resolve a site's spelling without inferring a receiver. Imports and
     /// qualified literals start at the linked module, outside local scopes. Explicit paths use their language's namespace rules.
@@ -1271,7 +1335,7 @@ impl View {
     /// Returns:
     /// True only when every known provider and base can be checked and lacks it.
     fn lacks(&self, k: &str, m: &str) -> bool {
-        if self.unresolved.contains_key(k) || self.protocols.contains(k) {
+        if self.protocols.contains(k) {
             return false;
         }
         self.providers.get(k).is_some_and(|providers| {
@@ -1390,9 +1454,7 @@ impl View {
         if k == types::BUDGET {
             return ("unknown", "receiver lookup budget exhausted".into());
         }
-        let id = self.corresponding(k, target).or_else(|| {
-            matches!(k, "typing.Callable" | "collections.abc.Callable").then(|| join(k, m))
-        });
+        let id = self.corresponding(k, target);
         if id.as_deref() == Some(target) {
             return ("reaches", target.into());
         }
@@ -1426,11 +1488,21 @@ impl View {
         if possible {
             return ("unknown", format!("possible provider of {id}"));
         }
-        if self.protocols.contains(k) || matches!(k, "typing.Callable" | "collections.abc.Callable")
-        {
-            // The call relies on this declaration. A shared spelling alone
-            // doesn't give the reviewer a question about its implementation.
-            return ("via_declaration", id);
+        if self.protocols.contains(k) {
+            if self
+                .excluded_pairs
+                .contains(&(class.to_owned(), k.to_owned()))
+            {
+                return ("ruled_out", format!("excluded protocol {k}"));
+            }
+            let dynamic = self.defs.get(class).is_some_and(|(path, i)| {
+                let f = &self.files[path].facts;
+                f.dynamic.contains(&f.units[*i].name)
+            });
+            if dynamic {
+                return ("unknown", format!("dynamic class {class} may satisfy {k}"));
+            }
+            return ("ruled_out", format!("{class} does not match protocol {k}"));
         }
         if target
             .strip_prefix(&id)
@@ -1440,6 +1512,125 @@ impl View {
         }
         ("ruled_out", format!("different member {id}"))
     }
+    /// Identify files that can possibly produce or hold an expression typed as one of
+    /// `target_types` (including through properties, return annotations, class fields,
+    /// module globals, type aliases, or aliased imports). Files outside this set cannot
+    /// yield any `target_types` value from `Lookup::infer`, so selector and Operation
+    /// scans can skip them safely.
+    ///
+    /// Args:
+    /// - `target_types`: Qualified class or protocol IDs of interest for this query.
+    ///
+    /// Returns:
+    /// Boolean mask aligned with `self.paths`; true means the file must be scanned.
+    fn relevant_files_for_types(&self, target_types: &Set<&str>) -> Vec<bool> {
+        if target_types.is_empty() {
+            return vec![false; self.paths.len()];
+        }
+        let mut tokens: Set<String> = Set::new();
+        for &ty in target_types {
+            tokens.insert(last(ty).to_owned());
+            if let Some(aliases) = self.spellings.get(ty) {
+                tokens.extend(aliases.iter().cloned());
+            }
+        }
+        // Check whether a resolved type string mentions one of `target_types`
+        // (either directly or inside a container/union such as `list[Console]`).
+        let hits_target = |resolved: &str| {
+            let b = bare(resolved);
+            target_types.contains(b) || target_types.iter().any(|&ty| resolved.contains(ty))
+        };
+        // Find functions/properties returning a target type, module globals/class fields
+        // holding one, and type aliases/bounds resolving to one — resolving against
+        // `target_types` so unrelated same-named classes (e.g. `rich.console.Console`)
+        // don't pollute the token set.
+        let mut producer_tokens: Set<String> = Set::new();
+        for file in self.files.values() {
+            for u in &file.facts.units {
+                let mentions_any = transfers::mentions(&u.returns, &tokens)
+                    || u.overloads
+                        .iter()
+                        .any(|o| transfers::mentions(&o.returns, &tokens));
+                if !mentions_any {
+                    continue;
+                }
+                let resolved_match = self
+                    .declared(file, &u.name, &u.returns)
+                    .iter()
+                    .any(|t| hits_target(t))
+                    || u.overloads.iter().any(|o| {
+                        self.declared(file, &o.name, &o.returns)
+                            .iter()
+                            .any(|t| hits_target(t))
+                    });
+                if resolved_match {
+                    let name = last(&u.name);
+                    if !name.is_empty() {
+                        producer_tokens.insert(name.to_owned());
+                        let id = join(&file.module, &u.name);
+                        if let Some(aliases) = self.spellings.get(&id) {
+                            producer_tokens.extend(aliases.iter().cloned());
+                        }
+                    }
+                }
+            }
+            for (alias, rhs) in file
+                .facts
+                .type_aliases
+                .iter()
+                .chain(&file.facts.type_bounds)
+            {
+                if transfers::mentions(rhs, &tokens)
+                    && self
+                        .declared(file, parent(alias), rhs)
+                        .iter()
+                        .any(|t| hits_target(t))
+                {
+                    producer_tokens.insert(last(alias).to_owned());
+                    let id = join(&file.module, alias);
+                    if let Some(aliases) = self.spellings.get(&id) {
+                        producer_tokens.extend(aliases.iter().cloned());
+                    }
+                }
+            }
+        }
+        tokens.extend(producer_tokens);
+        // Also include module globals and class fields whose inferred type hits `target_types`.
+        let mut global_tokens: Set<String> = Set::new();
+        for file in self.files.values() {
+            for (k, vals) in &file.facts.types {
+                let cross_file =
+                    !k.contains('.') || self.bases.contains_key(&join(&file.module, parent(k)));
+                if cross_file && vals.iter().any(|v| transfers::mentions(v, &tokens)) {
+                    let scope = parent(k);
+                    let var = last(k);
+                    if self.types(file, scope, var).iter().any(|t| hits_target(t)) {
+                        global_tokens.insert(var.to_owned());
+                    }
+                }
+            }
+        }
+        tokens.extend(global_tokens);
+        self.paths
+            .iter()
+            .map(|path| {
+                let f = &self.files[path];
+                f.review
+                    && (f.facts.imports.contains_key("*")
+                        || tokens.iter().any(|t| f.facts.uses.contains_key(t.as_str()))
+                        || f.facts
+                            .types
+                            .values()
+                            .flatten()
+                            .any(|v| transfers::mentions(v, &tokens))
+                        || f.facts
+                            .imports
+                            .values()
+                            .any(|v| transfers::mentions(v, &tokens)))
+            })
+            .collect()
+    }
+
     /// Find review sites in this view. Query both directions for a change and
     /// keep each row with its source version. Language conventions contribute
     /// obligations separately. Rust module paths stay distinct from method calls.
@@ -1450,18 +1641,11 @@ impl View {
     /// - `target`: Exact target ID present in at least one view.
     /// - `selectors`: Include concrete selections even when a declaration is documented.
     /// - `other`: Comparison view, or this view again for a single-version query.
-    /// - `hints`: Receiver claims for this view. Match unknown sites by path and start byte.
     ///
     /// Returns:
     /// Candidate rows with answers, reasons and locations in review scope.
     /// An empty list doesn't clear any coverage gap.
-    pub fn impact(
-        &self,
-        target: &str,
-        selectors: bool,
-        other: &Self,
-        hints: &[Value],
-    ) -> Vec<Value> {
+    pub fn impact(&self, target: &str, selectors: bool, other: &Self) -> Vec<Value> {
         let mut out = vec![];
         let present = self.unit(target);
         let Some(unit) = present.or_else(|| other.unit(target)) else {
@@ -1475,18 +1659,53 @@ impl View {
             return out;
         }
         let ctor = matches!(m, "__init__" | "__new__" | "constructor");
-        let select = unit.kind != "class"
-            && self.obligations.keys().any(|(i, d)| {
-                i == target && (selectors || self.unit(d).is_none_or(|u| u.doc.is_empty()))
-            });
+        let is_call_op = m == "__call__" && member_target;
+        let select = is_call_op
+            || (unit.kind != "class"
+                && self.obligations.keys().any(|(i, d)| {
+                    i == target && (selectors || self.unit(d).is_none_or(|u| u.doc.is_empty()))
+                }));
         let mut names = Set::from([m]);
         let mut classes = Set::new();
+        let mut decorated_callables = Set::new();
+        let mut metaclass_targets = Set::new();
         if ctor || select {
             let hierarchy = if present.is_some() { self } else { other };
             for c in hierarchy.bases.keys() {
                 if hierarchy.corresponding(c, target).as_deref() == Some(target) {
                     names.insert(last(c));
                     classes.insert(c.as_str());
+                }
+            }
+        }
+        if is_call_op {
+            // A callable class used as a decorator (`@Cached def f()`) or metaclass
+            // (`class C(metaclass=Meta)`) invokes `__call__` whenever `f(...)` or `C()` runs.
+            for (id, (p, idx)) in self.defs.iter() {
+                if !p.ends_with(".py") && !p.ends_with(".pyi") {
+                    continue;
+                }
+                let f = &self.files[p];
+                let u = &f.facts.units[*idx];
+                if u.decorators.iter().any(|dec| {
+                    let resolved = self.resolve(f, parent(&u.name), dec);
+                    classes.contains(resolved.as_str())
+                }) {
+                    decorated_callables.insert(id.as_str());
+                    names.insert(last(id));
+                }
+                if u.kind == "class"
+                    && let Some((_, rest)) = u.signature.split_once("metaclass")
+                    && let Some((_, rhs)) = rest.split_once('=')
+                {
+                    let meta_raw = rhs.split([',', ')', ':']).next().unwrap_or("").trim();
+                    if !meta_raw.is_empty() {
+                        let resolved = self.resolve(f, parent(&u.name), meta_raw);
+                        if classes.contains(resolved.as_str()) {
+                            metaclass_targets.insert(id.as_str());
+                            names.insert(last(id));
+                        }
+                    }
                 }
             }
         }
@@ -1497,7 +1716,14 @@ impl View {
             .filter_map(|(id, hook)| (hook.target == target).then_some(id.as_str()))
             .collect();
         names.extend(hooks.iter().map(|id| last(id)));
-        for dest in classes.iter().chain(&hooks).copied().chain([target]) {
+        for dest in classes
+            .iter()
+            .chain(&hooks)
+            .chain(&decorated_callables)
+            .chain(&metaclass_targets)
+            .copied()
+            .chain([target])
+        {
             if let Some(aliases) = other.spellings.get(dest) {
                 names.extend(aliases.iter().map(String::as_str));
             }
@@ -1561,560 +1787,559 @@ impl View {
             .into_iter()
             .filter_map(|view| view.defs.get(target).map(|(path, _)| path.as_str()))
             .collect();
-        let mut indexed = Map::new();
-        let mut work = Set::new();
-        for (i, f) in self.files.values().enumerate() {
-            if !tables.is_empty() {
-                for (j, raw) in &f.facts.indexed_calls {
-                    let scope = f.facts.scope_name(f.facts.sites[*j].scope);
-                    let table = self.resolve(f, scope, raw);
-                    if tables.contains(table.as_str()) {
-                        indexed.insert((i, *j), table);
-                        work.insert((i, *j));
+        let file_relevant = if callable || select {
+            let mut target_types: Set<&str> = classes.clone();
+            if callable {
+                target_types.insert(class);
+                for (imp, decl) in self.obligations.keys() {
+                    if imp == target {
+                        target_types.insert(self.declaring_type(decl));
                     }
                 }
-            }
-            let mut search = |n: &str| {
-                if let Some(entries) = f.facts.uses.get(n) {
-                    work.extend(entries.iter().map(|j| (i, *j as usize)));
-                }
-            };
-            if unscoped(&f.module).starts_with("@config/") || self.paths[i].ends_with(".rs") {
-                for source in &sources {
-                    search(source.rsplit('/').next().unwrap_or(source));
-                }
-            }
-            if let Some(public) = python.in_file(&self.paths[i]) {
-                public.for_each(search);
-            } else {
-                names.iter().copied().for_each(&mut search);
-            }
-        }
-        let package_hit =
-            self.bases.contains_key(class) && self.packages.values().any(|names| names.contains(m));
-        if implicit || select || unit.kind == "module" || ctor || package_hit {
-            for (i, f) in self.files.values().enumerate() {
-                if !f.review {
-                    continue;
-                }
-                let path = &self.paths[i];
-                let python = path.ends_with(".py") || path.ends_with(".pyi");
-                let value_call = callable && python;
-                let attributes = implicit && !callable && python;
-                let constructor = ctor && (m == "constructor" || python);
-                for (j, s) in f.facts.sites.iter().enumerate() {
-                    if s.kind == SiteKind::Call
-                        && (attributes
-                            || package_hit
-                            || value_call && (module_call || calls::accepts(unit, s))
-                            || constructor
-                                && (m == "constructor" && s.expr == "super"
-                                    || self
-                                        .binding(f, f.facts.scope_name(s.scope), &s.expr)
-                                        .is_some()))
-                        || attributes
-                            && matches!(s.kind, SiteKind::Read | SiteKind::Write | SiteKind::Delete)
-                        || select && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
-                        || unit.kind == "module"
-                            && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
-                    {
-                        work.insert((i, j));
-                    }
-                }
-            }
-        }
-        for (i, j) in work {
-            let path = &self.paths[i];
-            let f = &self.files[path];
-            if !f.review {
-                continue;
-            }
-            let s = &f.facts.sites[j];
-            let scope = f.facts.scope_name(s.scope);
-            if matches!(
-                s.kind,
-                SiteKind::Assign | SiteKind::Store | SiteKind::Return
-            ) {
-                continue;
-            }
-            let direct = self.direct(path, f, s);
-            let mut kind = if s.kind == SiteKind::Receiver {
-                SiteKind::Reference
-            } else {
-                s.kind
-            };
-            let recv = s.expr.rsplit_once('.').map(|p| p.0);
-            let mut claims = vec![];
-            let mut origins = vec![];
-            let mut inferred = None;
-            if (unit.kind == "set" && kind != SiteKind::Write)
-                || (unit.kind == "delete" && kind != SiteKind::Delete)
-                || (unit.kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
-            {
-                continue;
-            }
-            let closes_argument = closing.is_some() && closing == self.library_name(&direct);
-            let possible_transfer = package_hit
-                && s.kind == SiteKind::Call
-                && self
-                    .packages
-                    .contains_key(unscoped(&direct).split('.').next().unwrap_or(""))
-                && s.args.iter().any(|a| {
-                    self.types(f, scope, a)
-                        .iter()
-                        .any(|t| self.dispatch(t, target).0 != "ruled_out")
-                });
-            let config = unscoped(&f.module).starts_with("@config/");
-            let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
-                use std::path::Path;
-                let directory = Path::new(path).parent().unwrap_or(Path::new(""));
-                let found = indexed_path(&self.checkout, directory, &s.expr)
-                    .filter(|p| sources.contains(p.as_str()))
-                    .or_else(|| {
-                        if config {
-                            indexed_path(&self.checkout, Path::new(""), &s.expr)
-                                .filter(|p| sources.contains(p.as_str()))
-                        } else {
-                            None
+                if module_call {
+                    for c in self.bases.keys() {
+                        if self.ancestors(c).iter().any(|b| self.torch_module(b)) {
+                            target_types.insert(c.as_str());
                         }
-                    });
-                let Some(source) = found else { continue };
-                let reason = if s.kind == SiteKind::Include {
-                    format!("{}! embeds {source}", s.args[0])
-                } else {
-                    format!("configuration names source file {source}")
-                };
-                ("unknown", reason)
-            } else if config
-                && self.qualified_config_names
-                && (s.kind == SiteKind::Lookup
-                    || s.kind == SiteKind::Text
-                        && (!s.expr.contains('.')
-                            || direct != target && !classes.contains(direct.as_str())))
-            {
-                continue;
-            } else if python.in_file(path).is_some() {
-                let Some((export, operation)) = python.candidate(&s.expr, &direct, s.kind) else {
-                    continue;
-                };
-                kind = operation;
-                if self
-                    .defs
-                    .get(&direct)
-                    .is_some_and(|(p, _)| p.ends_with(".py"))
-                    && self.binding(f, scope, &s.expr).is_none()
-                    && !matches!(
-                        s.kind,
-                        SiteKind::Text | SiteKind::Lookup | SiteKind::NameInText
-                    )
-                {
-                    (
-                        "ruled_out",
-                        format!("resolves to Python definition {direct}"),
-                    )
-                } else {
-                    (
-                        "unknown",
-                        format!(
-                            "possible {} export {} in Python",
-                            export.library, export.name
-                        ),
-                    )
-                }
-            } else if s.kind == SiteKind::Macro {
-                let reason = s.args.first().map_or_else(
-                    || "name in unexpanded macro input".to_owned(),
-                    |source| format!("possible callback in #[{source}]"),
-                );
-                ("unknown", reason)
-            } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
-                ("unknown", "text candidate".into())
-            } else if unit.kind == "module" && s.kind != SiteKind::NameInText {
-                if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
-                    continue;
-                }
-                let raw = relative(f, path, &s.expr);
-                if raw != target
-                    && !raw
-                        .strip_prefix(target)
-                        .is_some_and(|tail| tail.starts_with('.'))
-                    && direct != target
-                    && parent(&direct) != target
-                {
-                    continue;
-                }
-                (
-                    "reaches",
-                    if path.ends_with(".rs") {
-                        "Rust import names module"
-                    } else {
-                        "import executes module"
                     }
-                    .into(),
-                )
-            } else if s.kind == SiteKind::Import {
-                continue;
-            } else if let Some(table) = indexed.get(&(i, j)) {
-                (
-                    "unknown",
-                    format!("callback registered in mutable table {table}"),
-                )
-            } else if s.kind == SiteKind::Call && hooks.contains(direct.as_str()) {
-                kind = SiteKind::Implicit;
-                let answer = if self.indirect.hooks[&direct].definite {
-                    "reaches"
-                } else {
-                    "unknown"
+                }
+            }
+            self.relevant_files_for_types(&target_types)
+        } else {
+            vec![false; self.paths.len()]
+        };
+        let per_file: Vec<Vec<Value>> = (0..self.paths.len())
+            .into_par_iter()
+            .map(|i| {
+                let path = &self.paths[i];
+                let f = &self.files[path];
+                if !f.review {
+                    return vec![];
+                }
+                let mut indexed = Map::new();
+                let mut work = Set::new();
+                if !tables.is_empty() {
+                    for (j, raw) in &f.facts.indexed_calls {
+                        let scope = f.facts.scope_name(f.facts.sites[*j].scope);
+                        let table = self.resolve(f, scope, raw);
+                        if tables.contains(table.as_str()) {
+                            indexed.insert(*j, table);
+                            work.insert(*j);
+                        }
+                    }
+                }
+                let mut search = |n: &str| {
+                    if let Some(entries) = f.facts.uses.get(n) {
+                        work.extend(entries.iter().map(|j| *j as usize));
+                    }
                 };
-                (answer, format!("dataclass initializer of {direct}"))
-            } else if direct == target
-                || target
-                    .strip_prefix(&direct)
-                    .is_some_and(|tail| tail.starts_with('#'))
-            {
-                if kind == SiteKind::Alias {
-                    kind = SiteKind::Import;
+                if unscoped(&f.module).starts_with("@config/") || path.ends_with(".rs") {
+                    for source in &sources {
+                        search(source.rsplit('/').next().unwrap_or(source));
+                    }
                 }
-                if unit.kind == "class" && kind == SiteKind::Call {
-                    kind = SiteKind::Construct;
+                if let Some(public) = python.in_file(path) {
+                    public.for_each(search);
+                } else {
+                    names.iter().copied().for_each(&mut search);
                 }
-                ("reaches", direct)
-            } else if classes.contains(direct.as_str())
-                && (!ctor || matches!(s.kind, SiteKind::Call | SiteKind::NameInText))
-            {
-                if s.kind != SiteKind::NameInText {
-                    kind = if ctor {
-                        SiteKind::Construct
+                let scan_typed = file_relevant[i];
+                if (implicit && !callable) || ((callable || select) && scan_typed) || unit.kind == "module" || ctor {
+                    let is_py = path.ends_with(".py") || path.ends_with(".pyi");
+                    let value_call = callable && is_py && scan_typed;
+                    let attributes = implicit && !callable && is_py;
+                    let constructor = ctor && (m == "constructor" || is_py);
+                    let scan_select = select && scan_typed;
+                    for (j, s) in f.facts.sites.iter().enumerate() {
+                        let site_scope = f.facts.scope_name(s.scope);
+                        if s.kind == SiteKind::Call
+                            && (attributes
+                                || value_call
+                                    && (s.expr.contains('.')
+                                        || self.binding(f, site_scope, &s.expr).is_some()
+                                        || f.facts.imports.contains_key(s.expr.as_str())
+                                        || f.facts.imports.contains_key("*"))
+                                || constructor
+                                    && (m == "constructor" && s.expr == "super"
+                                        || self.binding(f, site_scope, &s.expr).is_some()))
+                            || attributes
+                                && matches!(
+                                    s.kind,
+                                    SiteKind::Read | SiteKind::Write | SiteKind::Delete
+                                )
+                            || scan_select
+                                && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
+                                && (s.expr.contains('.')
+                                    || self.binding(f, site_scope, &s.expr).is_some())
+                            || unit.kind == "module"
+                                && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
+                        {
+                            work.insert(j);
+                        }
+                    }
+                }
+                let mut query_cache = types::QueryCache::default();
+                let mut file_out = vec![];
+                for j in work {
+                    let s = &f.facts.sites[j];
+                    let scope = f.facts.scope_name(s.scope);
+                    if matches!(s.kind, SiteKind::Assign | SiteKind::Return) {
+                        continue;
+                    }
+                    let direct = self.direct(path, f, s);
+                    let mut kind = if s.kind == SiteKind::Receiver {
+                        SiteKind::Reference
                     } else {
-                        SiteKind::Select
+                        s.kind
                     };
-                }
-                ("reaches", direct)
-            } else if s.access == Access::Path && self.defs.contains_key(&direct) {
-                if self
-                    .obligations
-                    .contains_key(&(target.into(), direct.clone()))
-                {
-                    // Trait::method(receiver) names the declaration. It does
-                    // not select the default body over an implementation.
-                    ("covered", direct)
-                } else {
-                    ("ruled_out", format!("qualified path resolves to {direct}"))
-                }
-            } else if s.access == Access::Method
-                && unit.kind == "function"
-                && self
-                    .defs
-                    .get(target)
-                    .is_some_and(|(p, _)| p.ends_with(".rs"))
-            {
-                (
-                    "ruled_out",
-                    "Rust method syntax cannot call a free function".into(),
-                )
-            } else if s.kind == SiteKind::NameInText {
-                continue;
-            } else if select
-                && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
-                && self
-                    .types(f, scope, &s.expr)
-                    .iter()
-                    .any(|k| classes.contains(k.as_str()))
-            {
-                kind = SiteKind::Select;
-                ("reaches", "concrete value".into())
-            } else if possible_transfer
-                && !self.idioms.iter().any(|(fun, member, _)| {
-                    member == m && (fun == &direct || fun == unscoped(&direct))
-                })
-                && !closes_argument
-            {
-                kind = SiteKind::HandOver;
-                (
-                    "unknown",
-                    format!("dependency {direct} may invoke {m} on an argument"),
-                )
-            } else if m == "constructor"
-                && s.kind == SiteKind::Call
-                && s.expr == "super"
-                && !path.ends_with(".py")
-            {
-                kind = SiteKind::Construct;
-                self.super_dispatch(&join(&f.module, parent(scope)), target)
-            } else if ctor
-                && s.kind == SiteKind::Call
-                && let Some((_, bindings)) = self.binding(f, scope, &s.expr)
-            {
-                kind = SiteKind::Construct;
-                let types = self.types(f, scope, &s.expr);
-                if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
-                    continue;
-                }
-                // Only filter indirect calls to an ordinary class. A value
-                // declared as type[Base] might be a subclass with a different
-                // signature. An explicit class alias is useful evidence even
-                // when an edit made the call invalid.
-                if path.ends_with(".py")
-                    && !calls::accepts(unit, s)
-                    && last(&s.expr) != "cls"
-                    && types.iter().all(|t| {
-                        !classes.contains(t.as_str()) && !matches!(last(bare(t)), "type" | "Type")
-                    })
-                    && classes.iter().all(|c| self.plain_constructor(c))
-                {
-                    continue;
-                }
-                if types.iter().any(|t| {
-                    t == &format!("type[{class}]")
-                        || t == &format!("Type[{class}]")
-                        || s.expr == "cls" && t == class
-                }) {
-                    ("reaches", "declared class value".into())
-                } else {
-                    ("unknown", "construction through value".into())
-                }
-            } else if ctor
-                && s.kind == SiteKind::Call
-                && names.contains(calls::spelling(&s.expr))
-                && calls::spelling(&s.expr) != m
-                && !self.defs.contains_key(&direct)
-            {
-                kind = SiteKind::Construct;
-                ("unknown", format!("unresolved constructor {direct}"))
-            } else if path.ends_with(".py")
-                && s.kind == SiteKind::Call
-                && self.standard_call(f, scope, &s.expr, &direct)
-                && !self
-                    .idioms
-                    .iter()
-                    .any(|(fun, member, _)| member == m && fun == &direct)
-                && !matches!(
-                    m,
-                    "__getattr__" | "__getattribute__" | "__setattr__" | "__delattr__"
-                )
-            {
-                if !names.contains(last(&s.expr)) {
-                    continue;
-                }
-                (
-                    "ruled_out",
-                    format!("Python standard library call {direct}"),
-                )
-            } else if member_target {
-                let custom = self.idioms.iter().find(|(fun, member, _)| {
-                    member == m && (fun == &direct || fun == unscoped(&direct))
-                });
-                let operand = match (m, last(&s.expr), s.kind) {
-                    (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
-                        Some(index) => s.args.get(index).map(|a| a.as_str()),
-                        None => recv,
-                    },
-                    (_, _, SiteKind::Call) if closes_argument => s.args.first().map(|a| a.as_str()),
-                    ("__getattribute__" | "__getattr__", _, SiteKind::Call)
-                        if matches!(
-                            direct.as_str(),
-                            "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
-                        ) =>
+                    let recv = s.expr.rsplit_once('.').map(|p| p.0);
+                    let mut claims = vec![];
+                    let mut origins = vec![];
+                    if (unit.kind == "set" && kind != SiteKind::Write)
+                        || (unit.kind == "delete" && kind != SiteKind::Delete)
+                        || (unit.kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
                     {
-                        s.args.first().map(|a| a.as_str())
+                        continue;
                     }
-                    ("__setattr__", _, SiteKind::Call)
-                        if matches!(direct.as_str(), "setattr" | "builtins.setattr") =>
+                    let closes_argument =
+                        closing.is_some() && closing == self.library_name(&direct);
+                    let config = unscoped(&f.module).starts_with("@config/");
+                    let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include)
                     {
-                        s.args.first().map(|a| a.as_str())
-                    }
-                    ("__delattr__", _, SiteKind::Call)
-                        if matches!(direct.as_str(), "delattr" | "builtins.delattr") =>
+                        use std::path::Path;
+                        let directory = Path::new(path).parent().unwrap_or(Path::new(""));
+                        let found = indexed_path(&self.checkout, directory, &s.expr)
+                            .filter(|p| sources.contains(p.as_str()))
+                            .or_else(|| {
+                                if config {
+                                    indexed_path(&self.checkout, Path::new(""), &s.expr)
+                                        .filter(|p| sources.contains(p.as_str()))
+                                } else {
+                                    None
+                                }
+                            });
+                        let Some(source) = found else { continue };
+                        let reason = if s.kind == SiteKind::Include {
+                            format!("{}! embeds {source}", s.args[0])
+                        } else {
+                            format!("configuration names source file {source}")
+                        };
+                        ("unknown", reason)
+                    } else if config
+                        && self.qualified_config_names
+                        && (s.kind == SiteKind::Lookup
+                            || s.kind == SiteKind::Text
+                                && (!s.expr.contains('.')
+                                    || direct != target && !classes.contains(direct.as_str())))
                     {
-                        s.args.first().map(|a| a.as_str())
-                    }
-                    ("__getattr__" | "__getattribute__", _, SiteKind::Read | SiteKind::Call)
-                    | ("__setattr__", _, SiteKind::Write)
-                    | ("__delattr__", _, SiteKind::Delete) => recv,
-                    ("forward", "__call__", SiteKind::Call) if module_call => recv,
-                    ("run", "start", SiteKind::Call) if thread_start => recv,
-                    (_, n, _)
-                        if n == m || self.spellings.get(target).is_some_and(|a| a.contains(n)) =>
+                        continue;
+                    } else if python.in_file(path).is_some() {
+                        let Some((export, operation)) = python.candidate(&s.expr, &direct, s.kind)
+                        else {
+                            continue;
+                        };
+                        kind = operation;
+                        if self
+                            .defs
+                            .get(&direct)
+                            .is_some_and(|(p, _)| p.ends_with(".py"))
+                            && self.binding(f, scope, &s.expr).is_none()
+                            && !matches!(
+                                s.kind,
+                                SiteKind::Text | SiteKind::Lookup | SiteKind::NameInText
+                            )
+                        {
+                            (
+                                "ruled_out",
+                                format!("resolves to Python definition {direct}"),
+                            )
+                        } else {
+                            (
+                                "unknown",
+                                format!(
+                                    "possible {} export {} in Python",
+                                    export.library, export.name
+                                ),
+                            )
+                        }
+                    } else if s.kind == SiteKind::Macro {
+                        let reason = s.args.first().map_or_else(
+                            || "name in unexpanded macro input".to_owned(),
+                            |source| format!("possible callback in #[{source}]"),
+                        );
+                        ("unknown", reason)
+                    } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
+                        ("unknown", "text candidate".into())
+                    } else if unit.kind == "module" && s.kind != SiteKind::NameInText {
+                        if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
+                            continue;
+                        }
+                        let raw = relative(f, path, &s.expr);
+                        if raw != target
+                            && !raw
+                                .strip_prefix(target)
+                                .is_some_and(|tail| tail.starts_with('.'))
+                            && direct != target
+                            && parent(&direct) != target
+                        {
+                            continue;
+                        }
+                        (
+                            "reaches",
+                            if path.ends_with(".rs") {
+                                "Rust import names module"
+                            } else {
+                                "import executes module"
+                            }
+                            .into(),
+                        )
+                    } else if s.kind == SiteKind::Import {
+                        continue;
+                    } else if let Some(table) = indexed.get(&j) {
+                        (
+                            "unknown",
+                            format!("callback registered in mutable table {table}"),
+                        )
+                    } else if s.kind == SiteKind::Call && hooks.contains(direct.as_str()) {
+                        kind = SiteKind::Implicit;
+                        let answer = if self.indirect.hooks[&direct].definite {
+                            "reaches"
+                        } else {
+                            "unknown"
+                        };
+                        (answer, format!("dataclass initializer of {direct}"))
+                    } else if direct == target
+                        || target
+                            .strip_prefix(&direct)
+                            .is_some_and(|tail| tail.starts_with('#'))
                     {
-                        recv
-                    }
-                    ("__call__" | "forward", _, SiteKind::Call)
-                        if callable
-                            && !self.defs.contains_key(&direct)
-                            && path.ends_with(".py") =>
+                        if kind == SiteKind::Alias {
+                            kind = SiteKind::Import;
+                        }
+                        if unit.kind == "class" && kind == SiteKind::Call {
+                            kind = SiteKind::Construct;
+                        }
+                        ("reaches", direct)
+                    } else if is_call_op
+                        && s.kind == SiteKind::Call
+                        && decorated_callables.contains(direct.as_str())
                     {
-                        if let Some(receiver) = recv {
-                            let types = self.types(f, scope, receiver);
-                            if !types.is_empty()
-                                && types.iter().all(|t| self.bound_method(t, last(&s.expr)))
+                        ("reaches", format!("callable decorator on {direct}"))
+                    } else if is_call_op
+                        && s.kind == SiteKind::Call
+                        && metaclass_targets.contains(direct.as_str())
+                    {
+                        kind = SiteKind::Construct;
+                        ("reaches", format!("metaclass construction of {direct}"))
+                    } else if classes.contains(direct.as_str())
+                        && (!ctor || matches!(s.kind, SiteKind::Call | SiteKind::NameInText))
+                    {
+                        if s.kind != SiteKind::NameInText {
+                            kind = if ctor {
+                                SiteKind::Construct
+                            } else if s.kind == SiteKind::Decorate {
+                                SiteKind::Decorate
+                            } else {
+                                SiteKind::Select
+                            };
+                        }
+                        ("reaches", direct)
+                    } else if s.access == Access::Path && self.defs.contains_key(&direct) {
+                        if self
+                            .obligations
+                            .contains_key(&(target.into(), direct.clone()))
+                        {
+                            // Trait::method(receiver) names the declaration. It does
+                            // not select the default body over an implementation.
+                            ("covered", direct)
+                        } else {
+                            ("ruled_out", format!("qualified path resolves to {direct}"))
+                        }
+                    } else if s.access == Access::Method
+                        && unit.kind == "function"
+                        && self
+                            .defs
+                            .get(target)
+                            .is_some_and(|(p, _)| p.ends_with(".rs"))
+                    {
+                        (
+                            "ruled_out",
+                            "Rust method syntax cannot call a free function".into(),
+                        )
+                    } else if s.kind == SiteKind::NameInText {
+                        continue;
+                    } else if select
+                        && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
+                        && self
+                            .types_cached(&mut query_cache, f, scope, &s.expr)
+                            .iter()
+                            .any(|k| classes.contains(k.as_str()))
+                    {
+                        kind = SiteKind::Select;
+                        ("reaches", "concrete value".into())
+                    } else if m == "constructor"
+                        && s.kind == SiteKind::Call
+                        && s.expr == "super"
+                        && !path.ends_with(".py")
+                    {
+                        kind = SiteKind::Construct;
+                        self.super_dispatch(&join(&f.module, parent(scope)), target)
+                    } else if ctor
+                        && s.kind == SiteKind::Call
+                        && let Some((_, bindings)) = self.binding(f, scope, &s.expr)
+                    {
+                        kind = SiteKind::Construct;
+                        let types = self.types_cached(&mut query_cache, f, scope, &s.expr);
+                        if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
+                            continue;
+                        }
+                        // Only filter indirect calls to an ordinary class. A value
+                        // declared as type[Base] might be a subclass with a different
+                        // signature. An explicit class alias is useful evidence even
+                        // when an edit made the call invalid.
+                        if path.ends_with(".py")
+                            && !calls::accepts(unit, s)
+                            && last(&s.expr) != "cls"
+                            && types.iter().all(|t| {
+                                !classes.contains(t.as_str())
+                                    && !matches!(last(bare(t)), "type" | "Type")
+                            })
+                            && classes.iter().all(|c| self.plain_constructor(c))
+                        {
+                            continue;
+                        }
+                        if types.iter().any(|t| {
+                            t == &format!("type[{class}]")
+                                || t == &format!("Type[{class}]")
+                                || s.expr == "cls" && t == class
+                        }) {
+                            ("reaches", "declared class value".into())
+                        } else {
+                            ("unknown", "construction through value".into())
+                        }
+                    } else if ctor
+                        && s.kind == SiteKind::Call
+                        && names.contains(calls::spelling(&s.expr))
+                        && calls::spelling(&s.expr) != m
+                        && !self.defs.contains_key(&direct)
+                    {
+                        kind = SiteKind::Construct;
+                        ("unknown", format!("unresolved constructor {direct}"))
+                    } else if member_target {
+                        let custom = self.idioms.iter().find(|(fun, member, _)| {
+                            member == m && (fun == &direct || fun == unscoped(&direct))
+                        });
+                        let mut operation_call = false;
+                        let operand = match (m, last(&s.expr), s.kind) {
+                            (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
+                                Some(index) => s.args.get(index).map(|a| a.as_str()),
+                                None => recv,
+                            },
+                            (_, _, SiteKind::Call) if closes_argument => {
+                                s.args.first().map(|a| a.as_str())
+                            }
+                            ("__getattribute__" | "__getattr__", _, SiteKind::Call)
+                                if matches!(
+                                    direct.as_str(),
+                                    "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
+                                ) =>
                             {
+                                s.args.first().map(|a| a.as_str())
+                            }
+                            ("__setattr__", _, SiteKind::Call)
+                                if matches!(direct.as_str(), "setattr" | "builtins.setattr") =>
+                            {
+                                s.args.first().map(|a| a.as_str())
+                            }
+                            ("__delattr__", _, SiteKind::Call)
+                                if matches!(direct.as_str(), "delattr" | "builtins.delattr") =>
+                            {
+                                s.args.first().map(|a| a.as_str())
+                            }
+                            ("__getattr__" | "__getattribute__", _, SiteKind::Read | SiteKind::Call)
+                            | ("__setattr__", _, SiteKind::Write)
+                            | ("__delattr__", _, SiteKind::Delete) => recv,
+                            ("forward", "__call__", SiteKind::Call) if module_call => recv,
+                            ("run", "start", SiteKind::Call) if thread_start => recv,
+                            (_, n, _)
+                                if n == m
+                                    || self.spellings.get(target).is_some_and(|a| a.contains(n)) =>
+                            {
+                                recv
+                            }
+                            ("__call__" | "forward", _, SiteKind::Call)
+                                if callable
+                                    && !self.defs.contains_key(&direct)
+                                    && path.ends_with(".py") =>
+                            {
+                                operation_call = true;
+                                Some(s.expr.as_str())
+                            }
+                            _ => continue,
+                        };
+                        let Some(x) = operand else {
+                            continue;
+                        };
+                        // Under the Operation rule, `__call__` (and PyTorch `model(x)`) only matches
+                        // calls whose callee resolves to a known type (target class, subclass, bound
+                        // named protocol, or sibling Module). Skip untyped anonymous `fn(...)` calls.
+                        if operation_call {
+                            let cached = self.types_cached(&mut query_cache, f, scope, x);
+                            let relevant = cached.iter().any(|t| {
+                                if !self.bases.contains_key(t) {
+                                    return false;
+                                }
+                                let ans = self.dispatch(t, target).0;
+                                matches!(ans, "reaches" | "covered")
+                                    || (module_call
+                                        && self.ancestors(t).iter().any(|b| self.torch_module(b)))
+                            });
+                            if !relevant {
                                 continue;
                             }
                         }
-                        Some(s.expr.as_str())
-                    }
-                    _ => continue,
-                };
-                let Some(x) = operand else {
-                    continue;
-                };
-                let evidence = self.evidence(f, scope, x);
-                let types = evidence.types;
-                claims = evidence.claims;
-                origins = evidence.origins;
-                let mut best = ("unknown", "no receiver information".into());
-                let mut first = true;
-                for t in types {
-                    let result = if module_call
-                        && last(&s.expr) != "forward"
-                        && self
-                            .member(&t, "__call__")
-                            .is_some_and(|d| !self.torch_module(parent(&d)))
-                    {
-                        (
-                            "unknown",
-                            "override of Module.__call__ may bypass forward".into(),
-                        )
-                    } else if last(&s.expr) != m
-                        && self
-                            .spellings
-                            .get(target)
-                            .is_some_and(|a| a.contains(last(&s.expr)))
-                    {
-                        match self.member(&t, last(&s.expr)) {
-                            Some(id) if id == target => {
-                                ("reaches", format!("member alias of {id}"))
+                        let evidence = self.evidence(f, scope, x);
+                        let types = evidence.types;
+                        claims = evidence.claims;
+                        origins = evidence.origins;
+                        let mut best = ("unknown", "no receiver information".into());
+                        let mut first = true;
+                        for t in types {
+                            let result = if module_call
+                                && last(&s.expr) != "forward"
+                                && self
+                                    .member(&t, "__call__")
+                                    .is_some_and(|d| !self.torch_module(parent(&d)))
+                            {
+                                (
+                                    "unknown",
+                                    "override of Module.__call__ may bypass forward".into(),
+                                )
+                            } else if last(&s.expr) != m
+                                && self
+                                    .spellings
+                                    .get(target)
+                                    .is_some_and(|a| a.contains(last(&s.expr)))
+                            {
+                                match self.member(&t, last(&s.expr)) {
+                                    Some(id) if id == target => {
+                                        ("reaches", format!("member alias of {id}"))
+                                    }
+                                    _ => ("unknown", "ambiguous member alias".into()),
+                                }
+                            } else {
+                                self.dispatch(&t, target)
+                            };
+                            if first || rank(result.0) > rank(best.0) {
+                                best = result;
                             }
-                            _ => ("unknown", "ambiguous member alias".into()),
+                            first = false;
                         }
-                    } else {
-                        self.dispatch(&t, target)
-                    };
-                    if first || rank(result.0) > rank(best.0) {
-                        best = result;
-                    }
-                    first = false;
-                }
-                if best.0 == "unknown"
-                    && let Some(hint) = hints
-                        .iter()
-                        .find(|h| h["path"] == *path && h["start"] == s.start)
-                    && let Some(ty) = hint["receiver_type"].as_str()
-                {
-                    let k = self.resolve(f, scope, ty);
-                    if self.bases.contains_key(&k) {
-                        best = self.dispatch(&k, target);
-                        inferred = Some(k);
-                    }
-                }
-                if matches!(best.0, "covered" | "via_declaration")
-                    && let Some(guards) = f.facts.guards.get(&(s.owner, x.to_string()))
-                {
-                    for guard in guards {
-                        let narrowed = self.resolve(f, scope, guard);
-                        if narrowed == class || self.member(&narrowed, m).as_deref() == Some(target)
+                        if best.0 == "covered"
+                            && let Some(guards) = f.facts.guards.get(&(s.owner, x.to_string()))
                         {
-                            best = ("reaches", "concrete type guard".into());
-                            break;
-                        } else if !self.bases.contains_key(&narrowed) {
-                            best = ("unknown", "unresolved type guard".into());
+                            for guard in guards {
+                                let narrowed = self.resolve(f, scope, guard);
+                                if narrowed == class
+                                    || self.member(&narrowed, m).as_deref() == Some(target)
+                                {
+                                    best = ("reaches", "concrete type guard".into());
+                                    break;
+                                } else if !self.bases.contains_key(&narrowed) {
+                                    best = ("unknown", "unresolved type guard".into());
+                                }
+                            }
                         }
-                    }
-                }
-                if matches!(x, "super()" | "super") {
-                    best = self.super_dispatch(&join(&f.module, parent(scope)), target);
-                }
-                best
-            } else if self.defs.contains_key(&direct) && self.binding(f, scope, &s.expr).is_none() {
-                ("ruled_out", format!("resolves to {direct}"))
-            } else {
-                // A parameter called `run` could hold the target function.
-                // Its *value type*, when concrete, can tell us otherwise.
-                let concrete = if unit.kind == "function"
-                    && unit.decorators.is_empty()
-                    && path.ends_with(".py")
-                    && self
-                        .defs
-                        .get(target)
-                        .is_some_and(|(p, _)| p.ends_with(".py"))
-                    && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
-                {
-                    let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
-                    claims = evidence.claims;
-                    origins = evidence.origins;
-                    !evidence.types.is_empty()
-                        && evidence.types.iter().all(|ty| match recv {
-                            Some(_) => self.bound_method(ty, last(&s.expr)),
-                            None => self.python_instance(ty),
-                        })
-                } else {
-                    false
-                };
-                if concrete {
-                    (
-                        "ruled_out",
-                        if recv.is_some() {
-                            "receiver selects a bound method"
+                        if matches!(x, "super()" | "super") {
+                            best = self.super_dispatch(&join(&f.module, parent(scope)), target);
+                        }
+                        best
+                    } else if self.defs.contains_key(&direct)
+                        && self.binding(f, scope, &s.expr).is_none()
+                    {
+                        ("ruled_out", format!("resolves to {direct}"))
+                    } else {
+                        // A parameter called `run` could hold the target function.
+                        // Its *value type*, when concrete, can tell us otherwise.
+                        let concrete = if unit.kind == "function"
+                            && unit.decorators.is_empty()
+                            && path.ends_with(".py")
+                            && self
+                                .defs
+                                .get(target)
+                                .is_some_and(|(p, _)| p.ends_with(".py"))
+                            && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
+                        {
+                            let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
+                            claims = evidence.claims;
+                            origins = evidence.origins;
+                            !evidence.types.is_empty()
+                                && evidence.types.iter().all(|ty| match recv {
+                                    Some(_) => self.bound_method(ty, last(&s.expr)),
+                                    None => self.python_instance(ty),
+                                })
                         } else {
-                            "local value has an instance type incompatible with a free function"
+                            false
+                        };
+                        if concrete {
+                            (
+                                "ruled_out",
+                                if recv.is_some() {
+                                    "receiver selects a bound method"
+                                } else {
+                                    "local value has an instance type incompatible with a free function"
+                                }
+                                .into(),
+                            )
+                        } else {
+                            (
+                                "unknown",
+                                format!("cannot establish destination of {}", s.expr),
+                            )
                         }
-                        .into(),
-                    )
-                } else {
-                    (
-                        "unknown",
-                        format!("cannot establish destination of {}", s.expr),
-                    )
+                    };
+                    let (answer, reason) =
+                        if present.is_none() && matches!(answer, "covered" | "reaches") {
+                            (
+                                "unknown",
+                                "target exists only in the comparison view".into(),
+                            )
+                        } else {
+                            (answer, reason)
+                        };
+                    let mut row = self.location(path, s);
+                    row["target"] = json!(target);
+                    row["kind"] = json!(kind);
+                    row["answer"] = json!(answer);
+                    row["reason"] = json!(reason);
+                    row["expression"] = json!(s.expr);
+                    if !claims.is_empty() {
+                        row["claim"] = claims[0].clone();
+                        row["claims"] = json!(claims);
+                    }
+                    if answer == "unknown" && !origins.is_empty() {
+                        row["origins"] = json!(origins);
+                    }
+                    if answer == "covered" {
+                        row["declaration"] = json!(reason);
+                    }
+                    if !s.args.is_empty()
+                        && matches!(
+                            s.kind,
+                            SiteKind::NameInText | SiteKind::Lookup | SiteKind::SourcePath
+                        )
+                    {
+                        row["key_path"] = json!(s.args[0]);
+                        row["arguments"] = json!(s.args[1..]);
+                        row["owner"] = json!({"path":path,"key_path":s.args[0]});
+                    }
+                    file_out.push(row);
                 }
-            };
-            let (answer, reason) = if present.is_none() && matches!(answer, "covered" | "reaches") {
-                (
-                    "unknown",
-                    "target exists only in the comparison view".into(),
-                )
-            } else {
-                (answer, reason)
-            };
-            let mut row = self.location(path, s);
-            row["target"] = json!(target);
-            row["kind"] = json!(kind);
-            if answer == "via_declaration" {
-                row["answer"] = json!("unknown");
-                row["review"] = json!(false);
-                row["declaration"] = json!(reason);
-                row["reason"] = json!(format!("relies on {reason} with no binding to {target}"));
-            } else {
-                row["answer"] = json!(answer);
-                row["reason"] = json!(reason);
-            }
-            row["expression"] = json!(s.expr);
-            if let Some(ty) = inferred {
-                row["type_hint"] = json!(ty);
-            }
-            if !claims.is_empty() {
-                row["claim"] = claims[0].clone();
-                row["claims"] = json!(claims);
-            }
-            if answer == "unknown" && !origins.is_empty() {
-                row["origins"] = json!(origins);
-            }
-            if answer == "covered" {
-                row["declaration"] = json!(reason);
-            }
-            if !s.args.is_empty()
-                && matches!(
-                    s.kind,
-                    SiteKind::NameInText | SiteKind::Lookup | SiteKind::SourcePath
-                )
-            {
-                row["key_path"] = json!(s.args[0]);
-                row["arguments"] = json!(s.args[1..]);
-                row["owner"] = json!({"path":path,"key_path":s.args[0]});
-            }
-            out.push(row);
-        }
-        if member_target && present.is_some() {
-            self.uncertain_inputs(target, &mut out);
+                file_out
+            })
+            .collect();
+        for rows in per_file {
+            out.extend(rows);
         }
         if select {
             for ((implementation, decl), witnesses) in self.obligations.iter() {
@@ -2147,47 +2372,6 @@ impl View {
             }
         }
         out
-    }
-    /// Point reviewers at values of unknown type supplied to a contract.
-    /// One such expression can feed many typed consumers. Report it once
-    /// per target and role, even when the value passed through other roles.
-    ///
-    /// Args:
-    /// - `target`: Method whose changed behavior could affect a hand-over.
-    /// - `out`: Impact rows to extend with uncertain hand-overs in review scope.
-    fn uncertain_inputs(&self, target: &str, out: &mut Vec<Value>) {
-        let m = last(target);
-        for (role, origins) in self.unresolved.iter() {
-            let decl = if matches!(
-                role.as_str(),
-                "typing.Callable" | "collections.abc.Callable"
-            ) && m == "__call__"
-            {
-                join(role, m)
-            } else if let Some(id) = self.corresponding(role, target) {
-                id
-            } else {
-                continue;
-            };
-            if decl == target {
-                continue;
-            }
-            for origin in origins {
-                let Witness::Transfer { file, site } = origin else {
-                    continue;
-                };
-                if !self.files[&self.paths[*file]].review {
-                    continue;
-                }
-                let mut row = self.transfer_location(*file, *site);
-                row["target"] = json!(target);
-                row["kind"] = json!(SiteKind::HandOver);
-                row["answer"] = json!("unknown");
-                row["declaration"] = json!(decl);
-                row["reason"] = json!(format!("unresolved value supplied for {decl}"));
-                out.push(row);
-            }
-        }
     }
     /// Find definitions to read when reviewing a caller. An explicit module
     /// path never dispatches on a same-named value. Indirect dispatch can be missing.
@@ -2371,14 +2555,12 @@ fn linearize(
 /// - `s`: One site's answer for a single possible receiver.
 ///
 /// Returns:
-/// A priority from 4 to 0. A caller that only relies on a structural
-/// declaration ranks below a witnessed use and above a proven exclusion.
+/// A priority from 3 to 0 (`reaches > unknown > covered > ruled_out`).
 fn rank(s: &str) -> u8 {
     match s {
-        "reaches" => 4,
-        "unknown" => 3,
-        "covered" => 2,
-        "via_declaration" => 1,
+        "reaches" => 3,
+        "unknown" => 2,
+        "covered" => 1,
         _ => 0,
     }
 }

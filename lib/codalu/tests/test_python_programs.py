@@ -412,7 +412,7 @@ def preview(n: int, style: Decimal): return style(n)
         )
 
     def test_automatic_functor_selectors(self):
-        """An undocumented callable contract requires reviewing who chose the callback."""
+        """A callable class is an Operation: report selectors and typed calls, not anonymous Callable."""
         files = {
             "worker.py": """from collections.abc import Callable
 class Format:
@@ -429,8 +429,7 @@ def execute(style: Format): return style(0)
         }
         target = "worker.Format.__call__"
         result = self.edit(files, "worker.py", "str(value)", "hex(value)", target)
-        self.assertIn((target, "collections.abc.Callable.__call__"), result.obligations())
-        self.assertEqual(result.answers(target, expression="fn"), {"worker.apply": "covered"})
+        self.assertEqual(result.sites(target, expression="fn"), [])
         self.assertEqual(
             result.answers(target, expression="style", kind="call"), {"app.execute": "reaches"}
         )
@@ -491,13 +490,18 @@ def render(value: int):
             self.assertEqual(
                 result.answers(target, expression="style", old=old), {"app.render": "covered"}
             )
-            (change,) = result.diff["removed_obligations" if old else "added_obligations"]
+            compat = [
+                o
+                for o in result.diff["removed_obligations" if old else "added_obligations"]
+                if o["check"] == "compatibility"
+            ]
+            (change,) = compat
             self.assertEqual(
                 (change["implementation"], change["declaration"]), (target, "api.Label.__call__")
             )
 
-    def test_functor_protocol_unknown_argument(self):
-        """Removing an untyped provider still leaves the callback open to other callers."""
+    def test_functor_protocol_structural_match(self):
+        """A callable class matching a named Protocol gets a potential match covering protocol calls."""
         files = {
             "app.py": """from typing import Any, Protocol
 class Check(Protocol):
@@ -511,11 +515,11 @@ def configured(validator: Any): return filter_name(validator)
         target = "app.Valid.__call__"
         result = self.edit(files, "app.py", "return filter_name(validator)", "return False", target)
         self.assertEqual(
-            result.answers(target, old=True, expression="check"), {"app.filter_name": "unknown"}
+            result.answers(target, old=True, expression="check"), {"app.filter_name": "covered"}
         )
-        self.assertEqual(result.answers(target, expression="check"), {"app.filter_name": "unknown"})
+        self.assertEqual(result.answers(target, expression="check"), {"app.filter_name": "covered"})
         for old in (True, False):
-            self.assertNotIn((target, "app.Check.__call__"), result.obligations(old=old))
+            self.assertIn((target, "app.Check.__call__"), result.obligations(old=old))
 
     def test_bound_method_as_callback(self):
         """Selecting a bound method on a base still relies on the base's promise."""
@@ -603,10 +607,16 @@ async def batch(raw: bytes): return await Pipeline(Decode()).run(raw)
         target = "jobs.Decode.__call__"
         result = self.edit(files, "jobs.py", "data.decode()", "data.hex()", target)
         self.assertEqual(
-            result.answers(target, expression="self.decoder"), {"jobs.Pipeline.run": "reaches"}
+            result.answers(target, expression="self.decoder", kind="call"),
+            {"jobs.Pipeline.run": "reaches"},
         )
-        self.assertEqual(result.answers(target, expression="decoder"), {"app.probe": "reaches"})
-        self.assertFalse(result.sites(target, owner="app.batch", answer="reaches"))
+        self.assertEqual(
+            result.answers(target, expression="decoder", kind="call"), {"app.probe": "reaches"}
+        )
+        self.assertEqual(
+            {s["owner"] for s in result.sites(target, kind="select")},
+            {"jobs.Pipeline.__init__", "app.batch"},
+        )
 
     def test_awaited_callback_factory(self):
         """Look up a callback in the async factory's module before invoking it."""
@@ -630,8 +640,8 @@ async def inspect(raw):
         target = "jobs.Decode.__call__"
         result = self.edit(files, "jobs.py", "raw.decode()", "raw.decode('utf-16')", target)
         self.assertEqual(
-            result.answers(target, expression="convert"),
-            {"app.decode": "reaches", "app.inspect": "ruled_out"},
+            result.answers(target, expression="convert", kind="call"),
+            {"app.decode": "reaches"},
         )
 
     def test_async_generator_element(self):
@@ -867,10 +877,10 @@ def keep(n: int): return accept(Positive(), n)
         target = "app.Positive.__call__"
         result = self.edit(files, "app.py", "n > 0", "n >= 0", target)
         self.assertIn((target, "engine.Check.__call__"), result.obligations())
-        self.assertEqual(result.answers(target, expression="check"), {"engine.accept": "unknown"})
+        self.assertIn("app.keep", result.answers(target, kind="select"))
 
     def test_different_keyword_does_not_supply_a_callback(self):
-        """A value passed by a different keyword can't supply an optional protocol slot."""
+        """A value passed by a different keyword stays potential until passed to the protocol slot."""
         files = {
             "engine.py": """from typing import Protocol
 class Render(Protocol):
@@ -886,12 +896,14 @@ def initialize(): return configure(debug=Plain())
         }
         target = "app.Plain.label"
         result = self.edit(files, "app.py", "debug=Plain()", "render=Plain()", target)
-        self.assertNotIn((target, "engine.Render.label"), result.obligations(old=True))
-        self.assertIn((target, "engine.Render.label"), result.obligations())
-        self.assertEqual(
-            result.answers(target, old=True, expression="render.label"),
-            {"engine.configure": "unknown"},
-        )
-        self.assertEqual(
-            result.answers(target, expression="render.label"), {"engine.configure": "covered"}
-        )
+        for old, expected_check in [(True, "potential"), (False, "compatibility")]:
+            (ob,) = [
+                o
+                for o in result.bindings[old]["obligations"]
+                if (o["implementation"], o["declaration"]) == (target, "engine.Render.label")
+            ]
+            self.assertEqual(ob["check"], expected_check)
+            self.assertEqual(
+                result.answers(target, old=old, expression="render.label"),
+                {"engine.configure": "covered"},
+            )

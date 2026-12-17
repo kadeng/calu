@@ -8,7 +8,7 @@
 //! Module specifiers are linked only after the worker knows which files exist.
 //! All positions here refer to the same decoded source buffer.
 
-use codalu_core::{Facts, LintKind, Scope, SiteKind, Unit, join};
+use codalu_core::{CallShape, Facts, LintKind, Scope, SiteKind, Unit, join};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -293,6 +293,21 @@ impl<'s> Collector<'s> {
             }
         }
         if let Some(i) = id {
+            let min_pos = params
+                .items
+                .iter()
+                .filter(|p| !p.optional && p.initializer.is_none())
+                .count() as u32;
+            self.f.units[i].call_shape = Some(CallShape {
+                min_pos,
+                // JavaScript ignores extra trailing arguments, so an implementation
+                // taking fewer parameters still satisfies a wider interface method.
+                max_pos: None,
+                kw_names: vec![],
+                kw_only_names: vec![],
+                required_kw: vec![],
+                has_kwargs: true,
+            });
             if let Some(ret) = returns {
                 self.f.units[i].returns = self.src(ret.type_annotation.span()).into();
             } else {
@@ -940,9 +955,6 @@ impl<'a> Visit<'a> for Collector<'_> {
         } else {
             self.name(dest)
         };
-        if dest.contains('.') || self.f.types.contains_key(&key) {
-            self.site(x.span, SiteKind::Store, src, vec![dest.into()]);
-        }
         self.f.bind(key, format!("={}\0{src}", self.name("")));
         let old = self.access.replace((
             x.left.span(),

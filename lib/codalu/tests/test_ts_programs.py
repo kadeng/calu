@@ -290,10 +290,10 @@ export function release(b: Buffer) { finish(b) }
         for p in providers:
             self.assert_calls(review, p, [("ports.finish", "unknown")], old=True)
             self.assert_calls(review, p, [("ports.finish", "covered")])
-        self.assert_calls(review, "devices.Idle.flush", [("ports.finish", "unknown")])
+        self.assert_calls(review, "devices.Idle.flush", [("ports.finish", "covered")])
 
     def test_unknown_hand_over(self):
-        """An any-valued witness prevents excluding unrelated-looking providers."""
+        """A structural match starts as potential and upgrades to compatibility on direct hand-over."""
         source = """interface Port { send(): void }
 class Pipe { send() {} }
 function submit(p: Port) { p.send() }
@@ -304,10 +304,11 @@ function fromPlugin(v: any) { submit(v) }
             {"net.ts": source.replace("submit(v)", "submit(new Pipe())")},
             ["net.Pipe.send"],
         )
-        self.assert_calls(review, "net.Pipe.send", [("net.submit", "unknown")], old=True)
+        self.assert_calls(review, "net.Pipe.send", [("net.submit", "covered")], old=True)
         self.assert_calls(review, "net.Pipe.send", [("net.submit", "covered")])
-        self.assertNotIn(("net.Pipe.send", "net.Port.send"), review.obligations(old=True))
-        self.assertIn(("net.Pipe.send", "net.Port.send"), review.obligations())
+        for old, expected_check in [(True, "potential"), (False, "compatibility")]:
+            (ob,) = review.bindings[old]["obligations"]
+            self.assertEqual(ob["check"], expected_check)
 
     def test_one_witness_survives(self):
         """A hand-over in another file keeps the obligation after one call is deleted."""
@@ -348,7 +349,9 @@ function show() { draw(new Canvas()) }
             [(target, "view.Renderer.paint")],
         )
         self.assert_calls(review, target, [("view.draw", "covered")], old=True)
-        self.assert_calls(review, target, [("view.draw", "unknown")])
+        self.assert_calls(review, target, [("view.draw", "covered")])
+        (after_ob,) = review.bindings[False]["obligations"]
+        self.assertEqual(after_ob["check"], "potential")
 
     def test_class_implements_via_inherited_method(self):
         """A derived class can promise an interface using a method inherited unchanged."""

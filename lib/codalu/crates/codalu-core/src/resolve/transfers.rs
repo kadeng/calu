@@ -6,11 +6,10 @@
 //! an unrelated class supplies no evidence by itself.
 
 use super::indirect;
+use super::protocols::Roles;
 use super::{File, Map, Set, Site, SiteKind, View, Witness, bare, last, parent, types};
 use rayon::prelude::*;
 
-/// Qualified protocol or callable type to the member names its providers owe.
-pub(super) type Roles = Map<String, Set<String>>;
 /// Function ID to (parameter position, parameter name, resolved slot type) entries.
 type Slots = Map<String, Vec<(usize, String, String)>>;
 
@@ -185,7 +184,7 @@ impl View {
     }
 
     /// Find which argument expressions may supply which declared contracts.
-    /// Consider constructors, bound calls and common container mutators.
+    /// Consider direct calls, constructors and bound methods.
     /// Named arguments take precedence. Spreads aren't unpacked.
     ///
     /// Args:
@@ -226,20 +225,6 @@ impl View {
                 if let Some(method) = self.member(&class, m) {
                     calls.push((method.clone(), bound_offset(self, &method)));
                 }
-                if matches!(m, "append" | "add" | "push" | "insert" | "extend" | "set")
-                    && types::generic(&class).is_some()
-                {
-                    let start = usize::from(matches!(m, "insert" | "set"));
-                    for arg in site.args.iter().skip(start) {
-                        if m == "extend" {
-                            pairs.push((class.clone(), arg.as_str()));
-                        } else {
-                            for slot in types::element(&class, None, true) {
-                                pairs.push((slot, arg.as_str()));
-                            }
-                        }
-                    }
-                }
             }
         }
         for (id, skip) in calls {
@@ -266,18 +251,23 @@ impl View {
         pairs
     }
 
-    /// Find places where a project chooses a value for a structural contract.
+    /// Find direct typed hand-overs where project code passes a concrete value to a named protocol.
     /// Forwarding a value already typed as that role doesn't select a provider.
     /// Scan project code in parallel, omitting external declarations and Rust
     /// impls. Retain the spelling filters needed to validate later refreshes.
     /// Report the first location where a budget limited the search in each file.
     ///
     /// Args:
-    /// - `roles`: Indexed structural contracts and the members each requires.
+    /// - `roles`: Indexed named protocols and the members each requires.
     ///
     /// Returns:
     /// Provider, role and witness triples in file and site order.
     pub(super) fn transfers(&mut self, roles: &Roles) -> Vec<(String, String, Witness)> {
+        if roles.is_empty() {
+            self.transfer_names.clear();
+            self.role_names.clear();
+            return vec![];
+        }
         let mut names = Set::new();
         for role in roles.keys() {
             names.insert(last(role).to_owned());
@@ -298,10 +288,7 @@ impl View {
             }
         }
         let slots = self.parameter_slots(&names);
-        let mut calls: Set<String> = ["append", "push", "add", "extend", "insert", "set"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let mut calls: Set<String> = Set::new();
         for id in slots.keys() {
             let function = match last(id) {
                 "__init__" | "__new__" | "constructor" => parent(id),
@@ -342,16 +329,6 @@ impl View {
                         SiteKind::Assign | SiteKind::Return if mentions(&s.args[0], &names) => self
                             .declared(f, scope, &s.args[0])
                             .into_iter()
-                            .map(|ty| (ty, s.expr.as_str()))
-                            .collect(),
-                        SiteKind::Store => self
-                            .types(f, scope, &s.args[0])
-                            .into_iter()
-                            .filter(|ty| {
-                                ty.contains(types::BUDGET)
-                                    || roles.contains_key(bare(ty))
-                                    || mentions(ty, &names)
-                            })
                             .map(|ty| (ty, s.expr.as_str()))
                             .collect(),
                         SiteKind::Call

@@ -12,6 +12,14 @@
 use super::{File, View, bare, join, last, parent};
 use crate::Unit;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// Per-query cache for memoizing repeated expression type lookups within one `impact` call.
+#[derive(Default)]
+pub(super) struct QueryCache {
+    /// Cached `(file_ptr, scope, expression)` to candidate types.
+    types: HashMap<(usize, String, String), Vec<String>>,
+}
 
 /// Unknown type, kept alongside any known alternatives.
 const UNKNOWN: &str = "?";
@@ -178,7 +186,9 @@ struct Lookup<'a> {
     // Borrow the keys in this snapshot's immutable binding tables. A value
     // like `rest = rest.strip()` can re-enter its own union of assignments.
     active: Vec<&'a String>,
+    cycled: bool,
     evidence: Option<&'a mut Evidence>,
+    cache: Option<&'a mut QueryCache>,
 }
 
 impl<'a> Lookup<'a> {
@@ -288,6 +298,43 @@ impl<'a> Lookup<'a> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
         }
+        let cache_key = self.cache.is_some().then(|| {
+            (
+                std::ptr::from_ref(f) as usize,
+                scope.to_owned(),
+                expr.to_owned(),
+            )
+        });
+        if let (Some(key), Some(cache)) = (&cache_key, &self.cache)
+            && let Some(hit) = cache.types.get(key)
+        {
+            return hit.clone();
+        }
+        let prev_cycled = self.cycled;
+        self.cycled = false;
+        let result = self.infer_uncached(f, scope, expr, depth);
+        let hit_cycle = self.cycled;
+        self.cycled |= prev_cycled;
+        if let (Some(key), Some(cache)) = (cache_key, &mut self.cache)
+            && !hit_cycle
+            && (depth == 0 || !result.iter().any(|t| t == BUDGET))
+        {
+            cache.types.insert(key, result.clone());
+        }
+        result
+    }
+
+    /// Perform one uncached step of expression type estimation.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: Local scope for unqualified names.
+    /// - `expr`: Source or normalized expression.
+    /// - `depth`: Current depth, initially zero.
+    ///
+    /// Returns:
+    /// Candidate types, possibly unknown or budget-limited.
+    fn infer_uncached(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         self.remaining -= 1;
         let text = ungroup(expr.trim()).trim_end_matches(['?', '!']);
         let e = text.strip_prefix("new ").unwrap_or(text).trim();
@@ -336,6 +383,7 @@ impl<'a> Lookup<'a> {
         }
         if let Some((key, values)) = self.view.binding(f, scope, e) {
             if self.active.iter().any(|&k| std::ptr::eq(k, key)) {
+                self.cycled = true;
                 self.origin(f, key, "recursive value assignment", None);
                 return unknown();
             }
@@ -437,6 +485,28 @@ impl<'a> Lookup<'a> {
         if self.view.defs.contains_key(&resolved) {
             return self.result(&resolved, call.is_some(), depth);
         }
+        // Resolve an imported module global or class attribute (e.g. `from app.ui import console`).
+        if let Some((path, i)) = self.view.defs.get(parent(&resolved)) {
+            let declaring = &self.view.files[path];
+            let decl_scope = &declaring.facts.units[*i].name;
+            let var_name = last(&resolved);
+            let var_key = join(decl_scope, var_name);
+            if declaring.facts.types.contains_key(&var_key) {
+                let candidate_types = self.infer(declaring, decl_scope, var_name, depth + 1);
+                if call.is_none() {
+                    return candidate_types;
+                }
+                let mut out = vec![];
+                for k in candidate_types {
+                    if let Some(method) = self.view.member(&k, "__call__") {
+                        out.extend(self.result(&method, true, depth + 1));
+                    } else {
+                        out.push(UNKNOWN.into());
+                    }
+                }
+                return out;
+            }
+        }
         if let Some((_, args)) = call
             && matches!(
                 self.view.library_name(&resolved),
@@ -510,8 +580,8 @@ impl<'a> Lookup<'a> {
                         _ => UNKNOWN.into(),
                     });
                 } else {
-                    let field = self.view.ancestors(&k).into_iter().find_map(|owner| {
-                        let (path, i) = self.view.defs.get(&owner)?;
+                    let field = self.view.ancestors(&k).iter().find_map(|owner| {
+                        let (path, i) = self.view.defs.get(owner)?;
                         let file = &self.view.files[path];
                         let class = &file.facts.units[*i].name;
                         file.facts
@@ -679,7 +749,9 @@ impl View {
             view: self,
             remaining: 128,
             active: Vec::new(),
+            cycled: false,
             evidence: None,
+            cache: None,
         }
         .annotation(f, scope, ty, 0)
     }
@@ -698,7 +770,38 @@ impl View {
             view: self,
             remaining: 128,
             active: Vec::new(),
+            cycled: false,
             evidence: None,
+            cache: None,
+        };
+        lookup.infer(f, scope, expr, 0)
+    }
+
+    /// Find types for a use, reusing any earlier answer from this query's cache
+    /// at every recursive step.
+    ///
+    /// Args:
+    /// - `cache`: Per-query memoization table.
+    /// - `f`: File containing the use.
+    /// - `scope`: Local scope where lookup starts.
+    /// - `expr`: Expression or deferred value spelling.
+    ///
+    /// Returns:
+    /// Possible receiver types from cache or a fresh lookup budget.
+    pub(super) fn types_cached(
+        &self,
+        cache: &mut QueryCache,
+        f: &File,
+        scope: &str,
+        expr: &str,
+    ) -> Vec<String> {
+        let mut lookup = Lookup {
+            view: self,
+            remaining: 128,
+            active: Vec::new(),
+            cycled: false,
+            evidence: None,
+            cache: Some(cache),
         };
         lookup.infer(f, scope, expr, 0)
     }
@@ -718,7 +821,9 @@ impl View {
             view: self,
             remaining: 128,
             active: Vec::new(),
+            cycled: false,
             evidence: Some(&mut info),
+            cache: None,
         };
         info.types = lookup.infer(f, scope, expr, 0);
         info

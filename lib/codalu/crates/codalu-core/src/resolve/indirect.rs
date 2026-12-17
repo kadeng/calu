@@ -182,14 +182,14 @@ pub(super) fn dataclass(view: &View, class: &str) -> Option<Dataclass> {
 /// Returns:
 /// The generating class and its options, or None for a custom or unknown initializer.
 pub(super) fn generated_initializer(view: &View, class: &str) -> Option<(String, Dataclass)> {
-    for base in view.ancestors(class) {
-        if view.defs.contains_key(&join(&base, "__init__")) {
+    for base in view.ancestors(class).iter() {
+        if view.defs.contains_key(&join(base, "__init__")) {
             return None;
         }
-        if let Some(options) = dataclass(view, &base)
+        if let Some(options) = dataclass(view, base)
             && options.init
         {
-            return Some((base, options));
+            return Some((base.clone(), options));
         }
     }
     None
