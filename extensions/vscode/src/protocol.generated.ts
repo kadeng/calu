@@ -477,12 +477,17 @@ export interface ConversationSettingsInfo {
  * Before/after content of a file edit, for a diff view.
  *
  * Sent when the edit is checked, which may be before the matching `tool.use` event arrives.
+ * Also sent for a file a shell command changed, when the edit checkers get that change
+ * (`origin` "command"): then `tool_use_id` is the command's, and one command may send one
+ * event per file it changed, so a client keys these by `tool_use_id` and `path`.
  */
 export interface EditDiff {
   after: string;
   agent_id?: string | null;
   before: string;
+  checkout?: string | null;
   end_line?: number | null;
+  origin?: "edit" | "command";
   path: string;
   seq?: number;
   start_line?: number | null;
@@ -616,6 +621,24 @@ export interface RecordedEvent {
 export interface FileLink {
   path: string;
   raw: string;
+}
+/**
+ * A file a tool call read, and which of its lines (requirement 110, spectator mode).
+ *
+ * Sent after the call's result, when it did not fail: for the `Read` tool, and for a shell
+ * command that prints a file or a part of it (`calu.file_reads`: `sed -n`, `head`, `tail`,
+ * `awk 'NR...'`, `cat`, `nl` and the like, also after `cd`). The lines come from the
+ * call's arguments, so they are a good guess, not a measurement. One call may send one
+ * event per file.
+ */
+export interface FileRead {
+  agent_id?: string | null;
+  checkout?: string | null;
+  end_line?: number | null;
+  path: string;
+  seq?: number;
+  start_line?: number;
+  tool_use_id: string;
 }
 /**
  * `files.user_edit`: the user is about to write these files through an editor.
@@ -776,6 +799,15 @@ export interface HonestyReviewResult {
   needs_person?: boolean;
   problem?: string;
   ran: boolean;
+}
+/**
+ * Result of `honesty.review.stop`: how many honesty reviews in flight were stopped.
+ *
+ * A stopped review leaves its files unreviewed. Afterwards calu starts no review of that
+ * checkout by itself until a person asks for one with `honesty.review`.
+ */
+export interface HonestyReviewStopResult {
+  stopped: number;
 }
 /**
  * `honesty.trust`: certify a commit, or one file's present content, as honest.
@@ -1449,6 +1481,18 @@ export interface SideAskResult {
   answer: string;
 }
 /**
+ * `spectator.hold`: hold or release the session's approved checked calls for a spectator.
+ *
+ * The VSCode extension's spectator mode (requirement 110) shows the agents' diffs one after
+ * the other. When too many wait to be shown, it holds the session: an approved tool call
+ * that needed a check then waits after the user's pause, until no client holds any more,
+ * the client disconnects, or the PreToolUse hook's time is used up (`calu.spectator`).
+ * Each connection holds at most once; `held: false` releases its hold. Result: `{}`.
+ */
+export interface SpectatorHoldParams {
+  held: boolean;
+}
+/**
  * `statusbar.set`: switch the session's status bar on or off, or change it.
  *
  * The status bar is a side question (`side.ask`) that the session asks on a schedule, with a
@@ -1648,6 +1692,7 @@ export interface RequestParams {
   'honesty.graph': EmptyParams;
   'honesty.mark': HonestyMarkParams;
   'honesty.review': EmptyParams;
+  'honesty.review.stop': EmptyParams;
   'honesty.trust': HonestyTrustParams;
   'human_diffs.add': HumanDiffAddParams;
   'initialize': InitializeParams;
@@ -1661,6 +1706,7 @@ export interface RequestParams {
   'session.stop': EmptyParams;
   'shutdown': EmptyParams;
   'side.ask': SideAskParams;
+  'spectator.hold': SpectatorHoldParams;
   'state.get': EmptyParams;
   'statusbar.set': StatusbarSetParams;
   'usage.get': EmptyParams;
@@ -1679,6 +1725,7 @@ export interface RequestResults {
   'files.user_edit': FilesUserEditResult;
   'honesty.graph': HonestyGraphResult;
   'honesty.review': HonestyReviewResult;
+  'honesty.review.stop': HonestyReviewStopResult;
   'honesty.trust': HonestyTrustResult;
   'human_diffs.add': HumanDiffAddResult;
   'initialize': InitializeResult;
@@ -1705,6 +1752,7 @@ export interface EventParams {
   'edit.diff': EditDiff;
   'escalation.request': EscalationRequest;
   'escalation.resolved': EscalationResolved;
+  'file.read': FileRead;
   'honesty.update': HonestyUpdate;
   'log': Log;
   'pause.changed': PauseChanged;

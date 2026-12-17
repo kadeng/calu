@@ -590,6 +590,13 @@ export class ChatHost implements Disposable {
           this.dispatch({ method: 'ui.reviewAsked', params: { asked: false } });
         }
         return;
+      case 'honestyReviewStop':
+        await this.run('Stopping the honesty review', async () => {
+          const result = await this.bridge.session('honesty.review.stop', {});
+          if (!result.stopped) this.notice('info', 'No honesty review is running.');
+          else this.notice('warning', 'The honesty review was stopped. Its files stay unreviewed, and calu starts no review by itself until you choose "Review now".');
+        });
+        return;
       case 'honestyTrust':
         await this.trustHonesty(message);
         return;
