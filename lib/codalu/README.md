@@ -43,15 +43,33 @@ You can use Codalu independently of Calu. While we continue measuring edge
 cases on live checkouts, Calu keeps its existing reference search for
 enforcement.
 
-## Your first lookup
+## Prerequisites and building
 
-Build from the directory containing this README with Rust 1.98 or later
-and Cargo. You can copy this directory out of the Calu checkout. The binary
-doesn't need Python, a database, a language server or a model account.
+- **To build and run the `codalu` binary:** Rust 1.98 or later and Cargo
+  (`rustc --version`, `cargo --version`). The compiled binary is standalone and
+  needs no Python, database, language server, or model account.
+- **Optional (Python wrapper & test suite):** Python 3.10+ (`python3`) if you
+  use [`python/codalu.py`](python/codalu.py) or run the scenario test suite.
+
+You can build directly from the `lib/codalu` directory (or copy this directory
+out of the Calu checkout):
 
 ```sh
 cargo build --locked --release
 export PATH="$PWD/target/release:$PATH"
+```
+
+To install `codalu` into `~/.cargo/bin` instead:
+
+```sh
+cargo install --path crates/codalu-cli --locked
+```
+
+## Your first lookup
+
+Run your first query against the bundled example project:
+
+```sh
 codalu impact examples/backup storage.save
 ```
 
@@ -381,7 +399,42 @@ two views, each site and coverage gap carries the ID of its view.
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline. The type hierarchy covers the view. |
 | `bindings` | `view`, optional `target` or witness `path`. Lists obligations, witnesses, and pending `protocol_matches`. |
+| `duck_types` | `view`, optional `path`, `include_external` (default `true`), `min_members` (default `1`). Grouped untyped/`Any` receiver profiles, matching protocols/classes, and fan-out-ranked origins. |
 | `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |
+
+## Scanning for implicit duck typing
+
+In Python and TypeScript, code often relies on implicit duck typing — calling
+`obj.flush()` and `obj.close()` on an unannotated parameter, an `Any`/`object`
+value, or the return value of an unannotated factory — without naming a
+`Protocol` or concrete type. That hides the expected contract from readers and
+leaves those call sites `unknown` during honesty checks.
+
+Use `duck_types` to scan Python (`.py`, `.pyi`) and TypeScript (`.ts`, `.tsx`,
+`.mts`, `.cts`) files in judgement scope for these unformalized contracts. Plain
+JavaScript (no type-annotation syntax) and statically typed nominal languages
+(Rust, Kotlin, Java) are skipped.
+
+```sh
+codalu duck_types .
+codalu query duck_types . '{"analysis":["src","tests"],"source_roots":["src"],"judgement":["src"],"min_members":2}'
+```
+
+The JSON reply contains two ranked lists:
+
+- **`profiles`** — one entry per `(owner, receiver)` showing the observed
+  `called_methods` (with call arities), `read_attributes`, `written_attributes`,
+  upstream `origins`, and any `matching_protocols` or `matching_classes` already
+  in the project that satisfy all observed members. External/stdlib methods like
+  `obj.close()` are included by default (`"include_external": false` restricts
+  the scan to project-defined member names).
+- **`origins`** — upstream unannotated parameters, attributes, and factories
+  ranked by how many profiles and sites depend on them, so an LLM or developer
+  can formalize the highest-leverage boundaries first.
+
+Codalu stays read-only and never edits source files; an LLM or developer decides
+whether to reuse an existing `Protocol`, introduce a new one, or add a concrete
+annotation.
 
 If the worker stops, discard its handles. Reopen the checkout and supply the old
 contents as an overlay if you still have them. The Python client stops the
@@ -531,18 +584,17 @@ Rust adapters and shows how to test a new one. This checkout also has the
 Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. Glob
 imports, custom build targets, path overrides on inline modules and files
 compiled under more than one module name need particular care. A Rust
-`impl` can live in a different file from its type. Codalu follows imports
-to link them and keeps the method's ID in the file that defines it. Several
-traits with the same method name can still be ambiguous. TypeScript resolution
-uses the files in the view and doesn't read package metadata or tsconfig
-paths. A name computed at runtime, an arbitrary wrapper or a callback
-stored and invoked later can escape the search. Generic types, overloads
-and assignments across branches can leave several possible answers.
-
-There are also known misses. For example, a Rust extension can define a
-renamed Python class and its constructor in separate files. A query for the
-constructor may miss Python callers even when a query for the class finds
-them. See [the remaining work](TODO.md) for examples and test results.
+`impl` can live in a different file from its type; Codalu follows imports
+to link them (including cross-file PyO3 `#[pyclass]`/`#[pymethods]`
+constructors) and disambiguates multi-trait calls written with UFCS
+(`<X as Trait>::method`), while unqualified calls to two traits with the
+same method name stay conservatively `unknown`. TypeScript resolution reads
+`tsconfig.json` `paths` and `baseUrl` from the view, but does not read
+`package.json` exports or `node_modules`. A name computed at runtime, an
+arbitrary wrapper or a callback stored and invoked later can escape the
+search. Generic types, overloads and assignments across branches can leave
+several possible answers. See [the work plan](TODO.md) for current status
+and benchmark results.
 
 The worker shares unchanged syntax with the base view and reuses lookup tables
 for function-body edits (recomputing transfer evidence only for the edited files,
