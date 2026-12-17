@@ -214,7 +214,10 @@ struct Snapshot {
     settings: V,
     id: String,
     index: Arc<View>,
-    links_complete: bool,
+    /// True when the walk and file reads succeeded without I/O errors.
+    io_clean: bool,
+    /// Link and dependency gaps produced for this snapshot's module graph.
+    link_gaps: Vec<V>,
     /// Digest of each (path, content hash), in the same order as the file map.
     file_ids: Vec<[u8; 32]>,
     timings: Map<&'static str, u128>,
@@ -455,9 +458,10 @@ impl Snapshot {
         };
         timings.insert("read_and_parse", read_start.elapsed().as_micros());
         let link_start = Instant::now();
-        let reused = gaps.is_empty()
+        let io_clean = gaps.is_empty();
+        let reused = io_clean
             && base.is_some_and(|previous| {
-                previous.links_complete
+                previous.io_clean
                     && layout.restore_links(
                         &mut files,
                         &previous.index.files,
@@ -465,14 +469,19 @@ impl Snapshot {
                         &settings,
                     )
             });
-        if !reused {
+        let link_gaps = if reused {
+            let carried = base.unwrap().link_gaps.clone();
+            gaps.extend(carried.iter().cloned());
+            carried
+        } else {
+            let before_link = gaps.len();
             layout.prepare(&root, &settings, &mut files, &mut gaps, pool)?;
             for (path, cause) in codalu_typescript::link_modules(&mut files) {
                 gaps.push(json!({"path":path,"cause":cause}));
             }
             layout.link(&root, &mut files, &mut gaps);
-        }
-        let links_complete = gaps.is_empty();
+            gaps[before_link..].to_vec()
+        };
         timings.insert("link", link_start.elapsed().as_micros());
         let hash_start = Instant::now();
         let mut hasher = blake3::Hasher::new();
@@ -493,7 +502,8 @@ impl Snapshot {
                     root,
                     settings,
                     index: previous.index.clone(),
-                    links_complete,
+                    io_clean,
+                    link_gaps,
                     file_ids,
                     timings,
                     elapsed: start.elapsed().as_micros(),
@@ -501,7 +511,7 @@ impl Snapshot {
             ));
         }
         let index_start = Instant::now();
-        let mut index = match base.filter(|s| s.links_complete) {
+        let mut index = match base.filter(|s| s.io_clean && io_clean) {
             Some(previous) => previous.index.refresh(files, gaps, proto_cfg),
             None => View::build(
                 files,
@@ -539,7 +549,8 @@ impl Snapshot {
                 root,
                 settings,
                 index: Arc::new(index),
-                links_complete,
+                io_clean,
+                link_gaps,
                 file_ids,
                 timings,
                 elapsed: start.elapsed().as_micros(),

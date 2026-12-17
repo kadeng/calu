@@ -118,6 +118,12 @@ pub struct View {
     pub files: Files,
     /// Failures and ambiguities the caller must consider alongside query results.
     pub gaps: Vec<Value>,
+    /// Discovery and linking gaps passed into `View::build`, retained for refresh checks.
+    incoming_gaps: Arc<Vec<Value>>,
+    /// Gaps before per-file transfer scans (discovery, linking, syntax, duplicates, cycles).
+    base_gaps: Arc<Vec<Value>>,
+    /// Inheritance, convention and external obligations before transfers and protocol analysis.
+    base_obligations: Arc<Obligations>,
     /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
     pub defs: Arc<Map<String, (String, usize)>>,
     aliases: Arc<Map<String, String>>,
@@ -141,6 +147,8 @@ pub struct View {
     spellings: Arc<Map<String, Set<String>>>,
     transfer_names: Set<String>,
     role_names: Set<String>,
+    transfer_slots: Arc<transfers::Slots>,
+    file_transfers: Arc<Vec<transfers::FileTransfers>>,
     paths: Arc<Vec<String>>,
 }
 /// Check whether a resolved declaration ID matches `target`, including
@@ -325,10 +333,64 @@ fn python_builtin(ty: &str) -> bool {
     )
 }
 
+/// Check whether two files agree on all externally visible type bindings
+/// (module globals and class attributes), ignoring function-local variables.
+///
+/// Args:
+/// - `a`: Previous file facts with the same unit declarations as `b`.
+/// - `b`: Updated file facts.
+///
+/// Returns:
+/// True when every module-level and class-level entry in `types` is identical.
+fn visible_types_equal(a: &Facts, b: &Facts) -> bool {
+    let classes: Set<&str> = a
+        .units
+        .iter()
+        .filter(|u| u.kind == "class")
+        .map(|u| u.name.as_str())
+        .collect();
+    let is_visible = |key: &str| !key.contains('.') || classes.contains(parent(key));
+    let mut left = a.types.iter().filter(|(k, _)| is_visible(k));
+    let mut right = b.types.iter().filter(|(k, _)| is_visible(k));
+    loop {
+        match (left.next(), right.next()) {
+            (Some(x), Some(y)) if x == y => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Check whether two units have identical interface-level signatures for
+/// incremental refresh (ignoring body hashes, docstrings and byte offsets).
+///
+/// Args:
+/// - `x`: Previous unit declaration.
+/// - `y`: Updated unit declaration.
+///
+/// Returns:
+/// True when all signature, decorator, base and overload details match.
+fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
+    x.name == y.name
+        && x.kind == y.kind
+        && x.params == y.params
+        && x.call_shape == y.call_shape
+        && x.decorators == y.decorators
+        && x.convention == y.convention
+        && x.returns == y.returns
+        && x.bases == y.bases
+        && x.overloads.len() == y.overloads.len()
+        && x.overloads
+            .iter()
+            .zip(&y.overloads)
+            .all(|(ox, oy)| unit_interface_equal(ox, oy))
+}
+
 impl View {
-    /// Derive the next view without changing this one. Reuse tables only
-    /// when lookup and hand-over evidence still refer to the same declarations
-    /// and site indices. As with [`View::build`], set query options on the result.
+    /// Derive the next view without changing this one. Reuse index tables when
+    /// only function bodies or protocol config changed, recomputing transfer
+    /// evidence solely for edited files. As with [`View::build`], set query
+    /// options on the result.
     ///
     /// Args:
     /// - `files`: Complete linked file set after the edit, with accurate content hashes.
@@ -336,16 +398,15 @@ impl View {
     /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for this view.
     ///
     /// Returns:
-    /// A consistent view. On a full rebuild `idioms` starts empty.
+    /// A consistent view matching a cold [`View::build`]. On a full rebuild `idioms` starts empty.
     pub fn refresh(&self, files: Files, gaps: Vec<Value>, protocol_config: ProtocolConfig) -> Self {
-        let reusable = gaps.is_empty()
-            && self.protocol_config == protocol_config
+        let mut changed_indices = vec![];
+        let reusable = gaps == *self.incoming_gaps
+            && !gaps.iter().any(|g| g.get("io").is_some())
             && !self.gaps.iter().any(|g| g.get("io").is_some())
             && files.len() == self.files.len()
-            && files
-                .iter()
-                .zip(&self.files)
-                .all(|((path, file), (old_path, previous))| {
+            && files.iter().zip(&self.files).enumerate().all(
+                |(idx, ((path, file), (old_path, previous)))| {
                     if path != old_path {
                         return false;
                     }
@@ -365,10 +426,6 @@ impl View {
                     let (a, b) = (&previous.facts, &file.facts);
                     if !a.gaps.is_empty()
                         || !b.gaps.is_empty()
-                        || self
-                            .gaps
-                            .iter()
-                            .any(|gap| gap["path"] == *path && gap.get("start").is_some())
                         || a.imports != b.imports
                         || a.alternatives != b.alternatives
                         || a.exports != b.exports
@@ -381,49 +438,23 @@ impl View {
                         || a.decorator_keywords != b.decorator_keywords
                         || a.constructor_fields != b.constructor_fields
                         || a.callback_tables != b.callback_tables
-                        || a.types != b.types
+                        || !visible_types_equal(a, b)
                         || a.type_bounds != b.type_bounds
                         || a.type_aliases != b.type_aliases
                         || a.dynamic != b.dynamic
                         || a.declared_bindings != b.declared_bindings
                         || a.units.len() != b.units.len()
-                        || a.units.iter().zip(&b.units).any(|(x, y)| {
-                            x.name != y.name
-                                || x.kind != y.kind
-                                || x.params != y.params
-                                || x.call_shape != y.call_shape
-                                || x.decorators != y.decorators
-                                || x.convention != y.convention
-                                || !x.overloads.is_empty()
-                                || !y.overloads.is_empty()
-                                || x.returns != y.returns
-                                || x.bases != y.bases
-                        })
+                        || a.units
+                            .iter()
+                            .zip(&b.units)
+                            .any(|(x, y)| !unit_interface_equal(x, y))
                     {
                         return false;
                     }
-                    let relevant = |(_, s): &(usize, &Site)| {
-                        matches!(s.kind, SiteKind::Assign | SiteKind::Return)
-                            && transfers::mentions(&s.args[0], &self.role_names)
-                            || s.kind == SiteKind::Call
-                                && !s.args.is_empty()
-                                && self.transfer_names.contains(calls::spelling(&s.expr))
-                    };
-                    // Witnesses store site indices. Byte offsets and lines
-                    // come from the queried file, so blank lines can move.
-                    let mut next = b.sites.iter().enumerate().filter(relevant);
-                    a.sites.iter().enumerate().filter(relevant).all(|(i, x)| {
-                        next.next().is_some_and(|(j, y)| {
-                            i == j
-                                && x.owner == y.owner
-                                && a.scope_name(x.scope) == b.scope_name(y.scope)
-                                && x.kind == y.kind
-                                && x.expr == y.expr
-                                && x.access == y.access
-                                && x.args == y.args
-                        })
-                    }) && next.next().is_none()
-                });
+                    changed_indices.push(idx);
+                    true
+                },
+            );
         if !reusable {
             let mut view = Self::build(
                 files,
@@ -435,10 +466,14 @@ impl View {
             view.qualified_config_names = self.qualified_config_names;
             return view;
         }
-        Self {
+        let config_changed = self.protocol_config != protocol_config;
+        let mut next = Self {
             files,
             timings: Map::new(),
             gaps: self.gaps.clone(),
+            incoming_gaps: self.incoming_gaps.clone(),
+            base_gaps: self.base_gaps.clone(),
+            base_obligations: self.base_obligations.clone(),
             defs: self.defs.clone(),
             aliases: self.aliases.clone(),
             impl_owners: self.impl_owners.clone(),
@@ -458,11 +493,116 @@ impl View {
             spellings: self.spellings.clone(),
             transfer_names: self.transfer_names.clone(),
             role_names: self.role_names.clone(),
+            transfer_slots: self.transfer_slots.clone(),
+            file_transfers: self.file_transfers.clone(),
             paths: self.paths.clone(),
             idioms: self.idioms.clone(),
             checkout: self.checkout.clone(),
             qualified_config_names: self.qualified_config_names,
+        };
+        let mut transfers_changed = false;
+        let mut transfer_pairs_changed = false;
+        let mut gaps_changed = false;
+        if !changed_indices.is_empty() && !next.protocol_roles.is_empty() {
+            let mut updated = Vec::with_capacity(changed_indices.len());
+            for &idx in &changed_indices {
+                let path = &next.paths[idx];
+                let fresh = next.scan_file_transfers(
+                    path,
+                    &next.files[path],
+                    &next.protocol_roles,
+                    &next.transfer_slots,
+                    &next.transfer_names,
+                    &next.role_names,
+                );
+                let prev = &self.file_transfers[idx];
+                if fresh.0 != prev.0 {
+                    transfers_changed = true;
+                    let old_pairs: Set<(&str, &str)> = prev
+                        .0
+                        .iter()
+                        .map(|(p, r, _)| (p.as_str(), r.as_str()))
+                        .collect();
+                    let new_pairs: Set<(&str, &str)> = fresh
+                        .0
+                        .iter()
+                        .map(|(p, r, _)| (p.as_str(), r.as_str()))
+                        .collect();
+                    if old_pairs != new_pairs {
+                        transfer_pairs_changed = true;
+                    }
+                }
+                if fresh.1 != prev.1 {
+                    gaps_changed = true;
+                }
+                updated.push((idx, fresh));
+            }
+            if transfers_changed || gaps_changed {
+                let table = Arc::make_mut(&mut next.file_transfers);
+                for (idx, fresh) in updated {
+                    table[idx] = fresh;
+                }
+            }
         }
+        if transfer_pairs_changed || config_changed {
+            next.assemble_obligations();
+        } else {
+            if transfers_changed {
+                // Only site indices shifted inside unchanged (provider, role) pairs:
+                // refresh those transfer witnesses in place without re-running protocol analysis.
+                let changed_set: Set<usize> = changed_indices.iter().copied().collect();
+                let mut obs = (*next.obligations).clone();
+                for witnesses in obs.values_mut() {
+                    witnesses.retain(|w| !matches!(w, Witness::Transfer { file, .. } if changed_set.contains(file)));
+                }
+                for &file in &changed_indices {
+                    for (t, r, site) in &next.file_transfers[file].0 {
+                        let Some(members) = next.protocol_roles.get(r) else {
+                            continue;
+                        };
+                        let witness = Witness::Transfer { file, site: *site };
+                        for k in next.providers.get(t).into_iter().flatten() {
+                            if next.protocols.contains(k) {
+                                continue;
+                            }
+                            for m in members {
+                                let decl = next.member(r, m).unwrap_or_else(|| join(r, m));
+                                let id = next.member(k, m).unwrap_or_else(|| k.clone());
+                                if id != decl {
+                                    let entry = obs.entry((id, decl)).or_default();
+                                    if !entry.contains(&witness) {
+                                        entry.push(witness.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Keep witness order identical to `assemble_obligations`:
+                // base (inheritance/convention/external), then transfers in (file, site) order,
+                // then explicit comment/declared/structural witnesses.
+                for witnesses in obs.values_mut() {
+                    witnesses.sort_by_key(|w| match w {
+                        Witness::Inheritance(_) | Witness::Convention | Witness::External => {
+                            (0_u8, 0, 0)
+                        }
+                        Witness::Transfer { file, site } => (1_u8, *file, *site),
+                        Witness::Declared | Witness::Comment { .. } | Witness::Structural(_) => {
+                            (2_u8, 0, 0)
+                        }
+                    });
+                }
+                next.obligations = Arc::new(obs);
+            }
+            if gaps_changed {
+                let mut rebuilt = (*next.base_gaps).clone();
+                for (_, gap) in next.file_transfers.iter() {
+                    rebuilt.extend(gap.clone());
+                }
+                next.gaps = rebuilt;
+            }
+        }
+        next
     }
 
     /// Connect names across files and infer which implementations owe which
@@ -485,6 +625,7 @@ impl View {
         protocol_config: ProtocolConfig,
     ) -> Self {
         let now = std::time::Instant::now();
+        let incoming_gaps = Arc::new(gaps.clone());
         let mut defs = Map::new();
         let mut aliases = Map::new();
         let mut alternatives = Map::new();
@@ -505,6 +646,9 @@ impl View {
         let mut v = Self {
             files,
             gaps,
+            incoming_gaps,
+            base_gaps: Arc::default(),
+            base_obligations: Arc::default(),
             defs: Arc::new(defs),
             aliases: Arc::new(aliases),
             impl_owners: Arc::default(),
@@ -524,6 +668,8 @@ impl View {
             spellings: Arc::default(),
             transfer_names: Set::new(),
             role_names: Set::new(),
+            transfer_slots: Arc::default(),
+            file_transfers: Arc::default(),
             paths,
             timings: Map::new(),
             idioms: vec![],
@@ -969,16 +1115,6 @@ impl View {
                 }
             }
         }
-        self.timings.insert("roles", timer.elapsed().as_micros());
-        let transfers = self.transfers(&roles);
-        let mut providers: Map<String, Set<String>> = Map::new();
-        self.timings
-            .insert("transfers", timer.elapsed().as_micros());
-        for c in self.bases.keys() {
-            for b in self.ancestors(c).iter() {
-                providers.entry(b.clone()).or_default().insert(c.clone());
-            }
-        }
         for (c, bases) in self.bases.iter() {
             if bases.len() < 2 {
                 continue;
@@ -1006,10 +1142,45 @@ impl View {
                 }
             }
         }
-        let analysis = self.analyze_protocols(roles, &mut providers, &transfers);
+        self.base_obligations = Arc::new(obs);
+        self.base_gaps = Arc::new(self.gaps.clone());
+        self.timings.insert("roles", timer.elapsed().as_micros());
+        self.compute_transfers(&roles);
+        self.protocol_roles = Arc::new(roles);
+        self.timings
+            .insert("transfers", timer.elapsed().as_micros());
+        self.assemble_obligations();
+    }
+
+    /// Combine cached base obligations and per-file transfer evidence with
+    /// structural protocol analysis and caller verdicts. Safe to re-run on an
+    /// incremental refresh when only transfers or `protocol_config` changed.
+    fn assemble_obligations(&mut self) {
+        let mut obs = (*self.base_obligations).clone();
+        let mut gaps = (*self.base_gaps).clone();
+        let mut transfers = vec![];
+        for (file, (pairs, gap)) in self.file_transfers.iter().enumerate() {
+            gaps.extend(gap.clone());
+            for (provider, role, site) in pairs {
+                transfers.push((
+                    provider.clone(),
+                    role.clone(),
+                    Witness::Transfer { file, site: *site },
+                ));
+            }
+        }
+        self.gaps = gaps;
+        let mut providers: Map<String, Set<String>> = Map::new();
+        for c in self.bases.keys() {
+            for b in self.ancestors(c).iter() {
+                providers.entry(b.clone()).or_default().insert(c.clone());
+            }
+        }
+        let roles = self.protocol_roles.clone();
+        let analysis = self.analyze_protocols(&roles, &mut providers, &transfers);
         // Add obligations from direct typed hand-overs.
         for (t, r, witness) in transfers {
-            let Some(members) = analysis.roles.get(&r) else {
+            let Some(members) = roles.get(&r) else {
                 continue;
             };
             for k in providers.get(&t).into_iter().flatten() {
@@ -1027,7 +1198,7 @@ impl View {
         }
         // Add obligations from caller-supplied `declared_bindings` and inline comments.
         for ((class, protocol), witnesses) in &analysis.explicit_witnesses {
-            let Some(members) = analysis.roles.get(protocol) else {
+            let Some(members) = roles.get(protocol) else {
                 continue;
             };
             for m in members {
@@ -1045,7 +1216,7 @@ impl View {
         // Add `potential` obligations for unjudged structural matches so calls through
         // the protocol are `covered` pending a single LLM oracle check.
         for (class, protocol) in &analysis.pending_matches {
-            let Some(members) = analysis.roles.get(protocol) else {
+            let Some(members) = roles.get(protocol) else {
                 continue;
             };
             for m in members {
@@ -1067,7 +1238,6 @@ impl View {
             let mut seen = Set::new();
             witnesses.retain(|w| seen.insert(w.clone()));
         }
-        self.protocol_roles = Arc::new(analysis.roles);
         self.structural_matches = Arc::new(analysis.structural_matches);
         self.bound_pairs = Arc::new(analysis.bound_pairs);
         self.excluded_pairs = Arc::new(analysis.excluded_pairs);
@@ -1714,12 +1884,49 @@ impl View {
             })
             .collect()
     }
+}
 
-    /// Find review sites in this view. Query both directions for a change and
-    /// keep each row with its source version. Language conventions contribute
-    /// obligations separately. Rust module paths stay distinct from method calls.
-    /// A class selected by configuration keeps its textual location and
-    /// key path even when the requested target is the constructor.
+/// Precomputed query plan shared across per-file parallel evaluation in [`View::impact`].
+struct ImpactPlan<'a> {
+    target: &'a str,
+    unit: &'a Unit,
+    present: bool,
+    member: &'a str,
+    class: &'a str,
+    member_target: bool,
+    ctor: bool,
+    is_call_op: bool,
+    select: bool,
+    names: Set<&'a str>,
+    classes: Set<&'a str>,
+    decorated_callables: Set<&'a str>,
+    metaclass_targets: Set<&'a str>,
+    hooks: Set<&'a str>,
+    module_call: bool,
+    thread_start: bool,
+    closing: Option<&'static str>,
+    callable: bool,
+    implicit: bool,
+    tables: Set<&'a str>,
+    python: python_exports::PythonNames<'a>,
+    sources: Set<&'a str>,
+    file_relevant: Vec<bool>,
+}
+
+/// Resolved metadata for a single candidate site inside [`View::classify_site`].
+struct SiteContext<'a> {
+    path: &'a str,
+    file: &'a File,
+    scope: &'a str,
+    site: &'a Site,
+    direct: &'a str,
+    recv: Option<&'a str>,
+    closes_argument: bool,
+}
+
+impl View {
+    /// Precompute names, implementing classes, decorators, hooks, tables and
+    /// relevant files for one [`View::impact`] query.
     ///
     /// Args:
     /// - `target`: Exact target ID present in at least one view.
@@ -1727,21 +1934,22 @@ impl View {
     /// - `other`: Comparison view, or this view again for a single-version query.
     ///
     /// Returns:
-    /// Candidate rows with answers, reasons and locations in review scope.
-    /// An empty list doesn't clear any coverage gap.
-    pub fn impact(&self, target: &str, selectors: bool, other: &Self) -> Vec<Value> {
-        let mut out = vec![];
+    /// Query plan, or `None` when the target is absent from both views or handled by a convention.
+    fn plan_impact<'a>(
+        &'a self,
+        target: &'a str,
+        selectors: bool,
+        other: &'a Self,
+    ) -> Option<ImpactPlan<'a>> {
         let present = self.unit(target);
-        let Some(unit) = present.or_else(|| other.unit(target)) else {
-            return out;
-        };
+        let unit = present.or_else(|| other.unit(target))?;
+        if unit.convention.is_some() {
+            return None;
+        }
         let m = last(target);
         let class = if present.is_some() { self } else { other }.declaring_type(target);
         let member_target =
             self.bases.contains_key(class) || present.is_none() && other.bases.contains_key(class);
-        if unit.convention.is_some() {
-            return out;
-        }
         let ctor = matches!(m, "__init__" | "__new__" | "constructor");
         let is_call_op = m == "__call__" && member_target;
         let select = is_call_op
@@ -1895,563 +2103,665 @@ impl View {
         } else {
             vec![false; self.paths.len()]
         };
+        Some(ImpactPlan {
+            target,
+            unit,
+            present: present.is_some(),
+            member: m,
+            class,
+            member_target,
+            ctor,
+            is_call_op,
+            select,
+            names,
+            classes,
+            decorated_callables,
+            metaclass_targets,
+            hooks,
+            module_call,
+            thread_start,
+            closing,
+            callable,
+            implicit,
+            tables,
+            python,
+            sources,
+            file_relevant,
+        })
+    }
+
+    /// Collect and classify all candidate impact sites inside one file.
+    ///
+    /// Args:
+    /// - `plan`: Precomputed query plan.
+    /// - `index`: Index of the file in `self.paths`.
+    ///
+    /// Returns:
+    /// Classified JSON site rows for this file in site order.
+    fn impact_file(&self, plan: &ImpactPlan<'_>, index: usize) -> Vec<Value> {
+        let path = &self.paths[index];
+        let f = &self.files[path];
+        if !f.review {
+            return vec![];
+        }
+        let mut indexed = Map::new();
+        let mut work = Set::new();
+        if !plan.tables.is_empty() {
+            for (j, raw) in &f.facts.indexed_calls {
+                let scope = f.facts.scope_name(f.facts.sites[*j].scope);
+                let table = self.resolve(f, scope, raw);
+                if plan.tables.contains(table.as_str()) {
+                    indexed.insert(*j, table);
+                    work.insert(*j);
+                }
+            }
+        }
+        let mut search = |n: &str| {
+            if let Some(entries) = f.facts.uses.get(n) {
+                work.extend(entries.iter().map(|j| *j as usize));
+            }
+        };
+        if unscoped(&f.module).starts_with("@config/") || path.ends_with(".rs") {
+            for source in &plan.sources {
+                search(source.rsplit('/').next().unwrap_or(source));
+            }
+        }
+        if let Some(public) = plan.python.in_file(path) {
+            public.for_each(search);
+        } else {
+            plan.names.iter().copied().for_each(&mut search);
+        }
+        let scan_typed = plan.file_relevant[index];
+        if (plan.implicit && !plan.callable)
+            || ((plan.callable || plan.select) && scan_typed)
+            || plan.unit.kind == "module"
+            || plan.ctor
+        {
+            let is_py = path.ends_with(".py") || path.ends_with(".pyi");
+            let value_call = plan.callable && is_py && scan_typed;
+            let attributes = plan.implicit && !plan.callable && is_py;
+            let constructor = plan.ctor && (plan.member == "constructor" || is_py);
+            let scan_select = plan.select && scan_typed;
+            for (j, s) in f.facts.sites.iter().enumerate() {
+                let site_scope = f.facts.scope_name(s.scope);
+                if s.kind == SiteKind::Call
+                    && (attributes
+                        || value_call
+                            && (s.expr.contains('.')
+                                || self.binding(f, site_scope, &s.expr).is_some()
+                                || f.facts.imports.contains_key(s.expr.as_str())
+                                || f.facts.imports.contains_key("*"))
+                        || constructor
+                            && (plan.member == "constructor" && s.expr == "super"
+                                || self.value_binding(f, site_scope, &s.expr).is_some()))
+                    || attributes
+                        && matches!(s.kind, SiteKind::Read | SiteKind::Write | SiteKind::Delete)
+                    || scan_select
+                        && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
+                        && (s.expr.contains('.') || self.binding(f, site_scope, &s.expr).is_some())
+                    || plan.unit.kind == "module"
+                        && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
+                {
+                    work.insert(j);
+                }
+            }
+        }
+        let mut query_cache = types::QueryCache::default();
+        let mut file_out = vec![];
+        for j in work {
+            let s = &f.facts.sites[j];
+            if let Some(row) =
+                self.classify_site(plan, path, f, s, indexed.get(&j), &mut query_cache)
+            {
+                file_out.push(row);
+            }
+        }
+        file_out
+    }
+
+    /// Classify a member access or Operation `__call__` site by resolving its
+    /// receiver evidence, dispatching across candidate types and checking guards.
+    ///
+    /// Args:
+    /// - `plan`: Precomputed query plan.
+    /// - `ctx`: Resolved metadata for the candidate site.
+    /// - `query_cache`: Per-file type lookup cache.
+    ///
+    /// Returns:
+    /// `(answer, reason, claims, origins)`, or `None` when the site doesn't apply.
+    fn classify_member_site(
+        &self,
+        plan: &ImpactPlan<'_>,
+        ctx: &SiteContext<'_>,
+        query_cache: &mut types::QueryCache,
+    ) -> Option<(&'static str, String, Vec<Value>, Vec<Value>)> {
+        let m = plan.member;
+        let s = ctx.site;
+        let custom = self.idioms.iter().find(|(fun, member, _)| {
+            member == m && (fun == ctx.direct || fun == unscoped(ctx.direct))
+        });
+        let mut operation_call = false;
+        let operand = match (m, last(&s.expr), s.kind) {
+            (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
+                Some(index) => s.args.get(index).map(|a| a.as_str()),
+                None => ctx.recv,
+            },
+            (_, _, SiteKind::Call) if ctx.closes_argument => s.args.first().map(|a| a.as_str()),
+            ("__getattribute__" | "__getattr__", _, SiteKind::Call)
+                if matches!(
+                    ctx.direct,
+                    "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
+                ) =>
+            {
+                s.args.first().map(|a| a.as_str())
+            }
+            ("__setattr__", _, SiteKind::Call)
+                if matches!(ctx.direct, "setattr" | "builtins.setattr") =>
+            {
+                s.args.first().map(|a| a.as_str())
+            }
+            ("__delattr__", _, SiteKind::Call)
+                if matches!(ctx.direct, "delattr" | "builtins.delattr") =>
+            {
+                s.args.first().map(|a| a.as_str())
+            }
+            ("__getattr__" | "__getattribute__", _, SiteKind::Read | SiteKind::Call)
+            | ("__setattr__", _, SiteKind::Write)
+            | ("__delattr__", _, SiteKind::Delete) => ctx.recv,
+            ("forward", "__call__", SiteKind::Call) if plan.module_call => ctx.recv,
+            ("run", "start", SiteKind::Call) if plan.thread_start => ctx.recv,
+            (_, n, _)
+                if n == m
+                    || self
+                        .spellings
+                        .get(plan.target)
+                        .is_some_and(|a| a.contains(n)) =>
+            {
+                ctx.recv
+            }
+            ("__call__" | "forward", _, SiteKind::Call)
+                if plan.callable
+                    && !self.defs.contains_key(ctx.direct)
+                    && ctx.path.ends_with(".py") =>
+            {
+                operation_call = true;
+                Some(s.expr.as_str())
+            }
+            _ => return None,
+        };
+        let x = operand?;
+        // Under the Operation rule, `__call__` (and PyTorch `model(x)`) only matches
+        // calls whose callee resolves to a known type (target class, subclass, bound
+        // named protocol, or sibling Module). Skip untyped anonymous `fn(...)` calls.
+        if operation_call {
+            let cached = self.types_cached(query_cache, ctx.file, ctx.scope, x);
+            let relevant = cached.iter().any(|t| {
+                if !self.bases.contains_key(t) {
+                    return false;
+                }
+                let ans = self.dispatch(t, plan.target).0;
+                matches!(ans, "reaches" | "covered")
+                    || (plan.module_call && self.ancestors(t).iter().any(|b| self.torch_module(b)))
+            });
+            if !relevant {
+                return None;
+            }
+        }
+        let evidence = self.evidence(ctx.file, ctx.scope, x);
+        let types = evidence.types;
+        let claims = evidence.claims;
+        let origins = evidence.origins;
+        let mut best = ("unknown", "no receiver information".into());
+        let null_only = (ctx.path.ends_with(".py") || ctx.path.ends_with(".pyi"))
+            && !types.is_empty()
+            && types
+                .iter()
+                .all(|t| matches!(t.as_str(), "None" | "NoneType"));
+        if null_only {
+            best = ("unknown", "null-only receiver evidence".into());
+        } else {
+            let mut first = true;
+            for t in types {
+                let result = if plan.module_call
+                    && last(&s.expr) != "forward"
+                    && self
+                        .member(&t, "__call__")
+                        .is_some_and(|d| !self.torch_module(parent(&d)))
+                {
+                    (
+                        "unknown",
+                        "override of Module.__call__ may bypass forward".into(),
+                    )
+                } else if last(&s.expr) != m
+                    && self
+                        .spellings
+                        .get(plan.target)
+                        .is_some_and(|a| a.contains(last(&s.expr)))
+                {
+                    match self.member(&t, last(&s.expr)) {
+                        Some(id) if id == plan.target => {
+                            ("reaches", format!("member alias of {id}"))
+                        }
+                        _ => ("unknown", "ambiguous member alias".into()),
+                    }
+                } else {
+                    self.dispatch(&t, plan.target)
+                };
+                if first || rank(result.0) > rank(best.0) {
+                    best = result;
+                }
+                first = false;
+            }
+        }
+        if best.0 == "covered"
+            && let Some(guards) = ctx.file.facts.guards.get(&(s.owner, x.to_string()))
+        {
+            for guard in guards {
+                let narrowed = self.resolve(ctx.file, ctx.scope, guard);
+                if narrowed == plan.class
+                    || self.member(&narrowed, m).as_deref() == Some(plan.target)
+                {
+                    best = ("reaches", "concrete type guard".into());
+                    break;
+                } else if !self.bases.contains_key(&narrowed) {
+                    best = ("unknown", "unresolved type guard".into());
+                }
+            }
+        }
+        if matches!(x, "super()" | "super") {
+            best = self.super_dispatch(&join(&ctx.file.module, parent(ctx.scope)), plan.target);
+        }
+        Some((best.0, best.1, claims, origins))
+    }
+
+    /// Classify one candidate site into an impact result row.
+    ///
+    /// Args:
+    /// - `plan`: Precomputed query plan.
+    /// - `path`: Indexed path of the file containing `s`.
+    /// - `f`: File at `path`.
+    /// - `s`: Candidate site to classify.
+    /// - `indexed_table`: Callback table ID if `s` is a matched indexed call.
+    /// - `query_cache`: Per-file type lookup cache.
+    ///
+    /// Returns:
+    /// Formatted JSON row for the site, or `None` when the site is irrelevant.
+    fn classify_site(
+        &self,
+        plan: &ImpactPlan<'_>,
+        path: &str,
+        f: &File,
+        s: &Site,
+        indexed_table: Option<&String>,
+        query_cache: &mut types::QueryCache,
+    ) -> Option<Value> {
+        let scope = f.facts.scope_name(s.scope);
+        if matches!(s.kind, SiteKind::Assign | SiteKind::Return) {
+            return None;
+        }
+        let direct = self.direct(path, f, s);
+        let mut kind = if s.kind == SiteKind::Receiver {
+            SiteKind::Reference
+        } else {
+            s.kind
+        };
+        let recv = s.expr.rsplit_once('.').map(|p| p.0);
+        let mut claims = vec![];
+        let mut origins = vec![];
+        if (plan.unit.kind == "set" && kind != SiteKind::Write)
+            || (plan.unit.kind == "delete" && kind != SiteKind::Delete)
+            || (plan.unit.kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
+        {
+            return None;
+        }
+        let closes_argument = plan.closing.is_some() && plan.closing == self.library_name(&direct);
+        let config = unscoped(&f.module).starts_with("@config/");
+        let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
+            use std::path::Path;
+            let directory = Path::new(path).parent().unwrap_or(Path::new(""));
+            let found = indexed_path(&self.checkout, directory, &s.expr)
+                .filter(|p| plan.sources.contains(p.as_str()))
+                .or_else(|| {
+                    if config {
+                        indexed_path(&self.checkout, Path::new(""), &s.expr)
+                            .filter(|p| plan.sources.contains(p.as_str()))
+                    } else {
+                        None
+                    }
+                });
+            let source = found?;
+            let reason = if s.kind == SiteKind::Include {
+                format!("{}! embeds {source}", s.args[0])
+            } else {
+                format!("configuration names source file {source}")
+            };
+            ("unknown", reason)
+        } else if config
+            && self.qualified_config_names
+            && (s.kind == SiteKind::Lookup
+                || s.kind == SiteKind::Text
+                    && (!s.expr.contains('.')
+                        || direct != plan.target && !plan.classes.contains(direct.as_str())))
+        {
+            return None;
+        } else if plan.python.in_file(path).is_some() {
+            let (export, operation) = plan.python.candidate(&s.expr, &direct, s.kind)?;
+            kind = operation;
+            if self
+                .defs
+                .get(&direct)
+                .is_some_and(|(p, _)| p.ends_with(".py"))
+                && self.binding(f, scope, &s.expr).is_none()
+                && !matches!(
+                    s.kind,
+                    SiteKind::Text | SiteKind::Lookup | SiteKind::NameInText
+                )
+            {
+                (
+                    "ruled_out",
+                    format!("resolves to Python definition {direct}"),
+                )
+            } else {
+                (
+                    "unknown",
+                    format!(
+                        "possible {} export {} in Python",
+                        export.library, export.name
+                    ),
+                )
+            }
+        } else if s.kind == SiteKind::Macro {
+            let reason = s.args.first().map_or_else(
+                || "name in unexpanded macro input".to_owned(),
+                |source| format!("possible callback in #[{source}]"),
+            );
+            ("unknown", reason)
+        } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
+            ("unknown", "text candidate".into())
+        } else if plan.unit.kind == "module" && s.kind != SiteKind::NameInText {
+            if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
+                return None;
+            }
+            let raw = relative(f, path, &s.expr);
+            if raw != plan.target
+                && !raw
+                    .strip_prefix(plan.target)
+                    .is_some_and(|tail| tail.starts_with('.'))
+                && direct != plan.target
+                && parent(&direct) != plan.target
+            {
+                return None;
+            }
+            (
+                "reaches",
+                if path.ends_with(".rs") {
+                    "Rust import names module"
+                } else {
+                    "import executes module"
+                }
+                .into(),
+            )
+        } else if s.kind == SiteKind::Import {
+            return None;
+        } else if let Some(table) = indexed_table {
+            (
+                "unknown",
+                format!("callback registered in mutable table {table}"),
+            )
+        } else if s.kind == SiteKind::Call && plan.hooks.contains(direct.as_str()) {
+            kind = SiteKind::Implicit;
+            let answer = if self.indirect.hooks[&direct].definite {
+                "reaches"
+            } else {
+                "unknown"
+            };
+            (answer, format!("dataclass initializer of {direct}"))
+        } else if matches_target(&direct, plan.target) {
+            if kind == SiteKind::Alias {
+                kind = SiteKind::Import;
+            }
+            if plan.unit.kind == "class" && kind == SiteKind::Call {
+                kind = SiteKind::Construct;
+            }
+            ("reaches", direct)
+        } else if plan.is_call_op
+            && s.kind == SiteKind::Call
+            && plan.decorated_callables.contains(direct.as_str())
+        {
+            ("reaches", format!("callable decorator on {direct}"))
+        } else if plan.is_call_op
+            && s.kind == SiteKind::Call
+            && plan.metaclass_targets.contains(direct.as_str())
+        {
+            kind = SiteKind::Construct;
+            ("reaches", format!("metaclass construction of {direct}"))
+        } else if plan.classes.contains(direct.as_str())
+            && (!plan.ctor
+                || matches!(
+                    s.kind,
+                    SiteKind::Call
+                        | SiteKind::NameInText
+                        | SiteKind::Reference
+                        | SiteKind::Read
+                        | SiteKind::Decorate
+                ))
+        {
+            if s.kind != SiteKind::NameInText {
+                kind = if plan.ctor && s.kind == SiteKind::Call {
+                    SiteKind::Construct
+                } else if s.kind == SiteKind::Decorate {
+                    SiteKind::Decorate
+                } else {
+                    SiteKind::Select
+                };
+            }
+            ("reaches", direct)
+        } else if s.access == Access::Path && self.defs.contains_key(&direct) {
+            if self
+                .obligations
+                .contains_key(&(plan.target.into(), direct.clone()))
+            {
+                // Trait::method(receiver) names the declaration. It does
+                // not select the default body over an implementation.
+                ("covered", direct)
+            } else {
+                ("ruled_out", format!("qualified path resolves to {direct}"))
+            }
+        } else if s.access == Access::Method
+            && plan.unit.kind == "function"
+            && self
+                .defs
+                .get(plan.target)
+                .is_some_and(|(p, _)| p.ends_with(".rs"))
+        {
+            (
+                "ruled_out",
+                "Rust method syntax cannot call a free function".into(),
+            )
+        } else if s.kind == SiteKind::NameInText {
+            return None;
+        } else if plan.select
+            && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
+            && self
+                .types_cached(query_cache, f, scope, &s.expr)
+                .iter()
+                .any(|k| plan.classes.contains(k.as_str()))
+        {
+            kind = SiteKind::Select;
+            ("reaches", "concrete value".into())
+        } else if plan.member == "constructor"
+            && s.kind == SiteKind::Call
+            && s.expr == "super"
+            && !path.ends_with(".py")
+        {
+            kind = SiteKind::Construct;
+            self.super_dispatch(&join(&f.module, parent(scope)), plan.target)
+        } else if plan.ctor
+            && s.kind == SiteKind::Call
+            && let Some((_, bindings)) = self.value_binding(f, scope, &s.expr)
+        {
+            kind = SiteKind::Construct;
+            let types = self.types_cached(query_cache, f, scope, &s.expr);
+            if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
+                return None;
+            }
+            // Only filter indirect calls to an ordinary class. A value
+            // declared as type[Base] might be a subclass with a different
+            // signature. An explicit class alias is useful evidence even
+            // when an edit made the call invalid.
+            if path.ends_with(".py")
+                && !calls::accepts(plan.unit, s)
+                && last(&s.expr) != "cls"
+                && types.iter().all(|t| {
+                    !plan.classes.contains(t.as_str()) && !matches!(last(bare(t)), "type" | "Type")
+                })
+                && plan.classes.iter().all(|c| self.plain_constructor(c))
+            {
+                return None;
+            }
+            if types.iter().any(|t| {
+                plan.classes.iter().any(|c| {
+                    t == &format!("type[{c}]")
+                        || t == &format!("Type[{c}]")
+                        || s.expr == "cls" && t == c
+                })
+            }) {
+                ("reaches", "declared class value".into())
+            } else {
+                ("unknown", "construction through value".into())
+            }
+        } else if plan.ctor
+            && s.kind == SiteKind::Call
+            && plan.names.contains(calls::spelling(&s.expr))
+            && calls::spelling(&s.expr) != plan.member
+            && !self.defs.contains_key(&direct)
+        {
+            kind = SiteKind::Construct;
+            ("unknown", format!("unresolved constructor {direct}"))
+        } else if plan.member_target {
+            let ctx = SiteContext {
+                path,
+                file: f,
+                scope,
+                site: s,
+                direct: &direct,
+                recv,
+                closes_argument,
+            };
+            let (ans, rsn, c, o) = self.classify_member_site(plan, &ctx, query_cache)?;
+            claims = c;
+            origins = o;
+            (ans, rsn)
+        } else if self.defs.contains_key(&direct) && self.binding(f, scope, &s.expr).is_none() {
+            ("ruled_out", format!("resolves to {direct}"))
+        } else {
+            // A parameter called `run` could hold the target function.
+            // Its *value type*, when concrete, can tell us otherwise.
+            let concrete = if plan.unit.kind == "function"
+                && plan.unit.decorators.is_empty()
+                && path.ends_with(".py")
+                && self
+                    .defs
+                    .get(plan.target)
+                    .is_some_and(|(p, _)| p.ends_with(".py"))
+                && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
+            {
+                let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
+                claims = evidence.claims;
+                origins = evidence.origins;
+                !evidence.types.is_empty()
+                    && !evidence
+                        .types
+                        .iter()
+                        .all(|ty| matches!(ty.as_str(), "None" | "NoneType"))
+                    && evidence.types.iter().all(|ty| match recv {
+                        Some(_) => self.bound_method(ty, last(&s.expr)),
+                        None => self.python_instance(ty),
+                    })
+            } else {
+                false
+            };
+            if concrete {
+                (
+                    "ruled_out",
+                    if recv.is_some() {
+                        "receiver selects a bound method"
+                    } else {
+                        "local value has an instance type incompatible with a free function"
+                    }
+                    .into(),
+                )
+            } else {
+                (
+                    "unknown",
+                    format!("cannot establish destination of {}", s.expr),
+                )
+            }
+        };
+        let (answer, reason) = if !plan.present && matches!(answer, "covered" | "reaches") {
+            (
+                "unknown",
+                "target exists only in the comparison view".into(),
+            )
+        } else {
+            (answer, reason)
+        };
+        let mut row = self.location(path, s);
+        row["target"] = json!(plan.target);
+        row["kind"] = json!(kind);
+        row["answer"] = json!(answer);
+        row["reason"] = json!(reason);
+        row["expression"] = json!(s.expr);
+        if !claims.is_empty() {
+            row["claim"] = claims[0].clone();
+            row["claims"] = json!(claims);
+        }
+        if answer == "unknown" && !origins.is_empty() {
+            row["origins"] = json!(origins);
+        }
+        if answer == "covered" {
+            row["declaration"] = json!(reason);
+        }
+        if !s.args.is_empty()
+            && matches!(
+                s.kind,
+                SiteKind::NameInText | SiteKind::Lookup | SiteKind::SourcePath
+            )
+        {
+            row["key_path"] = json!(s.args[0]);
+            row["arguments"] = json!(s.args[1..]);
+            row["owner"] = json!({"path":path,"key_path":s.args[0]});
+        }
+        Some(row)
+    }
+
+    /// Find review sites in this view. Query both directions for a change and
+    /// keep each row with its source version. Language conventions contribute
+    /// obligations separately. Rust module paths stay distinct from method calls.
+    /// A class selected by configuration keeps its textual location and
+    /// key path even when the requested target is the constructor.
+    ///
+    /// Args:
+    /// - `target`: Exact target ID present in at least one view.
+    /// - `selectors`: Include concrete selections even when a declaration is documented.
+    /// - `other`: Comparison view, or this view again for a single-version query.
+    ///
+    /// Returns:
+    /// Candidate rows with answers, reasons and locations in review scope.
+    /// An empty list doesn't clear any coverage gap.
+    pub fn impact(&self, target: &str, selectors: bool, other: &Self) -> Vec<Value> {
+        let Some(plan) = self.plan_impact(target, selectors, other) else {
+            return vec![];
+        };
         let per_file: Vec<Vec<Value>> = (0..self.paths.len())
             .into_par_iter()
-            .map(|i| {
-                let path = &self.paths[i];
-                let f = &self.files[path];
-                if !f.review {
-                    return vec![];
-                }
-                let mut indexed = Map::new();
-                let mut work = Set::new();
-                if !tables.is_empty() {
-                    for (j, raw) in &f.facts.indexed_calls {
-                        let scope = f.facts.scope_name(f.facts.sites[*j].scope);
-                        let table = self.resolve(f, scope, raw);
-                        if tables.contains(table.as_str()) {
-                            indexed.insert(*j, table);
-                            work.insert(*j);
-                        }
-                    }
-                }
-                let mut search = |n: &str| {
-                    if let Some(entries) = f.facts.uses.get(n) {
-                        work.extend(entries.iter().map(|j| *j as usize));
-                    }
-                };
-                if unscoped(&f.module).starts_with("@config/") || path.ends_with(".rs") {
-                    for source in &sources {
-                        search(source.rsplit('/').next().unwrap_or(source));
-                    }
-                }
-                if let Some(public) = python.in_file(path) {
-                    public.for_each(search);
-                } else {
-                    names.iter().copied().for_each(&mut search);
-                }
-                let scan_typed = file_relevant[i];
-                if (implicit && !callable) || ((callable || select) && scan_typed) || unit.kind == "module" || ctor {
-                    let is_py = path.ends_with(".py") || path.ends_with(".pyi");
-                    let value_call = callable && is_py && scan_typed;
-                    let attributes = implicit && !callable && is_py;
-                    let constructor = ctor && (m == "constructor" || is_py);
-                    let scan_select = select && scan_typed;
-                    for (j, s) in f.facts.sites.iter().enumerate() {
-                        let site_scope = f.facts.scope_name(s.scope);
-                        if s.kind == SiteKind::Call
-                            && (attributes
-                                || value_call
-                                    && (s.expr.contains('.')
-                                        || self.binding(f, site_scope, &s.expr).is_some()
-                                        || f.facts.imports.contains_key(s.expr.as_str())
-                                        || f.facts.imports.contains_key("*"))
-                                || constructor
-                                    && (m == "constructor" && s.expr == "super"
-                                        || self.value_binding(f, site_scope, &s.expr).is_some()))
-                            || attributes
-                                && matches!(
-                                    s.kind,
-                                    SiteKind::Read | SiteKind::Write | SiteKind::Delete
-                                )
-                            || scan_select
-                                && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
-                                && (s.expr.contains('.')
-                                    || self.binding(f, site_scope, &s.expr).is_some())
-                            || unit.kind == "module"
-                                && matches!(s.kind, SiteKind::Import | SiteKind::Alias)
-                        {
-                            work.insert(j);
-                        }
-                    }
-                }
-                let mut query_cache = types::QueryCache::default();
-                let mut file_out = vec![];
-                for j in work {
-                    let s = &f.facts.sites[j];
-                    let scope = f.facts.scope_name(s.scope);
-                    if matches!(s.kind, SiteKind::Assign | SiteKind::Return) {
-                        continue;
-                    }
-                    let direct = self.direct(path, f, s);
-                    let mut kind = if s.kind == SiteKind::Receiver {
-                        SiteKind::Reference
-                    } else {
-                        s.kind
-                    };
-                    let recv = s.expr.rsplit_once('.').map(|p| p.0);
-                    let mut claims = vec![];
-                    let mut origins = vec![];
-                    if (unit.kind == "set" && kind != SiteKind::Write)
-                        || (unit.kind == "delete" && kind != SiteKind::Delete)
-                        || (unit.kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
-                    {
-                        continue;
-                    }
-                    let closes_argument =
-                        closing.is_some() && closing == self.library_name(&direct);
-                    let config = unscoped(&f.module).starts_with("@config/");
-                    let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include)
-                    {
-                        use std::path::Path;
-                        let directory = Path::new(path).parent().unwrap_or(Path::new(""));
-                        let found = indexed_path(&self.checkout, directory, &s.expr)
-                            .filter(|p| sources.contains(p.as_str()))
-                            .or_else(|| {
-                                if config {
-                                    indexed_path(&self.checkout, Path::new(""), &s.expr)
-                                        .filter(|p| sources.contains(p.as_str()))
-                                } else {
-                                    None
-                                }
-                            });
-                        let Some(source) = found else { continue };
-                        let reason = if s.kind == SiteKind::Include {
-                            format!("{}! embeds {source}", s.args[0])
-                        } else {
-                            format!("configuration names source file {source}")
-                        };
-                        ("unknown", reason)
-                    } else if config
-                        && self.qualified_config_names
-                        && (s.kind == SiteKind::Lookup
-                            || s.kind == SiteKind::Text
-                                && (!s.expr.contains('.')
-                                    || direct != target && !classes.contains(direct.as_str())))
-                    {
-                        continue;
-                    } else if python.in_file(path).is_some() {
-                        let Some((export, operation)) = python.candidate(&s.expr, &direct, s.kind)
-                        else {
-                            continue;
-                        };
-                        kind = operation;
-                        if self
-                            .defs
-                            .get(&direct)
-                            .is_some_and(|(p, _)| p.ends_with(".py"))
-                            && self.binding(f, scope, &s.expr).is_none()
-                            && !matches!(
-                                s.kind,
-                                SiteKind::Text | SiteKind::Lookup | SiteKind::NameInText
-                            )
-                        {
-                            (
-                                "ruled_out",
-                                format!("resolves to Python definition {direct}"),
-                            )
-                        } else {
-                            (
-                                "unknown",
-                                format!(
-                                    "possible {} export {} in Python",
-                                    export.library, export.name
-                                ),
-                            )
-                        }
-                    } else if s.kind == SiteKind::Macro {
-                        let reason = s.args.first().map_or_else(
-                            || "name in unexpanded macro input".to_owned(),
-                            |source| format!("possible callback in #[{source}]"),
-                        );
-                        ("unknown", reason)
-                    } else if s.kind == SiteKind::Text || s.kind == SiteKind::Lookup {
-                        ("unknown", "text candidate".into())
-                    } else if unit.kind == "module" && s.kind != SiteKind::NameInText {
-                        if !matches!(s.kind, SiteKind::Import | SiteKind::Alias) {
-                            continue;
-                        }
-                        let raw = relative(f, path, &s.expr);
-                        if raw != target
-                            && !raw
-                                .strip_prefix(target)
-                                .is_some_and(|tail| tail.starts_with('.'))
-                            && direct != target
-                            && parent(&direct) != target
-                        {
-                            continue;
-                        }
-                        (
-                            "reaches",
-                            if path.ends_with(".rs") {
-                                "Rust import names module"
-                            } else {
-                                "import executes module"
-                            }
-                            .into(),
-                        )
-                    } else if s.kind == SiteKind::Import {
-                        continue;
-                    } else if let Some(table) = indexed.get(&j) {
-                        (
-                            "unknown",
-                            format!("callback registered in mutable table {table}"),
-                        )
-                    } else if s.kind == SiteKind::Call && hooks.contains(direct.as_str()) {
-                        kind = SiteKind::Implicit;
-                        let answer = if self.indirect.hooks[&direct].definite {
-                            "reaches"
-                        } else {
-                            "unknown"
-                        };
-                        (answer, format!("dataclass initializer of {direct}"))
-                    } else if direct == target
-                        || target
-                            .strip_prefix(&direct)
-                            .is_some_and(|tail| tail.starts_with('#'))
-                    {
-                        if kind == SiteKind::Alias {
-                            kind = SiteKind::Import;
-                        }
-                        if unit.kind == "class" && kind == SiteKind::Call {
-                            kind = SiteKind::Construct;
-                        }
-                        ("reaches", direct)
-                    } else if is_call_op
-                        && s.kind == SiteKind::Call
-                        && decorated_callables.contains(direct.as_str())
-                    {
-                        ("reaches", format!("callable decorator on {direct}"))
-                    } else if is_call_op
-                        && s.kind == SiteKind::Call
-                        && metaclass_targets.contains(direct.as_str())
-                    {
-                        kind = SiteKind::Construct;
-                        ("reaches", format!("metaclass construction of {direct}"))
-                    } else if classes.contains(direct.as_str())
-                        && (!ctor
-                            || matches!(
-                                s.kind,
-                                SiteKind::Call
-                                    | SiteKind::NameInText
-                                    | SiteKind::Reference
-                                    | SiteKind::Read
-                                    | SiteKind::Decorate
-                            ))
-                    {
-                        if s.kind != SiteKind::NameInText {
-                            kind = if ctor && s.kind == SiteKind::Call {
-                                SiteKind::Construct
-                            } else if s.kind == SiteKind::Decorate {
-                                SiteKind::Decorate
-                            } else {
-                                SiteKind::Select
-                            };
-                        }
-                        ("reaches", direct)
-                    } else if s.access == Access::Path && self.defs.contains_key(&direct) {
-                        if self
-                            .obligations
-                            .contains_key(&(target.into(), direct.clone()))
-                        {
-                            // Trait::method(receiver) names the declaration. It does
-                            // not select the default body over an implementation.
-                            ("covered", direct)
-                        } else {
-                            ("ruled_out", format!("qualified path resolves to {direct}"))
-                        }
-                    } else if s.access == Access::Method
-                        && unit.kind == "function"
-                        && self
-                            .defs
-                            .get(target)
-                            .is_some_and(|(p, _)| p.ends_with(".rs"))
-                    {
-                        (
-                            "ruled_out",
-                            "Rust method syntax cannot call a free function".into(),
-                        )
-                    } else if s.kind == SiteKind::NameInText {
-                        continue;
-                    } else if select
-                        && matches!(s.kind, SiteKind::Reference | SiteKind::Read)
-                        && self
-                            .types_cached(&mut query_cache, f, scope, &s.expr)
-                            .iter()
-                            .any(|k| classes.contains(k.as_str()))
-                    {
-                        kind = SiteKind::Select;
-                        ("reaches", "concrete value".into())
-                    } else if m == "constructor"
-                        && s.kind == SiteKind::Call
-                        && s.expr == "super"
-                        && !path.ends_with(".py")
-                    {
-                        kind = SiteKind::Construct;
-                        self.super_dispatch(&join(&f.module, parent(scope)), target)
-                    } else if ctor
-                        && s.kind == SiteKind::Call
-                        && let Some((_, bindings)) = self.value_binding(f, scope, &s.expr)
-                    {
-                        kind = SiteKind::Construct;
-                        let types = self.types_cached(&mut query_cache, f, scope, &s.expr);
-                        if path.ends_with(".py") && self.instance_only(&s.expr, bindings, &types) {
-                            continue;
-                        }
-                        // Only filter indirect calls to an ordinary class. A value
-                        // declared as type[Base] might be a subclass with a different
-                        // signature. An explicit class alias is useful evidence even
-                        // when an edit made the call invalid.
-                        if path.ends_with(".py")
-                            && !calls::accepts(unit, s)
-                            && last(&s.expr) != "cls"
-                            && types.iter().all(|t| {
-                                !classes.contains(t.as_str())
-                                    && !matches!(last(bare(t)), "type" | "Type")
-                            })
-                            && classes.iter().all(|c| self.plain_constructor(c))
-                        {
-                            continue;
-                        }
-                        if types.iter().any(|t| {
-                            classes.iter().any(|c| {
-                                t == &format!("type[{c}]")
-                                    || t == &format!("Type[{c}]")
-                                    || s.expr == "cls" && t == c
-                            })
-                        }) {
-                            ("reaches", "declared class value".into())
-                        } else {
-                            ("unknown", "construction through value".into())
-                        }
-                    } else if ctor
-                        && s.kind == SiteKind::Call
-                        && names.contains(calls::spelling(&s.expr))
-                        && calls::spelling(&s.expr) != m
-                        && !self.defs.contains_key(&direct)
-                    {
-                        kind = SiteKind::Construct;
-                        ("unknown", format!("unresolved constructor {direct}"))
-                    } else if member_target {
-                        let custom = self.idioms.iter().find(|(fun, member, _)| {
-                            member == m && (fun == &direct || fun == unscoped(&direct))
-                        });
-                        let mut operation_call = false;
-                        let operand = match (m, last(&s.expr), s.kind) {
-                            (_, _, SiteKind::Call) if custom.is_some() => match custom.unwrap().2 {
-                                Some(index) => s.args.get(index).map(|a| a.as_str()),
-                                None => recv,
-                            },
-                            (_, _, SiteKind::Call) if closes_argument => {
-                                s.args.first().map(|a| a.as_str())
-                            }
-                            ("__getattribute__" | "__getattr__", _, SiteKind::Call)
-                                if matches!(
-                                    direct.as_str(),
-                                    "getattr" | "hasattr" | "builtins.getattr" | "builtins.hasattr"
-                                ) =>
-                            {
-                                s.args.first().map(|a| a.as_str())
-                            }
-                            ("__setattr__", _, SiteKind::Call)
-                                if matches!(direct.as_str(), "setattr" | "builtins.setattr") =>
-                            {
-                                s.args.first().map(|a| a.as_str())
-                            }
-                            ("__delattr__", _, SiteKind::Call)
-                                if matches!(direct.as_str(), "delattr" | "builtins.delattr") =>
-                            {
-                                s.args.first().map(|a| a.as_str())
-                            }
-                            ("__getattr__" | "__getattribute__", _, SiteKind::Read | SiteKind::Call)
-                            | ("__setattr__", _, SiteKind::Write)
-                            | ("__delattr__", _, SiteKind::Delete) => recv,
-                            ("forward", "__call__", SiteKind::Call) if module_call => recv,
-                            ("run", "start", SiteKind::Call) if thread_start => recv,
-                            (_, n, _)
-                                if n == m
-                                    || self.spellings.get(target).is_some_and(|a| a.contains(n)) =>
-                            {
-                                recv
-                            }
-                            ("__call__" | "forward", _, SiteKind::Call)
-                                if callable
-                                    && !self.defs.contains_key(&direct)
-                                    && path.ends_with(".py") =>
-                            {
-                                operation_call = true;
-                                Some(s.expr.as_str())
-                            }
-                            _ => continue,
-                        };
-                        let Some(x) = operand else {
-                            continue;
-                        };
-                        // Under the Operation rule, `__call__` (and PyTorch `model(x)`) only matches
-                        // calls whose callee resolves to a known type (target class, subclass, bound
-                        // named protocol, or sibling Module). Skip untyped anonymous `fn(...)` calls.
-                        if operation_call {
-                            let cached = self.types_cached(&mut query_cache, f, scope, x);
-                            let relevant = cached.iter().any(|t| {
-                                if !self.bases.contains_key(t) {
-                                    return false;
-                                }
-                                let ans = self.dispatch(t, target).0;
-                                matches!(ans, "reaches" | "covered")
-                                    || (module_call
-                                        && self.ancestors(t).iter().any(|b| self.torch_module(b)))
-                            });
-                            if !relevant {
-                                continue;
-                            }
-                        }
-                        let evidence = self.evidence(f, scope, x);
-                        let types = evidence.types;
-                        claims = evidence.claims;
-                        origins = evidence.origins;
-                        let mut best = ("unknown", "no receiver information".into());
-                        let null_only = (path.ends_with(".py") || path.ends_with(".pyi"))
-                            && !types.is_empty()
-                            && types
-                                .iter()
-                                .all(|t| matches!(t.as_str(), "None" | "NoneType"));
-                        if null_only {
-                            best = ("unknown", "null-only receiver evidence".into());
-                        } else {
-                            let mut first = true;
-                            for t in types {
-                                let result = if module_call
-                                    && last(&s.expr) != "forward"
-                                    && self
-                                        .member(&t, "__call__")
-                                        .is_some_and(|d| !self.torch_module(parent(&d)))
-                                {
-                                    (
-                                        "unknown",
-                                        "override of Module.__call__ may bypass forward".into(),
-                                    )
-                                } else if last(&s.expr) != m
-                                    && self
-                                        .spellings
-                                        .get(target)
-                                        .is_some_and(|a| a.contains(last(&s.expr)))
-                                {
-                                    match self.member(&t, last(&s.expr)) {
-                                        Some(id) if id == target => {
-                                            ("reaches", format!("member alias of {id}"))
-                                        }
-                                        _ => ("unknown", "ambiguous member alias".into()),
-                                    }
-                                } else {
-                                    self.dispatch(&t, target)
-                                };
-                                if first || rank(result.0) > rank(best.0) {
-                                    best = result;
-                                }
-                                first = false;
-                            }
-                        }
-                        if best.0 == "covered"
-                            && let Some(guards) = f.facts.guards.get(&(s.owner, x.to_string()))
-                        {
-                            for guard in guards {
-                                let narrowed = self.resolve(f, scope, guard);
-                                if narrowed == class
-                                    || self.member(&narrowed, m).as_deref() == Some(target)
-                                {
-                                    best = ("reaches", "concrete type guard".into());
-                                    break;
-                                } else if !self.bases.contains_key(&narrowed) {
-                                    best = ("unknown", "unresolved type guard".into());
-                                }
-                            }
-                        }
-                        if matches!(x, "super()" | "super") {
-                            best = self.super_dispatch(&join(&f.module, parent(scope)), target);
-                        }
-                        best
-                    } else if self.defs.contains_key(&direct)
-                        && self.binding(f, scope, &s.expr).is_none()
-                    {
-                        ("ruled_out", format!("resolves to {direct}"))
-                    } else {
-                        // A parameter called `run` could hold the target function.
-                        // Its *value type*, when concrete, can tell us otherwise.
-                        let concrete = if unit.kind == "function"
-                            && unit.decorators.is_empty()
-                            && path.ends_with(".py")
-                            && self
-                                .defs
-                                .get(target)
-                                .is_some_and(|(p, _)| p.ends_with(".py"))
-                            && (recv.is_some() || self.binding(f, scope, &s.expr).is_some())
-                        {
-                            let evidence = self.evidence(f, scope, recv.unwrap_or(&s.expr));
-                            claims = evidence.claims;
-                            origins = evidence.origins;
-                            !evidence.types.is_empty()
-                                && !evidence
-                                    .types
-                                    .iter()
-                                    .all(|ty| matches!(ty.as_str(), "None" | "NoneType"))
-                                && evidence.types.iter().all(|ty| match recv {
-                                    Some(_) => self.bound_method(ty, last(&s.expr)),
-                                    None => self.python_instance(ty),
-                                })
-                        } else {
-                            false
-                        };
-                        if concrete {
-                            (
-                                "ruled_out",
-                                if recv.is_some() {
-                                    "receiver selects a bound method"
-                                } else {
-                                    "local value has an instance type incompatible with a free function"
-                                }
-                                .into(),
-                            )
-                        } else {
-                            (
-                                "unknown",
-                                format!("cannot establish destination of {}", s.expr),
-                            )
-                        }
-                    };
-                    let (answer, reason) =
-                        if present.is_none() && matches!(answer, "covered" | "reaches") {
-                            (
-                                "unknown",
-                                "target exists only in the comparison view".into(),
-                            )
-                        } else {
-                            (answer, reason)
-                        };
-                    let mut row = self.location(path, s);
-                    row["target"] = json!(target);
-                    row["kind"] = json!(kind);
-                    row["answer"] = json!(answer);
-                    row["reason"] = json!(reason);
-                    row["expression"] = json!(s.expr);
-                    if !claims.is_empty() {
-                        row["claim"] = claims[0].clone();
-                        row["claims"] = json!(claims);
-                    }
-                    if answer == "unknown" && !origins.is_empty() {
-                        row["origins"] = json!(origins);
-                    }
-                    if answer == "covered" {
-                        row["declaration"] = json!(reason);
-                    }
-                    if !s.args.is_empty()
-                        && matches!(
-                            s.kind,
-                            SiteKind::NameInText | SiteKind::Lookup | SiteKind::SourcePath
-                        )
-                    {
-                        row["key_path"] = json!(s.args[0]);
-                        row["arguments"] = json!(s.args[1..]);
-                        row["owner"] = json!({"path":path,"key_path":s.args[0]});
-                    }
-                    file_out.push(row);
-                }
-                file_out
-            })
+            .map(|i| self.impact_file(&plan, i))
             .collect();
+        let mut out = vec![];
         for rows in per_file {
             out.extend(rows);
         }
-        if select {
+        if plan.select {
             for ((implementation, decl), witnesses) in self.obligations.iter() {
                 if implementation != target
                     || !selectors && self.unit(decl).is_some_and(|u| !u.doc.is_empty())
@@ -2483,6 +2793,9 @@ impl View {
         }
         out
     }
+}
+
+impl View {
     /// Find definitions to read when reviewing a caller. An explicit module
     /// path never dispatches on a same-named value. Indirect dispatch can be missing.
     ///

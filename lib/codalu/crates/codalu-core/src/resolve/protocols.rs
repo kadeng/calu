@@ -96,8 +96,6 @@ fn resolve_config_id(view: &View, name: &str) -> Option<String> {
 
 /// Collect structural matches, explicit inline/caller bindings, exclusions and pending pairs.
 pub(super) struct ProtocolAnalysis {
-    /// Required methods per named protocol (excluding 0-method markers and `Callable`).
-    pub roles: Roles,
     /// All `(class, protocol)` pairs whose method names and relaxed signatures match.
     pub structural_matches: Set<(String, String)>,
     /// Pairs `(class, protocol)` bound by inheritance, inline comments, caller verdicts or direct transfers.
@@ -122,7 +120,7 @@ impl View {
     /// Complete structural match sets, explicit bindings, exclusions and pending oracle pairs.
     pub(super) fn analyze_protocols(
         &self,
-        roles: Roles,
+        roles: &Roles,
         providers: &mut Map<String, Set<String>>,
         direct_transfers: &[(String, String, Witness)],
     ) -> ProtocolAnalysis {
@@ -272,7 +270,7 @@ impl View {
         }
         let mut structural_matches = Set::new();
         let mut pending_matches = Set::new();
-        for (protocol, members) in &roles {
+        for (protocol, members) in roles {
             let Some(candidates) = members
                 .iter()
                 .map(|m| by_member.get(m.as_str()))
@@ -297,7 +295,6 @@ impl View {
         }
 
         ProtocolAnalysis {
-            roles,
             structural_matches,
             bound_pairs,
             excluded_pairs,
