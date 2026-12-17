@@ -1047,6 +1047,85 @@ def cmd_db_reset(args: argparse.Namespace, store: CredentialStore) -> None:
         wipe(url)
 
 
+def cmd_upgrade(
+    args: argparse.Namespace,
+    store: CredentialStore,
+    fetch: Callable[[str], str] | None = None,
+    run: Callable[[list[str]], int] | None = None,
+    docker: containers.Runner = containers.run_command,
+) -> None:
+    """Install calu again from the repository and branch it came from (`calu.upgrade`).
+
+    Side effects: reads calu's install record and `direct_url.json`, downloads `install.sh`
+    of the chosen branch from GitHub (one HTTPS request), and runs it with bash, which
+    reinstalls calu (as root: the root installation) and records the source again. It may
+    offer `calu setup`, which asks on the terminal. Then it offers to install the same
+    commit in the containers `calu container join` recorded (`_upgrade_containers`); a dry
+    run only prints the recorded containers.
+
+    Args:
+        args: Parsed arguments: `source` and `ref` override what was found; `dry_run` only
+            prints what would be run.
+        store: The credential store (unused: nothing is decrypted).
+        fetch: Downloads `install.sh` (`calu.containers.fetch_installer`; tests pass a fake).
+        run: Runs the script (`calu.upgrade.run_command`; tests pass a fake).
+        docker: Runs docker for the recorded containers (tests pass a fake).
+
+    Raises:
+        CliError: If calu runs from a checkout, the installation belongs to another user
+            than this process (root's needs `sudo calu upgrade`), the record cannot be
+            trusted, the source is no GitHub repository, the download fails, the script
+            fails, or the installation in a recorded container fails.
+    """
+    from calu import container_registry, upgrade
+
+    recorded = upgrade.direct_url()
+    if upgrade.is_editable(recorded):
+        raise CliError(
+            "this calu runs from a checkout (an editable install): update it there, e.g. "
+            "`git pull && uv sync`"
+        )
+    prefix = Path(sys.prefix)
+    owner = prefix.stat().st_uid
+    try:
+        upgrade.check_rights(owner, os.geteuid())
+        found = upgrade.installed_source(prefix, owner, recorded)
+    except upgrade.UpgradeError as exc:
+        raise CliError(str(exc)) from exc
+    chosen = upgrade.InstallSource(
+        args.source or found.source,
+        args.ref or found.ref,
+        found.origin if not (args.source or args.ref) else "given on the command line",
+    )
+    try:
+        url = containers.installer_url(chosen.source, chosen.ref)
+    except containers.ContainerError as exc:
+        raise CliError(
+            f"calu upgrade downloads install.sh from GitHub, and {chosen.source} at "
+            f"{chosen.ref} gives no GitHub address ({exc}). Run install.sh of that repository "
+            f"by hand: bash install.sh --source {chosen.source} --ref {chosen.ref}"
+        ) from exc
+    print(f"calu upgrade: {chosen.source} at {chosen.ref} ({chosen.origin})")
+    print(f"calu upgrade: install.sh from {url}")
+    if args.dry_run:
+        try:
+            recorded = container_registry.entries(container_registry.default_path())
+        except container_registry.RegistryError as exc:
+            recorded = []
+            print(f"WARNING: {exc}", file=sys.stderr)
+        for entry in recorded:
+            print(f"calu upgrade: recorded container {entry.name} ({entry.calu or 'no calu'})")
+        return
+    try:
+        script = (fetch or containers.fetch_installer)(url)
+    except containers.ContainerError as exc:
+        raise CliError(str(exc)) from exc
+    code = upgrade.run_installer(script, chosen, run or upgrade.run_command)
+    if code != 0:
+        raise CliError(f"install.sh ended with exit code {code}; see its output above")
+    _upgrade_containers(args, chosen.source, fetch or containers.fetch_installer, docker)
+
+
 def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     """Remove calu from this machine: logins, state, the local database, the installation.
 
@@ -2763,7 +2842,9 @@ def _join_container(
         install=install,
         installer=installer,
         install_missing=agreed,
-        login_entry=containers.login_entry(login, password, store.kdf),
+        login_entry=containers.login_entry(
+            login, password, store.kdf, host_network=container.host_network
+        ),
         password=password is not None,
         env_file=env_text,
     )
@@ -2774,6 +2855,7 @@ def _join_container(
     for note in about_steps:
         print(note)
     containers.carry_out(plan, run, print)
+    _register_container(container, install, containers.host_calu(), run)
     for note in plan.notes:
         if note not in about_steps:
             print(note)
@@ -2797,6 +2879,177 @@ def _join_container(
         return f"step 7: {name} recorded (`calu container list`); {keys}"
 
     print(asyncio.run(_with_admin(login, finish)))
+
+
+def _register_container(
+    container: containers.Container,
+    install: containers.CaluInstall,
+    host: containers.HostCalu,
+    run: containers.Runner,
+) -> None:
+    """Record a joined container and its calu in the file registry, for `calu upgrade`.
+
+    Side effects: runs `calu --version` in the container; rewrites the registry file
+    (`calu.container_registry`). A registry that cannot be read or written is reported on
+    stderr and does not fail the join.
+
+    Args:
+        container: The joined container.
+        install: What step 3 decided: its source and ref when it installed, else the
+            host's are recorded.
+        host: This machine's calu.
+        run: Runs docker.
+    """
+    from calu import container_registry
+
+    line = containers.installed_line(container.name, run)
+    source = install.source or host.source or ""
+    ref = install.ref or containers.commit_of(line) or host.commit or ""
+    path = container_registry.default_path()
+    try:
+        container_registry.record(path, container.name, container.id, source, ref, line)
+    except container_registry.RegistryError as exc:
+        print(
+            f"WARNING: {container.name} is not recorded for `calu upgrade`: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _installed_version_line() -> str:
+    """Ask the calu installed at this process's prefix for its version line.
+
+    After `install.sh` replaced the installation, this names the new calu, which the running
+    process's own modules do not.
+
+    Side effect: runs `<sys.prefix>/bin/calu --version`.
+
+    Returns:
+        Its last line of output; "" when it is missing, fails or prints nothing.
+    """
+    try:
+        done = subprocess.run(
+            [str(Path(sys.prefix) / "bin" / "calu"), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return ""
+    lines = done.stdout.strip().splitlines() if done.returncode == 0 else []
+    return lines[-1].strip() if lines else ""
+
+
+def _upgrade_containers(
+    args: argparse.Namespace,
+    source: str,
+    fetch: Callable[[str], str],
+    docker: containers.Runner,
+) -> None:
+    """Offer to install this machine's new calu in the containers a join recorded.
+
+    Reads the file registry (`calu.container_registry`) and asks Docker about each recorded
+    container (`containers.survey`). Gone or replaced ones are forgotten; stopped ones are
+    named and kept; nothing here stops, starts or removes a container. The running ones
+    with another calu are offered in one question, which calls them Docker containers; an
+    empty answer is yes (`--containers` answers yes, `--no-containers` no; without a
+    terminal the answer is no).
+    On yes each gets step 3 of the join: `install.sh` of the new commit, run as root in the
+    container. A `calu serve` that runs there keeps the old code until the person restarts
+    that server in its tmux session, which the output says; the container keeps running.
+
+    Side effects: runs `<prefix>/bin/calu --version` (`_installed_version_line`), docker
+    commands, one download of `install.sh` per container upgraded, the installer in each,
+    and rewrites the registry.
+
+    Args:
+        args: Parsed arguments of `calu upgrade` (`containers`, `no_containers`).
+        source: The repository this machine's calu was installed from; the containers get
+            the same.
+        fetch: Downloads `install.sh`.
+        docker: Runs docker.
+
+    Raises:
+        CliError: If the installation in a container failed; the others are still tried.
+    """
+    from calu import container_registry
+
+    path = container_registry.default_path()
+    try:
+        found = container_registry.entries(path)
+    except container_registry.RegistryError as exc:
+        print(f"WARNING: the containers are not upgraded: {exc}", file=sys.stderr)
+        return
+    if not found or args.no_containers:
+        return
+    wanted = _installed_version_line()
+    commit = containers.commit_of(wanted)
+    if commit is None:
+        print(
+            "calu upgrade: the new calu names no commit, so the containers are left as they "
+            "are; `calu container join NAME` installs a given one (--calu-ref)"
+        )
+        return
+    try:
+        results = containers.survey(found, wanted, docker)
+    except containers.ContainerError as exc:
+        print(f"WARNING: the containers are not upgraded: {exc}", file=sys.stderr)
+        return
+    for result in results:
+        if result.state != "outdated":
+            print(f"calu upgrade: {result.line()}")
+    try:
+        container_registry.forget(
+            path, [r.entry.name for r in results if r.state in ("gone", "replaced")]
+        )
+    except container_registry.RegistryError as exc:
+        print(f"WARNING: {exc}", file=sys.stderr)
+    outdated = [result for result in results if result.state == "outdated"]
+    if not outdated:
+        return
+    for result in outdated:
+        print(f"calu upgrade: {result.line()}")
+    listed = ", ".join(result.entry.name for result in outdated)
+    names = f"the Docker container{'s' if len(outdated) > 1 else ''} {listed}"
+    agreed = bool(args.containers)
+    # On a terminal an empty answer is yes; without one nothing is installed in a container
+    # unless `--containers` asked for it.
+    if not agreed and sys.stdin.isatty():
+        answer = ask(f"Install calu at {commit[:12]} in {names} too? yes/no", "yes", "--containers")
+        agreed = answer.lower() in ("yes", "y")
+    if not agreed:
+        print(
+            "calu upgrade: containers left as they are; `calu upgrade --containers` or "
+            "`calu container join NAME` installs it there later"
+        )
+        return
+    failed: list[str] = []
+    for result in outdated:
+        name = result.entry.name
+        try:
+            installer = fetch(containers.installer_url(source, commit))
+            step = containers.install_step(name, source, commit, installer)
+            containers.carry_out(containers.Plan(steps=(step,)), docker, print)
+        except containers.ContainerError as exc:
+            print(f"calu upgrade: Docker container {name}: {exc}", file=sys.stderr)
+            failed.append(name)
+            continue
+        line = containers.installed_line(name, docker)
+        try:
+            container_registry.record(path, name, result.entry.id, source, commit, line)
+        except container_registry.RegistryError as exc:
+            print(f"WARNING: {exc}", file=sys.stderr)
+        print(
+            f"calu upgrade: Docker container {name} has {line or 'an unknown calu'}. The "
+            "container keeps running. A `calu serve` in it still runs the old code until you "
+            "restart that server in its tmux session (Ctrl-C there, start it again, type the "
+            "user password)"
+        )
+    if failed:
+        raise CliError(
+            f"calu was not upgraded in the Docker container(s) {', '.join(failed)}; see the "
+            "output above"
+        )
 
 
 def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
@@ -4946,6 +5199,34 @@ def _without_checker_keys(
     return {name: value for name, value in environ.items() if name not in hidden}
 
 
+def _wizard_privileges(store: CredentialStore, environ: Mapping[str, str]) -> wizard.Privileges:
+    """Find out, without a password, which of the person's commands need sudo here.
+
+    Side effects: reads the names of the store's entries (nothing is decrypted), root's
+    place file (`calu.db.place`), the owner of calu's installed package and the access to
+    Docker's socket (`wizard.docker_access`); it starts no process.
+
+    Args:
+        store: This account's credential store.
+        environ: The environment, for `DOCKER_HOST`.
+
+    Returns:
+        What `wizard.privilege_notes` turns into advice. A store that cannot be read counts
+        as one without the `user` login, so the wizard still starts.
+    """
+    try:
+        own_login = logins.USER in set(store.names())
+    except CredentialError, OSError:
+        own_login = False
+    return wizard.Privileges(
+        is_root=os.geteuid() == 0,
+        own_login=own_login,
+        root_place=_place_or_none() is not None,
+        installed_by_root=Path(wizard.__file__).stat().st_uid == 0,
+        docker=wizard.docker_access(environ),
+    )
+
+
 def cmd_wizard(
     args: argparse.Namespace,
     store: CredentialStore,
@@ -4955,24 +5236,53 @@ def cmd_wizard(
 
     It is not a calu session: Claude Code runs as this user with this user's Claude Code
     login, every command and write waits for the person's approval, and auto mode and the
-    bypass of permission prompts are locked off. The environment it gets is this process's
-    without calu's checker keys (`_without_checker_keys`).
+    bypass of permission prompts are locked off. Its system prompt says which of the
+    person's commands need sudo here (`_wizard_privileges`).
+
+    Its environment is this process's, unfiltered; the manual approval secures the session.
+    `CLAUDE_CODE_USE_BEDROCK=1` is added with `--bedrock`, or when the person answers yes to
+    "Use AWS Bedrock?". That question is asked only without a subscription login, without
+    `ANTHROPIC_API_KEY` and without the variable set already (`wizard.should_ask_bedrock`).
+    Between a subscription and a key Claude Code chooses itself.
+
+    Side effects: reads Claude Code's credentials file to see whether there is a
+    subscription login (`calu.ide.question.has_subscription`; nothing of it is kept or
+    printed); may ask the question on the terminal.
 
     Args:
-        args: Parsed arguments: `request`, the words of the first message (may be empty).
-        store: Unused; the wizard uses no credential of calu's.
+        args: Parsed arguments: `request`, the words of the first message (may be empty);
+            `bedrock`, whether to set `CLAUDE_CODE_USE_BEDROCK=1` without asking.
+        store: The credential store; only the names of its entries are read, nothing is
+            decrypted.
         execute: Replaces this process with Claude Code (tests pass a fake).
 
     Raises:
-        CliError: Without a terminal, or if Claude Code or calu's plugins cannot be found or
-            Claude Code cannot be started.
+        CliError: Without a terminal, if the input ends at the question, or if Claude Code or
+            calu's plugins cannot be found or Claude Code cannot be started.
     """
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise CliError("calu wizard is Claude Code's terminal UI and needs a terminal")
+    # Imported here: `calu.cli` keeps its start-up imports small (test_startup_imports.py).
+    from calu.ide.question import has_subscription
+
     try:
         claude = claude_path(None)
-        environment = _without_checker_keys(os.environ)
-        wizard.start(args.request, claude, environment, execute)
+        environment = dict(os.environ)
+        bedrock = bool(args.bedrock)
+        if not bedrock and wizard.should_ask_bedrock(
+            environment, has_subscription(environment, Path.home())
+        ):
+            answer = ask(
+                "Claude Code has no subscription login and no ANTHROPIC_API_KEY here. "
+                "Use AWS Bedrock? yes/no",
+                "no",
+                "--bedrock",
+            )
+            bedrock = answer.lower() in ("yes", "y")
+        if bedrock:
+            environment[wizard.BEDROCK_ENV] = "1"
+        found = _wizard_privileges(store, os.environ)
+        wizard.start(args.request, claude, environment, execute, found=found)
     except LaunchError as exc:
         raise CliError(str(exc)) from exc
     except OSError as exc:
@@ -8332,7 +8642,13 @@ def build_parser() -> argparse.ArgumentParser:
         "for setting up calu in a container and for calu's configuration. It runs as you, "
         "with your Claude Code login, in this directory. Every command and every write waits "
         "for your approval; auto mode and the bypass of permission prompts are locked off. "
-        "Steps that need the calu user password, a key or sudo are yours to run.",
+        "Steps that need the calu user password, a key or sudo are yours to run. Without a "
+        "subscription login and without ANTHROPIC_API_KEY it asks whether to use AWS Bedrock.",
+    )
+    p.add_argument(
+        "--bedrock",
+        action="store_true",
+        help="set CLAUDE_CODE_USE_BEDROCK=1 for Claude Code without asking",
     )
     p.add_argument(
         "request",
@@ -8771,6 +9087,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="only list what would be removed and what stays"
     )
     p.set_defaults(handler=cmd_uninstall)
+
+    p = sub.add_parser(
+        "upgrade",
+        help="install calu again from the repository and branch it was installed from "
+        "(`sudo calu upgrade` for root's installation)",
+        description="Download install.sh of the branch calu was installed from and run it "
+        "with the same --source and --ref. install.sh records them at each install; for an "
+        "older installation they come from its direct_url.json, else "
+        "https://github.com/kadeng/calu at main.",
+    )
+    p.add_argument("--source", help="install from this git repository instead (then recorded)")
+    p.add_argument("--ref", help="install this branch, tag or commit instead (then recorded)")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only print the source, the script's address and the recorded containers",
+    )
+    choice = p.add_mutually_exclusive_group()
+    choice.add_argument(
+        "--containers",
+        action="store_true",
+        help="also upgrade the containers `calu container join` recorded, without asking",
+    )
+    choice.add_argument(
+        "--no-containers", action="store_true", help="leave the recorded containers as they are"
+    )
+    p.set_defaults(handler=cmd_upgrade)
 
     p = sub.add_parser("credential", help="manage the encrypted credential store")
     p.add_argument("action", choices=["list", "set", "remove"])
