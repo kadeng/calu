@@ -1,29 +1,38 @@
-//! Read Python declarations on demand for imports the checkout doesn't supply.
+//! Load Python dependency declarations on demand from configured `search_roots`.
 //!
-//! A stub can tell us the contract of a base class even when the package
-//! isn't part of the review. Dependencies live under synthetic `@deps/`
-//! paths. Their declarations participate in lookup, but their uses don't
-//! become review sites. The worker reads source and never imports it.
+//! External stubs and library sources supply base classes, parameter/return
+//! types, and re-exports for packages outside the checkout. Loaded files are
+//! stored under synthetic `@deps/` paths with `review = false`, so their
+//! declarations participate in name and type resolution without producing
+//! review sites. Source files are parsed statically and never imported or
+//! executed.
 //!
-//! Loading is symbol-driven: only modules directly imported by project files
-//! and the re-exports, bases or return types needed for symbols the project
-//! actually references are read from `search_roots`, avoiding transitive crawls
-//! of unrelated internals inside a virtualenv.
+//! Loading is symbol-driven and capped at 2,048 dependency files per call:
+//! starting from imports and qualified references in checkout files, only the
+//! modules and transitive re-exports, aliases, bases, parameter types, or
+//! return types reachable from referenced symbols are read from `search_roots`,
+//! avoiding full virtualenv crawls. Standard library modules (and
+//! `typing_extensions`) are still loaded if stubs exist in `search_roots`, but
+//! their absence does not trigger missing-dependency coverage gaps.
 
 use super::{Arc, File, Files, Map, Path, PathBuf, Pool, Result, V, json, parse};
 use codalu_core::{SiteKind, resolve::relative};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Recognize Python standard library top-level module names (plus `typing_extensions`).
-/// If stubs for these exist in `search_roots` they are still loaded on demand,
-/// but their absence in a third-party `site-packages` directory doesn't produce
-/// spurious missing-dependency coverage gaps.
+/// Recognize Python standard library top-level modules plus `typing_extensions`.
+///
+/// Used only when emitting missing-dependency coverage gaps at the end of
+/// [`python`]: when `search_roots` points at a virtualenv's `site-packages`,
+/// third-party packages live there while stdlib modules do not, so exempting
+/// stdlib avoids flooding every report with spurious gaps. If stubs for these
+/// modules do exist in `search_roots` (for example, a typeshed tree), they are
+/// still loaded on demand.
 ///
 /// Args:
-/// - `top`: Leading module component before any dot.
+/// - `top`: Leading module component before any `.`.
 ///
 /// Returns:
-/// True when `top` names a Python standard library module or `typing_extensions`.
+/// `true` when `top` is in the static Python stdlib list or is `"typing_extensions"`.
 fn is_python_stdlib(top: &str) -> bool {
     matches!(
         top,
@@ -227,13 +236,15 @@ fn is_python_stdlib(top: &str) -> bool {
     )
 }
 
-/// Check that a dotted module spelling contains only valid Python identifier segments.
+/// Verify that a dotted module spelling is safe to convert into a relative
+/// filesystem path (dots -> `/`) without path traversal or empty segments.
 ///
 /// Args:
 /// - `name`: Candidate dotted module name.
 ///
 /// Returns:
-/// True when every dot-separated component is a non-empty alphanumeric/underscore name.
+/// `true` when `name` is non-empty and every `.`-separated segment consists
+/// solely of alphanumeric or `_` characters.
 fn valid_module(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -241,28 +252,31 @@ fn valid_module(name: &str) -> bool {
             .all(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
 }
 
-/// Extract identifier tokens from a type annotation or base expression so
-/// on-demand dependency resolution can follow referenced symbols.
+/// Extract candidate bare or dotted identifier references from a type
+/// annotation or base-class expression so on-demand loading can follow them.
 ///
 /// Args:
-/// - `expr`: Raw annotation or base spelling.
+/// - `expr`: Raw type annotation or base-class spelling.
 ///
 /// Returns:
-/// Iterator over dotted identifier chains such as `pkg.Base` or `Base`.
+/// Iterator over non-empty slices of alphanumeric, `_`, and `.` characters
+/// (with leading/trailing dots trimmed) that do not begin with an ASCII digit.
 fn dotted_refs(expr: &str) -> impl Iterator<Item = &str> {
     expr.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
         .map(|s| s.trim_matches('.'))
         .filter(|s| !s.is_empty() && !s.chars().next().unwrap().is_ascii_digit())
 }
 
-/// Return the import paths relevant to declaration discovery. An edit
-/// that only moves an import within the file doesn't change its spelling.
+/// Yield raw import and alias site spellings from a file in site order.
+///
+/// Used both for Python dependency discovery and by `Layout::restore_links`
+/// to check whether a file's import spellings changed across edits.
 ///
 /// Args:
-/// - `file`: Source whose syntax to inspect, before or after linking.
+/// - `file`: Parsed file (before or after linking).
 ///
 /// Returns:
-/// An iterator over the adapter's raw import and alias spellings, in site order.
+/// Iterator over `expr` strings of `SiteKind::Import` and `SiteKind::Alias` sites.
 pub(super) fn import_sites(file: &File) -> impl Iterator<Item = &str> {
     file.facts
         .sites
@@ -271,29 +285,36 @@ pub(super) fn import_sites(file: &File) -> impl Iterator<Item = &str> {
         .map(|s| s.expr.as_str())
 }
 
-/// Identify module candidates needed for lookup. `import a.b` binds `a`
-/// but can require reading the declarations of `a.b` as well.
+/// Resolve each raw import spelling in `file` relative to its module and path.
 ///
 /// Args:
-/// - `path`: Path of the importing file.
-/// - `file`: Syntax and module assigned to the importer.
+/// - `path`: Checkout or `@deps/` path of the importing file.
+/// - `file`: File with its assigned `module` and `links`.
 ///
 /// Returns:
-/// Import spellings resolved relative to the file. Repetitions and symbols are possible.
+/// Iterator of resolved dotted import targets (may contain duplicates and
+/// `module.symbol` paths as well as pure module names).
 fn imports<'a>(path: &'a str, file: &'a File) -> impl Iterator<Item = String> + 'a {
     import_sites(file).map(|name| relative(file, path, name))
 }
 
-/// Locate and read the preferred Python declaration for one import.
-/// Prefer stubs within each root. Skip candidates that resolve outside it.
+/// Locate, read, and parse the highest-priority Python declaration file for one
+/// module across `roots`.
+///
+/// Within each root, searches in order `.pyi`, `/__init__.pyi`, `.py`,
+/// `/__init__.py` so type stubs win over implementation files in the same root.
+/// Symlinks are followed only when their canonicalized target remains inside
+/// that search root `dir`; targets escaping `dir` are skipped.
 ///
 /// Args:
-/// - `roots`: Canonical search directories, in priority order.
-/// - `name`: Dotted module name with identifier components.
-/// - `pool`: Syntax available for reuse.
+/// - `roots`: Canonicalized `search_roots` directories, in priority order.
+/// - `name`: Validated dotted module name.
+/// - `pool`: Cross-view syntax cache for avoiding redundant parses.
 ///
 /// Returns:
-/// A synthetic path and file, `None` on a miss, or an I/O error. Syntax gaps stay on the file.
+/// `Ok(Some(("@deps/...", File)))` with `review = false` and `file.module = name`,
+/// `Ok(None)` if no matching file exists inside `roots`, or `Err` on I/O failure.
+/// Syntax or decode errors are recorded as gaps inside the returned `File`.
 fn python_source(
     roots: &[PathBuf],
     name: &str,
@@ -307,6 +328,8 @@ fn python_source(
                 continue;
             }
             let canonical = full.canonicalize()?;
+            // Allow symlinks inside the search root (e.g. virtualenv layouts)
+            // while refusing links that escape outside `dir`.
             if !canonical.starts_with(dir) {
                 continue;
             }
@@ -320,14 +343,24 @@ fn python_source(
     Ok(None)
 }
 
-/// Queue a dotted import target (either a module itself or `module.symbol`)
-/// and its parent package chain for on-demand loading.
+/// Enqueue a resolved dotted import target for on-demand dependency loading.
+///
+/// Because Python syntax (`from pkg import x`) cannot distinguish a submodule
+/// `pkg.x` from a symbol `x` defined in `pkg` before reading disk, a non-star
+/// target `a.b.c` queues:
+/// - `a.b.c` itself as a candidate module,
+/// - `(a.b, c)` in `pending_symbols` (along with `a.b` as a module) in case `c`
+///   is a symbol or re-export inside `a.b`, and
+/// - every ancestor package prefix (`a.b`, `a`) so package roots are loaded.
+///
+/// Wildcard targets (`mod.*`) queue `mod` and `(mod, "*")` without queueing
+/// ancestor packages. Modules already in `project_modules` are never queued.
 ///
 /// Args:
-/// - `raw`: Fully qualified dotted target resolved from an import or attribute.
-/// - `project_modules`: Modules already supplied by the checkout.
-/// - `wanted_modules`: Set of dependency modules to load on disk.
-/// - `pending_symbols`: Per-module symbols whose definitions/re-exports must be followed.
+/// - `raw`: Fully resolved dotted import target (optionally ending in `.*`).
+/// - `project_modules`: Module names already supplied by the checkout.
+/// - `wanted_modules`: Worklist of external dependency modules to locate and read.
+/// - `pending_symbols`: Map from dependency module name to symbols to inspect once loaded.
 fn request_target(
     raw: &str,
     project_modules: &BTreeSet<String>,
@@ -359,7 +392,7 @@ fn request_target(
             .or_default()
             .insert(sym.to_owned());
     }
-    // Queue parent packages so `pkg.sub` has its package root available.
+    // Queue ancestor packages so `pkg.sub` also loads `pkg/__init__.py{,i}`.
     let mut prefix = raw;
     while let Some((head, _)) = prefix.rsplit_once('.') {
         if !project_modules.contains(head) {
@@ -369,16 +402,24 @@ fn request_target(
     }
 }
 
-/// Follow one requested symbol inside a loaded `@deps/` file to enqueue only
-/// the re-exports, base classes, aliases or return types needed for it.
+/// Expand one requested symbol inside an already-loaded `@deps/` file,
+/// enqueueing only the transitive targets needed to understand that symbol.
+///
+/// - For `sym == "*"`: queues every top-level named import in `file.facts.imports`.
+/// - Otherwise checks `file.facts.imports`, `value_aliases`, `type_aliases`,
+///   and matching `units` (following their `bases`, parameter type annotations,
+///   and `returns`, plus `{sym}.__init__` and `{sym}.__new__` parameter types
+///   when `sym` is a class).
+/// - If `sym` is not declared or imported locally in `file`, forwards `sym` to
+///   any `from ... import *` wildcard re-exports in `file`.
 ///
 /// Args:
 /// - `path`: Synthetic `@deps/` path of the loaded dependency file.
-/// - `file`: Loaded dependency file.
-/// - `sym`: Requested symbol name (or `"*"` for a wildcard import).
-/// - `project_modules`: Modules already supplied by the checkout.
-/// - `wanted_modules`: Queue of dependency modules to load.
-/// - `pending_symbols`: Queue of `(module, symbol)` pairs to inspect.
+/// - `file`: Loaded dependency file whose facts to inspect.
+/// - `sym`: Requested symbol name, or `"*"` for a wildcard import.
+/// - `project_modules`: Module names already supplied by the checkout.
+/// - `wanted_modules`: Worklist of dependency modules to load.
+/// - `pending_symbols`: Worklist of `(module, symbol)` pairs to expand.
 fn follow_symbol(
     path: &str,
     file: &File,
@@ -511,16 +552,20 @@ fn follow_symbol(
     }
 }
 
-/// Resolve a dotted identifier referenced inside a `@deps/` file (such as a base
-/// class or alias RHS) and enqueue the module/symbol that defines it.
+/// Resolve a bare or dotted identifier referenced inside a `@deps/` file (such
+/// as a base class, parameter/return type, or alias RHS) and enqueue its target.
+///
+/// If the leading segment is imported in `file.facts.imports`, resolves it and
+/// queues the full target via [`request_target`]; if it is a bare local name
+/// defined in the same module, queues `(file.module, head)` in `pending_symbols`.
 ///
 /// Args:
 /// - `path`: Synthetic `@deps/` path of the file containing `reference`.
 /// - `file`: Loaded dependency file.
 /// - `reference`: Bare or dotted identifier spelling.
-/// - `project_modules`: Modules already supplied by the checkout.
-/// - `wanted_modules`: Queue of dependency modules to load.
-/// - `pending_symbols`: Queue of `(module, symbol)` pairs to inspect.
+/// - `project_modules`: Module names already supplied by the checkout.
+/// - `wanted_modules`: Worklist of dependency modules to load.
+/// - `pending_symbols`: Worklist of `(module, symbol)` pairs to expand.
 fn follow_ref(
     path: &str,
     file: &File,
@@ -546,15 +591,20 @@ fn follow_ref(
     }
 }
 
-/// Seed symbol requests from qualified expressions (such as `dep.Base` after
-/// `import dep`) in a project file so `import pkg` loads only referenced symbols.
+/// Seed symbol and submodule requests from qualified references in a checkout
+/// file (such as `dep.sub.Base` after `import dep`).
+///
+/// Because `import dep` alone does not name `dep.sub` or `Base`, scanning
+/// non-import/non-text sites plus unit `bases`, `params`, `returns`, and
+/// `decorators` lets on-demand loading fetch only the referenced submodules and
+/// symbols without crawling the entire `dep` package.
 ///
 /// Args:
 /// - `path`: Checkout path of the project file.
 /// - `file`: Parsed project file.
-/// - `project_modules`: Modules already supplied by the checkout.
-/// - `wanted_modules`: Queue of dependency modules to load.
-/// - `pending_symbols`: Queue of `(module, symbol)` pairs to inspect.
+/// - `project_modules`: Module names already supplied by the checkout.
+/// - `wanted_modules`: Worklist of dependency modules to load.
+/// - `pending_symbols`: Worklist of `(module, symbol)` pairs to expand.
 fn seed_project_refs(
     path: &str,
     file: &File,
@@ -609,20 +659,33 @@ fn seed_project_refs(
     }
 }
 
-/// Provide the declarations needed by the project's imports on demand. An overlay
-/// keeps reachable dependency contents already in its base and reads newly
-/// needed ones from the supplied directories. Check for missing providers
-/// in package initializers even without search roots. Finding a module
-/// doesn't establish which names it exports.
+/// Load reachable Python dependency declarations on demand from `search_roots`
+/// and report missing-dependency coverage gaps.
+///
+/// When `search_roots` is non-empty:
+/// - Reuses any still-reachable `@deps/*.py{,i}` entries already present in
+///   `files` (on overlays) while dropping unreachable ones, and reads newly
+///   needed declarations from `search_roots` via [`python_source`].
+/// - Stops loading and records `"dependency declaration budget exhausted"` in
+///   `gaps` if more than 2,048 dependency files would be loaded.
+///
+/// After loading, checks checkout Python files for unresolved non-stdlib
+/// imports (skipping any import whose module or immediate parent module is
+/// indexed, or whose top-level name passes [`is_python_stdlib`]): checks every
+/// checkout Python file whenever `settings["search_roots"]` is an array (even
+/// if empty), and always checks `__init__.py` / `__init__.pyi` package
+/// initializers even when `search_roots` is omitted so broken package
+/// re-exports stay visible as gaps. Never executes or imports Python code.
 ///
 /// Args:
-/// - `files`: Project files and any dependency entries to refresh.
-/// - `settings`: Options with ordered dependency directories.
-/// - `gaps`: Receives lookup and read failures or exhaustion of the 2,048-file limit.
-/// - `pool`: Previously parsed syntax available for reuse.
+/// - `files`: Checkout files (and any cached `@deps/` entries), updated with reachable `@deps/` files.
+/// - `settings`: Options object with optional `search_roots` directory array.
+/// - `gaps`: Receives read failures, budget-exhaustion errors, and missing-dependency diagnostics.
+/// - `pool`: Cross-view syntax cache for newly read dependency files.
 ///
 /// Returns:
-/// Success, or an error when a configured search directory can't be resolved.
+/// `Ok(())` on completion, or an error if any directory in `search_roots`
+/// cannot be canonicalized.
 pub(super) fn python(
     files: &mut Files,
     settings: &V,

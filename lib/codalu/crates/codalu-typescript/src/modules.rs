@@ -1,8 +1,12 @@
-//! Resolve ECMAScript imports against one snapshot.
+//! Snapshot-isolated ECMAScript and TypeScript module resolution.
 //!
-//! If an overlay deletes a source file, a resolver that reads the checkout
-//! could still find it. Give Oxc only the indexed paths and their parent
-//! directories so its answers depend on the selected view.
+//! Codalu compares two snapshots (such as a committed tree and an overlay with
+//! unsaved edits or deletions). Letting `oxc_resolver` read the real checkout
+//! would leak deleted or unindexed files into resolution. Instead, [`Paths`]
+//! feeds Oxc a purely in-memory virtual filesystem containing only the indexed
+//! JS/TS paths, their synthetic parent directories, and any retained
+//! `tsconfig.json` files (`Facts::raw_config`) present in the snapshot.
+//! `package.json`, `node_modules`, symlinks, and host files are never read.
 
 use codalu_core::{join, resolve::Files};
 use oxc_resolver::{
@@ -15,113 +19,128 @@ use std::{
     sync::Arc,
 };
 
-/// An in-memory directory tree that answers existence checks and serves only
-/// retained resolver configuration files such as `tsconfig.json`.
+/// Purely in-memory [`FileSystem`] for `oxc_resolver` built from one snapshot.
+///
+/// Answers existence/directory probes from `meta` and serves raw file contents
+/// only for retained resolver configs (such as `tsconfig.json`) stored in
+/// `configs`. All other paths, symlinks, and host files return `NotFound`.
 #[derive(Default)]
 struct Paths {
+    /// Synthetic file and ancestor-directory metadata for indexed snapshot paths.
     meta: Map<PathBuf, FileMetadata>,
+    /// Raw text of snapshot config files (`Facts::raw_config`, e.g. `tsconfig.json`).
     configs: Map<PathBuf, String>,
 }
 
 impl FileSystem for Paths {
-    /// Create the resolver's isolated filesystem.
+    /// Create an empty synthetic filesystem with no access to the host disk.
     ///
     /// Returns:
-    /// Empty metadata and config tables with no access to the host filesystem.
+    /// An empty [`Paths`] table.
     fn new() -> Self {
         Self::default()
     }
-    /// Serve retained `tsconfig.json` bytes from this snapshot while preventing
-    /// reads of host files or unindexed package metadata.
+    /// Return the bytes of a retained snapshot config file (such as `tsconfig.json`),
+    /// or `NotFound` for source files, `package.json`, and anything outside this view.
     ///
     /// Args:
-    /// - `path`: Absolute path inside the synthetic root.
+    /// - `path`: Absolute path under the synthetic root.
     ///
     /// Returns:
-    /// Snapshot bytes for a retained config file, or `NotFound` for any other path.
+    /// UTF-8 bytes of the retained config file, or `io::ErrorKind::NotFound`.
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.configs
             .get(path)
             .map(|text| text.as_bytes().to_vec())
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
-    /// Serve retained `tsconfig.json` text from this snapshot while keeping
-    /// `package.json` and other files outside this virtual tree.
+    /// Return the text of a retained snapshot config file (such as `tsconfig.json`),
+    /// or `NotFound` for source files, `package.json`, and anything outside this view.
     ///
     /// Args:
-    /// - `path`: Absolute path inside the synthetic root.
+    /// - `path`: Absolute path under the synthetic root.
     ///
     /// Returns:
-    /// Snapshot text for a retained config file, or `NotFound` for any other path.
+    /// Text of the retained config file, or `io::ErrorKind::NotFound`.
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.configs
             .get(path)
             .cloned()
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
-    /// Answer file and directory probes using only this view.
+    /// Answer file and directory existence probes strictly from this snapshot.
     ///
     /// Args:
-    /// - `path`: Absolute path inside the synthetic root.
+    /// - `path`: Absolute path under the synthetic root.
     ///
     /// Returns:
-    /// Stored metadata or `NotFound` if the view has no such path.
+    /// Stored [`FileMetadata`], or `io::ErrorKind::NotFound` if absent from the view.
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         self.meta
             .get(path)
             .copied()
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
-    /// Make link-aware probes agree with ordinary lookup because this view has no symlinks.
+    /// Match [`Self::metadata`] because the synthetic view models no symlinks.
     ///
     /// Args:
-    /// - `path`: Absolute path inside the synthetic root.
+    /// - `path`: Absolute path under the synthetic root.
     ///
     /// Returns:
-    /// The same metadata or missing-path error as `metadata`.
+    /// Same metadata or `NotFound` error as [`Self::metadata`].
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         self.metadata(path)
     }
-    /// Decline all link traversal without consulting the host filesystem.
+    /// Refuse all symlink resolution without touching the host filesystem.
     ///
     /// Args:
-    /// - `_path`: Requested link path, ignored.
+    /// - `_path`: Requested symlink path, ignored.
     ///
     /// Returns:
-    /// A `NotFound` resolver error for every request.
+    /// Always `Err(ResolveError)` wrapping `io::ErrorKind::NotFound`.
     fn read_link(&self, _path: &Path) -> Result<PathBuf, ResolveError> {
         Err(io::Error::from(io::ErrorKind::NotFound).into())
     }
-    /// Keep resolution in the virtual root and require an indexed path.
+    /// Validate that `path` exists in the synthetic tree without consulting the
+    /// host OS or normalizing through host symlinks.
     ///
     /// Args:
-    /// - `path`: Absolute candidate path from the resolver.
+    /// - `path`: Candidate absolute path produced by Oxc.
     ///
     /// Returns:
-    /// The same path if present, or `NotFound` if absent.
+    /// Owned copy of `path` if present in `meta`, otherwise `io::ErrorKind::NotFound`.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         self.metadata(path).map(|_| path.to_owned())
     }
 }
 
-/// Supply the owned extension lists required by the resolver without changing priority.
+/// Convert a static slice of extension strings into owned `Vec<String>` in the
+/// same priority order for [`ResolveOptions`].
 ///
 /// Args:
-/// - `values`: Suffixes in search order.
+/// - `values`: Extension suffixes in resolution priority order.
 ///
 /// Returns:
-/// Owned copies in the same order.
+/// Owned copies preserving the order of `values`.
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| s.to_string()).collect()
 }
 
-/// Build Oxc resolver options shared between tsconfig-aware and fallback passes.
+/// Construct Oxc [`ResolveOptions`] shared by the tsconfig-enabled pass and
+/// the plain fallback pass.
+///
+/// Prefers TypeScript source files over emitted JavaScript files both in bare
+/// extension search order and via `extension_alias` (so ESM imports written as
+/// `./store.js`, `./mod.mjs`, `./mod.cjs`, or `./app.jsx` resolve to `.ts`/`.tsx`/`.mts`/`.cts`
+/// source files first). Disables symlinks so resolution stays inside [`Paths`].
 ///
 /// Args:
-/// - `use_tsconfig`: Whether to discover snapshot `tsconfig.json` files automatically.
+/// - `use_tsconfig`: If `true`, enables `TsconfigDiscovery::Auto` over retained
+///   `tsconfig.json` files in [`Paths::configs`]; if `false`, disables tsconfig
+///   loading (used as a fallback when a tsconfig is malformed).
 ///
 /// Returns:
-/// Resolver options preferring TypeScript source over emitted JavaScript extensions.
+/// Configured [`ResolveOptions`] for `oxc_resolver`.
 fn resolve_options(use_tsconfig: bool) -> ResolveOptions {
     ResolveOptions {
         symlinks: false,
@@ -142,11 +161,11 @@ fn resolve_options(use_tsconfig: bool) -> ResolveOptions {
     }
 }
 
-/// Insert a virtual file and its parent directories into the snapshot metadata tree.
+/// Register a virtual file and every synthetic ancestor directory in `meta`.
 ///
 /// Args:
 /// - `meta`: Synthetic metadata table to populate.
-/// - `full`: Absolute path inside the synthetic root.
+/// - `full`: Absolute path under the synthetic root.
 fn insert_path(meta: &mut Map<PathBuf, FileMetadata>, full: &Path) {
     for dir in full.ancestors().skip(1) {
         meta.insert(dir.into(), FileMetadata::new(false, true, false));
@@ -154,20 +173,36 @@ fn insert_path(meta: &mut Map<PathBuf, FileMetadata>, full: &Path) {
     meta.insert(full.to_path_buf(), FileMetadata::new(true, false, false));
 }
 
-/// Resolve module specifiers and wildcard re-exports against exactly the
-/// paths and `tsconfig.json` files in the view. Prefer TypeScript source for
-/// emitted JavaScript extensions. Explicit exports override wildcard names.
-/// A wildcard doesn't forward `default`, and conflicting destinations stay ambiguous.
+/// Resolve all JS/TS module specifiers and transitive `export *` re-exports
+/// against the exact files and retained `tsconfig.json` configs in `files`.
 ///
-/// Unresolved imports keep an external spelling. A relative re-export
-/// that points to a private or missing name cannot prove a binding.
-/// A malformed `tsconfig.json` reports a gap and falls back to plain resolution.
+/// Updates each file's `links` and `star_exports` in place (via `Arc::make_mut`
+/// for files with specifiers or `export_all`):
+/// - Returns immediately with no gaps if no file in `files` has any recorded
+///   specifiers (note: an unused malformed `tsconfig.json` is therefore only
+///   diagnosed when a file with specifiers triggers tsconfig discovery).
+/// - Uses TypeScript-first extension priority and `extension_alias` so imports
+///   like `./store.js` resolve to `store.ts`.
+/// - If loading a snapshot `tsconfig.json` fails, records one `"invalid tsconfig"`
+///   gap for that config path and retries the failing specifier with a lazy
+///   plain resolver (`use_tsconfig = false`).
+/// - Specifiers that do not resolve to a file in the view (such as third-party
+///   packages or missing targets) fall back to `source.replace('/', ".")`.
+/// - Propagates `export *` across barrel chains to a fixed point. Explicit
+///   exports override wildcard names, `"default"` is never forwarded by
+///   `export *` (per ECMAScript semantics), and conflicting wildcard sources
+///   clear the entry to `""` to mark it ambiguous.
+/// - Validates relative (`./` or `../`) re-exports after wildcard propagation:
+///   if the target module is absent or lacks the re-exported name, clears the
+///   link and records a gap. Non-relative re-exports (packages or tsconfig path
+///   aliases) are not checked for unresolved re-export gaps here.
 ///
 /// Args:
-/// - `files`: Complete file map to update with per-view links and inherited exports.
+/// - `files`: Complete snapshot file map updated with resolved `links` and `star_exports`.
 ///
 /// Returns:
-/// A path and diagnostic for each invalid tsconfig, unresolved relative re-export or ambiguous wildcard.
+/// `(path, diagnostic)` pairs for each invalid `tsconfig.json`, unresolved
+/// relative re-export, and ambiguous wildcard re-export encountered.
 pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
     if !files.values().any(|f| !f.facts.specifiers.is_empty()) {
         return vec![];

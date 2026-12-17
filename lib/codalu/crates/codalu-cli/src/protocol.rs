@@ -1,90 +1,109 @@
-//! Describe the requests accepted by the line-oriented JSON-RPC worker.
+//! JSON-RPC 2.0 request schema and validator for the `codalu serve` worker.
 //!
-//! The same request types drive validation and `codalu schema`. Validation
-//! checks the shape of a message before any checkout access. The service
-//! checks whether a view exists, paths belong to it and names are unique.
-//! All byte positions refer to the decoded UTF-8 text of the specified view.
+//! These types are the single source of truth for both runtime request
+//! validation in `codalu serve` and the public JSON Schema emitted by
+//! `codalu schema`. Validation checks only message shape before any filesystem
+//! or view access; semantic checks (whether a view handle is still live, paths
+//! stay within the checkout, and target names resolve uniquely) happen in the
+//! service layer.
+//!
+//! All byte positions in requests and responses refer to the decoded UTF-8 text
+//! of the referenced view.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Only JSON-RPC 2.0 messages can enter this worker.
+/// JSON-RPC protocol version accepted by the worker (always `"2.0"`).
 #[derive(Deserialize, Serialize, JsonSchema)]
 enum Version {
+    /// JSON-RPC 2.0 protocol marker (`"2.0"`).
     #[serde(rename = "2.0")]
     V2,
 }
 
-/// Request identifier echoed in a reply. Numbers must fit a signed 64-bit integer.
+/// Request identifier echoed back in the JSON-RPC response.
+///
+/// Numeric IDs must fit in a signed 64-bit integer (`i64`).
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 enum Id {
+    /// Signed 64-bit integer correlation ID.
     Integer(i64),
+    /// String correlation ID.
     Text(String),
 }
 
-/// A single command. The server executes notifications without returning
-/// a result, so clients should include an ID when acquiring view handles.
+/// Single JSON-RPC 2.0 request accepted by `codalu serve`.
+///
+/// Omitting `id` turns the message into a notification: the worker executes it
+/// and suppresses both success and error replies, so callers should always
+/// include an `id` when opening or deriving view handles. Passing `"id": null`
+/// still produces a reply with `"id": null`.
 #[derive(Deserialize, Serialize, JsonSchema)]
 pub struct Request {
-    /// Wire protocol version. Send the string `2.0`.
+    /// Wire protocol version; must be the string `"2.0"`.
     jsonrpc: Version,
-    /// Correlation ID. Omit only for a notification that needs no reply.
+    /// Correlation ID echoed in the response. Omit for a notification with no reply.
     id: Option<Id>,
     /// Method name and its method-specific `params` object.
     #[serde(flatten)]
     command: Command,
 }
 
-/// An import namespace within a checkout. Source and test roots are
-/// relative to this project's directory. A more specific root owns files
-/// under a nested project. Projects need distinct names and roots.
+/// Named import namespace within a multi-project checkout (such as a monorepo).
+///
+/// All `source_roots` and `test_roots` are relative to `root`. When projects
+/// are nested, the longest matching root owns each file. Project names must be
+/// unique (alphanumeric, `_`, or `-`), and no two configured source or test
+/// roots across all projects may resolve to the same checkout path.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
-    /// Prefix in qualified IDs such as `orders::store.save`.
+    /// Unique namespace prefix used in qualified unit IDs (for example `orders::store.save`).
     pub name: String,
-    /// Directory relative to the checkout. Defaults to the checkout itself.
+    /// Project directory relative to the checkout root. Defaults to `""` (the checkout root).
     #[serde(default)]
     pub root: String,
-    /// Importable source directories. Omission includes the project directory.
+    /// Importable source directories relative to `root`. Omit to default to `[""]` (`root` itself).
     pub source_roots: Option<Vec<String>>,
-    /// Additional import roots whose files are identified as tests in outlines.
+    /// Additional import roots relative to `root` whose files are marked as tests (`root_kind: "test"`).
     #[serde(default)]
     pub test_roots: Vec<String>,
-    /// Python dependency directories, absolute or project-relative, tried before shared roots.
+    /// Python dependency directories (absolute or relative to `root`), searched before top-level `search_roots`.
     #[serde(default)]
     pub search_roots: Vec<String>,
-    /// Named projects allowed to satisfy imports this project can't supply.
+    /// Names of other projects in `projects` allowed to satisfy imports this project does not provide locally.
     #[serde(default)]
     pub depends_on: Vec<String>,
 }
 
-/// Scope of short-name searches in configuration files.
+/// Matching mode for code references extracted from configuration files (YAML, JSON, XML).
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum ConfigNames {
-    /// Keep qualified names, source paths and short names in recognized lookup slots.
+    /// Index qualified names, source paths, and bare names in recognized lookup slots (such as Hydra `_target_`).
     Lookups,
-    /// Keep only qualified names and source paths.
+    /// Index only qualified names and source paths; ignore bare names even in lookup slots.
     Qualified,
 }
 
-/// A configured call that may invoke a member. The zero-based argument
-/// selects its receiver. With no argument index use the call's own receiver.
+/// Caller-supplied call pattern that may invoke a member on an argument or receiver.
+///
+/// Use `argument` (zero-based positional index) to select which argument receives
+/// the member call, or omit `argument` to select the call's own receiver.
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Idiom {
     /// Qualified function name after import resolution.
     function: String,
-    /// Bare member the function may call on the selected value.
+    /// Bare member name that `function` may invoke on the selected value.
     member: String,
-    /// Zero-based argument position. Omit for the call's receiver.
+    /// Zero-based positional argument index selecting the receiver; omit for the call's own receiver.
     argument: Option<usize>,
 }
 
-/// Explicit relationship between a type and a named protocol supplied by the caller.
+/// Explicit relationship between an implementing class and a named protocol.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ProtocolBinding {
@@ -94,116 +113,157 @@ struct ProtocolBinding {
     protocol: String,
 }
 
-/// The method name determines the shape of `params`. Opening or deriving a
-/// view acquires one handle, even when the content ID already exists.
+/// Method name and parameters for one worker command.
+///
+/// Both `open` and `view` acquire one live reference-counted handle to the
+/// resulting content-addressed view ID, even when an identical view is already
+/// resident in the worker. Call `release` once per acquisition.
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "method", content = "params", rename_all = "lowercase")]
 enum Command {
-    /// Read a checkout and its configured dependency roots and acquire the resulting view.
+    /// Scan a checkout and any configured dependency roots, then acquire a handle to the resulting view.
     Open {
-        /// Checkout directory. Relative paths start at the worker's working directory.
+        /// Checkout directory to index. Relative paths are resolved against the worker's working directory.
         root: String,
-        /// Checkout paths to index, including files used only to resolve other code.
+        /// Checkout-relative files or directories to index (including files needed only for name/type resolution).
         analysis: Option<Vec<String>>,
-        /// Limit reported callers and lint diagnostics to these checkout paths.
+        /// Checkout-relative files or directories whose callers, lint diagnostics, and duck types are reported. Omit to include all indexed checkout files; pass `[]` to include none.
         judgement: Option<Vec<String>>,
-        /// Standalone import roots, relative to the checkout. Use `projects` for several namespaces.
+        /// Standalone checkout-relative import roots. Cannot be combined with `projects`.
         source_roots: Option<Vec<String>>,
-        /// Standalone import roots whose files are classified as tests.
+        /// Standalone checkout-relative import roots whose files are classified as tests. Cannot be combined with `projects`.
         test_roots: Option<Vec<String>>,
-        /// Checkout files or directory trees omitted from discovery and overlays.
+        /// Checkout-relative files or directory trees excluded from both disk scans and overlays. Exclusions take precedence over `analysis` and `projects`.
         exclude: Option<Vec<String>>,
-        /// How to search config files. Defaults to "lookups". Code use sites are unaffected.
+        /// How configuration files (YAML, JSON, XML) are matched for code references. Defaults to `"lookups"`; source-code sites are unaffected.
         config_names: Option<ConfigNames>,
-        /// Named import namespaces, each with its own source, test and dependency roots.
+        /// Named import namespaces for multi-project checkouts. Must be non-empty when set and restricts discovery to the union of all projects' roots.
         projects: Option<Vec<Project>>,
-        /// Qualified wrappers trusted to preserve declared return types.
+        /// Qualified decorator names trusted to preserve the wrapped declaration's return type.
         preserving_decorators: Option<Vec<String>>,
-        /// Shared Python declaration directories, absolute or checkout-relative.
+        /// Shared Python dependency directories (absolute or checkout-relative), loaded on demand for unresolved imports.
         search_roots: Option<Vec<String>>,
-        /// Additional calls with known argument or receiver dispatch.
+        /// Additional call patterns with known argument or receiver member dispatch.
         idioms: Option<Vec<Idiom>>,
-        /// Protocol bindings confirmed by the caller or LLM oracle.
+        /// Protocol bindings explicitly confirmed by the caller or an oracle.
         declared_bindings: Option<Vec<ProtocolBinding>>,
-        /// Protocol pairs confirmed unrelated by the LLM oracle.
+        /// `(provider, protocol)` pairs explicitly excluded from structural protocol matching.
         excluded_bindings: Option<Vec<ProtocolBinding>>,
     },
-    /// Acquire a snapshot with the base's settings. With `files`, replace
-    /// whole buffers or delete paths mapped to null. Omit it to reread disk.
+    /// Derive a new view from `base` using its checkout and settings, acquiring one handle.
+    ///
+    /// Supply `files` to apply an in-memory overlay (replacing full file contents
+    /// or deleting paths mapped to `null`) without rescanning checkout files on
+    /// disk; newly needed Python dependencies may still be read from configured
+    /// `search_roots`. Omit `files` (do not pass `null`) to reread the checkout
+    /// from disk.
     View {
-        /// Live handle supplying the checkout, settings and unchanged contents.
+        /// Live view handle supplying the checkout root, settings, and baseline file contents.
         base: String,
-        /// Reread every indexed checkout file during a disk refresh. Defaults to false.
+        /// When true during a disk refresh on Unix, reread and rehash every discovered file instead of trusting cached filesystem stamps. Ignored on overlays and non-Unix platforms (which always read). Defaults to false.
         full_hash: Option<bool>,
-        /// Checkout-relative paths mapped to complete replacement text or null for deletion.
+        /// Checkout-relative `/`-separated paths mapped to complete UTF-8 replacement text, or `null` to delete the path from the view. Omit to perform a disk refresh.
         files: Option<BTreeMap<String, Option<String>>>,
-        /// Optional replacement list of caller-confirmed protocol bindings.
+        /// Replacement list of caller-confirmed protocol bindings; pass `null` to clear inherited bindings or omit to keep `base`'s list.
         declared_bindings: Option<Vec<ProtocolBinding>>,
-        /// Optional replacement list of oracle-excluded protocol pairs.
+        /// Replacement list of excluded protocol pairs; pass `null` to clear inherited exclusions or omit to keep `base`'s list.
         excluded_bindings: Option<Vec<ProtocolBinding>>,
     },
-    /// Drop one handle. The last release invalidates the view ID.
-    Release { view: String },
-    /// Compare unit text, resolved bindings and obligations in two views of one checkout.
-    Changes { old: String, new: String },
-    /// Classify uses of each target in the requested views. The current
-    /// view can also be supplied as `new`. Each site identifies its view.
+    /// Release one acquired handle for a view. Dropping the last handle evicts the view from memory.
+    Release {
+        /// Live view ID to release.
+        view: String,
+    },
+    /// Compare unit text, resolved bindings, and obligations between two views of the same checkout.
+    Changes {
+        /// Baseline view ID from the checkout.
+        old: String,
+        /// Updated view ID from the same checkout.
+        new: String,
+    },
+    /// Classify uses, obligations, and protocol matches for each target across one or two views of the same checkout.
+    ///
+    /// When `old` is provided, both views are queried and each returned site,
+    /// obligation, and protocol match is tagged with its `view` ID.
     Impact {
-        /// Current snapshot ID. The worker also accepts `new` here.
+        /// Current view ID (also accepted under the alias `new`).
         #[serde(alias = "new")]
         view: String,
-        /// Previous snapshot of the same checkout. Omit to query just the current view.
+        /// Optional baseline view ID from the same checkout. Omit to query only `view`.
         old: Option<String>,
-        /// Qualified unit IDs or suffixes unique across the supplied views.
+        /// Qualified unit IDs or suffixes that resolve to a single unit across the supplied views.
         targets: Vec<String>,
-        /// Include implementation choices even for documented declarations. Defaults to false.
+        /// When true, include selector sites that choose an implementation even for documented declarations. Defaults to false.
         selectors: Option<bool>,
     },
-    /// Report file, unit, site and obligation counts and indexing times.
-    Stats { view: String },
-    /// List indexed classes and their direct bases.
-    Types { view: String },
-    /// Return diagnostics for files in judgement scope without changing their source.
-    Lint { view: String },
+    /// Report file, unit, site, and obligation counts along with stage build timings for a view.
+    Stats {
+        /// Live view ID to summarize.
+        view: String,
+    },
+    /// List all indexed classes and their direct base types in a view.
+    Types {
+        /// Live view ID to inspect.
+        view: String,
+    },
+    /// Return lint diagnostics for files in judgement scope without modifying source files.
+    Lint {
+        /// Live view ID to lint.
+        view: String,
+    },
     /// Scan files in judgement scope for implicit duck typing on untyped, `Any`,
     /// or factory-derived receivers, grouped by `(owner, receiver)` and ranked origins.
     #[serde(rename = "duck_types")]
     DuckTypes {
-        /// Live view to scan.
+        /// Live view ID to scan.
         view: String,
         /// Optional checkout-relative file or directory prefix filter.
         path: Option<String>,
-        /// Include calls/reads of members not defined in project classes (e.g. `obj.close()`).
-        /// Defaults to true.
+        /// Include calls or reads of members not defined in project classes (for example `obj.close()`). Defaults to true.
         include_external: Option<bool>,
-        /// Minimum distinct members observed on one receiver to include its profile.
-        /// Defaults to 1.
+        /// Minimum distinct members observed on one receiver to include its profile. Defaults to 1.
         min_members: Option<usize>,
     },
-    /// Return one declaration with its file identity and any enclosing class.
-    Unit { view: String, target: String },
-    /// List expressions owned by a unit and the declarations found for them.
-    Callees { view: String, target: String },
-    /// List obligations, optionally restricted to an endpoint and a witness file.
-    Bindings {
-        /// Live view whose obligations to inspect.
+    /// Return metadata for one declaration, including its file identity and any enclosing class.
+    Unit {
+        /// Live view ID to query.
         view: String,
-        /// Return pairs with this unit at either endpoint.
+        /// Qualified unit ID or unique suffix in `view`.
+        target: String,
+    },
+    /// List expressions owned by a unit and the declarations they resolve to.
+    Callees {
+        /// Live view ID to query.
+        view: String,
+        /// Qualified unit ID or unique suffix in `view`.
+        target: String,
+    },
+    /// List obligations and protocol matches, optionally filtered to one unit and/or one file.
+    Bindings {
+        /// Live view ID whose obligations and protocol matches to inspect.
+        view: String,
+        /// Restrict results to obligations and protocol matches involving this unit at either endpoint. Omit (do not pass `null`) for all pairs.
         target: Option<String>,
-        /// Require at least one supporting witness in this file.
+        /// Require at least one supporting witness in this path for obligations, or match this path on protocol matches.
         path: Option<String>,
     },
-    /// List a file's units in source order with its module, project and root kind.
-    Outline { view: String, path: String },
+    /// List a file's declarations in source order along with its content hash, module, Python exports, project, and root kind.
+    Outline {
+        /// Live view ID to query.
+        view: String,
+        /// Exact indexed path in `view` (checkout-relative with `/` separators, or synthetic `@deps/...`).
+        path: String,
+    },
 }
 
-/// Check the shape of a request without opening files or consulting live views.
+/// Validate a parsed JSON-RPC message against [`Request`] without touching disk or live views.
 ///
 /// Args:
-/// - `request`: One parsed JSON-RPC message.
+/// - `request`: Parsed JSON value representing one JSON-RPC message.
 ///
 /// Returns:
-/// Success or a description of the first deserialization error.
+/// `Ok(())` when the envelope, method, and parameter types match [`Request`],
+/// or the first serde deserialization error message.
 pub fn validate(request: &Value) -> Result<(), String> {
     Request::deserialize(request)
         .map(|_| ())

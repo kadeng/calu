@@ -1,8 +1,15 @@
 """Compare a trusted Calu test run with the callers Codalu finds in source.
 
-Run this script in Calu's test environment. It imports the selected checkout,
-runs pytest and retains the trace in memory. The worker sees the target names
-but never receives the expected callers or observations.
+Run this script in Calu's test environment to validate static caller recall
+against real runtime execution. It adds the target checkout's ``src/`` to
+``sys.path``, runs pytest in-process while profiling the calling thread with
+``sys.setprofile`` (via ``codalu.observations``), starts a local Codalu worker
+(using ``CODALU`` or ``target/release/codalu``), and prints match counts plus
+any unexplained call sites to stdout. The worker sees target names (and caller
+IDs for convention checks) but never receives runtime observations.
+
+Importing this script adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``.
 """
 
 import argparse
@@ -113,10 +120,14 @@ def main():
             )
         if status:
             return status
+        # Re-hash all indexed files after pytest so we only compare traces that
+        # actually ran against the snapshot we indexed.
         after = worker.call("view", base=view, full_hash=True)
         if after["view"] != view or after["coverage_gaps"]:
             print("The indexed sources changed during the test run.")
             return 1
+        # `callers` entries end with "." to avoid prefix collisions (e.g. bus vs bus_extra);
+        # checking `owner + "."` also matches top-level module frames such as `calu.machine`.
         calls = [
             e
             for e in edges

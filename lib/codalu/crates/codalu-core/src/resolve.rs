@@ -1,14 +1,23 @@
-//! Resolve names and review obligations for one version of a checkout.
+//! Checkout-wide name resolution, contract obligation tracking, and impact analysis.
 //!
-//! Suppose `draw(s: Shape)` calls `s.paint()` and a caller supplies a `Circle`.
-//! [`View::impact`] can report that site as `covered` for `Circle.paint` only
-//! when the view also records an obligation to honor `Shape.paint`. You can
-//! inspect the evidence with [`View::bindings`]. The caller of this library
-//! decides whether the implementation actually keeps that promise.
+//! A [`View`] combines the linked [`File`] entries for one snapshot of a checkout so
+//! callers can ask what an edit affects ([`View::changes`], [`View::impact`]), which
+//! contract obligations exist ([`View::bindings`]), what a unit calls ([`View::callees`]),
+//! and where annotations are missing ([`View::lint`], [`View::duck_types`]).
 //!
-//! Definitions use module-qualified names. A file's syntax, lexical scopes
-//! and witness indices must all belong to this view. Rebuild or refresh the
-//! view before querying edited files.
+//! # How obligations and `covered` work
+//!
+//! Suppose `draw(s: Shape)` calls `s.paint()` and a caller passes a `Circle`.
+//! [`View::impact`] marks `s.paint()` as `covered` for `Circle.paint` only when the
+//! view also records an obligation for `Circle.paint` to honor `Shape.paint` (viewable
+//! via [`View::bindings`]). Codalu only establishes that the obligation exists; the
+//! reviewer still decides whether `Circle.paint` actually satisfies `Shape.paint`'s contract.
+//!
+//! # Snapshot invariants
+//!
+//! All definition IDs are module-qualified (`pkg.mod.Class.method`). File tables, lexical
+//! scopes, and witness indices belong to one consistent [`View`]; derive a new snapshot
+//! with [`View::refresh`] or [`View::build`] rather than mutating tables in place.
 
 mod calls;
 mod duck_types;
@@ -29,60 +38,84 @@ use std::{
     sync::Arc,
 };
 
-/// A file as seen from this checkout. Identical bytes can share [Facts] across
-/// views even if a move or a new dependency changes how imports resolve.
+/// One file linked into a specific checkout snapshot.
+///
+/// Unchanged source bytes can share the same `Arc<Facts>` across views even when
+/// a file move, re-export edit, or dependency update changes `module`, `links`, or
+/// `star_exports`.
 #[derive(Clone)]
 pub struct File {
-    /// Syntax and byte ranges from the decoded file.
+    /// Syntax and file-local symbol tables extracted from the decoded file.
     pub facts: Arc<Facts>,
-    /// Content identifier reported with locations. The worker hashes the original bytes.
+    /// Content hash of the original file bytes reported alongside query locations.
     pub hash: String,
-    /// Importable name, including the project prefix when configured.
+    /// Importable module path, including a `project::` prefix when multi-project scoping is configured.
     pub module: String,
-    /// View-specific raw import to destination mapping, consulted before relative lookup.
+    /// View-specific map from raw import spellings (or Rust crate names) to resolved module
+    /// paths, consulted before falling back to relative module lookup.
     pub links: Map<String, String>,
-    /// Names supplied by wildcard exports and their qualified destinations.
+    /// Names brought into this file by wildcard re-exports (`export *` / `from m import *`),
+    /// mapped to their qualified destinations.
     pub star_exports: Map<String, String>,
-    /// Whether sites in this file are in scope for impact and lint.
+    /// True when sites in this file are in scope for `impact`, `lint`, and `duck_types`
+    /// (false for dependency stubs and out-of-scope roots).
     pub review: bool,
-    /// Whether the owning root was declared as a test root.
+    /// True when the owning source root was configured as a test root (used by callers
+    /// when reporting file metadata and linking Rust test modules).
     pub is_test: bool,
 }
-/// The files in one view, sorted by path for deterministic query and witness order.
-/// An unchanged file shares its module links as well as its syntax with the base.
+/// All files in one checkout view, keyed by normalized checkout-relative path in sorted
+/// order so queries and witness indices remain deterministic across runs.
+/// Unchanged files can share the whole `Arc<File>` with an earlier view.
 pub type Files = Map<String, Arc<File>>;
 
-/// Evidence that an implementation owes a declaration its contract.
-/// Keep indices here and recover paths and byte spans from the queried
-/// view so a body edit can move a definition without leaving stale locations.
+/// Evidence establishing why an implementation owes a declaration its contract.
+///
+/// Transfer witnesses store `(file, site)` indices into the current view rather than
+/// copied paths and spans, so locations are recovered fresh from the queried view and
+/// never go stale across body edits.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Witness {
-    /// Class whose lookup order selects the implementation.
+    /// Class whose MRO selects this implementation for the base/trait declaration.
     Inheritance(String),
-    /// The adapter recognized a language-wide promise on this implementation.
+    /// Language-wide convention (such as iteration or equality) detected by the adapter.
     Convention,
-    /// Explicit implementation of a known external trait whose callers also need review.
+    /// Explicit implementation of an external trait whose callers also need review.
     External,
-    /// Caller-supplied oracle verdict confirming `(provider, protocol)` is bound.
+    /// Caller-supplied oracle verdict from [`ProtocolConfig::declared`].
     Declared,
-    /// Inline `# codalu: implements Proto` comment attached to a class.
-    Comment { path: String, start: u32, end: u32 },
-    /// Position in the sorted path list and index in that file's sites.
-    Transfer { file: usize, site: usize },
+    /// Inline `codalu: implements Proto` comment attached to a class.
+    Comment {
+        /// Checkout-relative path of the file containing the comment.
+        path: String,
+        /// First UTF-8 byte offset of the comment.
+        start: u32,
+        /// Exclusive end UTF-8 byte offset of the comment.
+        end: u32,
+    },
+    /// Direct typed hand-over site where a concrete value met a protocol slot.
+    Transfer {
+        /// Index into `View::paths`.
+        file: usize,
+        /// Index into that file's `Facts::sites`.
+        site: usize,
+    },
     /// Unjudged structural match awaiting a one-shot LLM oracle decision.
     Structural(String),
 }
-/// Decide which question the evidence supports. A use can require compatible
-/// behavior at the point of use without the class making a general promise,
-/// and an unjudged structural match awaits a one-shot LLM oracle decision.
+/// Classify the review question supported by an obligation's witnesses.
+///
+/// A direct typed hand-over alone only requires compatibility at the hand-over site,
+/// whereas an explicit contract (inheritance, language convention, external trait,
+/// inline comment, or caller-declared binding) binds the implementation generally.
+/// Unjudged structural matches stay `"potential"` until confirmed or excluded.
 ///
 /// Args:
-/// - `witnesses`: Nonempty evidence for one implementation and declaration.
+/// - `witnesses`: Non-empty evidence list for one `(implementation, declaration)` pair.
 ///
 /// Returns:
-/// `potential` for unjudged structural matches, `compatibility` for direct hand-overs
-/// alone, and `conformance` when an explicit contract (inheritance, comment, or
-/// caller-declared binding) applies.
+/// `"potential"` if every witness is `Structural`, `"compatibility"` if every witness
+/// is `Transfer`, or `"conformance"` when any explicit contract witness is present.
 fn check_kind(witnesses: &[Witness]) -> &'static str {
     if witnesses
         .iter()
@@ -99,73 +132,98 @@ fn check_kind(witnesses: &[Witness]) -> &'static str {
     }
 }
 
-/// One entry per (implementation, declaration), regardless of the number of witnesses.
+/// Precomputed obligation table keyed by `(implementation_id, declaration_id)`.
 type Obligations = Map<(String, String), Vec<Witness>>;
 
-/// Lookup tables for a consistent set of linked files. Build once, set the
-/// query options, then share across readers. Changing file or definition
-/// tables in place invalidates the indices and can cause a panic.
+/// Resolved symbol tables, hierarchies, and contract obligations for one checkout snapshot.
+///
+/// Build a `View` with [`View::build`] (or derive an incremental update via [`View::refresh`]),
+/// configure query options (`idioms`, `checkout`, `qualified_config_names`), and share it
+/// read-only across queries. Do not mutate `files`, `defs`, or `bases` in place — internal
+/// tables reference them by path and unit index, so desynchronizing them can panic.
 #[derive(Clone)]
 pub struct View {
-    /// Calls known to invoke a member. Each tuple names the function, member
-    /// and zero-based argument supplying the receiver (`None` for the call receiver).
+    /// Call idioms known to invoke a member indirectly. Each `(function, member, arg_index)`
+    /// names the callee, the invoked member, and the zero-based argument supplying the
+    /// receiver (`None` uses the call's own receiver).
     pub idioms: Vec<(String, String, Option<usize>)>,
-    /// Root for comparing absolute source paths in configuration. Never opened by the resolver.
+    /// Checkout root used to normalize absolute source paths found in configuration files.
+    /// The resolver compares paths lexically and never accesses the filesystem.
     pub checkout: std::path::PathBuf,
-    /// Ignore short names even in designated configuration lookup fields.
+    /// When true, ignore unqualified short names in configuration lookup/text sites.
     pub qualified_config_names: bool,
-    /// Elapsed microseconds at build checkpoints. Some intervals overlap.
+    /// Elapsed microseconds at [`View::build`] checkpoints (`"tables"`, `"roles"`, `"transfers"`,
+    /// `"obligations"`). Some intervals nest; empty after an incremental [`View::refresh`].
     pub timings: Map<&'static str, u128>,
-    /// Files in path order, including declaration-only dependencies.
+    /// All indexed files in sorted path order, including declaration-only `@deps/` files.
     pub files: Files,
-    /// Failures and ambiguities the caller must consider alongside query results.
+    /// Coverage gaps (discovery, linking, syntax, duplicates, alias cycles, budget limits)
+    /// that callers must weigh alongside query results.
     pub gaps: Vec<Value>,
-    /// Discovery and linking gaps passed into `View::build`, retained for refresh checks.
+    /// Discovery and linking gaps passed to [`View::build`], kept to detect changes on refresh.
     incoming_gaps: Arc<Vec<Value>>,
-    /// Gaps before per-file transfer scans (discovery, linking, syntax, duplicates, cycles).
+    /// Gaps accumulated before per-file transfer scans (discovery, linking, syntax, duplicates, cycles).
     base_gaps: Arc<Vec<Value>>,
-    /// Inheritance, convention and external obligations before transfers and protocol analysis.
+    /// Inheritance, convention, and external-trait obligations before transfers and protocol analysis.
     base_obligations: Arc<Obligations>,
-    /// Qualified unit ID to (path, local unit index). Duplicate IDs also produce gaps.
+    /// Qualified unit ID to `(path, unit_index)`. Duplicate IDs emit a gap and keep the last path.
     pub defs: Arc<Map<String, (String, usize)>>,
+    /// Qualified alias/re-export ID to raw target ID (empty string marks an ambiguous binding).
     aliases: Arc<Map<String, String>>,
-    /// Source-qualified implementation method to its imported receiver type.
+    /// Out-of-line Rust implementation method ID to its resolved receiver type ID.
     impl_owners: Arc<Map<String, String>>,
-    /// Qualified Rust trait-impl method to the resolved trait it implements.
+    /// Qualified Rust trait-impl method ID to the resolved trait ID it implements.
     impl_contracts: Arc<Map<String, String>>,
-    /// `(class_id, trait_id, method_name)` to the implementing method unit ID for UFCS lookup.
+    /// `(type_id, trait_id, method_name)` to implementing method ID for Rust UFCS dispatch.
     trait_impl_methods: Arc<Map<(String, String, String), String>>,
+    /// Indexed dataclass hooks, callback tables, and indirect/conditional binding change table.
     indirect: Arc<indirect::Indirect>,
-    /// Direct bases in lookup order after resolving imports and reducing Rust supertraits.
+    /// Direct base classes, interfaces, or traits in lookup order (with redundant Rust supertraits reduced).
     pub bases: Arc<Map<String, Vec<String>>>,
+    /// Precomputed C3 method resolution orders for classes without hierarchy cycles or conflicts.
     linearizations: Arc<Map<String, Vec<String>>>,
+    /// Final `(implementation, declaration)` contract obligations and their witnesses.
     obligations: Arc<Obligations>,
+    /// Type/protocol ID to all concrete classes (and subtypes) that can provide it at runtime.
     providers: Arc<Map<String, Set<String>>>,
+    /// Qualified IDs of named structural protocols (Python `Protocol` subclasses and TS interfaces).
     protocols: Set<String>,
+    /// Caller-supplied oracle verdicts (declared and excluded `(provider, protocol)` pairs).
     protocol_config: ProtocolConfig,
+    /// Named protocols with at least one non-optional member, mapped to their required member names.
     protocol_roles: Arc<protocols::Roles>,
+    /// All `(class, protocol)` pairs that structurally satisfy required member names and call shapes.
     structural_matches: Arc<Set<(String, String)>>,
+    /// `(class, protocol)` pairs bound by inheritance, inline comments, oracle verdicts, or direct transfers.
     bound_pairs: Arc<Set<(String, String)>>,
+    /// `(class, protocol)` pairs excluded by [`ProtocolConfig::excluded`] without an explicit binding.
     excluded_pairs: Arc<Set<(String, String)>>,
+    /// Structural matches neither explicitly bound nor excluded, awaiting a one-shot oracle verdict.
     pending_protocol_matches: Arc<Set<(String, String)>>,
-    /// Additional decorators trusted to preserve a function's declared return type.
+    /// Additional qualified decorators trusted to preserve a function's declared return annotation.
     pub preserving_decorators: Set<String>,
+    /// Reverse spelling index: resolved target ID to every alias basename used to import/re-export it.
     spellings: Arc<Map<String, Set<String>>>,
+    /// Cached callee spellings for protocol-accepting parameter slots, reused by incremental refresh.
     transfer_names: Set<String>,
+    /// Cached protocol, alias, and type-parameter spellings used to prefilter transfer annotations.
     role_names: Set<String>,
+    /// Cached protocol-accepting parameter slots per function/constructor, reused by incremental refresh.
     transfer_slots: Arc<transfers::Slots>,
+    /// Per-file transfer scan results aligned by index with `paths`.
     file_transfers: Arc<Vec<transfers::FileTransfers>>,
+    /// Sorted file paths matching `files.keys()`, used for compact `Witness::Transfer` indices.
     paths: Arc<Vec<String>>,
 }
-/// Check whether a resolved declaration ID matches `target`, including
-/// numbered conditional definitions such as `Class.method#2`.
+/// Check whether a resolved declaration ID matches `target`, allowing `id` to match
+/// a numbered conditional variant such as `Class.method#2`.
 ///
 /// Args:
-/// - `id`: Resolved member or definition ID.
-/// - `target`: Target ID being queried, possibly with a `#N` suffix.
+/// - `id`: Resolved member or definition ID (typically unnumbered).
+/// - `target`: Target ID being queried, possibly carrying a `#N` disambiguation suffix.
 ///
 /// Returns:
-/// True if `id` equals `target` or is the unnumbered base of `target`.
+/// True when `id == target` or `target` starts with `"{id}#"`.
 fn matches_target(id: &str, target: &str) -> bool {
     id == target
         || target
@@ -173,13 +231,16 @@ fn matches_target(id: &str, target: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('#'))
 }
 
-/// Use the same lookup spelling for repeated definitions such as a getter and setter.
+/// Extract the bare identifier spelling used to look up a declaration.
+///
+/// Strips any `#N` disambiguation suffix so repeated definitions (such as a getter
+/// and its setter, or conditional `def` branches) share the same reverse-index key.
 ///
 /// Args:
-/// - `name`: Dot-qualified ID, possibly carrying a `#2` suffix.
+/// - `name`: Dot-qualified ID or bare name, possibly carrying a `#N` suffix.
 ///
 /// Returns:
-/// Final component before its first `#`.
+/// Final dot-separated component before its first `#`.
 pub fn last(name: &str) -> &str {
     name.rsplit('.')
         .next()
@@ -188,15 +249,17 @@ pub fn last(name: &str) -> &str {
         .next()
         .unwrap_or(name)
 }
-/// Recover the import spelling a package uses inside its project.
-/// Use only for matching library conventions and for client name completion.
-/// Two projects with the same import spelling still have distinct unit IDs.
+/// Strip any multi-project `project::` prefix to recover the module-relative import spelling.
+///
+/// Use only for matching standard-library/third-party conventions (such as `torch.nn.Module`)
+/// and for user-facing name completion. Distinct projects with identical module names still
+/// keep distinct qualified unit IDs.
 ///
 /// Args:
-/// - `id`: Resolved name, possibly prefixed by a project and `::`.
+/// - `id`: Resolved name, possibly prefixed by `<project>::`.
 ///
 /// Returns:
-/// The name following the project prefix, or the original spelling.
+/// Substring after the first `::`, or `id` unchanged if no project prefix is present.
 fn unscoped(id: &str) -> &str {
     id.split_once("::").map_or(id, |(_, name)| name)
 }
@@ -211,17 +274,25 @@ fn unscoped(id: &str) -> &str {
 fn parent(n: &str) -> &str {
     n.rsplit_once('.').map_or("", |p| p.0)
 }
-/// Locate the starting point for an import. A link established for this view
-/// wins. Otherwise the first dot names the containing package, or the
-/// module itself for a package initializer or Rust module.
+/// Resolve an import's starting destination relative to `file`, before alias expansion.
+///
+/// Lookup order:
+/// 1. Exact hit in `file.links` wins (for view-specific JS/TS specifiers or explicit crate links).
+/// 2. For non-relative paths in `.rs` files (no leading `.`), check `file.links` for the first
+///    segment (workspace/extern crates), and otherwise prefix non-stdlib paths (`std`/`core`/
+///    `alloc`/`crate`) with the crate root.
+/// 3. For leading-dot relative paths, step up enclosing packages from `file.module`. Package
+///    initializers (`__init__.py`, `__init__.pyi`) and `.rs` files already represent their own
+///    module/package directory, so one leading dot stays in `file.module` (0 parent steps);
+///    ordinary `.py` files step up once per dot.
 ///
 /// Args:
-/// - `file`: Importing file with its assigned module and links.
-/// - `path`: Checkout path, used to distinguish package initializers and Rust.
-/// - `raw`: Written import or an adapter's link key.
+/// - `file`: Importing file with its assigned module name and view-specific `links`.
+/// - `path`: Checkout-relative path, used to detect package initializers and `.rs` files.
+/// - `raw`: Written import spelling or adapter link key.
 ///
 /// Returns:
-/// Destination spelling before alias expansion. Extra parent steps stop at the root.
+/// Qualified destination spelling before alias expansion. Excess leading dots stop at the root.
 pub fn relative(file: &File, path: &str, raw: &str) -> String {
     if let Some(dest) = file.links.get(raw) {
         return dest.clone();
@@ -394,20 +465,29 @@ fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
 }
 
 impl View {
-    /// Derive the next view without changing this one. Reuse index tables when
-    /// only function bodies or protocol config changed, recomputing transfer
-    /// evidence solely for edited files. As with [`View::build`], set query
-    /// options on the result.
+    /// Derive an updated view after an edit without mutating `self`.
+    ///
+    /// When the file set, module links, declarations, imports, visible types, and I/O gap status
+    /// are unchanged (for example, edits confined to function bodies or updated `protocol_config`),
+    /// reuses all shared symbol/hierarchy tables and only rescans direct transfers for the edited
+    /// files. Otherwise falls back to a full [`View::build`].
+    ///
+    /// Preserved options:
+    /// - Both paths preserve `preserving_decorators`, `checkout`, and `qualified_config_names`.
+    /// - Incremental reuse also preserves `idioms` and leaves `timings` empty.
+    /// - A full rebuild leaves `idioms` empty (callers must re-apply `idioms` after `refresh`).
     ///
     /// Args:
     /// - `files`: Complete linked file set after the edit, with accurate content hashes.
-    /// - `gaps`: Discovery and linking failures for the new contents.
-    /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for this view.
+    /// - `gaps`: Discovery and linking gaps for the new snapshot.
+    /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for the new snapshot.
     ///
     /// Returns:
-    /// A consistent view matching a cold [`View::build`]. On a full rebuild `idioms` starts empty.
+    /// A new view with tables matching a cold [`View::build`] for the same inputs.
     pub fn refresh(&self, files: Files, gaps: Vec<Value>, protocol_config: ProtocolConfig) -> Self {
         let mut changed_indices = vec![];
+        // Any I/O gap indicates an incomplete read, so force a full rebuild rather than
+        // carrying potentially partial tables across an I/O error or recovery.
         let reusable = gaps == *self.incoming_gaps
             && !gaps.iter().any(|g| g.get("io").is_some())
             && !self.gaps.iter().any(|g| g.get("io").is_some())
@@ -615,19 +695,24 @@ impl View {
         next
     }
 
-    /// Connect names across files and infer which implementations owe which
-    /// contracts. This step can use Rayon's worker pool. It never decides
-    /// whether an implementation actually honors a contract.
+    /// Build a complete view over linked checkout files, resolving cross-file aliases,
+    /// class/trait hierarchies, indirect hooks, and contract obligations.
+    ///
+    /// Uses Rayon's global thread pool when scanning per-file transfers. This establishes
+    /// which implementations owe which contracts, but never judges whether an implementation
+    /// actually honors its contract. After building, set query options (`idioms`, `checkout`,
+    /// `qualified_config_names`) on the returned `View`.
     ///
     /// Args:
-    /// - `files`: Complete set of linked files in checkout path order.
-    /// - `gaps`: Failures to carry forward from discovery and linking.
-    /// - `preserving_decorators`: Qualified decorators trusted to leave result annotations valid.
+    /// - `files`: Complete set of linked files in sorted checkout path order.
+    /// - `gaps`: Discovery and linking failures to carry forward into `View::gaps`.
+    /// - `preserving_decorators`: Qualified decorators trusted to leave return annotations intact.
     /// - `protocol_config`: Caller-supplied protocol bindings and exclusions for this view.
     ///
     /// Returns:
-    /// The indexed view with any additional syntax and hierarchy gaps.
-    /// Duplicate IDs produce gaps and use the last entry in path order.
+    /// An indexed view containing any additional syntax, duplicate-definition, hierarchy,
+    /// export, and budget gaps. When two files define the same qualified ID, a gap is
+    /// recorded and the last entry in path order wins.
     pub fn build(
         files: Files,
         mut gaps: Vec<Value>,
@@ -700,8 +785,10 @@ impl View {
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
         }
-        // Promote assigned generic class aliases such as `StrQueue = ChangeQueue[str]`
+        // Promote runtime generic class aliases (e.g. `StrQueue = ChangeQueue[str]`)
         // into value aliases so importing and calling `StrQueue()` resolves to `ChangeQueue`.
+        // Checking `facts.types` skips type-only aliases (`type Alias = Generic[T]`) that
+        // cannot be instantiated as runtime values.
         let mut generic_aliases = vec![];
         for file in v.files.values() {
             for (name, rhs) in &file.facts.type_aliases {
@@ -725,8 +812,10 @@ impl View {
         v.link_impls();
         let conditional = v.index_exports(&alternatives);
         v.timings.insert("tables", now.elapsed().as_micros());
-        // Rust impl blocks are unordered. A supertrait may be implemented
-        // before or after its subtrait. Keep it once, via that subtrait.
+        // Rust `impl` blocks can appear in any order across files, so a type implementing
+        // both `Super` and `Sub: Super` can end up with `bases = [Super, Sub]`. That order
+        // conflicts with `Sub`'s own C3 order `[Sub, Super]`. Dropping any direct base already
+        // reachable through another direct base keeps C3 linearization order-independent.
         let mut reduced = Map::new();
         for (class, bases) in v.bases.iter().filter(|(_, b)| b.len() > 1) {
             if v.defs[class].0.ends_with(".rs") {
@@ -742,6 +831,8 @@ impl View {
         if !reduced.is_empty() {
             Arc::make_mut(&mut v.bases).extend(reduced);
         }
+        // Both Python `Protocol` subclasses and TypeScript interfaces (tagged with base
+        // `"Protocol"` by the TS adapter) enter structural protocol analysis.
         v.protocols = v
             .bases
             .iter()
@@ -801,15 +892,18 @@ impl View {
             .filter(|u| u.kind == "class");
         json!({"id":id,"path":p,"content_hash":self.files[p].hash,"unit":self.unit(id),"enclosing_class":enclosing})
     }
-    /// Find the next lexical scope. Python methods skip enclosing class
-    /// namespaces because a method doesn't close over its class attributes.
+    /// Walk one step outward in lexical scope.
+    ///
+    /// In Python (LEGB), methods and nested functions inside a class body do not close
+    /// over class-scope attributes, so bare-name lookups skip enclosing class namespaces
+    /// straight to the outer function or module.
     ///
     /// Args:
-    /// - `f`: File that determines the scope rules.
-    /// - `scope`: Current lexical name relative to the file.
+    /// - `f`: File whose language determines lexical scoping rules.
+    /// - `scope`: Current file-local lexical scope name.
     ///
     /// Returns:
-    /// Next outer scope or the empty string for module lookup.
+    /// Next enclosing scope name, or `""` once module scope is reached.
     fn outer<'a>(&self, f: &File, scope: &'a str) -> &'a str {
         let mut next = parent(scope);
         if self
@@ -915,16 +1009,19 @@ impl View {
             scope = self.outer(f, scope);
         }
     }
-    /// Look up a local binding or an attribute stored on `self` within the
-    /// enclosing class hierarchy.
+    /// Look up type/initializer evidence for a local name or a `self.<field>` attribute
+    /// on the enclosing class hierarchy.
+    ///
+    /// Falls back to searching `parent(scope)` and its ancestors only for single-level
+    /// `self.<field>` expressions when `scope` is a method directly inside a class.
     ///
     /// Args:
     /// - `f`: File containing the expression.
     /// - `scope`: Local lexical scope at the site.
-    /// - `expr`: Local name or `self.<field>` expression.
+    /// - `expr`: Local identifier or `self.<field>` expression.
     ///
     /// Returns:
-    /// Matching binding key and its recorded type/initializer entries, if any.
+    /// Matching file-local binding key and its recorded type/initializer entries, if any.
     fn value_binding<'a>(
         &'a self,
         f: &'a File,
@@ -1003,15 +1100,19 @@ impl View {
             })
             .find(|id| self.defs.contains_key(id))
     }
-    /// Find a possible implementation of the same operation. Getter, setter
-    /// and deleter suffixes can differ by source order between classes.
+    /// Find the member on `class` that implements the same operation as `target`.
+    ///
+    /// For property accessors (`"get"`, `"set"`, `"delete"`), matches by both bare name
+    /// and accessor kind across `class`'s ancestors (scanning `#N` duplicate suffixes too,
+    /// because getter/setter declaration order can assign different suffixes in different
+    /// classes). For all other targets, delegates to [`View::member`].
     ///
     /// Args:
     /// - `class`: Qualified class to search.
-    /// - `target`: ID defining the requested name and accessor kind.
+    /// - `target`: Declaration ID supplying the member name and accessor kind.
     ///
     /// Returns:
-    /// First matching member ID, or `None` if the operation isn't declared.
+    /// First matching member ID in ancestor order, or `None` if not declared.
     fn corresponding(&self, class: &str, target: &str) -> Option<String> {
         let name = last(target);
         let Some(kind @ ("get" | "set" | "delete")) = self.unit(target).map(|u| u.kind) else {
@@ -1075,13 +1176,14 @@ impl View {
         }
         location
     }
-    /// Populate obligations and provider sets from the current hierarchy and
-    /// structural hand-overs. Propagate providers and unresolved inputs across
-    /// Collect obligations from inheritance, conventions, direct typed hand-overs,
-    /// caller/comment protocol declarations, and structural protocol matches.
+    /// Collect all contract obligations from inheritance, language conventions, external
+    /// traits, direct typed hand-overs, explicit protocol bindings, and structural matches.
     ///
-    /// Run once after building the class and alias tables. A convention gets
-    /// one obligation, and constructors are handled at their call sites.
+    /// Runs once during [`View::build`] after class, alias, and linearization tables are
+    /// ready. Snapshots `base_obligations` and `base_gaps`, computes per-file transfers,
+    /// and finishes by calling [`View::assemble_obligations`]. Constructors (`__init__`,
+    /// `__new__`, `constructor`) are excluded here because constructor contracts are checked
+    /// at construction sites rather than inherited as polymorphic methods.
     fn collect_obligations(&mut self) {
         let timer = std::time::Instant::now();
         let mut obs = Obligations::new();
@@ -1101,6 +1203,8 @@ impl View {
             }
             let c = self.declaring_type(n);
             if !self.bases.contains_key(c) {
+                // Handle Rust `impl Trait for ExternalType` where the receiver type is not
+                // defined in this checkout (so absent from `bases`), but the trait is local.
                 if let Some(contract) = self.impl_contracts.get(n)
                     && let Some(d) = self.corresponding(contract, n)
                 {
@@ -1119,6 +1223,9 @@ impl View {
             }
             let own_contract = self.impl_contracts.get(n);
             for base in self.ancestors(c).iter().skip(1) {
+                // For a Rust trait impl method (`impl TraitA for S`), only bind against
+                // `TraitA` and its supertraits — never against an unrelated `TraitB` that
+                // happens to define a method with the same name.
                 if let Some(contract) = own_contract
                     && !self.ancestors(contract).iter().any(|a| a == base)
                 {
@@ -1133,6 +1240,7 @@ impl View {
                 }
             }
         }
+        // Inherited protocols require their parent protocols' members as well.
         for role in &self.protocols {
             for parent in self.ancestors(role).iter().skip(1) {
                 if let Some(names) = roles.get(parent).cloned() {
@@ -1140,6 +1248,10 @@ impl View {
                 }
             }
         }
+        // Multiple-inheritance mixin shadowing (e.g. Python `class C(Mixin, Base)`):
+        // when `Mixin` and `Base` are unrelated but both define `save()`, `C`'s MRO picks
+        // `Mixin.save` ahead of `Base.save`, so `Mixin.save` owes `Base.save`'s contract
+        // on instances of `C`. Skip Rust because traits do not shadow each other via MRO.
         for (c, bases) in self.bases.iter() {
             if bases.len() < 2
                 || self
@@ -1182,9 +1294,12 @@ impl View {
         self.assemble_obligations();
     }
 
-    /// Combine cached base obligations and per-file transfer evidence with
-    /// structural protocol analysis and caller verdicts. Safe to re-run on an
-    /// incremental refresh when only transfers or `protocol_config` changed.
+    /// Combine cached `base_obligations` and per-file transfer evidence with structural
+    /// protocol analysis and caller verdicts, rebuilding `gaps`, `providers`, `obligations`,
+    /// and protocol match tables.
+    ///
+    /// Safe to re-run during an incremental [`View::refresh`] whenever transfer pairs or
+    /// `protocol_config` changed without touching base hierarchies.
     fn assemble_obligations(&mut self) {
         let mut obs = (*self.base_obligations).clone();
         let mut gaps = (*self.base_gaps).clone();
@@ -1208,7 +1323,9 @@ impl View {
         }
         let roles = self.protocol_roles.clone();
         let analysis = self.analyze_protocols(&roles, &mut providers, &transfers);
-        // Add obligations from direct typed hand-overs.
+        // Add obligations from direct typed hand-overs. When a protocol requires a read-only
+        // `@property` (`kind == "get"`) and the class supplies it as a plain attribute (PEP 544),
+        // there is no separate method unit — skip rather than flagging an unresolved member.
         for (t, r, witness) in transfers {
             let Some(members) = roles.get(&r) else {
                 continue;
@@ -1234,7 +1351,7 @@ impl View {
                 }
             }
         }
-        // Add obligations from caller-supplied `declared_bindings` and inline comments.
+        // Add obligations from `ProtocolConfig::declared` and inline `codalu: implements` comments.
         for ((class, protocol), witnesses) in &analysis.explicit_witnesses {
             let Some(members) = roles.get(protocol) else {
                 continue;
@@ -1259,8 +1376,9 @@ impl View {
                 }
             }
         }
-        // Add `potential` obligations for unjudged structural matches so calls through
-        // the protocol are `covered` pending a single LLM oracle check.
+        // Add `potential` obligations for unjudged structural matches so protocol calls
+        // classify as `covered` pending a one-shot oracle check. Only attach `Structural`
+        // when no stronger witness already binds the pair.
         for (class, protocol) in &analysis.pending_matches {
             let Some(members) = roles.get(protocol) else {
                 continue;
@@ -1383,17 +1501,21 @@ impl View {
         location
     }
 
-    /// Explain why one implementation depends on one contract. Documentation
-    /// presence alone says nothing about whether the contract is met.
+    /// Format one `(implementation, declaration)` obligation and its witnesses as JSON.
+    ///
+    /// Reporting `"documented": true` only indicates that `d` has a non-empty docstring;
+    /// it says nothing about whether `i` actually honors that contract. Panics if `i` or
+    /// any class referenced by `Inheritance`/`Structural` witnesses is absent from `defs`.
     ///
     /// Args:
-    /// - `i`: Indexed implementation ID.
-    /// - `d`: Declaration or language convention ID.
-    /// - `witnesses`: Evidence for this pair in the current view.
+    /// - `i`: Indexed implementation ID (or class ID when the required member is missing).
+    /// - `d`: Declaration or language-convention ID.
+    /// - `witnesses`: Non-empty witness list for `(i, d)` in this view.
     ///
     /// Returns:
-    /// JSON with both endpoints, documentation presence and the supporting sites.
-    /// If the member can't be found, identify its class and the unresolved name.
+    /// JSON object with `implementation`, `declaration`, `check`, `documented`, `witnesses`,
+    /// and (when `i` is a class missing the member on a non-`potential` obligation)
+    /// `unresolved_member`.
     fn obligation(&self, i: &str, d: &str, witnesses: &[Witness]) -> Value {
         let w=witnesses.iter().map(|w|match w {
             Witness::Inheritance(c)=>{
@@ -1472,16 +1594,23 @@ impl View {
         members
     }
 
-    /// Identify review candidates even when imports or bases changed without
-    /// edits to either endpoint. Moving a witness alone preserves the obligation.
+    /// Diff this snapshot against `old` to identify changed units, redirected bindings,
+    /// changed contract obligations, and structural protocol transitions.
+    ///
+    /// Detects affected targets even when neither endpoint's body was edited (for example,
+    /// when a re-export, base class list, callback table, or Python export changed).
+    /// Moving a transfer witness without changing the obligation's `check` kind does not
+    /// churn obligations, whereas changing `check` (e.g. `"conformance"` to `"compatibility"`)
+    /// reports the old form in `removed_obligations` and the new form in `added_obligations`.
     ///
     /// Args:
-    /// - `old`: Previous view of this checkout. The receiver is the newer version.
+    /// - `old`: Earlier view of the same checkout (`self` is the newer snapshot).
     ///
     /// Returns:
-    /// Changed units, binding destinations, added or removed obligations and
-    /// sorted indexed candidates. A missing unit is JSON null. Inspect both
-    /// views' coverage gaps separately.
+    /// JSON object with `units`, `bindings`, sorted `candidates` (filtered to IDs present
+    /// in at least one view), `added_obligations`, `removed_obligations`,
+    /// `protocol_matches`, and `protocol_unmatches`. Missing units serialize as JSON `null`.
+    /// Inspect both views' `gaps` separately for coverage caveats.
     pub fn changes(&self, old: &Self) -> Value {
         let mut units = vec![];
         let mut bindings = vec![];
@@ -1598,16 +1727,20 @@ impl View {
                "added_obligations":difference(self,old),"removed_obligations":difference(old,self),
                "protocol_matches":protocol_matches,"protocol_unmatches":protocol_unmatches})
     }
-    /// Resolve a site's spelling without inferring a receiver. Imports and
-    /// qualified literals start at the linked module, outside local scopes. Explicit paths use their language's namespace rules.
+    /// Resolve a site's spelling directly without inferring a value receiver.
+    ///
+    /// Imports, aliases, and textual names start at the file's linked module (outside local
+    /// variable scopes); non-path calls use [`View::callee`] to unwrap Python generic class
+    /// specializations; everything else uses [`View::resolve_name`] with `qualified_path`
+    /// set for [`Access::Path`].
     ///
     /// Args:
-    /// - `path`: Indexed path of the use.
-    /// - `f`: File at that path.
-    /// - `s`: Site originating in the file.
+    /// - `path`: Indexed path of the file containing `s`.
+    /// - `f`: File at `path`.
+    /// - `s`: Site originating in `f`.
     ///
     /// Returns:
-    /// Expanded ID or an unresolved spelling.
+    /// Expanded definition ID or an unresolved spelling.
     fn direct(&self, path: &str, f: &File, s: &Site) -> String {
         let scope = f.facts.scope_name(s.scope);
         if matches!(
@@ -1716,25 +1849,34 @@ impl View {
             })
     }
 
-    /// Decide whether one possible receiver can reach a changed implementation.
-    /// Coverage requires a matching provider and an obligation to its declaration.
+    /// Decide whether a single candidate receiver type `k` can dispatch to `target`.
+    ///
+    /// Returns one of four answers paired with a human-readable explanation:
+    /// - `"reaches"`: `k` resolves directly to `target`, reaches `target` without a covering
+    ///   declaration, or (in Rust) selects a concrete implementation of trait method `target`.
+    /// - `"covered"`: `k` resolves to a base/trait/protocol declaration `id` that `target`
+    ///   has an obligation to honor; the explanation string is that declaration `id`.
+    /// - `"ruled_out"`: `k` is null, an unrelated concrete/built-in type, an unrelated Rust
+    ///   trait, or a protocol that `target`'s class is excluded from or does not match.
+    /// - `"unknown"`: lookup budget ran out, `k` has no resolvable member and cannot be
+    ///   excluded, `target` is a numbered conditional duplicate (`#N`), `target` could be
+    ///   reached without an obligation, or `target`'s class is dynamic against a protocol.
     ///
     /// Args:
-    /// - `k`: Candidate receiver type, including unknown and budget markers.
-    /// - `target`: Qualified member being investigated.
+    /// - `k`: Candidate receiver type, including `"?"` and `"?budget"` markers.
+    /// - `target`: Qualified member ID being investigated.
     ///
     /// Returns:
-    /// Answer and explanation. For `covered` and the internal `via_declaration`
-    /// case the explanation is a declaration ID. The latter becomes an
-    /// `unknown` site with no caller review unless another receiver wins.
+    /// `(answer, reason)` where `reason` is the declaration ID when `answer == "covered"`.
     fn dispatch(&self, k: &str, target: &str) -> (&'static str, String) {
         if matches!(k, "None" | "null" | "undefined" | "NoneType") {
             return ("ruled_out", "null receiver".into());
         }
         let class = self.declaring_type(target);
         let m = last(target);
-        // Built-ins may have user-defined subclasses. Without stubs, keep
-        // the use open if any provider of this method could be such a subclass.
+        // Python built-ins (e.g. `dict`, `str`) can be subclassed in project code, so
+        // only rule out a built-in receiver when every known provider of `class.m` is a
+        // concrete non-builtin Python class with no built-in ancestor.
         if python_builtin(k)
             && self.providers.get(class).is_some_and(|types| {
                 !types.is_empty()
@@ -1776,6 +1918,8 @@ impl View {
             }
             return ("unknown", format!("unresolved member on {k}"));
         };
+        // In Rust, two unrelated traits can define methods with the same name. A call on
+        // an unrelated trait/type `k` cannot dispatch to `impl target_trait for class`.
         if let Some(target_trait) = self.impl_contracts.get(target)
             && k != class
             && self.bases.contains_key(k)
@@ -1799,8 +1943,9 @@ impl View {
             .is_some_and(|(path, _)| path.ends_with(".rs"))
             && self.obligations.contains_key(&(id.clone(), target.into()))
         {
-            // In Rust, a concrete receiver can select a trait method by
-            // name. Its call depends on the declaration as well as the body.
+            // In Rust, a concrete receiver can invoke a trait method by name. When the
+            // queried target is the trait method itself, that call depends on the trait's
+            // contract even though static lookup lands on the concrete impl `id`.
             return ("reaches", format!("{id} implements {target}"));
         }
         if possible && self.obligations.contains_key(&(target.into(), id.clone())) {
@@ -1816,6 +1961,8 @@ impl View {
             {
                 return ("ruled_out", format!("excluded protocol {k}"));
             }
+            // A class with `__getattr__` or an index signature might satisfy a protocol
+            // dynamically even though static structural matching did not find every member.
             let dynamic = self.defs.get(class).is_some_and(|(path, i)| {
                 let f = &self.files[path].facts;
                 f.dynamic.contains(&f.units[*i].name)
@@ -1949,40 +2096,71 @@ impl View {
 
 /// Precomputed query plan shared across per-file parallel evaluation in [`View::impact`].
 struct ImpactPlan<'a> {
+    /// Exact qualified target ID being queried.
     target: &'a str,
+    /// Unit metadata from `self` (or `other` when the target was removed in `self`).
     unit: &'a Unit,
+    /// True when `target` exists in `self` (false when present only in the comparison view).
     present: bool,
+    /// Bare member or symbol name (`last(target)`).
     member: &'a str,
+    /// Declaring type of `target` (in `self` if present, otherwise `other`).
     class: &'a str,
+    /// True when `target` is a method/member of a class, interface, or Rust trait impl.
     member_target: bool,
+    /// True when `target` is a constructor (`__init__`, `__new__`, or `constructor`).
     ctor: bool,
+    /// True when `target` is a member `__call__` operation on a class.
     is_call_op: bool,
+    /// True when concrete selections of classes implementing `target` should be emitted.
     select: bool,
+    /// Identifier spellings (including aliases, hooks, and idioms) to pull from `Facts::uses`.
     names: Set<&'a str>,
+    /// Concrete classes whose construction or selection can reach `target`.
     classes: Set<&'a str>,
+    /// Python functions/classes decorated by a callable class implementing `target.__call__`.
     decorated_callables: Set<&'a str>,
+    /// Python classes whose `metaclass=...` implements `target.__call__`.
     metaclass_targets: Set<&'a str>,
+    /// Dataclass IDs whose generated constructor invokes `target` (as `__post_init__`).
     hooks: Set<&'a str>,
+    /// True when `target` is `forward` on a `torch.nn.Module` subclass (invoked via `model(x)`).
     module_call: bool,
+    /// True when `target` is a module-level Python `__getattr__` function.
     module_getattr: bool,
+    /// True when `target` is `run` on a `threading.Thread` subclass (invoked via `t.start()`).
     thread_start: bool,
+    /// `contextlib.closing` or `contextlib.aclosing` when `target` is `close` or `aclose`.
     closing: Option<&'static str>,
+    /// True when `target` can be invoked via `obj(...)` (`__call__` or `torch.nn.Module.forward`).
     callable: bool,
+    /// True when `target` is an implicit Python hook (`__call__`, `forward`, attribute hooks).
     implicit: bool,
+    /// Callback table IDs that register `target` in a literal initializer.
     tables: Set<&'a str>,
+    /// Exported Python names and aliases when `target` is a native extension export (e.g. PyO3).
     python: python_exports::PythonNames,
+    /// Source file paths defining `target` in either view (for config `SourcePath` / `Include` hits).
     sources: Set<&'a str>,
+    /// Per-file relevance mask (aligned with `View::paths`) for typed selector/operation scans.
     file_relevant: Vec<bool>,
 }
 
-/// Resolved metadata for a single candidate site inside [`View::classify_site`].
+/// Resolved metadata for a single candidate site inside [`View::classify_member_site`].
 struct SiteContext<'a> {
+    /// Checkout-relative path of the file containing `site`.
     path: &'a str,
+    /// Linked file at `path`.
     file: &'a File,
+    /// File-local lexical scope name at `site`.
     scope: &'a str,
+    /// Candidate site under classification.
     site: &'a Site,
+    /// Direct resolution of `site.expr` without receiver inference.
     direct: &'a str,
+    /// Receiver prefix before the final `.` in `site.expr`, if any.
     recv: Option<&'a str>,
+    /// True when `site` calls `contextlib.closing` / `aclosing` matching `plan.closing`.
     closes_argument: bool,
 }
 
@@ -2363,7 +2541,8 @@ impl View {
         let x = operand?;
         // Under the Operation rule, `__call__` (and PyTorch `model(x)`) only matches
         // calls whose callee resolves to a known type (target class, subclass, bound
-        // named protocol, or sibling Module). Skip untyped anonymous `fn(...)` calls.
+        // named protocol, or sibling Module). Use the fast type cache to skip untyped
+        // anonymous `fn(...)` calls before building full `Evidence`.
         if operation_call {
             let cached = self.types_cached(query_cache, ctx.file, ctx.scope, x);
             let relevant = cached.iter().any(|t| {
@@ -2383,6 +2562,9 @@ impl View {
         let claims = evidence.claims;
         let origins = evidence.origins;
         let mut best = ("unknown", "no receiver information".into());
+        // In Python, attributes and locals are often initialized to `None` and populated
+        // later without a type annotation. If `None` is the *only* recorded binding, keep
+        // the site `unknown` rather than letting `dispatch` rule it out as dead code.
         let null_only = (ctx.path.ends_with(".py") || ctx.path.ends_with(".pyi"))
             && !types.is_empty()
             && types
@@ -2879,20 +3061,33 @@ impl View {
         Some(row)
     }
 
-    /// Find review sites in this view. Query both directions for a change and
-    /// keep each row with its source version. Language conventions contribute
-    /// obligations separately. Rust module paths stay distinct from method calls.
-    /// A class selected by configuration keeps its textual location and
-    /// key path even when the requested target is the constructor.
+    /// Find all candidate impact sites for `target` across review-scope files in this view.
+    ///
+    /// Uses Rayon's global thread pool to scan files in parallel, preserving `View::paths`
+    /// order in the returned rows. For a diff between two snapshots, call `impact` in both
+    /// directions (`new.impact(t, .., &old)` and `old.impact(t, .., &new)`) and keep each
+    /// result paired with its own view.
+    ///
+    /// Key behaviors:
+    /// - Language conventions (e.g. `__iter__`) return an empty list because they are
+    ///   reviewed once per implementation via [`View::bindings`], not at every call site.
+    /// - When `target` exists only in `other` (removed in `self`), any `"reaches"` or
+    ///   `"covered"` hit is downgraded to `"unknown"`.
+    /// - When `selectors` is true (or `target` implements an undocumented declaration, or
+    ///   is a member `__call__`), concrete class selections and direct transfer hand-overs
+    ///   are included as `select` rows.
+    /// - A class referenced from configuration keeps its textual location and `key_path`
+    ///   even when the queried target is its constructor.
     ///
     /// Args:
-    /// - `target`: Exact target ID present in at least one view.
-    /// - `selectors`: Include concrete selections even when a declaration is documented.
-    /// - `other`: Comparison view, or this view again for a single-version query.
+    /// - `target`: Exact qualified target ID present in at least one of `self` or `other`.
+    /// - `selectors`: Include concrete class selections even when the declaration is documented.
+    /// - `other`: Companion snapshot for cross-edit lookups, or `self` for a single-view query.
     ///
     /// Returns:
-    /// Candidate rows with answers, reasons and locations in review scope.
-    /// An empty list doesn't clear any coverage gap.
+    /// Classified JSON rows (`target`, `kind`, `answer`, `reason`, `expression`, location,
+    /// and optional `declaration`, `claim`/`claims`, `origins`, `key_path`/`arguments`).
+    /// An empty list does not clear any coverage gaps in `View::gaps`.
     pub fn impact(&self, target: &str, selectors: bool, other: &Self) -> Vec<Value> {
         let Some(plan) = self.plan_impact(target, selectors, other) else {
             return vec![];
@@ -2940,15 +3135,19 @@ impl View {
 }
 
 impl View {
-    /// Find definitions to read when reviewing a caller. An explicit module
-    /// path never dispatches on a same-named value. Indirect dispatch can be missing.
+    /// List the definitions that `target` directly calls, reads, decorates, or invokes
+    /// implicitly (such as dataclass `__post_init__` hooks or literal callback tables).
+    ///
+    /// Explicit [`Access::Path`] sites never dispatch on a same-named local variable.
+    /// Write, delete, and plain reference sites are omitted, and dynamic/indirect dispatch
+    /// that cannot be statically resolved leaves `definitions` empty.
     ///
     /// Args:
-    /// - `target`: Exact ID of the enclosing review unit.
+    /// - `target`: Exact qualified ID of the enclosing review unit.
     ///
     /// Returns:
-    /// One row per call, read, decorator or implicit site. Unresolved uses
-    /// keep an empty definition list. A missing caller yields no rows.
+    /// One JSON row (`site`, `expression`, `definitions`) per `Call`, `Read`, `Decorate`,
+    /// or `Implicit` site owned by `target`, or an empty list if `target` is not in `defs`.
     pub fn callees(&self, target: &str) -> Vec<Value> {
         let Some((p, i)) = self.defs.get(target) else {
             return vec![];
@@ -2998,14 +3197,17 @@ impl View {
         }
         results
     }
-    /// Ask for missing boundary types and suggest where an annotation could
-    /// resolve a call to a project member. When the receiver comes from a
-    /// factory, include the missing declaration in the factory's file.
+    /// Collect annotation diagnostics across all files in review scope.
+    ///
+    /// Reports adapter lint diagnostics (`Boundary` as `"error"`, `DynamicLookup` as
+    /// `"warning"`), explicit type claims (`"type_claim"` as `"warning"`), and dotted
+    /// method calls to project member names whose receiver type cannot be resolved to a
+    /// known class, null, or Python built-in (`"receiver"` as `"suggestion"`, including
+    /// upstream `origins` such as an unannotated factory in another file).
     ///
     /// Returns:
-    /// Errors for required boundary annotations, warnings for computed lookups
-    /// and type claims, and suggestions for uncertain member calls in review
-    /// scope. Origins can be in a declaration-only file.
+    /// JSON diagnostic objects in file and site order. Origin locations may point into
+    /// declaration-only files outside review scope.
     pub fn lint(&self) -> Vec<Value> {
         let mut result = vec![];
         let names: Set<_> = self
@@ -3064,17 +3266,19 @@ impl View {
         result
     }
 }
-/// Calculate C3 lookup order, preserving local base precedence and treating
-/// unknown classes as leaves. Cache successful orders for later queries.
+/// Compute the C3 linearization (method resolution order) of `class`, preserving
+/// local base precedence and treating unindexed external classes as leaf nodes.
+///
+/// Successful results are cached in `memo` for reuse across subclasses.
 ///
 /// Args:
-/// - `class`: Class whose lookup order is needed.
-/// - `bases`: Direct bases in declaration order.
-/// - `memo`: Shared cache populated by successful merges.
-/// - `depth`: Current recursion depth, initially zero.
+/// - `class`: Qualified class or trait ID whose lookup order is requested.
+/// - `bases`: Direct base classes/traits in declaration order.
+/// - `memo`: Shared memoization cache populated on successful merges.
+/// - `depth`: Current recursion depth, starting at 0.
 ///
 /// Returns:
-/// The class-first order, or `None` for conflicts, cycles or depth above 128.
+/// Class-first MRO list, or `None` on C3 order conflicts, cycles, or depth exceeding 128.
 fn linearize(
     class: &str,
     bases: &Map<String, Vec<String>>,
@@ -3116,13 +3320,14 @@ fn linearize(
     memo.insert(class.into(), order.clone());
     Some(order)
 }
-/// Combine competing receiver answers without dropping a reason to review a site.
+/// Rank competing receiver dispatch answers so a conservative reason to review
+/// a site always wins over a narrower exclusion (`reaches > unknown > covered > ruled_out`).
 ///
 /// Args:
-/// - `s`: One site's answer for a single possible receiver.
+/// - `s`: Dispatch answer string for one candidate receiver type.
 ///
 /// Returns:
-/// A priority from 3 to 0 (`reaches > unknown > covered > ruled_out`).
+/// Priority from 3 (`"reaches"`) down to 0 (`"ruled_out"` or any unrecognized string).
 fn rank(s: &str) -> u8 {
     match s {
         "reaches" => 3,

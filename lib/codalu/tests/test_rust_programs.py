@@ -1,7 +1,9 @@
 """Rust programs for comparing two snapshots, independent of Cargo and external crates.
 
-Root units use the name crate. File modules and inline modules both add a path
-component. Each test changes the contract, a binding or a use in one program.
+Each test writes synthetic files into a temporary directory and compares four
+local ``codalu`` workers without compiling or running fixture code. Root units
+use the name ``crate``; file modules and inline modules both add a path
+component.
 """
 
 from scenario import Scenario

@@ -1,7 +1,10 @@
 """Check the README's backup example without importing or running its code.
 
-Each test starts a local Codalu worker. The scope example copies the two
-source files to a temporary directory. No test creates a backup.
+Each test spawns local ``codalu`` CLI or worker processes (using ``CODALU``
+from the environment or ``target/release/codalu``). The scope example copies
+the two source files to a temporary directory. No test creates a backup.
+Importing this module adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``.
 """
 
 import json

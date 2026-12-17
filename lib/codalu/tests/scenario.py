@@ -1,8 +1,15 @@
-"""Black-box scenarios for codalu. The only inputs are the synthetic projects in tests.
+"""Black-box scenario harness for Codalu using synthetic in-test projects.
 
-Each run creates a temporary directory and fresh worker processes. Each process
-builds the pair of views in a different way. Only the runtime tests explicitly
-execute a fixture.
+Each test gets a fresh temporary directory and runs four local ``codalu``
+worker processes (using ``CODALU`` from the environment or defaulting to
+``target/release/codalu``). Each process builds the before/after view pair via
+a different indexing path (in-memory overlay, same-mtime disk refresh, cold
+open, and restart reconstruction) and verifies that all four agree identically.
+Only ``test_runtime.py`` and ``test_client.py`` execute fixture code; this
+harness never imports or runs fixtures.
+
+Importing this module adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``.
 """
 
 import json
@@ -23,12 +30,13 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 def write_files(root, files):
     """Replace or delete fixture files, keeping timestamps to exercise fast refresh.
 
-    Preserve the exact UTF-8 bytes, including any CRLF sequences, so disk
-    refresh and overlay offsets have to agree on every platform.
+    Creates missing parent directories, ignores deletions of absent files, and
+    preserves exact UTF-8 bytes (including any CRLF sequences) so disk refresh
+    and overlay byte offsets have to agree on every platform.
 
     Args:
         root: This test's empty or partially populated temporary checkout.
-        files: Relative paths to source text, or None for deletions.
+        files: Relative paths mapped to source text, or None for deletions.
     """
     for name, text in files.items():
         path = root / name
@@ -135,20 +143,31 @@ class Scenario(unittest.TestCase):
         inspect=(),
         outline=(),
     ):
-        """Check equivalence and the evidence behind every site across four runs.
+        """Compare one edit across four indexing modes and verify response invariants.
+
+        Spawns four local ``codalu`` workers against ``self.root`` to verify
+        identical ``changes``, ``impact``, ``bindings``, ``types``, ``lint``,
+        and optional ``callees``/``outline`` results across:
+
+        1. ``overlay``: apply ``edits`` in memory and assert disk is untouched.
+        2. ``refresh``: write ``edits`` on disk (preserving mtimes) and refresh.
+        3. ``cold``: open the edited checkout from scratch.
+        4. ``restart``: open the edited checkout and reconstruct ``old`` via an
+           undo overlay, simulating recovery after losing the prior view.
 
         Args:
             before: Project files before the change.
             edits: Replacements, additions and deletions by path.
             targets: Fully qualified names to query, including unchanged endpoints.
-            settings: Extra options for open, shared by the four runs.
+            settings: Extra options for ``open``, shared by all four runs.
             selectors: Request selectors even for documented contracts.
             gaps: Paths for which this test deliberately expects incomplete coverage.
-            inspect: Qualified names to query with callees.
-            outline: Paths to query with outline.
+            inspect: Qualified names to query with ``callees``.
+            outline: Paths to query with ``outline``.
 
         Returns:
-            A Review for the scenario-specific assertions. The checkout holds the new files.
+            A ``Review`` for scenario-specific assertions. Leaves the edited
+            files on disk in ``self.root``.
         """
         after = {k: v for k, v in (before | edits).items() if v is not None}
         undo = {k: before.get(k) for k in edits}
@@ -249,14 +268,16 @@ class Scenario(unittest.TestCase):
                 self.assertIn((s["view"], s["target"], s["declaration"]), obligations)
 
     def assert_calls(self, result, target, expected, *, old=False, kinds=("call",)):
-        """Check that the multiset of calls includes exactly the expected exclusions.
+        """Check that the multiset of ``(owner, answer)`` pairs for matching sites equals expected.
 
         Args:
-            result: The review from compare.
+            result: The review returned by ``compare``.
             target: Fully qualified target name.
-            expected: Pairs of caller and answer. Repeated calls require repeated pairs.
-            old: Inspect the original view.
-            kinds: Syntax kinds counted in the assertion.
+            expected: Pairs of ``(owner, answer)`` (including ``reaches``,
+                ``covered``, ``unknown``, and ``ruled_out``). Repeated calls
+                require repeated pairs.
+            old: Inspect the original view instead of the edited one.
+            kinds: Syntax site kinds counted in the assertion.
         """
         calls = [
             (s["owner"], s["answer"]) for s in result.sites(target, old=old) if s["kind"] in kinds

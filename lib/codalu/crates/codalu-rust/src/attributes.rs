@@ -1,19 +1,24 @@
-//! Dependencies written in Rust attributes.
+//! Extract source-level dependencies written inside Rust attributes without
+//! expanding procedural macros.
 //!
-//! A Serde derive can call a function whose only mention is a quoted
-//! attribute. A module can come from a file with a completely different
-//! name. Both are source evidence, even without expanding any macros.
+//! Two attribute patterns carry real code dependencies that plain AST traversal
+//! would miss:
+//! - `#[path = "..."] mod foo;` loads a module from a file whose path does not
+//!   follow Rust's default module layout.
+//! - `#[serde(default = "...", with = "...", serialize_with = "...", ...)]`
+//!   generates calls to Rust functions named only inside quoted string literals.
 
 use codalu_core::{Facts, SiteKind, join};
 use syn::{Attribute, Expr, Lit, LitStr, Meta, Token, punctuated::Punctuated, spanned::Spanned};
 
-/// Read a literal string assigned to an attribute option.
+/// Extract a string literal from a `key = "value"` attribute meta item.
 ///
 /// Args:
-/// - `item`: Single meta item, for example `default = "one"`.
+/// - `item`: Parsed attribute meta item (for example `default = "one"`).
 ///
 /// Returns:
-/// The string and its span, or `None` for a flag, list or computed value.
+/// The [`struct@LitStr`] value with its source span, or `None` for bare flags,
+/// nested lists, or non-string/computed expressions.
 fn literal(item: &Meta) -> Option<&LitStr> {
     if let Meta::NameValue(pair) = item
         && let Expr::Lit(expr) = &pair.value
@@ -25,16 +30,27 @@ fn literal(item: &Meta) -> Option<&LitStr> {
     }
 }
 
-/// Record a file-backed module whose name differs from its source path.
-/// Keep the inline module directory separate from the file's own directory
-/// until the worker assigns the file to a crate.
+/// Record a `#[path = "..."]` override on an out-of-line `mod name;` item.
+///
+/// Standard `mod name;` declarations without `#[path]` are left untouched here
+/// and follow Rust's default file layout during crate linking. When `#[path]`
+/// is present with a non-literal expression (such as `concat!(...)`), records a
+/// coverage gap instead of guessing.
+///
+/// Paths inside inline `mod` blocks are tagged with `@inline/<mod>/<lit>` while
+/// file-level overrides use `@path/<lit>`, because Rust resolves an inline
+/// module's `#[path]` relative to a subdirectory named after the inline module
+/// whereas file-level `#[path]` resolves relative to the containing file's
+/// directory. Keeping that prefix lets single-file extraction stay independent
+/// of the file's crate path.
 ///
 /// Args:
-/// - `facts`: Syntax table to receive the alias, import site or a gap.
-/// - `owner`: Unit containing the module declaration.
-/// - `module`: File-local path to enclosing inline modules.
-/// - `name`: Local name introduced by `mod`, including its lexical parents.
-/// - `attrs`: Attributes on the out-of-line declaration.
+/// - `facts`: File-local [`Facts`] table receiving the alias and `SiteKind::Import`
+///   site (or a coverage gap on non-literal paths).
+/// - `owner`: Review unit index containing the out-of-line `mod` declaration.
+/// - `module`: File-local dotted path of enclosing inline `mod` blocks, or `""` at file root.
+/// - `name`: File-local qualified name introduced by `mod`.
+/// - `attrs`: Attributes attached to the out-of-line `mod` item.
 pub(super) fn module_file(
     facts: &mut Facts,
     owner: usize,
@@ -68,14 +84,25 @@ pub(super) fn module_file(
     );
 }
 
-/// Keep possible callback paths from Serde field, variant and container
-/// attributes. Renaming a data field doesn't call code. `with` selects a
-/// module that may provide both serialization and deserialization.
+/// Extract function and module callback paths from `#[serde(...)]` attributes
+/// on a struct, enum, variant, or field.
+///
+/// Recognizes only callback-invoking string options:
+/// - `default = "fn"`, `serialize_with = "fn"`, `deserialize_with = "fn"`, and
+///   `skip_serializing_if = "fn"` emit one `SiteKind::Macro` for the path.
+/// - `with = "mod"` emits `SiteKind::Macro` for `mod`, `mod.serialize`, and
+///   `mod.deserialize`, because Serde's `with` targets a module supplying both
+///   hooks.
+///
+/// Data-only options (such as `rename` or `tag`) and bare flag `default`
+/// (which uses `Default::default` rather than a named function) are ignored.
+/// If a `#[serde(...)]` attribute cannot be parsed as comma-separated meta
+/// items, records a coverage gap with its line number and continues.
 ///
 /// Args:
-/// - `facts`: Syntax table to receive uncertain macro sites.
-/// - `owner`: Struct or enum whose generated implementation uses these names.
-/// - `attrs`: Attributes on the type or one of its variants or fields.
+/// - `facts`: File-local [`Facts`] table receiving `SiteKind::Macro` sites or gaps.
+/// - `owner`: Unit index of the struct or enum whose derived code invokes these paths.
+/// - `attrs`: Attributes on the container, one of its variants, or one of its fields.
 pub(super) fn serde(facts: &mut Facts, owner: usize, attrs: &[Attribute]) {
     for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
         let Ok(items) = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)

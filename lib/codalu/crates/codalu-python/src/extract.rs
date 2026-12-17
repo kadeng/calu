@@ -1,12 +1,20 @@
-//! Extract Python review units and uses from a single decoded file.
+//! Extract file-local review units, type evidence, and candidate uses from a
+//! single decoded Python module or stub.
 //!
-//! The owner answers “whose behavior can change?” while the lexical scope
-//! answers “which name does this expression mean?” In a class body, the
-//! module can own a call that looks up a class variable. In a lambda, the
-//! enclosing function owns the call even when a parameter shadows its name.
+//! Two concepts stay separate throughout the AST walk:
+//! - The **owner** (`Collector::owner`) is the review unit whose behavior changes
+//!   if a referenced target changes. For example, code in a class body executes
+//!   when the enclosing module or function defines the class, so the enclosing
+//!   unit owns those uses; code inside a `lambda` or comprehension belongs to
+//!   the enclosing function.
+//! - The **lexical scope** (`Collector::lexical`) is where bare names are looked
+//!   up. A class body resolves names in the class namespace, and a `lambda` or
+//!   comprehension introduces a local expression scope so its parameters or loop
+//!   targets do not shadow sibling expressions.
 //!
-//! Keep imports and uncertain expressions as spellings. Resolving them needs
-//! the rest of the checkout and may give different answers after an edit.
+//! Imports, attribute chains, and deferred initializer expressions are stored as
+//! raw source spellings rather than resolved here, because their destinations
+//! depend on the rest of the checkout and can change across snapshots.
 
 use codalu_core::{CallShape, ConstructorField, Facts, LintKind, Scope, SiteKind, Unit, join};
 use ruff_python_ast::{
@@ -17,14 +25,21 @@ use ruff_python_parser::{ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
 
-/// Recognize operations whose language-wide contract replaces per-call review.
-/// Context managers, attribute hooks and functors still need individual uses.
+/// Map a Python dunder method to a language-wide convention ID when its
+/// standard data-model contract replaces per-caller review.
+///
+/// Recognized hooks include equality/ordering, hashing, string/bytes/numeric
+/// conversions, container access/iteration, copying/pickling, finalization
+/// (`__del__`), and arithmetic operators (including reflected `r*` and in-place
+/// `i*` variants). Open-ended hooks such as `__call__`, `__enter__`/`__exit__`,
+/// `__getattr__`, and `__await__` are intentionally excluded because they carry
+/// domain-specific behavior and still need per-caller review.
 ///
 /// Args:
-/// - `name`: Unqualified method name, including any double underscores.
+/// - `name`: Unqualified method name, including any leading and trailing `__`.
 ///
 /// Returns:
-/// Convention ID for a recognized operation, otherwise `None`.
+/// `Some("convention.<name>")` for a recognized data-model hook, or `None`.
 fn convention(name: &str) -> Option<String> {
     let method = name.strip_prefix("__")?.strip_suffix("__")?;
     let arithmetic = |op: &str| {
@@ -99,15 +114,22 @@ fn convention(name: &str) -> Option<String> {
     known.then(|| format!("convention.{name}"))
 }
 
-/// Identify declarations, potential uses and type evidence without importing the
-/// module. A syntax failure must never justify excluding a caller.
+/// Parse one decoded Python buffer into file-local [`Facts`] without reading
+/// imported files or executing Python.
+///
+/// Uses Ruff's latest supported Python version. If the parser reports any syntax
+/// error, returns [`Facts::broken`] (word-level fallback hits plus a coverage
+/// gap) rather than indexing a partial tree, so a parse failure never hides a
+/// real caller. Note that `unsupported_syntax_errors` alone do not abort
+/// extraction. Panics if `text.len()` exceeds `u32::MAX` (Ruff's `TextSize`
+/// limit).
 ///
 /// Args:
-/// - `text`: Decoded source with byte length representable by `u32`.
-/// - `stub`: True for Python stub grammar.
+/// - `text`: Decoded UTF-8 Python source whose length fits in `u32`.
+/// - `stub`: `true` to parse with `.pyi` stub grammar, `false` for `.py` modules.
 ///
 /// Returns:
-/// File-local facts, or a gap and word hits for the current broken buffer.
+/// Completed file-local [`Facts`], or [`Facts::broken`] on the first syntax error.
 pub fn extract(text: &str, stub: bool) -> Facts {
     let mode = if stub {
         ast::PySourceType::Stub
@@ -137,13 +159,18 @@ pub fn extract(text: &str, stub: bool) -> Facts {
     v.f.finish(text)
 }
 
-/// Collect `global` and `nonlocal` declarations belonging to the current
-/// Python block without descending into nested classes or functions.
+/// Pre-scan a statement block for `global` and `nonlocal` declarations.
+///
+/// Python applies `global` and `nonlocal` across the entire enclosing function
+/// or class body even when the declaration appears inside a branch or after an
+/// assignment, while never leaking across nested `def` or `class` boundaries.
+/// Collecting them before visiting statements lets [`Collector::binding_target`]
+/// route earlier assignments to the right scope.
 ///
 /// Args:
-/// - `stmts`: Statements in the current block or control-flow suite.
-/// - `globals`: Accumulator for names declared `global` in this scope.
-/// - `nonlocals`: Accumulator for names declared `nonlocal` in this scope.
+/// - `stmts`: Statements in the current body or nested control-flow suite.
+/// - `globals`: Set updated with every identifier declared `global` in this scope.
+/// - `nonlocals`: Set updated with every identifier declared `nonlocal` in this scope.
 fn collect_scope_decls(
     stmts: &[Stmt],
     globals: &mut BTreeSet<String>,
@@ -195,71 +222,100 @@ fn collect_scope_decls(
     }
 }
 
-/// One file's declaration, execution and expression contexts. Visiting a
-/// nested definition must restore the enclosing contexts before the next
-/// statement. Nothing here evaluates Python or reads imported modules.
+/// Mutable traversal state for extracting [`Facts`] from a single decoded file.
+///
+/// Every nested declaration or expression scope must restore `scope`, `owner`,
+/// `local`, and the scope stacks before returning so sibling statements see the
+/// enclosing context. Nothing here evaluates Python or reads imported modules.
 struct Collector<'s> {
+    /// Decoded UTF-8 source buffer for slicing exact AST spans.
     text: &'s str,
+    /// Accumulated file-local facts being built.
     f: Facts,
+    /// Unit index of the current declaration namespace (module, class, or function).
     scope: usize,
+    /// Unit index credited with executing sites (stays at the enclosing unit inside a class body).
     owner: usize,
+    /// Active expression-local scope for a `lambda` or comprehension, if inside one.
     local: Option<Scope>,
+    /// Stack of active unit indices from module (`0`) down to `scope`, used for `nonlocal` lookup.
     scope_stack: Vec<usize>,
+    /// Per-unit `global` declarations matching `scope_stack`.
     global_vars: Vec<BTreeSet<String>>,
+    /// Per-unit `nonlocal` declarations matching `scope_stack`.
     nonlocal_vars: Vec<BTreeSet<String>>,
 }
 
 impl<'s> Collector<'s> {
-    /// Recover an expression's exact source spelling for later lookup.
+    /// Slice the exact source text covered by an AST node.
+    ///
+    /// Panics if `node.range()` is out of bounds or not on UTF-8 character
+    /// boundaries in `self.text`.
     ///
     /// Args:
-    /// - `node`: Node parsed from this buffer. An invalid range can panic.
+    /// - `node`: AST node parsed from `self.text`.
     ///
     /// Returns:
-    /// The corresponding slice of decoded text.
+    /// Borrowed substring of `self.text` matching `node.range()`.
     fn src(&self, node: &impl Ranged) -> &'s str {
         &self.text[node.range()]
     }
-    /// Build a lookup spelling from the parsed member names. Whitespace,
-    /// comments and line continuations after a dot have no part in the name.
+    /// Build a normalized dotted spelling for an attribute chain.
+    ///
+    /// Walking the AST instead of slicing raw source strips whitespace,
+    /// comments, and line continuations around `.` (e.g., `obj.\n  method`
+    /// becomes `obj.method`). For any non-attribute root expression, falls back
+    /// to its raw source text.
     ///
     /// Args:
-    /// - `expr`: Attribute chain or the expression at its root.
+    /// - `expr`: Attribute expression or its non-attribute receiver root.
     ///
     /// Returns:
-    /// Dotted names with the original text for a non-attribute receiver.
+    /// Dotted attribute chain, or the raw source text for a non-attribute root.
     fn access(&self, expr: &Expr) -> String {
         match expr {
             Expr::Attribute(a) => join(&self.access(&a.value), a.attr.as_str()),
             _ => self.src(expr).to_owned(),
         }
     }
-    /// Determine which names are visible at the current expression.
+    /// Return the lexical scope used to resolve names at the current expression.
     ///
     /// Returns:
-    /// The innermost lambda or comprehension scope, otherwise the current declaration.
+    /// The innermost `lambda` or comprehension scope if active, otherwise
+    /// `Scope::Unit(self.scope)`.
     fn lexical(&self) -> Scope {
         self.local.unwrap_or(Scope::Unit(self.scope as u32))
     }
-    /// Build the lookup key for a local binding.
+    /// Qualify a bare identifier with the current lexical scope prefix.
     ///
     /// Args:
-    /// - `n`: Bare name, empty to request the current scope's prefix.
+    /// - `n`: Bare identifier, or `""` to obtain just the current scope prefix.
     ///
     /// Returns:
-    /// File-local name including the current lexical parents.
+    /// File-local qualified name under [`Self::lexical`].
     fn name(&self, n: &str) -> String {
         join(self.f.scope_name(self.lexical()), n)
     }
-    /// Resolve where an assignment to a bare name stores its binding, honoring
-    /// `global` and `nonlocal` declarations in the enclosing block.
+    /// Determine which scope key an assignment to a bare identifier writes to,
+    /// respecting `global` and `nonlocal` declarations in the enclosing unit.
+    ///
+    /// Inside a `lambda` or comprehension (`self.local.is_some()`), `global` and
+    /// `nonlocal` tables are skipped and the binding stays local. For `nonlocal`,
+    /// enclosing class scopes are skipped (matching Python's LEGB rules) and the
+    /// innermost enclosing function that already defines or takes `bare` is
+    /// chosen, falling back to the nearest enclosing function if none is known
+    /// yet (or to the current scope if no enclosing function exists).
+    ///
+    /// When the target lives in an outer scope, the second tuple element is
+    /// `true` so callers tag deferred RHS expressions with the inner scope where
+    /// the RHS's own local variables live.
     ///
     /// Args:
     /// - `bare`: Unqualified target identifier.
     ///
     /// Returns:
-    /// Pair of the target binding key and whether it writes across scopes
-    /// (requiring the RHS to remember the current lexical scope).
+    /// `(target_key, cross_scope)` where `cross_scope` is `true` if the binding
+    /// targets an outer `global` or `nonlocal` scope.
     fn binding_target(&self, bare: &str) -> (String, bool) {
         if self.local.is_none() {
             if self.global_vars.last().is_some_and(|s| s.contains(bare)) {
@@ -290,14 +346,14 @@ impl<'s> Collector<'s> {
         }
         (self.name(bare), false)
     }
-    /// Attribute a use to the unit whose execution can trigger it, retaining
-    /// the separate lexical scope needed for resolution.
+    /// Record a candidate use site under `self.owner` while preserving the
+    /// expression's separate lexical scope (`self.lexical()`).
     ///
     /// Args:
-    /// - `e`: Syntax node that supplies the evidence range.
-    /// - `k`: Operation such as `call`, `read` or `implicit`.
-    /// - `name`: Spelling to resolve, including any implied protocol method.
-    /// - `args`: Written arguments, or the type or destination of a hand-over.
+    /// - `e`: AST node supplying the byte span of the evidence.
+    /// - `k`: Kind of operation observed (call, read, implicit hook, etc.).
+    /// - `name`: Normalized lookup spelling, including any implied protocol method.
+    /// - `args`: Written call arguments, or expected type/destination for transfers.
     fn site(&mut self, e: &impl Ranged, k: SiteKind, name: &str, args: Vec<String>) {
         self.f.site(
             self.owner,
@@ -309,11 +365,16 @@ impl<'s> Collector<'s> {
         );
         self.f.sites.last_mut().unwrap().scope = self.lexical();
     }
-    /// Attach a leading docstring to its declaration. Process the remaining
-    /// statements as code so dotted names in documentation don't become uses.
+    /// Index a module, class, or function body.
+    ///
+    /// Captures a leading string-literal expression as the current unit's
+    /// docstring and skips visiting it so dotted names in documentation do not
+    /// become `NameInText` sites. Then pre-scans the remaining statements with
+    /// [`collect_scope_decls`] for `global`/`nonlocal` declarations before
+    /// walking the body.
     ///
     /// Args:
-    /// - `body`: Statements forming a module, class or function body.
+    /// - `body`: Statements forming the module, class, or function suite.
     fn body(&mut self, body: &[Stmt]) {
         let mut start = 0;
         if let Some(Stmt::Expr(e)) = body.first()
@@ -327,11 +388,19 @@ impl<'s> Collector<'s> {
         }
         self.visit_body(&body[start..]);
     }
-    /// Scan a slice of source text for inline `# codalu: implements Proto1, Proto2`
-    /// directives attached to a class header or the comment block right above it.
+    /// Scan contiguous comment/blank lines above a class and the class header
+    /// (including decorators) for `# codalu: implements Proto1, Proto2`
+    /// directives.
+    ///
+    /// Directive keywords (`codalu:`, `implements `) are matched
+    /// ASCII-case-insensitively while preserving the written case of protocol
+    /// names. On each scanned line, scanning starts at the first `#` and takes
+    /// only the first whitespace-separated token of each comma-separated entry,
+    /// allowing trailing prose notes on the same line. Panics if `stmt_start`
+    /// or `body_start` is not a valid UTF-8 boundary (or `stmt_start > self.text.len()`).
     ///
     /// Args:
-    /// - `class`: File-local class name receiving any declared bindings.
+    /// - `class`: File-local class name that receives any declared protocol bindings.
     /// - `stmt_start`: Start byte offset of the `class` statement (including decorators).
     /// - `body_start`: Start byte offset of the first statement inside the class body.
     fn extract_binding_comments(&mut self, class: &str, stmt_start: u32, body_start: u32) {
@@ -385,14 +454,21 @@ impl<'s> Collector<'s> {
             offset += line.len();
         }
     }
-    /// Record a declaration and index its body. Function bodies own their
-    /// uses. A class body runs as part of the enclosing unit but sees its
-    /// own class namespace. Restore both contexts for the next statement.
+    /// Register a class or function unit, visit its body in the appropriate
+    /// owner/scope context, and restore the enclosing state afterward.
+    ///
+    /// Functions and methods become both the new `scope` and the new `owner`,
+    /// and their parameters are inserted into `self.f.types` after
+    /// `self.f.define` so they attach to the finalized name (which may have been
+    /// disambiguated for property accessors or overloads). Classes update only
+    /// `scope`, keeping `owner` at the enclosing unit because class-body
+    /// statements execute during class creation. Panics if `stmt` or `body`
+    /// offsets are not valid UTF-8 boundaries in `self.text`.
     ///
     /// Args:
-    /// - `stmt`: Full declaration, including header and body.
-    /// - `unit`: Provisional unit with local name, kind and type evidence.
-    /// - `body`: Suite supplying the optional docstring and nested declarations.
+    /// - `stmt`: Complete `class` or `def` statement, including decorators and body.
+    /// - `unit`: Provisional unit carrying local name, kind, decorators, and type evidence.
+    /// - `body`: Statements forming the declaration's body suite.
     fn enter(&mut self, stmt: &Stmt, mut unit: Unit, body: &[Stmt]) {
         let parent = (self.scope, self.owner);
         unit.start = stmt.start().to_u32();
@@ -405,7 +481,8 @@ impl<'s> Collector<'s> {
         self.scope = self.f.define(unit, self.text);
         if !class {
             self.owner = self.scope;
-            // Define the parameters under the final accessor/overload identity.
+            // Insert parameter types after `define` so property accessors and
+            // overloads use their finalized disambiguated unit name.
             let unit = &self.f.units[self.scope];
             for (param, ty) in &unit.params {
                 self.f
@@ -422,12 +499,15 @@ impl<'s> Collector<'s> {
         self.nonlocal_vars.pop();
         (self.scope, self.owner) = parent;
     }
-    /// Record upper bounds of inline type variables. Unbounded parameters
-    /// remain unknown and variadic parameters are skipped.
+    /// Record PEP 695 inline `TypeVar` upper bounds (`def f[T: Bound]`,
+    /// `class C[T]`) under `name`.
+    ///
+    /// Unbounded type variables are recorded as `"?"`; `ParamSpec` and
+    /// `TypeVarTuple` parameters are skipped.
     ///
     /// Args:
-    /// - `name`: Local name of the generic declaration.
-    /// - `params`: Its type parameter list, if present.
+    /// - `name`: File-local qualified name of the generic declaration.
+    /// - `params`: Inline type parameter list, if present.
     fn type_params(&mut self, name: &str, params: Option<&ast::TypeParams>) {
         for param in params.into_iter().flatten() {
             if let ast::TypeParam::TypeVar(t) = param {
@@ -442,12 +522,17 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Track which value or element supplies a local name during destructuring.
-    /// Preserve tuple positions recursively and skip unsupported targets.
+    /// Bind names introduced by tuple unpacking (`a, (b, c) = expr`) or a single
+    /// bare identifier to a deferred value expression.
+    ///
+    /// Nested tuples append `#0`, `#1`, ... projections recursively, and bare
+    /// names honor `global`/`nonlocal` via [`Self::binding_target`]. List
+    /// unpacking, starred targets (`*rest`), attributes, and subscripts are
+    /// silently skipped.
     ///
     /// Args:
-    /// - `dest`: Target expression, possibly a nested tuple.
-    /// - `value`: Expression to resolve later, including any element projection.
+    /// - `dest`: Target expression (bare name or nested tuple).
+    /// - `value`: Deferred expression or element projection (`expr#iter`, `expr#0`) to bind.
     fn unpack(&mut self, dest: &Expr, value: &str) {
         match dest {
             Expr::Tuple(t) => {
@@ -468,11 +553,16 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Preserve uses inside a receiver without counting a simple receiver as a
-    /// separate choice of implementation.
+    /// Record the receiver expression of a member access or method call.
+    ///
+    /// A bare identifier receiver (`x` in `x.save()`) is emitted as
+    /// `SiteKind::Receiver` rather than `SiteKind::Reference` so resolution can
+    /// inspect `x`'s type without treating `x` as a standalone value passed as
+    /// a callback or returned. Compound receivers (such as `get_obj().save()`)
+    /// are walked normally so inner calls and reads are preserved.
     ///
     /// Args:
-    /// - `e`: Base expression before a member access.
+    /// - `e`: Base expression to the left of `.`.
     fn receiver(&mut self, e: &Expr) {
         if matches!(e, Expr::Name(_)) {
             self.site(e, SiteKind::Receiver, self.src(e), vec![]);
@@ -480,18 +570,24 @@ impl<'s> Collector<'s> {
             self.visit_expr(e);
         }
     }
-    /// Remember an annotated field for a possible dataclass initializer.
-    /// Preserve declaration order and explicit constructor options. A
-    /// dataclasses.field call describes the default, not the stored value.
+    /// Record an annotated field on a decorated class (such as `@dataclass`) for
+    /// synthesized constructor analysis, and extract its effective default value.
+    ///
+    /// When `value` calls `dataclasses.field(...)` (verified against
+    /// `self.f.imports` so an unrelated local `field()` is not misread), reads
+    /// `default`, `default_factory` (encoded as `"{factory}()"`), `init` (false
+    /// only for literal `False`), and `kw_only` (true only for literal `True`),
+    /// ignoring other keyword arguments. Appends the field to
+    /// `self.f.constructor_fields` in declaration order.
     ///
     /// Args:
-    /// - `name`: Simple field name in a decorated class.
-    /// - `annotation`: Field annotation as written in this file.
-    /// - `value`: Initializer expression, if one was supplied.
+    /// - `name`: Bare field name inside the decorated class.
+    /// - `annotation`: Field type annotation as written in source.
+    /// - `value`: Field initializer expression, if any.
     ///
     /// Returns:
-    /// Default value expression for transfer analysis. A factory contributes
-    /// the result of calling it without arguments. No default yields None.
+    /// Default value expression for transfer analysis (`"{factory}()"` for
+    /// `default_factory`), or `None` if no default is specified.
     fn constructor_field(
         &mut self,
         name: &str,
@@ -536,15 +632,36 @@ impl<'s> Collector<'s> {
         default
     }
 
-    /// Associate a binding with the evidence available at assignment time.
-    /// Keep fields assigned through `self` visible to other methods and retain
-    /// the original scope for resolving their values. Record explicit claims
-    /// and possible transfers separately from ordinary expression uses.
+    /// Record type bindings, claims, aliases, callback tables, and transfer
+    /// evidence from an assignment or annotated declaration.
+    ///
+    /// Handles several special Python patterns:
+    /// - Tuple targets delegate to [`Self::unpack`].
+    /// - `self.<field>` writes bind under the enclosing scope's parent (the
+    ///   class when inside a method) with `cross_scope = true` so other methods
+    ///   can see the field while the RHS still resolves in the assigning method.
+    /// - Module-level `dict` literals whose values are names or attributes are
+    ///   indexed in `self.f.callback_tables` for dispatch lookup.
+    /// - `TypeVar(...)` / `typing.TypeVar(...)` records `bound=` (or `"?"`) in
+    ///   `self.f.type_bounds` and returns early.
+    /// - Unannotated `cast(T, x)` / `typing.cast(T, x)` records the claimed type
+    ///   in `self.f.types` and `self.f.claims` and returns early.
+    /// - Annotated assignments record the annotation, delegate decorated-class
+    ///   fields to [`Self::constructor_field`], and emit `SiteKind::Assign` +
+    ///   `claims` when an initial value exists.
+    /// - Value bindings are stored for unannotated targets and also for
+    ///   annotated calls whose callee ends with an uppercase name (so
+    ///   `x: Base = Concrete()` retains `Concrete()` to narrow `x` beyond
+    ///   `Base`). Primitive literals map directly to `builtins.*`/`None` so
+    ///   literal edits do not churn deferred expressions.
+    /// - Module- and class-level `Name`/`Attribute` assignments record
+    ///   `value_aliases`, and non-literal subscripts (e.g. `Alias = list[int]`,
+    ///   excluding string/number/bytes keys) record `type_aliases`.
     ///
     /// Args:
-    /// - `t`: Assignment target, possibly a field or tuple.
-    /// - `annotation`: Written type, absent for an unannotated binding.
-    /// - `value`: Assigned expression, absent for a declaration without a value.
+    /// - `t`: Assignment target (bare name, `self.attr`, tuple, or other expression).
+    /// - `annotation`: Written type annotation, if present.
+    /// - `value`: Assigned right-hand side expression, if present.
     fn assign(&mut self, t: &Expr, annotation: Option<&Expr>, value: Option<&Expr>) {
         let dest = self.src(t);
         if matches!(t, Expr::Tuple(_)) {
@@ -630,8 +747,8 @@ impl<'s> Collector<'s> {
             if annotation.is_none()
                 || matches!(value,Some(Expr::Call(call)) if self.src(call.func.as_ref()).rsplit('.').next().is_some_and(|s|s.starts_with(char::is_uppercase)))
             {
-                // A literal has the same type after a change from 0 to 1.
-                // Don't keep its spelling in a deferred binding.
+                // Map primitive literals directly to builtin types so editing
+                // `0` to `1` does not change deferred binding strings.
                 let literal = match value {
                     Some(Expr::NumberLiteral(n)) => Some(match n.value {
                         ast::Number::Int(_) => "builtins.int",
@@ -644,7 +761,8 @@ impl<'s> Collector<'s> {
                     Some(Expr::NoneLiteral(_)) => Some("None"),
                     _ => None,
                 };
-                // Resolve a field or global/nonlocal initializer where its local parameters are visible.
+                // Tag cross-scope bindings (fields, global, nonlocal) with the
+                // assigning scope so RHS locals resolve in the right place.
                 let source = if let Some(ty) = literal {
                     ty.to_owned()
                 } else if cross_scope {
@@ -664,6 +782,8 @@ impl<'s> Collector<'s> {
                         Expr::StringLiteral(_) | Expr::NumberLiteral(_) | Expr::BytesLiteral(_)
                     )
                 {
+                    // Distinguish generic type aliases (`Items = list[int]`) from
+                    // constant indexing (`X = TABLE["k"]` or `ITEMS[0]`).
                     self.f.type_aliases.insert(key, v.into());
                 }
             }
@@ -671,19 +791,28 @@ impl<'s> Collector<'s> {
     }
 }
 impl<'a> Visitor<'a> for Collector<'_> {
-    /// Keep annotations out of ordinary runtime use sites. Declaration handlers
-    /// collect the type information needed for lookup.
+    /// Skip type annotations during the expression walk so type expressions do
+    /// not show up as runtime call or reference sites. Declaration handlers
+    /// read annotations directly whenever they need type information.
     ///
     /// Args:
-    /// - `_annotation`: Annotation expression, deliberately skipped during the expression walk.
+    /// - `_annotation`: Type annotation expression, intentionally ignored.
     fn visit_annotation(&mut self, _annotation: &'a Expr) {}
-    /// Collect declarations and binding evidence while attributing uses to the
-    /// unit that executes them. For example, defaults and decorators belong
-    /// to the defining context, while a return belongs to the function.
-    /// A `with` statement can invoke both entry and exit methods.
+    /// Extract declarations, imports, assignments, control-flow bindings, and
+    /// implicit hooks from one Python statement.
+    ///
+    /// Evaluates decorators, class bases, and default argument values in the
+    /// enclosing context before entering a new declaration. Emits
+    /// `LintKind::Boundary` for unannotated parameters (except `self`/`cls` on
+    /// class members) and missing return annotations, records `bound_arity` and
+    /// `call_shape` only when decorators are known not to alter signatures,
+    /// marks classes defining `__getattr__`/`__getattribute__` as `dynamic`,
+    /// records `Read` before `Write` on attribute augmented assignments, records
+    /// `MatchClass` guards, emits `SiteKind::Return` for annotated returns, and
+    /// emits `SiteKind::Implicit` for `with`/`async with` context-manager hooks.
     ///
     /// Args:
-    /// - `s`: Statement in the current lexical and review context.
+    /// - `s`: Statement in the current lexical scope and review owner.
     fn visit_stmt(&mut self, s: &'a Stmt) {
         match s {
             Stmt::ClassDef(c) => {
@@ -797,8 +926,12 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .iter()
                     .any(|dec| dec.rsplit('.').next() == Some("staticmethod"));
                 let skip_receiver = usize::from(kind == "method" && !is_static);
-                // Python passes the instance implicitly for a plain bound
-                // method. A wrapper can accept a different argument list.
+                // Plain methods bind `self` implicitly (and `@classmethod` binds
+                // `cls`), while `@staticmethod` does not. Unknown decorators can
+                // wrap the callable with a different parameter list, so only
+                // undecorated plain methods record `bound_arity`, and `call_shape`
+                // is restricted to non-overloads with known signature-preserving
+                // decorators.
                 let bound_arity = (kind == "method"
                     && decorators.is_empty()
                     && d.parameters.vararg.is_none()
@@ -1034,11 +1167,15 @@ impl<'a> Visitor<'a> for Collector<'_> {
         }
         visitor::walk_stmt(self, s);
     }
-    /// Keep simple decorators visible as implicit calls. A decorator factory
-    /// also contributes the calls and arguments used to construct it.
+    /// Record a decorator expression evaluated at definition time.
+    ///
+    /// Bare names and attribute chains (`@wraps`, `@app.route`) become
+    /// `SiteKind::Decorate`. Decorator factories such as `@retry(times=3)` are
+    /// walked as ordinary expressions so the factory call and its arguments are
+    /// indexed (without emitting a separate `Decorate` site).
     ///
     /// Args:
-    /// - `d`: Decorator evaluated in the defining context.
+    /// - `d`: Decorator evaluated in the enclosing owner and scope.
     fn visit_decorator(&mut self, d: &'a ast::Decorator) {
         if matches!(d.expression, Expr::Name(_) | Expr::Attribute(_)) {
             self.site(d, SiteKind::Decorate, &self.access(&d.expression), vec![]);
@@ -1046,21 +1183,22 @@ impl<'a> Visitor<'a> for Collector<'_> {
             self.visit_expr(&d.expression);
         }
     }
-    /// Relate the iteration target to an element of its source so uses in the
-    /// comprehension can inherit the element type.
+    /// Bind a comprehension generator's target to elements of its iterable
+    /// (`#iter` or `#aiter`) inside the comprehension's local scope, then walk
+    /// the generator's iterable, target, and filter expressions.
     ///
     /// Args:
-    /// - `c`: A generator clause in the enclosing comprehension's local scope.
+    /// - `c`: One `for` / `async for` clause inside a comprehension or generator.
     fn visit_comprehension(&mut self, c: &'a ast::Comprehension) {
         let projection = if c.is_async { "aiter" } else { "iter" };
         self.unpack(&c.target, &format!("{}#{projection}", self.src(&c.iter)));
         visitor::walk_comprehension(self, c)
     }
-    /// Make a named exception's written type available when resolving calls in
-    /// the handler. This evidence is scoped to the enclosing unit.
+    /// Bind a named `except Exc as err:` variable to its raw exception-type
+    /// spelling in the current scope, then walk the handler body.
     ///
     /// Args:
-    /// - `h`: Exception clause with optional exception type and binding.
+    /// - `h`: Exception handler clause with optional exception type and alias.
     fn visit_except_handler(&mut self, h: &'a ast::ExceptHandler) {
         let ast::ExceptHandler::ExceptHandler(x) = h;
         if let (Some(n), Some(ty)) = (&x.name, &x.type_) {
@@ -1069,13 +1207,33 @@ impl<'a> Visitor<'a> for Collector<'_> {
         }
         visitor::walk_except_handler(self, h)
     }
-    /// Record candidate calls, references and attribute operations, including
-    /// implicit awaiting and literal reflective lookups. Preserve nested uses,
-    /// but avoid double-counting a callee as a bare reference. Lambda parameters
-    /// and comprehension targets mustn't shadow siblings outside the expression.
+    /// Extract calls, attribute operations, bare references, implicit awaits,
+    /// reflective lookups, and string-literal dotted names from an expression.
+    ///
+    /// Key rules handled here:
+    /// - Comprehensions and generators run in a fresh local scope so their loop
+    ///   variables do not leak into sibling expressions.
+    /// - `lambda` parameter defaults are visited in the enclosing scope (matching
+    ///   Python's definition-time default evaluation), while the parameters and
+    ///   body run in a fresh local scope owned by the enclosing unit.
+    /// - Subscript calls (`Queue[str]()` or `handlers[key]()`) also index the
+    ///   subscript base in `self.f.uses` and `self.f.indexed_calls` because
+    ///   generic instantiation and table dispatch share the same syntax.
+    /// - Two-argument `isinstance(x, T)` calls record type guards (unpacking
+    ///   tuple second arguments).
+    /// - `getattr`/`setattr`/`hasattr`/`delattr` and `*.patch.object` emit
+    ///   `SiteKind::Lookup` when the second positional argument is a dot-free
+    ///   string literal, or `LintKind::DynamicLookup` otherwise unless the first
+    ///   positional argument is a string literal.
+    /// - Direct call callees skip re-visiting bare `Name` callees so the callee
+    ///   is not double-counted as a `Reference`, while attribute callees pass
+    ///   their object through [`Collector::receiver`].
+    /// - Whitespace-free string literals containing `.` or `:` become
+    ///   `SiteKind::NameInText` (normalizing `:` to `.`), and `await x` emits
+    ///   an implicit `x.__await__` site.
     ///
     /// Args:
-    /// - `e`: Expression in the current lexical scope and review unit.
+    /// - `e`: Expression in the current lexical scope and review owner.
     fn visit_expr(&mut self, e: &'a Expr) {
         let text = self.src(e);
         match e {

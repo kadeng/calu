@@ -1,8 +1,14 @@
-"""Compare static results with Calu's word search over src and tests.
+"""Compare static Codalu results with Calu's broad word search over src and tests.
 
-This offline experiment reads a Calu checkout and runs git and codalu. It uses
-no model, database or live session. An unmatched word may be a miss or just
-an unrelated name. Keep those locations in the report for manual inspection.
+This offline experiment reads the enclosing Calu checkout through Calu's
+``SearchIndex`` (which invokes ``git``) and a local ``codalu`` worker (from
+``CODALU`` or ``target/release/codalu``). It uses no model, database, or live
+session, makes no edits on disk, and prints JSON-lines timings, counts, gaps,
+and unmatched file/line leads to stdout for manual inspection. An unmatched
+word hit may be a real miss or an unrelated identifier.
+
+Importing this script adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``.
 """
 
 import json
@@ -76,6 +82,7 @@ def main():
         import resource
 
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        # ru_maxrss is reported in bytes on macOS and KiB on Linux.
         print(json.dumps(dict(child_peak_kib=peak // 1024 if sys.platform == "darwin" else peak)))
 
 

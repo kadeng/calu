@@ -1,13 +1,21 @@
-//! Own checkout snapshots for a command or a long-lived stdio worker.
+//! Manage content-addressed checkout snapshots for one-shot commands and `codalu serve`.
 //!
-//! An editor may ask about A and C after replacing A with B and then C.
-//! Keep every acquired version until its last release. An overlay changes
-//! only the supplied paths. A refresh reads the checkout again. Queries use
-//! the exact versions named by the client, including their coverage gaps.
+//! Editors and reviewers often compare two versions of a checkout across edits
+//! (for example, querying `A` and `C` after editing `A -> B -> C`). Each `open`
+//! or `view` request returns a content-addressed view ID and acquires one
+//! reference-counted handle; a snapshot stays resident until its last handle is
+//! released. An overlay (`view` with `files`) replaces or deletes only the
+//! supplied paths in memory, whereas a refresh (`view` without `files`) rescans
+//! the checkout on disk. Queries run against the exact view(s) named by the
+//! caller, including any recorded coverage gaps.
 //!
-//! The worker can read hidden and ignored files and explicit dependency
-//! roots. It neither writes project files nor runs the code it indexes.
-//! The CLI writes JSON results to stdout. Parser diagnostics may reach stderr.
+//! Disk scans include hidden and `.gitignore`-ignored files (skipping `.git`
+//! directories and symlinks) and may read configured Python dependency
+//! directories outside the checkout. The service never writes project files or
+//! executes project code. Commands other than `schema` initialize the
+//! process-wide Rayon pool (respecting `RAYON_NUM_THREADS`, capped at 8 threads
+//! by default). Caught parser panics are converted into coverage gaps, though
+//! the default panic hook may still emit diagnostics to stderr.
 
 mod config;
 mod dependencies;
@@ -28,9 +36,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// A request failure fit to report as a JSON-RPC error or a CLI diagnostic.
+/// Request error returned either as a JSON-RPC error message or a CLI diagnostic on stderr.
 type Result<T> = std::result::Result<T, String>;
-/// Standing limits returned alongside results even if every file parsed successfully.
+/// Standing analysis caveats attached to every view and query reply, even when all files parse cleanly.
 const LIMITS: &[&str] = &[
     "experimental tracking only",
     "dynamic names and generated code",
@@ -41,13 +49,15 @@ const LIMITS: &[&str] = &[
     "unsupported languages and macros",
 ];
 
-/// Select files eligible for indexing before opening them.
+/// Decide whether a path has a supported source or configuration extension without opening it.
 ///
 /// Args:
 /// - `p`: Candidate file path.
 ///
 /// Returns:
-/// True for a case-sensitive extension that has an adapter.
+/// `true` for a case-sensitive extension handled by a source or config adapter
+/// (`.rs`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
+/// `.cjs`, `.yaml`, `.yml`, `.json`, `.xml`).
 fn supported(p: &Path) -> bool {
     matches!(
         p.extension().and_then(|e| e.to_str()),
@@ -69,15 +79,19 @@ fn supported(p: &Path) -> bool {
         )
     )
 }
-/// Name a file before assigning its project prefix. Package initializers
-/// name their parent directory. Rust uses the crate mapping. Configuration uses
-/// a separate namespace so app.yaml cannot obscure app.py.
+/// Derive the unprefixed module name for a file relative to its import root.
+///
+/// Configuration files live under `@config/<path>` so a config file such as
+/// `app.yaml` cannot collide with a source module such as `app.py`. Rust files
+/// follow crate module conventions (`codalu_rust::module`). For Python and
+/// JS/TS, the final extension is stripped, a trailing `/__init__` collapses to
+/// its parent package directory, and `/` becomes `.`.
 ///
 /// Args:
-/// - `p`: Path relative to the applicable import root.
+/// - `p`: Slash-separated path relative to the applicable import root.
 ///
 /// Returns:
-/// Dotted import name, file stem or configuration ID.
+/// Provisional dotted module name (before any project prefix), or `@config/<path>`.
 fn module(p: &str) -> String {
     if config::supported(p) {
         return format!("@config/{p}");
@@ -88,18 +102,26 @@ fn module(p: &str) -> String {
     let n = p.rsplit_once('.').map_or(p, |x| x.0);
     n.strip_suffix("/__init__").unwrap_or(n).replace('/', ".")
 }
-/// Reusable syntax keyed by dialect and raw content digest. A checkout's
-/// paths, resolved links and review settings must never be shared by this key.
+/// Cross-view cache of parsed syntax keyed by `(dialect, content_hash)`.
+///
+/// Only immutable syntax `Facts` are shared here: checkout-specific state
+/// (`module`, `links`, `star_exports`, `is_test`, `review`) lives on `File`
+/// outside `Facts` so different paths or review scopes never bleed across views.
 type Pool = Map<(String, String), Arc<Facts>>;
 
-/// Identify TypeScript/JavaScript compiler configuration files whose raw JSONC text
-/// should be kept in the snapshot for `tsconfig.json` path-alias resolution.
+/// Identify TypeScript and JavaScript compiler configuration files whose raw
+/// JSONC text must be preserved verbatim for `oxc_resolver` path-alias lookup.
+///
+/// Unlike ordinary `.json` config files (which go through `yaml::extract`),
+/// `tsconfig.json` and `jsconfig.json` frequently contain JSONC comments and
+/// trailing commas and are consumed directly by `codalu_typescript::link_modules`
+/// via `Facts::raw_config`.
 ///
 /// Args:
 /// - `path`: Checkout-relative file path.
 ///
 /// Returns:
-/// True for `tsconfig*.json`, `jsconfig*.json` and `*.tsconfig.json` files.
+/// `true` for filenames matching `tsconfig*.json`, `jsconfig*.json`, or `*.tsconfig.json`.
 fn is_ts_config(path: &str) -> bool {
     let name = Path::new(path)
         .file_name()
@@ -111,13 +133,19 @@ fn is_ts_config(path: &str) -> bool {
         && name.ends_with(".json")
 }
 
-/// Separate syntax cache entries that require different parser settings.
+/// Compute the parser dialect key used alongside the content hash in [`Pool`].
+///
+/// Two files with identical bytes can parse into different `Facts` depending on
+/// their filename: `tsconfig*.json` keeps raw JSONC in `Facts::raw_config`
+/// instead of running YAML config extraction (so it gets `"tsconfig"` rather
+/// than `"json"`), and `.d.ts`/`.d.mts`/`.d.cts` declaration files use a
+/// different TypeScript parse mode from `.ts`/`.mts`/`.cts` sources.
 ///
 /// Args:
-/// - `path`: Source path with its extension.
+/// - `path`: File path with its extension.
 ///
 /// Returns:
-/// Parser dialect key that distinguishes TypeScript declarations and config from source.
+/// Dialect cache key (`"tsconfig"`, `"d.ts"`/`"d.mts"`/`"d.cts"`, or the final extension).
 fn dialect(path: &str) -> String {
     if is_ts_config(path) {
         return "tsconfig".into();
@@ -128,20 +156,29 @@ fn dialect(path: &str) -> String {
     path.rsplit('.').next().unwrap_or("").to_owned()
 }
 
-/// Index the supplied contents without opening the path. Reuse whole
-/// files only for an unchanged path and settings. Otherwise share syntax
-/// alone. Decoding and syntax failures and caught parser panics leave
-/// word hits and a gap. A panic hook can emit a diagnostic.
+/// Decode and extract syntax `Facts` from raw bytes without opening `path`.
+///
+/// Reuse tiers:
+/// 1. If `old` is provided and has the same content digest, returns `old.clone()`
+///    whole (including `module`, `links`, `is_test`, and `review`). Callers must
+///    therefore pass `old` only for the same path under unchanged settings.
+/// 2. Otherwise, if [`Pool`] already holds `(dialect(path), hash)`, reuses its
+///    `Arc<Facts>` inside a fresh `File`.
+/// 3. Otherwise decodes and parses inside `panic::catch_unwind`. Decoding
+///    errors (PEP 263/BOM for Python, strict UTF-8 for other formats), syntax
+///    errors, and caught parser panics all fall back to `Facts::broken` (word
+///    hits plus a coverage gap). The global panic hook is not suppressed here,
+///    so caught panics may still print to stderr.
 ///
 /// Args:
-/// - `path`: Path selecting the parser and provisional module name.
-/// - `data`: Exact source bytes.
-/// - `old`: Previous file at this path under the same settings, if any.
-/// - `review`: Whether the source is in judgement scope.
-/// - `pool`: Syntax cache from live views.
+/// - `path`: Path used to select the adapter, dialect, and provisional module name.
+/// - `data`: Exact raw file bytes.
+/// - `old`: Prior `File` at the same path under identical settings, if available.
+/// - `review`: Whether this file is in judgement scope.
+/// - `pool`: Cross-view syntax cache keyed by `(dialect, hash)`.
 ///
 /// Returns:
-/// The indexed file with content identity and any syntax gaps.
+/// Indexed `File` with its BLAKE3 content digest and any parse or decode gaps.
 fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &Pool) -> Arc<File> {
     let hash = digest(data);
     if let Some(old) = old
@@ -175,6 +212,8 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
             } else if path.ends_with(".xml") {
                 config::xml(text)
             } else if is_ts_config(path) {
+                // Keep raw JSONC verbatim for `oxc_resolver`; `yaml::extract` rejects JSONC
+                // comments/trailing commas and does not populate `raw_config`.
                 let mut facts = Facts::new(text);
                 facts.raw_config = Some(text.to_owned());
                 facts.finish(text)
@@ -198,23 +237,32 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         hash,
     })
 }
-/// Metadata used to decide when a disk read can be skipped. An overlay
-/// has no stamp for an edited path, even if the file exists on disk.
+/// On-disk metadata fingerprint used to skip rereading unchanged files during
+/// a Unix disk refresh.
+///
+/// Overlay-edited paths have their `Stamp` removed so a later disk refresh
+/// always rereads them from disk instead of mistaking the pre-overlay stamp as
+/// matching the in-memory edit.
 #[derive(Clone, PartialEq)]
 struct Stamp {
+    /// File length in bytes.
     length: u64,
+    /// Last modification timestamp (`mtime`).
     modified: SystemTime,
+    /// Unix `(dev, ino, ctime, ctime_nsec)` tuple to catch atomic replaces and inode reuse.
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
 }
 impl Stamp {
-    /// Read the metadata needed to detect a change without following a final symlink.
+    /// Capture a file's disk fingerprint via `lstat` (`symlink_metadata`),
+    /// refusing symlinks and non-regular files.
     ///
     /// Args:
-    /// - `path`: Disk path to the regular file.
+    /// - `path`: Disk path expected to refer to a regular file.
     ///
     /// Returns:
-    /// A disk fingerprint or an I/O error for unavailable metadata or non-files.
+    /// Metadata fingerprint, or an I/O error if metadata cannot be read or the
+    /// path is no longer a regular file.
     fn read(path: &Path) -> io::Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -230,45 +278,62 @@ impl Stamp {
         })
     }
 }
-/// A view plus the checkout identity, settings and disk observations needed
-/// to derive its successor. The ID identifies contents, not an individual
-/// acquisition. Scan timings and stamps may differ for the same ID.
+/// Immutable view plus the checkout metadata, settings, and disk observations
+/// required to derive subsequent refreshes and overlays.
+///
+/// `id` is content-addressed over `(root, settings, gaps, file_ids)`, not per
+/// acquisition: two scans of identical content share the same `id` even if
+/// their disk `stamps` and `timings` differ.
 struct Snapshot {
+    /// Disk fingerprints for unmodified checkout files (absent for overlay-edited paths).
     stamps: Map<String, Stamp>,
+    /// Wall-clock time when the underlying disk scan began (inherited by overlays).
     scanned: SystemTime,
+    /// Canonical checkout root directory.
     root: PathBuf,
+    /// Normalized JSON settings object used to build this snapshot.
     settings: V,
+    /// Content-addressed BLAKE3 hex view ID.
     id: String,
+    /// Resolved semantic index shared across identical snapshots.
     index: Arc<View>,
-    /// True when the walk and file reads succeeded without I/O errors.
+    /// `true` when the directory walk and all checkout file reads had no I/O errors.
+    ///
+    /// Tracked separately from `link_gaps` so standing missing-dependency or
+    /// link gaps do not disable `restore_links` or incremental `View::refresh`
+    /// on body-only edits.
     io_clean: bool,
-    /// Link and dependency gaps produced for this snapshot's module graph.
+    /// Link and dependency coverage gaps for this snapshot's module graph,
+    /// carried forward unchanged whenever `restore_links` reuses prior links.
     link_gaps: Vec<V>,
-    /// Digest of each (path, content hash), in the same order as the file map.
+    /// Per-file BLAKE3 digests of `(path_len, path, content_hash)` in `index.files` order.
     file_ids: Vec<[u8; 32]>,
+    /// Per-stage build durations in microseconds (`walk`, `read_and_parse`, `link`, `identity`, `index`, plus `View` timings).
     timings: Map<&'static str, u128>,
+    /// Total wall-clock time spent constructing this snapshot, in microseconds.
     elapsed: u128,
 }
-/// Check a required string parameter before using it.
+/// Extract a required string field from a JSON parameter object.
 ///
 /// Args:
-/// - `p`: JSON object with the request parameters.
-/// - `key`: Required field name.
+/// - `p`: JSON object containing request or setting parameters.
+/// - `key`: Required string field name.
 ///
 /// Returns:
-/// Borrowed string or an error naming the field.
+/// Borrowed string slice, or an error naming the missing or non-string field.
 fn string<'a>(p: &'a V, key: &str) -> Result<&'a str> {
     p[key]
         .as_str()
         .ok_or_else(|| format!("missing string {key}"))
 }
-/// Parse `declared_bindings` and `excluded_bindings` arrays from view settings.
+/// Parse optional `declared_bindings` and `excluded_bindings` arrays from view settings.
 ///
 /// Args:
 /// - `settings`: View settings JSON object.
 ///
 /// Returns:
-/// Parsed protocol bindings and exclusions, or an error on malformed entries.
+/// [`ProtocolConfig`] with `(provider, protocol)` pairs, or an error if an
+/// array entry lacks a string `provider` or `protocol`.
 fn protocol_config(settings: &V) -> Result<ProtocolConfig> {
     let parse_pairs = |key: &str| -> Result<Vec<(String, String)>> {
         let mut out = vec![];
@@ -289,16 +354,19 @@ fn protocol_config(settings: &V) -> Result<ProtocolConfig> {
 }
 
 impl Snapshot {
-    /// Derive the file portion of a view ID in path order. Reuse the individual
-    /// digests of shared files so an edit doesn't need to fetch every content
-    /// hash from memory. A move changes the digest even with identical bytes.
+    /// Compute one length-prefixed BLAKE3 digest per `(path, content_hash)` in
+    /// sorted path order for the view identity hash.
+    ///
+    /// When `base` is provided, unchanged `Arc`-shared files at aligned path
+    /// positions reuse their precomputed 32-byte digest directly instead of
+    /// rehashing. Renaming a file changes its digest even when the bytes match.
     ///
     /// Args:
-    /// - `files`: Sources and dependency declarations after linking.
-    /// - `base`: Optional snapshot for reusing digests of unmodified paths.
+    /// - `files`: Linked checkout and `@deps/` files in sorted map order.
+    /// - `base`: Optional prior snapshot whose per-file digests may be reused.
     ///
     /// Returns:
-    /// One fixed-size digest for each path and its exact file hash.
+    /// Vector of 32-byte digests aligned with `files`.
     fn file_ids(files: &Files, base: Option<&Self>) -> Vec<[u8; 32]> {
         let mut old = base
             .into_iter()
@@ -321,20 +389,32 @@ impl Snapshot {
             .collect()
     }
 
-    /// Open, refresh or overlay a checkout without changing the base.
-    /// Disk scans include hidden and ignored files but skip Git metadata and
-    /// symlinks. An overlay changes only the supplied sources in memory.
-    /// Either may read configured dependency directories outside the checkout.
-    /// No project code runs and no files are written.
+    /// Open a checkout from disk, refresh an existing view from disk, or apply
+    /// an in-memory file overlay onto `base` without mutating `base`.
+    ///
+    /// - **Disk scan** (`base` is `None`, or `p` has no `"files"` key): walks
+    ///   `root` including hidden and `.gitignore`-ignored files, skipping `.git`
+    ///   directories and symlinks. On Unix with `full_hash != true`, files whose
+    ///   [`Stamp`] matches `base` and whose `mtime` was already more than 2
+    ///   seconds older than `base.scanned` skip rereading; all other files are
+    ///   read and bracketed with `Stamp::read` to catch concurrent edits.
+    /// - **Overlay** (`base` is `Some` and `p` has a `"files"` object): updates
+    ///   or deletes only the specified checkout-relative paths in memory,
+    ///   validating each path against [`layout::Layout::includes`] and dropping
+    ///   its cached disk `Stamp`.
+    /// - Both paths may read configured Python `search_roots` outside the
+    ///   checkout when full linking runs. No project files are written and no
+    ///   project code is executed.
     ///
     /// Args:
-    /// - `p`: Open settings or view options. Omit `files` for a disk refresh.
-    /// - `base`: Prior snapshot for a refresh or overlay, absent on a fresh open.
-    /// - `pool`: Reusable syntax from other snapshots.
+    /// - `p`: `open` or `view` parameter object. Omit `"files"` for a disk refresh.
+    /// - `base`: Prior snapshot for `view`, or `None` for a fresh `open`.
+    /// - `pool`: Cross-view syntax cache used to avoid reparsing identical bytes.
     ///
     /// Returns:
-    /// The content ID and snapshot. Invalid paths or settings fail the request.
-    /// Per-file read and parse failures remain visible as coverage gaps.
+    /// `(view_id, Snapshot)` on success. Invalid roots, settings, or overlay
+    /// paths fail the request; per-file read, stat, parse, and link failures
+    /// are recorded as coverage gaps on the snapshot.
     fn read(p: &V, base: Option<&Self>, pool: &Pool) -> Result<(String, Self)> {
         let start = Instant::now();
         let mut timings = Map::new();
@@ -391,6 +471,8 @@ impl Snapshot {
                     return Err(format!("invalid overlay path {path}"));
                 }
                 gaps.retain(|g| g["path"] != *path);
+                // Drop any disk stamp so a later disk refresh rereads this path
+                // instead of mistaking the pre-overlay disk stamp for the overlay text.
                 stamps.remove(path);
                 if value.is_null() {
                     files.remove(path);
@@ -442,6 +524,10 @@ impl Snapshot {
                 .map(|path| {
                     let full = root.join(&path);
                     let result = Stamp::read(&full).and_then(|stamp| {
+                        // Trust a matching Unix stamp only once `mtime` is safely older than
+                        // the previous scan (>2 s) so same-tick / coarse-granularity edits of
+                        // equal length are still reread and rehashed. Non-Unix lacks inode/ctime
+                        // identity in `Stamp` and always rereads.
                         if cfg!(unix)
                             && p["full_hash"] != true
                             && let Some(previous) = base
@@ -455,6 +541,8 @@ impl Snapshot {
                             return Ok((stamp, file.clone()));
                         }
                         let data = std::fs::read(&full)?;
+                        // Re-stat after reading to catch concurrent edits or a symlink swap
+                        // during `fs::read`; caching a mismatched stamp would poison later refreshes.
                         if Stamp::read(&full)? != stamp {
                             return Err(io::Error::other("file changed during scan"));
                         }
@@ -484,6 +572,9 @@ impl Snapshot {
         };
         timings.insert("read_and_parse", read_start.elapsed().as_micros());
         let link_start = Instant::now();
+        // Only I/O gaps are in `gaps` so far; tracking `io_clean` separately from
+        // `link_gaps` lets body-only edits reuse links and run `View::refresh`
+        // even when a checkout has standing missing-dependency or link gaps.
         let io_clean = gaps.is_empty();
         let reused = io_clean
             && base.is_some_and(|previous| {
@@ -585,37 +676,48 @@ impl Snapshot {
     }
 }
 
-/// Private state of one worker. Equal content IDs share a snapshot and
-/// have separate acquisition counts. Process exit drops all handles.
+/// Resident state of one worker instance.
+///
+/// Snapshots with identical content IDs share one entry in `views` and are
+/// reference-counted via `handles`. Dropping the `Server` (or process exit)
+/// releases all resident snapshots.
 #[derive(Default)]
 struct Server {
+    /// Live snapshots keyed by content-addressed view ID.
     views: Map<String, Snapshot>,
+    /// Outstanding reference count per live view ID.
     handles: Map<String, usize>,
 }
 impl Server {
-    /// Verify that a view still has an outstanding handle.
+    /// Look up a live snapshot by view ID.
     ///
     /// Args:
-    /// - `id`: Content ID issued by this worker.
+    /// - `id`: Content-addressed view ID previously returned by `open` or `view`.
     ///
     /// Returns:
-    /// Borrowed snapshot, or an error for unknown and released IDs.
+    /// Borrowed [`Snapshot`], or an error if `id` is unknown or has been fully released.
     fn get(&self, id: &str) -> Result<&Snapshot> {
         self.views
             .get(id)
             .ok_or_else(|| format!("unknown or released view {id}"))
     }
-    /// Execute one command. Only open and view read checkout or dependency
-    /// files. Each success acquires a handle. Release drops one. Queries
-    /// leave the stored facts and handle counts unchanged.
+    /// Dispatch one worker method against the resident view table.
+    ///
+    /// Only `open` and `view` may read checkout or configured dependency files;
+    /// each successful `open` or `view` increments the handle count for the
+    /// resulting view ID, and `release` decrements it (evicting the snapshot at
+    /// zero). Read-only queries (`changes`, `stats`, `types`, `unit`, `outline`,
+    /// `bindings`, `callees`, `lint`, `duck_types`, `impact`) leave stored views
+    /// and handle counts untouched and attach `view`, `limits`, `coverage_gaps`,
+    /// and `query_us` to every reply.
     ///
     /// Args:
     /// - `method`: Worker method name.
-    /// - `p`: Parameters for this method, excluding the JSON-RPC envelope.
+    /// - `p`: Method parameters JSON object (without the JSON-RPC envelope).
     ///
     /// Returns:
-    /// Payload with applicable gaps, including both versions for comparisons.
-    /// Bad inputs, stale views and cross-checkout comparisons return errors.
+    /// JSON result payload on success, or an error string for bad parameters,
+    /// unknown/released view IDs, ambiguous targets, or cross-checkout comparisons.
     fn request(&mut self, method: &str, p: &V) -> Result<V> {
         if method == "open" || method == "view" {
             let base = if method == "view" {
@@ -816,19 +918,35 @@ impl Server {
         Ok(data)
     }
 }
-/// Run a one-shot command or a line-oriented stdio worker. Schema prints
-/// the request schema. Serve reads stdin until EOF, flushing replies to
-/// stdout. Other commands index the requested files and print JSON.
-/// Indexing can read dependency directories outside the checkout. The first
-/// command other than schema initializes the process-wide Rayon pool. It
-/// uses at most eight threads unless RAYON_NUM_THREADS is set.
+/// Execute a `codalu` subcommand other than `parse-check`:
+/// `schema`, `serve`, `stats`, `lint`, `duck_types`, `impact`, or `query`.
+///
+/// - `schema`: prints the pretty-printed JSON Schema for
+///   [`crate::protocol::Request`] to stdout and returns without initializing
+///   Rayon or reading disk.
+/// - All other subcommands initialize the process-wide Rayon pool to at most 8
+///   threads unless `RAYON_NUM_THREADS` is set in the environment.
+/// - `serve`: reads one JSON-RPC 2.0 request per line from stdin until EOF,
+///   validating each message with [`crate::protocol::validate`] and flushing a
+///   single-line JSON response to stdout (`-32700` parse error, `-32600` invalid
+///   envelope, `-32601` unknown method variant, `-32602` invalid params/service
+///   error). Valid requests omitting `"id"` are treated as notifications and
+///   produce no reply even on error.
+/// - One-shot commands (`stats`, `lint`, `duck_types`, `impact`, `query`): open
+///   `ROOT`, apply an in-memory overlay if `JSON_PARAMS` includes `"files"`
+///   (setting `old` to the base view), run the requested method, and print
+///   pretty JSON to stdout. Indexing may read hidden/ignored files and
+///   configured dependency directories outside `ROOT`, never modifies files,
+///   and never runs project code.
 ///
 /// Args:
-/// - `args`: Command-line arguments after the executable name.
+/// - `args`: Command-line arguments following the `codalu` executable name.
 ///
 /// Returns:
-/// Success or a diagnostic for CLI, query or stream failures. In server
-/// mode individual request failures produce error replies.
+/// `Ok(())` on completion, or an error string for invalid CLI arguments,
+/// thread-pool initialization errors, stdio failures, or one-shot query errors.
+/// In `serve` mode, individual request errors are returned as JSON-RPC error
+/// replies rather than failing `run`.
 pub fn run(args: &[String]) -> Result<()> {
     if args == ["schema"] {
         println!(

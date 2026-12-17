@@ -1,10 +1,12 @@
-//! Give source files stable names when a checkout contains several projects.
+//! Map checkout paths to stable module names, project namespaces, and import links.
 //!
-//! Two projects can both contain `src/store.py`. A call in one mustn't pick
-//! up the other's `store.save` just because its path sorts first. Each named
-//! project owns a set of roots and declares which other projects may supply
-//! imports. Only explicitly configured dependency directories are read outside
-//! the checkout. Both disk scans and overlays use these rules.
+//! In a monorepo, two projects can each contain `src/store.py`; a call in one
+//! must never pick up the other's `store.save` merely because of path ordering.
+//! [`Layout`] validates `analysis`, `judgement`, `exclude`, `source_roots`,
+//! `test_roots`, and named `projects` once per snapshot so disk scans and
+//! in-memory overlays enforce identical discovery, review, and namespace rules.
+//! Only explicitly configured Python dependency directories are ever read
+//! outside the checkout.
 
 use super::{
     Arc, BTreeSet, Files, Map, Path, PathBuf, Pool, Result, V, dependencies, json, module,
@@ -12,14 +14,18 @@ use super::{
 use crate::protocol::Project;
 use codalu_core::{Facts, SiteKind};
 
-/// Select qualified literals that may name a local module or one supplied
-/// by a project dependency. A string never triggers an external file read.
+/// Yield qualified string literals from a file that may reference a module in
+/// the current project or one of its declared `depends_on` projects.
+///
+/// Includes both structured `SiteKind::NameInText` sites and dotted
+/// `SiteKind::Text` sites (such as qualified names recovered from a broken
+/// config file). Never triggers external filesystem reads.
 ///
 /// Args:
-/// - `facts`: Syntax for one source or configuration file.
+/// - `facts`: Extracted syntax facts for one source or configuration file.
 ///
 /// Returns:
-/// Qualified names in site order, without project prefixes.
+/// Iterator of unprefixed qualified names in site order.
 fn text_names(facts: &Facts) -> impl Iterator<Item = &str> {
     facts
         .sites
@@ -30,31 +36,47 @@ fn text_names(facts: &Facts) -> impl Iterator<Item = &str> {
         .map(|s| s.expr.as_str())
 }
 
-/// One checkout-relative import root and the project and source kind it assigns to files.
+/// One configured checkout-relative import root and the namespace metadata it assigns.
 struct Root {
+    /// Normalized checkout-relative directory prefix.
     path: PathBuf,
+    /// Owning project name (`""` in single-project mode).
     project: String,
+    /// `true` when this entry came from `test_roots` rather than `source_roots`.
     test: bool,
 }
-/// Validated path and import rules for one checkout. A standalone source
-/// root changes module names. Named projects also limit discovery to the
-/// union of their roots. Judgement narrows reported callers independently.
+
+/// Validated path-filtering, project-ownership, and import-linking rules for a checkout.
+///
+/// In single-project mode, standalone `source_roots` and `test_roots` adjust
+/// module names and test classification without restricting file discovery.
+/// When `projects` is configured, discovery is additionally restricted to the
+/// union of all projects' roots. `judgement` narrows reported callers and lint
+/// diagnostics independently of `analysis` discovery.
 pub(super) struct Layout {
+    /// Optional checkout-relative file or directory prefixes included in indexing.
     analysis: Option<Vec<PathBuf>>,
+    /// Optional checkout-relative file or directory prefixes included in review output.
     judgement: Option<Vec<PathBuf>>,
+    /// Checkout-relative file or directory prefixes always excluded from scans and overlays.
     exclude: Vec<PathBuf>,
+    /// All configured source and test roots, sorted longest-path-first so the most specific root wins.
     roots: Vec<Root>,
+    /// Named project definitions keyed by `Project::name` (empty in single-project mode).
     projects: Map<String, Project>,
 }
 
-/// Normalize a path without reading the filesystem. A single dot selects
-/// the checkout root. Discovery is responsible for symlinks.
+/// Validate and normalize a checkout-relative path without touching disk.
+///
+/// Rejects absolute paths, Windows prefixes, and parent (`..`) components, and
+/// strips `.` segments so both `""` and `"."` normalize to the checkout root.
+/// Symlink rejection happens during directory traversal, not here.
 ///
 /// Args:
-/// - `raw`: Path from an analysis, judgement, exclusion or project option.
+/// - `raw`: Path string from `analysis`, `judgement`, `exclude`, or project root settings.
 ///
 /// Returns:
-/// Relative path, or an error for a parent component, prefix or absolute path.
+/// Normalized relative `PathBuf`, or an error if `raw` escapes or is absolute.
 fn relative(raw: &str) -> Result<PathBuf> {
     use std::path::Component;
     if Path::new(raw)
@@ -70,14 +92,19 @@ fn relative(raw: &str) -> Result<PathBuf> {
 }
 
 impl Layout {
-    /// Make ownership independent of directory traversal order. The longest
-    /// matching root wins. Validate named dependencies before indexing any files.
+    /// Parse and validate discovery, judgement, root, and multi-project settings.
+    ///
+    /// Sorts roots by descending path component count so ownership is
+    /// deterministic and independent of traversal order (the longest matching
+    /// root always wins). Rejects empty `projects` lists, mixing top-level
+    /// `source_roots`/`test_roots` with `projects`, invalid or duplicate
+    /// project names, unknown `depends_on` targets, and duplicate root paths.
     ///
     /// Args:
-    /// - `s`: Worker settings for the checkout, including optional named projects.
+    /// - `s`: Normalized snapshot settings JSON object.
     ///
     /// Returns:
-    /// The layout, or an error for inconsistent roots, scopes or dependencies.
+    /// Validated [`Layout`], or an error describing the first invalid setting.
     pub(super) fn parse(s: &V) -> Result<Self> {
         let paths = |key: &str| -> Result<Option<Vec<PathBuf>>> {
             if s[key].is_null() {
@@ -165,29 +192,35 @@ impl Layout {
         })
     }
 
-    /// Decide whether to report this file's uses. Omitting judgement selects
-    /// all indexed sources. An empty list selects none.
+    /// Check whether a checkout file falls within the configured `judgement` scope.
+    ///
+    /// Omitting `judgement` includes every indexed checkout file; an empty
+    /// `judgement` list excludes all files.
     ///
     /// Args:
-    /// - `path`: Checkout-relative source path.
+    /// - `path`: Checkout-relative file path.
     ///
     /// Returns:
-    /// True for files included in the requested judgement scope.
+    /// `true` if `path` should contribute review sites, lint diagnostics, and duck types.
     pub(super) fn reviews(&self, path: &str) -> bool {
         self.judgement
             .as_ref()
             .is_none_or(|paths| paths.iter().any(|root| Path::new(path).starts_with(root)))
     }
 
-    /// Apply discovery rules consistently to the disk scan and overlays.
-    /// Exclusions win. Directory ancestors of included roots remain traversable.
+    /// Decide whether a file or directory is included in indexing, applying the
+    /// same rules to disk scans and in-memory overlays.
+    ///
+    /// Exclusions always win. When `dir` is `true`, ancestor directories of
+    /// included `analysis` or project roots also return `true` so directory
+    /// traversal can reach the roots below them.
     ///
     /// Args:
-    /// - `path`: Path relative to the checkout.
-    /// - `dir`: True for a directory being considered for traversal.
+    /// - `path`: Path relative to the checkout root.
+    /// - `dir`: `true` when checking whether to descend into a directory.
     ///
     /// Returns:
-    /// Whether to index the file or continue into the directory.
+    /// `true` if the file should be indexed or the directory should be traversed.
     pub(super) fn includes(&self, path: &Path, dir: bool) -> bool {
         let overlaps = |r: &Path| path.starts_with(r) || dir && r.starts_with(path);
         !self.exclude.iter().any(|r| path.starts_with(r))
@@ -198,19 +231,31 @@ impl Layout {
             && (self.projects.is_empty() || self.roots.iter().any(|r| overlaps(&r.path)))
     }
 
-    /// Keep import destinations across edits that cannot affect lookup. The
-    /// same path still has the same module name and root kind. Reuse requires
-    /// the same module set, import spellings and exports. A disk refresh must
-    /// also rediscover external dependencies, even if no project file changed.
+    /// Fast-path link reuse across body-only edits: copy `module`, `is_test`,
+    /// `links`, and `star_exports` from `previous` onto edited files when
+    /// nothing that affects module resolution changed.
+    ///
+    /// Returns `false` (leaving `files` untouched for full relinking) if any of
+    /// these invalidation conditions holds:
+    /// - the set of file paths changed (file added, deleted, or renamed),
+    /// - this is a disk refresh (`!overlay`) and any shared (`!is_null()`) or
+    ///   per-project `search_roots` are configured (external dependency
+    ///   directories on disk must be re-checked even if checkout files match),
+    /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
+    ///   `exports`, `export_all`, or `raw_config` (such as `tsconfig.json`),
+    /// - any edited file changed its `dependencies::import_sites` sequence,
+    /// - any edited `.rs` file changed its literal `include!` paths, or
+    /// - in multi-project mode, any edited file changed its qualified `text_names`.
     ///
     /// Args:
-    /// - `files`: Sources to update with the previous links on success.
-    /// - `previous`: Linked files from the base, under the same settings.
-    /// - `overlay`: Whether external files already read by the base stay fixed.
-    /// - `settings`: Open options including shared declaration directories.
+    /// - `files`: Newly parsed files for the snapshot, updated in place on success.
+    /// - `previous`: Linked files from the base snapshot under the same settings.
+    /// - `overlay`: `true` for an in-memory overlay (reusing base `@deps/` files); `false` for a disk refresh.
+    /// - `settings`: Snapshot settings JSON object (inspected for `search_roots`).
     ///
     /// Returns:
-    /// True after restoring links. False leaves the input unchanged for full linking.
+    /// `true` after restoring links onto all changed files, or `false` without
+    /// modifying `files` when full preparation and linking are required.
     pub(super) fn restore_links(
         &self,
         files: &mut Files,
@@ -259,20 +304,33 @@ impl Layout {
         true
     }
 
-    /// Assign module names and test status and load reachable Python
-    /// declarations. Keep source paths checkout-relative. Relative dependency
-    /// directories start at their project or, for shared roots, at the checkout.
-    /// Configured roots may cause reads outside the checkout. No source runs.
+    /// Assign final module names and `is_test` flags, and load on-demand Python
+    /// dependency declarations from configured `search_roots`.
+    ///
+    /// For Rust files, `test_roots` entries receive a `tests.` prefix (stripping
+    /// any leading `crate.`), and a `main.rs` sitting alongside a `lib.rs` is
+    /// named `"binary"` so its `crate::` root does not collide with `lib.rs`.
+    /// Relative shared `search_roots` resolve against `checkout`; per-project
+    /// `search_roots` resolve against `checkout/<project.root>` and take
+    /// priority over shared roots.
+    ///
+    /// In multi-project mode, files are partitioned by owning project, links
+    /// and star exports are cleared, Python dependencies are loaded per project
+    /// (suppressing `"missing dependency declaration"` gaps that another
+    /// `depends_on` project supplies), and every module and `@deps/` key is
+    /// prefixed with `<project>::` / `@deps/<project>/`. May read Python files
+    /// outside `checkout` under configured `search_roots`; never runs code.
     ///
     /// Args:
-    /// - `checkout`: Canonical checkout directory.
-    /// - `s`: Worker settings, including shared dependency directories.
-    /// - `files`: Indexed files to name and supplement with dependencies.
-    /// - `gaps`: Receives missing or inaccessible dependency diagnostics.
-    /// - `pool`: Syntax cached from other live views.
+    /// - `checkout`: Canonical checkout root directory.
+    /// - `s`: Snapshot settings JSON object containing optional shared `search_roots`.
+    /// - `files`: Indexed checkout files (plus cached `@deps/` entries on overlays), updated in place.
+    /// - `gaps`: Receives missing-dependency, I/O, and budget-exhaustion diagnostics.
+    /// - `pool`: Cross-view syntax cache for newly read dependency files.
     ///
     /// Returns:
-    /// Success or a layout or dependency-root error. Discard partial files on error.
+    /// `Ok(())` on success, or an error for an unresolvable `search_roots` entry
+    /// or a file outside configured project roots (callers should discard `files` on error).
     pub(super) fn prepare(
         &self,
         checkout: &Path,
@@ -281,6 +339,8 @@ impl Layout {
         gaps: &mut Vec<V>,
         pool: &Pool,
     ) -> Result<()> {
+        // Track `main.rs` files that share a directory with `lib.rs` so the
+        // binary gets module `"binary"` instead of colliding with `lib.rs`'s `"crate"`.
         let binaries: BTreeSet<_> = files
             .keys()
             .filter(|path| {
@@ -408,14 +468,22 @@ impl Layout {
         Ok(())
     }
 
-    /// Bind absolute imports and qualified literals after module discovery. Prefer existing links
-    /// and local modules, then try declared dependencies. Leave relative
-    /// imports to the language adapter.
+    /// Link Rust crates/modules and, in multi-project mode, bind non-Rust
+    /// absolute imports and qualified text literals to their owning project.
+    ///
+    /// Always runs [`super::rust::link`] first (even in single-project mode).
+    /// When `projects` is non-empty, resolves each non-Rust file's absolute
+    /// imports, fallback alternatives, and [`text_names`] that are not already
+    /// linked by an earlier pass (such as TypeScript `link_modules`): local
+    /// project modules win over `depends_on` projects, a unique `depends_on`
+    /// match binds to `<other>::<raw>`, and multiple `depends_on` matches clear
+    /// the link to `""` and record an `"ambiguous project import"` gap. Relative
+    /// imports (starting with `.`) are left to the resolver.
     ///
     /// Args:
-    /// - `checkout`: Canonical checkout root for resolving file-based imports.
-    /// - `files`: Files to update with qualified destinations. Ambiguous links are cleared.
-    /// - `gaps`: Receives a diagnostic per ambiguous project import.
+    /// - `checkout`: Canonical checkout root for normalizing Rust `#[path]` and `include!` paths.
+    /// - `files`: Prepared files (after `prepare` and TypeScript `link_modules`), updated in place.
+    /// - `gaps`: Receives Rust link/include diagnostics and ambiguous multi-project import gaps.
     pub(super) fn link(&self, checkout: &Path, files: &mut Files, gaps: &mut Vec<V>) {
         super::rust::link(checkout, &self.projects, files, gaps);
         if self.projects.is_empty() {
@@ -426,6 +494,8 @@ impl Layout {
             if let Some((name, m)) = file.module.split_once("::") {
                 let names = modules.entry(name.to_owned()).or_default();
                 names.insert(m.into());
+                // Also register the top-level package segment so namespace packages
+                // without an `__init__.py` still match `import pkg` or `pkg.sub`.
                 if let Some((base, _)) = m.split_once('.') {
                     names.insert(base.into());
                 }
@@ -469,14 +539,14 @@ impl Layout {
     }
 }
 
-/// Check whether a project could supply an import before resolving its symbol.
+/// Check whether a project's module set supplies an absolute import or one of its parent modules.
 ///
 /// Args:
-/// - `modules`: Module names known to the project.
-/// - `name`: Absolute import, possibly ending in an exported symbol.
+/// - `modules`: Unprefixed module names present in one project.
+/// - `name`: Absolute dotted import target, which may end in a symbol name rather than a module.
 ///
 /// Returns:
-/// True if the name itself or one of its dotted parents is a known module.
+/// `true` if `name` itself or any dotted prefix of `name` is in `modules`.
 fn contains_module(modules: &BTreeSet<String>, mut name: &str) -> bool {
     loop {
         if modules.contains(name) {

@@ -1,24 +1,30 @@
-//! Read PyO3 attributes without executing procedural macros.
+//! Extract PyO3 Python-export metadata from Rust attributes without running
+//! procedural macros.
 //!
-//! A Python call to `Model()` can use a Rust struct named `PyModel` and
-//! an associated function named `create`. Record both under the public
-//! spelling. Only the extension's runtime registration can establish that
-//! a particular Python process actually uses either definition.
+//! A Python call to `Model()` can invoke a Rust struct named `PyModel` and a
+//! `#[new]` method named `create` inside `#[pymethods]`. Recording each
+//! declaration's exported Python spelling lets `codalu-core` link Python call
+//! sites back to Rust definitions. Because static analysis cannot prove which
+//! native extension a given Python process actually loads, these matches stay
+//! labeled with `"PyO3"` so reviewers can verify runtime registration.
 
 use super::id;
 use codalu_core::{Facts, PythonExport, PythonOperation};
 use proc_macro2::TokenTree;
 use syn::{Attribute, LitStr, Meta};
 
-/// Recognize ordinary and PyO3-qualified attributes while ignoring another
-/// library's attribute with the same final component.
+/// Check whether an attribute is bare `#[name]` or PyO3-qualified
+/// `#[pyo3::name]`.
+///
+/// Rejects deeper or foreign paths (such as `#[other::name]`) so attributes
+/// from unrelated crates with the same final segment are not misclassified.
 ///
 /// Args:
-/// - `attr`: Attribute attached to a declaration or impl block.
-/// - `name`: Unqualified PyO3 attribute to look for.
+/// - `attr`: Attribute attached to a Rust declaration or `impl` block.
+/// - `name`: Unqualified PyO3 attribute name (e.g. `"pyclass"`, `"pymethods"`, `"new"`).
 ///
 /// Returns:
-/// True for this name alone or after a single `pyo3::` prefix.
+/// `true` if `attr`'s path is `name` or `pyo3::name`.
 pub(super) fn is(attr: &Attribute, name: &str) -> bool {
     let path = attr.path();
     path.is_ident(name)
@@ -27,14 +33,21 @@ pub(super) fn is(attr: &Attribute, name: &str) -> bool {
             && path.segments[1].ident == name
 }
 
-/// Read a literal name override without interpreting unrelated options such as
-/// `signature = (arg, *, other = None)`. Nested groups are single token trees.
+/// Extract the first top-level `name = "..."` override from `#[pyclass(...)]`,
+/// `#[pyfunction(...)]`, or `#[pyo3(...)]` attributes.
+///
+/// Scans top-level comma-separated token entries rather than parsing every
+/// option with `syn`, so PyO3-specific syntax like
+/// `signature = (arg, *, name = None)` does not fail parsing or match a nested
+/// `name` (since `proc_macro2` wraps parenthesized tokens in a single
+/// `TokenTree::Group`).
 ///
 /// Args:
-/// - `attrs`: Attributes of a PyO3 class, function or method.
+/// - `attrs`: Attributes attached to a PyO3 class, function, or method.
 ///
 /// Returns:
-/// First top-level `name = "…"` on a recognized attribute, if present.
+/// The unquoted Python name from the first matching top-level `name = "..."`,
+/// or `None` if no override is present.
 fn rename(attrs: &[Attribute]) -> Option<String> {
     for attr in attrs {
         if !["pyclass", "pyfunction", "pyo3"]
@@ -65,15 +78,19 @@ fn rename(attrs: &[Attribute]) -> Option<String> {
     None
 }
 
-/// Determine a property name from an explicit argument or the method name.
+/// Determine the Python property name for a `#[getter]` or `#[setter]` method.
+///
+/// Checks for an explicit argument first (`#[getter(foo)]` or
+/// `#[getter("foo")]`), then falls back to stripping one conventional `get_` or
+/// `set_` prefix from `method`.
 ///
 /// Args:
-/// - `attr`: Getter or setter attribute.
-/// - `method`: Exposed or original method name.
-/// - `prefix`: Conventional prefix, either `get_` or `set_`.
+/// - `attr`: The `#[getter]` or `#[setter]` attribute.
+/// - `method`: Method name (after any `#[pyo3(name = "...")]` rename).
+/// - `prefix`: Conventional Rust prefix to strip (`"get_"` or `"set_"`).
 ///
 /// Returns:
-/// The declared property name or the method name with one prefix removed.
+/// The exposed Python property name.
 fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
     if let Ok(ident) = attr.parse_args::<syn::Ident>() {
         return id(&ident);
@@ -84,14 +101,26 @@ fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
     method.strip_prefix(prefix).unwrap_or(method).to_string()
 }
 
-/// Attach a candidate Python name to an annotated class or function, or
-/// to a method inside a PyO3 impl. Other Rust declarations stay unchanged.
+/// Record a [`PythonExport`] entry in `facts.python_exports` when a newly
+/// defined Rust unit carries PyO3 export attributes.
+///
+/// Classifies:
+/// - `"class"` with `#[pyclass]` as [`PythonOperation::Class`].
+/// - `"function"` with `#[pyfunction]` as [`PythonOperation::Callable`].
+/// - `"method"` inside a `#[pymethods]` impl as [`PythonOperation::Constructor`]
+///   (`#[new]`, provisionally named after the enclosing Rust type's final
+///   segment), [`PythonOperation::Getter`] (`#[getter]`),
+///   [`PythonOperation::Setter`] (`#[setter]`), or [`PythonOperation::Callable`]
+///   otherwise.
+///
+/// Non-PyO3 declarations leave `facts.python_exports` unchanged. Panics if
+/// `index` is out of bounds for `facts.units`.
 ///
 /// Args:
-/// - `facts`: Current file, including the declaration at `index`.
-/// - `index`: Unit just defined by the Rust visitor.
-/// - `attrs`: Attributes of that declaration.
-/// - `methods`: Whether the enclosing impl carries `#[pymethods]`.
+/// - `facts`: File-local [`Facts`] containing the newly added unit at `index`.
+/// - `index`: Index of the unit in `facts.units`.
+/// - `attrs`: Attributes attached to that declaration.
+/// - `methods`: `true` when visiting an item inside a `#[pymethods]` impl block.
 pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], methods: bool) {
     let unit = &facts.units[index];
     let rust = codalu_core::resolve::last(&unit.name);
@@ -125,12 +154,18 @@ pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], metho
     );
 }
 
-/// Give each constructor its class's exported name after visiting the whole file.
-/// An impl can precede the class. A class declared elsewhere leaves only its
-/// Rust spelling available here.
+/// Update same-file `#[new]` constructors to use their `#[pyclass]`'s exported
+/// Python name after the entire Rust file has been visited.
+///
+/// This runs as a post-pass because a `#[pymethods]` block can appear above its
+/// `#[pyclass]` definition in the same file. When the `#[pyclass]` lives in a
+/// different file, the constructor keeps its Rust type name in file-local
+/// [`Facts`] here and `codalu-core` resolves any cross-file class rename later
+/// using linked `impl_owners`.
 ///
 /// Args:
-/// - `facts`: Declarations and candidate exports from a complete Rust file.
+/// - `facts`: Completed file-local [`Facts`] whose same-file constructor exports
+///   are updated in place.
 pub(super) fn constructors(facts: &mut Facts) {
     let classes: std::collections::BTreeMap<_, _> = facts
         .python_exports

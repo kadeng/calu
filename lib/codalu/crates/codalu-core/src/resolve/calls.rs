@@ -1,32 +1,43 @@
-//! Decide which calls can use a Python value as a function or a class.
+//! Python call-target disambiguation helpers for [`View`].
 //!
-//! For `model(x)`, the name alone rarely helps. Check the written
-//! arguments and the callee's binding before looking up `__call__`.
-//! An imported spelling can be shadowed, and a `Callable` can be a class.
+//! Python uses the same call syntax `f(x)` for free functions, class constructors,
+//! generic specializations (`Queue[str]()`), bound methods, and callable instances.
+//! These helpers separate those cases conservatively during impact and transfer analysis:
+//! - [`spelling`] and [`View::callee`] unwrap generic class subscriptions without
+//!   mistaking callback-table lookups (`handlers[k]()`) for constructors.
+//! - [`accepts`], [`View::plain_constructor`], and [`View::instance_only`] decide when
+//!   an indirect call through a variable can safely be ruled out as a constructor call.
+//! - [`View::bound_method`] proves when `obj.name()` definitely selects an ordinary bound
+//!   method, allowing a same-named free function target to be ruled out.
 
 use super::{File, Site, Unit, View, bare, last, parent, python_builtin, types};
 
-/// Find the spelling to use when looking for calls to a generic class.
-/// A subscription is only a candidate. It might read a callback from a table.
+/// Extract the lookup spelling for a call expression, stripping any trailing generic
+/// subscription (`Queue[str]` -> `"Queue"`).
+///
+/// A subscripted callee is only a candidate specialization — it may instead index a
+/// callback table — so callers must still verify the resolved symbol.
 ///
 /// Args:
-/// - `expr`: Callee expression as recorded by an adapter.
+/// - `expr`: Callee expression as recorded by an adapter (without the argument list).
 ///
 /// Returns:
-/// Final component of the unsubscripted name, or the ordinary call spelling.
+/// Final identifier of the unsubscripted base name, or `last(expr)` for an ordinary call.
 pub(super) fn spelling(expr: &str) -> &str {
     last(types::generic(expr).map_or(expr, |(name, _)| name))
 }
 
-/// Check whether an implicit call fits at least one possible signature.
-/// An unbounded signature or a spread argument keeps the call in scope.
+/// Check whether a call's written argument count fits `unit` or any of its overloads.
+///
+/// Conservatively returns `true` whenever `bound_arity` is absent (variadic, wrapped, or
+/// unknown signature) or any written argument starts with `*` (`*args` / `**kwargs` spread).
 ///
 /// Args:
-/// - `unit`: Method reached through the bound object.
-/// - `site`: Possible call, including the arguments as written.
+/// - `unit`: Candidate constructor or method unit.
+/// - `site`: Call site carrying the written argument expressions in `site.args`.
 ///
 /// Returns:
-/// False only if every signature rejects this number of arguments.
+/// False only if `unit` and all of its overloads have bounded arities that reject `site.args.len()`.
 pub(super) fn accepts(unit: &Unit, site: &Site) -> bool {
     let count = site.args.len() as u32;
     unit.bound_arity
@@ -36,15 +47,19 @@ pub(super) fn accepts(unit: &Unit, site: &Site) -> bool {
 }
 
 impl View {
-    /// Check whether an indirect constructor call can use its written arity.
-    /// A decorator, custom metaclass or unresolved base might change the
-    /// arguments before the initializer sees them.
+    /// Check whether arity filtering via [`accepts`] is sound for indirect calls to `class`.
+    ///
+    /// A class decorator (such as `@dataclass` or a custom wrapper), a custom metaclass
+    /// (`__call__`), or an unindexed base class can intercept or rewrite constructor arguments
+    /// before `__init__` sees them, making `__init__`'s `bound_arity` unreliable for ruling
+    /// out calls.
     ///
     /// Args:
     /// - `class`: Qualified Python class whose initializer could run.
     ///
     /// Returns:
-    /// True only for a known, unwrapped hierarchy with ordinary class calls.
+    /// True only when `class` has a valid C3 linearization in which every ancestor is either
+    /// `object`/`typing.Generic` or an indexed class with no decorators and no `metaclass`.
     pub(super) fn plain_constructor(&self, class: &str) -> bool {
         self.linearizations.get(class).is_some_and(|order| {
             order.iter().all(|c| {
@@ -56,18 +71,22 @@ impl View {
         })
     }
 
-    /// Resolve a call to a Python generic such as `Queue[str]()`.
-    /// A class subscription can run custom code, so require a declared
-    /// generic and decline classes with a known subscription hook or metaclass.
+    /// Resolve a callee expression, unwrapping Python generic class specializations
+    /// such as `Queue[str]()` to the underlying class ID.
+    ///
+    /// Subscripting an arbitrary class or value can run custom code (for example indexing a
+    /// callback table or invoking a custom `__class_getitem__`), so unwrapping applies only
+    /// when the base resolves to a Python class that declares type parameters or inherits
+    /// from `typing.Generic`, has no `metaclass`, and defines no `__class_getitem__`.
     ///
     /// Args:
-    /// - `f`: Calling file, which determines how to resolve aliases.
+    /// - `f`: Calling file, which supplies local scopes and imports.
     /// - `scope`: File-local lexical scope of the call.
-    /// - `expr`: Callee expression, without the argument list.
+    /// - `expr`: Callee expression without the argument list.
     ///
     /// Returns:
-    /// Qualified class ID for an ordinary specialization, otherwise the
-    /// result of looking up the whole expression, possibly unresolved.
+    /// Qualified class ID for a plain generic specialization, otherwise the result of
+    /// `self.resolve(f, scope, expr)` (which may be unresolved).
     pub(super) fn callee(&self, f: &File, scope: &str, expr: &str) -> String {
         if expr.ends_with(']')
             && let Some((base, _)) = types::generic(expr)
@@ -92,18 +111,27 @@ impl View {
         self.resolve(f, scope, expr)
     }
 
-    /// Test whether a named access selects an ordinary bound method.
-    /// A callable field, property or user-defined subclass of a built-in must still
-    /// be considered, even when it has the same spelling as a method.
+    /// Check whether `obj.name` on a Python receiver of type `ty` is guaranteed to select
+    /// an ordinary bound method rather than a callable field, property, or dynamic attribute.
+    ///
+    /// Used when querying a free-function target (e.g. `run`) to rule out `obj.run()` calls
+    /// that definitely invoke a bound method instead of a stored callback.
+    ///
+    /// Handles two cases conservatively:
+    /// 1. Built-in types (`list`, `dict`, `set`, `str`, `bytes`): checks a curated allowlist
+    ///    of standard methods, returning `false` for other built-ins or if any project
+    ///    subclass of that built-in overrides `name`, binds an attribute `name`, or is dynamic.
+    /// 2. Concrete project Python instances (`python_instance`): requires every provider of
+    ///    `ty` to resolve `name` to a `"method"` unit carrying only safe method decorators
+    ///    (excluding `@property`), with every ancestor either a known standard base or an
+    ///    indexed class that is neither dynamic nor binds an attribute named `name`.
     ///
     /// Args:
     /// - `ty`: One candidate receiver type from the call site.
-    /// - `name`: Bare attribute name.
+    /// - `name`: Bare attribute name being called.
     ///
     /// Returns:
-    /// True for a known built-in method (without overriding project subclasses) or
-    /// a plain method on a concrete hierarchy without a conflicting field, wrapper
-    /// or attribute hook.
+    /// True only when `name` on `ty` cannot resolve to a callable field, property, or override.
     pub(super) fn bound_method(&self, ty: &str, name: &str) -> bool {
         if python_builtin(ty) {
             let b = last(bare(ty));
@@ -211,17 +239,25 @@ impl View {
         })
     }
 
-    /// Check whether a variable is known to hold an ordinary instance.
-    /// Inferred aliases of class objects and the implicit `cls` parameter
-    /// remain possible constructors.
+    /// Check whether a Python binding is guaranteed to hold an ordinary instance rather
+    /// than a class object, so indirect calls `expr(...)` can skip constructor matching.
+    ///
+    /// Conservatively returns `false` when:
+    /// - `expr` is `cls` (a `@classmethod` receiver holds a class object even though its
+    ///   binding records the class name directly).
+    /// - `bindings` contains a deferred assignment (`=...`), because `Lookup::infer` resolves
+    ///   `x = MyClass` to `MyClass` — indistinguishable from an instance annotation `x: MyClass`.
+    /// - `types` is empty or contains only `None`/`NoneType` (may be assigned a class later).
+    /// - Any candidate type is not a concrete Python instance or inherits from `type` (a
+    ///   metaclass instance constructs classes when called).
     ///
     /// Args:
-    /// - `expr`: Local or field name being called.
-    /// - `bindings`: Declared types and deferred expressions for the name.
-    /// - `types`: Resolved types of those alternatives.
+    /// - `expr`: Local or field expression being called.
+    /// - `bindings`: Raw recorded annotations and deferred initializers for `expr`.
+    /// - `types`: Resolved candidate types for `expr`.
     ///
     /// Returns:
-    /// True when all declarations exclude a class object.
+    /// True only when all recorded evidence rules out `expr` holding a class or metaclass.
     pub(super) fn instance_only(&self, expr: &str, bindings: &[String], types: &[String]) -> bool {
         last(expr) != "cls"
             && !bindings.iter().any(|v| v.starts_with('='))

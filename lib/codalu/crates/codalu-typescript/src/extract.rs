@@ -1,12 +1,19 @@
-//! Extract review units, lexical bindings and uses from JavaScript and TypeScript.
+//! Extract file-local review units, lexical bindings, and candidate uses from a
+//! single decoded JavaScript, TypeScript, or JSX file.
 //!
-//! An arrow assigned to `const save` can be reviewed under that name. An
-//! inline arrow passed to `forEach` instead contributes uses to its enclosing
-//! unit, while retaining its own parameters. That distinction lets an edit
-//! select the enclosing caller without resolving a parameter in the wrong scope.
+//! Two concepts stay separate during traversal:
+//! - **Owner (`Collector::owner`)**: the review unit whose behavior changes when
+//!   a referenced target changes. An arrow function assigned to a variable
+//!   (`const save = () => ...`) becomes its own review unit named `save`, while
+//!   an inline callback passed to `items.forEach(x => ...)` attributes its uses
+//!   to the enclosing function so edits flag the enclosing caller.
+//! - **Lexical scope (`Collector::scope`)**: where bare identifiers are looked
+//!   up. Inline callbacks, `for..of` loops, and classes introduce their own
+//!   scopes so parameters or loop variables do not collide with sibling code.
 //!
-//! Module specifiers are linked only after the worker knows which files exist.
-//! All positions here refer to the same decoded source buffer.
+//! Module specifiers are recorded raw in `Facts::specifiers` and resolved later
+//! by [`crate::link_modules`] once the full snapshot is known. All byte spans
+//! refer to the supplied UTF-8 buffer.
 
 use codalu_core::{CallShape, Facts, LintKind, Scope, SiteKind, Unit, join};
 use oxc_ast::ast::*;
@@ -16,16 +23,25 @@ use oxc_span::{GetSpan, SourceType, Span};
 use oxc_syntax::{operator::BinaryOperator, scope::ScopeFlags};
 use std::path::Path;
 
-/// Separate syntax that belongs to the file from import destinations that
-/// may change across snapshots. Use lexical information to distinguish
-/// value references from type-only uses.
+/// Parse one decoded JS/TS/JSX buffer into unlinked file-local [`Facts`].
+///
+/// Selects the Oxc grammar from `path` (enabling JSX automatically for plain
+/// JavaScript files) without opening `path` on disk. Any unsupported extension,
+/// fatal parse error, or syntax error diagnostic returns [`Facts::broken`] so a
+/// broken file falls back to word hits and a coverage gap instead of silently
+/// dropping callers.
+///
+/// Seeds `Facts::exports` from Oxc's module record and runs
+/// `SemanticBuilder::new_compiler()` so identifier references can distinguish
+/// runtime reads from type-only or write-only positions.
 ///
 /// Args:
-/// - `text`: Decoded UTF-8 buffer small enough for `u32` byte positions.
-/// - `path`: Filename selecting the grammar, never opened here.
+/// - `text`: Decoded UTF-8 source small enough for Oxc's `u32` byte spans.
+/// - `path`: Filename used solely to pick the JS/TS/JSX/d.ts dialect; never opened.
 ///
 /// Returns:
-/// Unlinked file facts, or current word hits and a gap on unsupported or broken syntax.
+/// Unlinked file-local [`Facts`], or [`Facts::broken`] on unsupported dialect
+/// or syntax error.
 pub fn extract(text: &str, path: &Path) -> Facts {
     let Ok(mut mode) = SourceType::from_path(path) else {
         return Facts::broken(text, "unsupported dialect".into());
@@ -60,70 +76,87 @@ pub fn extract(text: &str, path: &Path) -> Facts {
     v.f.finish(text)
 }
 
-/// How a surrounding expression uses its exact property target.
-/// Compound updates can trigger both accessors on the same object.
+/// Mutation mode active on the exact member expression targeted by an enclosing
+/// assignment, update (`++`/`--`/compound assign), or `delete` operator.
 #[derive(Clone, Copy)]
 enum Mutation {
+    /// Simple assignment (`=`) that writes the target property without reading it.
     Assign,
+    /// Compound assignment (`+=`, etc.) or `++`/`--` that both reads and writes the property.
     Update,
+    /// `delete obj.prop` removing the target property.
     Delete,
 }
 
-/// Walk one parsed file with separate review and lookup scopes. Use Oxc's
-/// reference information to suppress type-only uses. A temporary access
-/// mode applies to the exact target of an assignment, update or deletion.
+/// Traversal state for indexing one parsed JS/TS file into [`Facts`].
+///
+/// Tracks `owner` (review unit) separately from `scope` (lexical lookup), uses
+/// Oxc's `scoping` to ignore type-only and write-only identifier references,
+/// and propagates `access` only to the exact span of a mutated property target.
 struct Collector<'s> {
+    /// Decoded UTF-8 source buffer used to slice exact AST spans.
     text: &'s str,
+    /// Accumulated file-local facts being constructed.
     f: Facts,
+    /// Unit index credited with executing sites (stays at enclosing owner inside classes/callbacks).
     owner: usize,
+    /// Active lexical scope (either a declaration unit or a local callback/loop scope).
     scope: Scope,
+    /// Oxc semantic scoping table for filtering type-only and write-only identifier references.
     scoping: &'s Scoping,
+    /// `true` for TypeScript dialects (enables missing-annotation boundary lints).
     typed: bool,
+    /// Exact target span and mutation kind for an enclosing assignment, update, or `delete`.
     access: Option<(Span, Mutation)>,
 }
 impl<'s> Collector<'s> {
-    /// Recover exact syntax without guessing where a repeated name came from.
+    /// Slice the exact UTF-8 source text for an AST span.
+    ///
+    /// Panics if `s.start..s.end` is out of bounds or not on UTF-8 character
+    /// boundaries in `self.text`.
     ///
     /// Args:
-    /// - `s`: Span from the current source buffer. Invalid byte boundaries panic.
+    /// - `s`: Byte span from `self.text`.
     ///
     /// Returns:
-    /// Original UTF-8 slice covered by that span.
+    /// Borrowed slice of `self.text` covered by `s`.
     fn src(&self, s: Span) -> &'s str {
         &self.text[s.start as usize..s.end as usize]
     }
-    /// Identify a binding relative to the current file.
+    /// Qualify a local name with the current lexical scope prefix.
     ///
     /// Args:
-    /// - `n`: Local name, empty for the scope itself.
+    /// - `n`: Bare identifier, or `""` to obtain just the current scope prefix.
     ///
     /// Returns:
-    /// Name qualified by the current lexical parents.
+    /// File-local name qualified by `self.scope`.
     fn name(&self, n: &str) -> String {
         join(self.f.scope_name(self.scope), n)
     }
-    /// Associate an operation with the responsible review unit and the scope
-    /// that determines the meaning of its names.
+    /// Record a candidate use site under `self.owner` while retaining `self.scope`
+    /// for later name resolution.
     ///
     /// Args:
-    /// - `s`: Byte range of the supporting syntax.
-    /// - `kind`: Operation being indexed.
-    /// - `expr`: Lookup expression after syntax normalization.
-    /// - `args`: Arguments or type evidence for this operation.
+    /// - `s`: Byte span of the supporting syntax node.
+    /// - `kind`: Operation kind (call, read, write, assign, return, etc.).
+    /// - `expr`: Normalized lookup spelling.
+    /// - `args`: Written call arguments, or expected type for `Assign`/`Return` sites.
     fn site(&mut self, s: Span, kind: SiteKind, expr: &str, args: Vec<String>) {
         self.f.site(self.owner, s.start, s.end, kind, expr, args);
         self.f.sites.last_mut().unwrap().scope = self.scope;
     }
 
-    /// Defer import resolution so the same syntax can be reused across edits.
-    /// Retain the module and export separately in the file's specifier table.
+    /// Register a raw `(source, export_name)` entry in `self.f.specifiers` so
+    /// [`crate::link_modules`] can resolve it against any snapshot without
+    /// re-parsing this file.
     ///
     /// Args:
-    /// - `source`: Written module specifier.
-    /// - `name`: Export name, `default` for a default import or empty for the module.
+    /// - `source`: Raw module specifier string (e.g. `"./store.js"` or `"react"`).
+    /// - `name`: Imported/re-exported binding name, `"default"` for default imports,
+    ///   or `""` for namespace, wildcard, or side-effect imports.
     ///
     /// Returns:
-    /// The key other facts use to refer to this import.
+    /// Combined specifier key (`join(source, name)`) referenced by aliases and sites.
     fn link(&mut self, source: &str, name: &str) -> String {
         let key = join(source, name);
         self.f
@@ -132,14 +165,19 @@ impl<'s> Collector<'s> {
         key
     }
 
-    /// Associate an adjacent JSDoc block with a declaration, allowing common
-    /// `export`, `default` and `declare` modifiers between them.
+    /// Find a single `/** ... */` JSDoc block immediately preceding a declaration,
+    /// skipping trailing `declare`, `default`, and `export` modifiers in that
+    /// reverse syntactic order (e.g. `export default` or `export declare`).
+    ///
+    /// Requires `doc.matches("*/").count() == 1` so an earlier `/**` cannot
+    /// accidentally span across an intervening `/* ... */` comment. Panics if
+    /// `at` is out of bounds or not a UTF-8 character boundary in `self.text`.
     ///
     /// Args:
-    /// - `at`: Start byte of the declaration. Must be a character boundary in the buffer.
+    /// - `at`: Start byte offset of the declaration in `self.text`.
     ///
     /// Returns:
-    /// The comment including delimiters, or empty text when no single block matches.
+    /// The matched JSDoc comment including `/**` and `*/`, or `""` if none matches.
     fn documentation(&self, at: u32) -> &'s str {
         let mut text = self.text[..at as usize].trim_end();
         for prefix in ["declare", "default", "export"] {
@@ -154,19 +192,25 @@ impl<'s> Collector<'s> {
             .unwrap_or("")
     }
 
-    /// Create a review unit whose own text includes its attached JSDoc. Preserve
-    /// recognized well-known symbol contracts and consecutive overloads.
+    /// Register a declaration unit, extending `unit.start` backward to include
+    /// any attached JSDoc comment so editing a method's doc changes only that
+    /// method's own-text hash rather than the enclosing class's hash.
+    ///
+    /// Maps well-known symbol methods (`[Symbol::iterator]`,
+    /// `[Symbol::asyncIterator]`, `[Symbol::toPrimitive]`) to language
+    /// convention IDs. Panics if `span.start` or `end` are out of bounds,
+    /// inverted, or not valid UTF-8 boundaries in `self.text`.
     ///
     /// Args:
-    /// - `span`: Complete declaration span in this buffer.
-    /// - `name`: Local declaration or normalized property name.
-    /// - `kind`: Review category such as `class`, `function` or `get`.
-    /// - `end`: Exclusive byte end of the header, within the declaration span.
-    /// - `bases`: Written base classes and implemented interfaces.
-    /// - `overload`: Whether a following definition can absorb this signature.
+    /// - `span`: Complete declaration span in `self.text`.
+    /// - `name`: Local declaration name or normalized property name.
+    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`).
+    /// - `end`: Exclusive byte end of the declaration header/signature.
+    /// - `bases`: Written base classes, implemented interfaces, or `"Protocol"`.
+    /// - `overload`: `true` for bodyless overload signatures that a later definition may absorb.
     ///
     /// Returns:
-    /// Index of the declaration or its shared overload entry.
+    /// Index of the created or merged unit in `self.f.units`.
     fn define(
         &mut self,
         span: Span,
@@ -181,8 +225,8 @@ impl<'s> Collector<'s> {
             "[Symbol::iterator]" | "[Symbol::asyncIterator]" | "[Symbol::toPrimitive]"
         )
         .then(|| format!("convention.{}", name.replace("::", ".")));
-        // Include attached documentation in the child's span, so editing
-        // the promise on one method doesn't also invalidate the whole class.
+        // Pull attached JSDoc into the unit's own span so editing a method's
+        // comment invalidates only that method, not the enclosing class.
         let doc = self.documentation(span.start);
         let start = if doc.is_empty() {
             span.start
@@ -208,14 +252,19 @@ impl<'s> Collector<'s> {
         )
     }
 
-    /// Change the current lexical scope for nested syntax. Functions own their
-    /// body uses. Classes and anonymous expressions retain the enclosing owner.
+    /// Push into a unit or expression-local lexical scope and return the prior
+    /// `(owner, scope)` pair so the caller can restore it on exit.
+    ///
+    /// Named functions and methods become both the active `scope` and `owner`.
+    /// Classes (and interfaces/structural types) update only `scope`, keeping
+    /// `owner` at the enclosing unit; anonymous callbacks and `for..of` loops
+    /// (`id = None`) allocate a fresh `Scope::Local` while also keeping `owner`.
     ///
     /// Args:
-    /// - `id`: Index of a declaration, or `None` for a local expression scope.
+    /// - `id`: Target unit index in `self.f.units`, or `None` for a fresh local scope.
     ///
     /// Returns:
-    /// The previous owner and scope to restore when leaving the body.
+    /// Previous `(owner, scope)` pair to restore after visiting the body.
     fn enter(&mut self, id: Option<usize>) -> (usize, Scope) {
         let previous = (self.owner, self.scope);
         if let Some(i) = id {
@@ -229,11 +278,12 @@ impl<'s> Collector<'s> {
         previous
     }
 
-    /// Keep declared upper bounds available to member lookup. A type parameter
-    /// without a constraint remains unknown.
+    /// Record generic type parameter upper bounds (`extends Constraint`) in
+    /// `self.f.type_bounds` under the current scope. Unconstrained parameters
+    /// are stored as `"?"`.
     ///
     /// Args:
-    /// - `params`: Optional type parameters of the declaration in the current scope.
+    /// - `params`: Optional `<T extends ...>` type parameter list on the current declaration.
     fn bounds(&mut self, params: Option<&TSTypeParameterDeclaration>) {
         for p in params.into_iter().flat_map(|x| &x.params) {
             self.f.type_bounds.insert(
@@ -246,16 +296,26 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Bind formal parameters for use in the body. Preserve written parameter
-    /// and result types on named units and expose parameter properties as fields.
-    /// Require annotations at named TypeScript boundaries. Omit these checks
-    /// for JavaScript and for anonymous callbacks with contextual types.
+    /// Bind formal parameters (including rest parameters) in the current scope
+    /// and populate signature metadata on named units.
+    ///
+    /// When `id` is `Some`:
+    /// - Copies parameters onto `unit.params` and binds TypeScript constructor
+    ///   parameter properties (`public`/`private`/`protected`/`readonly`) onto
+    ///   `class` so `this.<field>` resolves in other methods.
+    /// - Sets `call_shape` with `max_pos: None` and `has_kwargs: true`, because
+    ///   JavaScript ignores extra trailing arguments and a function with fewer
+    ///   parameters still satisfies a wider interface method.
+    /// - In TypeScript (`self.typed`), emits `LintKind::Boundary` for unannotated
+    ///   parameters and missing return annotations (exempting `set` accessors
+    ///   and `.constructor`, where TypeScript forbids return annotations).
+    ///   JavaScript files and anonymous callbacks (`id = None`) skip these lints.
     ///
     /// Args:
-    /// - `params`: Formal parameters with patterns, modifiers and annotations.
-    /// - `returns`: Written return annotation, if present.
-    /// - `id`: Review unit to receive the signature, absent for an anonymous callback.
-    /// - `class`: Enclosing class name for parameter properties, empty when inapplicable.
+    /// - `params`: Formal parameter list including optional rest parameter.
+    /// - `returns`: Written return type annotation, if present.
+    /// - `id`: Target review unit index, or `None` for an anonymous callback.
+    /// - `class`: Enclosing class name for constructor parameter properties, or `""` when not in a class.
     fn signature(
         &mut self,
         params: &FormalParameters,
@@ -326,15 +386,20 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Index a function and its defaults and body. Named functions get a review
-    /// unit, while anonymous callbacks keep the current owner. Methods bind
-    /// `this` to the enclosing class.
+    /// Index a function declaration, function expression, or class method/accessor.
+    ///
+    /// Named functions receive a review unit (with `overload = true` when
+    /// bodyless, e.g. TypeScript overload signatures or `declare function`),
+    /// while anonymous function expressions enter a local scope under the
+    /// enclosing owner. For `"method"`, `"get"`, and `"set"` kinds, binds `this`
+    /// to the enclosing class name. Visits parameter default expressions and the
+    /// function body, then restores `(owner, scope)`.
     ///
     /// Args:
-    /// - `x`: Parsed function, possibly a bodyless overload.
-    /// - `span`: Range including the declaration that gives the function its name.
-    /// - `name`: Local name, absent for an anonymous callback.
-    /// - `kind`: Function, method or accessor kind.
+    /// - `x`: Parsed function AST node, possibly bodyless.
+    /// - `span`: Declaration span (including any `const name =` wrapper when named from a variable).
+    /// - `name`: Local unit name, or `None` for an anonymous function expression.
+    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, or `"set"`).
     fn function<'a>(
         &mut self,
         x: &Function<'a>,
@@ -366,13 +431,19 @@ impl<'s> Collector<'s> {
         (self.owner, self.scope) = before;
     }
 
-    /// Keep arrow parameters local without introducing a new `this` binding.
-    /// A named expression body can supply its declared return contract.
+    /// Index an arrow function without introducing a new `this` binding (arrows
+    /// inherit lexical `this` from their enclosing scope).
+    ///
+    /// When `name` is `Some` (e.g. `const f = (x): T => expr`), creates a named
+    /// `"function"` unit; if the body is a concise expression rather than a
+    /// block, emits its return transfer site via [`Self::returned`] because
+    /// there is no `ReturnStatement` node. When `name` is `None`, uses a local
+    /// scope under the enclosing owner.
     ///
     /// Args:
-    /// - `x`: Arrow function with block or expression body.
-    /// - `span`: Declaration or callback span used for ownership.
-    /// - `name`: Variable name for a named arrow, absent for an inline callback.
+    /// - `x`: Arrow function expression with block or expression body.
+    /// - `span`: Declaration or expression span for ownership.
+    /// - `name`: Variable name for a named arrow, or `None` for an inline callback.
     fn arrow(&mut self, x: &ArrowFunctionExpression, span: Span, name: Option<&str>) {
         let id = name.map(|n| self.define(span, n, "function", x.body.span().start, vec![], false));
         let before = self.enter(id);
@@ -388,12 +459,12 @@ impl<'s> Collector<'s> {
         (self.owner, self.scope) = before;
     }
 
-    /// Record a possible hand-over through a declared return type. Unannotated
-    /// results create no such evidence.
+    /// Emit a `SiteKind::Return` transfer site linking a returned expression to
+    /// unit `i`'s declared return type, if `unit.returns` is non-empty.
     ///
     /// Args:
     /// - `span`: Span of the returned expression.
-    /// - `i`: Index of the unit whose result annotation applies.
+    /// - `i`: Index in `self.f.units` whose return annotation applies.
     fn returned(&mut self, span: Span, i: usize) {
         let ty = self.f.units[i].returns.clone();
         if !ty.is_empty() {
@@ -401,13 +472,18 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Keep well-known symbol names within one component of a dotted unit ID.
+    /// Normalize a class or interface member key into a single dotted-ID segment.
+    ///
+    /// Strips surrounding single/double quotes and rewrites well-known symbols
+    /// (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`) to
+    /// `[Symbol::iterator]`, etc. Replacing `.` with `::` keeps the symbol name
+    /// inside one component when Codalu splits qualified unit IDs on `.`.
     ///
     /// Args:
-    /// - `key`: Class or interface member key.
+    /// - `key`: AST property key from a class, interface, or object-type member.
     ///
     /// Returns:
-    /// Unquoted key or bracketed internal spelling for recognized symbols.
+    /// Unquoted member name, or bracketed `::` spelling for recognized symbols.
     fn property_name(&self, key: &PropertyKey) -> String {
         let name = self.src(key.span()).trim_matches(['"', '\'']);
         match name {
@@ -418,13 +494,18 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Use a common searchable spelling for ordinary, optional and literal-key calls.
+    /// Build a normalized dotted lookup spelling for a call callee or member chain.
+    ///
+    /// Flattens static member chains (`a.b.c`) and computed string-literal keys
+    /// (`a["b"]`, substituting `""` if the literal contains a lone UTF-16
+    /// surrogate) via `join`, and normalizes optional chaining (`?.` -> `.`) so
+    /// optional and ordinary calls look up the same member name.
     ///
     /// Args:
-    /// - `expr`: Expression in callee position.
+    /// - `expr`: Callee or member-chain receiver expression.
     ///
     /// Returns:
-    /// Dotted lookup spelling for static keys, or normalized expression text.
+    /// Normalized dotted spelling for lookup.
     fn callee(&self, expr: &Expression) -> String {
         match expr {
             Expression::StaticMemberExpression(x) => {
@@ -439,11 +520,14 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Retain nested uses while avoiding a second reference to the name already
-    /// recorded by the enclosing call.
+    /// Visit nested expressions inside a call's callee without re-visiting the
+    /// callee's own final identifier, `super`, or static member access (which
+    /// would duplicate the call site as a standalone `Reference` or `Read`).
+    ///
+    /// For computed member calls (`obj[key]()`), visits both `obj` and `key`.
     ///
     /// Args:
-    /// - `expr`: Callee expression whose receiver or computed key may itself execute code.
+    /// - `expr`: Callee expression of a `CallExpression` or `NewExpression`.
     fn receiver(&mut self, expr: &Expression) {
         match expr {
             Expression::StaticMemberExpression(x) => self.visit_expression(&x.object),
@@ -456,14 +540,24 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Scan lines immediately preceding a class and its opening header line for
-    /// inline `// codalu: implements Proto` or `/* codalu: implements Proto */`
-    /// annotations.
+    /// Scan contiguous comment lines immediately above a class declaration and
+    /// its opening header lines (through the line containing `{`) for inline
+    /// `// codalu: implements Proto1, Proto2` or single-line
+    /// `/* codalu: implements Proto1, Proto2 */` directives.
+    ///
+    /// Walks backward over lines trimmed to start with `//`, `/*`, or `*`
+    /// (stopping at blank lines or code). On each scanned line, checks the first
+    /// `//` (or `/*` if no `//` appears on that line); continuation lines that
+    /// start only with `*` are not parsed as directives. Matches `codalu:` and
+    /// `implements ` ASCII-case-insensitively while preserving protocol name
+    /// case, taking the first whitespace token of each comma-separated entry.
+    /// Panics if `class_start` or `body_start` is not a valid UTF-8 boundary
+    /// (or `class_start > self.text.len()`).
     ///
     /// Args:
     /// - `class`: File-local qualified class name receiving any declared bindings.
-    /// - `class_start`: Start byte of the class declaration (including decorators).
-    /// - `body_start`: Start byte of the class body `{`.
+    /// - `class_start`: Start byte offset of the class declaration (including decorators).
+    /// - `body_start`: Start byte offset of the class body `{`.
     fn scan_implements_comments(&mut self, class: &str, class_start: u32, body_start: u32) {
         let mut scan_start = self.text[..class_start as usize]
             .rfind('\n')
@@ -527,13 +621,16 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Index an object-type alias or structural intersection as a named protocol
-    /// so classes matching its members participate in structural protocol matching.
+    /// Register a TypeScript object-type alias (`type P = { ... }`) or
+    /// structural intersection (`type P = A & B`) as a `"class"` unit with
+    /// `"Protocol"` appended to `bases`, so `codalu-core`'s structural protocol
+    /// matcher treats it identically to a TypeScript `interface` or Python
+    /// `Protocol`.
     ///
     /// Args:
-    /// - `x`: Type alias declaration supplying the name, span and type parameters.
+    /// - `x`: Type alias declaration supplying the name, span, and type parameters.
     /// - `bases`: Referenced base interfaces or type aliases from an intersection.
-    /// - `literals`: Object-type literal bodies contributing member signatures.
+    /// - `literals`: Object-type literal bodies whose member signatures are indexed.
     fn define_structural_type<'a>(
         &mut self,
         x: &TSTypeAliasDeclaration<'a>,
@@ -559,12 +656,16 @@ impl<'s> Collector<'s> {
         (self.owner, self.scope) = before;
     }
 
-    /// Attribute the access mode only to the selected member. In `a.b.x++`,
-    /// `x` is read and written while `b` is only read.
+    /// Emit `Read`, `Write`, `Delete`, or both `Read`+`Write` for a property
+    /// access, matching `self.access` only on exact span equality.
+    ///
+    /// Checking exact span equality ensures that in `a.b.x++`, only `a.b.x`
+    /// receives `Read`+`Write`, while the inner receiver `a.b` is recorded as a
+    /// plain `Read`.
     ///
     /// Args:
-    /// - `span`: Member span to compare with the surrounding assignment or update.
-    /// - `expr`: Normalized member access expression.
+    /// - `span`: Exact span of the member expression being visited.
+    /// - `expr`: Normalized dotted member expression.
     fn member(&mut self, span: Span, expr: &str) {
         match self
             .access
@@ -583,11 +684,16 @@ impl<'s> Collector<'s> {
 }
 
 impl<'a> Visit<'a> for Collector<'_> {
-    /// Record the local binding for each import. Only value imports and explicit
-    /// side-effect imports can create runtime sites.
+    /// Record import bindings and specifier links for every `import` statement.
+    ///
+    /// Type-only imports (`import type ...` and `import { type T }`) still
+    /// record aliases and specifiers so type annotations can resolve them, but
+    /// do not emit runtime `Import`/`Alias` sites. Side-effect imports
+    /// (`import "./init"`) emit `SiteKind::Import` with an empty export name;
+    /// renamed named imports emit `SiteKind::Alias`.
     ///
     /// Args:
-    /// - `x`: Import statement, including default, namespace and type-only forms.
+    /// - `x`: Import declaration (default, named, namespace, side-effect, or type-only).
     fn visit_import_declaration(&mut self, x: &ImportDeclaration<'a>) {
         let source = x.source.value.as_str().unwrap_or("");
         let runtime = x.import_kind != ImportOrExportKind::Type;
@@ -622,11 +728,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Make named re-exports discoverable through their public names. Only
-    /// value exports contribute runtime import sites.
+    /// Record named re-exports (`export { a as b } from "./m"`) in `exports`,
+    /// `imports`, and `specifiers`, emitting `SiteKind::Import` (same name) or
+    /// `SiteKind::Alias` (renamed) for value re-exports only.
     ///
     /// Args:
-    /// - `x`: Re-export list and source module specifier.
+    /// - `x`: Re-export declaration with specifier list and source module.
     fn visit_export_from_declaration(&mut self, x: &ExportFromDeclaration<'a>) {
         let source = x.source.value.as_str().unwrap_or("");
         for sp in &x.specifiers {
@@ -651,11 +758,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Keep public aliases connected to local declarations without turning
-    /// type-only exports into value references.
+    /// Record local named exports (`export { a as b }`), aliasing renamed
+    /// exports in `value_aliases` and emitting `SiteKind::Reference` for value
+    /// exports only (skipping type-only exports).
     ///
     /// Args:
-    /// - `x`: Local export list with optional renames.
+    /// - `x`: Local named export list with optional renames.
     fn visit_export_named_declaration(&mut self, x: &ExportNamedDeclaration<'a>) {
         for sp in &x.specifiers {
             let name = self.src(sp.local.span());
@@ -671,11 +779,13 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Distinguish a named namespace export from a wildcard. Defer deciding
-    /// which names a wildcard supplies until all modules are linked.
+    /// Record `export * as ns from "./m"` as a namespace export alias and bare
+    /// `export * from "./m"` in `export_all` for [`crate::link_modules`] to
+    /// expand once the full snapshot is available. Emits `SiteKind::Import`
+    /// unless the declaration is `export type *`.
     ///
     /// Args:
-    /// - `x`: Wildcard export with an optional exported namespace name.
+    /// - `x`: Wildcard export declaration with optional exported namespace alias.
     fn visit_export_all_declaration(&mut self, x: &ExportAllDeclaration<'a>) {
         let from = self.link(x.source.value.as_str().unwrap_or(""), "");
         if let Some(exported) = &x.exported {
@@ -689,11 +799,16 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.site(x.span, SiteKind::Import, &from, vec![]);
         }
     }
-    /// Connect `default` to a named class, function or identifier. Give an
-    /// anonymous default function its own searchable declaration.
+    /// Record `"default"` in `exports` and alias `"default"` to a named
+    /// function, class, or identifier when present.
+    ///
+    /// An anonymous `export default function() {}` gets its own `"function"`
+    /// unit named `"default"`. Other default declarations and expressions
+    /// (including anonymous default classes and arrow functions) are walked
+    /// normally without creating a `"default"` unit.
     ///
     /// Args:
-    /// - `x`: Default export and its declaration or expression.
+    /// - `x`: Default export declaration or expression.
     fn visit_export_default_declaration(&mut self, x: &ExportDefaultDeclaration<'a>) {
         self.f.exports.insert("default".into());
         let name = match &x.declaration {
@@ -718,9 +833,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Index a named class with its bases and implemented interfaces. Attribute
-    /// decorators and the base expression to the defining context. Anonymous
-    /// classes are traversed without creating a class unit.
+    /// Index a named class with its `extends` base, `implements` clauses,
+    /// inline `codalu: implements` comments, and generic bounds.
+    ///
+    /// Extends the unit span back to the first decorator if present, and visits
+    /// decorators and the `extends` expression in the enclosing owner/scope
+    /// before entering the class scope. Anonymous class expressions (`x.id` is
+    /// `None`) are walked without creating a class unit.
     ///
     /// Args:
     /// - `x`: Class declaration or expression, possibly decorated.
@@ -764,11 +883,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_class_body(&x.body);
         (self.owner, self.scope) = before;
     }
-    /// Expose interface members as structural contracts that a supplied value
-    /// may have to honor. Include extended interfaces in the hierarchy.
+    /// Model a TypeScript `interface` as a `"class"` unit with `"Protocol"`
+    /// appended to its `bases` (alongside any `extends` bases), so structural
+    /// protocol matching checks implementing classes uniformly across languages.
     ///
     /// Args:
-    /// - `x`: TypeScript interface and its written bases.
+    /// - `x`: TypeScript interface declaration and its extended interfaces.
     fn visit_ts_interface_declaration(&mut self, x: &TSInterfaceDeclaration<'a>) {
         let mut bases: Vec<_> = x
             .extends
@@ -789,19 +909,21 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_ts_interface_body(&x.body);
         (self.owner, self.scope) = before;
     }
-    /// Prevent absence of a named member from excluding a type whose index
-    /// signature permits additional keys.
+    /// Mark the enclosing type as `dynamic` when it declares an index signature
+    /// (`[key: string]: T`), so missing explicit members do not rule it out
+    /// during member lookup.
     ///
     /// Args:
-    /// - `_signature`: Index signature. Its presence alone is sufficient here.
+    /// - `_signature`: Index signature AST node; its presence alone is enough.
     fn visit_ts_index_signature(&mut self, _signature: &TSIndexSignature<'a>) {
         self.f.dynamic.insert(self.name(""));
     }
-    /// Keep a bodyless interface method available as the declaration behind a
-    /// structural obligation. Preserve optional markers and getter/setter kinds.
+    /// Define a bodyless interface or object-type method/getter/setter unit so
+    /// structural protocol matching can compare implementing classes against it,
+    /// preserving optionality (`?`) and parameter/return types.
     ///
     /// Args:
-    /// - `x`: Method signature with parameters and optional return annotation.
+    /// - `x`: Interface method, getter, or setter signature.
     fn visit_ts_method_signature(&mut self, x: &TSMethodSignature<'a>) {
         let kind = match x.kind {
             TSMethodSignatureKind::Get => "get",
@@ -821,12 +943,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.signature(&x.params, x.return_type.as_deref(), Some(id), "");
         (self.owner, self.scope) = before;
     }
-    /// Expose interface and object-type properties as structural contracts.
-    /// Function-typed properties behave like methods; value properties become
-    /// read-only accessors that class fields or getters satisfy.
+    /// Expose an interface or object-type property signature as a structural
+    /// contract member.
+    ///
+    /// Function-typed properties (`fn: (x: T) => R`) are defined as `"method"`
+    /// units with bounds and signature; other properties are bound in
+    /// `self.f.types` (defaulting to `"?"`) and defined as `"get"` units so
+    /// either a class field or a getter can satisfy them.
     ///
     /// Args:
-    /// - `x`: Property signature with key, optionality and type annotation.
+    /// - `x`: Property signature with key, optionality, and optional type annotation.
     fn visit_ts_property_signature(&mut self, x: &TSPropertySignature<'a>) {
         let name = self.property_name(&x.key);
         if let Some(ta) = &x.type_annotation
@@ -852,11 +978,17 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.f.units[id].optional = x.optional;
         self.f.units[id].returns = ty.into();
     }
-    /// Index object-type aliases and structural intersections as named protocols,
-    /// and retain non-generic aliases so type annotations expand through them.
+    /// Index a TypeScript `type Name = ...` declaration.
+    ///
+    /// Object-type literals (`{ ... }`) and intersections containing at least
+    /// one object-type literal or at least two type references (`A & B`) are
+    /// indexed as structural protocol types via [`Collector::define_structural_type`]
+    /// (ignoring any non-reference, non-literal intersection arms). All other
+    /// aliases are stored in `self.f.type_aliases`, using `"?"` for generic
+    /// aliases whose type parameters are not substituted.
     ///
     /// Args:
-    /// - `x`: TypeScript `type Name = ...` declaration.
+    /// - `x`: TypeScript type alias declaration.
     fn visit_ts_type_alias_declaration(&mut self, x: &TSTypeAliasDeclaration<'a>) {
         match &x.type_annotation {
             TSType::TSTypeLiteral(lit) => {
@@ -899,11 +1031,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Give a method or accessor its own unit. Preserve separate get and set
-    /// operations and treat decorators as uses in the surrounding context.
+    /// Index a class method, getter, or setter as its own unit, evaluating its
+    /// decorators first in the enclosing context before entering the method.
     ///
     /// Args:
-    /// - `x`: Class method including its key, decorators and callable signature.
+    /// - `x`: Class method definition with key, decorators, kind, and function body.
     fn visit_method_definition(&mut self, x: &MethodDefinition<'a>) {
         for dec in &x.decorators {
             self.visit_decorator(dec);
@@ -915,11 +1047,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         };
         self.function(&x.value, x.span, Some(&self.property_name(&x.key)), kind);
     }
-    /// Make a field's annotation or initializer available to method lookup.
-    /// When both exist, retain the initializer as potential contract evidence.
+    /// Bind a class field's type annotation (or deferred `=<init>` expression if
+    /// unannotated) under the class scope, emit `SiteKind::Assign` when both an
+    /// annotation and initializer are present, and visit any decorators and
+    /// initializer expression.
     ///
     /// Args:
-    /// - `x`: Class field with optional type, value and decorators.
+    /// - `x`: Class field definition with optional annotation, initializer, and decorators.
     fn visit_property_definition(&mut self, x: &PropertyDefinition<'a>) {
         let key = self.name(&self.property_name(&x.key));
         if let Some(ty) = &x.type_annotation {
@@ -944,11 +1078,15 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Distinguish a direct decorator application from the calls that construct
-    /// a decorator, retaining nested arguments in the latter case.
+    /// Record a decorator on a class, method, or field.
+    ///
+    /// Decorator factories (`@log()`) are walked as ordinary call expressions so
+    /// their callee and arguments are indexed (without emitting a separate
+    /// `Decorate` site); bare or member decorators (`@sealed`) emit
+    /// `SiteKind::Decorate`.
     ///
     /// Args:
-    /// - `x`: Decorator on a declaration or member.
+    /// - `x`: Decorator evaluated in the enclosing context.
     fn visit_decorator(&mut self, x: &Decorator<'a>) {
         if matches!(x.expression, Expression::CallExpression(_)) {
             self.visit_expression(&x.expression);
@@ -961,12 +1099,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             );
         }
     }
-    /// Give a named declaration its own review unit and an anonymous callback
-    /// its own lexical scope.
+    /// Delegate a function declaration or function expression to [`Collector::function`],
+    /// giving named functions their own review unit and anonymous ones a local scope.
     ///
     /// Args:
     /// - `x`: Function declaration or expression.
-    /// - `_flags`: Parser scope flags. Ownership here follows declaration syntax.
+    /// - `_flags`: Oxc scope flags, unused because ownership follows declaration syntax.
     fn visit_function(&mut self, x: &Function<'a>, _flags: ScopeFlags) {
         self.function(
             x,
@@ -975,20 +1113,28 @@ impl<'a> Visit<'a> for Collector<'_> {
             "function",
         );
     }
-    /// Keep inline callback bindings local while reporting their uses against
-    /// the containing review unit.
+    /// Delegate an unattached arrow function expression to [`Collector::arrow`] with
+    /// no unit name so its parameters stay local while its uses belong to the
+    /// enclosing owner.
     ///
     /// Args:
-    /// - `x`: Arrow expression without a variable declaration supplying its name.
+    /// - `x`: Inline arrow expression not directly initialized into a variable.
     fn visit_arrow_function_expression(&mut self, x: &ArrowFunctionExpression<'a>) {
         self.arrow(x, x.span, None);
     }
-    /// Index a binding's type evidence and explicit claims. Make assigned
-    /// functions searchable by the variable name. Retain simple top-level
-    /// aliases for callers using a different spelling.
+    /// Index a variable declarator (`const`/`let`/`var`), recording annotations,
+    /// claims, named function units, top-level aliases, and deferred bindings.
+    ///
+    /// Uses the raw source of `x.id` as the binding key (does not unpack
+    /// destructuring patterns). When initialized with an arrow or function
+    /// expression, promotes it to a named `"function"` unit and returns early.
+    /// Records `value_aliases` for top-level (`self.owner == 0`) identifier or
+    /// static-member aliases. Keeps `=<expr>` for unannotated variables and also
+    /// for annotated `new ...` expressions so `const x: Base = new Impl()` can
+    /// narrow `x` to `Impl`.
     ///
     /// Args:
-    /// - `x`: Variable binding with optional annotation and initializer.
+    /// - `x`: Variable declarator with target pattern, optional type annotation, and optional initializer.
     fn visit_variable_declarator(&mut self, x: &VariableDeclarator<'a>) {
         let name = self.src(x.id.span());
         let key = self.name(name);
@@ -1029,11 +1175,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_expression(expr);
         }
     }
-    /// Link a returned value to the declared result of its owner. A return in
-    /// an anonymous callback can't supply its enclosing function's result.
+    /// Emit a `SiteKind::Return` site against `self.owner`'s declared return
+    /// type when returning directly from a unit (`Scope::Unit`), then walk the
+    /// return expression.
+    ///
+    /// Inside an inline callback (`Scope::Local`), `return` exits the callback
+    /// rather than `self.owner`, so `self.returned` is skipped.
     ///
     /// Args:
-    /// - `x`: Return statement with or without a value.
+    /// - `x`: Return statement with optional return value.
     fn visit_return_statement(&mut self, x: &ReturnStatement<'a>) {
         if let Some(a) = &x.argument
             && matches!(self.scope, Scope::Unit(_))
@@ -1042,11 +1192,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_return_statement(self, x);
     }
-    /// Resolve the iterable outside the loop and bind a declared iteration
-    /// variable to an element only while indexing the body.
+    /// Visit a `for..of` (or `for await..of`) statement, evaluating the iterable
+    /// in the enclosing scope and binding any declared loop variable to
+    /// `={right}#iter` inside a fresh local scope for the loop body.
     ///
     /// Args:
-    /// - `x`: Iteration statement with a declaration or existing target.
+    /// - `x`: `for..of` / `for await..of` loop statement.
     fn visit_for_of_statement(&mut self, x: &ForOfStatement<'a>) {
         self.visit_expression(&x.right);
         let previous = self.enter(None);
@@ -1062,11 +1213,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         (self.owner, self.scope) = previous;
     }
 
-    /// Keep the call and its argument spellings as evidence for later lookup.
-    /// Include nested receiver and argument uses without duplicating the callee.
+    /// Record a `SiteKind::Call` with normalized callee and argument spellings,
+    /// then visit the receiver (via [`Collector::receiver`] to avoid duplicating the
+    /// callee) and all arguments.
     ///
     /// Args:
-    /// - `x`: Call expression, including optional calls.
+    /// - `x`: Function or method call expression, including optional calls (`f?.()`).
     fn visit_call_expression(&mut self, x: &CallExpression<'a>) {
         self.site(
             x.span,
@@ -1082,11 +1234,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_argument(arg);
         }
     }
-    /// Keep constructor arguments and nested uses so review can follow a
-    /// construction to its class and any supplied contracts.
+    /// Record `new Foo(...)` as a `SiteKind::Call` with its callee and argument
+    /// spellings, then visit the receiver and arguments.
     ///
     /// Args:
-    /// - `x`: Construction expression, including one without explicit arguments.
+    /// - `x`: Constructor `new` expression.
     fn visit_new_expression(&mut self, x: &NewExpression<'a>) {
         self.site(
             x.span,
@@ -1102,8 +1254,8 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_argument(arg);
         }
     }
-    /// Record `instanceof` as evidence of a concrete selection while preserving
-    /// uses in both operands for every operator.
+    /// Record an `instanceof` type guard for `self.owner`, then walk both
+    /// operands of every binary expression.
     ///
     /// Args:
     /// - `x`: Binary expression in the current review unit.
@@ -1117,11 +1269,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_binary_expression(self, x);
     }
-    /// Attach the asserted type and claim location to this expression so a
-    /// reviewer can check an answer that depends on the assertion.
+    /// Bind the full `expr as Type` spelling to its asserted type, record its
+    /// byte offset in `self.f.claims` so reviewers can verify the cast, and walk
+    /// the underlying expression.
     ///
     /// Args:
-    /// - `x`: TypeScript `as` expression and its underlying value.
+    /// - `x`: TypeScript `as` type assertion expression.
     fn visit_ts_as_expression(&mut self, x: &TSAsExpression<'a>) {
         let key = self.name(self.src(x.span));
         self.f
@@ -1129,12 +1282,17 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.f.claims.insert(key, x.span.start);
         self.visit_expression(&x.expression);
     }
-    /// Keep assignments to `this` available across methods and retain the
-    /// original lexical scope of each supplied value. A compound assignment
-    /// both reads and writes its target.
+    /// Record an assignment binding and visit its LHS with the matching
+    /// [`Mutation`] mode (`Assign` for `=`, `Update` for compound operators like
+    /// `+=` that both read and write the target) before visiting the RHS.
+    ///
+    /// Assignments to `this.<field>` bind under the parent of `self.owner`'s
+    /// name (the enclosing class when inside a method) so other methods see the
+    /// field, while always tagging the deferred RHS with `self.name("")` so its
+    /// variables resolve in the assigning scope.
     ///
     /// Args:
-    /// - `x`: Simple or compound assignment in the current scope.
+    /// - `x`: Simple or compound assignment expression.
     fn visit_assignment_expression(&mut self, x: &AssignmentExpression<'a>) {
         let dest = self.src(x.left.span());
         let src = self.src(x.right.span());
@@ -1157,18 +1315,19 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.access = old;
         self.visit_expression(&x.right);
     }
-    /// Treat the selected property as both read and written, without changing
-    /// the access mode of its receiver.
+    /// Mark the exact operand span of `++`/`--` with [`Mutation::Update`] while
+    /// walking it so the updated property gets both `Read` and `Write` sites
+    /// without affecting its receiver chain.
     ///
     /// Args:
-    /// - `x`: Prefix or postfix increment or decrement.
+    /// - `x`: Prefix or postfix increment/decrement expression.
     fn visit_update_expression(&mut self, x: &UpdateExpression<'a>) {
         let old = self.access.replace((x.argument.span(), Mutation::Update));
         walk::walk_update_expression(self, x);
         self.access = old;
     }
-    /// Distinguish deleting a property from reading its receiver. Other unary
-    /// operators retain the surrounding access rules.
+    /// Mark the exact operand span of `delete` with [`Mutation::Delete`] while
+    /// visiting it; walk all other unary operators normally.
     ///
     /// Args:
     /// - `x`: Unary expression, possibly `delete`.
@@ -1181,11 +1340,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             walk::walk_unary_expression(self, x);
         }
     }
-    /// Record an ordinary or optional access under the same member spelling
-    /// and preserve any uses inside its receiver.
+    /// Record a statically named property access (`a.b` or `a?.b`) using the
+    /// active [`Mutation`] mode (or `Read` by default), then visit its receiver.
     ///
     /// Args:
-    /// - `x`: Member expression with a statically named property.
+    /// - `x`: Static member expression.
     fn visit_static_member_expression(&mut self, x: &StaticMemberExpression<'a>) {
         self.member(
             x.span,
@@ -1193,11 +1352,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.visit_expression(&x.object);
     }
-    /// Treat literal string keys as named accesses. Leave a diagnostic for
-    /// computed keys and preserve uses in the object and key expressions.
+    /// Record a bracket property access (`obj[expr]`): string-literal keys
+    /// dispatch to [`Collector::member`] (using `""` on lone UTF-16 surrogates),
+    /// while dynamic keys emit `LintKind::DynamicLookup`. Always walks both the
+    /// object and key expressions.
     ///
     /// Args:
-    /// - `x`: Bracket-style property access.
+    /// - `x`: Computed member expression.
     fn visit_computed_member_expression(&mut self, x: &ComputedMemberExpression<'a>) {
         if let Expression::StringLiteral(name) = &x.expression {
             self.member(
@@ -1213,11 +1374,15 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_computed_member_expression(self, x);
     }
-    /// Keep potential value reads, including functions passed as callbacks.
-    /// Exclude type-only and write-only uses when semantic information exists.
+    /// Emit `SiteKind::Reference` for value-read identifier references (such as
+    /// variables or functions passed as callbacks).
+    ///
+    /// When Oxc semantic analysis assigned a `reference_id`, skips type-only
+    /// references (`is_type()`) and write-only targets (`!is_read()`, such as
+    /// the left-hand side of `x = 1`).
     ///
     /// Args:
-    /// - `x`: Identifier reference in the parsed program.
+    /// - `x`: Identifier reference node in the parsed AST.
     fn visit_identifier_reference(&mut self, x: &IdentifierReference<'a>) {
         if let Some(id) = x.reference_id.get() {
             let reference = self.scoping.get_reference(id);
@@ -1227,11 +1392,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         self.site(x.span, SiteKind::Reference, x.name.as_str(), vec![]);
     }
-    /// Index a component reference once per JSX element and collect uses in
-    /// its attributes. A lowercase standalone tag is treated as intrinsic.
+    /// Emit `SiteKind::Reference` for custom JSX components (tags starting with
+    /// an uppercase letter or containing `.`, such as `<Button>` or
+    /// `<Icons.Home>`), skipping lowercase intrinsic HTML/SVG tags like `<div>`,
+    /// then visit all JSX attributes.
     ///
     /// Args:
-    /// - `x`: Opening or self-closing JSX tag with its attributes.
+    /// - `x`: Opening or self-closing JSX element tag.
     fn visit_jsx_opening_element(&mut self, x: &JSXOpeningElement<'a>) {
         let tag = self.src(x.name.span());
         if tag.contains('.') || tag.starts_with(char::is_uppercase) {
@@ -1241,22 +1408,24 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_jsx_attribute_item(a);
         }
     }
-    /// Avoid duplicate component references by counting the opening tag alone.
+    /// Skip closing JSX tags (`</Button>`) so each JSX element records only one
+    /// component reference (on the opening tag).
     ///
     /// Args:
-    /// - `_closing`: Matching closing tag, intentionally skipped.
+    /// - `_closing`: Closing JSX element tag, intentionally ignored.
     fn visit_jsx_closing_element(&mut self, _closing: &JSXClosingElement<'a>) {}
-    /// Keep references inside type syntax out of the runtime site list.
-    /// Declaration handlers collect annotations where needed for lookup.
+    /// Skip TypeScript type AST nodes during value traversal so references
+    /// inside type annotations do not become runtime use sites.
     ///
     /// Args:
-    /// - `_type`: Type syntax, intentionally skipped by the value visitor.
+    /// - `_type`: Type syntax node, intentionally ignored.
     fn visit_ts_type(&mut self, _type: &TSType<'a>) {}
-    /// Keep whitespace-free qualified text as a possible reference,
-    /// normalizing a colon separator. Ignore other strings.
+    /// Emit `SiteKind::NameInText` for whitespace-free string literals
+    /// containing `.` or `:` (normalizing `:` to `.`), skipping strings with
+    /// lone UTF-16 surrogates (`as_str()` is `None`) and ordinary prose strings.
     ///
     /// Args:
-    /// - `x`: String literal encountered in expression syntax.
+    /// - `x`: String literal in expression position.
     fn visit_string_literal(&mut self, x: &StringLiteral<'a>) {
         if let Some(s) = x.value.as_str()
             && s.contains(['.', ':'])

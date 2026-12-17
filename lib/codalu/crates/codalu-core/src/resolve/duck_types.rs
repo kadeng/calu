@@ -1,11 +1,11 @@
-//! Scan files in review scope for implicit duck typing on untyped or `Any` receivers.
+//! Scan files in review scope for implicit duck typing on untyped or top-typed receivers.
 //!
-//! Group unresolved member calls (`obj.close()`, `obj.flush()`) and attribute
-//! accesses (`obj.status`) by `(owner, receiver)` and by root unannotated `origin`.
-//! Cross-reference each observed member set against existing project protocols and
-//! concrete classes so an LLM or developer can decide where formalizing a contract
-//! (reusing an existing `Protocol`, introducing a new one, or adding a concrete
-//! annotation) makes sense.
+//! Collects unresolved member calls (`obj.close()`) and attribute reads/writes (`obj.status`)
+//! on receivers typed as unknown, `Any`, `unknown`, or `object`, skipping dunder attributes,
+//! explicit paths, literals, and module/global namespaces. Groups uses by `(path, owner,
+//! receiver)` and aggregates upstream unannotated origins by fan-out, then cross-references
+//! each receiver's observed member set against project protocols and concrete classes so an
+//! engineer or agent can see where formalizing a `Protocol` or type annotation helps most.
 
 use super::{Access, File, Map, Set, SiteKind, View, join, last, python_builtin};
 use rayon::prelude::*;
@@ -21,7 +21,7 @@ pub struct DuckTypeOptions<'a> {
     pub path: Option<&'a str>,
     /// Include calls and attribute accesses whose member name does not exist in project units.
     pub include_external: bool,
-    /// Minimum distinct members observed on a receiver to emit its profile.
+    /// Minimum distinct members observed on a receiver to emit its profile (clamped to at least 1).
     pub min_members: usize,
 }
 
@@ -39,25 +39,37 @@ impl Default for DuckTypeOptions<'_> {
     }
 }
 
-/// Accumulated member uses for one `(owner, receiver)` pair inside a single file.
+/// Accumulated member uses for one `(path, owner, receiver)` key inside a single file.
 #[derive(Default)]
 struct ProfileAcc {
+    /// Checkout-relative path of the file containing the sites.
     path: String,
+    /// Qualified ID of the enclosing review unit.
     owner: String,
+    /// Receiver expression before the member dot.
     receiver: String,
+    /// Called method name to the distinct argument counts observed.
     called_methods: Map<String, Set<usize>>,
+    /// Attribute names read on this receiver (before filtering out called methods).
     read_attributes: Set<String>,
+    /// Attribute names written on this receiver (before filtering out called methods).
     written_attributes: Set<String>,
+    /// Deduplicated upstream origins keyed by `(path, name, cause, start)`.
     origins: Map<(String, String, String, Option<u64>), Value>,
+    /// Formatted site locations belonging to this profile.
     sites: Vec<Value>,
 }
 
 /// Accumulated fan-out statistics for one upstream unannotated origin.
 #[derive(Default)]
 struct OriginAcc {
+    /// Representative origin JSON object to augment with fan-out counts.
     sample: Value,
+    /// Distinct `(owner, receiver)` profiles affected by this origin.
     profiles: Set<(String, String)>,
+    /// Total member-access sites across all affected profiles.
     site_count: usize,
+    /// Union of all member names observed across affected profiles.
     members: Set<String>,
 }
 
@@ -172,19 +184,19 @@ fn is_js_global(name: &str) -> bool {
 /// - `name`: Root identifier of a receiver expression.
 ///
 /// Returns:
-/// True for `super`, `super()`, `cls`, or Python built-in type constructors.
+/// True for `super`, `super()`, `cls`, `type`, or Python built-in type constructors.
 fn is_python_global(name: &str) -> bool {
     matches!(name, "super" | "super()" | "cls" | "type") || python_builtin(name)
 }
 
-/// Check whether a receiver expression starts with a literal or collection syntax
+/// Check whether a receiver expression is empty or begins with literal/collection syntax
 /// rather than a variable, parameter, or attribute chain.
 ///
 /// Args:
 /// - `expr`: Receiver expression before the member dot.
 ///
 /// Returns:
-/// True for string, numeric, list, dict, or parenthesized literal receivers.
+/// True for empty/whitespace strings or string, numeric, list, dict, or parenthesized literals.
 fn is_literal_receiver(expr: &str) -> bool {
     let trimmed = expr.trim();
     trimmed.is_empty()
@@ -192,7 +204,10 @@ fn is_literal_receiver(expr: &str) -> bool {
         || trimmed.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// Check whether `x` denotes an imported module or global namespace rather than a bound value.
+/// Check whether `x` denotes a literal, imported module, or global namespace rather than a bound value.
+///
+/// If `root` has a local binding in `file`, returns `false` immediately so a local variable
+/// shadowing a built-in or import (e.g. `json = ...` or `str = ...`) is still treated as a value.
 ///
 /// Args:
 /// - `view`: Snapshot for module and binding lookup.
@@ -202,7 +217,7 @@ fn is_literal_receiver(expr: &str) -> bool {
 /// - `x`: Receiver expression before the member dot.
 ///
 /// Returns:
-/// True when `x` is a known module, imported namespace, or language global rather than a local value.
+/// True when `x` is a literal, known module/definition, unshadowed import, or language global.
 fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: &str) -> bool {
     if is_literal_receiver(x) {
         return true;
@@ -230,22 +245,32 @@ fn is_namespace_or_global(view: &View, file: &File, scope: &str, path: &str, x: 
     false
 }
 
-/// Precomputed inverted member indexes for fast protocol and class candidate matching.
+/// Precomputed inverted member indexes for intersecting observed member sets against
+/// project protocols and concrete classes.
 struct CandidateIndex {
+    /// Method name to project protocols that declare or inherit it.
     protocol_methods: Map<String, Set<String>>,
+    /// Attribute or method name to project protocols that declare or inherit it.
     protocol_attrs: Map<String, Set<String>>,
+    /// Method name to concrete project classes that define or inherit it.
     class_methods: Map<String, Set<String>>,
+    /// Attribute or method name to concrete project classes that define or inherit it.
     class_attrs: Map<String, Set<String>>,
 }
 
 impl CandidateIndex {
     /// Build inverted member-to-protocol and member-to-class maps from the view's type tables.
     ///
+    /// Excludes `@deps/` types and constructors (`__init__`, `__new__`, `constructor`).
+    /// Methods and functions are indexed under both methods and attributes (since a method
+    /// can also be read as an attribute), while `get`/`set` accessors and class-level entries
+    /// in `Facts::types` are indexed as attributes. Inherited members are expanded via `ancestors`.
+    ///
     /// Args:
     /// - `view`: Linked snapshot supplying `bases`, `protocols`, `defs`, and attribute bindings.
     ///
     /// Returns:
-    /// Candidate lookup index covering all project protocols and concrete classes.
+    /// Candidate lookup index covering all non-dependency project protocols and concrete classes.
     fn build(view: &View) -> Self {
         let mut protocol_methods: Map<String, Set<String>> = Map::new();
         let mut protocol_attrs: Map<String, Set<String>> = Map::new();
@@ -391,13 +416,21 @@ impl CandidateIndex {
 }
 
 impl View {
-    /// Scan files in review scope for implicit duck typing on untyped, `Any`, or
-    /// factory-derived receivers. Group observed member uses by `(owner, receiver)`
-    /// and rank upstream unannotated origins by fan-out so an LLM can introduce
-    /// formal `Protocol`s or type annotations where they matter most.
+    /// Scan review-scope Python and TypeScript files (in parallel via Rayon) for implicit
+    /// duck typing on untyped, `Any`, `unknown`, `object`, or factory-derived receivers.
+    ///
+    /// Groups unresolved `Call`, `Read`, and `Write` member accesses (excluding dunder names,
+    /// `Access::Path`, direct definitions, literals, and namespaces/globals) by
+    /// `(path, owner, receiver)` and aggregates upstream unannotated origins by fan-out.
+    /// Names both called and read/written on the same receiver appear only under
+    /// `called_methods`. Each profile truncates `matching_classes` to `MAX_MATCHING_CLASSES`
+    /// while reporting the full `matching_class_count`.
+    ///
+    /// Profiles are sorted by descending `(member_count, site_count)` then `(path, owner,
+    /// receiver)`; origins are sorted by descending `(site_count, profile_count)` then `(path, name)`.
     ///
     /// Args:
-    /// - `options`: Optional path prefix, external-member inclusion flag, and minimum member count.
+    /// - `options`: Path prefix filter, external-member inclusion flag, and minimum member count.
     ///
     /// Returns:
     /// JSON object with `profiles` (grouped duck-typed receivers with protocol/class candidates)
@@ -437,6 +470,8 @@ impl View {
                     let Some((x, m)) = s.expr.rsplit_once('.') else {
                         continue;
                     };
+                    // Skip dunder attributes (`__class__`, `__dict__`, etc.) — they reflect
+                    // Python runtime plumbing rather than domain duck-typed contracts.
                     if m.is_empty() || m.starts_with("__") && m.ends_with("__") {
                         continue;
                     }
@@ -469,10 +504,11 @@ impl View {
                         {
                             return None;
                         }
-                        // When no project origin explained the unknown type (for example
-                        // `conn = sqlite3.connect(...)` from an unindexed third-party library),
-                        // keep the receiver only if its own binding is an explicit top/untyped
-                        // annotation such as `x: object`.
+                        // When `evidence` recorded no project origin at all (for example an
+                        // unsupported expression or unindexed third-party value), keep the
+                        // receiver only if its own binding carries an explicit top/untyped
+                        // annotation such as `x: object` (which `types.rs` treats as a valid
+                        // annotation rather than emitting a missing-annotation origin).
                         if evidence.origins.is_empty() {
                             let explicit_top = self
                                 .binding(f, scope, x)

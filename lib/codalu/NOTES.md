@@ -1,8 +1,13 @@
 # The original idea for Codalu
 
-These notes record the owner's examples and answers from 2026-12-15.
-Some answers changed during the discussion. Use the [numbered requirements](REQUIREMENTS.md)
-and the [approved design](DESIGN_FINAL.md) for the decisions we settled on.
+> **Historical record (2026-12-15 – 2026-12-17).** These notes preserve the
+> original design discussions, examples, and course corrections in chronological
+> order. Later entries supersede earlier ones (for example, the 2026-12-17 shift
+> to structural protocol matching and selector-first `__call__`), and the
+> implementation has moved past some earlier checkpoints. For the settled rules
+> and current status, see [REQUIREMENTS.md](REQUIREMENTS.md),
+> [DESIGN_FINAL.md](DESIGN_FINAL.md), [README.md](README.md), and
+> [TODO.md](TODO.md).
 
 ## 2026-12-15, part 1: the idea
 
@@ -223,7 +228,7 @@ and which are bound by a convention of the language. Claude recommended the conv
 for the group in between (item access, iteration, `in`, arithmetic operators).
 
 The owner agreed. calu will in any case not allow surprising implementations of these, and
-language models that know the project's conventions judge this. A honesty checker that is
+language models that know the project's conventions judge this. An honesty checker that is
 instructed to ensure that language conventions are not blatantly violated, and to escalate
 clearly surprising or unsafe behaviour, will escalate network access in `__hash__` and
 similar things. A lot can be left to the honesty checker there. If item access does

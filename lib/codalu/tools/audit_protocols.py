@@ -1,9 +1,15 @@
 """Audit structural protocol matches and decoupling detection against a real checkout.
 
-Opens the target repository in Codalu, lists every named protocol, its bound classes, and its
-unjudged `protocol_matches`, then runs in-memory overlay simulations (no files written on disk)
-to verify that breaking a matching method triggers `protocol_unmatches` while an unrelated body
-edit does not.
+Opens the target repository in a local Codalu worker (reading ``CODALU`` from
+the environment or defaulting to ``target/release/codalu``), prints the counts
+of active obligations and pending structural ``protocol_matches`` grouped by
+protocol, and runs in-memory overlay simulations (no files written on disk) to
+verify that breaking a matching method triggers ``protocol_unmatches`` while
+prepending a leading blank line does not.
+
+Importing this script adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``; running ``main()`` spawns a Codalu worker, reads source files under
+``--root``, and prints a summary to stdout.
 """
 
 import argparse
@@ -22,13 +28,17 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
     """Mutate one matched method's signature in memory so the class stops matching its protocol.
 
+    Only single-line, parenthesis-free parameter lists are matched by the regex
+    inside the class byte span; methods whose headers cannot be rewritten are
+    skipped in favor of later matched methods.
+
     Args:
         source: Original decoded UTF-8 file text defining the matching class.
-        match: One `protocol_matches` dictionary from Codalu.
+        match: One ``protocol_matches`` dictionary from Codalu.
 
     Returns:
-        Pair `(edited_source, method_name)` if a `def <method>(` header was found inside the
-        class byte span, otherwise None.
+        Pair ``(edited_source, method_name)`` if a ``def <method>(...)`` header
+        was rewritten inside the class byte span, otherwise None.
     """
     raw = source.encode("utf-8")
     start = int(match["start"])
@@ -41,6 +51,9 @@ def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
         if found is None:
             continue
         params = found.group(2)
+        # If the signature already uses `*`/`*args`/`**kwargs`, appending another
+        # bare `*` is invalid syntax and variadic params may still satisfy the
+        # protocol; renaming the method guarantees decoupling instead.
         if "*" in params:
             replacement = f"def _broken_{member}({params})"
         else:
@@ -59,10 +72,15 @@ def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
 def main() -> int:
     """Inspect structural protocol matches on a checkout and verify overlay decoupling checks.
 
-    Reads `--root`, `--analysis`, `--source-roots`, and `--simulate` from the command line.
+    Reads ``--root``, ``--analysis``, ``--source-roots``, and ``--simulate`` from
+    the command line, starts a local Codalu worker (120 s request timeout), reads
+    the matched files from disk without writing anything, and prints pending
+    matches and per-check pass/fail lines to stdout.
 
     Returns:
-        0 if every simulated decoupling produced the expected `protocol_unmatch`, else 1.
+        0 if every simulated decoupling check (up to ``--simulate`` mutable
+        pending matches) produced the expected ``protocol_unmatch`` and the
+        blank-line control edit produced none, else 1.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=HERE.parents[1], help="checkout to inspect")

@@ -1,5 +1,6 @@
-//! Exercise the TypeScript syntax survey with in-memory TS and TSX modules.
-//! No project files, packages or JavaScript runtime are involved.
+//! Integration tests for [`codalu_typescript::check`] using in-memory `.ts` and
+//! `.tsx` fixtures (including an unfinished edit). Nothing is read from disk,
+//! resolved through `node_modules`, or executed by a JS runtime.
 
 use std::path::Path;
 
@@ -119,8 +120,10 @@ export class Half {
 export function after() {}
 "#;
 
-/// Require namespace contents, overloads and ordinary declarations in source
-/// order with no parse errors in the module fixture.
+/// Verify that `MODULE` parses with no errors (`fatal == false`) and lists
+/// ambient declarations, interfaces, types, enums, dotted namespace segments
+/// and their members, overload signatures, classes, and default functions in
+/// source order.
 #[test]
 fn a_realistic_module_parses_clean_and_gives_every_declaration() {
     let checked = check(MODULE, Path::new("module.ts")).unwrap();
@@ -152,7 +155,8 @@ fn a_realistic_module_parses_clean_and_gives_every_declaration() {
     );
 }
 
-/// Check that TSX syntax produces one top-level component named `App`.
+/// Verify that `COMPONENT` parses cleanly as `.tsx` and lists the top-level
+/// `App` component.
 #[test]
 fn a_component_with_jsx_parses_clean() {
     let checked = check(COMPONENT, Path::new("app.tsx")).unwrap();
@@ -160,8 +164,8 @@ fn a_component_with_jsx_parses_clean() {
     assert_eq!(checked.definitions, ["App"]);
 }
 
-/// Verify that this unfinished call causes a fatal parse error and leaves the
-/// survey without declarations, including those before the edit.
+/// Verify that an unclosed call in `HALF_WRITTEN` triggers a fatal Oxc parse
+/// error (`fatal == true`) and returns an empty declaration list.
 #[test]
 fn a_half_written_file_gives_no_declarations() {
     let checked = check(HALF_WRITTEN, Path::new("half.ts")).unwrap();

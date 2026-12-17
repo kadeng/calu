@@ -1,15 +1,20 @@
-//! Read Rust source without invoking Cargo or executing project code.
+//! Parse and extract file-local review facts from Rust source without invoking
+//! `cargo`, expanding macros, or compiling project code.
 //!
-//! Use [module] for a path relative to one crate, then [extract] for that
-//! file's UTF-8 contents. A trait and a struct both appear as classes in the
-//! shared index. An explicit `impl Trait for Type` adds a base to a matching
-//! type definition in the same file, even when the impl comes first.
-//! Other impl blocks keep their type names for resolution in the linked view.
-//!
-//! We index names in macro input as uncertain uses. We don't expand macros, evaluate
-//! `cfg`, infer the crate graph or check whether the program compiles.
-//! Use one project root per crate. A parse error leaves word hits and a
-//! coverage gap for the current text.
+//! Call [`module`] to map a crate-relative `.rs` path into the `crate`
+//! namespace (workspace callers prefix the crate name during linking), [`check`]
+//! for a quick syntax parse, or [`extract`] to build file-local [`Facts`]:
+//! - Structs, enums, and traits are all modeled as `"class"` units in the shared
+//!   cross-language index.
+//! - After visiting a file, [`extract`] folds same-file concrete `impl` blocks
+//!   into their local type definitions (adding trait contracts to `unit.bases`,
+//!   even when the `impl` precedes the type), while retaining cross-file and
+//!   bounded blanket `impl` blocks in `Facts::impl_blocks` for linked-view
+//!   resolution.
+//! - Tokens inside macro invocations and `macro_rules!` definitions are indexed
+//!   as uncertain `SiteKind::Macro` hits without expanding macros or evaluating
+//!   `#[cfg(...)]`. Parse errors fall back to [`Facts::broken`] (word hits plus
+//!   a coverage gap).
 
 mod attributes;
 mod pyo3;
@@ -24,13 +29,18 @@ use syn::{
     visit::{self, Visit},
 };
 
-/// Map conventional Rust source paths to one crate namespace.
+/// Map a conventional crate-relative Rust source path into the `crate`
+/// namespace without consulting `Cargo.toml`.
+///
+/// Strips an optional leading `src/` and trailing `.rs`. Root files (`lib.rs`,
+/// `main.rs`, `mod.rs`) map to `"crate"`; both `a.rs` and `a/mod.rs` map to
+/// `"crate.a"`.
 ///
 /// Args:
-/// - `path`: Slash-separated path, optionally starting with `src/`.
+/// - `path`: Slash-separated path relative to one crate root, optionally prefixed with `src/`.
 ///
 /// Returns:
-/// `crate` for root `lib.rs`, `main.rs` and `mod.rs`. Both `a.rs` and `a/mod.rs` give `crate.a`.
+/// Dotted module path rooted at `"crate"`.
 pub fn module(path: &str) -> String {
     let stem = path.strip_suffix(".rs").unwrap_or(path);
     let stem = stem.strip_prefix("src/").unwrap_or(stem);
@@ -43,27 +53,45 @@ pub fn module(path: &str) -> String {
     )
 }
 
-/// Measure syntax coverage for one file without invoking Cargo.
+/// Parse one Rust source buffer with `syn` without invoking Cargo or expanding
+/// macros.
 ///
 /// Args:
-/// - `source`: Complete decoded Rust source.
+/// - `source`: Complete decoded UTF-8 Rust source.
 ///
 /// Returns:
-/// Top-level item count or the first parser error with a one-based line number.
+/// `Ok(item_count)` with the number of top-level items, or `Err((line, message))`
+/// with the one-based line number of the first syntax error.
 pub fn check(source: &str) -> Result<usize, (u32, String)> {
     syn::parse_file(source)
         .map(|file| file.items.len())
         .map_err(|e| (e.span().start().line as u32, e.to_string()))
 }
 
-/// Build an index of declarations and uses in a single Rust file. Match
-/// local trait implementations to their types regardless of item order.
+/// Parse a single Rust file and extract its file-local [`Facts`].
+///
+/// After walking the AST with `Collector`, runs three file-level post-passes
+/// so item order within the file does not matter:
+/// 1. `pyo3::constructors`: rewrites same-file `#[new]` constructors to use
+///    their `#[pyclass]`'s exported Python name (cross-file renames are
+///    resolved later in `codalu-core`).
+/// 2. `traits::contracts`: classifies explicit trait method implementations into
+///    `Unit::convention` or `Facts::external_contracts` using the file's
+///    complete set of local definitions and `use` imports.
+/// 3. Local `impl_blocks` fold-in: attaches same-file non-blanket
+///    `impl Trait for Type` contracts onto `unit.bases` and drops resolved
+///    same-file concrete `impl` blocks, leaving cross-file and bounded blanket
+///    blocks in `Facts::impl_blocks` for whole-view linking.
+///
+/// If `syn::parse_file` fails, returns [`Facts::broken`] (word-level fallback
+/// hits and a coverage gap). Byte offsets are cast to `u32`, so `source` must
+/// be smaller than 4 GiB.
 ///
 /// Args:
-/// - `source`: Decoded Rust buffer small enough for 32-bit byte offsets.
+/// - `source`: Decoded UTF-8 Rust buffer fitting in 32-bit byte offsets.
 ///
 /// Returns:
-/// Syntax facts, or current word hits and a gap if parsing fails.
+/// Completed file-local [`Facts`], or [`Facts::broken`] if parsing fails.
 pub fn extract(source: &str) -> Facts {
     let file = match syn::parse_file(source) {
         Ok(f) => f,
@@ -109,29 +137,44 @@ pub fn extract(source: &str) -> Facts {
     c.f.finish(source)
 }
 
-/// State for one traversal. `owner` identifies the review unit, while
-/// `scope` may also name a closure or loop. `class` and `contract` apply only
-/// inside a trait or impl. Keep pending bases until every type has been seen.
+/// Mutable AST traversal state for extracting [`Facts`] from a single Rust file.
+///
+/// Keeps review ownership (`owner`) distinct from lexical scope (`scope`, which
+/// may be a `for` loop or closure), tracks inline module nesting (`module`) for
+/// `self`/`super` resolution, and holds enclosing trait/impl context (`class`,
+/// `contract`, `python_methods`, `impl_generics`) only while visiting direct
+/// members of a `trait` or `impl` block.
 struct Collector<'s> {
+    /// Decoded UTF-8 source buffer used to slice exact AST spans.
     source: &'s str,
+    /// Accumulated file-local facts being built.
     f: Facts,
+    /// Unit index credited with executing recorded sites.
     owner: usize,
+    /// Active lexical scope (a declaration unit or a loop/closure `Scope::Local`).
     scope: Scope,
+    /// File-local dotted path of enclosing inline `mod` blocks (`""` at file root).
     module: String,
+    /// File-local qualified name of the enclosing `trait` or `impl` target (`""` outside one).
     class: String,
+    /// Raw trait path of an enclosing `impl Trait for Type` block, if any.
     contract: Option<String>,
+    /// `true` while visiting items directly inside a `#[pymethods]` impl block.
     python_methods: bool,
+    /// Deferred `(unit_index, inline_module, raw_trait)` entries for `traits::contracts`.
     implementations: Vec<(usize, String, String)>,
+    /// Generics of the enclosing `impl` block so methods inherit its type bounds.
     impl_generics: Option<ast::Generics>,
 }
 
-/// Read documentation without evaluating attribute expressions.
+/// Extract literal `#[doc = "..."]` comments (including `///` and `//!`) from
+/// attributes without expanding macros or evaluating `include_str!`.
 ///
 /// Args:
-/// - `attrs`: Attributes attached to a declaration.
+/// - `attrs`: Attributes attached to a Rust item.
 ///
 /// Returns:
-/// Literal `doc` values trimmed and joined by LF, empty if none.
+/// Trimmed literal doc strings joined by `\n`, or `""` if none exist.
 fn docs(attrs: &[ast::Attribute]) -> String {
     attrs
         .iter()
@@ -149,23 +192,25 @@ fn docs(attrs: &[ast::Attribute]) -> String {
         .join("\n")
 }
 
-/// Match raw identifiers to ordinary references.
+/// Convert a Rust identifier to a lookup string with any leading raw-identifier
+/// prefix (`r#`) stripped so `r#type` matches ordinary references.
 ///
 /// Args:
-/// - `name`: Identifier token.
+/// - `name`: Parsed identifier token.
 ///
 /// Returns:
-/// Spelling without a leading `r#`.
+/// Identifier spelling without leading `r#`.
 fn id(name: &ast::Ident) -> String {
     name.to_string().trim_start_matches("r#").to_owned()
 }
-/// Build the name used for path lookup independent of type arguments.
+/// Flatten a syntactic Rust path into dot-separated segment identifiers,
+/// ignoring any leading `::` and generic or turbofish arguments.
 ///
 /// Args:
-/// - `p`: Syntactic Rust path.
+/// - `p`: Parsed Rust path.
 ///
 /// Returns:
-/// Dot-separated identifiers without the leading separator or generic arguments.
+/// Dot-separated identifier segments (with `r#` stripped on each segment).
 fn path_name(p: &ast::Path) -> String {
     p.segments
         .iter()
@@ -175,34 +220,37 @@ fn path_name(p: &ast::Path) -> String {
 }
 
 impl<'s> Collector<'s> {
-    /// Read the exact text behind a parsed node.
+    /// Slice the exact UTF-8 source text for a `proc_macro2::Span`.
+    ///
+    /// Panics if `span.byte_range()` is out of bounds or not on UTF-8 character
+    /// boundaries in `self.source`.
     ///
     /// Args:
-    /// - `span`: Span in this source buffer. Invalid byte ranges panic.
+    /// - `span`: Span parsed from `self.source`.
     ///
     /// Returns:
-    /// Borrowed text including any internal whitespace.
+    /// Borrowed substring of `self.source` covered by `span`.
     fn src(&self, span: Span) -> &'s str {
         &self.source[span.byte_range()]
     }
-    /// Identify a declaration relative to its file.
+    /// Qualify a local identifier with the current lexical scope prefix.
     ///
     /// Args:
-    /// - `n`: Local spelling, empty to request the scope itself.
+    /// - `n`: Bare identifier, or `""` to obtain just the current scope prefix.
     ///
     /// Returns:
-    /// Name qualified by the current lexical scope.
+    /// File-local qualified name under `self.scope`.
     fn name(&self, n: &str) -> String {
         join(self.f.scope_name(self.scope), n)
     }
-    /// Add a source use to the enclosing review unit while retaining the
-    /// lexical bindings of the expression.
+    /// Record a candidate use site under `self.owner` while preserving
+    /// `self.scope` for lexical resolution.
     ///
     /// Args:
-    /// - `span`: Evidence span from this file.
-    /// - `kind`: Operation observed at this site.
+    /// - `span`: Byte span of the syntax node in `self.source`.
+    /// - `kind`: Operation kind (call, reference, read, import, macro, etc.).
     /// - `name`: Normalized lookup spelling.
-    /// - `args`: Arguments in call order, empty for other uses.
+    /// - `args`: Argument spellings in call order, or metadata (e.g. include macro name).
     fn site(&mut self, span: Span, kind: SiteKind, name: &str, args: Vec<String>) {
         let range = span.byte_range();
         self.f.site(
@@ -215,11 +263,15 @@ impl<'s> Collector<'s> {
         );
         self.f.sites.last_mut().unwrap().scope = self.scope;
     }
-    /// Mark a prefixed path so a local value can't hide its module. Call
-    /// immediately after recording the site. An empty site list would panic.
+    /// Tag the most recently recorded site with `Access::Path` when `path` has
+    /// more than one segment (`foo::bar`).
+    ///
+    /// In Rust, a multi-segment path resolves in the module/type namespace and
+    /// cannot be shadowed by a local variable named `foo`. Must be called
+    /// immediately after [`Self::site`]; panics if `self.f.sites` is empty.
     ///
     /// Args:
-    /// - `path`: Parsed path used by the last site.
+    /// - `path`: Parsed Rust path corresponding to the site just recorded.
     fn qualify(&mut self, path: &ast::Path) {
         if path.segments.len() > 1 {
             self.f
@@ -230,13 +282,20 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Keep relative imports valid when identical files appear in different modules.
+    /// Translate a `self.*` or `super.*` path into a file-relative dotted path
+    /// (`.` for the file's own module, `..` for its parent, etc.).
+    ///
+    /// Each `super.` pops one segment from `self.module` (enclosing inline
+    /// `mod` blocks) until reaching file root, after which each additional
+    /// `super.` adds another leading `.`. Keeping paths relative to the file
+    /// allows single-file [`Facts`] to remain independent of where the file is
+    /// mounted in a crate.
     ///
     /// Args:
-    /// - `path`: Dotted `self` or `super` path inside the current inline module.
+    /// - `path`: Dotted path starting with `self.` or `super.`.
     ///
     /// Returns:
-    /// File-relative path. Each parent beyond the file module adds another leading dot.
+    /// File-relative dotted path with one or more leading dots.
     fn relative(&self, path: &str) -> String {
         let mut tail = path;
         let mut scope = self.module.as_str();
@@ -255,13 +314,17 @@ impl<'s> Collector<'s> {
             join(scope, tail.trim_start_matches("self."))
         )
     }
-    /// Obtain a name suitable for lookup without linking the crate.
+    /// Normalize a syntactic Rust path for lookup before crate-level linking.
+    ///
+    /// Expands `Self` and `Self::...` to `self.class` when inside a trait or
+    /// `impl` block, converts `self::...` and `super::...` via
+    /// [`Self::relative`], and flattens all other paths with [`path_name`].
     ///
     /// Args:
-    /// - `path`: Rust path in the current type and inline module.
+    /// - `path`: Parsed Rust path in the current type and inline module context.
     ///
     /// Returns:
-    /// Dotted spelling with known `Self` expanded and `self` or `super` file-relative.
+    /// Dotted lookup path with known `Self` expanded and relative prefixes normalized.
     fn path(&self, path: &ast::Path) -> String {
         let name = path_name(path);
         if name == "Self" && !self.class.is_empty() {
@@ -278,13 +341,14 @@ impl<'s> Collector<'s> {
         name
     }
 
-    /// Identify traits that constrain a receiver's possible operations.
+    /// Extract normalized trait paths from a list of Rust type parameter bounds,
+    /// discarding lifetimes and non-trait bounds.
     ///
     /// Args:
-    /// - `bounds`: Written bounds including any lifetimes.
+    /// - `bounds`: Bounds from a generic parameter, `where` predicate, `dyn`, or `impl` type.
     ///
     /// Returns:
-    /// Trait paths in declaration order, omitting lifetimes and other bounds.
+    /// Normalized trait paths in declaration order.
     fn bounds<'a>(&self, bounds: impl IntoIterator<Item = &'a ast::TypeParamBound>) -> Vec<String> {
         bounds
             .into_iter()
@@ -294,14 +358,22 @@ impl<'s> Collector<'s> {
             })
             .collect()
     }
-    /// Approximate the type available to member lookup. Look through references
-    /// and common smart pointers. Ignore ownership, lifetimes and const arguments.
+    /// Normalize a Rust type annotation into the cross-language type spelling
+    /// used by `codalu-core` for member lookup.
+    ///
+    /// Looks through `&T`/`&mut T`, `Group`, `Paren`, and smart pointers
+    /// (`Box<T>`, `Arc<T>`, `Rc<T>`, `Pin<T>` — unwrapping to their first type
+    /// argument and dropping any allocator/extra arguments). Maps slices `[T]`
+    /// and arrays `[T; N]` to `Vec[T]`, tuples to `tuple[A,B]`, `dyn`/`impl`
+    /// trait bounds to `A|B`, generic paths to `Base[A,B]` (omitting lifetime
+    /// and const arguments), and unsupported syntax (raw pointers, function
+    /// pointers, `!`, `_`, macros) to `"?"`.
     ///
     /// Args:
-    /// - `t`: Type annotation from the current scope.
+    /// - `t`: Rust type AST node in the current scope.
     ///
     /// Returns:
-    /// Normalized type, possibly a union of trait bounds, or `?` for unsupported syntax.
+    /// Normalized type spelling, or `"?"` for unsupported type forms.
     fn ty(&self, t: &Type) -> String {
         match t {
             Type::Reference(r) => self.ty(&r.elem),
@@ -344,14 +416,16 @@ impl<'s> Collector<'s> {
             _ => "?".into(),
         }
     }
-    /// Unwrap references, grouping and smart pointers on an `impl` target type
-    /// to recover the underlying type path.
+    /// Recover the underlying type path of an `impl` target by recursively
+    /// unwrapping references, grouping/parentheses, and `Box`/`Arc`/`Rc`/`Pin`
+    /// wrappers (using the first type argument).
     ///
     /// Args:
-    /// - `t`: Target type written after `impl` or `for`.
+    /// - `t`: Self type written on an inherent or trait `impl` block.
     ///
     /// Returns:
-    /// Dotted type path without generic arguments, or `None` for non-path targets.
+    /// Normalized dotted type path without generic arguments, or `None` for
+    /// non-path targets (such as slices, tuples, trait objects, or raw pointers).
     fn impl_target(&self, t: &Type) -> Option<String> {
         match t {
             Type::Reference(r) => self.impl_target(&r.elem),
@@ -374,15 +448,18 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Detect when an `impl` target is one of the block's own type parameters
-    /// (a blanket impl such as `impl<T: Render> Helper for T`) and collect its trait bounds.
+    /// Check whether an `impl` target is one of the `impl` block's own generic
+    /// type parameters (a blanket impl such as `impl<T: Render> Helper for T`)
+    /// and collect its deduplicated trait bounds from both inline bounds and
+    /// `where` predicates.
     ///
     /// Args:
     /// - `generics`: Generic parameters and optional `where` clause on the `impl`.
-    /// - `receiver`: Target name recovered from the `impl` self type.
+    /// - `receiver`: Target type name recovered by [`Self::impl_target`].
     ///
     /// Returns:
-    /// `Some(bounds)` when `receiver` is a type parameter of `generics`, otherwise `None`.
+    /// `Some(bounds)` when `receiver` is a type parameter of `generics` (empty
+    /// vector if unbounded), or `None` for a concrete `impl`.
     fn blanket_bounds(&self, generics: &ast::Generics, receiver: &str) -> Option<Vec<String>> {
         let param = generics.type_params().find(|p| id(&p.ident) == receiver)?;
         let mut bounds = self.bounds(&param.bounds);
@@ -400,13 +477,18 @@ impl<'s> Collector<'s> {
         Some(bounds)
     }
 
-    /// Extract the explicit trait qualifier from a Rust UFCS path such as `<X as B>::run`.
+    /// Extract the explicit trait path from a Rust UFCS expression such as
+    /// `<X as B>::run`.
+    ///
+    /// When `qself.position == 0` (e.g. `<Vec<T>>::new`), no trait is named and
+    /// `None` is returned. Relative `self.`/`super.` trait paths are normalized
+    /// via [`Self::relative`].
     ///
     /// Args:
-    /// - `p`: Path expression possibly carrying a qualified self (`<Type as Trait>`).
+    /// - `p`: Path expression that may carry a qualified self (`<Type as Trait>`).
     ///
     /// Returns:
-    /// Dotted trait path in the current module scope, or `None` when no trait is named.
+    /// Dotted trait path in the current module scope, or `None` if no trait qualifier is present.
     fn ufcs_trait(&self, p: &ast::ExprPath) -> Option<String> {
         let qself = p.qself.as_ref()?;
         if qself.position == 0 {
@@ -430,11 +512,15 @@ impl<'s> Collector<'s> {
         })
     }
 
-    /// Bind type parameters for later receiver lookup. A matching where predicate
-    /// replaces the inline bound. Missing inline bounds start as unknown.
+    /// Record type parameter bounds from a generic list and `where` clause into
+    /// `self.f.type_bounds` under the current scope.
+    ///
+    /// Inline type parameters without trait bounds start as `"?"`. Each
+    /// `where` type predicate replaces any prior entry for that bounded type
+    /// (producing `""` if the `where` predicate lists only lifetime bounds).
     ///
     /// Args:
-    /// - `g`: Generic parameters and where clause of the current declaration.
+    /// - `g`: Generic parameters and optional `where` clause on a function or `impl`.
     fn generics(&mut self, g: &ast::Generics) {
         for p in g.type_params() {
             let bound = self.bounds(&p.bounds).join("|");
@@ -453,19 +539,26 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Create a review unit with its header, documentation and any applicable
-    /// standard trait contract. All supplied offsets must be valid in this file.
+    /// Register a review unit in `self.f`, queue trait-impl metadata for
+    /// `traits::contracts`, and extract any PyO3 export metadata via
+    /// `pyo3::record`.
+    ///
+    /// For `"method"` units inside an `impl Trait for Type` block, inserts the
+    /// raw trait path into `self.f.impl_traits` and pushes `(index, module,
+    /// contract)` onto `self.implementations` so `traits::contracts` can
+    /// classify it after all imports in the file are seen. Panics if `span` or
+    /// `end` are out of bounds, inverted, or not valid UTF-8 boundaries.
     ///
     /// Args:
-    /// - `span`: Span of the complete declaration.
-    /// - `name`: File-local qualified name.
-    /// - `kind`: Unit category used for lookup.
-    /// - `attrs`: Attributes to inspect for literal documentation.
-    /// - `end`: Exclusive byte end of the signature.
-    /// - `bases`: Supertraits already known at the declaration.
+    /// - `span`: Full byte span of the declaration in `self.source`.
+    /// - `name`: File-local qualified name of the unit.
+    /// - `kind`: Unit category (`"module"`, `"class"`, `"function"`, or `"method"`).
+    /// - `attrs`: Attributes inspected for literal doc comments and PyO3 metadata.
+    /// - `end`: Exclusive byte offset ending the declaration header/signature.
+    /// - `bases`: Supertraits already known at declaration time.
     ///
     /// Returns:
-    /// Index of the declaration in this file's unit table.
+    /// Index of the newly registered unit in `self.f.units`.
     fn declaration(
         &mut self,
         span: Span,
@@ -501,14 +594,20 @@ impl<'s> Collector<'s> {
         pyo3::record(&mut self.f, index, attrs, self.python_methods);
         index
     }
-    /// Keep function-body uses under their own review unit and bind parameters
-    /// in that scope. A nested function inside a method remains a free function.
+    /// Index a free function, nested function, trait method, or `impl` method.
+    ///
+    /// For methods (`!self.class.is_empty()`), inherits the enclosing `impl`'s
+    /// generic bounds (`self.impl_generics`) before applying the method's own
+    /// generics, binds `self` to `self.class`, and aliases `Self` inside the
+    /// body. Temporarily clears `self.class` and `self.contract` while visiting
+    /// `body` so any nested `fn helper()` inside a method is recorded as a
+    /// local free function rather than another method on `self.class`.
     ///
     /// Args:
-    /// - `span`: Range of the complete item.
-    /// - `attrs`: Attributes supplying documentation.
-    /// - `sig`: Signature with name, generics, parameters and return type.
-    /// - `body`: Body to index, absent for a required trait method.
+    /// - `span`: Complete span of the function or method item.
+    /// - `attrs`: Attributes supplying doc comments and PyO3 metadata.
+    /// - `sig`: Parsed signature with name, generics, parameters, and return type.
+    /// - `body`: Function body block, or `None` for a required trait method.
     fn function(
         &mut self,
         span: Span,
@@ -567,13 +666,19 @@ impl<'s> Collector<'s> {
         (self.scope, self.owner) = before;
     }
 
-    /// Record named imports and re-exports. A grouped `self` binds the parent
-    /// module unless renamed. Skip globs. Keep bare paths distinct from
-    /// explicit `crate::` references until a view supplies the dependency names.
+    /// Recursively record named `use` imports and re-exports into `self.f.imports`
+    /// and `self.f.sites`.
+    ///
+    /// Grouped `self` (`use a::b::{self, c}` or `use a::b::{self as x}`) strips
+    /// `.self` and binds the parent module name (or alias). Glob imports
+    /// (`use foo::*`) are skipped. `self.` and `super.` paths are normalized via
+    /// [`Self::relative`], while `crate.` and external crate paths stay as
+    /// written for crate-level linking. Emits `SiteKind::Alias` for renames and
+    /// `SiteKind::Import` otherwise.
     ///
     /// Args:
-    /// - `prefix`: Dotted prefix shared by the remaining leaves.
-    /// - `tree`: Remaining use tree, including renames and nested groups.
+    /// - `prefix`: Accumulated dotted path prefix from outer `UseTree::Path` nodes.
+    /// - `tree`: Remaining `use` tree (path, group, glob, name, or rename).
     fn import(&mut self, prefix: &str, tree: &ast::UseTree) {
         let (mut full, mut local, alias) = match tree {
             ast::UseTree::Path(p) => {
@@ -614,13 +719,21 @@ impl<'s> Collector<'s> {
         );
     }
 
-    /// Represent an expression for later type or call lookup without executing it.
+    /// Convert an expression into a normalized lookup spelling for deferred
+    /// type or call resolution.
+    ///
+    /// Unwraps borrows (`&expr`) and parentheses, encodes struct literals
+    /// `Foo { ... }` as `"Foo()"` (matching constructor call syntax), collapses
+    /// UFCS paths `<T as Trait>::item` to `<base_type>.<item>` (stripping
+    /// generic brackets; assumes `p.path.segments` is non-empty), normalizes
+    /// ordinary paths via [`Self::path`], and falls back to raw source with
+    /// `::` replaced by `.`.
     ///
     /// Args:
-    /// - `expr`: Source expression in the current module.
+    /// - `expr`: Rust expression in the current module scope.
     ///
     /// Returns:
-    /// Lookup spelling with borrows and grouping removed and struct literals treated as construction.
+    /// Normalized lookup spelling for `expr`.
     fn value(&self, expr: &Expr) -> String {
         match expr {
             Expr::Reference(r) => self.value(&r.expr),
@@ -635,12 +748,16 @@ impl<'s> Collector<'s> {
             _ => self.src(expr.span()).replace("::", "."),
         }
     }
-    /// Bind identifiers reached through references or tuple patterns. Prefer
-    /// explicit annotations and ignore unsupported forms of destructuring.
+    /// Bind pattern variables to a type or deferred value expression.
+    ///
+    /// Handles bare identifiers (`Pat::Ident`), reference patterns (`&x`),
+    /// explicit type ascriptions (`x: Foo`, preferring the explicit type over
+    /// `value`), and tuple destructuring (`(a, b)`, projecting `#0`, `#1`, ...).
+    /// Struct, slice, wildcard, and other complex patterns are silently skipped.
     ///
     /// Args:
-    /// - `pat`: Pattern receiving a value.
-    /// - `value`: Candidate type or deferred value expression to project.
+    /// - `pat`: Pattern introducing local bindings.
+    /// - `value`: Candidate type or deferred value expression (`=expr`, `=iter#iter`, `"?"`).
     fn bind_pattern(&mut self, pat: &Pat, value: &str) {
         match pat {
             Pat::Ident(p) => self.f.bind(self.name(&id(&p.ident)), value.into()),
@@ -657,12 +774,16 @@ impl<'s> Collector<'s> {
 }
 
 impl<'a> Visit<'a> for Collector<'_> {
-    /// Index an inline module and its nested declarations under their own name.
-    /// A literal path on an external module becomes an import for the worker
-    /// to link against the files in its current snapshot.
+    /// Index an inline `mod foo { ... }` block or delegate an out-of-line
+    /// `mod foo;` declaration to `attributes::module_file` (for `#[path = "..."]`).
+    ///
+    /// Inline modules carrying `#[path = ...]` record a coverage gap because
+    /// inline `#[path]` overrides change where nested out-of-line modules live.
+    /// Otherwise creates a `"module"` unit, switches `owner`, `scope`, and
+    /// `module` while visiting its items, and restores all three afterward.
     ///
     /// Args:
-    /// - `x`: Module item with or without an inline body.
+    /// - `x`: Inline or out-of-line Rust `mod` item.
     fn visit_item_mod(&mut self, x: &ast::ItemMod) {
         let name = self.name(&id(&x.ident));
         let Some((_, items)) = &x.content else {
@@ -694,25 +815,27 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         (self.owner, self.scope, self.module) = previous;
     }
-    /// Make imported names visible in the current scope for later lookup.
+    /// Record named imports and re-exports from a `use` item via [`Collector::import`].
     ///
     /// Args:
-    /// - `x`: Private use or public re-export, possibly grouped.
+    /// - `x`: Private `use` or `pub use` item.
     fn visit_item_use(&mut self, x: &ast::ItemUse) {
         self.import("", &x.tree);
     }
-    /// Make the declared alias resolve to its normalized right-hand type.
+    /// Record a `type Alias = Target;` declaration in `self.f.value_aliases`
+    /// using the normalized right-hand type.
     ///
     /// Args:
-    /// - `x`: Type alias in the current scope.
+    /// - `x`: Type alias item in the current scope.
     fn visit_item_type(&mut self, x: &ast::ItemType) {
         self.f.alias_value(self.name(&id(&x.ident)), self.ty(&x.ty));
     }
-    /// Model a struct as a class with declared field types. Tuple fields use
-    /// zero-based names and remain part of the struct's own text.
+    /// Define a `"class"` unit for a struct, extract any container and field
+    /// `#[serde(...)]` callback paths via `attributes::serde`, and bind each
+    /// field (using `"0"`, `"1"`, ... for tuple structs) to its normalized type.
     ///
     /// Args:
-    /// - `x`: Named, tuple or unit struct declaration.
+    /// - `x`: Named, tuple, or unit struct declaration.
     fn visit_item_struct(&mut self, x: &ast::ItemStruct) {
         let name = self.name(&id(&x.ident));
         let index = self.declaration(
@@ -730,10 +853,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.f.bind(join(&name, &n), self.ty(&field.ty));
         }
     }
-    /// Give an enum one review unit containing all its variants.
+    /// Define a single `"class"` unit for an enum and extract any `#[serde(...)]`
+    /// callback paths from the enum, its variants, and variant fields via
+    /// `attributes::serde`.
     ///
     /// Args:
-    /// - `x`: Enum declaration, including any associated data.
+    /// - `x`: Enum declaration, including all variants and fields.
     fn visit_item_enum(&mut self, x: &ast::ItemEnum) {
         let index = self.declaration(
             x.span(),
@@ -751,10 +876,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             }
         }
     }
-    /// Index a trait's methods under its name and record supertrait obligations.
+    /// Define a `"class"` unit for a trait with its supertraits as `bases`,
+    /// then visit its required and default methods with `self.class` set to the
+    /// trait name.
     ///
     /// Args:
-    /// - `x`: Trait declaration with required and default members.
+    /// - `x`: Trait declaration with optional supertraits and items.
     fn visit_item_trait(&mut self, x: &ast::ItemTrait) {
         let name = self.name(&id(&x.ident));
         let bases = self.bounds(&x.supertraits);
@@ -772,12 +899,20 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         self.class = old;
     }
-    /// Associate methods with the implementing type and remember explicit trait
-    /// contracts. Unwrap references and smart pointers on the target type and
-    /// retain blanket `impl<T: Bound> Trait for T` bounds for cross-type linking.
+    /// Visit an inherent or trait `impl` block, recording its methods and
+    /// pushing an [`ImplBlock`] for local fold-in or cross-file linking.
+    ///
+    /// Unwraps references and smart pointers on the target via
+    /// [`Collector::impl_target`] (skipping non-path targets entirely). Detects
+    /// blanket impls (`impl<T: Bound> Trait for T`) via
+    /// [`Collector::blanket_bounds`]; an unbounded blanket impl (`impl<T> Trait for T`)
+    /// records a coverage gap and leaves `blanket_bounds` empty. Propagates
+    /// `impl`-level generics (`self.impl_generics`) and `#[pymethods]` status
+    /// (`self.python_methods`) to all methods in the block, then restores all
+    /// enclosing state.
     ///
     /// Args:
-    /// - `x`: Inherent or trait implementation block.
+    /// - `x`: Inherent or trait `impl` block.
     fn visit_item_impl(&mut self, x: &ast::ItemImpl) {
         let Some(receiver) = self.impl_target(x.self_ty.as_ref()) else {
             return;
@@ -823,32 +958,39 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.impl_generics = prev_generics;
         self.python_methods = methods;
     }
-    /// Give a free or nested function responsibility for uses in its body.
+    /// Delegate a free or nested function item to [`Collector::function`].
     ///
     /// Args:
-    /// - `x`: Function item in the surrounding module or block.
+    /// - `x`: Function item in the current module or block.
     fn visit_item_fn(&mut self, x: &ast::ItemFn) {
         self.function(x.span(), &x.attrs, &x.sig, Some(&x.block));
     }
-    /// Index an implemented method against the current type and any trait contract.
+    /// Delegate an `impl` method to [`Collector::function`] under the current
+    /// `self.class` and optional `self.contract`.
     ///
     /// Args:
-    /// - `x`: Method item in the enclosing implementation.
+    /// - `x`: Method item inside an inherent or trait `impl` block.
     fn visit_impl_item_fn(&mut self, x: &ast::ImplItemFn) {
         self.function(x.span(), &x.attrs, &x.sig, Some(&x.block));
     }
-    /// Record a method contract and any uses in its default implementation.
+    /// Delegate a required or default trait method to [`Collector::function`] under
+    /// the current trait `self.class`.
     ///
     /// Args:
-    /// - `x`: Trait method with an optional body.
+    /// - `x`: Method item inside a `trait` block.
     fn visit_trait_item_fn(&mut self, x: &ast::TraitItemFn) {
         self.function(x.span(), &x.attrs, &x.sig, x.default.as_ref());
     }
-    /// Report one call for the callee and retain uses inside computed callees
-    /// and arguments. A path callee doesn't need a second reference site.
+    /// Record a `SiteKind::Call` for a function, associated-function, or
+    /// computed call, attaching any UFCS trait qualifier (`<X as T>::f`) and
+    /// `Access::Path` for multi-segment path callees.
+    ///
+    /// Path callees are not re-visited as separate `Reference` sites; computed
+    /// callees (such as `(get_fn())()`) and all call arguments are walked
+    /// normally.
     ///
     /// Args:
-    /// - `x`: Function, associated function or computed call expression.
+    /// - `x`: Call expression (`f(...)`, `Type::new(...)`, `<X as T>::f(...)`).
     fn visit_expr_call(&mut self, x: &ast::ExprCall) {
         self.site(
             x.span(),
@@ -868,11 +1010,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_expr(arg);
         }
     }
-    /// Keep a method call tied to its value receiver, even when a module has
-    /// the same name. Include uses inside the receiver and arguments.
+    /// Record a dot-syntax method call with `Access::Method` so lookup resolves
+    /// through the receiver's value type rather than colliding with a module of
+    /// the same name, then visit the receiver and arguments.
     ///
     /// Args:
-    /// - `x`: Method call written with dot syntax.
+    /// - `x`: Dot-syntax method call expression (`recv.method(...)`).
     fn visit_expr_method_call(&mut self, x: &ast::ExprMethodCall) {
         self.site(
             x.span(),
@@ -886,21 +1029,24 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_expr(arg);
         }
     }
-    /// Treat constructing a struct as a use of its type and preserve calls
-    /// made while initializing fields.
+    /// Record a struct literal (`Foo { a: 1, ..rest }`) as a `SiteKind::Call`
+    /// on the struct path (with `Access::Path` when qualified), then walk field
+    /// initializers and any struct-update base.
     ///
     /// Args:
-    /// - `x`: Struct literal including any update expression.
+    /// - `x`: Struct construction expression.
     fn visit_expr_struct(&mut self, x: &ast::ExprStruct) {
         self.site(x.span(), SiteKind::Call, &self.path(&x.path), vec![]);
         self.qualify(&x.path);
         visit::visit_expr_struct(self, x);
     }
-    /// Keep a path passed as a value visible to reverse lookups. Multi-segment
-    /// paths start in the type or module namespace.
+    /// Record a path used as a value (such as a function passed as a callback
+    /// or a UFCS associated item `<T as Trait>::item`) as `SiteKind::Reference`,
+    /// attaching any UFCS trait qualifier and `Access::Path` for multi-segment
+    /// paths.
     ///
     /// Args:
-    /// - `x`: Path expression, for example a function supplied as a callback.
+    /// - `x`: Path expression in value position.
     fn visit_expr_path(&mut self, x: &ast::ExprPath) {
         let expr = if let Some(qself) = &x.qself {
             let raw = self.ty(&qself.ty);
@@ -915,11 +1061,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         self.qualify(&x.path);
     }
-    /// Index field access and any nested uses in its base. The adapter currently
-    /// records even assignment targets as reads.
+    /// Record a field access (`s.field` or `tuple.0`) as `SiteKind::Read` and
+    /// visit its base expression. Note: this visitor does not track assignment
+    /// LHS context, so field writes (`s.field = v`) are also recorded as reads.
     ///
     /// Args:
-    /// - `x`: Named or numbered field access.
+    /// - `x`: Named or numbered field access expression.
     fn visit_expr_field(&mut self, x: &ast::ExprField) {
         self.site(
             x.span(),
@@ -929,11 +1076,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.visit_expr(&x.base);
     }
-    /// Make later uses of a local traceable to its declared type or initializer.
-    /// Keep uses in the initializer and the optional diverging branch.
+    /// Visit a `let` binding, walking the initializer and any `else` diverging
+    /// branch and binding the pattern via [`Collector::bind_pattern`] to `={value}`
+    /// (or `"?"` when uninitialized).
     ///
     /// Args:
-    /// - `x`: Local binding, possibly uninitialized or written with `let ... else`.
+    /// - `x`: Local `let` statement, optionally uninitialized or `let ... else`.
     fn visit_local(&mut self, x: &ast::Local) {
         if let Some(init) = &x.init {
             self.visit_expr(&init.expr);
@@ -945,11 +1093,13 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.bind_pattern(&x.pat, "?");
         }
     }
-    /// Bind the pattern to an iterable element only inside the loop. Body uses
-    /// remain the enclosing function's responsibility.
+    /// Visit a `for` loop: walk the iterable in the enclosing scope, then bind
+    /// the loop pattern to `={iter}#iter` inside a fresh `Scope::Local` so the
+    /// loop variable does not leak into sibling code while uses in the body
+    /// remain owned by `self.owner`.
     ///
     /// Args:
-    /// - `x`: Loop with a pattern, iterable and body.
+    /// - `x`: `for pat in expr { body }` expression.
     fn visit_expr_for_loop(&mut self, x: &ast::ExprForLoop) {
         self.visit_expr(&x.expr);
         let old = self.scope;
@@ -958,11 +1108,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_block(&x.body);
         self.scope = old;
     }
-    /// Prevent closure parameters from leaking into sibling expressions while
-    /// retaining the enclosing review owner. Unannotated inputs remain unknown.
+    /// Visit a closure inside a fresh `Scope::Local` (keeping `self.owner` at
+    /// the enclosing function) so closure parameters do not shadow sibling
+    /// code. Annotated parameters keep their explicit type via
+    /// [`Collector::bind_pattern`]; unannotated parameters bind to `"?"`.
     ///
     /// Args:
-    /// - `x`: Closure expression including parameters and body.
+    /// - `x`: Closure expression (`|args| body`).
     fn visit_expr_closure(&mut self, x: &ast::ExprClosure) {
         let old = self.scope;
         self.scope = self.f.local_scope(&self.name(""));
@@ -972,12 +1124,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.body);
         self.scope = old;
     }
-    /// Retain the operand of an await and the implicit IntoFuture and
-    /// Future operations it can trigger. The operand is still evaluated
-    /// once by the visitor, including calls that created the future.
+    /// Record `SiteKind::Implicit` sites for `<base>.into_future` and
+    /// `<base>.poll` on an `.await` expression, then visit `x.base` once so
+    /// calls constructing the future are also indexed.
     ///
     /// Args:
-    /// - `x`: Await expression, including its operand.
+    /// - `x`: `.await` expression.
     fn visit_expr_await(&mut self, x: &ast::ExprAwait) {
         let value = self.value(&x.base);
         for method in ["into_future", "poll"] {
@@ -986,14 +1138,22 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.base);
     }
 
-    /// Keep word hits inside unexpanded macro inputs for review. Walk
-    /// balanced token groups without interpreting the macro language.
-    /// Identifiers and literal words are candidates, including inside a
-    /// macro definition. A literal include path also names the source file
-    /// whose contents are embedded. A computed code include leaves a gap.
+    /// Index unexpanded macro invocations and `macro_rules!` definitions
+    /// without interpreting macro grammar.
+    ///
+    /// Recognizes `include!`, `include_str!`, and `include_bytes!` (bare or
+    /// prefixed with `std::`/`core::`): a single string-literal argument emits
+    /// `SiteKind::Include` with the macro name in `args`, while a non-literal
+    /// `include!` (which embeds computed Rust code) records a coverage gap
+    /// (computed `include_str!`/`include_bytes!` do not).
+    ///
+    /// Walks all token trees iteratively (avoiding recursion overflow on deeply
+    /// nested delimiters), emitting `SiteKind::Macro` for every identifier and
+    /// every identifier-like word inside literals (computing exact sub-literal
+    /// byte offsets from `self.src(span)`).
     ///
     /// Args:
-    /// - `node`: Invocation or definition in the current review unit.
+    /// - `node`: Macro invocation or `macro_rules!` body in the current unit.
     fn visit_macro(&mut self, node: &ast::Macro) {
         let name = path_name(&node.path);
         let builtin = name
@@ -1050,11 +1210,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Keep a literal as a possible textual reference only when its value contains
-    /// `::` or a dot and no whitespace. Ignore non-string literals.
+    /// Emit `SiteKind::NameInText` for whitespace-free string literals
+    /// containing `::` or `.` (normalizing `::` to `.`). Ignores non-string
+    /// literals and strings containing whitespace.
     ///
     /// Args:
-    /// - `x`: Literal in an expression position.
+    /// - `x`: Literal expression in the current unit.
     fn visit_expr_lit(&mut self, x: &ast::ExprLit) {
         if let ast::Lit::Str(l) = &x.lit {
             let text = l.value();

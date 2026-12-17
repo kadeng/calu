@@ -1,4 +1,8 @@
-"""TypeScript review scenarios. All projects live outside any application checkout."""
+"""TypeScript review scenarios using synthetic checkouts in temporary directories.
+
+Each test writes fixture files into a temporary directory and runs four local
+``codalu`` workers without compiling or executing TypeScript.
+"""
 
 from scenario import Scenario
 

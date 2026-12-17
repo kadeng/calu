@@ -32,7 +32,7 @@ class PackageExports(Scenario):
             self.assertEqual((gap["name"], gap["destination"]), ("facade.send", "missing.save"))
 
     def test_local_field_initializer(self):
-        """Assigning an imported value to a class field doesn't expose the import."""
+        """Imported class-field defaults and stdlib attributes on a module don't add gaps."""
         source = "import os\nfrom math import nan\nclass Reading:\n    value: float = nan"
         result = self.compare(
             {

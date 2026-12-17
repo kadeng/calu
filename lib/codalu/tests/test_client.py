@@ -1,4 +1,14 @@
-"""Exercise the optional client with a real standalone binary."""
+"""Exercise the optional Python client against a real standalone ``codalu`` binary.
+
+Each test creates a temporary checkout and spawns one or more local ``codalu``
+workers (from ``CODALU`` or ``target/release/codalu``; ``test_handles`` also
+runs ``codalu schema`` via ``subprocess``). The tracing tests execute small
+synthetic Python snippets in-process via ``exec()`` while profiling the calling
+thread with ``codalu.observations`` (``sys.setprofile``).
+
+Importing this module adds ``lib/codalu/python`` to ``sys.path`` and reads
+``CODALU``.
+"""
 
 import json
 import os
@@ -26,7 +36,12 @@ class ClientTests(unittest.TestCase):
         self.call = self.worker.call
 
     def test_trace(self):
-        """Compare independent test calls against the static impact answer."""
+        """Execute a synthetic module under ``observations`` and verify recall against ``impact``.
+
+        Runs the temporary ``app.py`` via ``exec()``, checks that the recorded
+        edge matches the static view, and verifies that a modified overlay view
+        reports the stale observation as missing.
+        """
         path = self.root / "app.py"
         source = "def save(): pass\ndef sync(): save()\n"
         path.write_text(source)
@@ -45,12 +60,13 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(list(codalu.missing_edges(self.worker, new, edges)), edges)
 
     def test_trace_needs_actual_review_or_a_witness(self):
-        """Trace a protocol call supplied by this test, outside the indexed project.
+        """Execute and trace a protocol call supplied outside the indexed project.
 
-        Without an oracle verdict, a structural match explains the call as
-        `covered` via a `potential` obligation. Once excluded by the oracle,
-        the call becomes `ruled_out` and fails the independent trace check;
-        an explicit indexed use overrides the exclusion and restores coverage.
+        Runs synthetic ``app.py`` via ``exec()`` under ``observations``. Without
+        an oracle verdict, a structural match explains the call as ``covered``
+        via a ``potential`` obligation. Once excluded by the oracle, the call
+        becomes ``ruled_out`` and fails the trace check; adding an explicit
+        indexed use overrides the exclusion and restores coverage.
         """
         path = self.root / "app.py"
         source = (
@@ -108,7 +124,10 @@ class ClientTests(unittest.TestCase):
         self.assertIsNone(codalu._trace_answer(dict(line=4), bad, set()))
 
     def test_trace_ignores_config_locations(self):
-        """A Hydra reference is useful for review but can't explain a Python call."""
+        """A Hydra YAML reference is useful for review but cannot explain a Python call.
+
+        Passes synthetic observation dicts without executing fixture code.
+        """
         (self.root / "app.py").write_text("def save(): pass\ndef run(): save()\n")
         (self.root / "task.yaml").write_text("task:\n  _target_: app.save\n")
         view = self.call("open", root=str(self.root))["view"]
@@ -117,7 +136,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(list(codalu.missing_edges(self.worker, view, [edge, wrong])), [wrong])
 
     def test_trace_expression_owners(self):
-        """Retain the actual call line in a generator and an escaped lambda."""
+        """Execute a generator and escaped lambda under ``observations`` and keep call lines."""
         path = self.root / "app.py"
         source = (
             "def save(): return 1\n"
@@ -142,7 +161,12 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
 
     def test_trace_convention(self):
-        """A live convention can explain len, but can't excuse a stale or unrelated edge."""
+        """Execute ``len()`` under ``observations`` and check convention matching boundaries.
+
+        Verifies that a live ``__len__`` convention witness explains the call
+        without per-site entries, while stale views, unknown/unused targets,
+        and nonexistent callers still report as missing edges.
+        """
         path = self.root / "app.py"
         source = (
             "class Buffer:\n"
@@ -170,7 +194,7 @@ class ClientTests(unittest.TestCase):
         self.assertCountEqual(list(codalu.missing_edges(self.worker, view, wrong)), wrong)
 
     def test_lost_worker(self):
-        """Never convert a stopped worker to an empty list of callers."""
+        """Kill the child process and ensure ``call_or_gap`` never reports zero sites."""
         self.worker.child.kill()
         self.worker.child.wait()
         result = self.worker.call_or_gap("impact", view="lost", targets=["app.save"])
@@ -256,7 +280,12 @@ class ClientTests(unittest.TestCase):
         self.assertTrue(any("wildcard" in g["cause"] for g in project["coverage_gaps"]))
 
     def test_handles(self):
-        """Release one reference at a time and recover from invalid requests."""
+        """Check ``codalu schema``, handle reference counting, and path-traversal rejection.
+
+        Runs ``codalu schema`` as a subprocess, acquires and releases the same
+        view ID twice, and verifies that a rejected ``../outer.py`` overlay
+        leaves the existing view usable until its final release.
+        """
         schema = json.loads(subprocess.check_output([BINARY, "schema"]))
         self.assertEqual(schema["title"], "Request")
         view = self.call("open", root=str(self.root))["view"]

@@ -501,7 +501,7 @@ def render(value: int):
             )
 
     def test_functor_protocol_structural_match(self):
-        """A callable class matching a named Protocol gets a potential match."""
+        """A callable class matching a named Protocol stays covered even without a hand-over."""
         files = {
             "app.py": """from typing import Any, Protocol
 class Check(Protocol):
@@ -880,7 +880,7 @@ def keep(n: int): return accept(Positive(), n)
         self.assertIn("app.keep", result.answers(target, kind="select"))
 
     def test_different_keyword_does_not_supply_a_callback(self):
-        """A different keyword stays potential until passed to the protocol slot."""
+        """Passing a class to an unrelated keyword leaves the obligation potential until bound."""
         files = {
             "engine.py": """from typing import Protocol
 class Render(Protocol):

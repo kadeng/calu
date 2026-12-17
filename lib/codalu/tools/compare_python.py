@@ -19,14 +19,18 @@ from pathlib import Path
 
 
 def reference(path: Path) -> tuple[bool, str]:
-    """Parse one file with CPython's parser.
+    """Parse one file with CPython's parser without executing it.
+
+    Suppresses Python syntax and deprecation warnings while parsing.
 
     Args:
-        path: The file to parse.
+        path: The file to read and parse.
 
     Returns:
-        Whether CPython accepts the file, and the reason if it does not. A file that
-        CPython cannot decode or that exhausts its parser counts as not accepted.
+        A ``(accepted, reason)`` pair: whether CPython accepts the file, and a
+        short error description if it does not. Files that cannot be read,
+        decoded, or parsed without exhausting recursion or memory count as not
+        accepted.
     """
     try:
         data = path.read_bytes()
@@ -44,15 +48,23 @@ def reference(path: Path) -> tuple[bool, str]:
 
 
 def main(arguments: list[str]) -> int:
-    """Print the comparison for the records of one ``codalu parse-check`` run.
+    """Print the parser comparison for the records of one ``codalu parse-check`` run.
+
+    Reads the JSON-lines file and every Python file referenced in it, parses
+    each with CPython's ``ast.parse``, and prints aggregate outcome counts plus
+    up to ``LIMIT`` disagreements of each kind to stdout.
 
     Args:
-        arguments: The command line without the program name: the path of the JSON lines
-            file, and optionally the number of disagreements to print per kind (default
-            40).
+        arguments: The command line without the program name: the path of the
+            JSON lines file, and optionally the number of disagreements to
+            print per kind (default 40).
 
     Returns:
         The exit code: 0 after a comparison, 2 for a wrong command line.
+
+    Raises:
+        ValueError: The optional limit wasn't an integer or a record wasn't valid JSON.
+        OSError: Reading the records file failed.
     """
     if not 1 <= len(arguments) <= 2:
         print("usage: compare_python.py RECORDS.jsonl [LIMIT]", file=sys.stderr)
@@ -71,6 +83,7 @@ def main(arguments: list[str]) -> int:
             if record["language"] != "python":
                 continue
             outcomes[record["outcome"]] += 1
+            # "unsupported" still means Codalu parsed the syntax without syntax errors.
             accepted_here = record["outcome"] in ("clean", "unsupported")
             accepted_there, reason = reference(Path(record["path"]))
             first = record["problems"][0] if record["problems"] else {"line": 0, "message": ""}

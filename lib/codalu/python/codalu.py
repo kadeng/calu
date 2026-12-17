@@ -1,13 +1,25 @@
-"""Look up code through one local codalu process using only the standard library.
+"""Zero-dependency Python client and trace validator for a local ``codalu`` worker.
 
-A view handle belongs to the worker that issued it. Keep the previous view
-until you've compared it with the edit and release each handle once.
-If the process dies, reopen the checkout and reconstruct any old contents
-you need. An empty answer from a healthy worker is different from a failure.
+Codalu indexes source trees into immutable snapshots called *views* so a code
+reviewer can compare callers and contracts before and after an edit. ``Worker``
+manages one ``codalu serve`` subprocess over newline-delimited JSON-RPC 2.0:
 
-The worker reads configured source and dependency trees and writes no files.
-The optional observations context profiles the calling thread while your own
-test runs. Importing this module starts no process or profiler.
+- A view handle belongs to the worker process that issued it. Keep the previous
+  view open until you finish comparing it with the edit, and release each
+  acquired handle once.
+- If the worker dies or times out, discard its handles, start a new ``Worker``,
+  reopen the checkout, and reconstruct any earlier contents via overlays. Never
+  treat a worker failure as "zero callers found" (see ``Worker.call_or_gap``).
+- The worker reads configured source and dependency trees and writes no files.
+
+This module also provides ``conflict_unit`` (attributing a broken protocol or
+inheritance obligation to a single changed unit) and an optional trace-checking
+workflow (``observations``, ``compare_observations``, ``missing_edges``) that
+profiles Python calls in the calling thread via ``sys.setprofile`` and checks
+whether static ``impact`` queries account for them. While filtering Python 3.14+
+synthetic ``__annotate__`` frames, ``observations`` reads and parses visited
+source files with ``ast.parse``. Importing this module starts no process or
+profiler.
 """
 
 import ast
@@ -64,7 +76,8 @@ class Worker:
     def __exit__(self, *exc):
         """Close the pipes, wait up to five seconds, then kill and reap a stalled worker.
 
-        Any exception from the context body continues to the caller after cleanup.
+        Does not suppress exceptions from the context body, though a cleanup
+        failure (TimeoutExpired or OSError) will replace any body exception.
 
         Args:
             exc: Exception type, exception and traceback from the context manager.
@@ -74,6 +87,7 @@ class Worker:
             OSError: Closing a pipe or stopping the worker failed.
         """
         try:
+            # The child may have already exited (for example after a timeout kill).
             with suppress(BrokenPipeError):
                 self.child.stdin.close()
             self.child.wait(timeout=5)
@@ -104,6 +118,7 @@ class Worker:
             TypeError: An argument couldn't be encoded as JSON.
             OSError: The worker's pipes failed.
         """
+        # Killing the child closes its stdout, unblocking readline() as EOF.
         timer = Timer(self.request_seconds, self.child.kill)
         timer.start()
         try:
@@ -113,18 +128,22 @@ class Worker:
             timer.join()
 
     def call_or_gap(self, method, **params):
-        """Preserve a failed lookup as a coverage gap a review client can act on.
+        """Send one worker request, turning transport or worker failures into a coverage gap.
 
-        This has the same effects as call. If the worker died, start a new one
-        and reopen the checkout before using any further handles.
+        Sends a synchronous JSON-RPC request subject to request_seconds (killing
+        the worker on timeout) and acquires or releases handles according to
+        method. Catches OSError, RuntimeError and ValueError so a dead worker or
+        rejected request is never mistaken for an empty list of callers. If the
+        worker died, start a new one and reopen the checkout before using any
+        further handles.
 
         Args:
             method: Worker method name.
             params: JSON-compatible keyword arguments for that method.
 
         Returns:
-            The normal result, or just coverage_gaps with scope worker on a failed
-            exchange. A failure never yields an empty list of sites.
+            The normal result, or a dict with only coverage_gaps (scope worker)
+            on a failed exchange. A failure never yields an empty list of sites.
 
         Raises:
             TypeError: A parameter couldn't be encoded as JSON.
@@ -174,30 +193,40 @@ class Worker:
 
 
 def conflict_unit(changes, obligation):
-    """Find one place to report a confirmed conflict after a single edit.
+    """Identify the single changed unit responsible for a broken obligation.
 
-    The reviewer decides whether the agreement broke. Pass the change that
-    introduced the conflict, even if an unrelated edit happened later.
-    A changed implementation or declaration can break an existing agreement.
-    The first use can also establish a requirement neither endpoint used to
-    have. An extra use of an existing agreement doesn't move a finding there.
+    When a reviewer confirms that an implementation and its declared contract
+    disagree, they want to report one finding on the edit that broke it rather
+    than flagging every call site. Editing either endpoint (the implementation
+    or the declaration) can break an existing obligation; if this edit *newly*
+    established the obligation, the class that added inheritance, the hand-over
+    site, or the callee whose parameter type was tightened can also be to blame.
+    Adding another use of an already-bound obligation never shifts attribution.
+
+    Pass the ``changes`` diff for the edit under review, even if unrelated edits
+    landed later.
 
     Args:
-        changes: The worker's changes reply for the edit under review.
-        obligation: One current impact obligation, or a row of added_obligations.
+        changes: The worker's ``changes`` reply for the edit under review.
+        obligation: One current ``impact`` obligation, or a row of
+            ``changes["added_obligations"]``.
 
     Returns:
-        A single changed unit ID if the evidence identifies one candidate.
-        None means keep one finding on the agreement and check the edit
-        history. Two snapshots can't order changes within a batch.
+        A single changed unit ID when the diff narrows attribution to exactly
+        one candidate. Returns None when zero or multiple candidates changed
+        together (two snapshots cannot establish edit order within a batch;
+        keep one finding on the agreement and inspect edit history).
 
     Raises:
-        ValueError: The evidence belongs to a different view.
+        ValueError: The obligation belongs to a different view than ``changes``.
     """
+    # Rows from added_obligations omit "view" because they belong to changes["view"].
     if obligation.get("view", changes["view"]) != changes["view"]:
         raise ValueError("obligation belongs to a different view")
     endpoints = ("implementation", "declaration")
     candidates = {obligation[key] for key in endpoints}
+    # Only blame witness sites when this edit newly established the obligation;
+    # adding an extra use of an already-bound agreement must not move a finding.
     if any(
         all(added[key] == obligation[key] for key in endpoints)
         for added in changes["added_obligations"]
@@ -207,38 +236,52 @@ def conflict_unit(changes, obligation):
                 candidates.add(witness["class"])
             elif witness["kind"] == "hand_over":
                 location = witness["location"]
+                # Prefer on_definition for decorators/defaults evaluated at import time.
                 candidates.add(location.get("on_definition", location["owner"]))
+                # Include the callee in case its parameter type was tightened to the protocol.
                 if "callee" in location:
                     candidates.add(location["callee"])
     candidates.intersection_update(unit["id"] for unit in changes["units"])
+    # Return a single unit only when attribution is unambiguous; if zero or multiple
+    # candidate units changed together, two snapshots cannot determine edit order.
     return candidates.pop() if len(candidates) == 1 else None
 
 
 @contextmanager
 def observations(root, view, source_roots=()):
-    """Trace test calls in this thread for later comparison with one snapshot.
+    """Record Python call edges in this thread for recall checks against a view.
 
-    Install a profile callback for the duration of the context. Ignore
-    external frames when choosing the nearest project caller. Include calls
-    made while loading a module, such as decorators and defaults. Attribute a
-    lambda or comprehension to its enclosing definition, keeping the line
-    inside the expression. Remove the callback on exit. No arguments or
-    locals are saved. Callers run their own tests and must ensure they
-    match the named view.
+    Use this context manager around a test run to collect the actual caller ->
+    callee edges executed in the calling thread, then pass the resulting list
+    to ``compare_observations`` or ``missing_edges`` to verify that Codalu's
+    static ``impact`` index accounts for them.
+
+    Installs a ``sys.setprofile`` callback on the calling thread and clears it
+    to ``None`` on exit. External frames are skipped when finding the nearest
+    project caller. Calls made while loading a module (decorators, defaults,
+    class-body expressions) are attributed to the enclosing module or function,
+    and lambdas/comprehensions are attributed to their lexical owner while
+    preserving the call line inside the expression. When encountering frames
+    named ``__annotate__``, this helper reads and parses the source file with
+    ``ast.parse`` to distinguish Python 3.14+ (PEP 649) compiler-generated
+    frames from user-written ``def __annotate__`` definitions. No runtime
+    arguments or locals are captured. Callers execute their own tests and must
+    ensure the loaded code matches ``view``.
 
     Args:
         root: Checkout directory used to identify project frames.
-        view: Worker ID for the contents under test, copied onto each observation.
-        source_roots: Relative import roots, longest prefix first. With none,
-            module names are relative to the checkout.
+        view: Worker view ID for the code under test, copied onto each record.
+        source_roots: Relative import roots under ``root``; matched longest
+            prefix first. When empty, module names are relative to ``root``.
 
     Yields:
-        A live list of distinct caller, target and one-based line records.
-        When available, include the instruction's end_line and zero-based
-        UTF-8 byte columns (column to end_column, exclusive).
+        A live list of distinct observation dicts with ``view``, ``owner``,
+        ``target``, and 1-based ``line``. On CPython, when instruction ranges
+        are available, records also include ``end_line`` and 0-based UTF-8 byte
+        columns (``column`` to ``end_column``, exclusive).
 
     Raises:
-        RuntimeError: Another profiler is active on this thread.
+        RuntimeError: Another profiler is already active on this thread.
     """
     root = Path(root).resolve()
     prefixes = sorted(map(Path, source_roots), key=lambda p: len(p.parts), reverse=True)
@@ -308,11 +351,12 @@ def observations(root, view, source_roots=()):
         Returns:
             Qualified project ID, or None for external and unnamed frames.
         """
+        # Functions, lambdas and comprehensions set CO_NEWLOCALS; modules and class
+        # bodies do not. Returning None for class bodies lets the caller walk up to
+        # the enclosing module or function, matching Codalu's load-time attribution.
         if not code.co_flags & CO_NEWLOCALS:
             if caller and code.co_name == "<module>":
                 return module_name(code.co_filename)
-            # Class bodies execute at module load time; Codalu attributes
-            # decorators and class defaults to the enclosing module or function.
             return None
         if (
             code.co_name == "__annotate__"
@@ -322,6 +366,8 @@ def observations(root, view, source_roots=()):
             return None
         name = code.co_qualname.replace(".<locals>.", ".")
         if code.co_name.startswith("<"):
+            # Attribute anonymous frames (<lambda>, comprehensions) to their lexical
+            # owner when walking callers; skip them as targets or when module-scoped.
             if not caller or ".<" not in name:
                 return None
             name = name.partition(".<")[0]
@@ -360,6 +406,8 @@ def observations(root, view, source_roots=()):
         if caller:
             line, last, column, end = caller.f_lineno, None, None, None
             if sys.implementation.name == "cpython" and caller.f_lasti >= 0:
+                # CPython bytecode uses fixed 2-byte wordcode units, so f_lasti // 2
+                # indexes the matching PEP 657 entry in code.co_positions().
                 ranges = positions(caller.f_code)
                 index = caller.f_lasti // 2
                 if index < len(ranges) and None not in ranges[index]:
@@ -417,10 +465,12 @@ def _trace_answer(row, sites, declarations):
                 and start <= (s["line"], s["column"])
                 and (s["end_line"], s["end_column"]) <= stop
             ]
+            # Prefer exact full span, then same-end (await), same-start, then nested callbacks.
             exact = [s for s in exact if s in same_end] or same_end or exact or callbacks
         # The decorator's source range includes @, but its execution may
         # point just after @. Context managers can point to the with keyword.
         candidates = exact or [s for s in candidates if s["kind"] in {"implicit", "decorate"}]
+    # Any exclusion at the observed location fails the check conservatively.
     if any(s["answer"] == "ruled_out" for s in candidates):
         return None
     answers = {
@@ -433,29 +483,38 @@ def _trace_answer(row, sites, declarations):
 
 
 def compare_observations(worker, view, rows):
-    """Check a trace against independent static answers in the same view.
+    """Compare recorded runtime calls against independent static ``impact`` answers.
 
-    Query once per distinct target, sending no observations. Callers must
-    restrict their sample to the indexed scope and check gaps separately.
-    An ordinary call needs a matching caller and position. Count unknown
-    calls only when the owner would be reviewed. A covered call needs its
-    declaration's live obligation. Convention methods such as __len__
-    have no call sites by design. Check their explicit convention witness
-    and that the caller exists in this view, then count them separately.
+    Queries the worker's ``impact`` endpoint per distinct target (and, on a
+    miss, numbered ``#2``..``#5`` siblings for Python ``@property`` accessors
+    or conditional definitions that share a ``co_qualname``). Runtime
+    observations are never sent to the worker, keeping the recall check
+    independent of the index.
+
+    Callers should restrict ``rows`` to the indexed scope and check coverage
+    gaps separately. An ordinary call requires a matching caller and position:
+    ``unknown`` sites count only when ``review`` is True, and ``covered`` sites
+    require a live witnessed obligation on their declaration. Language
+    convention methods such as ``__len__`` deliberately omit per-site entries;
+    they match as ``"convention"`` when a convention witness exists and a
+    ``unit`` query confirms the caller exists in ``view``.
 
     Args:
-        worker: Running worker that owns the view.
+        worker: Running worker that owns ``view``.
         view: ID of the snapshot under test.
-        rows: Observations with view, owner, target, line and optional range.
+        rows: Observations with ``view``, ``owner``, ``target``, ``line``, and
+            optional column/end range fields.
 
     Yields:
-        Pairs of (observation, match) grouped by target. A match is
-        reaches, covered, unknown or convention. None means unexplained,
-        including a stale view, missing target or excluded caller.
+        Pairs of ``(observation, match)`` grouped in sorted target order.
+        ``match`` is ``"reaches"``, ``"covered"``, ``"unknown"``, or
+        ``"convention"``. ``None`` means unexplained, including a stale view,
+        missing target, or a ``ruled_out`` exclusion at the call position.
 
     Raises:
         RuntimeError: The worker stopped or timed out.
         OSError: Communication with the worker failed.
+        TypeError: A view or target value couldn't be encoded as JSON.
     """
     by_target = defaultdict(list)
     for row in rows:
@@ -519,6 +578,8 @@ def compare_observations(worker, view, rows):
                     if match is not None:
                         break
             if convention and not sites:
+                # Confirm the caller is an indexed unit in this view before
+                # crediting a convention obligation without per-site evidence.
                 if owner not in known_owners:
                     try:
                         worker.call("unit", view=view, target=owner)
@@ -534,6 +595,9 @@ def compare_observations(worker, view, rows):
 def missing_edges(worker, view, rows):
     """Find observed calls the static answers fail to account for.
 
+    Queries the worker via compare_observations (impact, plus unit lookups for
+    convention methods) without sending runtime observations.
+
     Args:
         worker: Running worker that owns the view.
         view: View ID the test ran against.
@@ -541,11 +605,11 @@ def missing_edges(worker, view, rows):
 
     Yields:
         Each original observation that compare_observations couldn't match.
-        No observations are sent to the worker.
 
     Raises:
         RuntimeError: The worker stopped or timed out.
         OSError: Communication with the worker failed.
+        TypeError: A view or target value couldn't be encoded as JSON.
     """
     for row, match in compare_observations(worker, view, rows):
         if match is None:

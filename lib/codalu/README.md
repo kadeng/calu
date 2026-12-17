@@ -1,9 +1,9 @@
-# Fast code lookups for calu
+# Fast code lookups for Calu
 
-Codalu is a fast, standalone indexing core for Python, TypeScript, JavaScript,
-and Rust. Its primary job is answering **"what calls this?"** (`impact`) —
-finding every unchanged caller, alias, re-export, or config reference that could
-rely on a changed function, method, or class. Alongside caller lookup, it also
+Codalu is a standalone indexing core for Python, TypeScript, JavaScript, and
+Rust. Its main job is answering **"what calls this?"** (`impact`) — finding
+every unchanged caller, alias, re-export, or config reference that could rely
+on a changed function, method, or class. Alongside caller lookup, it also
 provides:
 
 - **Signature and documentation lookup** (`callees`, `unit`, `outline`) so a
@@ -19,27 +19,28 @@ provides:
 - **Change-surface diffing** (`changes`) across two immutable views so the
   caller knows which definitions, obligations, and bindings actually changed.
 
-**Why speed is a primary motivator.** In theory, an LLM armed with full-text
-search (`grep`/`ripgrep`) could answer all of these questions without an index.
-In practice, doing that on every edit is far too slow and token-expensive for
-near-realtime code honesty checking. Codalu keeps an in-memory index in a single
-Rust binary so cold opens finish in fractions of a second (around 0.4 s on Calu,
-~3 s on a 1,500-file / 35,000-unit polyglot Python + Rust repo), incremental
-single-file edits take ~1–11 ms, and `impact` / `callees` queries typically
-answer in milliseconds. Codalu stays a fast, config-driven core; the host
+**Why build an index instead of grepping?** In theory, an LLM armed with
+full-text search (`grep`/`ripgrep`) could answer all of these questions without
+an index. In practice, doing that on every edit is too slow and token-expensive
+for near-realtime code honesty checking. Codalu keeps an in-memory index in a
+single Rust binary so cold opens finish in fractions of a second (around 0.4 s
+on Calu, ~3 s on a 1,500-file / 35,000-unit polyglot Python + Rust repo),
+incremental single-file edits take ~1–11 ms, and `impact` / `callees` queries
+typically answer in milliseconds. Codalu stays a config-driven core; the host
 application (Calu) supplies project layout, excluded worktrees or ignored
 directories, and cached protocol verdicts.
 
-We're building Codalu as part of Calu, a tool that supervises Claude Code.
+We're building Codalu as part of Calu, which supervises Claude Code sessions.
 One of Calu's checks is **code honesty**: can you tell from a function's name
 and documentation what it does? Suppose `backup()` calls `storage.save()` and
 promises that your data stays on this machine. Someone changes `save()` to send
-a copy to a server and updates its docstring. The diff looks fine, but the
-promise in `backup()` is now false. To catch this in near-realtime, Calu asks
-Codalu for the callers of `save()` (including `backup()`), inspects their
-callees' promises, and checks any affected protocol or inheritance obligations.
+a copy to a server and updates its docstring. The diff looks fine in isolation,
+but the promise in `backup()` is now false. To catch this in near-realtime,
+Calu asks Codalu for the callers of `save()` (including `backup()`), inspects
+their callees' promises, and checks any affected protocol or inheritance
+obligations.
 
-You can use Codalu independently of Calu. While we continue measuring edge
+You can use Codalu on its own without Calu. While we continue measuring edge
 cases on live checkouts, Calu keeps its existing reference search for
 enforcement.
 
@@ -48,8 +49,9 @@ enforcement.
 - **To build and run the `codalu` binary:** Rust 1.98 or later and Cargo
   (`rustc --version`, `cargo --version`). The compiled binary is standalone and
   needs no Python, database, language server, or model account.
-- **Optional (Python wrapper & test suite):** Python 3.10+ (`python3`) if you
-  use [`python/codalu.py`](python/codalu.py) or run the scenario test suite.
+- **Optional (Python wrapper & test suite):** Python 3.11+ (`python3`) if you
+  use [`python/codalu.py`](python/codalu.py) or run the scenario test suite
+  (`observations()` uses CPython's `code.co_positions()`, added in 3.11).
 
 You can build directly from the `lib/codalu` directory (or copy this directory
 out of the Calu checkout):
@@ -73,24 +75,24 @@ Run your first query against the bundled example project:
 codalu impact examples/backup storage.save
 ```
 
-The [example project](examples/backup/app.py) has two files.
-[`storage.py`](examples/backup/storage.py) defines `save`. In `app.py`,
-the import gives it another name.
+The [example project](examples/backup/app.py) has two files:
+[`storage.py`](examples/backup/storage.py) defines `save`, and `app.py` imports
+it under an alias:
 
 ```python
 from storage import save as persist
 ```
 
-The command reads the files without running them. Look at `sites` in
-the JSON output. You'll find two uses of `storage.save`.
+Codalu reads the files without executing them. In the `sites` array of the JSON
+reply, you'll see two uses of `storage.save`:
 
 | Location | Owner | Kind | Explanation |
 | --- | --- | --- | --- |
-| `app.py` line 5 | `app` | `import` | The module gives `save` the name `persist`. A change could make the alias misleading. |
-| `app.py` line 18 | `app.backup` | `call` | The function calls `persist(destination, data)`. This is the caller we wanted. |
+| `app.py` line 5 | `app` | `import` | The module aliases `save` to `persist`; a behavior change could make that alias misleading. |
+| `app.py` line 18 | `app.backup` | `call` | `backup` calls `persist(destination, data)` — the caller we wanted. |
 
-You can follow the same call in the other direction. If you're reviewing
-`backup`, use `callees` to see the signature and documentation of `save`.
+You can follow the same call in reverse: if you're reviewing `backup`, run
+`callees` to inspect `save`'s signature and docstring directly.
 
 ```sh
 codalu query callees examples/backup '{"target":"app.backup"}'
@@ -98,47 +100,44 @@ codalu query callees examples/backup '{"target":"app.backup"}'
 
 ## Searching your own project
 
-Run `codalu impact ROOT TARGET` with the directory you want to search
-and the name of a definition. Names include the module. A shorter suffix
-works when it's unique. If you're unsure of the name, inspect the file
-with `outline`.
+Run `codalu impact ROOT TARGET` with the project directory and a definition's
+qualified name (including its module, or a shorter suffix when it's unique). If
+you're unsure of the exact name, inspect a file with `outline`:
 
 ```sh
 codalu query outline examples/backup '{"path":"storage.py"}'
 codalu stats examples/backup
 ```
 
-By default Codalu reads every supported file under the root, including
-hidden and ignored files. It skips `.git` and doesn't follow symlinks.
-A virtual environment, `node_modules`, `target/`, or a hidden subfolder holding
-additional git worktrees (such as `.worktrees/`) can easily dwarf or duplicate
-the active checkout. Pass `analysis` and `exclude` so Codalu indexes only the
-active tree (when embedded in Calu, Calu supplies these paths automatically).
-For a checkout with code in `src/` and tests in `tests/`, you can limit
-the search to those directories.
+By default, Codalu reads every supported file under the root — including hidden
+and gitignored files — skipping only `.git` and symlinks. Because a virtual
+environment, `node_modules`, `target/`, or a hidden worktree folder (such as
+`.worktrees/`) can dwarf or duplicate your active checkout, pass `analysis` and
+`exclude` to keep the index scoped to the active tree (Calu supplies these
+paths automatically when embedded). For example, if your code lives in `src/`
+and tests in `tests/`, you can resolve against both while reporting callers
+only in `tests/`:
 
 ```sh
 codalu query impact . '{"analysis":["src","tests"],"source_roots":["src"],"judgement":["tests"],"targets":["storage.save"]}'
 ```
 
-In this example `src/storage.py` supplies the definition `storage.save`.
-We read both directories for evidence (`analysis`), use `src` as an
-import root (`source_roots`) and report uses only in `tests` (`judgement`).
-Omit `judgement` to see callers in the application too. `exclude` removes
-paths from the analysis. Use the same settings for `outline` when looking
-up a name.
+Here `src/storage.py` defines `storage.save`: Codalu indexes both directories
+for evidence (`analysis`), treats `src` as an import root (`source_roots`), and
+restricts reported callers to `tests` (`judgement`). Omit `judgement` to see
+callers in application code too, use `exclude` to drop subtrees from analysis,
+and pass the same settings to `outline` when looking up a name.
 
 ## Reading an impact report
 
-Check `coverage_gaps` first. An unreadable file, a syntax error or a
-lookup that exhausted its work budget can leave a search incomplete. If
-you expected a caller and see an empty list, check the scope and the
-`limits` too. Files in unsupported languages need a separate search.
+Check `coverage_gaps` first: an unreadable file, a syntax error, or a lookup
+that hit its work budget can leave a search incomplete. If you expected a
+caller and got an empty list, check the configured scope and `limits` as well
+(files in unsupported languages need a separate search).
 
-A **site** is one place the code might use the target. Its `owner` is
-usually the function, method or module a reviewer would read. Several
-sites can belong to the same owner. The `reason` explains the answer at
-each site.
+A **site** is one place where code might use the target, and its `owner` is the
+function, method, or module a reviewer reads (several sites can share an owner).
+Each site carries an `answer` and a `reason` explaining how Codalu reached it:
 
 | Answer | Meaning |
 | --- | --- |
@@ -147,79 +146,79 @@ each site.
 | `unknown` | Codalu couldn't establish where the call goes. Check `review` and the reason. |
 | `ruled_out` | Codalu found evidence that this use refers to something else. Inspect the reason if you expected a match. |
 
-`review: true` asks you to read the owner. `review_owners` counts distinct
-owners across the query. Obligations, described below, are separate checks.
-The answer counts include every site, including those you can set aside.
+`review: true` flags an owner for inspection, and `review_owners` counts
+distinct owners flagged across the query (obligations, described below, are
+tracked separately). The `counts` map covers every site, including `covered`
+and `ruled_out` ones.
 
-Source locations include the path, a one-based line number and the file’s
-content hash. `column` counts UTF-8 bytes from zero on that line. `start`
-and `end` count bytes from the start of the decoded UTF-8 text, with `end`
-just past the use.
-Definitions that share a name, such as a getter and setter, can have
-suffixes like `#2`.
+Source locations include the checkout-relative path, a one-based line number,
+and the file's content hash. `column` counts UTF-8 bytes from zero on that
+line, while `start` and `end` are half-open UTF-8 byte offsets from the start
+of the decoded file. Definitions that share a name in one scope — such as a
+property getter and setter, or conditional definitions — get suffixes like
+`#2`.
 
 ## Finding possible calls and explaining away matches
 
-A full-text search for `get` finds both `config.get("encoding")` and
-`headers.get("Accept")`. If we changed `ParserConfig.get`, we'd like
-to explain away the second match as soon as we know `headers` is a
-dictionary with its own `get`.
+A full-text search for `get` turns up both `config.get("encoding")` and
+`headers.get("Accept")`. When `ParserConfig.get` changes, we want to rule out
+`headers.get(...)` as soon as we know `headers` is a dictionary with its own
+`get`.
 
-Codalu indexes names in source expressions so it can start with a broad
-search without reading every file again for each query. It follows aliases
-like `persist` and looks for language constructs that can call a method
-without spelling its name. Then it uses imports, assignments and type
-declarations to explain away matches. When the receiver type is missing,
-a call like `x.get(key)` usually stays `unknown`.
+To avoid re-reading every file on each query, Codalu indexes expression names
+up front, follows aliases like `persist`, and tracks syntax forms that invoke a
+method without spelling its name. It then uses imports, assignments, and type
+declarations to rule out unrelated matches. When receiver type evidence is
+missing, a call like `x.get(key)` stays `unknown`.
 
-In source that parses, a mention in a comment or a type annotation alone
-won't count as a call. For a broken file, Codalu falls back to word hits
-in the **current** text and reports a gap. The last successful parse could
-be missing the call you just added.
+In files that parse cleanly, mentions in comments or type annotations alone
+don't count as call sites. When a file has syntax errors, Codalu falls back to
+word hits in the **current** text and records a coverage gap — it never uses
+the last successful parse to rule out sites, because that older tree could miss
+the call you just added.
 
 ### Calls through a base class or interface
 
-Suppose `render(d: Drawable)` calls `d.draw()`. The author of `render`
-can rely on the promises in `Drawable.draw`. If the project passes a
-`Shape` to `render`, each kind of shape that can arrive there must keep
-those promises. We call the check of `Circle.draw` against `Drawable.draw`
-an **obligation**. Each place that establishes the relationship is a
-**witness**.
+Suppose `render(d: Drawable)` calls `d.draw()`, relying on the promises in
+`Drawable.draw`. If the project passes a `Shape` to `render`, every `Shape`
+subclass that can arrive there must keep those promises too. We call the check
+of `Circle.draw` against `Drawable.draw` an **obligation**, and each place that
+establishes the relationship a **witness**.
 
-If `Circle.draw` starts erasing a drawing it promised to preserve, even
-300 uses of shapes as drawables give us just one agreement to check.
-Report the conflict once on the edit that broke it. Cite a use that shows
-the problem. We can fix the implementation or stop passing incompatible
-shapes. An independent promise that every shape is drawable still holds.
+If `Circle.draw` starts erasing a canvas it promised to preserve, even 300 uses
+of shapes as drawables boil down to one broken agreement. You report that
+conflict once on the edit that broke it, citing a witness use, and resolve it
+either by fixing the implementation or by stopping the code from passing
+incompatible shapes (assuming no independent promise requires every shape to be
+drawable). Codalu reports the structural evidence; the reviewer decides whether
+the agreement still holds.
 
-The worker reports the evidence. The reviewer decides whether the
-agreement holds.
-
-- `check: "conformance"` means Codalu found a declared relationship (inheritance,
-  an inline `# codalu: implements Proto` comment, caller-supplied `declared_bindings`,
-  or a language convention). `check: "compatibility"` means code directly passes a
-  value into that role. `check: "potential"` means a class structurally matches a
-  named `Protocol` (method names and relaxed call signatures, plus attributes for
-  read-only `@property` requirements) and hasn't been confirmed or excluded yet.
+- `check: "conformance"` means Codalu found an explicit relationship
+  (inheritance, an inline `# codalu: implements Proto` or `// codalu: implements Proto`
+  comment, caller-supplied `declared_bindings`, or a language convention).
+  `check: "compatibility"` means code directly passes a value into that role.
+  `check: "potential"` means a class structurally matches a named `Protocol`
+  (method names and relaxed call signatures, plus attributes for read-only
+  `@property` requirements) and hasn't been confirmed or excluded yet.
 - Pass `declared_bindings` and `excluded_bindings` (`[{"provider": ..., "protocol": ...}]`)
-  to `open` or `view` to supply cached oracle verdicts. Pending matches appear in
-  `protocol_matches` on `bindings`, `impact`, and `changes`; if an edit breaks a
-  previously matching class, `changes` reports it in `protocol_unmatches`.
-- If a required method disappears, `implementation` can name the class
-  and `unresolved_member` the method. Check for a dynamically supplied
-  implementation before drawing a conclusion.
-- If the declaration leaves the changed behavior open, pass
-  `"selectors": true` to `impact` to find the code that chose this
-  implementation. For example, a sort function can call any comparator
-  it was given. The caller chose the one that logs every comparison.
+  to `open` or `view` to supply cached oracle verdicts. Pending matches appear
+  in `protocol_matches` on `bindings`, `impact`, and `changes`; if an edit
+  breaks a previously matching class, `changes` reports it in
+  `protocol_unmatches`.
+- If a required method disappears on a bound class, `implementation` names the
+  class and `unresolved_member` names the missing method (check whether the
+  method is supplied dynamically before concluding it's gone).
+- If the declaration leaves the changed behavior open — for instance, a sort
+  function that calls whatever comparator it's given — pass `"selectors": true`
+  to `impact` to find the code that chose that implementation.
 
-Every `unknown` site carries `review: true` so nothing gets silently dropped.
-A caller with many `unknown` sites can bulk-prefilter them with a few lines of
+Every `unknown` site carries `review: true` so nothing gets silently dropped; a
+caller with many `unknown` sites can bulk-prefilter them with a few lines of
 context before running full honesty reviews.
 
-Codalu doesn't interpret prose. If a docstring promises that every
-`Shape` works as a `Drawable`, a reviewer should check that promise.
-A test can also make the relationship visible to Codalu.
+Because Codalu doesn't interpret prose, a docstring promising that every `Shape`
+works as a `Drawable` still needs a human or LLM reviewer. Writing a typed test
+also makes the relationship visible to Codalu:
 
 ```python
 def test_shape_preserves_drawing() -> None:
@@ -229,9 +228,9 @@ def test_shape_preserves_drawing() -> None:
     assert canvas == ["previous", "circle"]
 ```
 
-The `Shape` annotation gives Codalu a reason to check the whole family.
-The test itself exercises only `Circle`. Add cases for the other shapes
-you rely on.
+Annotating `shape: Shape` gives Codalu a witness for the whole `Shape` family
+even though the test only executes `Circle`, so add test cases for any other
+shapes you rely on.
 
 ## Language and library support
 
@@ -253,54 +252,50 @@ module-level `__getattr__` (PEP 562) reaches that hook. For operations such as
 `len(x)`, iteration and `copy.copy(x)`, look in `bindings` for the obligation to
 the Python convention. These checks don't list every use individually.
 
-**PyTorch.** If `model` is a known `torch.nn.Module` subclass,
-`model(batch)` can reach `forward`. An override of `__call__` can change
-the route. A call to `register_forward_hook` tells you which callback
-was registered. It doesn't tell you which hooks are still installed when
-a particular batch runs.
+**PyTorch.** If `model` is a known `torch.nn.Module` subclass, `model(batch)`
+can reach `forward`, unless an override of `__call__` changes the route. A call
+to `register_forward_hook` records which callback was registered, though it
+can't tell you which hooks are still installed when a particular batch runs.
 
-**PyO3.** A Rust `#[pyclass(name = "Model")]` on `PyModel` gives
-Python clients a name to call, such as `native.Model()`. Codalu looks
-for that name in Python and Hydra/YAML `_target_` configs when the class,
-its `#[new]` constructor, or its `__call__` operation changes — even
-when `#[pyclass]` and `#[pymethods]` live in different Rust modules. It
-also reads names on `#[pyfunction]` and `#[pymethods]`, follows Python
-import aliases and separates getter reads from setter writes. Inspect
-`python_exports` in the Rust file's `outline`. Matches stay `unknown`
-because a name doesn't prove which extension Python loaded or what it
-registered.
+**PyO3.** A Rust `#[pyclass(name = "Model")]` on `PyModel` gives Python clients
+a different name to call, such as `native.Model()`. Codalu looks for that
+exported name in Python and Hydra/YAML `_target_` configs when the class, its
+`#[new]` constructor, or its `__call__` operation changes — even when
+`#[pyclass]` and `#[pymethods]` live in different Rust modules. It also reads
+names on `#[pyfunction]` and `#[pymethods]`, follows Python import aliases, and
+separates getter reads from setter writes. Inspect `python_exports` in the Rust
+file's `outline` to see what Codalu extracted; matches stay `unknown` because
+source alone can't prove which extension Python loaded or registered.
 
-### Rust traits, macros and attributes
+### Rust traits, macros, and attributes
 
 A text search for `fmt` won't find `println!("{key}")`. For an explicit
 `impl Display for Key`, look under `bindings` for the obligation to
-`std.fmt.Display.fmt`. A `Debug` implementation on the same type
-gets a separate entry. The same rule applies to common operators,
-iteration, copying, and `Drop`. For `Default`, `From`, `TryFrom`, `FromStr`,
-and `Future::poll` (which construct or convert values or can do arbitrary work),
-Codalu reports the standard-library obligation **and** still looks up explicit
-callers such as `Config::default()`, `Page::from(n)`, `Config::from_str(s)`,
-and `job.await`.
+`std.fmt.Display.fmt` (`Debug` on the same type gets its own entry). The same
+convention rule covers common operators, iteration, copying, and `Drop`. For
+`Default`, `From`, `TryFrom`, `FromStr`, and `Future::poll` — which construct
+or convert values or can do arbitrary work — Codalu reports the standard-library
+obligation **and** still looks up explicit callers such as `Config::default()`,
+`Page::from(n)`, `Config::from_str(s)`, and `job.await`.
 
-Look for these cases in `impact`.
+`impact` also catches three Rust-specific patterns:
 
-- A field marked `#[serde(deserialize_with = "decimal_text")]` can call
-  `decimal_text`. Codalu reports a possible macro use owned by the
-  enclosing struct or enum. It also recognizes Serde's `default`,
-  `serialize_with`, `skip_serializing_if` and `with` paths.
-- A literal `#[path = "../helpers.rs"] mod support;` can redirect
-  `support::read()` to a file named `helpers.rs`. The file needs to be
-  in the indexed roots. A missing file gives a coverage gap.
-- `include_bytes!("parser.rs")` can depend on every byte of the file.
-  The site is an `include`, marked `unknown`. Codalu recognizes literal
-  paths in `include!`, `include_str!` and `include_bytes!`. A computed
-  `include!` path gives a gap because the generated source could contain
-  more callers.
+- **Serde callbacks:** A field marked `#[serde(deserialize_with = "decimal_text")]`
+  can call `decimal_text`, so Codalu reports a `macro` site owned by the
+  enclosing struct or enum. It recognizes Serde's `default`, `serialize_with`,
+  `deserialize_with`, `skip_serializing_if`, and `with` paths.
+- **Explicit `#[path]` modules:** A literal `#[path = "../helpers.rs"] mod support;`
+  redirects `support::read()` to `helpers.rs` as long as that file is in the
+  indexed roots (otherwise Codalu records a coverage gap).
+- **File includes:** `include_bytes!("parser.rs")` can depend on every byte of
+  the file, producing an `include` site marked `unknown`. Codalu recognizes
+  literal paths in `include!`, `include_str!`, and `include_bytes!`; a computed
+  `include!` path records a gap because the generated source could hide callers.
 
 ### Configuration files
 
-Hydra can select a Python class from a YAML file. In this example, the
-application may never import `ParserConfig` directly.
+Hydra can select a Python class from YAML even when no Python file imports
+`ParserConfig` directly:
 
 ```yaml
 parser:
@@ -308,48 +303,45 @@ parser:
   encoding: utf-8
 ```
 
-The answer includes `parser._target_` and the argument name `encoding`.
-Codalu flags unresolved interpolations. It doesn't run Hydra or compose
-OmegaConf configurations.
+The answer includes `parser._target_` and the argument name `encoding`, and
+flags unresolved interpolations (without running Hydra or composing OmegaConf
+files).
 
-In YAML, JSON and XML, `com.codalu.ParserConfig.get` can match a project
-definition in an ordinary key or value, even outside `_target_`. A bare
-`get` in an ordinary field is ignored. By default, `config_names` is
-`"lookups"`, so a short name in an explicit lookup slot such as
-`_target_: get` is still a candidate. Set `"config_names": "qualified"`
-in `open` to skip those short names too. Python's `getattr(obj, "get")`
-still counts in either mode.
+In YAML, JSON, and XML, a qualified name like `com.codalu.ParserConfig.get`
+matches a project definition in any key or value, even outside `_target_`, while
+a bare `get` in an ordinary field is ignored. By default `config_names` is
+`"lookups"`, so a short name in an explicit lookup slot such as `_target_: get`
+still counts as a candidate; set `"config_names": "qualified"` in `open` to
+skip those short names too (Python's `getattr(obj, "get")` still counts in
+either mode).
 
-An absolute source path or a path relative to the checkout or config
-directory gives a `source_path` site. Its answer is `unknown`. A path can
-identify a file without saying which function it uses. Codalu compares
-paths with files already in the index and never follows a config path
-to read another file.
+An absolute source path or a path relative to the checkout or config directory
+produces an `unknown` `source_path` site because a file path alone doesn't say
+which function is used. Codalu only matches paths against files already in the
+index and never follows a config path to read files outside it.
 
 ## Comparing two versions
 
-A caller can change meaning without a single edit to its file. Suppose
-`mylib/__init__.py` changes one line.
+A caller can change behavior without a single edit to its own file. Suppose
+`mylib/__init__.py` swaps one line:
 
 ```diff
 -from .local import save
 +from .remote import save
 ```
 
-The client still imports `mylib.save`. The new index tells you which
-calls reach the remote implementation. To see which calls used to reach
-the local one, you also need the old index. The worker keeps immutable snapshots called
-**views**. Compare two views with `changes` and look in `bindings` for
-both destinations. Ask `impact` about both to see which callers relied on
-each one.
+Clients still import `mylib.save`. The new index tells you which calls now reach
+the remote implementation, while the old index tells you which ones used to
+reach the local one. That's why the worker keeps immutable snapshots called
+**views**: compare two views with `changes`, inspect `bindings` for both
+destinations, and query `impact` on both to see which callers relied on each.
 
-For repeated queries, run `codalu serve`. It accepts one JSON-RPC 2.0
-request per line on stdin and writes replies to stdout. The optional
-Python client starts this process for you. Here's a complete example
-using Python 3.11 or later and the standard library.
+For repeated queries, run `codalu serve` — it accepts one JSON-RPC 2.0 request
+per line on stdin and writes replies to stdout. The optional Python client
+manages this subprocess for you using only the standard library (Python 3.11+).
 
-We'll delete `storage.py` from the example project in memory and look
-for calls that used to reach `save`.
+In this example, we delete `storage.py` in memory without touching disk and
+check which callers used to reach `save`:
 
 ```sh
 PYTHONPATH=python python3 - <<'PY'
@@ -368,39 +360,57 @@ with Worker() as worker:
 PY
 ```
 
-The candidates include `storage.save`. Before the deletion, the import
-and the call both reach it. Afterwards, `app.py` still refers to `save`,
-but the worker can no longer find the definition. Both sites come back
-as `unknown`. The actual file is still on disk.
+`changes["candidates"]` includes `storage.save`. Before the deletion, both the
+import and the call reach it; afterwards, `app.py` still refers to `save` but
+the definition is gone, so both sites come back as `unknown` (while the file on
+disk stays untouched).
 
-In `files`, a string replaces a file's contents and `null` removes it.
-Omit `files` to refresh from disk. If another edit arrives while you're
-reviewing, compare the latest view with the **last one you finished
-reviewing**. Otherwise you can lose a change from the first edit.
+In `files`, a string replaces a file's contents in memory and `null` removes it;
+omit `files` to refresh from disk. If another edit arrives while you're still
+reviewing, compare the latest view against the **last one you finished
+reviewing** so you don't drop changes from the earlier edit.
 
 When a reviewer confirms a broken agreement, the Python helper
-`conflict_unit(changes, obligation)` suggests one unit to flag for a single
-edit. That might be the new use, the declaration or the implementation.
-If it returns `None`, keep one finding on the agreement and check the edit
-history. Two snapshots can't tell you which edit in a batch came last.
+`conflict_unit(changes, obligation)` identifies the single changed unit to flag
+for a single edit (the new use, the declaration, or the implementation). If it
+returns `None` — because two snapshots can't order multiple edits inside one
+batch — keep one finding on the agreement and inspect the edit history.
 
 ### Worker requests
 
-Run `codalu schema` for the request schema. When a comparison spans
-two views, each site and coverage gap carries the ID of its view.
+Run `codalu schema` for the full JSON Schema of all requests. When a comparison
+spans two views, every site and coverage gap carries the ID of the view it came
+from.
 
 | Request | Parameters and result |
 | --- | --- |
 | `open` | `root` and optional scopes or `declared_bindings`/`excluded_bindings`. Returns a view ID and scan summary. |
 | `view` | `base` and optional `files` or updated `declared_bindings`/`excluded_bindings`. Returns another handle, possibly with the same ID. |
-| `release` | `view`. Release once per successful open or view. Process exit frees all handles. |
+| `release` | `view`. Release once per successful `open` or `view`. Process exit frees all handles. |
 | `changes` | `old`, `new`. Reports changed units, bindings, obligations, `protocol_matches`, and `protocol_unmatches`. |
 | `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
-| `outline`, `types` | `view`. Supply `path` for a file outline. The type hierarchy covers the view. |
+| `outline`, `types` | `view`. Supply `path` for a file outline; `types` returns the type hierarchy across the view. |
 | `bindings` | `view`, optional `target` or witness `path`. Lists obligations, witnesses, and pending `protocol_matches`. |
 | `duck_types` | `view`, optional `path`, `include_external` (default `true`), `min_members` (default `1`). Grouped untyped/`Any` receiver profiles, matching protocols/classes, and fan-out-ranked origins. |
 | `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |
+
+If the worker stops or crashes, discard its handles, reopen the checkout, and
+supply any old contents as an overlay if you still need them. The Python client
+kills the worker if a request exceeds `request_seconds` (60 by default). Use
+`worker.call_or_gap(...)` to turn a failed request into a coverage gap instead
+of raising, and check `coverage_gaps` before trusting the rest of the reply.
+
+### Refreshing a checkout
+
+On Unix, a disk refresh compares each file's size, modification time, change
+time, device, and inode. Files modified within two seconds of the previous scan
+are re-hashed even when their timestamps match (so a same-size rewrite in the
+same timestamp window can't slip past). Pass `full_hash=True` to
+`worker.call("view", base=old, full_hash=True)` to re-hash every file's bytes;
+non-Unix platforms always reread bytes. The worker uses up to eight indexing
+threads unless you set `RAYON_NUM_THREADS`. Memory figures in `parse-check` and
+`tools/benchmark.py` are optional and currently Linux-only.
 
 ## Scanning for implicit duck typing
 
@@ -412,8 +422,8 @@ leaves those call sites `unknown` during honesty checks.
 
 Use `duck_types` to scan Python (`.py`, `.pyi`) and TypeScript (`.ts`, `.tsx`,
 `.mts`, `.cts`) files in judgement scope for these unformalized contracts. Plain
-JavaScript (no type-annotation syntax) and statically typed nominal languages
-(Rust, Kotlin, Java) are skipped.
+JavaScript (which has no type-annotation syntax) and Rust (which is statically
+typed) are skipped.
 
 ```sh
 codalu duck_types .
@@ -424,8 +434,9 @@ The JSON reply contains two ranked lists:
 
 - **`profiles`** — one entry per `(owner, receiver)` showing the observed
   `called_methods` (with call arities), `read_attributes`, `written_attributes`,
-  upstream `origins`, and any `matching_protocols` or `matching_classes` already
-  in the project that satisfy all observed members. External/stdlib methods like
+  upstream `origins`, and any `matching_protocols` or `matching_classes`
+  (capped at 10, with `matching_class_count` for the total) already in the
+  project that satisfy all observed members. External/stdlib methods like
   `obj.close()` are included by default (`"include_external": false` restricts
   the scan to project-defined member names).
 - **`origins`** — upstream unannotated parameters, attributes, and factories
@@ -435,22 +446,6 @@ The JSON reply contains two ranked lists:
 Codalu stays read-only and never edits source files; an LLM or developer decides
 whether to reuse an existing `Protocol`, introduce a new one, or add a concrete
 annotation.
-
-If the worker stops, discard its handles. Reopen the checkout and supply the old
-contents as an overlay if you still have them. The Python client stops the
-worker when a request exceeds `request_seconds` (60 by default). Use
-`worker.call_or_gap(...)` if you want a failed request reported as a coverage
-gap. Check for that gap before reading the result fields.
-
-### Refreshing a checkout
-
-On Unix a disk refresh compares size, modification time, change time, device
-and inode. Files modified within two seconds of the previous scan get hashed
-again even if the timestamps match. To check every file's bytes, call
-`worker.call("view", base=old, full_hash=True)`. Other platforms
-reread the bytes. The worker uses up to eight indexing threads unless
-you set `RAYON_NUM_THREADS`. Memory figures in `parse-check` and the
-benchmark are optional and currently available on Linux.
 
 ## Projects in one checkout
 
@@ -479,34 +474,36 @@ from its project settings. The worker doesn't load an editor or run a build.
 }
 ```
 
-Each project root is relative to the checkout. Inside a project, source, test
-and dependency paths are relative to that project. Dependency paths can also
-be absolute. Use `/` in relative paths, including on Windows. The checkout
-root itself is a native path. Source and test roots both serve as import
-roots. If you omit `source_roots`, the whole project is included. Give each Rust crate its own
-project so that its `crate` paths resolve locally.
+Each project root is relative to the checkout, while `source_roots`,
+`test_roots`, and `search_roots` are relative to that project (dependency paths
+in `search_roots` can also be absolute). Always use `/` in relative paths, even
+on Windows; only the checkout `root` itself is a native path. Both source and
+test roots act as import roots, and omitting `source_roots` includes the whole
+project directory. Give each Rust crate its own project so its `crate::` paths
+resolve locally.
 
-The longest matching root owns a file. Two projects can't claim the same root.
-For Python imports, Codalu looks in the importing project first and then in
-the projects listed in `depends_on`. If two of them supply an import, you'll
-see a coverage gap. Use `outline` to check a file's project, module and root kind.
+The longest matching root owns each file, and no two projects can claim the
+same root. For Python imports, Codalu checks the importing project first and
+then the projects listed in `depends_on`, recording a coverage gap if two
+dependencies supply the same import. Use `outline` to inspect a file's assigned
+project, module, and `root_kind`.
 
 ### Rust workspaces
 
-For a Rust workspace, pass the crates each project imports in `depends_on`.
-If project `cli` depends on `file-io`, a call to `file_io::read()` in
-`cli` can reach `file-io::crate.read`. Use the crate's import name as
-its project name if it differs from the directory. Codalu changes hyphens
-to underscores when matching a Rust import. When both `lib.rs` and
-`main.rs` are present, the library keeps the `crate` prefix and the binary
-uses `binary`. A Rust file `tests/check.rs` under a declared test root
-uses `tests.check`. Check `#[path]` in tests before limiting the source
-roots to `src`. Some tests compile helpers from `examples`. You can omit
-`source_roots` to include those files and keep `test_roots: ["tests"]`.
+For a Rust workspace, list the crates each project imports in `depends_on`: if
+`cli` depends on `file-io`, a call to `file_io::read()` in `cli` reaches
+`file-io::crate.read` (Codalu converts hyphens to underscores when matching
+crate imports, or you can name the project after the crate's import name if it
+differs from the directory). When a crate has both `lib.rs` and `main.rs`, the
+library keeps the `crate` prefix and the binary uses `binary`; integration
+tests like `tests/check.rs` under `test_roots` use `tests.check`. Check for
+`#[path]` attributes in tests before narrowing `source_roots` to `["src"]` —
+some tests pull in helpers from `examples/`, so omitting `source_roots` while
+keeping `test_roots: ["tests"]` keeps those files indexed.
 
-In a Python extension project, set `judgement` to
-your Python source and test roots if you just want the Python callers.
-That saves you from reading unrelated Rust calls to methods named `new`.
+In a Python extension project, set `judgement` to your Python source and test
+roots if you only care about Python callers — that keeps unrelated Rust calls
+to methods like `new` out of the report.
 
 ## Optional Python tools
 
@@ -521,20 +518,27 @@ user who can read the files you intend to inspect.
 
 ### Checking against a test run
 
-`codalu.observations(root, view)` records Python calls in the current
-thread during a test, including calls made as a module loads, and filters out
-PEP 649 compiler-generated `__annotate__` frames while keeping any explicit
-`def __annotate__` written in source. Run `codalu.compare_observations(worker, view, rows)`
-to compare those observations against independent static `impact` answers. Each
-pair contains the observation and the static answer that explains it. A `convention`
-match means there's an obligation for an operation like `len` for which the design
-deliberately skips individual sites. `None` means the call is unexplained. An
-exclusion at the observed position always fails the check. Use `codalu.missing_edges`
-to see the unexplained calls, and check coverage gaps separately.
+`codalu.observations(root, view)` traces Python calls in the current thread
+during a test — including import-time calls — while filtering out PEP 649
+compiler-generated `__annotate__` frames (explicit `def __annotate__` functions
+written in source are still kept). Pass the recorded rows to
+`codalu.compare_observations(worker, view, rows)` to compare them against
+independent static `impact` answers:
+
+- Each yielded `(observation, match)` pair maps a runtime call to the static
+  answer (`reaches`, `covered`, `unknown`, or `convention`) that accounts for
+  it.
+- `convention` means the call is covered by a language-convention obligation
+  (such as `len`) where Codalu deliberately omits individual sites.
+- `None` means the call is unexplained — including whenever static analysis
+  ruled out the observed position.
+
+Use `codalu.missing_edges` to filter directly to unexplained calls, and check
+`coverage_gaps` separately.
 
 ## Running the tests
 
-Build the release binary first or set `CODALU` to its path.
+Build the release binary first or set `CODALU` to its path:
 
 ```sh
 cargo build --locked --release
@@ -542,26 +546,29 @@ cargo test --locked --workspace
 python3 -m unittest discover -s tests
 ```
 
-The scenario tests use temporary directories and fresh workers. The runtime
-tests also execute small fixtures in Python and, when installed, Node.js and
-Rust. They compare observed calls with static answers before passing any
+The scenario tests run fresh workers against temporary directories. The runtime
+tests also execute small fixtures in Python (and, when installed, Node.js and
+Rust) and compare observed calls against static answers without feeding any
 trace data to the worker.
 
-In a Calu checkout, `python3 tools/check_history.py` checks two historical
-edits without executing the old code.
+Additional evaluation scripts in `tools/` (run from `lib/codalu` inside a Calu
+checkout):
 
-With Calu's development environment active, `python tools/check_trace.py`
-traces the process identity tests and compares observed calls by owner and
-line. Use `--expanded` for twenty-one unit test suites. You can pass `--root` to
-select another trusted Calu checkout. The script runs those tests locally.
-`python tools/compare_calu.py` compares three targets with Calu's word
-search and prints timings and unmatched locations. For a larger sample,
-`python tools/compare_history.py --start 6b385ef3 --count 36` replays 36
-changes to Calu's Python code in temporary directories. It compares caller
-counts and records the word hits you should inspect. It doesn't run the
-archived code or make model requests.
+- `python3 tools/check_history.py` replays two historical Calu edits in
+  temporary directories without executing the old code.
+- `python tools/check_trace.py` (with Calu's dev environment active) traces the
+  process-identity tests and checks observed calls by owner and line; pass
+  `--expanded` to run 21 unit test suites, or `--root` to point at another
+  trusted Calu checkout (runs pytest locally).
+- `python tools/compare_calu.py` compares three targets against Calu's word
+  search and prints timings and unmatched locations.
+- `python tools/compare_history.py --start 6b385ef3 --count 36` replays 36
+  historical Python edits in temporary directories to compare caller counts and
+  log word hits for inspection, without running archived code or making model
+  calls.
 
-For the API contracts, including private helpers, build the local docs.
+To inspect the Rust and Python API contracts (including private helpers), build
+the local docs:
 
 ```sh
 cargo doc --workspace --no-deps --document-private-items
@@ -569,37 +576,37 @@ python3 -m pydoc ./python/codalu.py
 ```
 
 Open `target/doc/codalu/index.html` for the worker or
-`target/doc/codalu_core/index.html` for name resolution. Each language
-adapter has its own crate documentation.
+`target/doc/codalu_core/index.html` for name resolution; each language adapter
+also builds its own crate docs.
 
 ## Adding a language
 
-[Adding a language to Codalu](ADDING_A_LANGUAGE.md) follows a re-export edit
-from the parser through caller lookup. It compares the Python, TypeScript and
-Rust adapters and shows how to test a new one. This checkout also has the
-`codalu-add-language` skill for Codex, Claude and Antigravity.
+[Adding a language to Codalu](ADDING_A_LANGUAGE.md) walks through a re-export
+edit from parser to caller lookup, compares the Python, TypeScript, and Rust
+adapters, and shows how to test a new one. This checkout also ships the
+`codalu-add-language` skill for Codex, Claude, and Antigravity.
 
 ## Current limits
 
-Codalu doesn't run Cargo, expand Rust macros or evaluate `cfg`. Glob
-imports, custom build targets, path overrides on inline modules and files
-compiled under more than one module name need particular care. A Rust
-`impl` can live in a different file from its type; Codalu follows imports
-to link them (including cross-file PyO3 `#[pyclass]`/`#[pymethods]`
-constructors) and disambiguates multi-trait calls written with UFCS
-(`<X as Trait>::method`), while unqualified calls to two traits with the
-same method name stay conservatively `unknown`. TypeScript resolution reads
-`tsconfig.json` `paths` and `baseUrl` from the view, but does not read
-`package.json` exports or `node_modules`. A name computed at runtime, an
-arbitrary wrapper or a callback stored and invoked later can escape the
-search. Generic types, overloads and assignments across branches can leave
-several possible answers. See [the work plan](TODO.md) for current status
-and benchmark results.
+Codalu doesn't run Cargo, expand Rust macros, or evaluate `cfg` attributes, so
+glob imports, custom build targets, path overrides on inline modules, and files
+compiled under multiple module names need extra care. A Rust `impl` can live in
+a different file from its type: Codalu follows imports to link them (including
+cross-file PyO3 `#[pyclass]`/`#[pymethods]` constructors) and disambiguates
+multi-trait calls written with UFCS (`<X as Trait>::method`), while unqualified
+calls to two traits with the same method name stay conservatively `unknown`.
+TypeScript resolution reads `tsconfig.json` `paths` and `baseUrl` from the
+view, but doesn't read `package.json` exports or `node_modules`. Names computed
+at runtime, arbitrary wrappers, and callbacks stored and invoked later can
+escape lookup, and generic types, overloads, and multi-branch assignments can
+leave multiple candidate answers. See [the work plan](TODO.md) for current
+status and benchmark results.
 
 The worker shares unchanged syntax with the base view and reuses lookup tables
-for function-body edits (recomputing transfer evidence only for the edited files,
-even when local variables or site indices change). Changes to declarations,
-imports, or externally visible module/class bindings trigger a full rebuild.
+for function-body edits (recomputing transfer evidence only for the edited
+files, even when local variables or site indices shift). Changes to
+declarations, imports, or externally visible module/class bindings trigger a
+full rebuild.
 
 ## License
 

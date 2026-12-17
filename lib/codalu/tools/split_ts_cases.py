@@ -47,14 +47,20 @@ def split(text: str, own_name: str) -> list[tuple[str, str]]:
 
 
 def safe_relative(name: str) -> PurePosixPath | None:
-    """Turn a file name of a case into a path that stays below the case's directory.
+    """Turn a file name from a test case into a relative path confined below the case directory.
+
+    Replaces backslashes with ``/``, drops ``/``, ``.``, and ``..`` path
+    components, and replaces ``:`` with ``_`` (sanitizing Windows drive prefixes
+    such as ``C:``) so writing under ``OUT_DIR`` stays portable and cannot escape
+    the output directory.
 
     Args:
-        name: The name as the case writes it, absolute or relative, with either slash.
+        name: The file name as written in ``@filename``, absolute or relative,
+            with either slash convention.
 
     Returns:
-        The path without a leading slash, a drive or ``..`` parts, or `None` if nothing
-        is left.
+        A sanitized relative ``PurePosixPath``, or ``None`` if no path segments
+        remain.
     """
     parts = [
         part
@@ -66,11 +72,15 @@ def safe_relative(name: str) -> PurePosixPath | None:
 
 
 def main(arguments: list[str]) -> int:
-    """Write the files of all cases below the given directories.
+    """Write the parsed TS/JS files of all cases below the given directories into ``OUT_DIR``.
+
+    Reads each file as UTF-8 (stripping an optional BOM and skipping non-UTF-8
+    files), creates ``OUT_DIR/<suite>/<case>/...`` directories as needed, writes
+    matching TypeScript/JavaScript files, and prints a one-line summary to stdout.
 
     Args:
-        arguments: The command line without the program name: the directory to write
-            into, then the directories of cases.
+        arguments: The command line without the program name: the output
+            directory, followed by one or more case directories to walk.
 
     Returns:
         The exit code: 0 after writing, 2 for a wrong command line.
