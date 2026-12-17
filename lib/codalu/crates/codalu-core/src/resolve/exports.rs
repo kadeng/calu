@@ -1,21 +1,33 @@
-//! Relate public spellings and assignments to possible destinations.
+//! Cross-file alias linking, Rust `impl` attachment, export checks, and spelling expansion.
 //!
-//! An import can be renamed at each hop. If two branches import different
-//! things as `save`, search both destinations under every downstream alias.
-//! Finding either name justifies a candidate. It can't prove dispatch.
+//! Imports and value aliases can rename a symbol at every hop, or bind conflicting
+//! destinations across conditional branches (`if`/`else`, `try`/`except`). This module:
+//! - Collects per-file imports, wildcard exports, and simple value aliases ([`collect`]).
+//! - Links out-of-line and blanket Rust `impl` blocks onto their receiver types and traits
+//!   ([`View::link_impls`]).
+//! - Expands alias chains with bounded cycle detection ([`View::expand`], [`View::alias_choices`])
+//!   and populates the reverse `spellings` index so renamed symbols remain searchable.
+//! - Reports Python wildcard imports and broken public re-exports ([`View::index_exports`]).
+//!
+//! Ambiguous branches are retained in `alternatives` so reverse lookup searches every
+//! possible destination, while forward expansion returns `"?"` so ambiguity never proves dispatch.
 
 use super::{File, Map, Set, SiteKind, View, join, last, parent, relative};
 use serde_json::json;
 use std::sync::Arc;
 
-/// Collect the aliases a file contributes, deferring expansion until every
-/// module is available. An empty destination means the name is ambiguous.
+/// Collect all import, wildcard-export, and simple value-alias bindings from one file,
+/// deferring multi-hop expansion until every file's table is populated.
+///
+/// Ambiguous bindings (conflicting imports, an import overwritten by a local assignment,
+/// a Python fallback `def` sharing an import's name, or a multi-branch value alias) store
+/// `""` in `aliases` and record every candidate destination in `alternatives`.
 ///
 /// Args:
-/// - `path`: Indexed filename used to resolve relative imports.
-/// - `file`: Source with module links from this snapshot.
-/// - `aliases`: Table to extend with qualified name bindings.
-/// - `alternatives`: Possible destinations to search for ambiguous names.
+/// - `path`: Checkout-relative path used to resolve relative imports and detect Python files.
+/// - `file`: Linked file contributing its module name, `star_exports`, and `Facts`.
+/// - `aliases`: Qualified-name alias table to extend.
+/// - `alternatives`: Qualified-name map to extend with candidate destinations for ambiguous aliases.
 pub(super) fn collect(
     path: &str,
     file: &File,
@@ -59,6 +71,9 @@ pub(super) fn collect(
     for (name, branches) in &f.value_aliases {
         let key = join(&file.module, name);
         let scope = parent(name);
+        // A single `alias = target` adds one `=` entry to `f.types`; a second `=` entry
+        // means another assignment (such as `alias = make()`) can overwrite the alias,
+        // so treat the binding as ambiguous rather than unconditionally forwarding it.
         let ambiguous = branches.len() != 1
             || aliases.contains_key(&key)
             || f.types
@@ -89,9 +104,17 @@ pub(super) fn collect(
 }
 
 impl View {
-    /// Attach out-of-line Rust implementations to the type named in the block,
-    /// record per-method trait contracts for multi-trait UFCS disambiguation, and
-    /// propagate bounded blanket `impl<T: Bound> Trait for T` blocks to matching types.
+    /// Attach out-of-line Rust `impl` blocks to their receiver types, record per-method
+    /// trait contracts for UFCS disambiguation, and propagate bounded blanket impls
+    /// (`impl<T: Bound> Trait for T`) to matching types.
+    ///
+    /// Runs in three passes:
+    /// 1. Concrete out-of-line `impl` blocks: links receiver bases, `impl_owners`,
+    ///    `trait_impl_methods`, and member aliases (flagging duplicate inherent methods).
+    /// 2. `impl_traits`: records `impl_contracts` and `trait_impl_methods` for all trait
+    ///    methods, including same-file impls and impls for external types absent from `bases`.
+    /// 3. Blanket impls: fixed-point propagation (up to 8 rounds) so chained blanket impls
+    ///    attach trait bases and fallback method aliases without creating hierarchy cycles.
     pub(super) fn link_impls(&mut self) {
         // Pass 1: concrete out-of-line impl blocks.
         let mut blanket_blocks = vec![];
@@ -130,6 +153,8 @@ impl View {
                     }
                     Arc::make_mut(&mut self.impl_owners).insert(id.clone(), class.clone());
                     if self.defs.contains_key(&member) || self.aliases.contains_key(&member) {
+                        // Two trait impls sharing a method name is standard Rust (disambiguated
+                        // via trait paths or UFCS); only duplicate inherent methods emit a gap.
                         if contract.is_none() {
                             self.gaps.push(json!({"path":path, "name":member,
                                 "cause":"multiple Rust implementations with the same member name"}));
@@ -146,6 +171,7 @@ impl View {
         for file in self.files.values() {
             for (local_method, raw_trait) in &file.facts.impl_traits {
                 let id = join(&file.module, local_method);
+                // `local_method` is `<scope>.<Type>.<method>`; two `parent` steps recover `<scope>`.
                 let scope = parent(parent(local_method));
                 let trait_id = self.resolve_name(file, scope, raw_trait, true);
                 let class = self.declaring_type(&id).to_owned();
@@ -162,6 +188,8 @@ impl View {
             }
         }
         // Pass 3: bounded blanket impls (`impl<T: Bound> Trait for T`).
+        // Iterate up to 8 rounds so chained blankets (`A -> B -> C`) converge while
+        // bounding work on pathological trait graphs.
         if blanket_blocks.is_empty() {
             return;
         }
@@ -189,6 +217,8 @@ impl View {
                     .map(|&idx| join(&file.module, &file.facts.units[idx].name))
                     .collect();
                 for ty in &all_types {
+                    // Never attach a trait to itself or create a base cycle when a trait
+                    // itself satisfies the blanket's bounds.
                     if contract.as_ref() == Some(ty) {
                         continue;
                     }
@@ -210,6 +240,7 @@ impl View {
                             Arc::make_mut(&mut self.trait_impl_methods)
                                 .entry((ty.clone(), contract_id.clone(), m.to_owned()))
                                 .or_insert_with(|| id.clone());
+                            // Inherent and concrete impl methods take precedence over blanket methods.
                             let member = join(ty, m);
                             if !self.defs.contains_key(&member)
                                 && !self.aliases.contains_key(&member)
@@ -302,11 +333,18 @@ impl View {
         })
     }
 
-    /// Flag Python wildcard imports and broken public bindings. A package
-    /// initializer defines public names directly. An ordinary module can
-    /// also forward an imported name to another importer. Check the link
-    /// that failed, keeping fields and type aliases valid without a callable.
-    /// Discovery already reports missing modules for package initializers.
+    /// Flag Python wildcard imports and broken public re-exports as coverage gaps.
+    ///
+    /// Emits `"unresolved wildcard import"` for any Python file (including `@deps/`) that
+    /// contains a `from ... import *` binding. For project Python files outside `@deps/`,
+    /// verifies top-level imported names that act as public exports: every import in a
+    /// package initializer (`__init__.py` / `__init__.pyi`), plus any import in an ordinary
+    /// module that another file re-imports or calls through the module namespace.
+    ///
+    /// Multi-hop chains are checked once at the module where the chain breaks, and exports
+    /// pointing to module variables, type aliases, or `TypeVar`s are accepted without a
+    /// unit in `defs`. Missing provider modules in package initializers are skipped here
+    /// because file discovery already reports them.
     fn check_package_exports(&mut self) {
         // Assigning an imported constant to a local variable or class field
         // doesn't make its source module depend on a second export. Require
@@ -412,15 +450,19 @@ impl View {
             })
     }
 
-    /// Find search spellings even when re-export resolution can't select a
-    /// unique branch. These names can expand a search but can't prove dispatch.
+    /// Expand an alias into all terminal spellings reachable across ambiguous branches,
+    /// so reverse lookup can search every candidate without proving dispatch.
+    ///
+    /// Stops at out-of-line Rust `impl` methods (`impl_owners`) and Rust module prefixes
+    /// to avoid misrouting through a local import rename, and stops once `seen` exceeds
+    /// 1,024 distinct spellings (returning partial results with `limited = true`).
     ///
     /// Args:
     /// - `id`: Qualified name to expand.
-    /// - `alternatives`: Possible destinations for ambiguous bindings.
+    /// - `alternatives`: Candidate destinations for ambiguous aliases.
     ///
     /// Returns:
-    /// Distinct terminal spellings and whether the 1,024-name budget was exceeded.
+    /// `(spellings, limited)` where `limited` is true if the 1,024-name budget was exceeded.
     fn alias_choices(
         &self,
         id: &str,
@@ -481,13 +523,18 @@ impl View {
         self.bounded_expansion(n).unwrap_or_else(|| "?".into())
     }
 
-    /// Separate ambiguous bindings from a search that ran out of work budget.
+    /// Rewrite `n` through `aliases` (longest matching prefix at each step), distinguishing
+    /// ambiguous bindings from cycle/budget exhaustion.
+    ///
+    /// Stops immediately on out-of-line Rust `impl` methods (`impl_owners`), Rust module
+    /// prefixes, or a self-alias that points to a real definition in `defs`. An empty alias
+    /// or a self-alias absent from `defs` returns `Some("?")`; exceeding 32 hops returns `None`.
     ///
     /// Args:
     /// - `n`: Qualified name whose longest alias prefix is rewritten at each hop.
     ///
     /// Returns:
-    /// The resolved spelling, `?` for ambiguity, or None after 32 rewrites.
+    /// `Some(resolved)` on clean termination, `Some("?")` on ambiguity, or `None` after 32 hops.
     fn bounded_expansion(&self, n: &str) -> Option<String> {
         let mut cur = n.to_string();
         for _ in 0..32 {

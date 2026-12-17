@@ -1,35 +1,32 @@
 # Adding a programming language to Codalu
 
-Codalu finds code that might need another review after an edit. Calu uses
-that information to check whether the code still does what its name and
-documentation say. You can also run Codalu on its own to find callers.
+Codalu finds the unchanged code that may need another review after an edit so
+Calu can check whether each unit still does what its name and documentation
+promise (you can also run Codalu on its own as a caller-lookup tool).
 
-This guide is for an engineer adding support for a language to the Rust
-worker. You'll need to know how the language resolves names and calls.
-You can work through the examples without installing Calu or setting up
-a database. All paths and commands below start in `lib/codalu`.
+This guide is for an engineer adding a new language adapter to the Rust worker.
+You'll need to know how the target language resolves names and calls, though
+you don't need Calu installed or a database set up to work through the
+examples. All paths and commands below start from `lib/codalu`.
 
-Suppose your project contains a library written in a language Codalu
-doesn't read. Someone changes `save` so it sends a copy to a server.
-A function in another file still promises to keep its data on the machine.
-You'd like the reviewer to see that function, even if it imports `save`
-under another name.
+Suppose your project contains a library in a language Codalu doesn't index yet.
+Someone edits `save` so it uploads a copy to a server, while a caller in
+another file still promises to keep data local — and imports `save` under the
+alias `publish`. Without a language **adapter**, Codalu skips those files
+entirely, and a plain text search for `save` misses `publish` altogether. Once
+you add an adapter, the worker can parse those files, extract definitions and
+aliases, and follow calls across them.
 
-Codalu skips unsupported file types. Once you add an **adapter**, the
-worker can read those files, find the definitions and follow calls between
-them. A text search for `save` is useful when parsing fails. It won't
-find a caller that knows the function only as `publish`.
-
-If you only need another extension or dialect of a language we already
-read, start with its existing adapter. Follow the file selection and cache
-steps below, then run its caller tests with the new extension.
+If you only need another file extension or dialect of a language we already
+support, start with its existing adapter: update the file selection and dialect
+cache hooks below, then run its caller tests against the new extension.
 
 ## Code map
 
-The worker reads a set of files as one snapshot, called a **view**.
-An unsaved edit can replace a file in a view while the original file
-remains on disk. We keep both views so we can compare the same caller
-before and after the edit.
+The worker treats a set of files as an immutable snapshot called a **view**. An
+unsaved overlay can replace a file in a view without touching disk, letting us
+keep both the old and new views so we can compare callers before and after an
+edit.
 
 ```text
 one file                              whole checkout
@@ -39,31 +36,31 @@ source bytes  ->  adapter  ->  Facts  ->  link imports  ->  View
                          syntax only              definitions and callers
 ```
 
-There's no Rust trait to implement. Each language crate exposes a few
-functions. The main interface is the [`Facts` struct](crates/codalu-core/src/lib.rs)
-that `extract` returns for one file. The worker owns the files and calls
-the adapter. The shared resolver works on the resulting view.
+There's no Rust trait to implement. Each language crate exposes a small set of
+functions — mainly `extract`, which returns a [`Facts`](crates/codalu-core/src/lib.rs)
+struct for one file. The worker owns file discovery and calls the adapter, and
+the shared resolver builds and queries the resulting view.
 
 | File | Responsibility |
 | --- | --- |
 | [`Cargo.toml`](Cargo.toml) and [`crates/codalu-cli/Cargo.toml`](crates/codalu-cli/Cargo.toml) | Register the adapter crate and its dependencies. |
 | [`crates/codalu-cli/src/main.rs`](crates/codalu-cli/src/main.rs) | `parse-check` calls the adapter's `check` function to survey syntax support. |
-| [`crates/codalu-cli/src/service.rs`](crates/codalu-cli/src/service.rs) | `supported`, `dialect`, `module` and `parse` decide which files the worker indexes and call `extract`. `Snapshot::read` assembles a view. |
-| [`crates/codalu-core/src/lib.rs`](crates/codalu-core/src/lib.rs) | `Unit` describes a definition. `Site` describes one use. `Facts` holds both, together with imports and type information. |
-| [`crates/codalu-cli/src/service/layout.rs`](crates/codalu-cli/src/service/layout.rs) | `Layout` assigns files to projects and source roots. Language-specific linkers can then resolve imports against those files. |
-| [`crates/codalu-core/src/resolve.rs`](crates/codalu-core/src/resolve.rs) | `View::build` and `refresh` connect the files. `changes` identifies affected definitions, `impact` finds their users and `callees` follows calls in the other direction. |
+| [`crates/codalu-cli/src/service.rs`](crates/codalu-cli/src/service.rs) | `supported`, `dialect`, `module`, and `parse` pick which files to index and call `extract`; `Snapshot::read` assembles each view. |
+| [`crates/codalu-core/src/lib.rs`](crates/codalu-core/src/lib.rs) | `Unit` describes a definition, `Site` describes one use, and `Facts` holds both along with imports and type evidence. |
+| [`crates/codalu-cli/src/service/layout.rs`](crates/codalu-cli/src/service/layout.rs) | `Layout` assigns files to projects and source roots so language linkers can resolve imports against them. |
+| [`crates/codalu-core/src/resolve.rs`](crates/codalu-core/src/resolve.rs) | `View::build` and `refresh` link the files; `changes` finds affected definitions, `impact` finds their users, and `callees` follows calls in reverse. |
 
-A **unit** is something Calu can review on its own, such as a function,
-method or the top-level code of a module. A **site** is a place in the
-source where code might use a unit. Each site has an owner. If `run`
-calls `publish` twice, we want both locations so a reviewer can inspect
-them, but only one review of `run`.
+A **unit** is a declaration Calu can review on its own — a function, method,
+class, or a module's top-level code. A **site** is one source location that
+might use a unit, tied to an owning unit. If `run` calls `publish` twice, we
+keep both locations so a reviewer can inspect them, while flagging `run` for
+review once.
 
 ## An example from the TypeScript adapter
 
-The [re-export test](tests/test_typescript_projects.py) has four files.
-Both `local.ts` and `remote.ts` export a function called `save`.
-The other two files give it new names.
+The [re-export test](tests/test_typescript_projects.py) uses four files: both
+`local.ts` and `remote.ts` export `save`, while two other files re-export and
+alias it:
 
 ```typescript
 // facade.ts
@@ -74,17 +71,17 @@ import { send as publish } from "./facade.js"
 export function run() { publish() }
 ```
 
-Change the export in `facade.ts` to point to `"./remote.js"`. Neither
-implementation changed. Neither did `app.ts`. Yet `run` now calls a
-different function.
+Swapping `"./local.js"` to `"./remote.js"` in `facade.ts` touches neither
+implementation nor `app.ts`, yet `run` now calls a completely different
+function:
 
 ```text
 old    app.run  ->  publish()  ->  facade.send  ->  local.save
 new    app.run  ->  publish()  ->  facade.send  ->  remote.save
 ```
 
-You can run just this test. We use the Python standard library to drive a
-real worker process. The test creates its own temporary project.
+You can run just this test — the test harness uses Python's standard library to
+drive a real worker against a temporary project:
 
 ```sh
 cargo build --locked --release
@@ -93,98 +90,96 @@ export PATH="$PWD/target/release:$PATH"
 python3 -m unittest discover -s tests -p test_typescript_projects.py -k test_reexports
 ```
 
-Here's how to follow the example in the source.
+Here's how that lookup moves through the codebase:
 
-1. [`extract`](crates/codalu-typescript/src/extract.rs) asks Oxc to parse
-   `app.ts`. The visitor records the function `run`, a call whose spelling
-   is `publish`, and the import that introduced that name. The source
-   alone can't tell us which file supplies `"./facade.js"`.
-2. [`link_modules`](crates/codalu-typescript/src/modules.rs) gives the Oxc
-   resolver an in-memory filesystem containing the view's paths. It can
-   resolve the `.js` import to `facade.ts`. The linker attaches the result
-   to the file in this view. The new view can reuse the syntax of `app.ts`.
+1. [`extract`](crates/codalu-typescript/src/extract.rs) parses `app.ts` with
+   Oxc and records `run`, the call spelled `publish`, and the import that
+   introduced it. Syntax alone can't tell which file supplies `"./facade.js"`.
+2. [`link_modules`](crates/codalu-typescript/src/modules.rs) feeds an in-memory
+   filesystem of the view's paths (and retained `tsconfig.json` files) to the
+   Oxc resolver, mapping `"./facade.js"` to `facade.ts`. Because the link lives
+   on the per-view `File` rather than `Facts`, the new view reuses `app.ts`'s
+   parsed syntax unchanged.
 3. [The shared alias resolver](crates/codalu-core/src/resolve/exports.rs)
-   follows `publish` through `send` to the selected `save`. The module name
-   turns the file-local `run` into the ID `app.run`.
-4. `changes` includes **both** `local.save` and `remote.save` in
-   `candidates`. When we ask `impact` about the two targets, it reports
-   a call owned by `app.run` that reaches `local.save` in the old view
-   and `remote.save` in the new one.
+   follows `publish` through `send` to the active `save`, and prefixes the
+   file-local `run` with its module name to get `app.run`.
+4. `changes` returns **both** `local.save` and `remote.save` in `candidates`.
+   Querying `impact` on both reports `app.run` reaching `local.save` in the old
+   view and `remote.save` in the new one.
 
-If your language doesn't have re-exports, try changing an import or a base
-class instead. You want a test where an edit in one file changes the meaning
-of code in another.
+If your target language doesn't have re-exports, test an import swap or
+base-class change instead — anything where editing one file changes the
+behavior of an untouched caller in another.
 
 ## Choosing an existing adapter to follow
 
-The three adapters share the unit and site format. They get their evidence
-from different places.
+All three existing adapters emit the same `Unit` and `Site` shapes, just
+extracted from different language rules:
 
-**Python** is a useful example for languages with runtime binding.
-[The Python crate](crates/codalu-python/src/lib.rs) decodes the source
-before [the Ruff visitor](crates/codalu-python/src/extract.rs) reads it.
-In `def send(client=connect()): ...`, the call to `connect` happens when
-Python defines `send`. A top-level definition makes that call part of module
-execution. A call in the body belongs to `send`. The visitor keeps the
-scope used for lookup separate from the owner that needs review.
+**Python** is a good model for languages with runtime binding.
+[The Python crate](crates/codalu-python/src/lib.rs) decodes source encodings
+before [the Ruff visitor](crates/codalu-python/src/extract.rs) walks the AST.
+In `def send(client=connect()): ...`, `connect()` runs when Python defines
+`send` (so at module top level it belongs to the module unit), whereas calls in
+the body belong to `send`. The visitor therefore tracks the lookup scope
+separately from the review owner.
 
-**TypeScript and JavaScript** illustrate module resolution and structural
-interfaces. Oxc helps distinguish a type name from a value. In
-`items.forEach(x => x.close())`, the arrow parameter has its own scope,
-but we review the enclosing function. A named function assigned to a
-constant can have its own unit. The current linker handles relative module
-paths and barrel exports. Package metadata and `tsconfig` path mappings
-remain outside it.
+**TypeScript and JavaScript** show custom module linking and structural
+interfaces. Oxc distinguishes type names from value names, and in
+`items.forEach(x => x.close())` the arrow parameter gets its own lookup scope
+while the enclosing function stays the review owner (a named function assigned
+to a `const` can still be its own unit). The linker resolves relative paths,
+barrel exports, and `tsconfig.json` `paths`/`baseUrl` inside the isolated
+snapshot filesystem, leaving `package.json` exports and `node_modules` outside
+the index.
 
-**Rust** is the example to read when a type and its methods can live in
-different files. [The syn visitor](crates/codalu-rust/src/lib.rs) records
-a struct, its trait and its `impl` blocks separately. [Rust module
-linking](crates/codalu-cli/src/service/rust.rs) handles crate roots and
-`#[path]`. [`link_impls`](crates/codalu-core/src/resolve/exports.rs)
-resolves the type and trait in the module containing the `impl`. The method
-keeps the ID of the file that contains its body. Explicit trait
-implementations supply evidence that Python and TypeScript often have to
-get from assignments or arguments.
+**Rust** is the model to read when a type and its methods can live in different
+files. [The syn visitor](crates/codalu-rust/src/lib.rs) records structs,
+traits, and `impl` blocks separately;
+[Rust module linking](crates/codalu-cli/src/service/rust.rs) resolves crate
+roots and `#[path]`; and
+[`link_impls`](crates/codalu-core/src/resolve/exports.rs) resolves each
+`impl`'s receiver and trait in the `impl` block's module while keeping the
+method ID anchored to the file holding its body. Explicit trait implementations
+also give us contract evidence directly, where Python and TypeScript often rely
+on annotations or structural matching.
 
 ## Implementing an adapter
 
 ### 1. Pick a small project and a parser
 
-Start with a function and one place that calls it in the same file.
-Write down the module name, the two function names and the line that
-should appear in the answer. Then move one function to a second file
-and import it. Those two examples will let you test parsing and linking
-separately.
+Start with two functions in one file where one calls the other, and write down
+the expected module name, unit IDs, and call line. Then move the callee into a
+second file and import it so you can test parsing and linking independently.
 
-Try the parser on those examples, a file from a real project and an
-incomplete edit. Check which grammar versions it accepts, how it reports
-errors and whether you can recover byte ranges in the original text.
-The worker must be able to index a checkout without executing its code,
-running its build or loading its plugins.
+Try your candidate parser on both fixtures, a real-world file, and a
+half-edited broken file. Check which grammar versions it supports, how it
+reports errors, and whether you can recover UTF-8 byte ranges in the original
+text. Remember that the worker must index a checkout without running project
+code, invoking a build system, or loading plugins.
 
-We use Rust parsers and distribute Codalu under MIT. Check the parser's
-licence and those of its dependencies. See [the requirements](REQUIREMENTS.md)
-R18, R19, R30 and R45 for the constraints on parsers and optional compiler
-or language server support.
+We use Rust parsers and ship Codalu under the MIT license, so check the
+parser's license and its transitive dependencies too. See
+[REQUIREMENTS.md](REQUIREMENTS.md) R18, R19, R30, and R45 for parser and
+optional compiler/language-server constraints.
 
 ### 2. Add the crate and run the parser survey
 
-Use [`codalu-python/Cargo.toml`](crates/codalu-python/Cargo.toml) as a
-template for `crates/codalu-<language>/Cargo.toml`. Add the crate to
-`members` and `workspace.dependencies` in the workspace manifest.
-Pin the parser version and add the adapter to the CLI's dependencies.
-Keep parser types inside the new crate so upgrading a grammar takes one
-adapter change.
+Use [`codalu-python/Cargo.toml`](crates/codalu-python/Cargo.toml) as a template
+for `crates/codalu-<language>/Cargo.toml`, add the crate to `members` and
+`workspace.dependencies` in the workspace `Cargo.toml`, pin the parser version,
+and add the adapter to `codalu-cli`'s dependencies. Keep parser types internal
+to your adapter crate so grammar upgrades stay isolated to one crate.
 
-Start with `check`. It parses one file and reports syntax problems and
-a count or list of definitions. Its signature can vary. The Rust adapter
-takes `&str`. The TypeScript adapter also takes `&Path` because the
-filename tells Oxc which grammar to use.
+Start by implementing `check`, which parses one file and returns syntax
+problems plus a definition count or list. Its signature can fit the language:
+Rust's `check` takes `&str`, while TypeScript's also takes `&Path` because the
+filename selects the Oxc dialect.
 
-In [`main.rs`](crates/codalu-cli/src/main.rs), extend `Language`, the
-help text, `parse_options`, `language_of`, `parse` and the language list
-in `parse_check`. Run `cargo build --release` to update `Cargo.lock`.
-Try the following command with your new language name and source directory.
+In [`main.rs`](crates/codalu-cli/src/main.rs), wire the new language into
+`Language`, `USAGE`, `parse_options`, `language_of`, `parse`, and the language
+array in `parse_check`. Run `cargo build --release` to update `Cargo.lock`,
+then survey a real source tree with your new language name:
 
 ```sh
 report=$(mktemp)
@@ -192,66 +187,68 @@ codalu parse-check --only typescript --jsonl "$report" path/to/sources
 printf 'Parse report in %s\n' "$report"
 ```
 
-Read the counts and inspect the rows in the report. A successful exit can
-mean the survey found no files, or that it finished reporting syntax errors.
-The survey respects ignore rules by default. The index uses the scopes you
-pass to the worker.
+Inspect the summary counts and the JSONL rows. Keep in mind that exit code 0
+only means the survey completed — it still exits 0 when zero files matched or
+when files had syntax errors. Also note that `parse-check` honors `.gitignore`
+by default, whereas the worker index uses the explicit scopes you pass in
+`open`.
 
 ### 3. Let the worker open a source file
 
-Expose an `extract` function returning `codalu_core::Facts`. For example,
-the [TypeScript entry point](crates/codalu-typescript/src/extract.rs) is
-`pub fn extract(text: &str, path: &Path) -> Facts`. The worker has already
-read the bytes. Use the supplied text. A file in an editor's unsaved
-buffer may never have existed on disk.
+Expose an `extract` function returning `codalu_core::Facts` (for example,
+TypeScript's [`extract`](crates/codalu-typescript/src/extract.rs) has signature
+`pub fn extract(text: &str, path: &Path) -> Facts`). Always parse the supplied
+buffer rather than reading from disk — an editor overlay may hold unsaved text
+for a path that doesn't even exist on disk yet.
 
-In [`service.rs`](crates/codalu-cli/src/service.rs), make four decisions.
+In [`service.rs`](crates/codalu-cli/src/service.rs), update four functions:
 
 | Function | Decision |
 | --- | --- |
-| `supported` | Which extensions should the worker open? |
-| `dialect` | Can two files with identical bytes share a parse? For example, `.d.ts` and `.ts` need separate keys. |
-| `module` | Which module name does a path have relative to its source root? |
-| `parse` | Which decoder and extractor handle these bytes? Add a branch before the TypeScript fallback. |
+| `supported` | Which file extensions should the worker open? |
+| `dialect` | Can two files with identical bytes share parsed `Facts`? (For example, `.d.ts` and `.ts` need distinct cache keys.) |
+| `module` | What module name does a path get relative to its source root? |
+| `parse` | Which decoder and extractor handle these bytes? Add your branch before the TypeScript `else` fallback. |
 
-If decoding or parsing fails, call `Facts::broken(text, reason)`. Pass the
-best available text from the current buffer as `&str` and explain the
-failure in a `String`. This leaves a coverage
-gap and lets Codalu search for words while someone is typing. A previous
-successful parse might be missing the very call they just added.
+When decoding or parsing fails, return `Facts::broken(text, reason)` with the
+best decoded text from the current buffer and an error message. That records a
+coverage gap and falls back to raw word hits on the **current** text — we never
+reuse an older successful parse to rule out sites, because it could miss the
+call just added.
 
-Try `codalu stats path/to/project` and inspect one file with
-`codalu query outline path/to/project '{"path":"app.ts"}'`. Substitute
-your file's path relative to the project. Check the module name and
-`coverage_gaps` before debugging the visitor.
+Sanity-check the wiring with `codalu stats path/to/project` and
+`codalu query outline path/to/project '{"path":"app.ts"}'` (using a
+checkout-relative path), checking the assigned module name and `coverage_gaps`
+before debugging your visitor.
 
 ### 4. Record the first definition and call
 
-For the TypeScript line `export function run() { publish() }`, the
-visitor needs to record a function called `run` and a call to `publish`.
-The worker will add the module prefix later.
+For `export function run() { publish() }`, the visitor needs to record the
+function `run` and the call `publish`; the worker prepends the module name
+later.
 
-1. Create `Facts::new(text)`. Unit zero owns the module's top-level code.
-2. On entering a declaration, call `facts.define(unit, text)`. Supply its
-   file-local name, kind, byte range and signature. Keep the adjacent docs,
-   parameters, result type, decorators and bases when the language has them.
-   Save the returned index. Repeated definitions can get a suffix such as
-   `#2`, and an overload can join the previous group.
-3. At the call, use `facts.site(owner, start, end, SiteKind::Call, "publish", vec![])`.
-   Here `owner` is the index of `run` and the empty vector is the argument
-   list. This method also puts `publish` in `Facts::uses`, the table that
-   makes reverse lookup possible. Pushing directly onto `sites` skips it.
-4. Visit nested declarations inside their parents. Restore the previous
-   owner and scope on the way out. Finish with `facts.finish(text)` so the
-   worker can tell which unit's own text changed.
+1. Start with `Facts::new(text)`, which creates unit `0` for the module's
+   top-level code.
+2. When entering a declaration, call `facts.define(unit, text)` with its
+   file-local name, kind, byte range, and signature (preserving docs,
+   parameters, return type, decorators, and bases where the language has them)
+   and save the returned unit index. Repeated names get suffixes like `#2`, and
+   marked overloads fold into the same unit.
+3. At the call, call
+   `facts.site(owner, start, end, SiteKind::Call, "publish", vec![])`, where
+   `owner` is `run`'s index and the final vector holds call arguments. Always
+   use `facts.site(...)` instead of pushing directly onto `facts.sites` so the
+   name is also registered in `Facts::uses` for reverse lookup.
+4. Visit nested declarations inside their parents, restoring the previous owner
+   and scope on exit, and finish with `facts.finish(text)` so each unit gets an
+   own-text hash isolated from edits inside its children.
 
-Use half-open UTF-8 byte ranges in the decoded buffer. To test a conversion
-from line and column, put `"é"` on the same line before the call and check
-the exact bytes under the reported range. Offsets must fit in `u32`.
+All spans are half-open UTF-8 byte ranges in the decoded buffer (fitting in
+`u32`). If your parser reports line/column or UTF-16 offsets, add a test with
+`"é"` before the call on the same line and verify the exact sliced bytes.
 
-The first test should now work. Here's a complete example to adapt in
-`tests/test_<language>_projects.py`. Replace the fixture, paths and
-expected IDs with the ones you picked in step 1.
+At this point your first scenario test should pass. Adapt this template in
+`tests/test_<language>_projects.py` with your step-1 fixture:
 
 ```python
 """Exercise the TypeScript worker on a temporary project."""
@@ -274,55 +271,55 @@ class DirectCalls(Scenario):
             self.assert_calls(result, "app.save", [("app.run", "reaches")], old=old)
 ```
 
-[`Scenario.compare`](tests/scenario.py) runs a worker with an in-memory
-edit, a disk refresh, a fresh index and a restart that reconstructs the
-original files. It compares the full results apart from timings. The
-assertion in your test gives the expected caller. All four modes could
-otherwise agree on the same wrong answer.
+[`Scenario.compare`](tests/scenario.py) verifies that an in-memory overlay, a
+disk refresh, a cold build, and a worker restart all return identical results
+(ignoring timings), while your assertion checks that the agreed answer is
+actually the right one.
 
 ### 5. Connect the files
 
-Move `save` to the second file and import it as `publish`. Record the
-spelling used by the importer and the destination it names with
-`Facts::alias`. Keep alternatives when two branches can bind the name.
-`alias_value` records an assignment such as `publish = save`.
+Move `save` into a second file and import it as `publish`. Record the imported
+spelling and its raw destination with `Facts::alias` (which automatically keeps
+alternatives when multiple branches bind the same name), and record simple
+value aliases like `publish = save` with `Facts::alias_value`.
 
-If finding the destination requires other paths, add a linking step in
-`Snapshot::read` before `View::build` or `View::refresh`. Follow the
-TypeScript example above. Store resolved destinations on `File.links`
-and wildcard exports on `File.star_exports`. The same `Facts` may belong
-to two views with different answers.
+If resolving the destination depends on which other files exist in the view
+(like TypeScript's extensionless imports or `tsconfig.json` paths), add a
+linking pass in `Snapshot::read` before `View::build` / `View::refresh`,
+storing resolved destinations in `File.links` and wildcard exports in
+`File.star_exports`. Keep those view-specific links off `Facts` so two views
+can share the same `Facts` with different link targets.
 
-Add the re-export edit from the example. Try a missing export, then restore
-it. Check both views for the right callers and the gap in the broken view.
-Try two projects with the same module name, and a test that imports an
-implementation outside the review scope. The [layout tests](tests/test_layout.py)
-show how to pass `projects`, `source_roots`, `test_roots`, `analysis`
-and `judgement` to `open`.
+Add tests for the re-export swap, for breaking and restoring an export (verify
+both the callers and the coverage gap in the broken view), for two projects
+sharing a module name, and for a test importing an implementation outside
+judgement scope. See [tests/test_layout.py](tests/test_layout.py) for passing
+`projects`, `source_roots`, `test_roots`, `analysis`, and `judgement` to
+`open`.
 
-Whenever you add evidence that affects a link or a lookup, check
-`Layout::restore_links` and `View::refresh`. Change just that evidence
-and compare the result with a fresh build. A fast refresh with an old
-destination can look entirely plausible.
+Whenever you add new evidence that can change link or lookup results, check
+`Layout::restore_links` and `View::refresh` too: edit only that piece of
+evidence and verify that a fast refresh matches a cold build (a stale link
+carried across an incremental refresh can look deceptively plausible).
 
 ### 6. Handle methods and values
 
-Start with a variable whose type is written in the source. Record the
-annotation with `Facts::bind`. For assignments where you only know the
-expression, the [type lookup code](crates/codalu-core/src/resolve/types.rs)
-understands `=expression`. Use `?` when you can't tell. Keep both branches
-of a conditional assignment, including an unknown branch. `Facts::guard`
-records evidence from a narrowing test such as `instanceof`.
+Start with explicit type annotations and record them with `Facts::bind`. For
+assignments where you only have the initializer expression,
+[types.rs](crates/codalu-core/src/resolve/types.rs) resolves deferred
+expressions prefixed with `=`; use `?` when the type is unknown, and keep every
+branch of a conditional assignment (including unknown branches). Record
+narrowing checks such as `instanceof` with `Facts::guard`.
 
-A method reference and a call can have different consequences. Someone
-can pass `writer.save` to a scheduler that runs it later. Record the
-reference at the point of selection. Give a lambda its own parameter
-scope with `local_scope` so a parameter called `save` can't accidentally
-resolve to the imported function. In a language like Rust, preserve the
-difference between `id::pack()` and `id.pack()` with `Access::Path` and
-`Access::Method`.
+Keep method references distinct from calls — passing `writer.save` to a
+scheduler can still execute it later, so record the reference where it's
+selected. Give lambdas and arrow functions their own lookup scope via
+`Facts::local_scope` so a parameter named `save` can't accidentally resolve to
+an imported function. If your language separates type/module paths from method
+calls (like Rust's `id::pack()` vs. `id.pack()`), mark sites with
+`Access::Path` and `Access::Method`.
 
-For a change to `Circle.draw`, check these results from `impact`.
+For a change to `Circle.draw`, verify all four `impact` answers:
 
 | Source | Expected result |
 | --- | --- |
@@ -331,61 +328,65 @@ For a change to `Circle.draw`, check these results from `impact`.
 | `x.draw()` with an unknown receiver | `unknown`. Review the use and include the reason. |
 | `q.draw()` with `q` known to use only an unrelated implementation | `ruled_out`. Keep the evidence for the exclusion. |
 
-A **covered** call is possible at runtime. Calu can set it aside only
-because there's a separate check on the implementation. Codalu calls
-that check an *obligation*. Calu decides whether the behavior meets the
-promise. A caller that explicitly narrows `Shape` to `Circle` can depend
-on the specific implementation, so test it separately.
+A `covered` call can still execute at runtime — Calu only skips reviewing the
+call site because there's a separate **obligation** checking the implementation
+against the declaration. Because a caller that explicitly narrows `Shape` to
+`Circle` relies on `Circle`-specific behavior, test that narrowed calls upgrade
+from `covered` to `reaches`.
 
 ### 7. Find uses that establish an interface contract
 
-Two classes having a method called `draw` tells us very little. Passing
-a `Shape` to `render(d: Drawable)` tells us that a shape supplied there
-has to work as a drawable. That includes a `Circle` that overrides `draw`.
-The [transfer code](crates/codalu-core/src/resolve/transfers.rs) records
-the place where the value entered the interface. Keep call arguments in
-source order. For `Assign` and `Return` sites, argument zero is the
-expected type. For `Store` it's the destination.
+Two classes both having a `draw` method doesn't by itself prove they share a
+contract. Passing a `Shape` to `render(d: Drawable)` does establish that any
+`Shape` (including `Circle`) arriving there must work as a `Drawable`.
+[transfers.rs](crates/codalu-core/src/resolve/transfers.rs) records those
+direct typed hand-overs, while
+[protocols.rs](crates/codalu-core/src/resolve/protocols.rs) matches concrete
+classes structurally against named protocols (by required method names and
+relaxed `CallShape` signatures) so Calu can ask its LLM oracle once per
+`(class, protocol)` pair. Keep call arguments in source order; for `Assign` and
+`Return` sites, put the expected type in `args[0]`.
 
-Check the review work as well as the answer. A call on a known interface
-can stay `unknown` with `review: false` for an unrelated class. If the test
-actually supplies a circle, require a witnessed obligation, a review task
-at the uncertain input or an explicit gap. Otherwise the test can pass
-while Calu hears nothing about a real use.
+Check both the answers and the review work. Every `unknown` site carries
+`review: true` so nothing is silently dropped; for a named protocol, an
+unjudged structural match produces `covered` plus a pending `protocol_match`,
+while an oracle-excluded (`excluded_bindings`) or non-matching class produces
+`ruled_out`. Make sure your tests assert that a real `Circle` passed into a
+`Drawable` produces a witnessed obligation, a `review: true` site, or a
+coverage gap — otherwise a test can pass while Calu misses a real use.
 
-[The protocol tests](tests/test_protocol_evidence.py) include 300 uses
-of one agreement. Change the implementation, change the declaration and
-introduce the first use in separate tests. Each edit can introduce the
-same conflict. Removing one use should preserve the obligation while
-others remain. Removing the method should leave the reviewer a question
-about the class. Also test what happens when a callback's contract leaves
-its effects open. `selectors=True` asks for code that chose the callback.
+[tests/test_protocol_evidence.py](tests/test_protocol_evidence.py) exercises
+300 uses of a single agreement. Test changing the implementation, changing the
+declaration, and adding the first hand-over separately, and verify that
+removing one of several witnesses keeps the obligation alive while removing a
+required method reports both `protocol_unmatches` and an `unresolved_member`
+obligation. Also test open contracts where `selectors=True` surfaces the code
+that chose the callback.
 
 ### 8. Add implicit calls and library conventions
 
-Look for small examples where the source never spells the name of the
-method that runs. Decide which code a reviewer needs to see before adding
-a rule. These examples led to different choices in the existing adapters.
+Look for syntax forms where the source never spells out the method that runs,
+and decide what a reviewer actually needs to see before adding a rule. Existing
+adapters handle these cases in different ways:
 
 | Example | Treatment in Codalu |
 | --- | --- |
-| Python `with pool() as client` | Record entry and exit. Use the entry result when looking up methods on `client`. See [Python scenarios](tests/test_python_projects.py). |
-| Python `len(x)`, iteration and `copy.copy(x)` | Check the method against the [language convention](tests/test_conventions.py) once. Reserve this for contracts that really cover the behavior a caller relies on. |
-| PyTorch `model(batch)` | A known `torch.nn.Module` subclass can reach `forward`. An override of `__call__` can change the route. Registration of a hook doesn't prove it runs on this batch. See [library tests](tests/test_python_ecosystem.py). |
-| TypeScript `obj.value++` | A single expression can read a getter and invoke a setter. Test the two definitions separately in the [TypeScript scenarios](tests/test_ts_programs.py). |
-| Rust `assert!(save())` | Keep `save` as a possible use. `stringify!(save())` has the same tokens without that call. The worker doesn't expand macros. [Serde attributes](crates/codalu-rust/src/attributes.rs) can name callbacks too. |
+| Python `with pool() as client` | Record `__enter__` and `__exit__`, and use the `__enter__` return type when resolving methods on `client`. See [tests/test_python_projects.py](tests/test_python_projects.py). |
+| Python `len(x)`, iteration, and `copy.copy(x)` | Emit a single [language convention](tests/test_conventions.py) obligation instead of listing every site; reserve this for operations whose universal contract covers what callers rely on. |
+| PyTorch `model(batch)` | A known `torch.nn.Module` subclass reaches `forward` unless `__call__` is overridden; `register_forward_hook` records hook registration without claiming which hooks run on a specific batch. See [tests/test_python_ecosystem.py](tests/test_python_ecosystem.py). |
+| TypeScript `obj.value++` | One expression can invoke both a getter and a setter; test each unit separately in [tests/test_ts_programs.py](tests/test_ts_programs.py). |
+| Rust `assert!(save())` | Keep `save` as a possible `macro` use (while ignoring `stringify!(save())`), since the worker doesn't expand macros. [Serde attributes](crates/codalu-rust/src/attributes.rs) also record callback paths. |
 
-The first real runtime tests also found calls through generated Python
-dataclass initializers and functions stored in dictionaries. For
-`handlers[name]()`, a literal registration gives us a possible function.
-The dictionary can change. Test the registration and the eventual call
-separately, as in [the value tests](tests/test_python_values.py).
+Runtime trace tests often uncover less obvious dispatch paths too — such as
+generated Python dataclass initializers and functions stored in dispatch tables
+(`handlers[name]()`). For literal callback tables, record the registration and
+the indexed call separately, as in [tests/test_python_values.py](tests/test_python_values.py).
 
 ## Cross-language bindings
 
-If a library exposes code to another language, find the public name a
-client actually imports. This Rust class uses PyO3 to expose a Python
-constructor.
+When a library exposes definitions to another language, index the public name
+clients actually import. For instance, this Rust class exposes a Python
+constructor under a different name via PyO3:
 
 ```rust
 #[pyclass(name = "Model")]
@@ -405,59 +406,55 @@ def fit():
     return Train()
 ```
 
-Searching Python for `PyModel` or `create` misses `fit`. The
-[PyO3 adapter](crates/codalu-rust/src/pyo3.rs) records the exported
-name `Model`. The [cross-language lookup](crates/codalu-core/src/resolve/python_exports.rs)
-also tries the alias `Train`. Both the class and the constructor should
-lead to `fit`. The answer stays `unknown` because the source doesn't
-tell us which extension Python loaded.
+Searching Python for `PyModel` or `create` misses `fit`. Instead, the
+[PyO3 adapter](crates/codalu-rust/src/pyo3.rs) records the exported name
+`Model`, and [cross-language lookup](crates/codalu-core/src/resolve/python_exports.rs)
+follows the alias `Train` so both the class and its constructor surface `fit`
+(as `unknown`, since source alone can't prove which native extension Python
+loaded).
 
-Look for common binding libraries used with the new language. A rule is
-worth considering when several projects use the same convention and you
-can read it from source. Include a public rename, an import alias and a
-removed export in the tests. Try moving the implementation away from
-the class declaration. Check [the PyO3 cases](tests/test_pyo3.py) for
-examples of property reads, writes and unrelated names.
-
-Configuration can supply another caller. A Hydra `_target_` can name a
-class that no application file imports. Test a fully qualified name
-alongside unrelated occurrences of its final word. See
-[configuration tests](tests/test_config.py).
+If your new language has a widely used FFI or binding convention readable from
+source, test public renames, import aliases, removed exports, and split
+class/implementation files (see [tests/test_pyo3.py](tests/test_pyo3.py) for
+property reads, writes, and unrelated-name cases). Configuration files like
+Hydra `_target_` entries can also call project code without any source import;
+test fully qualified names alongside unrelated short names as in
+[tests/test_config.py](tests/test_config.py).
 
 ## Checking the integration
 
-Run the smallest test for each feature first. When a caller is missing,
-use `outline` to check its module and local name. Then inspect `Facts::uses`
-for the spelling at the call site and follow the aliases. If the call is
-there but points to the wrong method, look at the receiver types, the
-order of the bases and the evidence in `bindings`.
+Debug with the smallest test for each feature first. When a caller goes
+missing, inspect the file's module and local names with `outline`, check
+`Facts::uses` for the call spelling, and trace its aliases. When a call resolves
+to the wrong method, check receiver types, base order, and `bindings`.
 
-Include cases where the same rule would give a wrong answer.
+Make sure your test suite covers failure modes where a naive rule gives the
+wrong answer:
 
-- Rename, move or delete a definition. Edit a nested body and check that
-  its siblings stay unchanged. Test two edits arriving before review
-  finishes by comparing the original files directly with the final ones.
-- Shadow an imported function with a parameter. Pass a bound method
-  through a wrapper. Try constructors through a class variable, default
-  arguments, overloads, spreads and calls on generic types.
-- Try a syntax error, then repair the file. Check gaps in **each** view.
-  A comparison still reports the original gap after the repair.
-  Keep two occurrences on the same line so a hit on one can't hide a
-  miss on the other.
-- Compare with a trusted runtime test outside the worker. Record the
-  caller, location and target before giving Codalu any observations.
-  Investigate every observed call it missed or ruled out. Use
-  [the runtime tests](tests/test_runtime.py) as a starting point.
+- Rename, move, or delete a definition; edit a nested body and check that
+  siblings stay untouched; simulate stacked edits by comparing the original
+  snapshot directly against the final one.
+- Shadow an imported function with a parameter, pass a bound method through a
+  wrapper, and test constructors through class variables, default arguments,
+  overloads, spreads, and generic receivers.
+- Break a file with a syntax error, then repair it, verifying that `impact`
+  still surfaces the old view's coverage gap after the repair. Put two
+  occurrences on the same line so a hit on one can't hide a miss on the other.
+- Compare against a trusted runtime trace collected outside the worker (record
+  caller, location, and target before sending anything to Codalu) and
+  investigate every missed or `ruled_out` call; see
+  [tests/test_runtime.py](tests/test_runtime.py).
 
-Document each module and callable, including private helpers and tests.
-A reader should be able to work out the expected result and side effects
-from the contract. Describe each argument, the return value and failures.
-The [Rust contract test](crates/codalu-rust/tests/contracts.rs) checks
-the `Args:` and `Returns:` sections. Python uses Google-style docstrings
-and [its own check](tests/test_contracts.py).
+Document every module and callable, including private helpers and tests, so a
+reader can tell what it does, what it returns, and what side effects or
+failures to expect from its contract alone.
+[crates/codalu-rust/tests/contracts.rs](crates/codalu-rust/tests/contracts.rs)
+enforces Rust `Args:`/`Returns:` sections, and
+[tests/test_contracts.py](tests/test_contracts.py) enforces Google-style Python
+docstrings.
 
-Run the workspace checks and rebuild before testing through Python.
-If you use `CARGO_TARGET_DIR`, point `CODALU` at the resulting binary.
+Run the full workspace checks and rebuild the release binary before running the
+Python tests (if you use `CARGO_TARGET_DIR`, set `CODALU` to the built binary):
 
 ```sh
 cargo fmt --all --check
@@ -468,16 +465,20 @@ cargo build --locked --release
 python3 -m unittest discover -s tests
 ```
 
-Before proposing the adapter for use, try it on a real project. Extend
-[the benchmark](tools/benchmark.py) to recognize its files and generate
-a valid edit. Measure indexing, refresh and queries for both rare and
-common names. Compare time and memory with [R42](REQUIREMENTS.md).
-Check specific locations against an independent search. Counts alone
-can look right when one unrelated hit replaces a real caller.
+Before proposing the adapter for real use, benchmark it on a real project:
+extend [tools/benchmark.py](tools/benchmark.py) to recognize its extensions and
+generate a valid edit, measure cold index, refresh, and query times (for both
+rare and common names) plus memory against [R42](REQUIREMENTS.md), and spot-check
+specific locations against an independent search (counts alone can hide a miss
+balanced by an unrelated hit).
 
-Describe the dialects you tested, known misses and unsupported cases in
-[the README](README.md). If you added a worker option, check the
-[request schema](crates/codalu-cli/src/protocol.rs), view identity,
-[client](python/codalu.py) and tests together. Package scanning and
-[optional type tools](python/codalu_tools.py) have their own file filters.
-Only enable tools you've tested on the new dialect.
+Finally, document the tested dialects, known misses, and limits in
+[README.md](README.md). If you added a worker option, update
+[protocol.rs](crates/codalu-cli/src/protocol.rs), view identity hashing in
+`service.rs`, [python/codalu.py](python/codalu.py), and the tests together.
+Also check features that maintain their own language file filters — currently
+on-demand dependency loading in
+[dependencies.rs](crates/codalu-cli/src/service/dependencies.rs) (Python only)
+and the implicit duck-typing scan in
+[duck_types.rs](crates/codalu-core/src/resolve/duck_types.rs) (Python and
+TypeScript only) — and only enable them for dialects you've tested.

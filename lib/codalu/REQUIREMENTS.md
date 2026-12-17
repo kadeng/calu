@@ -53,7 +53,7 @@ R4. **What "cannot be an invocation" means.** A site is removed only if it can i
 target neither explicitly nor in theory. "In theory" ignores whether the code at the site
 ever runs: a function that nobody calls and that calls `Drawable.draw` still counts.
 
-R5. **Supertypes and protocols count.** Replaced by R38 on 2026-12-15. It said: when
+R5. **Supertypes and protocols count.** Replaced by R38. It said: when
 `Circle.draw` changed and no longer conforms to the contract of `Shape.draw` or of
 `Drawable.draw`, the sites that call `draw` through `Shape` or `Drawable` are part of the
 blast radius.
@@ -231,7 +231,7 @@ that name.
 R22. **Qualities.** codalu is fast, memory-efficient and reliable. A Rust implementation
 is under consideration for that reason.
 
-R42. **Targets.** The owner agreed to these targets on 2026-12-15. The first column is a
+R42. **Targets.** The first column is a
 project of the size of calu's repository: about 500 Python files with 250,000 lines.
 
 | | A project like calu | 10,000 files, 3 million lines |
@@ -251,7 +251,7 @@ count by cause.
 R43. **The scans of third-party libraries are persisted.** They are expensive, and the
 libraries can be huge.
 
-R45. **Technology and licence.** The owner decided on 2026-12-15:
+R45. **Technology and licence.**
 
 - codalu is written in Rust.
 - codalu runs as a process of its own, not as an extension module of calu.
@@ -273,7 +273,7 @@ as `README.md` and `CODE_HONESTY_EXPLAINER.md` describe it, is the context.
 
 ## The rule agreed in R20
 
-D29. *Proposed by Claude and agreed by the owner; narrower than R20.* **The linter suggests only where an annotation can
+D29. *Narrower than R20.* **The linter suggests only where an annotation can
 save a judgement, and it names the cause.** A call `x.strip()` on an unknown receiver
 costs nothing as long as no unit of the project is called `strip`: it is in no blast
 radius. The suggestion appears only where the called name is the name of a project unit.

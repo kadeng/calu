@@ -24,15 +24,18 @@ MAX_CHARS = 20_000
 
 
 def snippets_of(source: bytes) -> set[str]:
-    """Collect the snippets of one Python file.
+    """Collect string literals and doctest examples from one Python file without running it.
+
+    Suppresses parser warnings (such as invalid escape ``SyntaxWarning``s) while
+    walking the AST.
 
     Args:
-        source: The content of the file.
+        source: Raw bytes of the Python source file.
 
     Returns:
-        Every string literal of at least two characters, the same string without its
-        common indentation, and the source of every doctest example in a string. Empty if
-        CPython cannot parse the file.
+        Every string literal of 2 to ``MAX_CHARS`` characters, its dedented
+        form, and the source of every doctest example found in those strings.
+        Empty if CPython cannot parse the file.
     """
     try:
         with warnings.catch_warnings():
@@ -60,14 +63,16 @@ def snippets_of(source: bytes) -> set[str]:
 
 
 def main(arguments: list[str]) -> int:
-    """Write the snippets of all Python files below the roots into a directory.
+    """Write deduplicated snippets from all Python files below the roots into ``OUT_DIR``.
 
-    A snippet is written once, whatever number of files holds it. Its file name is the
-    SHA-1 of its text. A snippet that is no valid UTF-8 text is left out.
+    Each unique snippet is written once under ``OUT_DIR/<sha1[:2]>/<sha1>.py``,
+    creating parent directories as needed. Unreadable source files and snippets
+    that cannot encode as UTF-8 (for example lone surrogates) are skipped. Prints
+    a one-line summary to stdout.
 
     Args:
-        arguments: The command line without the program name: the directory to write
-            into, then the roots to read.
+        arguments: The command line without the program name: the output
+            directory, followed by one or more source root directories to walk.
 
     Returns:
         The exit code: 0 after writing, 2 for a wrong command line.

@@ -1,12 +1,18 @@
-//! Match concrete classes structurally against named protocols and apply oracle verdicts.
+//! Match concrete project classes structurally against named protocols and apply oracle verdicts.
 //!
-//! Instead of chasing indirect dataflow patterns across Python or TypeScript,
-//! compare each concrete class's methods against every named protocol's required
-//! methods and relaxed call signatures (ignoring return-type variance). Explicit
-//! bindings (inheritance, inline `# codalu: implements` comments, caller-supplied
-//! `declared_bindings`, and direct hand-overs) win over exclusions. Remaining
-//! structural matches stay pending so Calu can ask its LLM oracle once per
-//! `(class, protocol)` pair.
+//! Rather than chasing arbitrary indirect dataflow across Python or TypeScript, this module
+//! compares each concrete project class's methods and attributes against every non-empty
+//! named protocol's required members and relaxed [`CallShape`] signatures (ignoring
+//! parameter/return type variance).
+//!
+//! Precedence of bindings (all propagated to concrete subclasses):
+//! 1. Explicit bindings — inheritance, inline `codalu: implements Proto` comments
+//!    (`Facts::declared_bindings`), caller verdicts ([`ProtocolConfig::declared`]), and
+//!    direct typed hand-overs (`transfers`) — always take precedence.
+//! 2. Explicit exclusions ([`ProtocolConfig::excluded`]) apply only when no explicit binding
+//!    exists for the `(class, protocol)` pair.
+//! 3. Remaining structural matches stay in `pending_matches` so the caller can query an
+//!    LLM oracle once per `(class, protocol)` pair and feed the verdict back via [`ProtocolConfig`].
 
 use super::{Map, Set, View, Witness, join, last, parent};
 use crate::CallShape;
@@ -24,17 +30,20 @@ pub struct ProtocolConfig {
 /// Qualified protocol ID to the method names it requires.
 pub(super) type Roles = Map<String, Set<String>>;
 
-/// Check whether a candidate method satisfies a protocol method's relaxed signature.
-/// Missing shapes (overloads or unrecognized wrappers) match permissively so a
-/// decorator never hides a real candidate.
+/// Check whether a candidate member satisfies a protocol member's kind and relaxed signature.
+///
+/// Allows a `"function"` unit (such as a static/plain function member) to satisfy a
+/// `"method"` protocol declaration, while rejecting kind mismatches such as a property
+/// getter against a regular method. Missing units or absent `call_shape` (from overloads
+/// or unrecognized wrappers) match permissively so a decorator never hides a real candidate.
 ///
 /// Args:
 /// - `view`: Linked snapshot containing both unit declarations.
-/// - `decl_id`: Qualified protocol method ID.
-/// - `impl_id`: Qualified candidate class method ID.
+/// - `decl_id`: Qualified protocol member ID.
+/// - `impl_id`: Qualified candidate class member ID.
 ///
 /// Returns:
-/// True when both signatures are compatible under relaxed positional and keyword rules.
+/// True when both member kinds and (if present) relaxed call shapes are compatible.
 fn method_compatible(view: &View, decl_id: &str, impl_id: &str) -> bool {
     let (Some(decl), Some(implementation)) = (view.unit(decl_id), view.unit(impl_id)) else {
         return true;
@@ -72,16 +81,19 @@ pub(super) fn has_attribute(view: &View, class: &str, m: &str) -> bool {
     })
 }
 
-/// Collect the required methods of a protocol that a class lacks or implements incompatibly.
+/// Collect the required members of `protocol` that `class` lacks or implements incompatibly.
+///
+/// Under PEP 544, a read-only `@property` (`kind == "get"`) on `protocol` is satisfied
+/// when `class` or an ancestor records a plain attribute via [`has_attribute`].
 ///
 /// Args:
 /// - `view`: Linked snapshot with class hierarchies and declarations.
 /// - `class`: Concrete project class ID.
 /// - `protocol`: Named protocol ID.
-/// - `members`: Required method names for `protocol`.
+/// - `members`: Required member names for `protocol` (in sorted `BTreeSet` order).
 ///
 /// Returns:
-/// Sorted names of methods that are missing or have incompatible call signatures.
+/// Sorted names of required members that are missing or have incompatible kinds/signatures.
 pub(super) fn mismatches(
     view: &View,
     class: &str,
@@ -108,11 +120,12 @@ pub(super) fn mismatches(
     bad
 }
 
-/// Resolve a caller-supplied class or protocol name without failing on stale cache entries.
+/// Resolve a class or protocol spelling from [`ProtocolConfig`] without failing on stale
+/// or ambiguous cached entries (for example, a class renamed or deleted in a newer snapshot).
 ///
 /// Args:
 /// - `view`: Snapshot whose definitions to search.
-/// - `name`: Qualified ID or unique suffix from `declared_bindings` or `excluded_bindings`.
+/// - `name`: Qualified ID or unique suffix from [`ProtocolConfig::declared`] or [`ProtocolConfig::excluded`].
 ///
 /// Returns:
 /// Qualified ID if present and unambiguous in this view, otherwise `None`.
@@ -120,30 +133,37 @@ fn resolve_config_id(view: &View, name: &str) -> Option<String> {
     view.target(name).ok()
 }
 
-/// Collect structural matches, explicit inline/caller bindings, exclusions and pending pairs.
+/// Output of [`View::analyze_protocols`] covering structural matches, explicit bindings,
+/// exclusions, and unjudged pending pairs.
 pub(super) struct ProtocolAnalysis {
-    /// All `(class, protocol)` pairs whose method names and relaxed signatures match.
+    /// All concrete `(class, protocol)` pairs whose required members and call shapes match.
     pub structural_matches: Set<(String, String)>,
-    /// Pairs `(class, protocol)` bound by inheritance, inline comments, caller verdicts or direct transfers.
+    /// Pairs `(class, protocol)` bound by inheritance, inline comments, [`ProtocolConfig::declared`], or direct transfers.
     pub bound_pairs: Set<(String, String)>,
-    /// Pairs `(class, protocol)` excluded by caller-supplied `excluded_bindings` (with no explicit binding).
+    /// Pairs `(class, protocol)` excluded by [`ProtocolConfig::excluded`] without any explicit binding.
     pub excluded_pairs: Set<(String, String)>,
-    /// Structural matches that are neither explicitly bound nor excluded, awaiting one LLM oracle check.
+    /// Structural matches that are neither explicitly bound nor excluded, awaiting one oracle check.
     pub pending_matches: Set<(String, String)>,
-    /// Explicit witnesses from caller-supplied `declared_bindings` and inline comments.
+    /// Explicit witnesses from [`ProtocolConfig::declared`] and inline `codalu: implements` comments.
     pub explicit_witnesses: Map<(String, String), Vec<Witness>>,
 }
 
 impl View {
-    /// Analyze all named protocols against concrete project classes in this view.
+    /// Analyze all non-empty named protocols against concrete project classes in this view.
+    ///
+    /// Applies explicit bindings (inheritance, inline comments, [`ProtocolConfig::declared`],
+    /// and direct typed hand-overs) before [`ProtocolConfig::excluded`] so concrete evidence
+    /// always overrides an older exclusion, then structurally matches remaining non-`@deps/`,
+    /// non-Rust classes (Rust traits are nominal rather than duck-typed). Mutates `providers`
+    /// to register all explicitly bound and pending concrete providers under their protocols.
     ///
     /// Args:
-    /// - `roles`: Non-empty required method sets per named protocol.
-    /// - `providers`: Inheritance-expanded class sets per type (mutated with bound and pending providers).
+    /// - `roles`: Non-empty required member sets per named protocol (empty marker protocols omitted).
+    /// - `providers`: Inheritance-expanded class sets per type, updated in place with protocol providers.
     /// - `direct_transfers`: Direct typed hand-over triples `(provider, protocol, witness)`.
     ///
     /// Returns:
-    /// Complete structural match sets, explicit bindings, exclusions and pending oracle pairs.
+    /// [`ProtocolAnalysis`] containing structural matches, bindings, exclusions, and pending pairs.
     pub(super) fn analyze_protocols(
         &self,
         roles: &Roles,
@@ -162,7 +182,8 @@ impl View {
             }
         }
 
-        // 2. Inline `# codalu: implements Proto` bindings.
+        // 2. Inline `codalu: implements Proto` comments (Python `#` / TypeScript `//`),
+        // propagated to concrete subclasses.
         for (path, file) in &self.files {
             if path.starts_with("@deps/") {
                 continue;
@@ -198,7 +219,8 @@ impl View {
             }
         }
 
-        // 3. Caller-supplied `declared_bindings` (from Calu's cached oracle verdicts).
+        // 3. Caller-supplied `ProtocolConfig::declared` (cached oracle verdicts),
+        // propagated to concrete subclasses.
         for (raw_provider, raw_proto) in &self.protocol_config.declared {
             let (Some(provider_id), Some(proto_id)) = (
                 resolve_config_id(self, raw_provider),
@@ -225,7 +247,8 @@ impl View {
             }
         }
 
-        // 4. Direct typed hand-over witnesses (backstop even over excluded_bindings).
+        // 4. Direct typed hand-overs run before exclusions so static evidence of a value
+        // actually reaching a protocol slot overrides a stale exclusion.
         for (t, r, _) in direct_transfers {
             if !roles.contains_key(r) {
                 continue;
@@ -238,7 +261,8 @@ impl View {
             }
         }
 
-        // 5. Caller-supplied `excluded_bindings` (unrelated verdicts, overridden by explicit bindings).
+        // 5. Caller-supplied `ProtocolConfig::excluded` (unrelated verdicts), overridden
+        // by any explicit binding collected in steps 1–4.
         let mut excluded_pairs = Set::new();
         for (raw_provider, raw_proto) in &self.protocol_config.excluded {
             let (Some(provider_id), Some(proto_id)) = (
@@ -263,9 +287,10 @@ impl View {
             }
         }
 
-        // 6. Structural protocol matching: concrete project classes against named protocols with >=1 method.
-        // Index concrete project classes by each required protocol method name once so we only
-        // inspect classes that actually have at least the protocol's rarest required method.
+        // 6. Structural protocol matching: concrete project classes against non-empty named
+        // protocols (excluding `@deps/` and `.rs` files, since Rust traits are nominal).
+        // Invert by required member name so each protocol only checks classes that have its
+        // rarest required member.
         let required_names: Set<&str> = roles
             .values()
             .flat_map(|members| members.iter().map(String::as_str))
@@ -358,14 +383,18 @@ impl View {
         }
     }
 
-    /// Format one `(class, protocol)` structural match for `changes`, `bindings` or `impact`.
+    /// Format one `(class, protocol)` structural match as JSON for `changes` and `protocol_matches`.
+    ///
+    /// Only required members backed by a `Unit` on `class` appear in `methods`; a read-only
+    /// protocol `@property` satisfied by a plain attribute is omitted from `methods`.
     ///
     /// Args:
     /// - `class`: Concrete project class ID.
     /// - `protocol`: Named protocol ID.
     ///
     /// Returns:
-    /// JSON object with provider, protocol, file location and matched method pairs.
+    /// JSON object with `provider`, `protocol`, class file location (`path`, `content_hash`,
+    /// `start`, `end`), and matched `methods`.
     pub(super) fn protocol_match_json(&self, class: &str, protocol: &str) -> Value {
         let methods: Vec<Value> = self
             .protocol_roles
@@ -424,14 +453,18 @@ impl View {
             .collect()
     }
 
-    /// Compare structural protocol matches between an older view and this view.
+    /// Compare structural protocol matches between `old` and `self` for [`View::changes`].
+    ///
+    /// `added_matches` reports every pair present in `self.pending_protocol_matches` that was
+    /// not pending in `old` (whether newly matching or no longer bound/excluded). `unmatches`
+    /// reports pairs that structurally matched in `old` and no longer match in `self`, only
+    /// when both the class and the protocol still exist in `self` (deleting either is not an unmatch).
     ///
     /// Args:
-    /// - `old`: Previous view of the same checkout.
+    /// - `old`: Earlier view of the same checkout.
     ///
     /// Returns:
-    /// `(added_matches, unmatches)` where `added_matches` are newly pending structural matches
-    /// and `unmatches` are classes that matched a protocol in `old` and stopped matching in `self`.
+    /// `(added_matches, unmatches)` JSON vectors for [`View::changes`].
     pub(super) fn protocol_diffs(&self, old: &Self) -> (Vec<Value>, Vec<Value>) {
         let added = self
             .pending_protocol_matches

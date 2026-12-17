@@ -1,10 +1,9 @@
 # codalu — Final Design Spec
 
-> The owner approved the six decisions in §12 on 2026-12-15.
-> The [requirements](REQUIREMENTS.md) use the same R numbers as this document.
-> R38 supersedes R5. The [original notes](NOTES.md) explain how the idea developed.
-> We designed Codalu independently of Calu's existing reference search (R24).
-> See the [README](README.md) for what works today.
+> Requirement numbers (`R*`) match [REQUIREMENTS.md](REQUIREMENTS.md).
+> See [README.md](README.md) for what's built and runnable today, and
+> [NOTES.md](NOTES.md) for the historical design discussions behind these choices.
+> Codalu is designed independently of Calu's existing reference search (`R24`).
 
 ---
 
@@ -72,10 +71,12 @@ When `Circle.draw` changes, four very different kinds of call sites can exist in
   x: Any;          x.draw()           might call anything          ──►  unknown   (send to LLM)
 ```
 
-Why keep **`covered`** separate from **`ruled_out`**? A trace can show
-`s.draw()` calling `Circle.draw`. If a hundred callers rely on `Shape.draw`,
-we can check the override against that declaration once (R38). All hundred
-callers then depend on the outcome of that check.
+Why keep **`covered`** separate from **`ruled_out`**? Because `s.draw()` really
+*can* call `Circle.draw` at runtime — marking it `ruled_out` would break our
+runtime trace checks and hide the fact that skipping those callers is only valid
+while `calu` holds a passing conformance verdict for `Circle.draw <= Shape.draw`
+(`R38`). Whether one caller or a hundred callers rely on `Shape.draw`, checking
+the override once settles all of them.
 
 ```
                       ┌─────────────────────────────────────────┐
@@ -129,18 +130,19 @@ distinguishes an explicit contract (`conformance`), a direct typed use (`compati
 and an unjudged structural match (`potential`, surfaced in `protocol_matches` for a
 single LLM oracle check).
 
-Calu returns `violates` if the implementation breaks a promise. For a third-party
-or language contract, the implementation must change. Otherwise Calu returns
-`conforms` if the promise covers the change, or `open` if the implementation
-keeps the promise but the change concerns behavior the declaration leaves open.
-In the latter case, review the selectors (§4.4).
+`calu` marks an obligation `violates` when the implementation breaks a promise
+(for a third-party or language contract, the implementation must change to
+restore honesty). Otherwise it marks the obligation `conforms` when the
+declaration's promise covers the change, or `open` when the implementation keeps
+the promise but the change affects behavior the declaration leaves open — in
+which case `calu` reviews the selectors (§4.4).
 
-For example, if a project passes a `Shape` to `render(d: Drawable)` and
-`Circle.draw` starts breaking a promise of `Drawable.draw`, the project has an
-honesty problem even if both methods describe themselves accurately. Report it
-once on the edit that broke the agreement. Cite a use that demonstrates the
-problem. All affected shapes must meet the promise or the project must stop
-using incompatible shapes in that role. An independent promise still holds.
+For example, if the project passes a `Shape` to `render(d: Drawable)` and
+`Circle.draw` breaks a promise of `Drawable.draw`, the project has an honesty
+problem even if both methods describe themselves accurately. Report the conflict
+once on the edit that broke the agreement, citing a witness use, and resolve it
+either by fixing the affected shapes or by stopping the project from using
+incompatible shapes in that role (any independent promise still has to hold).
 
 **Coverage gaps & limits:** Every query reply names the view(s) it ran on, the **active
 limits** (§10) that apply to the result, and a **`coverage_gaps`** list for anything
@@ -212,12 +214,14 @@ A few important mechanics here:
   overrides and the implementations bound to it by hand-over, even in unchanged files.
   `changes` also reports new and removed obligations when a parameter, field or return
   type changes. A new obligation needs a verdict even if neither endpoint changed.
-- Calu keeps the edit order. A finding belongs on the last change that introduced
-  the conflict, which can be the new use, the declaration or the implementation.
-  A later unrelated edit doesn't move it. Where the order is unknown, keep the
-  conflict on the pair until Calu can locate the edit. The Python client offers
-  `conflict_unit(changes, obligation)` for a single edit. Recheck after a repair
-  on either side or the removal of the last use.
+- `calu` tracks edit order so a conflict finding lands on the last edit that
+  introduced it (the new use, the declaration, or the implementation) and isn't
+  shifted by later unrelated edits. When two snapshots can't order multiple
+  changes in one batch, keep the finding on the `(implementation, declaration)`
+  pair until `calu` locates the edit — the Python client provides
+  `conflict_unit(changes, obligation)` to pinpoint the single changed unit when
+  unambiguous — and recheck after either side is repaired or the last witness is
+  removed.
 - One batch covers **one hop** (`R41`). If a caller's own contract later changes when the
   agent fixes it, the next batch picks up the next hop.
 - Before accepting a result, `calu` checks again that the view is current. An edit can
@@ -242,9 +246,11 @@ applications, and bare references when the name identifies a concrete definition
 The base search looks up every spelling under which a file can see the target across both
 views (original name, aliased imports, re-exports, module-qualified `mod.fn`, value aliases).
 
-For example, `def apply(f, x): return f(x)` tells us where the name `f` is bound.
-It tells us nothing about which function the caller passed. Don't exclude a target
-on the strength of that parameter binding. Apply §4.5 to calls through values.
+For example, in `def apply(f, x): return f(x)`, the parameter `f` shadows any
+same-named function in outer scope, yet tells us nothing about which callable
+the caller actually passes — so we can't mark `f(x)` as `ruled_out` on the
+strength of that parameter binding alone; it stays `unknown`. (For callable
+objects implementing `__call__`, see the Operation rules in §4.4 and §4.5.)
 
 | Site kind | Included? |
 |---|---|
@@ -331,7 +337,7 @@ Sanity-check table for target `Circle.draw`:
 | `Shape` inside `if isinstance(x, Circle):` | `reaches` |
 | `Drawable` (`Circle` bound by inheritance, comment, `declared_bindings`, or direct hand-over) | `covered` (`Circle.draw <= Drawable.draw`) |
 | `Drawable` (`Circle` structurally matches `Drawable`, not yet judged by oracle) | `covered` + pending `protocol_match(Circle, Drawable)` |
-| `Drawable` (`Deck` marked `unrelated` in `excluded_bindings`, no explicit witness) | `ruled_out` (`excluded_protocol`) |
+| `Drawable` (`Deck` marked `unrelated` in `excluded_bindings`, no explicit witness) | `ruled_out` (`excluded protocol <P>`) |
 | `Square \| None` (no class inherits both `Square` & `Circle`) | `ruled_out` |
 | Dependency `Base` (read, has no `export`) for `MyModel(Base).export` | `reaches` |
 | Dependency type whose declaration couldn't be read | `unknown` (+ gap) |
@@ -394,9 +400,9 @@ Key edge cases:
 
 ### 4.4 Selectors (handling open/weak interfaces & functors)
 
-Consider a functor passed to a generic sort. It compares strings by length.
-It used to log the lengths remotely. It now sends the full strings, and its
-documentation says so.
+Consider a comparator functor passed to a generic sort: it compares strings by
+length, used to log only the lengths remotely, and now uploads the full strings
+(with an updated docstring).
 
 ```python
 def report(rows: list[str]) -> list[str]:
@@ -404,25 +410,26 @@ def report(rows: list[str]) -> list[str]:
     return my_sort(rows, RemoteLoggingComparator())  # takes Callable[[str, str], int]
 ```
 
-`my_sort` still does exactly what it promises. It calls the comparator it was given.
-The call is `covered` by `Callable`, which leaves logging `open`. **`report`** chose the
-comparator and now breaks its promise about what goes into the log.
+`my_sort` is still honest because it only promises to call whatever comparator
+it's given; the call is `covered` by `Callable`, which leaves logging `open`.
+It's **`report`** that chose `RemoteLoggingComparator` and now breaks its own
+promise about what gets logged.
 
-The class name matters here. If the comparator were called `ByLength`, uploading
-the strings would be surprising even with an accurate docstring. Calu's default
-honesty rule covers this case.
+The class name itself is part of the operation's contract: if the comparator
+were named `ByLength`, uploading strings would surprise readers even with an
+accurate docstring. `calu`'s honesty rules treat an operation's class name as
+part of its name:
 
 > When an object represents an operation, consider the object's class name part of the name
 > of that operation. Judge whether its behaviour would surprise a reader who sees how the
 > object is used.
 
-When reviewing a change to `__call__`, give the checker the enclosing class name
-even if that name hasn't changed. The same rule applies to a task or thread's
-`run()` and a context manager's `__enter__` and `__exit__`. Calu judges the name.
-codalu supplies the enclosing declaration and finds the selectors.
-
-The same holds for generic command/strategy bases (`Task.run` documented as *"run this
-task"*) and undocumented TypeScript interfaces (`{ draw(): void }`).
+So whenever `__call__` (or a task/thread's `run()`, or a context manager's
+`__enter__`/`__exit__`) changes, `codalu` supplies the enclosing class
+declaration alongside the selectors so `calu` can judge the class name even
+when the class header itself wasn't edited. The same pattern applies to generic
+command/strategy bases (`Task.run` documented as *"run this task"*) and
+undocumented TypeScript interfaces (`{ draw(): void }`).
 
 For any obligation on `C.m`, `codalu` can return **selectors** — sites with answer
 `reaches` and kind `select`:
@@ -515,8 +522,9 @@ Additional rules:
   project code inherits from a dependency type, annotates a receiver with it, or passes a
   project value to a dependency function, `codalu` reads that specific declaration on demand
   (member names, bases, signatures, docs, parameter types) from source/stub files under the
-  search roots `calu` passes — including Python stdlib/typeshed stubs. No interpreter or
-  build tool is ever executed. If a declaration can't be found, return `unknown` + a gap.
+  search roots `calu` passes — including Python stdlib/typeshed stubs when supplied (absent
+  stdlib modules don't flood missing-dependency gaps). No interpreter or build tool is ever
+  executed. If a third-party declaration can't be found, return `unknown` + a gap.
 - **Idiom table (`R39`):** A small shipped (and project-extensible) table mapping well-known
   framework inversions to the members they call: e.g. `torch.nn.Module.__call__ -> forward`,
   `threading.Thread.start -> run`, `contextlib.closing -> close`, scoped by version and
@@ -526,7 +534,7 @@ Additional rules:
 
 ### Stage 4 (package scan, tracing, persistent store — `R39`, `R40`, `R43`)
 
-Deferred until Python tracking is proven, with three fixes baked in from review:
+Deferred until Python tracking is proven, with three design constraints:
 
 1. **Global negative filter only:** Transitive attribute sets across installed packages
    contain every common verb (`close`, `get`, `run`, `load`) and can't narrow anything. The
@@ -546,7 +554,7 @@ Deferred until Python tracking is proven, with three fixes baked in from review:
 
 ```
   [ Content-hashed per-file syntax facts ]   ◄── immutable; shared across views & worktrees
-    key: (content_hash, lang, parser_mode, extractor_ver)
+    key: (dialect, content_hash) in RAM  (+ extractor_ver once persisted)
     holds: defs/contracts, scopes, imports/aliases, assigns, type exprs, sites, tokens
     (no ASTs or source text kept in RAM)
                       │
@@ -573,24 +581,26 @@ Deferred until Python tracking is proven, with three fixes baked in from review:
   come from the separate search roots in §5.
 - **Freshness.** Once per batch, stat files in scope and compare
   `(size, mtime, ctime, inode)` against the previous view. Re-hash any file that changed
-  **plus** any file modified within two seconds of the **previous scan**. An equal-size
-  rewrite can share a timestamp with that scan, even if the next scan happens minutes
-  later. `calu` can also request a full content-hash check
-  (e.g. before accepting a commit in `enforce` mode). View ID = hash of `(paths, content
-  hashes, settings)`.
+  **plus** any file modified within two seconds of the **previous scan**, because an
+  equal-size rewrite inside the filesystem's timestamp granularity can share that scan's
+  mtime even if the next scan runs minutes later. `calu` can also request `full_hash: true`
+  to re-hash every file's bytes (e.g. before accepting a commit in `enforce` mode). View ID
+  is the hash of `(paths, content hashes, settings, gaps)`.
 - **Broken / unparseable files:** Never use stale facts from an earlier parse to exclude
   sites (in TypeScript, `oxc` often returns no AST on a half-written edit, so stale facts
   would hide a newly added call). Instead, run a raw token search over the current text,
   emit hits as `unknown` owned by the file, mark names resolved *through* that file as
-  `unknown`, and attach a `coverage_gap`. Keep last-good facts only as UI outline hints.
+  `unknown`, and attach a `coverage_gap`. (If an editor wants a fallback outline while the
+  user is typing, keep stale facts strictly as UI outline hints, never as exclusion input.)
 
 ---
 
 ## 7. Process & JSON-RPC protocol
 
-Architecture choices locked by `R45`: **Rust**, **MIT license**, **separate worker
+Architecture choices (`R45`): **Rust**, **MIT license**, **separate worker
 process** (`codalu serve`), and **native Rust parsers** per language (`ruff_python_parser`,
-`oxc_parser`/`oxc_semantic`/`oxc_resolver`, `saphyr-parser` for YAML).
+`oxc_parser`/`oxc_semantic`/`oxc_resolver`, `syn` for Rust, `saphyr-parser` for YAML/JSON,
+and `roxmltree` for XML).
 
 - One `codalu serve` process per session OS user (never running as root on agent-written
   code), serving that user's checkouts/worktrees.
@@ -642,25 +652,26 @@ cancellations return JSON-RPC errors — never an empty success list.
      stdlib method names (like `close`, `read`, `write`) by default (`include_external: true`)
      so file-like and context-like duck typing is surfaced too. Optional `path` filter scopes
      the scan to one file or subtree.
-  2. **Grouping by `(owner, receiver)` and root `origin`:** Aggregate all members invoked or
-     read on the same untyped receiver inside a unit into one profile (`owner`, `receiver`,
-     `origin`, `called_methods` with observed arities, `read_attributes`, and `sites`). Also
-     return an `origins` summary ranked by fan-out (how many sites and units trace back to one
-     unannotated factory or helper) so an LLM can annotate the highest-leverage chokepoints
-     first.
+  2. **Grouping by `(owner, receiver)` and root `origins`:** Aggregate all members invoked,
+     read, or written on the same untyped receiver inside a unit into one profile (`owner`,
+     `receiver`, `origins`, `called_methods` with observed arities, `read_attributes`,
+     `written_attributes`, and `sites`). Also return a top-level `origins` summary ranked by
+     fan-out (how many sites and profiles trace back to one unannotated factory or helper) so
+     an LLM can annotate the highest-leverage chokepoints first.
   3. **Candidate matching:** For each profile's observed member set, report:
      - `matching_protocols`: existing named `Protocol`s / TypeScript `interface`s / structural
        `type` aliases that already supply those members (so the LLM can reuse an existing
        contract instead of inventing one).
-     - `matching_classes`: concrete project classes that supply all observed members (helping
-       the LLM choose between a concrete type, a small union, or a new `Protocol`).
+     - `matching_classes` (capped at 10, with `matching_class_count` for the total): concrete
+       project classes that supply all observed members (helping the LLM choose between a
+       concrete type, a small union, or a new `Protocol`).
   4. **Read-only core:** `codalu` only emits the compact structured report (in milliseconds
      over the existing view tables); deciding whether and how to annotate stays with the LLM
      or developer.
-- **Languages (`R18`, `R30`):** Python first, then TypeScript. Include one structural
-  TypeScript case in the Stage 1 corpus so the shared core/reply schema is sanity-checked
-  early. For Rust and Kotlin (Stage 5), evaluate native tools (`rust-analyzer`, JetBrains
-  Kotlin LS) before writing custom inference.
+- **Languages (`R18`, `R30`):** Python, TypeScript/JavaScript (`oxc`), and Rust (`syn`,
+  including PyO3 bindings) have native Rust adapters today. For Kotlin and deeper Rust
+  inference (Stage 5), evaluate native tools (`rust-analyzer`, JetBrains Kotlin LS) behind
+  the adapter interface before writing custom type inference.
 
 ---
 
@@ -735,66 +746,68 @@ in that scope.
 
 ---
 
-## 12. Decisions approved by the owner
+## 12. Settled design decisions
 
 1. **Selectors and the `open` verdict (§2, §4.4).** Check conformance and review the code
-   that chose the implementation when the declaration leaves the changed behavior open.
-   Include references to the class object itself.
+   that chose the implementation when the declaration leaves the changed behavior open,
+   including references to the class object itself.
 2. **Order of work (§11).** Python and TypeScript come before the package scan (`R39`),
-   traces as input (`R40`), persistent storage (`R43`) and lint fixes (`R21`) in Stage 4.
-   Use independent traces earlier to test the resolver.
-3. **Optional type tool (§8).** Stage 1 Python runs without a language server. Measure
-   the cost of unresolved sites in Stage 2 and try a type tool where it could help.
-4. **`callees` (§7).** Include this query alongside caller search. Calu needs the
-   contracts of the units an edited function uses.
-5. **Constructors (§4.3).** Subclasses can change constructor signatures. Handle
-   construction through a class value separately.
-6. **Two views (§3).** Calu supplies the last-judged contents, the analysis and
+   traces as input (`R40`), persistent storage (`R43`), and lint fixes (`R21`) in Stage 4;
+   use independent runtime traces earlier to verify recall.
+3. **Optional type tool (§8).** Stage 1 Python runs without a language server; measure the
+   cost of unresolved sites in Stage 2 before plugging in an external type tool.
+4. **`callees` (§7).** Ship `callees` alongside caller search because `calu` needs the
+   contracts of every definition an edited function depends on.
+5. **Constructors (§4.3).** Subclasses legitimately change constructor signatures, so
+   constructors aren't inheritance-bound and class-value construction (`cls(...)`) is
+   handled separately.
+6. **Two views (§3).** `calu` supplies the last-judged contents, the analysis and
    judgement scopes, and the dependency search roots.
-7. **Python first (2026-12-17, §11).** Get Python sound, fast, refactored, and validated
-   against Calu before continuing work on TypeScript, Rust, PyO3, or other languages.
-8. **Structural protocol matching + LLM oracle (2026-12-17, §4.2, §4.3).** Maintain named
-   protocols' method names and relaxed call signatures; surface unjudged structural
+7. **Python first (§11).** Validate Python soundness, speed, and recall on Calu before
+   relying on Codalu for enforcement or expanding to new languages.
+8. **Structural protocol matching + LLM oracle (§4.2, §4.3).** Maintain each named
+   protocol's required methods and relaxed call signatures; surface unjudged structural
    matches (`protocol_matches`) for a one-time LLM oracle decision in Calu, accept
    caller-supplied `declared_bindings` / `excluded_bindings` plus inline binding comments,
-   and emit `protocol_unmatch` when a class stops matching a protocol. Drop `unknown` +
-   `review: false` so every `unknown` goes to an LLM (which Calu can bulk-prefilter with
-   a few lines of context per site). Keep anonymous `Callable` separate from named
-   protocols.
-9. **Core simplification (2026-12-17).** Refactor `codalu-core` to strip accumulated
-   resolver complexity (structured `Site` fields, split candidate generation from
-   classification, per-query memoization, simple direct hand-overs only).
-10. **Operations & selector-first `__call__` (2026-12-17, §4.4, §4.5).** A class with
-    `__call__` is an Operation (like a `Runnable`, `Thread`, or PyTorch `Module`). Functions
-    taking anonymous callables already document that they invoke whatever they're given, so
-    `C.__call__` reports selectors (instantiation, typed pass/return/store, class
-    references, callable decorators, metaclasses) and typed receiver calls — never a
-    repo-wide scan of every anonymous untyped `f(...)` call.
-11. **Implicit duck-typing scan (2026-12-17, §7, §8).** Add a read-only `duck_types` query
-    that groups untyped/`Any` receiver member uses (`obj.close()`, `obj.flush()`) by
-    `(owner, receiver)` and root `origin`, ranks high-leverage unannotated origins by fan-out,
-    and lists matching existing `Protocol`s and concrete project classes so an LLM can
-    propose formal annotations where helpful.
+   and emit `protocol_unmatches` when a class stops matching a protocol. Every `unknown`
+   site carries `review: true` (Calu can bulk-prefilter large batches with a few lines of
+   context per site). Keep anonymous `Callable` separate from named protocols.
+9. **Simplicity in `codalu-core`.** Keep the resolver lean: structured `Site` fields,
+   candidate generation separated from classification, per-query memoization, and direct
+   typed hand-overs without speculative indirect dataflow heuristics.
+10. **Operations & selector-first `__call__` (§4.4, §4.5).** A class with `__call__` is an
+    Operation (like a `Runnable`, `Thread`, or PyTorch `Module`). Functions taking anonymous
+    callables already document that they invoke whatever they're given, so `C.__call__`
+    reports selectors (instantiation, typed pass/return/store, class references, callable
+    decorators, metaclasses) and typed receiver calls — never a repo-wide scan of every
+    anonymous untyped `f(...)` call.
+11. **Implicit duck-typing scan (§7, §8).** Provide a read-only `duck_types` query that
+    groups untyped/`Any` receiver member uses (`obj.close()`, `obj.flush()`) by
+    `(owner, receiver)` and root `origins`, ranks high-leverage unannotated origins by
+    fan-out, and lists matching existing `Protocol`s and concrete project classes so an LLM
+    or developer can formalize contracts where helpful.
 
 ---
 
-## Appendix: What changed across drafts
+## 13. Explicitly rejected approaches
 
-The earlier drafts and reviews are in Git history at `a84b94ec`. They introduced
-the two-view design, staged implementation, four site answers, lookup rules
-and RPC shapes.
+These ideas were evaluated and deliberately ruled out of Codalu's design:
 
-The reviews led us to search both views in `impact`, check conformance under
-`open` and report applicable limits in each reply. They also added class-object
-references as selectors and aliased imports as sites.
-
-The final review clarified the refresh window, both directions of obligation
-checks and the handling of calls through parameters. The owner also asked Calu
-to judge the class name when an object represents an operation (§4.4).
-
-Deliberately dropped from earlier drafts: opaque dependency exclusions, marking base-class
-calls `ruled_out`, treating bare prose words as `unknown` sites, using stale TS ASTs on
-parse errors, transitive per-package attribute scans, forcing a language server as a
-mandatory Layer 2 before measuring Stage 0–1, chasing indirect protocol hand-overs via
-custom dataflow heuristics, splitting `unknown` into `review: true` vs. `review: false`,
-and scanning every anonymous untyped call in the repo for `__call__`.
+- **Opaque dependency exclusions:** never exclude a call site just because a receiver has a
+  third-party type whose declaration wasn't read.
+- **Marking base-class calls `ruled_out`:** base-class dispatch can execute the override at
+  runtime, so it must stay `covered` behind an explicit obligation.
+- **Treating bare prose words as `unknown` sites:** comments, docstrings, and ordinary
+  strings aren't call sites (only explicit qualified names or known lookup slots count).
+- **Using stale ASTs on parse errors:** a half-written file could contain the newly added
+  call, so broken files always fall back to raw token hits on the current text plus a gap.
+- **Transitive per-package attribute scans:** crawling every installed package transitively
+  pulls in every common verb (`get`, `close`, `run`) and narrows nothing.
+- **Requiring a language server upfront:** Stage 1 runs standalone in Rust; any external
+  type checker is optional, pointwise, and justified by measured `unknown` counts.
+- **Chasing indirect protocol hand-overs via custom dataflow:** replaced by structural
+  protocol matching + Calu's one-shot LLM oracle.
+- **Splitting `unknown` into `review: true` vs. `review: false`:** every `unknown` carries
+  `review: true` so nothing is silently dropped; bulk prefiltering lives in Calu.
+- **Repo-wide anonymous call scans for `__call__`:** replaced by the selector-first
+  Operation model.

@@ -127,7 +127,7 @@ run(Circle())
         self.assertEqual(r.diff["removed_obligations"], [])
 
     def test_typescript_object(self):
-        """An interface can cross an object literal without an indexed parameter."""
+        """A typed object-literal field witnesses an interface even after the direct call goes."""
         before = """interface Drawable { draw():void }
 class Circle { draw() {} }
 function run(d:Drawable) { d.draw() }

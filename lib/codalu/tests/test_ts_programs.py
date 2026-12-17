@@ -334,7 +334,7 @@ export function end(s: Sink) { s.close() }
             self.assert_calls(review, target, [("sink.end", "covered")], old=old)
 
     def test_last_witness_removed(self):
-        """Removing the last actual use removes the structural contract."""
+        """Removing the last hand-over drops compatibility and leaves a potential obligation."""
         source = """interface Renderer { paint():void }
 class Canvas { paint() {} }
 function draw(r:Renderer) { r.paint() }

@@ -24,7 +24,7 @@ def project(name, **settings):
 
 
 class Layout(Scenario):
-    """Check that disk, overlay and restarted views resolve the same projects."""
+    """Verify multi-project layout rules across four indexing modes and direct worker calls."""
 
     def test_exact_bytes(self):
         """Preserve CRLF and multibyte characters between disk and overlay snapshots."""
@@ -252,7 +252,11 @@ fn run() { fetch(); file_io::load(); }
         self.assertTrue(r.sites("crate.run", owner="crate.main", answer="reaches"))
 
     def test_project_stubs(self):
-        """Two projects can depend on different versions of the same external package."""
+        """Two projects can depend on different versions of the same external package.
+
+        Writes separate stub files into two extra temporary directories outside
+        the checkout root and assigns each as a project's ``search_roots``.
+        """
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             write_files(Path(a), {"vendor.pyi": "class Base:\n    def run(self): ..."})
             write_files(Path(b), {"vendor.pyi": "class Base:\n    def build(self): ..."})
@@ -419,7 +423,11 @@ def predict(m: Model, x):
                 w.call("view", base=snap["view"], files={"src/ignored/conflict.py": ""})
 
     def test_hidden_and_gitignored_worktrees_excluded(self):
-        """Hidden worktree folders and ignored build dirs do not pollute the active checkout."""
+        """Explicitly excluded worktree and build directories do not pollute the checkout.
+
+        Passes ``exclude=[".worktrees", "build"]`` so stale copies and syntax
+        errors inside those directories neither add callers nor create gaps.
+        """
         files = {
             "src/storage.py": "def save(x: int) -> int:\n    return x\n",
             "src/app.py": "from storage import save\ndef run() -> int:\n    return save(1)\n",

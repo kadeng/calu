@@ -1,8 +1,11 @@
 """Check known users of changed contracts in Calu history using only git and codalu.
 
-Each case materializes selected tracked source files in a temporary checkout. The
-worker only reads these files. The test neither changes the repository nor executes
-historical code. Print one JSON record per case and fail on a missing use.
+Each case materializes selected tracked source files from ``git show`` into a
+temporary checkout and invokes the ``codalu`` CLI (from ``CODALU`` or
+``target/release/codalu``). The worker only reads those files. This script
+neither modifies the repository nor executes historical code; it prints one
+JSON record per case to stdout and exits with an error if an expected caller
+is missing.
 """
 
 import json
@@ -64,6 +67,7 @@ def check(rev, edited, caller, target, expected):
     Raises:
         AssertionError: An expected caller was missing in at least one view.
         subprocess.CalledProcessError: Git or codalu returned an error.
+        ValueError: Codalu's output was not valid JSON.
         OSError: A file or subprocess operation failed.
     """
     with tempfile.TemporaryDirectory() as tmp:

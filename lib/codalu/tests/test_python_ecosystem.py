@@ -80,7 +80,7 @@ def compare(other: Other, batch):
         self.assertEqual(r.answers(target, expression="other"), {"main.compare": "ruled_out"})
 
     def test_torch_call(self):
-        """A concrete module call reaches forward, even with a negative package scan."""
+        """An imported ``nn.Module`` subclass call reaches forward; a base-typed call is covered."""
         source = """import torch.nn as nn
 class Classifier(nn.Module):
     def forward(self, x): return x

@@ -54,7 +54,13 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
                 self.assertTrue(site["key_path"])
 
     def test_options_and_dynamic_python_lookup(self):
-        """Filtering a registry slot must leave explicit Python lookups and full targets visible."""
+        """Control short-name YAML ``_target_`` lookups while keeping full targets and ``getattr``.
+
+        Default and ``"lookups"`` modes keep a bare ``_target_: get`` candidate
+        as ``unknown``, whereas ``"qualified"`` drops it; fully qualified
+        ``_target_`` entries and Python ``getattr(obj, "get")`` stay visible in
+        every mode.
+        """
         source = SOURCE + 'def fetch(obj): return getattr(obj, "get")()\n'
         for mode, count in [(None, 1), ("lookups", 1), ("qualified", 0)]:
             with self.subTest(mode=mode):

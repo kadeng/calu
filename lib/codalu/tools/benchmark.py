@@ -1,9 +1,12 @@
-"""Measure two-view queries and check their answers against independent cold builds.
+"""Measure two-view queries and verify them against independent cold builds.
 
-This tool copies supported sources into a temporary directory, then changes only
-those copies. It runs local codalu workers, never imports or builds the project,
-and prints JSON measurements and aggregate results. Explicit dependency roots,
-if provided, remain read-only. Use a directory you trust for benchmark input.
+This tool copies supported sources into a temporary directory, then edits only
+that disposable copy. It starts local ``codalu`` workers (never importing or
+building the target project) and prints JSON-lines timings, memory readings,
+and verification results. Explicit dependency roots, if provided via
+``--settings``, remain read-only. Use a directory you trust for benchmark input.
+
+Importing this module adds ``lib/codalu/python`` to ``sys.path``.
 """
 
 import argparse
@@ -166,6 +169,7 @@ def check_review(worker, before, after, target, caller, extra):
         AssertionError: The target, caller or supporting obligation was missing.
         ValueError: The worker rejected the query.
         RuntimeError: The worker stopped or timed out.
+        OSError: A pipe, process status read or output operation failed.
     """
     changes = timed(worker, "changes", old=before, new=after)
     assert target in changes["candidates"], (target, "absent from changes")
@@ -207,6 +211,8 @@ def edits(unit, source):
     start, end = unit["start"], unit["end"]
     doc = unit["doc"].splitlines()
     if doc:
+        # Swap the case of one ASCII letter in the docstring to create a
+        # same-byte-length edit; paired with os.utime, this tests refresh hashing.
         word = next((line.strip().encode() for line in doc if re.search(r"[A-Za-z]", line)), None)
         if word and (pos := source.find(word, start, end)) >= 0:
             letter = pos + re.search(rb"[A-Za-z]", word).start()
@@ -214,6 +220,7 @@ def edits(unit, source):
                 "same_size",
                 source[:letter] + source[letter : letter + 1].swapcase() + source[letter + 1 :],
             )
+    # Strip enclosing class prefix and `#2`-style disambiguators to match the source header.
     name = unit["name"].split(".")[-1].partition("#")[0].encode()
     signature = unit["signature"].encode()
     header = source.find(signature, start, end)
@@ -226,15 +233,18 @@ def edits(unit, source):
 
 
 def benchmark(args, root):
-    """Check a disposable project's snapshots across overlay, refresh and restart.
+    """Benchmark and cross-check a disposable project across overlay, refresh and restart.
 
-    Start local workers, print aggregate results as JSON lines, and replace
-    the target file in the temporary tree. Preserve its modification time
-    during each edit. Restore the original bytes on each successful trial.
-    A failed assertion may leave the disposable copy edited.
+    Starts a primary local worker (180 s timeout) and, per edit trial, a second
+    restarted worker to prove that in-memory overlays, same-mtime disk refreshes,
+    and cold opens all produce identical view hashes and review evidence. Prints
+    JSON-lines measurements to stdout and modifies only the target file inside
+    ``root``, restoring its original bytes after each passing trial (a failed
+    assertion may leave the disposable copy edited).
 
     Args:
-        args: Parsed CLI options including worker, target, caller and scope.
+        args: Parsed CLI options including binary, target, caller, also,
+            settings and repeat.
         root: Private copy to modify, never the user's checkout.
 
     Raises:
@@ -278,6 +288,7 @@ def benchmark(args, root):
             expected = check_review(worker, base, new, target, args.caller, [])
             worker.call("release", view=new)
             dest.write_bytes(changed)
+            # Keep the old mtime so disk refresh cannot rely on timestamp change alone.
             os.utime(dest, ns=(original.st_atime_ns, original.st_mtime_ns))
             actual = timed(worker, "view", base=base)
             assert actual["view"] == new, "overlay and disk hashes differ"

@@ -1,21 +1,26 @@
-//! Check the parts of Rust API documentation that a signature can establish.
+//! Enforce structural Rust API doc-comment contracts across all workspace crates.
 //!
-//! Rustdoc catches broken links and missing public docs. This test also covers
-//! private helpers, trait implementations and tests. Reviewers still need to
-//! check that the contracts describe the intended behavior and actual effects.
+//! `cargo doc` with `-D warnings -D missing-docs` catches broken links and
+//! missing public docs, whereas this test walks the parsed `syn` AST of every
+//! `.rs` file under every workspace crate's `src/` and `tests/` directories
+//! (including private helpers, trait impl methods, nested functions, and tests)
+//! to verify module docs, `Args:` parameter coverage, and `Returns:` sections.
+//! Semantic accuracy and actual side effects still require human review.
 
 use std::fs;
 use std::path::Path;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, FnArg, Lit, Meta, Pat, ReturnType, Signature};
 
-/// Read literal doc comments without evaluating attributes or macros.
+/// Extract literal `#[doc = "..."]` attributes (including `///` and `//!`
+/// comments, which `syn` parses into `doc` attributes) without expanding macros
+/// or evaluating expressions like `include_str!`.
 ///
 /// Args:
-/// - `attrs`: Attributes on one file, function or method.
+/// - `attrs`: Attributes attached to a file, function, or method.
 ///
 /// Returns:
-/// Comment lines in declaration order, empty if no literal documentation exists.
+/// Trimmed doc comment lines joined by `\n`, or an empty string if none exist.
 fn documentation(attrs: &[Attribute]) -> String {
     attrs
         .iter()
@@ -33,19 +38,28 @@ fn documentation(attrs: &[Attribute]) -> String {
         .join("\n")
 }
 
-/// Compare doc comments with the signatures they accompany in one source file.
+/// AST visitor that checks every function signature against its doc comment in
+/// one `.rs` file.
 struct Contracts<'a> {
+    /// Path to the file being checked, included in assertion failure messages.
     path: &'a Path,
 }
 
 impl Contracts<'_> {
-    /// Require a purpose, one entry per named parameter and a description of
-    /// any explicit result. Mutating methods describe their effects in prose.
-    /// A mismatch fails the test with the source path and declaration name.
+    /// Assert that a function or method has a non-empty doc comment, an `Args:`
+    /// section listing every named non-`self` parameter (`Pat::Ident`) in exact
+    /// signature order with a non-empty description, and a non-empty `Returns:`
+    /// section whenever an explicit return type (`-> T`) is written.
+    ///
+    /// Note that `Args:` parsing scans every line after the first `"Args:\n"`
+    /// for `- \`name\`: meaning`, so doc comments must not use that bullet
+    /// format inside `Returns:` or later sections. Receiver parameters (`self`)
+    /// and destructured parameter patterns are not checked by `Args:`. Panics
+    /// with the function name and file path on any mismatch.
     ///
     /// Args:
-    /// - `sig`: Parsed signature, including private and nested functions.
-    /// - `attrs`: Documentation and other attributes attached to the signature.
+    /// - `sig`: Parsed function or method signature (including private and nested functions).
+    /// - `attrs`: Attributes attached to that declaration.
     fn check(&self, sig: &Signature, attrs: &[Attribute]) {
         let doc = documentation(attrs);
         let place = format!("{} in {}", sig.ident, self.path.display());
@@ -82,40 +96,48 @@ impl Contracts<'_> {
 }
 
 impl<'ast> Visit<'ast> for Contracts<'_> {
-    /// Check free functions and descend into their local items.
+    /// Check a free or nested function and descend into its body to check any
+    /// inner local functions.
     ///
     /// Args:
-    /// - `node`: Function declaration in a file, module or block.
+    /// - `node`: Function item inside a file, module, or block.
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         self.check(&node.sig, &node.attrs);
         visit::visit_item_fn(self, node);
     }
 
-    /// Cover both inherent methods and implementations of external traits.
+    /// Check an inherent or trait-impl method and descend into its body for any
+    /// nested functions.
     ///
     /// Args:
-    /// - `node`: Method and body in an impl block.
+    /// - `node`: Method item inside an `impl` block.
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
         self.check(&node.sig, &node.attrs);
         visit::visit_impl_item_fn(self, node);
     }
 
-    /// Check required methods as well as trait defaults.
+    /// Check a trait method declaration (required or default) and descend into
+    /// any default body.
     ///
     /// Args:
-    /// - `node`: Method declaration inside a trait.
+    /// - `node`: Method declaration inside a `trait` block.
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
         self.check(&node.sig, &node.attrs);
         visit::visit_trait_item_fn(self, node);
     }
 }
 
-/// Read and parse the Rust sources under a crate's source or test directory.
-/// Fail if a file can't be read or parsed, lacks module docs or has a missing
-/// contract. Skip symlinks and don't expand macros or execute fixture text.
+/// Recursively read and parse every non-symlink `.rs` file under `directory`,
+/// asserting that each file has a `//!` module doc and every function passes
+/// [`Contracts::check`].
+///
+/// Uses `DirEntry::file_type()` (which does not follow symlinks), so symlinked
+/// files and directories are skipped. Panics if a directory or `.rs` file
+/// cannot be read or fails to parse with `syn`. Does not expand macros or
+/// execute any code.
 ///
 /// Args:
-/// - `directory`: Existing directory within the workspace's crates tree.
+/// - `directory`: Existing `src` or `tests` directory within the workspace's `crates/` tree.
 fn check_directory(directory: &Path) {
     for entry in fs::read_dir(directory).unwrap() {
         let entry = entry.unwrap();
@@ -135,9 +157,14 @@ fn check_directory(directory: &Path) {
     }
 }
 
-/// Verify that each workspace crate documents its source and test APIs.
-/// Read only the neighboring crates' src and tests trees, including this test.
-/// A failure can print paths, identifiers and the mismatched parameter names.
+/// Verify that every crate under the workspace `crates/` directory documents
+/// its `src/` and `tests/` `.rs` files and function signatures accurately.
+///
+/// Reads only non-symlink crate directories and their `src/` and `tests/`
+/// trees (including this test file itself; does not scan `examples/`,
+/// `benches/`, or crate-root `build.rs`). On failure, assertion output prints
+/// the offending file path, function identifier, and expected vs. written
+/// parameter names.
 #[test]
 fn workspace_contracts_match_signatures() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

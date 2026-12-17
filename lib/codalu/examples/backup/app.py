@@ -6,7 +6,7 @@ from storage import save as persist
 
 
 def backup(destination: Path, data: bytes) -> None:
-    """Keep a local copy of the data without sending it to a server.
+    """Write a local copy of the data without sending it to a server.
 
     Args:
         destination: File to create or overwrite in an existing directory.

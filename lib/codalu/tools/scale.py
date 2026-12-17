@@ -80,10 +80,13 @@ def quote(store: Store, code: int) -> int:
 
 
 def main():
-    """Run cold, overlay, disk and restart comparisons on disposable files.
+    """Generate a synthetic multi-module checkout and run the two-view benchmark on it.
 
-    Print JSON measurements to stdout. An invalid size, an I/O error or
-    disagreement between snapshots makes this command fail.
+    Reads ``--files`` (default 10,000) and ``--binary`` (defaulting to ``CODALU``
+    or ``target/release/codalu``), writes the generated modules into a temporary
+    directory, runs ``benchmark.benchmark`` (cold, overlay, disk refresh, and
+    restart checks), and prints JSON-lines measurements to stdout. Exits with an
+    error on invalid options, I/O errors, or snapshot disagreement.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", type=int, default=10_000)

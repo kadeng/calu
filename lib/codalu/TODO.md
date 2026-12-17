@@ -9,11 +9,18 @@ test-suite trace.
 See [DESIGN_FINAL.md](DESIGN_FINAL.md) for the spec and [REQUIREMENTS.md](REQUIREMENTS.md)
 for the numbered requirements.
 
-## Direction (2026-12-17)
+**Open work remaining:**
+1. Wire Codalu into Calu in shadow (`track`) mode once the active Calu fork merges into
+   `main` (see [CALU_TODO.md](CALU_TODO.md)).
+2. Stage 4 follow-ons: negative-only package scan, trace-to-facts, persistent cache, and
+   measured evaluation of `probe_type` / `suggest_none_returns`.
 
-1. **Python first.** Get Python sound, fast, refactored, and validated on Calu before
-   resuming feature work on TypeScript, Rust, or PyO3. Keep existing non-Python tests
-   passing, don't add new non-Python features yet.
+## Architectural direction
+
+1. **Python first (core validated).** We focused on making Python sound, fast,
+   refactored, and verified on Calu's tests and git history before expanding TypeScript,
+   Rust, and PyO3. With Python validated, the TypeScript/Rust/PyO3 wave below is also
+   in place; the remaining Python milestone is wiring `track` mode into Calu.
 2. **Simplify the core.** Simplicity is an explicit goal alongside soundness and speed.
    Strip out speculative or overbuilt machinery instead of layering more special cases on
    top of [resolve.rs](crates/codalu-core/src/resolve.rs).
@@ -150,7 +157,8 @@ ordinary queries **0.5–6.0 ms** (<20 ms), `Console.__call__` **179.5 ms / 6 ow
 
 ### 5. TypeScript, Rust & PyO3 improvements
 
-Now that Python is solid and verified on Calu, the next wave of non-Python support is in place:
+With Python validated on Calu, the next wave of non-Python support and the implicit
+duck-typing scan are in place:
 
 - [x] **TypeScript ([codalu-typescript](crates/codalu-typescript)):**
   - `tsconfig.json` `paths` and `baseUrl` resolution inside the isolated snapshot filesystem

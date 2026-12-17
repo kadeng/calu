@@ -1,8 +1,9 @@
 """Test the raw JSON-RPC interface with local workers and temporary files.
 
-The programs in strings are inputs to the index. No fixture is imported.
-Each test writes only in a temporary checkout and can display fixture names,
-sites or worker errors on failure.
+Each test spawns local ``codalu serve`` processes (using ``CODALU`` from the
+environment or ``target/release/codalu``) against a temporary checkout. The
+programs in strings are inputs to the index and are never imported or executed.
+Failures can display fixture names, sites or worker errors.
 """
 
 import json
@@ -352,7 +353,7 @@ def render(x:Leaf): x.draw()
         )
 
     def test_same_timestamp_and_removal(self):
-        """Recheck equal-length disk edits, dead code and a removed definition."""
+        """Recheck equal-length, same-timestamp disk edits and a removed definition."""
         source = "def upload_key(): pass\ndef sync(): upload_key()\n"
         a = self.checkout(**{"app.py": source})
         path = self.root / "app.py"

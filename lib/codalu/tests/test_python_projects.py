@@ -1,4 +1,8 @@
-"""Two-version Python projects with hand-checked review sets."""
+"""Two-version Python projects with hand-checked review sets.
+
+Each scenario writes synthetic modules into a temporary checkout and compares
+four local ``codalu`` worker runs without importing or executing fixture code.
+"""
 
 from scenario import Scenario
 
@@ -248,7 +252,7 @@ def implementation(x:Circle): x.draw()
         )
 
     def test_protocol_edges(self):
-        """Propagate hand-overs, unknown inputs, inherited methods and declarations."""
+        """Hand-overs propagate through subprotocols and subclasses; unused matches stay covered."""
         source = (
             DRAWING
             + """

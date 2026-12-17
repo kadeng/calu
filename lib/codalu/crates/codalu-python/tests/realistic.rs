@@ -1,5 +1,6 @@
-//! Exercise the Python syntax survey with in-memory modules, stubs and an
-//! unfinished edit. The snippets are parsed but never imported or executed.
+//! Integration tests for [`codalu_python::check`] using in-memory Python 3.12+
+//! module, `.pyi` stub, and half-written source fixtures. Nothing is imported,
+//! executed, or read from disk.
 
 use codalu_python::{Kind, check};
 
@@ -162,8 +163,10 @@ class Half:
 def after(): ...
 "#;
 
-/// Require every class and function in the example in source order, including
-/// nested declarations, overloads and property accessors, without diagnostics.
+/// Verify that `MODULE` parses with no syntax or version errors and reports
+/// every class and function in source order, including nested definitions,
+/// duplicate names for `@property`/`@size.setter` and `@overload`s, and both
+/// `Meta` classes.
 #[test]
 fn a_realistic_module_parses_clean_and_gives_every_definition() {
     let checked = check(MODULE, Kind::Module);
@@ -198,7 +201,8 @@ fn a_realistic_module_parses_clean_and_gives_every_definition() {
     );
 }
 
-/// Check that stub syntax retains both overload signatures and the surrounding class.
+/// Verify that `STUB` parses with no syntax errors and retains the class,
+/// `__init__`, both `scale` overloads, and the top-level function.
 #[test]
 fn a_stub_file_parses_clean() {
     let checked = check(STUB, Kind::Stub);
@@ -209,8 +213,8 @@ fn a_stub_file_parses_clean() {
     );
 }
 
-/// Verify that an unterminated call reports a syntax error while the survey
-/// still identifies declarations on both sides of the edit.
+/// Verify that an unclosed call in `HALF_WRITTEN` reports a syntax error while
+/// Ruff still recovers the definitions before, around, and after the error.
 #[test]
 fn a_half_written_file_still_gives_the_definitions_around_the_error() {
     let checked = check(HALF_WRITTEN, Kind::Module);

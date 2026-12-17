@@ -1,4 +1,8 @@
-"""Check the wording, origin and severity of diagnostics on project files."""
+"""Check ``lint`` diagnostics and ``duck_types`` scans on synthetic project files.
+
+Each test writes fixtures into a temporary checkout and starts local ``codalu``
+workers without importing or executing any fixture code.
+"""
 
 from scenario import BINARY, Scenario, Worker, write_files
 

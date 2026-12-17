@@ -1,8 +1,12 @@
 """Run the small programs below and compare calls with independent static results.
 
-The tests create a fresh temporary directory, start a worker and run the embedded
-Python, TypeScript or Rust program. Only these fixture strings are executed. Nothing
-from a checkout under analysis is imported. No traces are used as resolver input.
+Each test creates a fresh temporary directory, starts a local ``codalu`` worker
+(from ``CODALU`` or ``target/release/codalu``), and executes the embedded
+Python (via ``exec()`` + ``sys.setprofile``), TypeScript (via ``node``), or
+Rust (compiled with ``rustc`` and run) fixture. Only these embedded fixture
+strings are executed; nothing from a checkout under analysis is imported, and
+no runtime trace is ever sent to the worker. Importing this module adds
+``lib/codalu/python`` to ``sys.path`` and reads ``CODALU``.
 """
 
 import json
@@ -168,7 +172,7 @@ class TraceRecall(unittest.TestCase):
         self.assertEqual(list(missing_edges(self.worker, view, edges)), [])
 
     def test_generated_and_indexed_calls(self):
-        """Trace a generated dataclass hook and calls through a mutable registry."""
+        """Execute and profile a generated dataclass hook and calls through a mutable registry."""
         body = """from dataclasses import dataclass as record
 @record(frozen=True)
 class Item:

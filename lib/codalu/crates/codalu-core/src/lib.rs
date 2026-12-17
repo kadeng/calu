@@ -1,13 +1,19 @@
-//! Index syntax once and resolve names separately for each checkout.
+//! Core data model and cross-file name resolution for Codalu.
 //!
-//! An import can start pointing elsewhere while the importing file keeps the
-//! same bytes. Language adapters build [Facts] from decoded source. The worker
-//! assigns each file a module and links its imports. [resolve::View] combines
-//! those files to answer queries for one version of the checkout.
+//! Codalu separates single-file syntax extraction from checkout-wide resolution:
+//! 1. Language adapters parse one decoded source file into [`Facts`] — declarations,
+//!    use sites, imports, and local type evidence — without knowing how imports resolve.
+//! 2. A caller assigns each file a module path and view-specific import links, then
+//!    builds a [`resolve::View`] over the whole checkout snapshot.
 //!
-//! All spans are half-open byte ranges in the same UTF-8 buffer. Adapters
-//! must keep offsets and table indices within `u32`. The core reads no files
-//! and never executes the code it describes.
+//! Keeping syntax independent of resolution lets unchanged files share their [`Facts`]
+//! across snapshots even when a moved file, edited re-export, or new dependency changes
+//! where an import points.
+//!
+//! Invariants:
+//! - All byte spans are half-open ranges (`start..end`) in the same UTF-8 source buffer.
+//! - Adapters must keep byte offsets and table indices within `u32`.
+//! - This crate performs no filesystem I/O and never executes analyzed code.
 
 use compact_str::CompactString;
 use serde::Serialize;
@@ -15,46 +21,57 @@ use std::collections::{BTreeMap, BTreeSet};
 use thin_vec::ThinVec;
 pub mod resolve;
 
-/// Identify a byte sequence independently of its file name.
+/// Compute a content-addressed identifier for raw bytes, independent of file path.
 ///
 /// Args:
-/// - `bytes`: Exact bytes to hash, including any encoding marker.
+/// - `bytes`: Exact byte sequence to hash, including any BOM or encoding declaration.
 ///
 /// Returns:
-/// The 64 lower-case hexadecimal digits of the BLAKE3 digest.
+/// Lower-case 64-character hexadecimal BLAKE3 digest.
 pub fn digest(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// Relaxed call signature used for structural protocol matching.
-/// Ignores return types and parameter types so adapters don't need full subtyping.
+/// Relaxed callable signature used for structural protocol matching.
+///
+/// Deliberately omits parameter and return types so language adapters can reject
+/// clear arity and keyword-argument mismatches without implementing full subtyping.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct CallShape {
-    /// Minimum required positional arguments (excluding implicit `self`/`cls`).
+    /// Minimum required positional arguments, excluding implicit `self`/`cls`.
     pub min_pos: u32,
-    /// Maximum positional arguments accepted, or `None` when variadic or unchecked.
+    /// Maximum positional arguments accepted, or `None` when variadic (`*args`) or unchecked.
     pub max_pos: Option<u32>,
-    /// Parameter names that can be passed by keyword.
+    /// Parameter names that callers may pass by keyword (both positional-or-keyword and keyword-only).
     pub kw_names: Vec<String>,
     /// Keyword-only parameter names declared by this callable.
     pub kw_only_names: Vec<String>,
-    /// Keyword-only parameter names that have no default and must be supplied.
+    /// Keyword-only parameter names that have no default and must be supplied by callers.
     pub required_kw: Vec<String>,
     /// True when the callable accepts arbitrary `**kwargs`.
     pub has_kwargs: bool,
 }
 
 impl CallShape {
-    /// Decide whether an implementation signature could satisfy a protocol signature.
-    /// Allows extra optional arguments and positional parameter renames, while
-    /// catching added required parameters and mismatched keyword-only names.
+    /// Decide whether `implementation` is structurally compatible with a protocol's `decl`
+    /// under relaxed arity and keyword rules.
+    ///
+    /// This check intentionally errs on the permissive side to avoid hiding real protocol
+    /// candidates:
+    /// - Rejects when `implementation` requires more positional arguments than `decl`.
+    /// - Rejects when both specify a finite `max_pos` and `implementation` accepts fewer;
+    ///   if either side has `max_pos == None` (variadic or unchecked), no upper bound is enforced.
+    /// - Unless `implementation.has_kwargs`, requires every name in `decl.kw_only_names` to
+    ///   appear in `implementation.kw_names` (positional-or-keyword parameters may be renamed).
+    /// - Unless `decl.has_kwargs`, requires every name in `implementation.required_kw` to
+    ///   appear in `decl.kw_names` (without checking whether `decl` made that keyword required).
     ///
     /// Args:
     /// - `decl`: Signature required by the protocol method.
     /// - `implementation`: Signature provided by the candidate class method.
     ///
     /// Returns:
-    /// True when a call valid for `decl` could be accepted by `implementation`.
+    /// True when `implementation` passes these relaxed compatibility checks against `decl`.
     pub fn matches_protocol(decl: &Self, implementation: &Self) -> bool {
         if implementation.min_pos > decl.min_pos {
             return false;
@@ -82,304 +99,351 @@ impl CallShape {
     }
 }
 
-/// One reviewable declaration. Names include lexical parents, e.g. `Circle.draw`.
-/// The module has the empty name. Missing syntax leaves empty fields, so an
-/// empty signature doesn't imply zero parameters.
+/// One reviewable declaration inside a source file (module, class, function, method, or accessor).
+///
+/// Names are file-local and include enclosing lexical parents separated by `.`
+/// (for example `Circle.draw`); the top-level module unit uses the empty string `""`.
+/// Missing syntax leaves fields empty, so an empty `signature` or `params` does not
+/// imply a zero-argument callable.
 #[derive(Default, Debug, Serialize, Clone)]
 pub struct Unit {
-    /// File-local name with a numeric suffix for repeated declarations.
+    /// File-local lexical name, with a `#2`, `#3`, ... suffix assigned by [`Facts::define`]
+    /// for non-overload duplicate declarations.
     pub name: String,
-    /// Adapter tag such as `module`, `class` or `function`.
+    /// Adapter-supplied declaration kind such as `"module"`, `"class"`, `"function"`,
+    /// `"method"`, `"get"`, `"set"`, or `"delete"`.
     pub kind: &'static str,
-    /// First byte of the declaration, including any attached decorators.
+    /// First byte offset of the declaration in UTF-8 source, including attached decorators
+    /// and (for merged overload sets) earlier overload signatures.
     pub start: u32,
-    /// First byte after the declaration.
+    /// Exclusive end byte offset of the declaration in UTF-8 source.
     pub end: u32,
     /// Declaration header extracted by the adapter, without the body.
     pub signature: String,
-    /// Documentation attached to this declaration, including any retained markup.
+    /// Documentation comment or docstring attached to this declaration, with markup retained.
     pub doc: String,
-    /// Written bases, implemented interfaces or traits in adapter order.
+    /// Written base classes, implemented interfaces, or traits in declaration order.
     pub bases: Vec<String>,
-    /// Declared result type before applying any wrapper.
+    /// Declared return type spelling before applying any decorator or wrapper.
     pub returns: String,
-    /// Language contract to check once per implementation, e.g. iteration.
+    /// Language-wide contract name (e.g. iteration or equality) checked once per
+    /// implementation rather than at every call site.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub convention: Option<String>,
-    /// Parameter names and type spellings in declaration order. A type can be empty.
+    /// `(name, type_spelling)` pairs in declaration order. An unannotated parameter has an empty type.
     pub params: Vec<(String, String)>,
-    /// Minimum and maximum written arguments for a bound invocation. Absent
-    /// for variadic or wrapped signatures and when the adapter can't tell.
+    /// Minimum and maximum argument counts for a bound invocation, used to filter indirect
+    /// Python constructor calls. Absent for variadic or wrapped signatures, or when unknown.
     #[serde(skip)]
     pub bound_arity: Option<(u32, u32)>,
-    /// Relaxed call signature for structural protocol matching. Absent when a
-    /// wrapper or overload set makes the accepted arguments uncertain.
+    /// Relaxed call signature for structural protocol matching. Absent when a decorator,
+    /// overload set, or syntax limitation makes the accepted arguments uncertain.
     #[serde(skip)]
     pub call_shape: Option<CallShape>,
-    /// Written decorators. An unfamiliar wrapper can invalidate the declared result type.
+    /// Written decorator spellings in source order. Unrecognized wrappers invalidate `returns`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
-    /// Earlier signatures merged into this declaration in source order.
+    /// Earlier overload signatures merged into this declaration by [`Facts::define`], in source order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub overloads: Vec<Unit>,
-    /// Whether the next same-name definition can absorb this signature.
+    /// True if this unit is an overload stub that the immediately following same-name
+    /// definition should absorb in [`Facts::define`].
     #[serde(skip)]
     pub overload: bool,
     /// True for an optional interface or object-type member (`foo?: T` / `foo?(): void`)
-    /// that isn't required for structural protocol conformance.
+    /// that is not required for structural protocol conformance.
     #[serde(skip)]
     pub optional: bool,
-    /// Own-text digest after [`Facts::finish`]. Includes documentation and child names.
+    /// Own-text BLAKE3 digest after [`Facts::finish`]. Covers `doc`, the unit's own source
+    /// bytes, and direct children's names (excluding child bodies) so editing a method body
+    /// does not mark its enclosing class as changed. Before [`Facts::finish`], holds the
+    /// raw-span digest for ordinary units (or empty on newly merged overloads).
     pub hash: String,
 }
 
-/// An annotated class field that might contribute to a generated constructor.
-/// A decorator is resolved only after linking imports in the whole view.
+/// An annotated class field that may become a parameter of a generated constructor
+/// (such as Python `@dataclass`).
+///
+/// Adapters record these fields unconditionally because resolving whether a class
+/// decorator is actually `dataclasses.dataclass` requires linking cross-file imports
+/// in a [`resolve::View`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstructorField {
-    /// Field name, also used by keyword arguments and subclass overrides.
+    /// Field name, matching the generated keyword parameter and subclass overrides.
     pub name: String,
-    /// Annotation as written, including any InitVar or ClassVar wrapper.
+    /// Type annotation as written, preserving `InitVar`, `ClassVar`, or `KW_ONLY` markers.
     pub annotation: String,
-    /// False for a field explicitly excluded from the generated signature.
+    /// False when explicitly excluded from the generated constructor (e.g. `field(init=False)`).
     pub init: bool,
-    /// Explicit keyword-only setting, or None to inherit the class default.
+    /// Explicit per-field keyword-only flag, or `None` to inherit the class or `KW_ONLY` default.
     pub keyword_only: Option<bool>,
 }
 
-/// Index into the owning file. A lambda can introduce parameters without
-/// becoming a review unit of its own.
+/// Lexical scope index within a file's [`Facts`].
+///
+/// Expressions such as lambdas and comprehensions can introduce local bindings without
+/// becoming reviewable [`Unit`] declarations of their own, so they use [`Scope::Local`].
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum Scope {
-    /// Look up names in `Facts::units` at this index.
+    /// Enclosing declaration scope, indexing into [`Facts::units`].
     Unit(u32),
-    /// Look up names in `Facts::local_scopes` at this index.
+    /// Synthetic expression scope (e.g. a lambda), indexing into [`Facts::local_scopes`].
     Local(u32),
 }
 
-/// What the syntax alone guarantees about the name before a member.
-/// Where a language allows both meanings, leave the choice to lookup.
+/// Syntactic namespace constraint on the qualifier before a member name.
+///
+/// Languages like Rust separate `mod::item` paths from `value.method()` calls in syntax;
+/// Python and JavaScript use `.` for both and leave disambiguation to lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// The spelling can denote either a namespace or a receiver.
+    /// Syntax does not distinguish a module/type namespace from a value receiver (e.g. `a.b`).
     Unspecified,
-    /// A module or type path such as Rust `codec::encode`.
+    /// Explicit module or type path, such as Rust `codec::encode`. Never dispatches on a local value.
     Path,
-    /// A method on a value such as Rust `codec.encode()`.
+    /// Explicit value method call, such as Rust `codec.encode()`. Never resolves to a free function.
     Method,
 }
 
-/// Operation recorded by an adapter or established during lookup.
-/// Keep the kind separate from the answer. For example, a reference
-/// and a call can both reach the same target.
+/// Kind of use site recorded by an adapter or refined during resolution.
+///
+/// The kind describes *how* a site interacts with its target, separate from *whether*
+/// resolution proved it reaches the target (for example, both a `Call` and a `Reference`
+/// can reach a function).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SiteKind {
-    /// Explicit call before resolving constructors or callback idioms.
+    /// Direct or indirect call expression before constructor or callback refinement.
     Call,
-    /// Use of a constructor, identified during resolution.
+    /// Class instantiation, refined from `Call` during resolution when the callee is a class or constructor.
     Construct,
-    /// A value used without a direct call, such as a callback argument.
+    /// Value referenced without calling it directly (for example, passed as a callback).
     Reference,
-    /// A simple name used as the receiver of a separate member operation.
+    /// Bare name acting as the receiver of a separate member operation; reported as `Reference` in impact rows.
     Receiver,
-    /// Value read from a member, including a getter.
+    /// Attribute or member read, which may invoke a property getter.
     Read,
-    /// Value assigned to a member, including a setter.
+    /// Attribute or member assignment, which may invoke a property setter.
     Write,
-    /// Member removal, possibly invoking a deleter.
+    /// Attribute or member deletion, which may invoke a property deleter.
     Delete,
-    /// Application of a decorator to a definition.
+    /// Decorator applied to a declaration.
     Decorate,
-    /// Import or re-export that can run a module.
+    /// Import or re-export statement that can load or execute a module.
     Import,
-    /// Import under another name, retained for reverse lookup.
+    /// Aliased import retained for reverse lookup; reported as `Import` when it directly hits a target.
     Alias,
-    /// Operation that can invoke a member indirectly, such as entering a context.
+    /// Implicit invocation established by language or library rules (e.g. dataclass `__post_init__`).
     Implicit,
-    /// Initial assignment to a declared slot. Supplies structural evidence.
+    /// Assignment to a type-annotated slot; feeds protocol hand-over analysis rather than direct impact rows.
     Assign,
-    /// Returned value offered to a declared result type.
+    /// Return statement in a type-annotated function; feeds protocol hand-over analysis rather than direct impact rows.
     Return,
-    /// Choice of a concrete implementation, reported on request or for open contracts.
+    /// Concrete class selected for a protocol or open contract, emitted on request or for undocumented declarations.
     Select,
-    /// Value passed to a dependency that may use it through a callback.
+    /// Witness kind for a direct typed hand-over of a concrete value to a protocol slot.
     HandOver,
-    /// Qualified name written in a string or configuration.
+    /// Qualified symbol name written inside a string literal or configuration file.
     NameInText,
-    /// Source file selected by a path in a configuration file. It may use only part of the file.
+    /// Source file path referenced from a configuration file (may exercise only part of the file).
     SourcePath,
-    /// A macro that embeds another file as code, text or bytes.
+    /// Rust macro (`include!`, `include_str!`, `include_bytes!`) that embeds another file.
     Include,
-    /// Literal spelling used in a dynamic lookup.
+    /// Literal name used in a dynamic lookup (e.g. `getattr(obj, "foo")` or a config key).
     Lookup,
-    /// Word candidate from a file that failed to parse.
+    /// Bare identifier token harvested from a file that failed to parse.
     Text,
-    /// Word in unexpanded macro input. The token alone can't establish dispatch.
+    /// Identifier inside unexpanded Rust macro input, where tokens alone cannot establish dispatch.
     Macro,
 }
 
-/// One possible use. Its destination can differ between views and may remain
-/// unknown in both.
+/// One candidate use site inside a file.
+///
+/// Resolution is deferred to [`resolve::View`], so the same `Site` can resolve to
+/// different targets across checkout snapshots or remain unknown.
 #[derive(Debug, PartialEq)]
 pub struct Site {
-    /// Index of the unit to review if this use matters.
+    /// Index into [`Facts::units`] of the reviewable unit that owns this use.
     pub owner: usize,
-    /// Where lookup starts. Class bodies and lambdas can differ from `owner`.
+    /// Lexical scope where name lookup begins (may be a nested class body or lambda inside `owner`).
     pub scope: Scope,
-    /// Which namespace can supply this site, when syntax distinguishes them.
+    /// Syntactic namespace constraint, when the language distinguishes paths from method calls.
     pub access: Access,
-    /// First byte of the expression or token that supplies the evidence.
+    /// First UTF-8 byte offset of the expression or token providing evidence.
     pub start: u32,
-    /// First byte after that expression or token.
+    /// Exclusive end UTF-8 byte offset of that expression or token.
     pub end: u32,
-    /// Operation such as `call`, `read`, `assign`, `return` or a fallback `text` hit.
+    /// Operation represented by this site (call, read, write, import, text fallback, etc.).
     pub kind: SiteKind,
-    /// Lookup expression, possibly normalized by the adapter.
+    /// Lookup expression, possibly normalized by the adapter (for example `::` normalized to `.`).
     pub expr: CompactString,
-    /// Call arguments in source order. For a typed assignment or return, element
-    /// zero holds the expected type.
+    /// Kind-specific payload in source order:
+    /// - `Call`: written argument expressions.
+    /// - `Assign` / `Return`: `args[0]` is the expected slot type.
+    /// - `Include`: `args[0]` is the Rust include macro name (e.g. `include_str`).
+    /// - `Macro`: optional `args[0]` is the attribute macro name.
+    /// - `NameInText` / `Lookup` / `SourcePath`: optional `args[0]` is the configuration
+    ///   `key_path`, and `args[1..]` are any associated arguments.
     pub args: ThinVec<CompactString>,
-    /// Explicit trait qualifier for Rust UFCS (`<Type as Trait>::method`).
+    /// Explicit trait path for Rust UFCS calls (`<Type as Trait>::method`).
     pub qualifier: Option<CompactString>,
 }
 
-/// What the parser can diagnose before import and receiver lookup.
+/// File-local diagnostics that a language adapter can emit before cross-file resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LintKind {
-    /// A named function or method lacks a required input or result type.
+    /// A named function or method is missing a required parameter or return type annotation.
     Boundary,
-    /// A computed property or attribute cannot be found by searching a spelling.
+    /// A computed property or dynamic attribute lookup cannot be found by searching a static spelling.
     DynamicLookup,
 }
 
-/// How Python can use a declaration supplied by an extension library.
-/// A matching name alone never proves that Python loaded this extension.
+/// How Python callers can interact with a symbol exported by a native extension (such as PyO3).
+///
+/// A matching spelling in Python never proves the extension module was actually loaded;
+/// it only flags a candidate for review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PythonOperation {
-    /// A class can be imported, passed as a value or called.
+    /// A class exported to Python that may be imported, referenced, or instantiated.
     Class,
-    /// A free function, bound method or associated function.
+    /// A free function, bound method, or static/associated function.
     Callable,
-    /// Calling the class can invoke this method.
+    /// A constructor (such as PyO3 `#[new]`) invoked when calling the class.
     Constructor,
-    /// Reading a property can invoke this method.
+    /// A property getter invoked by reading the attribute.
     Getter,
-    /// Writing a property can invoke this method.
+    /// A property setter invoked by assigning to the attribute.
     Setter,
 }
 
-/// A public spelling declared by a binding library in another language.
-/// Retain the library for the caller who needs to check the registration.
+/// A Python-visible symbol declared by a native binding library (e.g. PyO3 in Rust).
+///
+/// The binding library name is retained so reviewers can verify how the symbol is
+/// registered into the Python module.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PythonExport {
-    /// Library whose source convention produced this candidate.
+    /// Binding library whose source convention produced this export (for example `"pyo3"`).
     pub library: &'static str,
-    /// Final Python identifier, including any rename. Constructors use the class name.
+    /// Exported Python identifier, including any explicit rename. Constructors initially
+    /// carry the local class name and are reconciled across files when building a [`resolve::View`].
     pub name: String,
-    /// Which kinds of uses to look for in Python.
+    /// Kind of Python operations that can invoke this export.
     pub operation: PythonOperation,
 }
 
-/// An implementation whose type is declared elsewhere. Imports in the
-/// implementation's scope determine both the receiver and the contract.
-/// A block with no methods can still supply a trait's default behavior.
+/// An out-of-line implementation block (such as Rust `impl Type` or `impl Trait for Type`).
+///
+/// Receiver and trait paths are kept raw until [`resolve::View`] links the file's imports.
+/// Even a block with no methods matters because it can attach a trait's default methods
+/// and supertrait obligations to the receiver type.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ImplBlock {
-    /// File-local namespace containing the block.
+    /// File-local lexical scope containing the `impl` block.
     pub scope: String,
-    /// Written type path before resolving imports.
+    /// Unresolved receiver type path as written in source.
     pub receiver: String,
-    /// Trait path, absent for inherent methods.
+    /// Unresolved trait path, or `None` for an inherent `impl` block.
     pub contract: Option<String>,
-    /// Indices of the methods in this file's unit table.
+    /// Indices into [`Facts::units`] for the methods defined inside this block.
     pub methods: Vec<usize>,
-    /// Trait bounds for a blanket `impl<T: Bound> Trait for T`, empty for concrete impls.
+    /// Unresolved trait bounds for a blanket `impl<T: Bound> Trait for T`; empty for concrete impls.
     pub blanket_bounds: Vec<String>,
 }
 
-/// Syntax retained for one decoded file. Keys for local declarations include
-/// the lexical scope and omit the module. Keep the tables together because
-/// scopes, sites and owners refer to each other by index.
+/// Syntax and file-local symbol tables extracted from one decoded source file.
+///
+/// All keys for local declarations are relative to this file (omitting the module path)
+/// so the same `Facts` can be reused across checkouts or module renames. Keep all fields
+/// of a `Facts` together because `uses`, `sites`, `indexed_calls`, `guards`, and `impl_blocks`
+/// refer to `units`, `sites`, and `local_scopes` by index.
 #[derive(Debug, Default)]
 pub struct Facts {
-    /// Offsets of LF bytes. Count preceding entries to get a zero-based line.
+    /// Byte offsets of every `\n` byte in ascending order. Counting entries strictly before
+    /// an offset yields its zero-based line number.
     pub newlines: Vec<u32>,
-    /// Final spelling to indices in `sites`, in insertion order.
+    /// Reverse lookup index from a site's search key — the final identifier via [`resolve::last`],
+    /// or the basename after `/` for [`SiteKind::SourcePath`] and [`SiteKind::Include`] — to
+    /// indices into `sites`, in insertion order.
     pub uses: std::collections::HashMap<CompactString, ThinVec<u32>>,
-    /// Module at index zero, then each declaration before its children.
+    /// Declared review units: the module itself at index 0, followed by declarations in
+    /// pre-order (each parent before its children).
     pub units: Vec<Unit>,
-    /// Candidate uses, including implicit operations and unresolved text hits.
+    /// All candidate use sites in source extraction order, including implicit operations,
+    /// typed assignments/returns, and parse-failure text fallbacks.
     pub sites: Vec<Site>,
-    /// Names of expression scopes, indexed by [`Scope::Local`].
+    /// Synthetic names for non-unit expression scopes (e.g. lambdas), indexed by [`Scope::Local`].
     pub local_scopes: Vec<String>,
-    /// Scoped name to raw destination. An empty destination means lookup is ambiguous.
+    /// Scoped imported name to its raw destination before linking. An empty destination
+    /// marks an ambiguous binding whose candidates live in `alternatives`; `"*"` marks a
+    /// wildcard import.
     pub imports: BTreeMap<String, String>,
-    /// JavaScript binding to (module specifier, export name). Linking needs the view.
+    /// JavaScript/TypeScript binding name to `(module_specifier, export_name)`, resolved
+    /// against `tsconfig`/package layout when building a view.
     pub specifiers: BTreeMap<String, (String, String)>,
-    /// Names the adapter saw exported explicitly.
+    /// Top-level names explicitly exported by this file.
     pub exports: BTreeSet<String>,
-    /// File-local declaration ID to a possible spelling in Python clients.
+    /// File-local declaration name to its native-to-Python export metadata.
     pub python_exports: BTreeMap<String, PythonExport>,
-    /// Method IDs to external declarations. These obligations don't replace caller lookup.
+    /// File-local method name to an external trait/contract name that callers must also review.
     pub external_contracts: BTreeMap<String, String>,
-    /// Blocks to attach after linking this file's imports.
+    /// Out-of-line implementation blocks (e.g. Rust `impl`) linked after imports resolve.
     pub impl_blocks: Vec<ImplBlock>,
     /// File-local method unit name to its raw trait path from `impl Trait for Type`.
     pub impl_traits: BTreeMap<String, String>,
-    /// Module specifiers from wildcard re-exports in source order.
+    /// Raw module specifiers from wildcard re-exports (`export * from ...`) in source order.
     pub export_all: Vec<String>,
-    /// Possible import targets when one spelling has several bindings.
+    /// Candidate raw destinations for imports that received conflicting bindings in `imports`.
     pub alternatives: BTreeMap<String, Vec<String>>,
-    /// Simple assignments that may forward a reference. Different branches
-    /// can give one name several possible destinations.
+    /// Simple assignments (`alias = target`) that may forward a symbol across branches.
     pub value_aliases: BTreeMap<String, Vec<String>>,
-    /// Class and decorator spellings to keyword arguments. An empty keyword
-    /// means the decorator received a dictionary of options via **kwargs.
+    /// `(class_local_name, decorator_spelling)` to keyword argument spellings. An empty key
+    /// `""` records that the decorator received `**kwargs` (making options non-definite).
     pub decorator_keywords: BTreeMap<(String, String), BTreeMap<String, String>>,
-    /// Annotated fields of decorated classes in source order. Only classes
-    /// with a recognized constructor generator supply signature evidence.
+    /// Annotated fields of decorated classes in source order, used to synthesize constructor
+    /// parameter slots once a decorator resolves to `dataclasses.dataclass`.
     pub constructor_fields: BTreeMap<String, Vec<ConstructorField>>,
-    /// Module-level literal tables, with the key and callback spellings of
-    /// each named entry. A mutation can change the target after registration.
+    /// Module-level dictionary/table literals mapping a table name to `(key, callback_expr)`
+    /// entries. Mutations can still change entries at runtime, so calls stay `unknown`.
     pub callback_tables: BTreeMap<String, Vec<(String, String)>>,
-    /// Calls through a subscript, paired with the table expression before
-    /// the brackets. The index refers to the call in `sites`.
+    /// Subscript calls `table[k](...)`, storing `(site_index, table_expr)` in ascending
+    /// `site_index` order (relied on by binary search in [`resolve::View::callees`]).
     pub indexed_calls: Vec<(usize, String)>,
-    /// Candidate types by scoped name. `?` means unknown. A leading `=` records
-    /// a value to resolve later, optionally preceded by its scope and a NUL.
+    /// Candidate types by file-local scoped name. `"?"` marks unknown; a leading `'='`
+    /// stores a deferred expression to resolve later (optionally as `=scope\0expr`).
     pub types: BTreeMap<String, Vec<String>>,
-    /// Upper bound of each type parameter by scoped name.
+    /// Upper bound of each type parameter (`TypeVar` / generic bound) by scoped name.
     pub type_bounds: BTreeMap<String, String>,
-    /// Explicit type aliases, resolved in their declaring scope. A generic
-    /// alias without support for substitution has the value `?`.
+    /// Explicit type aliases, resolved in their declaring scope. An unsupported generic
+    /// alias stores `"?"`.
     pub type_aliases: BTreeMap<String, String>,
-    /// Types selected by tests or patterns, keyed by (owner index, operand).
+    /// Runtime type narrowings (e.g. `isinstance` or pattern matches), keyed by `(owner_unit_index, operand)`.
     pub guards: BTreeMap<(usize, String), Vec<String>>,
-    /// Classes with an index signature or fallback for missing members.
+    /// File-local class names that define a dynamic member fallback (`__getattr__` or index signature).
     pub dynamic: BTreeSet<String>,
-    /// Inline `# codalu: implements Proto` bindings: (class local name, raw protocol spelling, start, end).
+    /// Inline `codalu: implements Proto` comments (`#` in Python, `//` in TypeScript),
+    /// stored as `(class_local_name, raw_protocol_spelling, start, end)`.
     pub declared_bindings: Vec<(String, String, u32, u32)>,
-    /// Offset of an explicit type claim by scoped name, for diagnostics and evidence.
+    /// Byte offset of an explicit type claim (cast or unsafe assertion) by scoped name,
+    /// surfaced as diagnostics and review evidence.
     pub claims: BTreeMap<String, u32>,
-    /// Reasons this file can't support a complete answer, even when no sites match.
+    /// File-level coverage gaps (such as parse errors) that persist even when no sites match.
     pub gaps: Vec<String>,
-    /// Start byte, category and diagnostic text supplied by the adapter.
+    /// Adapter diagnostics as `(start_byte, kind, message)`.
     pub lint: Vec<(u32, LintKind, String)>,
     /// Raw text retained for resolver configuration files such as `tsconfig.json`.
     pub raw_config: Option<String>,
 }
 
-/// Build one qualified name without introducing empty components.
+/// Join two dot-separated path segments without creating leading, trailing, or doubled dots.
 ///
 /// Args:
-/// - `scope`: Enclosing module or lexical name, possibly empty.
+/// - `scope`: Enclosing module or lexical prefix, possibly empty.
 /// - `name`: Local name or dotted suffix, possibly empty.
 ///
 /// Returns:
-/// Both components joined with a dot, or the nonempty side when either is empty.
+/// `"{scope}.{name}"`, or the non-empty argument unchanged when either side is empty.
 pub fn join(scope: &str, name: &str) -> String {
     if scope.is_empty() {
         name.into()
@@ -391,18 +455,22 @@ pub fn join(scope: &str, name: &str) -> String {
 }
 
 impl Facts {
-    /// Separate each declaration's own changes from edits inside its children.
-    /// A parent's digest includes its documentation, own source and direct
-    /// children's names. A body edit confined to a child leaves it unchanged.
+    /// Compute final own-text hashes for every unit and shrink table capacity.
     ///
-    /// Declarations must follow nesting order. Crossing spans can't reliably
-    /// separate a child's text. Out-of-range offsets can panic.
+    /// To keep change detection focused, a parent unit's digest hashes its `doc`, its own
+    /// source slices, and each direct child's name wrapped in NUL delimiters (`\0name\0`)
+    /// instead of the child's body. Editing a method body therefore changes only the method's
+    /// hash, while adding, removing, or renaming a method also changes the enclosing class.
+    ///
+    /// Units must be in nesting pre-order with the module at index 0. Overlapping or
+    /// out-of-bounds child spans are skipped; an empty `units` table or unit offsets past
+    /// `text.len()` panics. Also calls `shrink_to_fit()` on `sites` and `units`.
     ///
     /// Args:
-    /// - `text`: Original UTF-8 source from which all ranges were taken.
+    /// - `text`: Original UTF-8 source buffer from which all unit byte spans were taken.
     ///
     /// Returns:
-    /// The same file facts with final own-text hashes on all units.
+    /// These facts with finalized own-text hashes on every unit.
     pub fn finish(mut self, text: &str) -> Self {
         let mut children = vec![Vec::new(); self.units.len()];
         let mut stack = vec![0];
@@ -439,13 +507,14 @@ impl Facts {
         self
     }
 
-    /// Set up the top-level owner and line offsets before parsing a file.
+    /// Initialize per-file tables with line-break offsets and the top-level module unit.
     ///
     /// Args:
-    /// - `text`: Decoded UTF-8 source with byte length representable as `u32`.
+    /// - `text`: Decoded UTF-8 source whose byte length fits in `u32`.
     ///
     /// Returns:
-    /// Facts with a single module at index zero spanning the entire buffer.
+    /// Empty [`Facts`] pre-populated with newline offsets and a `"module"` unit at index 0
+    /// spanning `0..text.len()`.
     pub fn new(text: &str) -> Self {
         Self {
             newlines: text.match_indices('\n').map(|(i, _)| i as u32).collect(),
@@ -458,19 +527,24 @@ impl Facts {
             ..Self::default()
         }
     }
-    /// Give the declaration a stable local ID. Consecutive signatures of the
-    /// same overload set belong to one unit. Other duplicates get the first
-    /// free suffix starting at `#2`. Call [`Facts::finish`] after the last definition.
+    /// Append a declaration and assign it a unique file-local name.
+    ///
+    /// If the immediately preceding unit was marked `overload` with the same name, this
+    /// definition absorbs it into `overloads` and widens `start` to cover the whole set
+    /// (leaving `hash` to be computed by [`Facts::finish`]). Otherwise, computes the initial
+    /// raw-span hash from `source` (panicking if `unit.start..unit.end` is out of bounds)
+    /// and disambiguates duplicate names with the first unused `#2`, `#3`, ... suffix.
+    /// Call [`Facts::finish`] once all declarations have been added.
     ///
     /// Args:
-    /// - `unit`: Declaration in source order with a name relative to this file.
-    /// - `source`: Original decoded text. An invalid declaration range can panic.
+    /// - `unit`: Declaration in source order with a file-local name.
+    /// - `source`: Original decoded source buffer matching `unit`'s byte offsets.
     ///
     /// Returns:
-    /// Index of the new unit or the existing slot for this overload set.
+    /// Index of the appended unit, or the existing index when merged onto an overload set.
     pub fn define(&mut self, mut unit: Unit, source: &str) -> usize {
-        // Implementations and overload signatures are adjacent in both languages.
-        // Stubs with no implementation keep their final signature as the main unit.
+        // In Python and TypeScript, overload stubs appear immediately before their
+        // implementation (or consecutive stubs). Stub-only sets keep the final stub as the main unit.
         if let Some(previous) = self.units.last_mut()
             && previous.overload
             && previous.name == unit.name
@@ -494,13 +568,16 @@ impl Facts {
         self.units.push(unit);
         self.units.len() - 1
     }
-    /// Record an import that can affect name lookup. Repeating the same
-    /// destination is harmless. Conflicting paths clear the unique binding
-    /// and retain alternatives for reverse lookups.
+    /// Record an import binding for a file-local scoped name.
+    ///
+    /// Repeating the same `(key, dest)` is a no-op. If a different destination is recorded
+    /// for the same `key` (for example in an `if`/`else` import branch), `imports[key]` is
+    /// cleared to `""` to mark it ambiguous and every distinct destination is kept in
+    /// `alternatives[key]` so reverse spelling lookup still finds both branches.
     ///
     /// Args:
-    /// - `key`: Scoped name introduced by the import.
-    /// - `dest`: Raw destination before linking this file into a view.
+    /// - `key`: File-local scoped name introduced by the import.
+    /// - `dest`: Raw import target before cross-file linking.
     pub fn alias(&mut self, key: String, dest: String) {
         let prior = self
             .imports
@@ -516,12 +593,12 @@ impl Facts {
             }
         }
     }
-    /// Remember a value alias without deciding which branch assigned it.
-    /// Keep the first occurrence of each destination for later resolution.
+    /// Record a simple value alias (`name = source`), preserving every distinct right-hand
+    /// side in insertion order without trying to decide which control-flow branch executes.
     ///
     /// Args:
-    /// - `name`: New name in its file-relative scope.
-    /// - `source`: Spelling of the value or type being aliased in that scope.
+    /// - `name`: Assigned name in its file-local scope.
+    /// - `source`: Written expression of the aliased value or type in that scope.
     pub fn alias_value(&mut self, name: String, source: String) {
         let entries = self.value_aliases.entry(name).or_default();
         if !entries.contains(&source) {
@@ -529,13 +606,16 @@ impl Facts {
         }
     }
 
-    /// Retain a possible narrowing for the whole unit. A guard alone can't
-    /// exclude uses elsewhere in the same unit.
+    /// Record a runtime type narrowing (e.g. `isinstance(x, Sub)`) observed inside a unit.
+    ///
+    /// Narrowings are stored at unit granularity rather than per branch, so a guard can
+    /// tighten a `covered` site to `reaches` for the guarded subtype without ruling out
+    /// sibling uses elsewhere in the same unit.
     ///
     /// Args:
-    /// - `owner`: Index of the affected review unit.
+    /// - `owner`: Index into [`Facts::units`] of the unit containing the guard.
     /// - `operand`: Expression tested by the guard.
-    /// - `ty`: Type spelling selected by this branch.
+    /// - `ty`: Type spelling asserted by the guard.
     pub fn guard(&mut self, owner: usize, operand: &str, ty: &str) {
         self.guards
             .entry((owner, operand.into()))
@@ -543,28 +623,32 @@ impl Facts {
             .push(ty.into());
     }
 
-    /// Add evidence for a variable or field, keeping each distinct possibility once.
+    /// Record one piece of type or initializer evidence for a variable or field,
+    /// deduplicating identical entries in insertion order.
     ///
     /// Args:
-    /// - `key`: Scoped name of the variable or field.
-    /// - `value`: Type, deferred expression prefixed by `=`, or `?` for unknown.
+    /// - `key`: File-local scoped name of the variable or field.
+    /// - `value`: Type annotation spelling, deferred initializer prefixed with `'='`, or `"?"` for unknown.
     pub fn bind(&mut self, key: String, value: String) {
         let types = self.types.entry(key).or_default();
         if !types.contains(&value) {
             types.push(value);
         }
     }
-    /// Register one possible use so reverse lookups can find it by its final
-    /// spelling or source filename. The owner supplies the initial lookup scope. Adapters can
-    /// refine the scope and access form on the appended site.
+    /// Append a candidate use site and index it in `uses` for fast reverse lookup.
+    ///
+    /// [`SiteKind::SourcePath`] and [`SiteKind::Include`] sites are indexed by their basename
+    /// after the last `/`; all other kinds are indexed by [`resolve::last`]. The site starts
+    /// with `scope = Scope::Unit(owner)` and `access = Access::Unspecified`; adapters can
+    /// refine `scope`, `access`, or `qualifier` on the last entry of `sites`.
     ///
     /// Args:
-    /// - `owner`: Index of the review unit responsible for the use.
-    /// - `start`: First byte of the evidence in decoded source.
-    /// - `end`: First byte after the evidence.
-    /// - `kind`: Operation represented by this site, such as `call` or `read`.
-    /// - `expr`: Expression used for lookup.
-    /// - `args`: Arguments or operation-specific evidence as described on [Site].
+    /// - `owner`: Index into [`Facts::units`] of the unit responsible for this use.
+    /// - `start`: First UTF-8 byte offset of the site in decoded source.
+    /// - `end`: Exclusive end UTF-8 byte offset of the site.
+    /// - `kind`: Operation represented by this site.
+    /// - `expr`: Lookup expression, possibly normalized by the adapter.
+    /// - `args`: Kind-specific payload as documented on [`Site::args`].
     pub fn site(
         &mut self,
         owner: usize,
@@ -596,14 +680,17 @@ impl Facts {
             qualifier: None,
         });
     }
-    /// Give a nested expression its own bindings without creating a review unit.
+    /// Allocate a nested expression scope (such as a lambda) without creating a review unit.
+    ///
+    /// Scopes are numbered sequentially in syntax order (`<local@0>`, `<local@1>`, ...)
+    /// rather than by byte offset, so unrelated whitespace edits do not rename local scopes
+    /// and invalidate cached binding tables.
     ///
     /// Args:
-    /// - `parent`: Lexical name containing the expression.
+    /// - `parent`: Enclosing file-local lexical scope name.
     ///
     /// Returns:
-    /// Fresh index valid in these facts. Numbering follows syntax order so
-    /// whitespace edits don't rename every local and invalidate lookup tables.
+    /// [`Scope::Local`] handle valid for this `Facts` instance.
     pub fn local_scope(&mut self, parent: &str) -> Scope {
         let index = self.local_scopes.len();
         self.local_scopes
@@ -611,13 +698,13 @@ impl Facts {
         Scope::Local(index as u32)
     }
 
-    /// Look up the local prefix for name resolution.
+    /// Resolve a [`Scope`] handle to its file-local lexical prefix string.
     ///
     /// Args:
-    /// - `scope`: Scope allocated in this file. An invalid index panics.
+    /// - `scope`: Scope allocated in this file. Panics if the index is out of range.
     ///
     /// Returns:
-    /// The unit's name or the expression scope's synthetic name.
+    /// The unit's file-local name or the local scope's synthetic name.
     pub fn scope_name(&self, scope: Scope) -> &str {
         match scope {
             Scope::Unit(i) => &self.units[i as usize].name,
@@ -625,15 +712,19 @@ impl Facts {
         }
     }
 
-    /// Keep current word hits after a parse failure so a broken edit can't
-    /// silently reuse an earlier file's exclusions.
+    /// Build conservative fallback facts when a source file cannot be parsed.
+    ///
+    /// Harvesting every identifier-like token as a [`SiteKind::Text`] site ensures that a
+    /// syntax error introduced mid-edit surfaces as `unknown` candidates plus a coverage gap,
+    /// instead of silently losing references or reusing stale exclusions from an earlier parse.
     ///
     /// Args:
-    /// - `text`: Current text, possibly decoded with replacement characters.
-    /// - `reason`: Explanation of the failure to report as a coverage gap.
+    /// - `text`: Current file text (possibly lossily decoded) with byte length fitting in `u32`.
+    /// - `reason`: Human-readable parse failure reason recorded in `gaps`.
     ///
     /// Returns:
-    /// A module with the gap and `text` sites for alphanumeric or underscore runs.
+    /// Module-only [`Facts`] carrying `reason` in `gaps` and a [`SiteKind::Text`] site for
+    /// every contiguous alphanumeric/underscore token.
     pub fn broken(text: &str, reason: String) -> Self {
         let mut f = Self::new(text);
         f.gaps.push(reason);

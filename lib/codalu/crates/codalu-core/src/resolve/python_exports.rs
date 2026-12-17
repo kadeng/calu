@@ -1,17 +1,24 @@
-//! Match Python clients to native declarations by their exported spelling.
+//! Match Python and configuration callers to native declarations (e.g. PyO3 in Rust)
+//! by their exported Python spelling.
 //!
-//! A Python client can load an extension dynamically, or import a local
-//! module with the very same name. The binding library tells us what to
-//! search for. Leave the decision about registration to the reviewer.
+//! A Python client can load a compiled extension dynamically or import a pure-Python
+//! module with the same name. Native binding metadata (`PythonExport`) tells impact
+//! queries which Python spellings and operations to search for; sites stay `unknown`
+//! (unless proven to resolve to a pure-Python definition) so a reviewer can verify
+//! whether the extension module is actually loaded there.
 
 use super::{Map, SiteKind, View, join, last};
 use crate::{PythonExport, PythonOperation};
 use std::borrow::Cow;
 
-/// Public names and aliases for one target in the two snapshots.
-/// A name can change how it's used, for example from getter to setter.
+/// Exported Python names and checkout-wide import aliases gathered for one native target
+/// across two snapshots.
+///
+/// Storing a list per spelling handles edits where the same Python name changes operation
+/// (for example from a getter to a setter) or maps to multiple aliases.
 #[derive(Default)]
 pub(super) struct PythonNames {
+    /// Exported spelling or alias basename to the candidate [`PythonExport`] metadata entries.
     names: Map<String, Vec<PythonExport>>,
 }
 
@@ -22,7 +29,8 @@ impl View {
     /// - `id`: Fully qualified method ID inside a `#[pymethods]` impl block.
     ///
     /// Returns:
-    /// Owning class export when the declaring type carries `#[pyclass]`, otherwise `None`.
+    /// The owning class's [`PythonExport`] when its declaring type exports a
+    /// [`PythonOperation::Class`], otherwise `None`.
     pub(crate) fn python_class_export(&self, id: &str) -> Option<&PythonExport> {
         let owner = self.declaring_type(id);
         if owner == id {
@@ -34,15 +42,18 @@ impl View {
         (export.operation == PythonOperation::Class).then_some(export)
     }
 
-    /// Find export metadata belonging to this exact declaration in this view.
-    /// For cross-file PyO3 `#[new]` constructors, resolve the owning `#[pyclass]`
-    /// through linked `impl_owners` so a renamed class supplies the Python name.
+    /// Find resolved Python export metadata for `id` in this view.
+    ///
+    /// A PyO3 `#[pymethods]` block containing `#[new]` can live in a different file from
+    /// `#[pyclass(name = "...")]`, so the file-local adapter only knows the Rust struct name.
+    /// For [`PythonOperation::Constructor`], this looks up the linked owning class via
+    /// `python_class_export` (`impl_owners`) and substitutes any renamed Python class name.
     ///
     /// Args:
-    /// - `id`: Fully qualified implementation ID.
+    /// - `id`: Fully qualified declaration ID.
     ///
     /// Returns:
-    /// The binding library's Python name and operation, if declared.
+    /// Borrowed or reconciled [`PythonExport`] metadata if `id` is exported to Python.
     pub(crate) fn python_export(&self, id: &str) -> Option<Cow<'_, PythonExport>> {
         let (path, index) = self.defs.get(id)?;
         let facts = &self.files[path].facts;
@@ -58,13 +69,15 @@ impl View {
         Some(Cow::Borrowed(export))
     }
 
-    /// Return a file's Python exports with cross-file PyO3 constructor names resolved.
+    /// Return all Python exports declared in `path`, with cross-file constructor class
+    /// renames reconciled against their owning `#[pyclass]`.
     ///
     /// Args:
     /// - `path`: Checkout-relative path of the indexed file.
     ///
     /// Returns:
-    /// File-local declaration ID to resolved Python export metadata.
+    /// Map from file-local declaration name to resolved [`PythonExport`], or empty if
+    /// `path` is not in this view.
     pub fn file_python_exports(&self, path: &str) -> Map<String, PythonExport> {
         let Some(file) = self.files.get(path) else {
             return Map::new();
@@ -82,17 +95,20 @@ impl View {
             .collect()
     }
 
-    /// Include aliases of the exported name, even when the extension has no
-    /// Python stub. Keep the previous spelling searchable after an export edit.
-    /// For PyO3 `__call__` methods, also include the owning `#[pyclass]` name so
-    /// selector-first Operation lookups find Python constructions and references.
+    /// Build the Python and config search spellings for `id` across both `self` and `other`.
+    ///
+    /// Checking both snapshots keeps the previous exported spelling searchable after a rename.
+    /// Aliases from `self.spellings` are included even when the native extension has no `.pyi`
+    /// stub (and verified locally in [`PythonNames::candidate`]). For a `__call__` callable
+    /// method, the owning `#[pyclass]` export is also included so Python construction and
+    /// reference sites for that callable class are found.
     ///
     /// Args:
-    /// - `id`: Implementation under review.
-    /// - `other`: Companion snapshot of the same checkout.
+    /// - `id`: Target declaration ID under review.
+    /// - `other`: Companion snapshot of the same checkout (or `self` for a single-view query).
     ///
     /// Returns:
-    /// Names to search in Python and config files of this view. Empty for ordinary code.
+    /// [`PythonNames`] for Python and config files, or empty when `id` has no Python export.
     pub(super) fn python_names(&self, id: &str, other: &Self) -> PythonNames {
         let mut result = PythonNames::default();
         let mut add = |export: PythonExport| {
@@ -129,14 +145,17 @@ impl View {
 }
 
 impl PythonNames {
-    /// Choose the names to search for in a client or configuration file. A native
-    /// helper such as `create` may have a different spelling in Python or Hydra YAML.
+    /// Return the exported spellings to search in `path`, if this target is a Python export
+    /// and `path` is a Python or configuration file (`.py`, `.pyi`, `.yaml`, `.yml`, `.json`, `.xml`).
+    ///
+    /// Native symbols often carry a different spelling in Python or Hydra/YAML config than in
+    /// Rust, so impact scanning uses these names instead of the native identifier in those files.
     ///
     /// Args:
-    /// - `path`: Checkout-relative path of the possible caller.
+    /// - `path`: Checkout-relative path of the candidate caller file.
     ///
     /// Returns:
-    /// The exported names and aliases for Python and config files, or no override.
+    /// Iterator over exported spellings and aliases, or `None` for non-eligible files or non-exports.
     pub(super) fn in_file(&self, path: &str) -> Option<impl Iterator<Item = &str> + '_> {
         let eligible = path.ends_with(".py")
             || path.ends_with(".pyi")
@@ -147,18 +166,24 @@ impl PythonNames {
         (!self.names.is_empty() && eligible).then(|| self.names.keys().map(String::as_str))
     }
 
-    /// Check that a Python operation could use this export. An alias introduced
-    /// elsewhere in the checkout needs matching local import evidence or an
-    /// ambiguous destination. A new class name can refer to the class itself
-    /// even where no constructor would run.
+    /// Test whether a Python or config site is compatible with any recorded export for `expression`,
+    /// and map its syntax kind to the review operation.
+    ///
+    /// Operation filtering:
+    /// - `Text`, `Lookup`, and `NameInText` pass through for any export operation.
+    /// - `Class` and `Constructor` map `Call` to [`SiteKind::Construct`]; `Constructor` ignores
+    ///   non-call sites because merely referencing a class name does not invoke `#[new]`.
+    /// - `Getter` matches only `Read`; `Setter` matches only `Write`.
+    /// - `Class` and `Callable` ignore `Write` and `Delete`; `Alias` maps to `Import` and
+    ///   `Receiver` maps to `Reference`.
     ///
     /// Args:
-    /// - `expression`: Spelling used at the site.
-    /// - `direct`: Destination after following this site's imports and aliases.
-    /// - `kind`: Original syntax of the Python use.
+    /// - `expression`: Written expression at the candidate site.
+    /// - `direct`: Destination after resolving this site's local imports and aliases.
+    /// - `kind`: Original [`SiteKind`] recorded by the adapter.
     ///
     /// Returns:
-    /// Matching export and review operation, or no candidate for this site.
+    /// First matching `(export, refined_site_kind)`, or `None` if no export applies.
     pub(super) fn candidate(
         &self,
         expression: &str,
@@ -167,6 +192,10 @@ impl PythonNames {
     ) -> Option<(&PythonExport, SiteKind)> {
         let spelling = last(expression);
         for export in self.names.get(spelling)? {
+            // `python_names` gathers aliases from across the whole checkout. If this site
+            // matched via an alias spelling rather than `export.name` itself, require the
+            // site's own import resolution to point at `export.name` (or be ambiguous `"?"`)
+            // so unrelated uses of that alias name in other files are not flagged.
             if spelling != export.name && last(direct) != export.name && direct != "?" {
                 continue;
             }

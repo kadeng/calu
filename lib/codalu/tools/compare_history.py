@@ -1,11 +1,16 @@
-"""Replay Calu edits against its word search and a standalone Codalu process.
+"""Replay Calu edits against its broad word search and a standalone Codalu process.
 
-Read local Git history. Each run copies regular Python sources below src and
-tests to a temporary directory. Only the installed Calu search implementation
-and the current Codalu client run. Nothing imports the archived revisions.
-JSON lines on stdout include unmatched positions for inspection. A word hit
-can be a declaration, a local name or an unrelated call, so this comparison
-cannot establish recall or count actual LLM requests.
+Reads local Git history via ``git log`` and ``git archive`` without modifying
+the repository. Each sampled commit materializes regular Python sources under
+``src/`` and ``tests/`` in a fresh temporary directory, runs the installed Calu
+``SearchIndex`` alongside a local ``codalu`` worker (from ``CODALU`` or
+``target/release/codalu``), and verifies that overlay, disk refresh, and cold
+open snapshots match. Archived revisions are never imported or executed.
+
+JSON lines on stdout include unmatched word positions for manual inspection. A
+word hit can be a declaration, a local name, or an unrelated call, so this
+comparison cannot establish recall or count actual LLM requests. Importing this
+script adds ``lib/codalu/python`` to ``sys.path`` and reads ``CODALU``.
 """
 
 import argparse
@@ -31,29 +36,35 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 def git(*args):
-    """Read local history from the enclosing Calu repository.
+    """Run a read-only ``git`` command against the enclosing Calu repository.
 
     Args:
-        args: Arguments to git, including its read-only subcommand.
+        args: Arguments to ``git``, including its read-only subcommand.
 
     Returns:
-        Unmodified stdout bytes. A failed Git command raises CalledProcessError.
+        Unmodified stdout bytes.
+
+    Raises:
+        subprocess.CalledProcessError: Git exited with a non-zero status.
+        OSError: Git couldn't be started.
     """
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
 def sources(commit):
-    """Read the Python input for a revision without extracting links or running code.
+    """Read regular Python sources from ``git archive`` without extracting links or running code.
 
     Args:
         commit: Commit hash or its parent expression.
 
     Returns:
-        Checkout-relative paths and decoded UTF-8 text. Archive, decoding
-        and Git errors propagate to the caller.
+        Checkout-relative paths mapped to decoded UTF-8 source text.
 
     Raises:
-        ValueError: A selected file has a path outside the requested source trees.
+        ValueError: An archive entry escaped the requested ``src`` or ``tests`` trees.
+        subprocess.CalledProcessError: Git couldn't archive the commit.
+        tarfile.TarError: The archive stream was malformed.
+        UnicodeDecodeError: A Python file was not valid UTF-8.
     """
     data = git("archive", "--format=tar", commit, "src", "tests")
     result = {}
@@ -62,6 +73,7 @@ def sources(commit):
             path = Path(entry.name)
             if not entry.isfile() or path.suffix not in {".py", ".pyi"}:
                 continue
+            # Reject absolute or traversal paths before materialize() writes them to disk.
             if path.is_absolute() or ".." in path.parts or path.parts[0] not in {"src", "tests"}:
                 raise ValueError(entry.name)
             result[entry.name] = archive.extractfile(entry).read().decode()
@@ -97,6 +109,8 @@ def choose(changes):
     """
     candidates = []
     for row in changes["units"]:
+        # Require a function/method that kept the same ID across old and new, and skip
+        # `#2`-style disambiguators because SearchIndex keys targets by (path, name, line).
         if not row["old"] or not row["new"] or "#" in row["id"]:
             continue
         if not row["new"]["path"].startswith("src/calu/"):
@@ -106,6 +120,7 @@ def choose(changes):
             continue
         contract = any(old[key] != new[key] for key in ("signature", "doc"))
         candidates.append((row, contract))
+    # Prefer visible contract edits (signature/doc), breaking ties lexically by unit ID.
     return min(candidates, key=lambda c: (not c[1], c[0]["id"]), default=None)
 
 
@@ -157,12 +172,15 @@ def compare_positions(worker, view, files, broad, impact):
     owners, unmatched, excluded = set(), [], []
     for path, words in by_path.items():
         outline = worker.call("outline", view=view, path=path)
+        # Convert SearchIndex's 1-based line and character column to UTF-8 byte offsets
+        # to compare directly against Codalu's [start, end) byte spans.
         lines = files[path].split("\n")
         starts = [0]
         for line in lines:
             starts.append(starts[-1] + len(line.encode()) + 1)
         for word in words:
             offset = starts[word.line - 1] + len(lines[word.line - 1][: word.column].encode())
+            # Outline units are ordered outer-to-inner, so reversed() finds the innermost owner.
             owner = next(u for u in reversed(outline["units"]) if u["start"] <= offset < u["end"])
             owners.add((path, owner["name"]))
             answers = {s["answer"] for s in indexed[path] if s["start"] <= offset < s["end"]}
@@ -247,12 +265,17 @@ def replay(root, commit):
 def main():
     """Print one JSON line per eligible commit in reverse chronological order.
 
-    Read --start and --count from the command line. Use a new temporary
-    directory and worker for every commit. Abort on verification failure
-    or if the requested sample is larger than the available history.
+    Reads ``--start`` and ``--count`` from the command line, lists non-merge
+    commits touching ``src/calu/*.py`` via ``git log``, and replays each commit
+    in its own temporary directory and Codalu worker. Aborts on snapshot
+    disagreement or if the requested sample exceeds available history.
 
     Raises:
         SystemExit: Invalid arguments or too few eligible edits.
+        AssertionError: Refresh or fresh indexing disagreed with the overlay.
+        subprocess.CalledProcessError: A Git command failed.
+        RuntimeError: The worker stopped or timed out.
+        OSError: A file or subprocess operation failed.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", default="HEAD", help="local revision to start from")

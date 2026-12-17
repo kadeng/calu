@@ -1,20 +1,50 @@
-//! Recognize explicit implementations of standard and library contracts.
+//! Classify explicit Rust `impl Trait for Type` methods into either
+//! language-wide conventions or external contracts.
 //!
-//! The method name alone says very little. `fmt` in a local trait and
-//! `std::fmt::Display::fmt` impose different obligations. Resolve file-local
-//! imports after visiting the file so a later alias can identify the trait.
-//! Derives don't provide a method body here and create no synthetic unit.
+//! Method names alone are ambiguous (`fmt` in a local trait means something
+//! different from `std::fmt::Display::fmt`), so classification runs as a
+//! post-pass after all local types, modules, and `use` imports in the file have
+//! been collected. `#[derive(...)]` macros are not expanded and create no
+//! synthetic units here.
+//!
+//! The split between `Unit::convention` and `Facts::external_contracts` drives
+//! how `codalu-core` reviews callers:
+//! - **Conventions** ([`standard`]): traits with tight language-wide contracts
+//!   (formatting, comparison, hashing, cloning, iteration, operators, `Drop`,
+//!   `Deref`, `Index`, `Into`/`TryInto`/`AsRef`/`AsMut`, `Borrow`/`ToOwned`)
+//!   whose standard contract replaces per-caller review.
+//! - **External contracts** ([`contracts`]): traits whose implementations can
+//!   construct values, perform domain conversions, execute async work, do I/O,
+//!   or serialize data (`Default`, `From`, `TryFrom`, `FromStr`, `Future`,
+//!   `IntoFuture`, `GlobalAlloc`, `Error`, `std::io::{Read, Write}`,
+//!   `std::fmt::Write`, `serde::{Serialize, Deserialize}`). Codalu records
+//!   their external obligation while *still* looking up callers (such as
+//!   `T::default()`, `T::from(...)`, `.parse()`, or `.await`).
 
 use codalu_core::{Facts, join, resolve::last};
 
-/// Identify the standard trait behind a written Rust path. Only traits
-/// normally supplied by the prelude qualify through a bare identifier.
+/// Match a resolved dotted trait path against the Rust standard-library traits
+/// whose language-wide convention contract replaces per-caller review.
+///
+/// Accepts `std.*` and `core.*` paths for the recognized `iter`, `ops`, `fmt`,
+/// `convert` (`Into`, `TryInto`, `AsRef`, `AsMut`), `cmp`, `borrow`, `clone`,
+/// `hash`, and `string` traits, normalizing both `std.` and `core.` to a
+/// canonical `std.*` ID. Bare unqualified names are matched only for traits
+/// imported by the Rust prelude (`Iterator`, `IntoIterator`,
+/// `DoubleEndedIterator`, `ExactSizeIterator`, `FromIterator`, `Extend`,
+/// `Into`, `TryInto`, `AsRef`, `AsMut`, `PartialEq`, `Ord`, `PartialOrd`,
+/// `Drop`, `Clone`, `ToOwned`, `ToString`).
+///
+/// `Default`, `From`, `TryFrom`, and `FromStr` are deliberately excluded here
+/// and handled as external contracts in [`contracts`] so their callers are
+/// still reported.
 ///
 /// Args:
-/// - `name`: Dotted trait path after local import expansion.
+/// - `name`: Dotted trait path after file-local import expansion.
 ///
 /// Returns:
-/// The canonical standard-library path, or `None` for an unrecognized path.
+/// Canonical `std.<module>.<Trait>` ID for a recognized convention trait, or
+/// `None` otherwise.
 fn standard(name: &str) -> Option<String> {
     let path = name
         .strip_prefix("std.")
@@ -105,14 +135,30 @@ fn standard(name: &str) -> Option<String> {
     Some(join("std", &canonical))
 }
 
-/// Classify explicit trait methods after all local definitions and imports
-/// are available. A local trait wins over its same-named prelude counterpart.
-/// A future can perform arbitrary work, so its contract doesn't replace
-/// lookup of the places that await it.
+/// Classify explicit trait method implementations after all local definitions
+/// and `use` imports in the file are known.
+///
+/// For each `(index, module, raw_trait)` entry:
+/// - Skips the method if the first segment of `raw_trait` matches a local
+///   type, trait, or inline module in the same module (a local trait shadows a
+///   same-named prelude trait), or if its import entry is ambiguous (`""`).
+/// - Expands file-local imports, then checks [`standard`]: a match sets
+///   `unit.convention` to `<canonical_trait>.<method>`.
+/// - Otherwise checks the external-contract list (`Default`, `From`, `TryFrom`,
+///   `FromStr`, `Future`, `IntoFuture`, `GlobalAlloc`, `Error`,
+///   `std::io::{Read, Write}`, `std::fmt::Write`, and
+///   `serde::{Serialize, Deserialize}` — note that bare `"FromStr"` is also
+///   recognized alongside `std.str.FromStr`/`core.str.FromStr` when unshadowed)
+///   and records `<canonical_trait>.<method>` in `facts.external_contracts`,
+///   preserving caller lookup alongside the external contract obligation.
+///
+/// Panics if any `index` in `implementations` is out of bounds for `facts.units`.
 ///
 /// Args:
-/// - `facts`: Completed Rust syntax to receive the method obligations.
-/// - `implementations`: Unit index, enclosing inline module and written trait path for each method.
+/// - `facts`: Completed file-local [`Facts`] updated with `convention` and
+///   `external_contracts` entries.
+/// - `implementations`: `(unit_index, inline_module, written_trait_path)`
+///   records collected while visiting `impl Trait for Type` blocks.
 pub(super) fn contracts(facts: &mut Facts, implementations: Vec<(usize, String, String)>) {
     let local: std::collections::BTreeSet<_> = facts
         .units

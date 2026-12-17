@@ -1,23 +1,31 @@
-//! Recover candidate receiver types from annotations and simple expressions.
+//! Lightweight flow-insensitive type inference from annotations and simple expressions.
 //!
-//! The lookup follows assignments across scopes, but it doesn't simulate
-//! execution or choose an overload. For example, after two assignments to
-//! `writer` we try both types for `writer.save()`. A literal `?` represents
-//! missing information. `?budget` means we stopped following a chain.
+//! Follows assignments and calls across scopes and files without simulating control flow
+//! or selecting among overloads: if `writer` is assigned two types in different branches,
+//! both candidates are returned for `writer.save()`. `"?"` marks missing type information;
+//! `"?budget"` marks a chain cut short by the visit or depth limit.
 //!
-//! One query shares 128 expression and annotation visits across all branches.
-//! A recursive path stops past depth 24. Only impact queries collect the
-//! locations of type claims and missing declarations.
+//! Budget and evidence:
+//! - Every top-level lookup shares 128 expression/annotation visits across all branches
+//!   and caps recursion at depth 24.
+//! - Plain lookups (`types`, `types_cached`, `declared`) compute only candidate type strings;
+//!   `View::evidence` (used by `impact`, `lint`, and `duck_types`) also records explicit
+//!   type claims and upstream diagnostic origins (missing/imprecise annotations, unknown
+//!   decorators, missing callables, and recursive assignments).
 
 use super::{File, View, bare, join, last, parent};
 use crate::Unit;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// Per-query cache for memoizing repeated expression type lookups within one `impact` call.
+/// Per-file memoization cache for repeated expression type lookups within a single
+/// `impact` or `scan_file_transfers` pass.
+///
+/// Keys identify files by `&File` pointer address, so a `QueryCache` must not outlive
+/// the `&View` borrow for which it was populated.
 #[derive(Default)]
 pub(super) struct QueryCache {
-    /// Cached `(file_ptr, scope, expression)` to candidate types.
+    /// Cached `(file_ptr, scope, expression)` to resolved candidate types.
     types: HashMap<(usize, String, String), Vec<String>>,
 }
 
@@ -26,15 +34,15 @@ const UNKNOWN: &str = "?";
 /// Unknown type caused by the local depth or visit limit.
 pub(super) const BUDGET: &str = "?budget";
 
-/// Split a type list without breaking nested tuples, generics or simple
-/// quoted names. This helper doesn't understand escaped quotes.
+/// Split a delimited type or argument list outside balanced `[]`, `()`, `<>`, `{}` groups
+/// and simple `'...'` / `"..."` quotes (backticks and backslash escapes are not handled).
 ///
 /// Args:
-/// - `text`: Written union or argument list.
-/// - `separator`: Delimiter to recognize outside balanced groups.
+/// - `text`: Written union, generic argument list, or call argument list.
+/// - `separator`: Top-level delimiter character (typically `','` or `'|'`).
 ///
 /// Returns:
-/// Trimmed pieces in order, including empty ones. Empty input gives one piece.
+/// Trimmed pieces in order, including empty ones. Empty input returns `[""]`.
 pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
     let mut nesting = 0_u32;
     let mut quoted = None;
@@ -62,16 +70,17 @@ pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
     out
 }
 
-/// Separate the final balanced group from an expression. For example,
-/// `load().get(key())` splits into `load().get` and `key()`.
+/// Split a trailing balanced delimiter group off an expression (scanning right-to-left
+/// while skipping `'...'`, `"..."`, and `` `...` `` quotes, without escape handling).
+/// For example, `load().get(key())` with `('(', ')')` splits into `("load().get", "key()")`.
 ///
 /// Args:
-/// - `expr`: Expression to split, ending at the closing delimiter.
-/// - `open`: ASCII opening delimiter.
-/// - `close`: Matching ASCII closing delimiter.
+/// - `expr`: Expression to split, expected to end with `close`.
+/// - `open`: Opening delimiter character.
+/// - `close`: Matching closing delimiter character.
 ///
 /// Returns:
-/// Trimmed prefix and contents, or `None` if no trailing pair matches.
+/// `Some((trimmed_prefix, trimmed_inner))`, or `None` if `expr` lacks a matching trailing pair.
 fn suffix(expr: &str, open: char, close: char) -> Option<(&str, &str)> {
     let base = expr.strip_suffix(close)?;
     let mut depth = 0;
@@ -122,15 +131,22 @@ pub(super) fn generic(ty: &str) -> Option<(&str, &str)> {
     suffix(ty, '[', ']').or_else(|| suffix(ty, '<', '>'))
 }
 
-/// Determine the type obtained by one step of iteration, destructuring or indexing.
+/// Project the element type obtained by one step of iteration, destructuring, or indexing.
+///
+/// Supports `T[]` arrays, fixed tuples (selecting `index` or all positions when `None`),
+/// variadic tuples (`tuple[T, ...]`), mappings (`dict`/`Mapping`/`Map`/`Record`, selecting
+/// key at 0 when `!subscript` and value at 1 when `subscript`), and single-element
+/// containers (`list`, `Sequence`, `Set`, `Iterable`/`Iterator`/`Generator`, `Async*`,
+/// `Array`/`ReadonlyArray`, `Vec`, `Option`, `Result` — all selecting type argument 0).
+/// Splits the selected type argument on `|`.
 ///
 /// Args:
-/// - `ty`: Container type with resolved type arguments.
-/// - `index`: Tuple position, or `None` to consider all positions.
-/// - `subscript`: For mappings, true selects values and false selects keys.
+/// - `ty`: Container type with already-resolved type arguments.
+/// - `index`: Fixed tuple position, or `None` to return every element position.
+/// - `subscript`: For mappings, `true` selects the value type and `false` selects the key type.
 ///
 /// Returns:
-/// Candidates for one element. Missing positions and unsupported types yield `?`.
+/// Candidate element types, or `["?"]` for unsupported containers or out-of-range positions.
 pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<String> {
     if let Some(item) = ty.strip_suffix("[]") {
         return vec![item.into()];
@@ -178,16 +194,22 @@ pub(super) struct Evidence {
     pub origins: Vec<Value>,
 }
 
-/// One expression's remaining visit count and optional diagnostic sink.
-/// Recursive lookups in other files still consume this count.
+/// Mutable state for one bounded type-lookup traversal, shared across recursive calls
+/// (including cross-file lookups).
 struct Lookup<'a> {
+    /// Snapshot supplying definitions, hierarchies, and file facts.
     view: &'a View,
+    /// Remaining expression/annotation visit budget (starts at 128).
     remaining: usize,
-    // Borrow the keys in this snapshot's immutable binding tables. A value
-    // like `rest = rest.strip()` can re-enter its own union of assignments.
+    /// Stack of currently active binding keys (by pointer identity in `Facts::types`)
+    /// to break self-referential assignments like `rest = rest.strip()`.
     active: Vec<&'a String>,
+    /// Set to `true` whenever a lookup in the current subtree hits a cycle in `active`,
+    /// preventing path-dependent partial results from being written to `cache`.
     cycled: bool,
+    /// Optional sink collecting explicit type claims and diagnostic origins.
     evidence: Option<&'a mut Evidence>,
+    /// Optional per-file memoization cache shared across queries.
     cache: Option<&'a mut QueryCache>,
 }
 
@@ -212,18 +234,23 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// Determine a result using the declaration's own imports. A class supplies
-    /// its class name. A getter supplies a result even without a call. A contextlib
-    /// generator wrapper exposes its yielded value through a context manager. Unknown
-    /// wrappers and absent result annotations can contribute diagnostic origins.
+    /// Resolve the type produced by referencing or calling an indexed declaration `id`.
+    ///
+    /// Classes return `[id]` even when `!called` (allowing `cls = MyClass` aliases to stay
+    /// visible); other non-getter units return `["?"]` when `!called` because referencing a
+    /// function does not invoke it. Recognizes single-decorator `@contextlib.contextmanager`
+    /// and `@contextlib.asynccontextmanager` (wrapping the yielded type in `ContextManager`).
+    /// When `u.overloads` is non-empty, resolves return types from the overload signatures
+    /// rather than the implementation header. Records origins for unrecognized decorators,
+    /// missing return annotations, and imprecise (`Any`/`any`/`unknown`) returns.
     ///
     /// Args:
     /// - `id`: Qualified declaration ID.
-    /// - `called`: Whether the use invokes the declaration.
+    /// - `called`: True when the expression invokes `id` (e.g. `f()`), false for a bare read.
     /// - `depth`: Current recursion depth in this lookup.
     ///
     /// Returns:
-    /// Declared results, including overload alternatives, or an unknown candidate.
+    /// Qualified candidate result types, or `["?"]` when absent or blocked by an unknown decorator.
     fn result(&mut self, id: &str, called: bool, depth: u8) -> Vec<String> {
         let Some((path, i)) = self.view.defs.get(id) else {
             return unknown();
@@ -280,20 +307,19 @@ impl<'a> Lookup<'a> {
         out
     }
 
-    /// Estimate receiver types from the available bindings and expressions.
-    /// Follow deferred assignments in their original scopes. Preserve the
-    /// argument type for a copy unless a hook declares a result. Consume the
-    /// shared budget and collect evidence when requested.
+    /// Estimate candidate types for `expr`, consulting and updating `self.cache` when safe.
+    ///
+    /// Enforces the depth-24 and 128-visit limits (returning `["?budget"]` when exhausted)
+    /// and delegates uncached work to [`Lookup::infer_uncached`].
     ///
     /// Args:
     /// - `f`: File containing the expression.
-    /// - `scope`: Local scope for unqualified names.
-    /// - `expr`: Source or normalized expression. `items#0` selects the first slot,
-    ///   `items#iter` or `items#aiter` any item of the corresponding iteration.
-    /// - `depth`: Current depth, initially zero.
+    /// - `scope`: File-local lexical scope for unqualified names.
+    /// - `expr`: Source or adapter-normalized expression (`items#0`, `items#iter`, `items#aiter`).
+    /// - `depth`: Current recursion depth, starting at 0.
     ///
     /// Returns:
-    /// Candidate types, possibly unknown or budget-limited. An empty literal can yield none.
+    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal yields `[]`.
     fn infer(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
@@ -315,6 +341,12 @@ impl<'a> Lookup<'a> {
         let result = self.infer_uncached(f, scope, expr, depth);
         let hit_cycle = self.cycled;
         self.cycled |= prev_cycled;
+        // Skip caching when:
+        // 1. A cycle was hit: the result depended on which bindings were already on `active`,
+        //    so another entry point could legitimately resolve this expression further.
+        // 2. A nested call (`depth > 0`) hit `?budget`: it may have only run out because the
+        //    outer query already spent most of the 128-visit budget; caching `?budget` would
+        //    poison later top-level lookups that start with a fresh budget.
         if let (Some(key), Some(cache)) = (cache_key, &mut self.cache)
             && !hit_cycle
             && (depth == 0 || !result.iter().any(|t| t == BUDGET))
@@ -324,16 +356,26 @@ impl<'a> Lookup<'a> {
         result
     }
 
-    /// Perform one uncached step of expression type estimation.
+    /// Perform one uncached step of expression type inference, consuming one visit from
+    /// `self.remaining`.
+    ///
+    /// Handles `await` unwrapping (`Promise`/`Awaitable`/`Coroutine` last type arg), `super`,
+    /// adapter projection suffixes (`#0`, `#iter`, `#aiter`), local bindings (with cycle
+    /// detection, type-claim recording, and `=` deferred expressions in their original scope),
+    /// list literals, subscripts, stdlib special forms (`iter`/`aiter`, `contextlib.closing`/
+    /// `aclosing`, `copy.copy`/`deepcopy`, `typing.cast`), direct definitions, imported module
+    /// globals/class attributes, `__call__` on local callables, and dotted member/field lookup
+    /// (with `typing.Self`, `ContextManager.__enter__`, `dict` views, and caller-scope
+    /// `type_bounds` substitution). Records `"missing callable declaration"` for unresolved calls.
     ///
     /// Args:
     /// - `f`: File containing the expression.
-    /// - `scope`: Local scope for unqualified names.
-    /// - `expr`: Source or normalized expression.
-    /// - `depth`: Current depth, initially zero.
+    /// - `scope`: File-local lexical scope for unqualified names.
+    /// - `expr`: Source or adapter-normalized expression.
+    /// - `depth`: Current recursion depth, starting at 0.
     ///
     /// Returns:
-    /// Candidate types, possibly unknown or budget-limited.
+    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal yields `[]`.
     fn infer_uncached(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         self.remaining -= 1;
         let text = ungroup(expr.trim()).trim_end_matches(['?', '!']);
@@ -612,18 +654,24 @@ impl<'a> Lookup<'a> {
         unknown()
     }
 
-    /// Interpret type syntax where the declaration was written. Keep arguments
-    /// needed for standard collections and use bounds for type parameters.
-    /// Indexed generic classes retain only the class name.
+    /// Resolve a written type annotation in its declaring scope, consuming one budget visit.
+    ///
+    /// Expands `|` and `Union[...]` into separate candidates, unwraps single-argument
+    /// wrappers (`Optional`, `Annotated`, `Final`, `ClassVar`, `Required`, `NotRequired` —
+    /// dropping `None` from `Optional[T]` since `dispatch` rules out `None` anyway), maps
+    /// `typeof X` to `type[X]` and `T[]` to `Array[T]`, drops type arguments on `Callable`
+    /// and indexed classes in `View::bases` (keeping only the base name), preserves arguments
+    /// on standard collections/managers, and expands local `type_bounds` and cross-file
+    /// `type_aliases`.
     ///
     /// Args:
     /// - `f`: File containing the annotation.
-    /// - `scope`: Scope of the annotated declaration.
-    /// - `text`: Written type or adapter-normalized spelling.
-    /// - `depth`: Current depth within this lookup.
+    /// - `scope`: File-local scope of the annotated declaration.
+    /// - `text`: Written or adapter-normalized type spelling.
+    /// - `depth`: Current recursion depth within this lookup.
     ///
     /// Returns:
-    /// Qualified candidates, including union arms or uncertainty markers.
+    /// Qualified candidate types, union arms, or uncertainty markers (`"?"`, `"?budget"`).
     fn annotation(&mut self, f: &File, scope: &str, text: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
@@ -701,14 +749,21 @@ impl<'a> Lookup<'a> {
 }
 
 impl View {
-    /// Determine whether a wrapper permits trusting a declared return type.
+    /// Check whether every decorator on `u` is trusted to preserve its declared return type.
+    ///
+    /// Accepts built-in/stdlib non-transforming decorators (`property`, `staticmethod`,
+    /// `classmethod`, `overload`, `override`, `abstractmethod`, `lru_cache`, `cache`,
+    /// `cached_property`, `.setter`/`.deleter`/`.getter`), user-configured
+    /// `View::preserving_decorators`, and indexed project decorators whose first parameter
+    /// annotation string equals their return annotation string and names `Callable` (or a
+    /// module-level `TypeVar` bounded by a `Callable` type).
     ///
     /// Args:
-    /// - `f`: File defining the decorated function.
-    /// - `u`: Declaration with written decorator spellings.
+    /// - `f`: File defining the decorated declaration.
+    /// - `u`: Unit carrying written decorator spellings.
     ///
     /// Returns:
-    /// True if every decorator is recognized, configured or declares matching callable types.
+    /// True when every decorator on `u` is trusted to leave `u.returns` valid.
     fn preserves_result(&self, f: &File, u: &Unit) -> bool {
         u.decorators.iter().all(|raw| {
             let name = self.resolve(f, parent(&u.name), raw);

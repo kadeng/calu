@@ -1,7 +1,9 @@
 """Iteration, callbacks, traits and library calls in small Rust projects.
 
-The std examples use Rust's own interfaces. Third-party examples define the part
-of each API the caller needs in local modules so every project stands alone.
+Each scenario writes synthetic Rust files to a temporary directory and runs
+four local ``codalu`` workers without compiling or executing fixture code.
+The std examples use Rust's own interfaces; third-party examples define the
+part of each API the caller needs in local modules so every project stands alone.
 """
 
 from test_rust_programs import RustProgram
@@ -255,7 +257,7 @@ fn parser(strict: bool) -> Box<dyn Fn(&str) -> usize> {
         self.check_use(review, target, "crate.parser", kinds=("reference",))
 
     def test_static_registry(self):
-        """A function chosen in a static initializer can be reached by an index."""
+        """A function stored in a static table is reported at the initializer, not at indexing."""
         source = """fn record() -> u8 { 1 }
 fn report() -> u8 { 2 }
 static HANDLERS: [fn() -> u8; 2] = [record, report];

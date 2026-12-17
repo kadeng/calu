@@ -51,7 +51,8 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for Codalu's full specification and
 - **Why:** Lets Codalu handle duck typing cleanly without chasing arbitrary indirect
   dataflow or spamming per-call-site LLM checks. Confirmed pairs get checked once against
   the protocol's contract; unrelated pairs get ruled out at protocol call sites. (Inline
-  `# codalu: implements Proto` comments in source also bind directly with zero oracle calls.)
+  `# codalu: implements Proto` / `// codalu: implements Proto` comments in source also
+  bind directly with zero oracle calls.)
 
 ## 4. Handle `protocol_unmatches` (decoupling reviews)
 
@@ -67,11 +68,11 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for Codalu's full specification and
 
 ## 5. Bulk-prefilter `unknown` sites before full honesty reviews
 
-- **What:** Every `unknown` site from Codalu carries `review: true` (there is no silent
+- **What:** Every `unknown` site from Codalu carries `review: true` (there's no silent
   `review: false` tier). When a query returns many `unknown` sites (for example an untyped
   receiver on a common method name), pass them in batches with a few lines of surrounding
   context to Calu's cheap match judge first, and only run full honesty reviews on sites the
-  prefilter cannot dismiss.
+  prefilter can't dismiss.
 - **Why:** Preserves recall (nothing is silently dropped) while keeping full-reviewer token
   cost low on untyped Python code.
 

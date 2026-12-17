@@ -1,20 +1,26 @@
-//! Find complete names and source paths in configuration scalars.
+//! Extract qualified symbol names, source paths, and lookup targets from configuration files.
 //!
-//! A key called `get` says little about a method with the same name.
-//! Keep `pkg.Reader.get` wherever it occurs and let the view check the
-//! whole name, including its module. Reserve bare names for explicit
-//! lookup slots such as Hydra's `_target_`. Never load the referenced code.
+//! Configuration files (YAML, JSON, and XML) often reference code without naming
+//! it in source files — for example Hydra `_target_` entries, entrypoint strings
+//! like `pkg.mod:func`, or XML class tags. A bare word like `get` in an ordinary
+//! config field is too noisy to treat as a reference, so this module indexes:
+//! - qualified dotted/colon-separated names (`pkg.Reader.get`, `pkg.mod:fn`, `crate::a::b`),
+//! - paths ending in a supported source-code extension, and
+//! - bare identifiers only in explicit lookup slots (such as Hydra `_target_`).
+//!
+//! Referenced code is never loaded or executed here; matching candidates against
+//! indexed definitions happens later at query time.
 
 use codalu_core::{Facts, SiteKind};
 use std::ops::Range;
 
-/// Identify configuration formats covered by the worker.
+/// Check whether a path has a configuration extension handled by the worker.
 ///
 /// Args:
-/// - `path`: Checkout-relative file name.
+/// - `path`: Checkout-relative path (case-sensitive suffix check).
 ///
 /// Returns:
-/// True when the file has a configuration reader.
+/// `true` for `.yaml`, `.yml`, `.json`, and `.xml`.
 pub(super) fn supported(path: &str) -> bool {
     path.ends_with(".yaml")
         || path.ends_with(".yml")
@@ -22,27 +28,33 @@ pub(super) fn supported(path: &str) -> bool {
         || path.ends_with(".xml")
 }
 
-/// Decide whether a path could identify a file in the source index.
-/// Matching the entire path against a view happens at query time.
+/// Decide whether a config scalar looks like a path to an indexed source file.
+///
+/// Excludes configuration extensions (`.yaml`, `.yml`, `.json`, `.xml`) and
+/// URLs containing `"://"`. Matching the path against actual files in a view
+/// happens later during query resolution.
 ///
 /// Args:
-/// - `value`: Trimmed scalar with either kind of path separator.
+/// - `value`: Trimmed scalar string using either `/` or `\` path separators.
 ///
 /// Returns:
-/// True for a literal with a supported source extension.
+/// `true` when `value` has a supported source-code extension and is not a URL.
 fn source_path(value: &str) -> bool {
     let path = std::path::Path::new(value);
     super::supported(path) && !supported(value) && !value.contains("://")
 }
 
-/// Recognize a complete identifier component, including Python Unicode names
-/// and the dollar sign used in JavaScript.
+/// Check whether a single segment of a qualified name is a valid identifier.
+///
+/// Allows Unicode alphabetic characters (for Python) as well as `_` and `$`
+/// (for JavaScript/TypeScript).
 ///
 /// Args:
-/// - `part`: One component between path separators in a qualified name.
+/// - `part`: One component between `.` or `:` separators in a qualified name.
 ///
 /// Returns:
-/// True for an alphabetic, underscore or dollar start followed by identifier characters.
+/// `true` when `part` starts with an alphabetic character, `_`, or `$` and all
+/// remaining characters are alphanumeric, `_`, or `$`.
 fn identifier(part: &str) -> bool {
     let mut chars = part.chars();
     chars
@@ -51,14 +63,17 @@ fn identifier(part: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
 
-/// Split a scalar into maximal path or name tokens. Keeping adjacent
-/// components together prevents suffix matches on longer names.
+/// Split a scalar or raw document into maximal path/name tokens while trimming
+/// trailing `.` and `:` punctuation (such as sentence-ending periods).
+///
+/// Keeping adjacent dotted or path-separated components in one token prevents
+/// suffix matching from firing on individual fragments of a longer name.
 ///
 /// Args:
-/// - `value`: Scalar or raw document to scan.
+/// - `value`: Scalar text or raw config document to scan.
 ///
 /// Returns:
-/// Nonempty slices of the original text in source order.
+/// Iterator of non-empty slices borrowed from `value` in source order.
 fn tokens(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(|c: char| {
@@ -68,17 +83,21 @@ fn tokens(value: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Keep spelling evidence when a config parser can't supply key paths.
-/// Preserve qualified names as a unit so the strict mode can still locate
-/// a real match without admitting all occurrences of its final word.
+/// Build fallback spelling evidence when a config parser fails or hits a limit.
+///
+/// Qualified names (`pkg.Reader.get`) are extracted intact via [`scalar`] and
+/// downgraded from `SiteKind::NameInText` to `SiteKind::Text` (while preserving
+/// `SiteKind::SourcePath`), so strict mode can still match a full qualified
+/// reference without admitting every bare component word. Tokens that yield no
+/// qualified name or source path are split into plain `SiteKind::Text` words.
 ///
 /// Args:
-/// - `text`: The malformed configuration as it appears in the new view.
-/// - `cause`: Parser failure or unsupported feature to disclose.
+/// - `text`: Raw configuration text in the current view.
+/// - `cause`: Parse error or limit diagnostic recorded in `facts.gaps`.
 ///
 /// Returns:
-/// Module-owned text and path candidates with a coverage gap. No candidate
-/// in this result can prove that the configuration actually uses a definition.
+/// `Facts` containing uncertain module-owned sites and a coverage gap; no site
+/// here proves a definite call.
 pub(super) fn broken(text: &str, cause: String) -> Facts {
     let mut facts = Facts::new(text);
     facts.gaps.push(cause);
@@ -96,6 +115,8 @@ pub(super) fn broken(text: &str, cause: String) -> Facts {
             );
         }
         if facts.sites.len() != before {
+            // Downgrade structured name hits to uncertain text because the
+            // surrounding document failed to parse and key paths are unknown.
             for site in &mut facts.sites[before..] {
                 if site.kind == SiteKind::NameInText {
                     site.kind = SiteKind::Text;
@@ -121,18 +142,24 @@ pub(super) fn broken(text: &str, cause: String) -> Facts {
     facts
 }
 
-/// Add candidate sites for one decoded scalar. Look at both keys and values,
-/// including qualified names in larger strings. Do not index individual
-/// components of a longer name. Keep the spelling's exact range when possible,
-/// or the whole token for an escape or alias.
+/// Record candidate code-reference sites for one decoded configuration scalar.
+///
+/// Empty values and strings containing `"${"` (unresolved interpolations) are
+/// skipped. When `value` appears literally inside `text[range]`, each matched
+/// token keeps its exact sub-range; otherwise (for example, escaped scalars or
+/// YAML aliases) the full token `range` is used. Recognizes:
+/// - full source paths containing whitespace (`SiteKind::SourcePath`),
+/// - bare identifiers when `lookup` is true (`SiteKind::Lookup`), and
+/// - dotted or colon-separated tokens inside larger strings as `SourcePath`
+///   and/or `NameInText` (normalizing `\` to `/` and `::`/`:` to `.`).
 ///
 /// Args:
-/// - `facts`: File to receive sites under its module owner.
+/// - `facts`: File facts receiving module-owned sites (owner `0`).
 /// - `text`: Original configuration document.
-/// - `range`: Byte range of the token in `text`.
-/// - `value`: Decoded scalar, before trimming.
-/// - `path`: Mapping or element path identifying the use to a reviewer.
-/// - `lookup`: Whether this field explicitly names a target.
+/// - `range`: Byte range of the raw scalar token in `text`.
+/// - `value`: Decoded scalar text (trimmed internally).
+/// - `path`: Mapping or XML element path attached to each site for reviewers.
+/// - `lookup`: `true` when this scalar sits in an explicit target slot (such as Hydra `_target_`).
 pub(super) fn scalar(
     facts: &mut Facts,
     text: &str,
@@ -188,15 +215,20 @@ pub(super) fn scalar(
     }
 }
 
-/// Read XML attributes and text. A tag name can itself be a qualified
-/// class name. Ignore comments and processing instructions. The parser's
-/// default options forbid DTDs, so no external entity is read.
+/// Extract qualified names and source paths from an XML document without
+/// allowing DTDs or external entity reads (`roxmltree` forbids DTDs by default).
+///
+/// Inspects dotted element tag names (such as qualified Java/Python class tags),
+/// attribute names and values, and element text nodes while ignoring comments
+/// and processing instructions. Nesting deeper than 128 elements or any XML
+/// parse error falls back to [`broken`].
 ///
 /// Args:
 /// - `text`: UTF-8 XML document.
 ///
 /// Returns:
-/// Located configuration uses, or word hits and a gap for invalid or unsupported XML.
+/// Located module-owned sites with XML element/attribute paths, or [`broken`]
+/// fallback word hits with a coverage gap on parse errors or nesting > 128.
 pub(super) fn xml(text: &str) -> Facts {
     let doc = match roxmltree::Document::parse(text) {
         Ok(doc) => doc,

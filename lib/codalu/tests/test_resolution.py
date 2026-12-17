@@ -1,4 +1,10 @@
-"""Regression cases for changes that affect code outside the edited file."""
+"""Regression cases for changes that affect code outside the edited file.
+
+Each test creates an empty temporary checkout and spawns a local ``codalu``
+worker (from ``CODALU`` or ``target/release/codalu``), applying fixtures via
+in-memory overlays without executing fixture code. Importing this module adds
+``lib/codalu/python`` to ``sys.path`` and reads ``CODALU``.
+"""
 
 import os
 import sys
