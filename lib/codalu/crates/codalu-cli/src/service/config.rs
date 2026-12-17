@@ -297,10 +297,10 @@ pub(super) fn scalar(
     let has_interp = value.contains("${");
     let literal = text[range.clone()].find(value).map(|i| i + range.start);
     let mut cursor = range.start;
-    let mut span_for = |token: &str| -> Range<usize> {
+    let mut span_for = |token: &str, advance: bool| -> (Range<usize>, bool) {
         if let Some(start) = literal {
             let first = start + (token.as_ptr() as usize - value.as_ptr() as usize);
-            return first..first + token.len();
+            return (first..first + token.len(), true);
         }
         let mut pos = cursor;
         while let Some(rel) = text[pos..range.end].find(token) {
@@ -323,21 +323,24 @@ pub(super) fn scalar(
                     .next()
                     .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')));
             if left_ok && right_ok {
-                cursor = end;
-                return start..end;
+                if advance {
+                    cursor = end;
+                }
+                return (start..end, true);
             }
             pos = end;
         }
-        range.clone()
+        (range.clone(), false)
     };
-    let sub_span = |outer: &str, outer_span: &Range<usize>, sub: &str| -> Range<usize> {
-        if *outer_span != range {
-            let delta = sub.as_ptr() as usize - outer.as_ptr() as usize;
-            outer_span.start + delta..outer_span.start + delta + sub.len()
-        } else {
-            range.clone()
-        }
-    };
+    let sub_span =
+        |outer: &str, outer_span: &Range<usize>, exact: bool, sub: &str| -> Range<usize> {
+            if exact {
+                let delta = sub.as_ptr() as usize - outer.as_ptr() as usize;
+                outer_span.start + delta..outer_span.start + delta + sub.len()
+            } else {
+                range.clone()
+            }
+        };
     let mut push_site = |span: Range<usize>, kind, name: &str| {
         if !span.is_empty() {
             facts.site(
@@ -362,7 +365,7 @@ pub(super) fn scalar(
             trimmed
         });
         if path_candidate.contains(char::is_whitespace) && source_path(path_candidate) {
-            let span = span_for(path_candidate);
+            let (span, _) = span_for(path_candidate, false);
             push_site(
                 span,
                 SiteKind::SourcePath,
@@ -370,7 +373,7 @@ pub(super) fn scalar(
             );
         }
         if lookup && !has_interp && identifier(trimmed) {
-            let span = span_for(trimmed);
+            let (span, _) = span_for(trimmed, true);
             push_site(span, SiteKind::Lookup, trimmed);
             return;
         }
@@ -381,7 +384,7 @@ pub(super) fn scalar(
             if !raw_tok.contains(['.', ':']) {
                 continue;
             }
-            let tok_span = span_for(raw_tok);
+            let (tok_span, tok_exact) = span_for(raw_tok, true);
             let path_tok = strip_line_suffix(if after_interp {
                 raw_tok.trim_start_matches(['/', '\\'])
             } else {
@@ -389,7 +392,7 @@ pub(super) fn scalar(
             });
             if !path_tok.is_empty() && source_path(path_tok) {
                 push_site(
-                    sub_span(raw_tok, &tok_span, path_tok),
+                    sub_span(raw_tok, &tok_span, tok_exact, path_tok),
                     SiteKind::SourcePath,
                     &path_tok.replace('\\', "/"),
                 );
@@ -407,7 +410,7 @@ pub(super) fn scalar(
                 }
                 if let Some(name) = qualified_name(seg) {
                     push_site(
-                        sub_span(raw_tok, &tok_span, seg),
+                        sub_span(raw_tok, &tok_span, tok_exact, seg),
                         SiteKind::NameInText,
                         &name,
                     );

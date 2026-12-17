@@ -432,7 +432,7 @@ pub fn validate_cli_query(
     }))?;
     Ok((
         open_val,
-        has_overlay.then_some(Value::Object(view_map)),
+        has_view_fields.then_some(Value::Object(view_map)),
         Value::Object(query_map),
     ))
 }

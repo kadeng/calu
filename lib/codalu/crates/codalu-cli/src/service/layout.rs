@@ -12,7 +12,7 @@ use super::{
     Arc, BTreeSet, Files, Map, Path, PathBuf, Pool, Result, V, config, dependencies, json, module,
 };
 use crate::protocol::Project;
-use codalu_core::{Access, Facts, SiteKind, join};
+use codalu_core::{Facts, SiteKind, join};
 use std::borrow::Cow;
 
 /// Yield qualified string literals from a file that may reference a module in
@@ -159,91 +159,36 @@ impl Exclude {
     }
 }
 
-/// Extract the leading Rust module segment of `Access::Path` sites and
-/// `imports`/`alternatives` in one `.rs` file for `mod cli;` ownership detection.
+/// Collect top-level declaration, type, and type-alias names in a JS/TS file
+/// so `restore_links` detects edits that add or remove a local binding shadowing
+/// an `export *` re-export.
 ///
 /// Args:
-/// - `facts`: Extracted syntax facts for a `.rs` file.
+/// - `facts`: Extracted syntax facts for one JS/TS file.
 ///
 /// Returns:
-/// Sorted set of top-level module candidate names referenced as crate-local or
-/// bare module paths.
-fn rust_path_heads(facts: &Facts) -> BTreeSet<String> {
-    let inline = super::rust::inline_modules(facts);
-    let mut out = BTreeSet::new();
-    let mut push_expr = |raw: &str| {
-        let trimmed = if let Some(rest) = raw.strip_prefix("crate.") {
-            rest
-        } else if let Some(rest) = raw.strip_prefix('.') {
-            if rest.starts_with('.') {
-                return;
-            }
-            rest
-        } else {
-            raw
-        };
-        let head = trimmed.split('.').next().unwrap_or("");
-        if !head.is_empty()
-            && !head.starts_with('@')
-            && !matches!(head, "crate" | "std" | "core" | "alloc" | "self" | "super")
-            && !inline.contains(head)
-        {
-            out.insert(head.to_owned());
-        }
-    };
-    for raw in facts
-        .imports
-        .values()
-        .chain(facts.alternatives.values().flatten())
-    {
-        push_expr(raw);
-    }
-    for s in &facts.sites {
-        if s.access == Access::Path {
-            push_expr(&s.expr);
-        }
-    }
-    out
-}
-
-/// Check whether a Rust file's imports, alternatives, or path sites contain a
-/// reference matching `<prefix>.<child>` (or bare `<child>` when `allow_bare`).
-///
-/// Args:
-/// - `facts`: Extracted syntax facts for one `.rs` file.
-/// - `prefixes`: Candidate prefixes before `<child>` (such as `"crate"` or `"my_pkg"`).
-/// - `child`: Child module name (such as `"cli"`).
-/// - `allow_bare`: Whether bare `<child>` / `<child>.*` references also match.
-///
-/// Returns:
-/// `true` if any import, alternative, or `Access::Path` site targets that module.
-fn references_rust_child(facts: &Facts, prefixes: &[&str], child: &str, allow_bare: bool) -> bool {
-    let matches_expr = |raw: &str| -> bool {
-        if allow_bare && (raw == child || raw.starts_with(&format!("{child}."))) {
-            return true;
-        }
-        if allow_bare
-            && raw
-                .strip_prefix('.')
-                .is_some_and(|r| r == child || r.starts_with(&format!("{child}.")))
-        {
-            return true;
-        }
-        prefixes.iter().any(|p| {
-            raw.strip_prefix(p)
-                .and_then(|r| r.strip_prefix('.'))
-                .is_some_and(|r| r == child || r.starts_with(&format!("{child}.")))
-        })
-    };
+/// Sorted set of file-root identifier names.
+fn js_top_level_names(facts: &Facts) -> BTreeSet<&str> {
     facts
-        .imports
-        .values()
-        .chain(facts.alternatives.values().flatten())
-        .any(|raw| matches_expr(raw))
-        || facts
-            .sites
-            .iter()
-            .any(|s| s.access == Access::Path && matches_expr(&s.expr))
+        .units
+        .iter()
+        .filter(|u| !u.name.is_empty() && !u.name.contains('.'))
+        .map(|u| u.name.as_str())
+        .chain(
+            facts
+                .types
+                .keys()
+                .filter(|k| !k.contains('.'))
+                .map(String::as_str),
+        )
+        .chain(
+            facts
+                .type_aliases
+                .keys()
+                .filter(|k| !k.contains('.'))
+                .map(String::as_str),
+        )
+        .collect()
 }
 
 /// Collect declared unit names and imported names from one Rust file, used to
@@ -549,16 +494,26 @@ impl Layout {
             return false;
         }
         let mut changed = Vec::new();
-        let has_rust_binary = previous.values().any(|f| {
+        let has_multiple_rust_crates = previous.values().any(|f| {
+            if !f.language.is_rust() {
+                return false;
+            }
+            if f.is_test {
+                return true;
+            }
             let unprefixed = f.module.split_once("::").map_or(f.module.as_str(), |p| p.1);
             unprefixed == "binary"
                 || unprefixed.starts_with("binary.")
                 || unprefixed.starts_with("bin.")
         });
-        let has_config_crate_refs = has_rust_binary
+        let has_config_crate_refs = has_multiple_rust_crates
             && previous.iter().any(|(p, f)| {
                 config::supported(p) && text_names(&f.facts).any(|n| n.starts_with("crate."))
             });
+        let has_ts_reexports = previous.values().any(|f| {
+            f.language.is_js_ts()
+                && (!f.facts.export_all.is_empty() || !f.facts.reexports.is_empty())
+        });
         let project_modules = |old: &codalu_core::resolve::File| -> BTreeSet<String> {
             if self.projects.is_empty() {
                 previous
@@ -593,8 +548,15 @@ impl Layout {
                 || a.specifiers != b.specifiers
                 || a.exports != b.exports
                 || a.export_all != b.export_all
+                || a.reexports != b.reexports
+                || a.cjs_export != b.cjs_export
+                || a.submodules != b.submodules
                 || a.value_aliases != b.value_aliases
                 || a.raw_config != b.raw_config
+                || a.ts_config != b.ts_config
+                || has_ts_reexports
+                    && file.language.is_js_ts()
+                    && js_top_level_names(a) != js_top_level_names(b)
                 || !dependencies::import_sites(file).eq(dependencies::import_sites(old))
                 || has_search_roots
                     && (path.ends_with(".py") || path.ends_with(".pyi"))
@@ -602,11 +564,10 @@ impl Layout {
                 || path.ends_with(".rs")
                     && (!super::rust::includes(a).eq(super::rust::includes(b))
                         || super::rust::inline_modules(a) != super::rust::inline_modules(b)
-                        || super::rust::super_refs(a) != super::rust::super_refs(b)
-                        || has_rust_binary && rust_path_heads(a) != rust_path_heads(b)
                         || has_config_crate_refs
                             && rust_unit_and_import_names(a) != rust_unit_and_import_names(b))
-                || (!self.projects.is_empty() || has_rust_binary && config::supported(path))
+                || (!self.projects.is_empty()
+                    || has_multiple_rust_crates && config::supported(path))
                     && !text_names(a).eq(text_names(b))
             {
                 return false;
@@ -622,7 +583,7 @@ impl Layout {
             file.links.clone_from(&old.links);
             file.module_exports.clone_from(&old.module_exports);
             file.default_export.clone_from(&old.default_export);
-            file.parent_module.clone_from(&old.parent_module);
+            file.parent_modules.clone_from(&old.parent_modules);
             file.scoped_links.clone_from(&old.scoped_links);
         }
         true
@@ -696,15 +657,20 @@ impl Layout {
                     .unwrap();
                 let file = Arc::make_mut(file);
                 file.module = module(rel);
+                file.source_root = root.path.to_string_lossy().into_owned();
                 file.is_test = root.test;
                 if path.ends_with(".rs") {
                     rust_rel.insert(path.clone(), rel.to_owned());
                     rust_group.insert(path.clone(), (root.project.clone(), root.path.clone()));
                 }
-            } else if path.ends_with(".rs") {
-                Arc::make_mut(file).module = module(path);
-                rust_rel.insert(path.clone(), path.clone());
-                rust_group.insert(path.clone(), (String::new(), PathBuf::new()));
+            } else {
+                let file = Arc::make_mut(file);
+                file.source_root.clear();
+                if path.ends_with(".rs") {
+                    file.module = module(path);
+                    rust_rel.insert(path.clone(), path.clone());
+                    rust_group.insert(path.clone(), (String::new(), PathBuf::new()));
+                }
             }
             if path.ends_with(".rs") {
                 let file = Arc::make_mut(file);
@@ -739,10 +705,14 @@ impl Layout {
                 continue;
             };
             let trimmed = rel.strip_prefix("src/").unwrap_or(rel);
-            if trimmed.starts_with("bin/")
+            if let Some(after_bin) = trimmed.strip_prefix("bin/")
                 && let Some(stripped) = file.module.strip_prefix("crate.")
             {
-                let next = if trimmed.ends_with("/main.rs") {
+                // Only `bin/<name>/main.rs` (one directory below `bin/`) is a binary crate root;
+                // nested `bin/<name>/sub/main.rs` remains a regular submodule `bin.<name>.sub.main`.
+                let is_bin_dir_main =
+                    after_bin.ends_with("/main.rs") && after_bin.matches('/').count() == 1;
+                let next = if is_bin_dir_main {
                     stripped.strip_suffix(".main").unwrap_or(stripped)
                 } else {
                     stripped
@@ -751,72 +721,24 @@ impl Layout {
                 Arc::make_mut(file).module = next;
             }
         }
-        // Reassign `main.rs`-only child modules (e.g. `mod cli;` in `src/main.rs`
-        // when `src/lib.rs` coexists) from `crate.<m>` to `binary.<m>`.
+        // Reassign `main.rs`-only child modules (`mod cli;` declared in `src/main.rs`
+        // and not in the sibling `src/lib.rs`) from `crate.<m>` to `binary.<m>`.
         for main_path in &binaries {
             let Some(group) = rust_group.get(main_path).cloned() else {
                 continue;
             };
             let dir = main_path.strip_suffix("main.rs").unwrap();
             let lib_path = format!("{dir}lib.rs");
-            let proj = &group.0;
-            let proj_ident = proj.replace('-', "_");
-            let main_heads = rust_path_heads(&files[main_path].facts);
-            let mut to_reassign = Vec::new();
-            for m in main_heads {
-                let target_mod = format!("crate.{m}");
-                let exists = files.iter().any(|(p, f)| {
-                    rust_group.get(p) == Some(&group) && !f.is_test && f.module == target_mod
-                });
-                if !exists {
-                    continue;
-                }
-                let used_by_lib = files
-                    .get(&lib_path)
-                    .is_some_and(|lib| references_rust_child(&lib.facts, &["crate"], &m, true));
-                if used_by_lib {
-                    continue;
-                }
-                let used_externally = files.iter().any(|(p, f)| {
-                    if !p.ends_with(".rs") || p == main_path || p == &lib_path {
-                        return false;
-                    }
-                    let same_group = rust_group.get(p) == Some(&group);
-                    if same_group
-                        && (f.module == target_mod
-                            || f.module.starts_with(&format!("{target_mod}.")))
-                    {
-                        return false;
-                    }
-                    if same_group
-                        && !f.is_test
-                        && !f.module.starts_with("bin.")
-                        && f.module != "binary"
-                    {
-                        return references_rust_child(&f.facts, &["crate"], &m, false);
-                    }
-                    if !proj.is_empty() {
-                        let p_proj = rust_group.get(p).map_or("", |g| g.0.as_str());
-                        let is_dep = p_proj == proj
-                            || self
-                                .projects
-                                .get(p_proj)
-                                .is_some_and(|cfg| cfg.depends_on.iter().any(|d| d == proj));
-                        if is_dep {
-                            return references_rust_child(
-                                &f.facts,
-                                &[proj_ident.as_str()],
-                                &m,
-                                false,
-                            );
-                        }
-                    }
-                    false
-                });
-                if !used_externally {
-                    to_reassign.push(m);
-                }
-            }
+            let lib_subs = files.get(&lib_path).map(|f| &f.facts.submodules);
+            let to_reassign: Vec<String> = files[main_path]
+                .facts
+                .submodules
+                .iter()
+                .filter(|m| {
+                    !m.contains('.') && !lib_subs.is_some_and(|subs| subs.contains(m.as_str()))
+                })
+                .cloned()
+                .collect();
             if !to_reassign.is_empty() {
                 for (p, file) in files.iter_mut() {
                     if rust_group.get(p) != Some(&group) || file.is_test {
@@ -862,7 +784,7 @@ impl Layout {
             file_mut.links.clear();
             file_mut.module_exports.clear();
             file_mut.default_export = None;
-            file_mut.parent_module = None;
+            file_mut.parent_modules.clear();
             file_mut.scoped_links.clear();
             groups.entry(name).or_default().insert(path, file);
         }

@@ -225,6 +225,10 @@ impl Walker<'_> {
     /// - `depth`: Current alias/nesting depth.
     /// - `seen_keys`: Keys already claimed by explicit fields or earlier merges.
     /// - `out`: Accumulator receiving merged entries in precedence order.
+    ///
+    /// Returns:
+    /// `Ok(())` on completion, or `Err` if a complex mapping key inside the merged
+    /// mapping requires falling back to [`config::broken`].
     fn expand_merge(
         &mut self,
         node: &YamlNode,
@@ -233,7 +237,7 @@ impl Walker<'_> {
         depth: usize,
         seen_keys: &mut BTreeSet<String>,
         out: &mut Vec<MappingEntry>,
-    ) {
+    ) -> Result<(), String> {
         if depth > MAX_DEPTH || self.expanded_nodes >= MAX_EXPANDED_NODES {
             if !self.expansion_gap_emitted {
                 self.facts
@@ -241,7 +245,7 @@ impl Walker<'_> {
                     .push(format!("YAML alias expansion limit exceeded at {path}"));
                 self.expansion_gap_emitted = true;
             }
-            return;
+            return Ok(());
         }
         self.expanded_nodes += 1;
         match node {
@@ -250,16 +254,16 @@ impl Walker<'_> {
                     self.facts
                         .gaps
                         .push(format!("cyclic YAML alias at {}", join(path, "<<")));
-                    return;
+                    return Ok(());
                 }
                 let Some(target) = self.anchors.get(id).cloned() else {
                     self.facts
                         .gaps
                         .push(format!("unresolved YAML merge at {}", join(path, "<<")));
-                    return;
+                    return Ok(());
                 };
                 self.active_aliases.push(*id);
-                self.expand_merge(
+                let res = self.expand_merge(
                     &target,
                     path,
                     Some(override_span.unwrap_or(*span)),
@@ -268,16 +272,18 @@ impl Walker<'_> {
                     out,
                 );
                 self.active_aliases.pop();
+                res
             }
             YamlNode::Sequence { items } => {
                 for item in items {
-                    self.expand_merge(item, path, override_span, depth + 1, seen_keys, out);
+                    self.expand_merge(item, path, override_span, depth + 1, seen_keys, out)?;
                 }
+                Ok(())
             }
             YamlNode::Mapping { entries } => {
                 let mut local_merges = vec![];
                 for (k_node, v_node) in entries {
-                    let Ok(Some((k, k_span))) = self.resolve_key(k_node, override_span) else {
+                    let Some((k, k_span)) = self.resolve_key(k_node, override_span)? else {
                         continue;
                     };
                     if k == "<<" {
@@ -287,13 +293,15 @@ impl Walker<'_> {
                     }
                 }
                 for m_node in local_merges {
-                    self.expand_merge(&m_node, path, override_span, depth + 1, seen_keys, out);
+                    self.expand_merge(&m_node, path, override_span, depth + 1, seen_keys, out)?;
                 }
+                Ok(())
             }
             YamlNode::Scalar { .. } => {
                 self.facts
                     .gaps
                     .push(format!("unresolved YAML merge at {}", join(path, "<<")));
+                Ok(())
             }
         }
     }
@@ -324,7 +332,9 @@ impl Walker<'_> {
         parent_interps: &mut Vec<String>,
         parent_targets: Option<&mut Vec<usize>>,
     ) -> Result<(), String> {
-        self.expanded_nodes += 1;
+        if !self.active_aliases.is_empty() || override_span.is_some() {
+            self.expanded_nodes += 1;
+        }
         if depth > MAX_DEPTH || self.expanded_nodes > MAX_EXPANDED_NODES {
             if !self.expansion_gap_emitted {
                 self.facts
@@ -445,7 +455,7 @@ impl Walker<'_> {
                         depth + 1,
                         &mut seen_keys,
                         &mut explicit_entries,
-                    );
+                    )?;
                 }
                 let mut arguments = vec![];
                 let mut targets = vec![];

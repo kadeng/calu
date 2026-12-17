@@ -43,7 +43,7 @@ use std::{
 ///
 /// Unchanged source bytes can share the same `Arc<Facts>` across views even when
 /// a file move, re-export edit, or dependency update changes `module`, `links`,
-/// `module_exports`, `default_export`, `parent_module`, or `scoped_links`.
+/// `module_exports`, `default_export`, `parent_modules`, or `scoped_links`.
 #[derive(Clone)]
 pub struct File {
     /// Syntax and file-local symbol tables extracted from the decoded file.
@@ -66,9 +66,10 @@ pub struct File {
     /// Resolved target of a CommonJS or TypeScript `export =` single-value module export
     /// (`module.exports = value`), consulted when external callers import or call the module.
     pub default_export: Option<String>,
-    /// Explicit parent module path override for leading `..` (`super::`) lookups in Rust
-    /// `#[path]`-mounted files whose logical parent differs from `parent(file.module)`.
-    pub parent_module: Option<String>,
+    /// Logical ancestor module chain for Rust `#[path]`-mounted files, ordered nearest-parent
+    /// first (`parent_modules[0]` is `super::`, `parent_modules[1]` is `super::super::`, ...).
+    /// A `"?"` entry marks an ambiguous mount so [`relative_in`] refuses to guess across it.
+    pub parent_modules: Vec<String>,
     /// Inline-module-scoped links `(inline_mod_scope, raw_import) -> resolved_module`,
     /// keeping Rust inline `mod a` / `mod b` imports isolated from file-root scope.
     pub scoped_links: Map<(String, String), String>,
@@ -341,11 +342,12 @@ pub fn relative(file: &File, path: &str, raw: &str) -> String {
 /// 3. For leading-dot relative paths, step up enclosing packages from `file.module`. Package
 ///    initializers (`__init__.py`, `__init__.pyi`) and Rust files already represent their own
 ///    module/package directory, so one leading dot stays in `file.module` (0 parent steps).
-///    When `file.parent_module` is set (for Rust `#[path]`-mounted files), the first parent
-///    step (`..`) jumps to `parent_module` before any further dots step up from there.
+///    When `file.parent_modules` is non-empty (for Rust `#[path]`-mounted files), each parent
+///    step (`..`) consumes one entry from `parent_modules` before stepping up by `parent(...)`;
+///    a `"?"` entry terminates resolution as `"?"` (ambiguous mount).
 ///
 /// Args:
-/// - `file`: Importing file with its assigned module name, `parent_module`, and view links.
+/// - `file`: Importing file with its assigned module name, `parent_modules`, and view links.
 /// - `path`: Checkout-relative path, used to detect package initializers.
 /// - `scope`: File-local lexical scope where the import appears (`""` at module root).
 /// - `raw`: Written import spelling or adapter link key.
@@ -398,10 +400,14 @@ pub fn relative_in(file: &File, path: &str, scope: &str, raw: &str) -> String {
     let steps = count.saturating_sub(usize::from(is_dir_mod));
     let mut root = file.module.as_str();
     let mut remaining = steps;
-    if remaining > 0
-        && let Some(ref mounted_parent) = file.parent_module
-    {
-        root = mounted_parent.as_str();
+    for ancestor in &file.parent_modules {
+        if remaining == 0 {
+            break;
+        }
+        if ancestor.is_empty() || ancestor == "?" {
+            return "?".into();
+        }
+        root = ancestor.as_str();
         remaining -= 1;
     }
     for _ in 0..remaining {
@@ -612,7 +618,7 @@ impl View {
                         || file.links != previous.links
                         || file.module_exports != previous.module_exports
                         || file.default_export != previous.default_export
-                        || file.parent_module != previous.parent_module
+                        || file.parent_modules != previous.parent_modules
                         || file.scoped_links != previous.scoped_links
                     {
                         return false;
