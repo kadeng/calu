@@ -163,6 +163,66 @@ def run(p: Platform): return p.check()
         for old in (True, False):
             self.assert_calls(r, second, [("m.run", "unknown")], old=old)
 
+    def test_duplicate_member_through_base(self):
+        """A conditional override called through a base class is covered, not ruled out."""
+        before = """class Base:
+    def check(self): return 0
+class Platform(Base):
+    if cond:
+        def check(self): return 1
+    else:
+        def check(self): return 2
+def run(b: Base): return b.check()
+"""
+        second = "m.Platform.check#2"
+        r = self.compare(
+            {"m.py": before}, {"m.py": before.replace("return 2", "return 3")}, [second]
+        )
+        for old in (True, False):
+            self.assert_calls(r, second, [("m.run", "covered")], old=old)
+            self.assertIn((second, "m.Base.check"), r.obligations(old=old))
+
+    def test_null_only_receiver_and_global_nonlocal(self):
+        """Null-only field evidence stays unknown; global/nonlocal assignments resolve."""
+        source = """class Mailer:
+    def send(self): return 1
+class Square:
+    def send(self): return 2
+class Job:
+    def __init__(self):
+        self.mail = None
+    def run(self):
+        return self.mail.send()
+def typed_opt(x: Square | None):
+    return x.send()
+_client = None
+def init_global():
+    global _client
+    _client = Mailer()
+def use_global():
+    return _client.send()
+def use_nonlocal():
+    holder = None
+    def init():
+        nonlocal holder
+        holder = Mailer()
+    init()
+    return holder.send()
+"""
+        target = "m.Mailer.send"
+        r = self.compare(
+            {"m.py": source}, {"m.py": source.replace("return 1", "return 9")}, [target]
+        )
+        self.assertEqual(
+            r.answers(target, kind="call"),
+            {
+                "m.Job.run": "unknown",
+                "m.typed_opt": "ruled_out",
+                "m.use_global": "reaches",
+                "m.use_nonlocal": "reaches",
+            },
+        )
+
     def test_optional_import(self):
         """An import and its fallback remain candidates through a renamed re-export."""
         files = {
