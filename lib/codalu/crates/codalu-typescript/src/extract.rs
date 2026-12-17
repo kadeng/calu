@@ -79,6 +79,7 @@ pub fn extract(text: &str, path: &Path) -> Facts {
         typed: mode.is_typescript(),
         access: None,
         callback_elem: None,
+        callback_depth: 0,
     };
     v.visit_program(&parsed.program);
     v.f.finish(text)
@@ -126,6 +127,11 @@ struct Collector<'s> {
     /// Deferred element expression (`=outer_scope\0recv#iter`) passed into the first unannotated
     /// parameter of an inline collection callback (`items.forEach(x => ...)`).
     callback_elem: Option<String>,
+    /// Nesting depth of anonymous inline callbacks (`function (...) {}` / `x => ...`)
+    /// relative to `self.owner`. Zero directly inside a named unit's body (including
+    /// nested block, loop, `catch`, and `switch` scopes), so `return` statements record
+    /// `returned_expr` for `self.owner` without leaking returns from inline callbacks.
+    callback_depth: usize,
 }
 impl<'s> Collector<'s> {
     /// Slice the exact UTF-8 source text for an AST span.
@@ -378,7 +384,7 @@ impl<'s> Collector<'s> {
     /// Args:
     /// - `span`: Complete declaration span in `self.text`.
     /// - `name`: Local declaration name or normalized property name.
-    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"static"`, `"module"`).
+    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"module"`).
     /// - `end`: Exclusive byte end of the declaration header/signature.
     /// - `bases`: Written base classes, implemented interfaces, or `"Protocol"`.
     /// - `overload`: `true` for bodyless overload signatures that a later definition may absorb.
@@ -404,7 +410,7 @@ impl<'s> Collector<'s> {
     /// - `target_scope`: Lexical scope receiving the new unit's qualified name.
     /// - `span`: Complete declaration span in `self.text`.
     /// - `name`: Local declaration name or normalized property name.
-    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"static"`, `"module"`).
+    /// - `kind`: Unit category (`"class"`, `"function"`, `"method"`, `"get"`, `"set"`, `"module"`).
     /// - `end`: Exclusive byte end of the declaration header/signature.
     /// - `bases`: Written base classes, implemented interfaces, or `"Protocol"`.
     /// - `overload`: `true` for bodyless overload signatures that a later definition may absorb.
@@ -484,6 +490,30 @@ impl<'s> Collector<'s> {
             self.oxc_scopes.insert(sid, self.scope);
         }
         previous
+    }
+
+    /// Walk a block, loop, `catch`, or `switch` node inside a fresh local
+    /// [`Scope`] whenever Oxc assigned it an unregistered `ScopeId` with lexical
+    /// bindings, restoring `(owner, scope)` on exit.
+    ///
+    /// Nodes without lexical bindings in Oxc's scoping table are walked directly
+    /// in the current scope, while hoisted `var` declarations continue resolving
+    /// to their enclosing function scope via [`Self::binding_scope`].
+    ///
+    /// Args:
+    /// - `scope_id`: Oxc `ScopeId` attached to the visited node, if any.
+    /// - `walk_fn`: Closure invoking the node's `oxc_ast_visit::walk::walk_*` helper.
+    fn with_lexical_scope(&mut self, scope_id: Option<ScopeId>, walk_fn: impl FnOnce(&mut Self)) {
+        if let Some(sid) = scope_id
+            && !self.oxc_scopes.contains_key(&sid)
+            && !self.scoping.get_bindings(sid).is_empty()
+        {
+            let before = self.enter_oxc(None, Some(sid));
+            walk_fn(self);
+            (self.owner, self.scope) = before;
+            return;
+        }
+        walk_fn(self);
     }
 
     /// Record generic type parameter upper bounds (`extends Constraint`) in
@@ -1199,7 +1229,7 @@ impl<'s> Collector<'s> {
     /// Named functions receive a review unit (with `overload = true` when
     /// bodyless, e.g. TypeScript overload signatures or `declare function`),
     /// while anonymous function expressions enter a local scope under the
-    /// enclosing owner. For `"method"`, `"get"`, `"set"`, and `"static"` kinds,
+    /// enclosing owner. For `"method"`, `"get"`, and `"set"` kinds,
     /// binds `this` to the enclosing class name; an explicit `this: T` parameter
     /// also binds `this` to `T`. Visits parameter default expressions and the
     /// function body, then restores `(owner, scope)`.
@@ -1208,7 +1238,7 @@ impl<'s> Collector<'s> {
     /// - `x`: Parsed function AST node, possibly bodyless.
     /// - `span`: Declaration span (including any `const name =` wrapper when named from a variable).
     /// - `name`: Local unit name, or `None` for an anonymous function expression.
-    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, `"set"`, or `"static"`).
+    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, or `"set"`).
     fn function<'a>(
         &mut self,
         x: &Function<'a>,
@@ -1216,21 +1246,22 @@ impl<'s> Collector<'s> {
         name: Option<&str>,
         kind: &'static str,
     ) {
-        self.function_in(self.scope, x, span, name, kind, None, false);
+        self.function_in(self.scope, x, span, name, kind, None, false, false);
     }
 
     /// Index a function declaration or expression inside an explicit lexical
     /// `target_scope`, optionally inheriting fallback parameter/return types
-    /// from an enclosing class field annotation and marking `optional`.
+    /// from an enclosing class field annotation and marking `optional` / `is_static`.
     ///
     /// Args:
     /// - `target_scope`: Lexical scope receiving the unit when named.
     /// - `x`: Parsed function AST node.
     /// - `span`: Complete declaration span in `self.text`.
     /// - `name`: Local unit name, or `None` for an anonymous function expression.
-    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, `"set"`, or `"static"`).
+    /// - `kind`: Unit category (`"function"`, `"method"`, `"get"`, or `"set"`).
     /// - `fallback_sig`: Optional enclosing `TSFunctionType` supplying fallback annotations.
     /// - `optional`: Whether the owning class member is optional (`?`).
+    /// - `is_static`: Whether the owning class member is `static`.
     #[allow(clippy::too_many_arguments)]
     fn function_in<'a>(
         &mut self,
@@ -1241,6 +1272,7 @@ impl<'s> Collector<'s> {
         kind: &'static str,
         fallback_sig: Option<&TSFunctionType<'a>>,
         optional: bool,
+        is_static: bool,
     ) {
         let class = self.name("");
         let id = name.map(|n| {
@@ -1256,10 +1288,19 @@ impl<'s> Collector<'s> {
             if optional {
                 self.f.units[idx].optional = true;
             }
+            if is_static {
+                self.f.units[idx].is_static = true;
+            }
             idx
         });
         let before = self.enter_oxc(id, x.scope_id.get());
-        if matches!(kind, "method" | "get" | "set" | "static") {
+        let prev_callback_depth = self.callback_depth;
+        if id.is_some() {
+            self.callback_depth = 0;
+        } else {
+            self.callback_depth += 1;
+        }
+        if matches!(kind, "method" | "get" | "set") {
             self.f.bind(self.name("this"), class.clone());
         }
         if let Some(this_param) = &x.this_param
@@ -1283,6 +1324,7 @@ impl<'s> Collector<'s> {
         if let Some(body) = &x.body {
             self.visit_function_body(body);
         }
+        self.callback_depth = prev_callback_depth;
         (self.owner, self.scope) = before;
     }
 
@@ -1300,21 +1342,24 @@ impl<'s> Collector<'s> {
     /// - `span`: Declaration or expression span for ownership.
     /// - `name`: Variable name for a named arrow, or `None` for an inline callback.
     fn arrow(&mut self, x: &ArrowFunctionExpression, span: Span, name: Option<&str>) {
-        self.arrow_in(self.scope, x, span, name, "function", None, false, false);
+        self.arrow_in(
+            self.scope, x, span, name, "function", None, false, false, false,
+        );
     }
 
     /// Index an arrow function as either a free/variable-bound `"function"` or a
-    /// class-property `"method"`/`"static"` unit inside `target_scope`.
+    /// class-property `"method"` unit inside `target_scope`.
     ///
     /// Args:
     /// - `target_scope`: Lexical scope receiving the unit when named.
     /// - `x`: Arrow function expression.
     /// - `span`: Declaration or expression span for ownership.
     /// - `name`: Unit name, or `None` for an anonymous callback.
-    /// - `kind`: Unit category (`"function"`, `"method"`, or `"static"`).
+    /// - `kind`: Unit category (`"function"` or `"method"`).
     /// - `fallback_sig`: Optional enclosing `TSFunctionType` supplying fallback annotations.
     /// - `bind_this`: Whether to bind `this` to `target_scope` (true for class fields).
     /// - `optional`: Whether the owning class member is optional (`?`).
+    /// - `is_static`: Whether the owning class member is `static`.
     #[allow(clippy::too_many_arguments)]
     fn arrow_in<'a>(
         &mut self,
@@ -1326,6 +1371,7 @@ impl<'s> Collector<'s> {
         fallback_sig: Option<&TSFunctionType<'a>>,
         bind_this: bool,
         optional: bool,
+        is_static: bool,
     ) {
         let class = self.f.scope_name(target_scope).to_owned();
         let id = name.map(|n| {
@@ -1341,9 +1387,18 @@ impl<'s> Collector<'s> {
             if optional {
                 self.f.units[idx].optional = true;
             }
+            if is_static {
+                self.f.units[idx].is_static = true;
+            }
             idx
         });
         let before = self.enter_oxc(id, x.scope_id.get());
+        let prev_callback_depth = self.callback_depth;
+        if id.is_some() {
+            self.callback_depth = 0;
+        } else {
+            self.callback_depth += 1;
+        }
         if bind_this {
             self.f.bind(self.name("this"), class);
         }
@@ -1363,6 +1418,7 @@ impl<'s> Collector<'s> {
             self.returned_expr(expr, i);
         }
         self.visit_arrow_function_body(&x.body);
+        self.callback_depth = prev_callback_depth;
         (self.owner, self.scope) = before;
     }
 
@@ -1411,7 +1467,7 @@ impl<'s> Collector<'s> {
     /// normalizing optional chaining (`?.` -> `.`), stripping TypeScript
     /// non-null assertions (`!`), unwrapping grouping parentheses, `satisfies`,
     /// and `as const`, and preserving `expr as Type` spellings consistently
-    /// between `callee`, `visit_ts_as_expression`, and variable bindings.
+    /// between call/member sites, `visit_ts_as_expression`, and variable bindings.
     ///
     /// Args:
     /// - `expr`: Arbitrary expression AST node.
@@ -1497,17 +1553,6 @@ impl<'s> Collector<'s> {
             }
             _ => self.src(elem.span()).replace("?.", "."),
         }
-    }
-
-    /// Build a normalized dotted lookup spelling for a call callee or member chain.
-    ///
-    /// Args:
-    /// - `expr`: Callee or member-chain receiver expression.
-    ///
-    /// Returns:
-    /// Normalized dotted spelling for lookup.
-    fn callee(&self, expr: &Expression) -> String {
-        self.expr_key(expr)
     }
 
     /// Visit nested expressions inside a call's callee without re-visiting the
@@ -1954,6 +1999,7 @@ impl<'s> Collector<'s> {
                     None,
                     false,
                     false,
+                    false,
                 );
             }
             Expression::FunctionExpression(f) => {
@@ -1964,6 +2010,7 @@ impl<'s> Collector<'s> {
                     Some(exported),
                     "function",
                     None,
+                    false,
                     false,
                 );
             }
@@ -1990,7 +2037,8 @@ impl<'s> Collector<'s> {
 
     /// Record a whole-module CommonJS export (`module.exports = rhs` or
     /// TypeScript `export = rhs`), expanding object-literal exports property by
-    /// property and exposing functions, classes, and values under `"module.exports"`.
+    /// property and recording single-value functions, classes, aliases, or
+    /// expressions via `self.f.cjs_export` (using their declared name or `"default"`).
     ///
     /// Args:
     /// - `span`: Enclosing assignment or `export =` declaration span.
@@ -2028,6 +2076,7 @@ impl<'s> Collector<'s> {
                                     kind,
                                     None,
                                     false,
+                                    false,
                                 );
                             } else {
                                 self.f.lint.push((
@@ -2061,13 +2110,23 @@ impl<'s> Collector<'s> {
                     None,
                     false,
                     false,
+                    false,
                 );
             }
             Expression::FunctionExpression(f) => {
                 let name = f.id.as_ref().map_or("default", |i| i.name.as_str());
                 self.f.cjs_export = Some(name.to_owned());
                 self.f.exports.insert(name.to_owned());
-                self.function_in(Scope::Unit(0), f, span, Some(name), "function", None, false);
+                self.function_in(
+                    Scope::Unit(0),
+                    f,
+                    span,
+                    Some(name),
+                    "function",
+                    None,
+                    false,
+                    false,
+                );
             }
             Expression::ClassExpression(c) => {
                 let name = c.id.as_ref().map_or("default", |i| i.name.as_str());
@@ -2225,8 +2284,8 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
 
-    /// Record named re-exports (`export { a as b } from "./m"`) in `exports` and
-    /// `reexports` without polluting `self.f.imports` or `self.f.specifiers`,
+    /// Record named re-exports (`export { a as b } from "./m"`) in `exports`,
+    /// `reexports`, and `specifiers` without polluting `self.f.imports`,
     /// because re-exports create no local lexical binding in JavaScript or TypeScript.
     ///
     /// Emits `SiteKind::Import` or `SiteKind::Alias` for value re-exports only.
@@ -2594,7 +2653,6 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(dec) = x.decorators.first() {
             span.start = span.start.min(dec.span.start);
         }
-        let prev_len = self.f.units.len();
         self.function_in(
             self.scope,
             &x.value,
@@ -2603,10 +2661,8 @@ impl<'a> Visit<'a> for Collector<'_> {
             kind,
             None,
             x.optional,
+            x.r#static,
         );
-        if x.r#static && self.f.units.len() > prev_len {
-            self.f.units[prev_len].is_static = true;
-        }
     }
 
     /// Index a class field (`PropertyDefinition`), promoting arrow-function and
@@ -2628,7 +2684,6 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         let fallback_sig = Self::fn_type_sig(x.type_annotation.as_deref());
         if let Some(init) = &x.value {
-            let prev_len = self.f.units.len();
             match Self::unwrap_parens(init) {
                 Expression::ArrowFunctionExpression(a) => {
                     self.arrow_in(
@@ -2640,10 +2695,8 @@ impl<'a> Visit<'a> for Collector<'_> {
                         fallback_sig,
                         true,
                         x.optional,
+                        x.r#static,
                     );
-                    if x.r#static && self.f.units.len() > prev_len {
-                        self.f.units[prev_len].is_static = true;
-                    }
                     return;
                 }
                 Expression::FunctionExpression(f) => {
@@ -2655,10 +2708,8 @@ impl<'a> Visit<'a> for Collector<'_> {
                         kind,
                         fallback_sig,
                         x.optional,
+                        x.r#static,
                     );
-                    if x.r#static && self.f.units.len() > prev_len {
-                        self.f.units[prev_len].is_static = true;
-                    }
                     return;
                 }
                 _ => {}
@@ -2818,6 +2869,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             "function",
             None,
             false,
+            false,
         );
     }
     /// Delegate an unattached arrow function expression to [`Collector::arrow`] with
@@ -2893,6 +2945,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                                 Self::fn_type_sig(x.type_annotation.as_deref()),
                                 false,
                                 false,
+                                false,
                             );
                         }
                         Expression::FunctionExpression(f) => {
@@ -2909,6 +2962,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                                 Some(name),
                                 "function",
                                 Self::fn_type_sig(x.type_annotation.as_deref()),
+                                false,
                                 false,
                             );
                         }
@@ -2986,17 +3040,19 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
     }
     /// Emit a `SiteKind::Return` site against `self.owner`'s declared return
-    /// type when returning directly from a unit (`Scope::Unit`), then walk the
-    /// return expression.
+    /// type when returning directly from a unit (`self.callback_depth == 0`),
+    /// including from nested block, loop, `catch`, or `switch` scopes, then
+    /// walk the return expression.
     ///
-    /// Inside an inline callback (`Scope::Local`), `return` exits the callback
-    /// rather than `self.owner`, so `self.returned_expr` is skipped.
+    /// Inside an inline anonymous callback (`self.callback_depth > 0`),
+    /// `return` exits the callback rather than `self.owner`, so
+    /// `self.returned_expr` is skipped.
     ///
     /// Args:
     /// - `x`: Return statement with optional return value.
     fn visit_return_statement(&mut self, x: &ReturnStatement<'a>) {
         if let Some(a) = &x.argument
-            && matches!(self.scope, Scope::Unit(_))
+            && self.callback_depth == 0
         {
             self.returned_expr(a, self.owner);
         }
@@ -3009,16 +3065,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Block statement node with its Oxc `ScopeId`.
     fn visit_block_statement(&mut self, x: &BlockStatement<'a>) {
-        if let Some(sid) = x.scope_id.get()
-            && !self.oxc_scopes.contains_key(&sid)
-            && !self.scoping.get_bindings(sid).is_empty()
-        {
-            let before = self.enter_oxc(None, Some(sid));
-            walk::walk_block_statement(self, x);
-            (self.owner, self.scope) = before;
-            return;
-        }
-        walk::walk_block_statement(self, x);
+        self.with_lexical_scope(x.scope_id.get(), |this| walk::walk_block_statement(this, x));
     }
 
     /// Isolate `for (let x = ...; ...; ...)` lexical bindings in their own local scope.
@@ -3026,16 +3073,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: C-style `for` loop statement.
     fn visit_for_statement(&mut self, x: &ForStatement<'a>) {
-        if let Some(sid) = x.scope_id.get()
-            && !self.oxc_scopes.contains_key(&sid)
-            && !self.scoping.get_bindings(sid).is_empty()
-        {
-            let before = self.enter_oxc(None, Some(sid));
-            walk::walk_for_statement(self, x);
-            (self.owner, self.scope) = before;
-            return;
-        }
-        walk::walk_for_statement(self, x);
+        self.with_lexical_scope(x.scope_id.get(), |this| walk::walk_for_statement(this, x));
     }
 
     /// Isolate `for (const k in obj)` lexical bindings in their own local scope.
@@ -3043,16 +3081,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: `for..in` loop statement.
     fn visit_for_in_statement(&mut self, x: &ForInStatement<'a>) {
-        if let Some(sid) = x.scope_id.get()
-            && !self.oxc_scopes.contains_key(&sid)
-            && !self.scoping.get_bindings(sid).is_empty()
-        {
-            let before = self.enter_oxc(None, Some(sid));
-            walk::walk_for_in_statement(self, x);
-            (self.owner, self.scope) = before;
-            return;
-        }
-        walk::walk_for_in_statement(self, x);
+        self.with_lexical_scope(x.scope_id.get(), |this| {
+            walk::walk_for_in_statement(this, x)
+        });
     }
 
     /// Isolate `catch (err)` parameter and body bindings in their own local scope.
@@ -3060,16 +3091,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: `catch` clause node.
     fn visit_catch_clause(&mut self, x: &CatchClause<'a>) {
-        if let Some(sid) = x.scope_id.get()
-            && !self.oxc_scopes.contains_key(&sid)
-            && !self.scoping.get_bindings(sid).is_empty()
-        {
-            let before = self.enter_oxc(None, Some(sid));
-            walk::walk_catch_clause(self, x);
-            (self.owner, self.scope) = before;
-            return;
-        }
-        walk::walk_catch_clause(self, x);
+        self.with_lexical_scope(x.scope_id.get(), |this| walk::walk_catch_clause(this, x));
     }
 
     /// Isolate `switch` lexical bindings in their own local scope.
@@ -3077,16 +3099,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: `switch` statement node.
     fn visit_switch_statement(&mut self, x: &SwitchStatement<'a>) {
-        if let Some(sid) = x.scope_id.get()
-            && !self.oxc_scopes.contains_key(&sid)
-            && !self.scoping.get_bindings(sid).is_empty()
-        {
-            let before = self.enter_oxc(None, Some(sid));
-            walk::walk_switch_statement(self, x);
-            (self.owner, self.scope) = before;
-            return;
-        }
-        walk::walk_switch_statement(self, x);
+        self.with_lexical_scope(x.scope_id.get(), |this| {
+            walk::walk_switch_statement(this, x)
+        });
     }
 
     /// Visit a `for..of` (or `for await..of`) statement, evaluating the iterable
@@ -3182,7 +3197,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 "dynamic require".into(),
             ));
         }
-        let callee = self.callee(&x.callee);
+        let callee = self.expr_key(&x.callee);
         let cb_iter = callee.rsplit_once('.').and_then(|(recv, method)| {
             matches!(
                 method,
@@ -3234,22 +3249,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Args:
     /// - `x`: Constructor `new` expression.
     fn visit_new_expression(&mut self, x: &NewExpression<'a>) {
-        let callee = self.callee(&x.callee);
-        let cb_iter = callee.rsplit_once('.').and_then(|(recv, method)| {
-            matches!(
-                method,
-                "forEach"
-                    | "map"
-                    | "filter"
-                    | "find"
-                    | "some"
-                    | "every"
-                    | "flatMap"
-                    | "findIndex"
-                    | "findLast"
-            )
-            .then(|| format!("={}\0{recv}#iter", self.f.scope_name(self.scope)))
-        });
+        let callee = self.expr_key(&x.callee);
         self.site(
             x.span,
             SiteKind::Call,
@@ -3260,24 +3260,8 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .collect(),
         );
         self.receiver(&x.callee);
-        for (idx, arg) in x.arguments.iter().enumerate() {
-            let is_cb = idx == 0
-                && cb_iter.is_some()
-                && arg.as_expression().is_some_and(|e| {
-                    matches!(
-                        Self::unwrap_parens(e),
-                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-                    )
-                });
-            let prev_cb = if is_cb {
-                self.callback_elem.replace(cb_iter.clone().unwrap())
-            } else {
-                None
-            };
+        for arg in &x.arguments {
             self.visit_argument(arg);
-            if is_cb {
-                self.callback_elem = prev_cb;
-            }
         }
     }
     /// Record an `instanceof` type guard for `self.owner`, then walk both
@@ -3436,7 +3420,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_static_member_expression(&mut self, x: &StaticMemberExpression<'a>) {
         self.member(
             x.span,
-            &join(&self.callee(&x.object), x.property.name.as_str()),
+            &join(&self.expr_key(&x.object), x.property.name.as_str()),
         );
         self.visit_expression(&x.object);
     }
@@ -3449,7 +3433,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_private_field_expression(&mut self, x: &PrivateFieldExpression<'a>) {
         self.member(
             x.span,
-            &join(&self.callee(&x.object), &format!("#{}", x.field.name)),
+            &join(&self.expr_key(&x.object), &format!("#{}", x.field.name)),
         );
         self.visit_expression(&x.object);
     }
@@ -3464,7 +3448,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Expression::StringLiteral(name) = &x.expression {
             self.member(
                 x.span,
-                &join(&self.callee(&x.object), name.value.as_str().unwrap_or("")),
+                &join(&self.expr_key(&x.object), name.value.as_str().unwrap_or("")),
             );
         } else {
             self.f.lint.push((
@@ -3534,5 +3518,135 @@ impl<'a> Visit<'a> for Collector<'_> {
         {
             self.site(x.span, SiteKind::NameInText, &s.replace(':', "."), vec![]);
         }
+    }
+}
+
+/// Unit tests for return-site attribution across lexical scopes and inline
+/// callbacks, plus `static` member unit flags.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verify that `return` inside lexical `if`/`for`/`catch`/`switch` blocks
+    /// still emits `SiteKind::Return` for the enclosing unit, while `return`
+    /// inside inline arrow or function callbacks does not leak into it.
+    #[test]
+    fn return_sites_track_callbacks_separately_from_block_scopes() {
+        let source = r#"
+interface Foo { x: number }
+interface Bar { y: number }
+function outer(items: Foo[], cond: boolean): Foo {
+    if (cond) {
+        const local = items[0];
+        return local;
+    }
+    try {
+        for (const item of items) {
+            return item;
+        }
+    } catch (err) {
+        const fallback = items[0];
+        return fallback;
+    }
+    items.map(x => {
+        function inner(flag: boolean): Bar {
+            if (flag) {
+                const nested = makeBar(x);
+                return nested;
+            }
+            return makeBar(x);
+        }
+        return inner(cond);
+    });
+    items.map(function (x) {
+        return makeBar(x);
+    });
+    return items[0];
+}
+"#;
+        let facts = extract(source, Path::new("sample.ts"));
+        let outer_id = facts
+            .units
+            .iter()
+            .position(|u| u.name == "outer")
+            .expect("outer unit");
+        let inner_id = facts
+            .units
+            .iter()
+            .position(|u| u.name.ends_with(".inner"))
+            .expect("inner unit");
+
+        let outer_returns: Vec<_> = facts
+            .sites
+            .iter()
+            .filter(|s| s.kind == SiteKind::Return && s.owner == outer_id)
+            .map(|s| {
+                (
+                    s.expr.as_str(),
+                    s.args.iter().map(|a| a.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            outer_returns,
+            vec![
+                ("local", vec!["Foo"]),
+                ("item", vec!["Foo"]),
+                ("fallback", vec!["Foo"]),
+                ("items[0]", vec!["Foo"]),
+            ]
+        );
+
+        let inner_returns: Vec<_> = facts
+            .sites
+            .iter()
+            .filter(|s| s.kind == SiteKind::Return && s.owner == inner_id)
+            .map(|s| {
+                (
+                    s.expr.as_str(),
+                    s.args.iter().map(|a| a.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            inner_returns,
+            vec![("nested", vec!["Bar"]), ("makeBar(x)", vec!["Bar"]),]
+        );
+    }
+
+    /// Verify that `static` methods (including overloaded ones with nested
+    /// functions) and `static` function/arrow class fields set `is_static` on
+    /// the member unit directly without affecting nested units.
+    #[test]
+    fn static_class_members_set_is_static_directly() {
+        let source = r#"
+class Service {
+    static build(x: number): void;
+    static build(x: string): void;
+    static build(x: number | string): void {
+        function helper(): void {}
+        helper();
+    }
+    static arrow = (x: number): number => x;
+    static fnExpr = function (x: number): number { return x; };
+    instance(): void {}
+}
+"#;
+        let facts = extract(source, Path::new("service.ts"));
+        let by_name = |name: &str| {
+            facts
+                .units
+                .iter()
+                .find(|u| u.name == name)
+                .unwrap_or_else(|| panic!("missing unit {name}"))
+        };
+        assert!(by_name("Service.build").is_static);
+        assert_eq!(by_name("Service.build").kind, "method");
+        assert!(!by_name("Service.build.helper").is_static);
+        assert!(by_name("Service.arrow").is_static);
+        assert_eq!(by_name("Service.arrow").kind, "method");
+        assert!(by_name("Service.fnExpr").is_static);
+        assert_eq!(by_name("Service.fnExpr").kind, "method");
+        assert!(!by_name("Service.instance").is_static);
     }
 }

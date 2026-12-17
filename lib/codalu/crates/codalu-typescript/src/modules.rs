@@ -333,22 +333,6 @@ fn matches_tsconfig_paths(tc: &TsConfig, specifier: &str) -> bool {
     })
 }
 
-/// Construct the link key matching [`mod@crate::extract`] for `(source, name)`.
-///
-/// Args:
-/// - `source`: Raw module specifier string.
-/// - `name`: Imported/re-exported member name, or `""` for namespace/module links.
-///
-/// Returns:
-/// Specifier key stored in `File::links`.
-fn link_key(source: &str, name: &str) -> String {
-    if name.is_empty() {
-        source.to_owned()
-    } else {
-        format!("{source}.{name}")
-    }
-}
-
 /// Recorded resolution metadata for one raw specifier entry in a file.
 struct SpecifierResolution {
     /// Exported symbol name (or `""` for namespace/whole-module imports).
@@ -548,13 +532,17 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
             );
         }
         for (exported, (source, name)) in &file.facts.reexports {
-            let (target_mod, internal_or_alias) = resolve_spec(source);
+            let raw_key = join(source, name);
+            let (target_mod, internal_or_alias) = file_meta.get(&raw_key).map_or_else(
+                || resolve_spec(source),
+                |meta| (meta.target_mod.clone(), meta.internal_or_alias),
+            );
             named_reexports
                 .entry(file.module.clone())
                 .or_default()
                 .push(ReexportEntry {
                     exported: exported.clone(),
-                    raw_key: link_key(source, name),
+                    raw_key,
                     imported_name: name.clone(),
                     target_mod,
                     internal_or_alias,
