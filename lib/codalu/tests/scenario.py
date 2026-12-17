@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -226,11 +227,27 @@ class Scenario(unittest.TestCase):
         Args:
             result: One complete two-view review.
             versions: Files indexed by view ID.
-            gaps: Expected set of affected paths.
+            gaps: Expected affected paths, or mapping of path to expected cause substring.
         """
         report = result.impact
+        expected_gaps = set(gaps.keys()) if isinstance(gaps, Mapping) else set(gaps)
         for reply in [report, result.diff]:
-            self.assertEqual({g["path"] for g in reply["coverage_gaps"]}, set(gaps))
+            for g in reply["coverage_gaps"]:
+                self.assertIsInstance(g.get("path"), str)
+                detail = g.get("cause") or g.get("io")
+                self.assertIsInstance(detail, str)
+                self.assertTrue(detail)
+            self.assertEqual({g["path"] for g in reply["coverage_gaps"]}, expected_gaps)
+            if isinstance(gaps, Mapping):
+                for path, text in gaps.items():
+                    self.assertTrue(
+                        any(
+                            text in (g.get("cause") or g.get("io") or "")
+                            for g in reply["coverage_gaps"]
+                            if g["path"] == path
+                        ),
+                        (path, text, reply["coverage_gaps"]),
+                    )
             self.assertTrue(reply["limits"])
             if reply["old"] != reply["view"]:
                 for old in (True, False):
@@ -266,6 +283,17 @@ class Scenario(unittest.TestCase):
             self.assertEqual(len(s["content_hash"]), 64)
             if s["answer"] == "covered":
                 self.assertIn((s["view"], s["target"], s["declaration"]), obligations)
+        for diag in result.lint["diagnostics"]:
+            self.assertIn(diag["kind"], {"boundary", "dynamic_lookup", "receiver", "type_claim"})
+            self.assertIn(diag["severity"], {"error", "warning", "suggestion"})
+            self.assertIsInstance(diag["message"], str)
+            self.assertTrue(diag["message"])
+            if diag["kind"] == "receiver":
+                self.assertTrue(diag["site"]["path"])
+                self.assertIsInstance(diag["origins"], list)
+            else:
+                self.assertTrue(diag["path"])
+                self.assertEqual(len(diag["content_hash"]), 64)
 
     def assert_calls(self, result, target, expected, *, old=False, kinds=("call",)):
         """Check that the multiset of ``(owner, answer)`` pairs for matching sites equals expected.

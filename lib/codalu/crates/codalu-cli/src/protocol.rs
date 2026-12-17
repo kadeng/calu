@@ -94,6 +94,7 @@ enum ConfigNames {
 /// Use `argument` (zero-based positional index) to select which argument receives
 /// the member call, or omit `argument` to select the call's own receiver.
 #[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Idiom {
     /// Qualified function name after import resolution.
     function: String,
@@ -119,7 +120,12 @@ struct ProtocolBinding {
 /// resulting content-addressed view ID, even when an identical view is already
 /// resident in the worker. Call `release` once per acquisition.
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "method", content = "params", rename_all = "lowercase")]
+#[serde(
+    tag = "method",
+    content = "params",
+    rename_all = "lowercase",
+    deny_unknown_fields
+)]
 enum Command {
     /// Scan a checkout and any configured dependency roots, then acquire a handle to the resulting view.
     Open {
@@ -256,16 +262,177 @@ enum Command {
     },
 }
 
+/// Check whether `method` is a recognized JSON-RPC worker method name.
+///
+/// Args:
+/// - `method`: Candidate method name from a JSON-RPC request.
+///
+/// Returns:
+/// `true` when `method` matches one of [`Command`]'s RPC methods.
+pub fn is_method(method: &str) -> bool {
+    matches!(
+        method,
+        "open"
+            | "view"
+            | "release"
+            | "changes"
+            | "impact"
+            | "stats"
+            | "types"
+            | "lint"
+            | "duck_types"
+            | "unit"
+            | "callees"
+            | "bindings"
+            | "outline"
+    )
+}
+
 /// Validate a parsed JSON-RPC message against [`Request`] without touching disk or live views.
+///
+/// Rejects unknown envelope fields outside `jsonrpc`, `id`, `method`, and
+/// `params` as well as unknown parameter fields inside each [`Command`] variant.
 ///
 /// Args:
 /// - `request`: Parsed JSON value representing one JSON-RPC message.
 ///
 /// Returns:
 /// `Ok(())` when the envelope, method, and parameter types match [`Request`],
-/// or the first serde deserialization error message.
+/// or the first serde deserialization or unknown-field error message.
 pub fn validate(request: &Value) -> Result<(), String> {
+    if let Some(obj) = request.as_object() {
+        for key in obj.keys() {
+            if !matches!(key.as_str(), "jsonrpc" | "id" | "method" | "params") {
+                return Err(format!(
+                    "unknown field `{key}`, expected one of `jsonrpc`, `id`, `method`, `params`"
+                ));
+            }
+        }
+    }
     Request::deserialize(request)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Validate and partition a CLI `codalu query METHOD ROOT [JSON_PARAMS]` payload
+/// against [`Request`] before touching disk or building a snapshot.
+///
+/// `codalu query` accepts a single JSON object combining `open` options, optional
+/// `view` overlay options (`files`, `full_hash`), and the target query method's
+/// own parameters. This partitions keys into the `open`, optional `view`, and
+/// final query parameter objects, attaches `old` only for two-view-capable query
+/// methods (`impact` and `changes`) when an overlay is present, and validates each
+/// step through [`validate`].
+///
+/// Args:
+/// - `method`: CLI query method name (excluding `open`, `view`, and `release`).
+/// - `root`: Checkout root path passed on the command line.
+/// - `params`: Parsed `JSON_PARAMS` object supplied on the command line.
+///
+/// Returns:
+/// `(open_params, view_params, query_params)` template objects ready for
+/// execution (with `view`/`base`/`old`/`new` handles filled in once views exist),
+/// or an error string describing an invalid method, unknown field, or bad value.
+pub fn validate_cli_query(
+    method: &str,
+    root: &str,
+    params: &Value,
+) -> Result<(Value, Option<Value>, Value), String> {
+    let Some(map) = params.as_object() else {
+        return Err("expected parameter object".into());
+    };
+    let query_fields: &[&str] = match method {
+        "changes" => &[],
+        "impact" => &["targets", "selectors"],
+        "stats" | "types" | "lint" => &[],
+        "duck_types" => &["path", "include_external", "min_members"],
+        "unit" | "callees" => &["target"],
+        "bindings" => &["target", "path"],
+        "outline" => &["path"],
+        _ if is_method(method) => return Err(format!("cannot run {method} via query")),
+        _ => return Err("unknown method".into()),
+    };
+    let is_open_field = |k: &str| {
+        matches!(
+            k,
+            "analysis"
+                | "judgement"
+                | "source_roots"
+                | "test_roots"
+                | "exclude"
+                | "config_names"
+                | "projects"
+                | "preserving_decorators"
+                | "search_roots"
+                | "idioms"
+                | "declared_bindings"
+                | "excluded_bindings"
+        )
+    };
+    let is_view_field = |k: &str| {
+        matches!(
+            k,
+            "files" | "full_hash" | "declared_bindings" | "excluded_bindings"
+        )
+    };
+    let mut open_map = serde_json::Map::new();
+    open_map.insert("root".into(), Value::String(root.to_owned()));
+    let mut view_map = serde_json::Map::new();
+    let mut query_map = serde_json::Map::new();
+    let has_overlay = map.get("files").is_some_and(|v| !v.is_null());
+    let has_view_fields = map
+        .keys()
+        .any(|k| matches!(k.as_str(), "files" | "full_hash"));
+    for (k, v) in map {
+        let in_open = is_open_field(k);
+        let in_view = is_view_field(k);
+        let in_query = query_fields.contains(&k.as_str());
+        if in_open {
+            open_map.insert(k.clone(), v.clone());
+        }
+        if in_view {
+            view_map.insert(k.clone(), v.clone());
+        }
+        if in_query || (!in_open && !in_view) {
+            query_map.insert(k.clone(), v.clone());
+        }
+    }
+    let open_val = Value::Object(open_map);
+    validate(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "open",
+        "params": &open_val,
+    }))?;
+    if has_view_fields {
+        let mut view_probe = view_map.clone();
+        view_probe.insert("base".into(), Value::String(String::new()));
+        validate(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "view",
+            "params": Value::Object(view_probe),
+        }))?;
+    }
+    let mut query_probe = query_map.clone();
+    if method == "changes" {
+        query_probe.insert("old".into(), Value::String(String::new()));
+        query_probe.insert("new".into(), Value::String(String::new()));
+    } else {
+        query_probe.insert("view".into(), Value::String(String::new()));
+        if method == "impact" && has_overlay {
+            query_probe.insert("old".into(), Value::String(String::new()));
+        }
+    }
+    validate(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": Value::Object(query_probe),
+    }))?;
+    Ok((
+        open_val,
+        has_overlay.then_some(Value::Object(view_map)),
+        Value::Object(query_map),
+    ))
 }

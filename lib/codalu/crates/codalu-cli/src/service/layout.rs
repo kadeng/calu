@@ -9,10 +9,11 @@
 //! outside the checkout.
 
 use super::{
-    Arc, BTreeSet, Files, Map, Path, PathBuf, Pool, Result, V, dependencies, json, module,
+    Arc, BTreeSet, Files, Map, Path, PathBuf, Pool, Result, V, config, dependencies, json, module,
 };
 use crate::protocol::Project;
-use codalu_core::{Facts, SiteKind};
+use codalu_core::{Access, Facts, SiteKind, join};
+use std::borrow::Cow;
 
 /// Yield qualified string literals from a file that may reference a module in
 /// the current project or one of its declared `depends_on` projects.
@@ -34,6 +35,233 @@ fn text_names(facts: &Facts) -> impl Iterator<Item = &str> {
             s.kind == SiteKind::NameInText || s.kind == SiteKind::Text && s.expr.contains('.')
         })
         .map(|s| s.expr.as_str())
+}
+
+/// Match one single path segment against a glob pattern supporting `*` (zero or
+/// more characters) and `?` (one character).
+///
+/// Args:
+/// - `pattern`: Pattern segment without `/` separators.
+/// - `segment`: Path segment to test.
+///
+/// Returns:
+/// `true` when `segment` matches `pattern`.
+fn glob_segment(pattern: &str, segment: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let s: Vec<char> = segment.chars().collect();
+    let mut dp = vec![false; s.len() + 1];
+    dp[0] = true;
+    for pc in p {
+        let mut next = vec![false; s.len() + 1];
+        if pc == '*' {
+            next[0] = dp[0];
+            for j in 1..=s.len() {
+                next[j] = dp[j] || next[j - 1];
+            }
+        } else {
+            for j in 1..=s.len() {
+                next[j] = dp[j - 1] && (pc == '?' || pc == s[j - 1]);
+            }
+        }
+        dp = next;
+    }
+    dp[s.len()]
+}
+
+/// Match a slice of path segments against a slash-split glob pattern supporting
+/// `**` (zero or more path segments), `*`, and `?`.
+///
+/// Args:
+/// - `pattern`: Pattern segments.
+/// - `segments`: Candidate relative path prefix segments.
+///
+/// Returns:
+/// `true` when `segments` matches `pattern` completely.
+fn match_path_segments(pattern: &[String], segments: &[Cow<'_, str>]) -> bool {
+    let mut dp = vec![false; segments.len() + 1];
+    dp[0] = true;
+    for p in pattern {
+        let mut next = vec![false; segments.len() + 1];
+        if p == "**" {
+            next[0] = dp[0];
+            for j in 1..=segments.len() {
+                next[j] = dp[j] || next[j - 1];
+            }
+        } else {
+            for j in 1..=segments.len() {
+                next[j] = dp[j - 1] && glob_segment(p, &segments[j - 1]);
+            }
+        }
+        dp = next;
+    }
+    dp[segments.len()]
+}
+
+/// Compiled exclusion rule from `exclude`: either a literal path prefix or a
+/// segment-level glob pattern supporting `*`, `**`, and `?`.
+enum Exclude {
+    /// Literal checkout-relative file or directory prefix.
+    Prefix(PathBuf),
+    /// Glob pattern split into normalized segments (single-segment globs prepend `**`).
+    Glob(Vec<String>),
+}
+
+impl Exclude {
+    /// Validate and compile one `exclude` entry from snapshot settings.
+    ///
+    /// Args:
+    /// - `raw`: Raw checkout-relative path or glob string.
+    ///
+    /// Returns:
+    /// Compiled [`Exclude`] rule, or an error if `raw` escapes the checkout.
+    fn parse(raw: &str) -> Result<Self> {
+        use std::path::Component;
+        let rel = relative(raw)?;
+        let has_glob = raw.contains(['*', '?']);
+        if !has_glob {
+            return Ok(Self::Prefix(rel));
+        }
+        let mut segments: Vec<String> = rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        if segments.len() == 1 && segments[0] != "**" {
+            segments.insert(0, "**".into());
+        }
+        Ok(Self::Glob(segments))
+    }
+
+    /// Check whether `path` or any of its ancestor directory prefixes matches this exclusion.
+    ///
+    /// Args:
+    /// - `path`: Path relative to the checkout root.
+    ///
+    /// Returns:
+    /// `true` when `path` is excluded.
+    fn matches(&self, path: &Path) -> bool {
+        use std::path::Component;
+        match self {
+            Self::Prefix(prefix) => path.starts_with(prefix),
+            Self::Glob(pattern) => {
+                let segments: Vec<Cow<'_, str>> = path
+                    .components()
+                    .filter_map(|c| match c {
+                        Component::Normal(s) => Some(s.to_string_lossy()),
+                        _ => None,
+                    })
+                    .collect();
+                (0..=segments.len()).any(|len| match_path_segments(pattern, &segments[..len]))
+            }
+        }
+    }
+}
+
+/// Extract the leading Rust module segment of `Access::Path` sites and
+/// `imports`/`alternatives` in one `.rs` file for `mod cli;` ownership detection.
+///
+/// Args:
+/// - `facts`: Extracted syntax facts for a `.rs` file.
+///
+/// Returns:
+/// Sorted set of top-level module candidate names referenced as crate-local or
+/// bare module paths.
+fn rust_path_heads(facts: &Facts) -> BTreeSet<String> {
+    let inline = super::rust::inline_modules(facts);
+    let mut out = BTreeSet::new();
+    let mut push_expr = |raw: &str| {
+        let trimmed = if let Some(rest) = raw.strip_prefix("crate.") {
+            rest
+        } else if let Some(rest) = raw.strip_prefix('.') {
+            if rest.starts_with('.') {
+                return;
+            }
+            rest
+        } else {
+            raw
+        };
+        let head = trimmed.split('.').next().unwrap_or("");
+        if !head.is_empty()
+            && !head.starts_with('@')
+            && !matches!(head, "crate" | "std" | "core" | "alloc" | "self" | "super")
+            && !inline.contains(head)
+        {
+            out.insert(head.to_owned());
+        }
+    };
+    for raw in facts
+        .imports
+        .values()
+        .chain(facts.alternatives.values().flatten())
+    {
+        push_expr(raw);
+    }
+    for s in &facts.sites {
+        if s.access == Access::Path {
+            push_expr(&s.expr);
+        }
+    }
+    out
+}
+
+/// Check whether a Rust file's imports, alternatives, or path sites contain a
+/// reference matching `<prefix>.<child>` (or bare `<child>` when `allow_bare`).
+///
+/// Args:
+/// - `facts`: Extracted syntax facts for one `.rs` file.
+/// - `prefixes`: Candidate prefixes before `<child>` (such as `"crate"` or `"my_pkg"`).
+/// - `child`: Child module name (such as `"cli"`).
+/// - `allow_bare`: Whether bare `<child>` / `<child>.*` references also match.
+///
+/// Returns:
+/// `true` if any import, alternative, or `Access::Path` site targets that module.
+fn references_rust_child(facts: &Facts, prefixes: &[&str], child: &str, allow_bare: bool) -> bool {
+    let matches_expr = |raw: &str| -> bool {
+        if allow_bare && (raw == child || raw.starts_with(&format!("{child}."))) {
+            return true;
+        }
+        if allow_bare
+            && raw
+                .strip_prefix('.')
+                .is_some_and(|r| r == child || r.starts_with(&format!("{child}.")))
+        {
+            return true;
+        }
+        prefixes.iter().any(|p| {
+            raw.strip_prefix(p)
+                .and_then(|r| r.strip_prefix('.'))
+                .is_some_and(|r| r == child || r.starts_with(&format!("{child}.")))
+        })
+    };
+    facts
+        .imports
+        .values()
+        .chain(facts.alternatives.values().flatten())
+        .any(|raw| matches_expr(raw))
+        || facts
+            .sites
+            .iter()
+            .any(|s| s.access == Access::Path && matches_expr(&s.expr))
+}
+
+/// Collect declared unit names and imported names from one Rust file, used to
+/// disambiguate `crate::*` config references when `lib.rs` and binaries coexist.
+///
+/// Args:
+/// - `facts`: Extracted syntax facts for one `.rs` file.
+///
+/// Returns:
+/// Sorted set of file-local unit names and import binding names.
+fn rust_unit_and_import_names(facts: &Facts) -> BTreeSet<String> {
+    facts
+        .units
+        .iter()
+        .filter(|u| !u.name.is_empty())
+        .map(|u| u.name.clone())
+        .chain(facts.imports.keys().cloned())
+        .collect()
 }
 
 /// One configured checkout-relative import root and the namespace metadata it assigns.
@@ -58,8 +286,8 @@ pub(super) struct Layout {
     analysis: Option<Vec<PathBuf>>,
     /// Optional checkout-relative file or directory prefixes included in review output.
     judgement: Option<Vec<PathBuf>>,
-    /// Checkout-relative file or directory prefixes always excluded from scans and overlays.
-    exclude: Vec<PathBuf>,
+    /// Checkout-relative path prefixes or globs always excluded from scans and overlays.
+    exclude: Vec<Exclude>,
     /// All configured source and test roots, sorted longest-path-first so the most specific root wins.
     roots: Vec<Root>,
     /// Named project definitions keyed by `Project::name` (empty in single-project mode).
@@ -98,7 +326,8 @@ impl Layout {
     /// deterministic and independent of traversal order (the longest matching
     /// root always wins). Rejects empty `projects` lists, mixing top-level
     /// `source_roots`/`test_roots` with `projects`, invalid or duplicate
-    /// project names, unknown `depends_on` targets, and duplicate root paths.
+    /// project names, unknown, self, or cyclic `depends_on` targets, and
+    /// duplicate root paths.
     ///
     /// Args:
     /// - `s`: Normalized snapshot settings JSON object.
@@ -117,6 +346,16 @@ impl Layout {
                 .map(|v| relative(v.as_str().ok_or("expected path")?))
                 .collect::<Result<Vec<_>>>()
                 .map(Some)
+        };
+        let excludes = if s["exclude"].is_null() {
+            vec![]
+        } else {
+            s["exclude"]
+                .as_array()
+                .ok_or("expected path list")?
+                .iter()
+                .map(|v| Exclude::parse(v.as_str().ok_or("expected path")?))
+                .collect::<Result<Vec<_>>>()?
         };
         let mut roots = vec![];
         let mut projects = Map::new();
@@ -166,7 +405,40 @@ impl Layout {
                     if !projects.contains_key(dep) {
                         return Err(format!("unknown project dependency {dep}"));
                     }
+                    if dep == &p.name {
+                        return Err(format!("cyclic project dependency involving {dep}"));
+                    }
                 }
+            }
+            let mut state: Map<&str, u8> = Map::new();
+            /// Visit `name` during DFS over `depends_on` edges to detect dependency cycles.
+            ///
+            /// Args:
+            /// - `name`: Current project node being explored.
+            /// - `projects`: Project definitions map.
+            /// - `state`: Three-color visitation map (`1` = active stack, `2` = finished).
+            ///
+            /// Returns:
+            /// `Ok(())` when reachable subgraph is acyclic, or `Err` naming the cyclic dependency.
+            fn check_cycle<'a>(
+                name: &'a str,
+                projects: &'a Map<String, Project>,
+                state: &mut Map<&'a str, u8>,
+            ) -> Result<()> {
+                match state.get(name).copied().unwrap_or(0) {
+                    2 => return Ok(()),
+                    1 => return Err(format!("cyclic project dependency involving {name}")),
+                    _ => {}
+                }
+                state.insert(name, 1);
+                for dep in &projects[name].depends_on {
+                    check_cycle(dep, projects, state)?;
+                }
+                state.insert(name, 2);
+                Ok(())
+            }
+            for name in projects.keys() {
+                check_cycle(name, &projects, &mut state)?;
             }
         } else {
             add(
@@ -186,7 +458,7 @@ impl Layout {
         Ok(Self {
             judgement: paths("judgement")?,
             analysis: paths("analysis")?,
-            exclude: paths("exclude")?.unwrap_or_default(),
+            exclude: excludes,
             roots,
             projects,
         })
@@ -223,7 +495,7 @@ impl Layout {
     /// `true` if the file should be indexed or the directory should be traversed.
     pub(super) fn includes(&self, path: &Path, dir: bool) -> bool {
         let overlaps = |r: &Path| path.starts_with(r) || dir && r.starts_with(path);
-        !self.exclude.iter().any(|r| path.starts_with(r))
+        !self.exclude.iter().any(|e| e.matches(path))
             && self
                 .analysis
                 .as_ref()
@@ -242,10 +514,16 @@ impl Layout {
     ///   per-project `search_roots` are configured (external dependency
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
-    ///   `exports`, `export_all`, or `raw_config` (such as `tsconfig.json`),
-    /// - any edited file changed its `dependencies::import_sites` sequence,
-    /// - any edited `.rs` file changed its literal `include!` paths, or
-    /// - in multi-project mode, any edited file changed its qualified `text_names`.
+    ///   `exports`, `export_all`, `value_aliases`, or `raw_config` (such as
+    ///   `tsconfig.json`),
+    /// - any edited file changed its `dependencies::import_sites` sequence or
+    ///   (when `search_roots` are configured) its `dependencies::seed_project_refs`
+    ///   target requests,
+    /// - any edited `.rs` file changed its literal `include!` paths, inline
+    ///   `mod` declarations, `super::` references, or (when binaries/configs
+    ///   depend on crate layout) path module heads or unit/import names, or
+    /// - in multi-project mode (or when multiple Rust crates exist), any edited
+    ///   file changed its qualified `text_names`.
     ///
     /// Args:
     /// - `files`: Newly parsed files for the snapshot, updated in place on success.
@@ -263,16 +541,45 @@ impl Layout {
         overlay: bool,
         settings: &V,
     ) -> bool {
-        if files.len() != previous.len()
-            || !overlay
-                && (settings["search_roots"]
-                    .as_array()
-                    .is_some_and(|a| !a.is_empty())
-                    || self.projects.values().any(|p| !p.search_roots.is_empty()))
-        {
+        let has_search_roots = settings["search_roots"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+            || self.projects.values().any(|p| !p.search_roots.is_empty());
+        if files.len() != previous.len() || !overlay && has_search_roots {
             return false;
         }
         let mut changed = Vec::new();
+        let has_rust_binary = previous.values().any(|f| {
+            let unprefixed = f.module.split_once("::").map_or(f.module.as_str(), |p| p.1);
+            unprefixed == "binary"
+                || unprefixed.starts_with("binary.")
+                || unprefixed.starts_with("bin.")
+        });
+        let has_config_crate_refs = has_rust_binary
+            && previous.iter().any(|(p, f)| {
+                config::supported(p) && text_names(&f.facts).any(|n| n.starts_with("crate."))
+            });
+        let project_modules = |old: &codalu_core::resolve::File| -> BTreeSet<String> {
+            if self.projects.is_empty() {
+                previous
+                    .iter()
+                    .filter(|(p, _)| !p.starts_with("@deps/"))
+                    .map(|(_, f)| f.module.clone())
+                    .collect()
+            } else {
+                let proj = old.module.split_once("::").map_or("", |p| p.0);
+                previous
+                    .iter()
+                    .filter(|(p, _)| !p.starts_with("@deps/"))
+                    .filter_map(|(_, f)| {
+                        f.module
+                            .split_once("::")
+                            .filter(|(n, _)| *n == proj)
+                            .map(|(_, m)| m.to_owned())
+                    })
+                    .collect()
+            }
+        };
         for ((path, file), (old_path, old)) in files.iter().zip(previous) {
             if path != old_path {
                 return false;
@@ -286,10 +593,21 @@ impl Layout {
                 || a.specifiers != b.specifiers
                 || a.exports != b.exports
                 || a.export_all != b.export_all
+                || a.value_aliases != b.value_aliases
                 || a.raw_config != b.raw_config
                 || !dependencies::import_sites(file).eq(dependencies::import_sites(old))
-                || path.ends_with(".rs") && !super::rust::includes(a).eq(super::rust::includes(b))
-                || !self.projects.is_empty() && !text_names(a).eq(text_names(b))
+                || has_search_roots
+                    && (path.ends_with(".py") || path.ends_with(".pyi"))
+                    && !dependencies::seed_refs_match(path, old, file, &project_modules(old))
+                || path.ends_with(".rs")
+                    && (!super::rust::includes(a).eq(super::rust::includes(b))
+                        || super::rust::inline_modules(a) != super::rust::inline_modules(b)
+                        || super::rust::super_refs(a) != super::rust::super_refs(b)
+                        || has_rust_binary && rust_path_heads(a) != rust_path_heads(b)
+                        || has_config_crate_refs
+                            && rust_unit_and_import_names(a) != rust_unit_and_import_names(b))
+                || (!self.projects.is_empty() || has_rust_binary && config::supported(path))
+                    && !text_names(a).eq(text_names(b))
             {
                 return false;
             }
@@ -310,8 +628,10 @@ impl Layout {
     /// dependency declarations from configured `search_roots`.
     ///
     /// For Rust files, `test_roots` entries receive a `tests.` prefix (stripping
-    /// any leading `crate.`), and a `main.rs` sitting alongside a `lib.rs` is
-    /// named `"binary"` so its `crate::` root does not collide with `lib.rs`.
+    /// any leading `crate.`), `main.rs` sitting alongside `lib.rs` (along with
+    /// child modules declared solely by `main.rs`, such as `mod cli;`) uses
+    /// `"binary"`, and `bin/*.rs` / `bin/*/main.rs` binaries isolate under
+    /// `bin.<name>` unless `bin.rs` / `bin/mod.rs` exists in that crate.
     /// Relative shared `search_roots` resolve against `checkout`; per-project
     /// `search_roots` resolve against `checkout/<project.root>` and take
     /// priority over shared roots.
@@ -354,6 +674,8 @@ impl Layout {
             })
             .cloned()
             .collect();
+        let mut rust_rel: Map<String, String> = Map::new();
+        let mut rust_group: Map<String, (String, PathBuf)> = Map::new();
         for (path, file) in files.iter_mut() {
             if path.starts_with("@deps/") {
                 continue;
@@ -371,8 +693,14 @@ impl Layout {
                 let file = Arc::make_mut(file);
                 file.module = module(rel);
                 file.is_test = root.test;
+                if path.ends_with(".rs") {
+                    rust_rel.insert(path.clone(), rel.to_owned());
+                    rust_group.insert(path.clone(), (root.project.clone(), root.path.clone()));
+                }
             } else if path.ends_with(".rs") {
                 Arc::make_mut(file).module = module(path);
+                rust_rel.insert(path.clone(), path.clone());
+                rust_group.insert(path.clone(), (String::new(), PathBuf::new()));
             }
             if path.ends_with(".rs") {
                 let file = Arc::make_mut(file);
@@ -383,6 +711,121 @@ impl Layout {
                     );
                 } else if file.module == "crate" && binaries.contains(path) {
                     file.module = "binary".into();
+                }
+            }
+        }
+        // Isolate `src/bin/*.rs` and `src/bin/<name>/main.rs` binary crates when no
+        // `bin.rs` / `bin/mod.rs` library module exists in the same crate root.
+        let groups_with_bin_mod: BTreeSet<_> = files
+            .iter()
+            .filter(|(p, f)| p.ends_with(".rs") && !f.is_test && f.module == "crate.bin")
+            .filter_map(|(p, _)| rust_group.get(p).cloned())
+            .collect();
+        for (path, file) in files.iter_mut() {
+            if !path.ends_with(".rs") || file.is_test {
+                continue;
+            }
+            let Some(group) = rust_group.get(path) else {
+                continue;
+            };
+            if groups_with_bin_mod.contains(group) {
+                continue;
+            }
+            let Some(rel) = rust_rel.get(path) else {
+                continue;
+            };
+            let trimmed = rel.strip_prefix("src/").unwrap_or(rel);
+            if trimmed.starts_with("bin/")
+                && let Some(stripped) = file.module.strip_prefix("crate.")
+            {
+                let next = if trimmed.ends_with("/main.rs") {
+                    stripped.strip_suffix(".main").unwrap_or(stripped)
+                } else {
+                    stripped
+                }
+                .to_owned();
+                Arc::make_mut(file).module = next;
+            }
+        }
+        // Reassign `main.rs`-only child modules (e.g. `mod cli;` in `src/main.rs`
+        // when `src/lib.rs` coexists) from `crate.<m>` to `binary.<m>`.
+        for main_path in &binaries {
+            let Some(group) = rust_group.get(main_path).cloned() else {
+                continue;
+            };
+            let dir = main_path.strip_suffix("main.rs").unwrap();
+            let lib_path = format!("{dir}lib.rs");
+            let proj = &group.0;
+            let proj_ident = proj.replace('-', "_");
+            let main_heads = rust_path_heads(&files[main_path].facts);
+            let mut to_reassign = Vec::new();
+            for m in main_heads {
+                let target_mod = format!("crate.{m}");
+                let exists = files.iter().any(|(p, f)| {
+                    rust_group.get(p) == Some(&group) && !f.is_test && f.module == target_mod
+                });
+                if !exists {
+                    continue;
+                }
+                let used_by_lib = files
+                    .get(&lib_path)
+                    .is_some_and(|lib| references_rust_child(&lib.facts, &["crate"], &m, true));
+                if used_by_lib {
+                    continue;
+                }
+                let used_externally = files.iter().any(|(p, f)| {
+                    if !p.ends_with(".rs") || p == main_path || p == &lib_path {
+                        return false;
+                    }
+                    let same_group = rust_group.get(p) == Some(&group);
+                    if same_group
+                        && (f.module == target_mod
+                            || f.module.starts_with(&format!("{target_mod}.")))
+                    {
+                        return false;
+                    }
+                    if same_group
+                        && !f.is_test
+                        && !f.module.starts_with("bin.")
+                        && f.module != "binary"
+                    {
+                        return references_rust_child(&f.facts, &["crate"], &m, false);
+                    }
+                    if !proj.is_empty() {
+                        let p_proj = rust_group.get(p).map_or("", |g| g.0.as_str());
+                        let is_dep = p_proj == proj
+                            || self
+                                .projects
+                                .get(p_proj)
+                                .is_some_and(|cfg| cfg.depends_on.iter().any(|d| d == proj));
+                        if is_dep {
+                            return references_rust_child(
+                                &f.facts,
+                                &[proj_ident.as_str()],
+                                &m,
+                                false,
+                            );
+                        }
+                    }
+                    false
+                });
+                if !used_externally {
+                    to_reassign.push(m);
+                }
+            }
+            if !to_reassign.is_empty() {
+                for (p, file) in files.iter_mut() {
+                    if rust_group.get(p) != Some(&group) || file.is_test {
+                        continue;
+                    }
+                    for m in &to_reassign {
+                        let prefix = format!("crate.{m}");
+                        if file.module == prefix || file.module.starts_with(&format!("{prefix}.")) {
+                            let rest = file.module.strip_prefix("crate.").unwrap().to_owned();
+                            Arc::make_mut(file).module = format!("binary.{rest}");
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -473,14 +916,18 @@ impl Layout {
     /// Link Rust crates/modules and, in multi-project mode, bind non-Rust
     /// absolute imports and qualified text literals to their owning project.
     ///
-    /// Always runs [`super::rust::link`] first (even in single-project mode).
+    /// Always runs [`super::rust::link`] first (even in single-project mode),
+    /// and disambiguates `crate::*` references in configuration files when a
+    /// project contains both `lib.rs` and binary targets (`main.rs` or `bin/*`).
     /// When `projects` is non-empty, resolves each non-Rust file's absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
     /// project modules win over `depends_on` projects, a unique `depends_on`
-    /// match binds to `<other>::<raw>`, and multiple `depends_on` matches clear
-    /// the link to `""` and record an `"ambiguous project import"` gap. Relative
-    /// imports (starting with `.`) are left to the resolver.
+    /// match binds to `<other>::<raw>`, Rust cross-project crate prefixes in
+    /// configuration files (`my_lib::A::get` / `my-lib::A::get`) bind to
+    /// `<other>::crate.<rest>`, and multiple matches clear the link to `""` and
+    /// record an `"ambiguous project import"` gap. Relative imports (starting
+    /// with `.`) are left to the resolver.
     ///
     /// Args:
     /// - `checkout`: Canonical checkout root for normalizing Rust `#[path]` and `include!` paths.
@@ -488,6 +935,77 @@ impl Layout {
     /// - `gaps`: Receives Rust link/include diagnostics and ambiguous multi-project import gaps.
     pub(super) fn link(&self, checkout: &Path, files: &mut Files, gaps: &mut Vec<V>) {
         super::rust::link(checkout, &self.projects, files, gaps);
+        // Index Rust crate roots and defined/imported symbols per (project, crate_root)
+        // so config references like `crate::entry` can bind cleanly when `lib.rs` and
+        // `main.rs` / `bin/*` coexist in the same project.
+        let mut rust_crates: Map<String, BTreeSet<String>> = Map::new();
+        let mut rust_symbols: Map<(String, String), BTreeSet<String>> = Map::new();
+        for (path, f) in files.iter() {
+            if !path.ends_with(".rs") {
+                continue;
+            }
+            let (proj, unprefixed) = f.module.split_once("::").unwrap_or(("", &f.module));
+            let root_full = super::rust::crate_root(&f.module, f.is_test);
+            let root_unprefixed = root_full.split_once("::").map_or(root_full, |p| p.1);
+            rust_crates
+                .entry(proj.to_owned())
+                .or_default()
+                .insert(root_unprefixed.to_owned());
+            let rel_mod = unprefixed
+                .strip_prefix(root_unprefixed)
+                .and_then(|r| r.strip_prefix('.'))
+                .unwrap_or("");
+            let syms = rust_symbols
+                .entry((proj.to_owned(), root_unprefixed.to_owned()))
+                .or_default();
+            for sym in rust_unit_and_import_names(&f.facts) {
+                syms.insert(join(rel_mod, &sym));
+            }
+        }
+        for (path, f) in files.iter_mut() {
+            if !config::supported(path) {
+                continue;
+            }
+            let proj = f.module.split_once("::").map_or("", |p| p.0).to_owned();
+            let Some(crates) = rust_crates.get(&proj) else {
+                continue;
+            };
+            if crates.len() <= 1 {
+                continue;
+            }
+            let f = Arc::make_mut(f);
+            let crate_refs: Vec<String> = text_names(&f.facts)
+                .filter(|n| n.starts_with("crate."))
+                .map(str::to_owned)
+                .collect();
+            for raw in crate_refs {
+                if f.links.contains_key(&raw) {
+                    continue;
+                }
+                let rest = raw.strip_prefix("crate.").unwrap();
+                let matches: Vec<&String> = crates
+                    .iter()
+                    .filter(|cr| {
+                        rust_symbols
+                            .get(&(proj.clone(), (*cr).clone()))
+                            .is_some_and(|syms| syms.contains(rest))
+                    })
+                    .collect();
+                if let [only] = matches.as_slice() {
+                    let target = if proj.is_empty() {
+                        format!("{only}.{rest}")
+                    } else {
+                        format!("{proj}::{only}.{rest}")
+                    };
+                    f.links.insert(raw, target);
+                } else if matches.len() > 1 {
+                    f.links.insert(raw.clone(), String::new());
+                    gaps.push(
+                        json!({"path":path,"name":raw,"cause":"ambiguous Rust crate reference"}),
+                    );
+                }
+            }
+        }
         if self.projects.is_empty() {
             return;
         }
@@ -511,6 +1029,7 @@ impl Layout {
             let Some((name, _)) = f.module.split_once("::") else {
                 continue;
             };
+            let is_config = config::supported(path);
             let deps = &self.projects[name].depends_on;
             let imports = f
                 .facts
@@ -535,6 +1054,22 @@ impl Layout {
                 } else if candidates.len() > 1 {
                     f.links.insert(raw.to_owned(), String::new());
                     gaps.push(json!({"path":path,"name":raw,"cause":"ambiguous project import","projects":candidates}));
+                } else if is_config && let Some((prefix, rest)) = raw.split_once('.') {
+                    let norm = prefix.replace('-', "_");
+                    let rust_matches: Vec<&str> = std::iter::once(name)
+                        .chain(deps.iter().map(String::as_str))
+                        .filter(|p| {
+                            p.replace('-', "_") == norm
+                                && modules.get(*p).is_some_and(|ms| ms.contains("crate"))
+                        })
+                        .collect();
+                    if let [only] = rust_matches.as_slice() {
+                        f.links
+                            .insert(raw.to_owned(), format!("{only}::crate.{rest}"));
+                    } else if rust_matches.len() > 1 {
+                        f.links.insert(raw.to_owned(), String::new());
+                        gaps.push(json!({"path":path,"name":raw,"cause":"ambiguous project import","projects":rust_matches}));
+                    }
                 }
             }
         }

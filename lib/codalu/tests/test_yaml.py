@@ -100,3 +100,109 @@ predict:
         )
         self.assertTrue(r.sites("app.run", old=True, kind="text", answer="unknown"))
         self.assertTrue(any("_target_" in g["cause"] for g in r.diff["coverage_gaps"]))
+
+    def test_aliases_merge_keys_bom_and_block_scalars(self):
+        """Expand YAML aliases and merge keys, strip BOM, and locate block scalar tokens."""
+        bom_yaml = (
+            "\ufeff_target_: app.Encoder\n"
+            "size: 1\n"
+        )
+        main_yaml = (
+            "a_part: &a_part\n"
+            "  alpha: 1\n"
+            "b_part: &b_part\n"
+            "  beta: 2\n"
+            "  alpha: 9\n"
+            "base: &base\n"
+            "  _target_: app.Encoder\n"
+            "  size: 2\n"
+            "merged:\n"
+            "  <<: *base\n"
+            "  label: override\n"
+            "multi_merge:\n"
+            "  _target_: app.Encoder\n"
+            "  <<: [*a_part, *b_part]\n"
+            "clone: *base\n"
+            "seq_alias:\n"
+            "  - *base\n"
+            "with_interp:\n"
+            "  _target_: app.Encoder\n"
+            "  opts:\n"
+            "    dir: ${run.dir}\n"
+            "literal: |\n"
+            "  echo start\n"
+            "  python -m app.run\n"
+            "folded: >\n"
+            "  prefix\n"
+            "  app.run\n"
+        )
+        r = self.compare(
+            {"app.py": APP, "bom.yaml": bom_yaml, "main.yaml": main_yaml},
+            {"app.py": APP.replace("def __init__(self):", "def __init__(self, size=1):")},
+            [ENCODER, "app.run"],
+            gaps={"main.yaml": "interpolation at with_interp.opts.dir"},
+        )
+        enc_hits = sorted(
+            (s["path"], s["owner"]["key_path"], tuple(s["arguments"]))
+            for s in r.sites(ENCODER, kind="name_in_text", answer="reaches")
+        )
+        self.assertEqual(
+            enc_hits,
+            [
+                ("bom.yaml", "_target_", ("size",)),
+                ("main.yaml", "base._target_", ("size",)),
+                ("main.yaml", "clone._target_", ("size",)),
+                ("main.yaml", "merged._target_", ("label", "size")),
+                ("main.yaml", "multi_merge._target_", ("alpha", "beta")),
+                ("main.yaml", "seq_alias[0]._target_", ("size",)),
+                ("main.yaml", "with_interp._target_", ("opts",)),
+            ],
+        )
+        run_hits = sorted(
+            (s["owner"]["key_path"], s["line"], s["start"], s["end"])
+            for s in r.sites("app.run", kind="name_in_text", answer="reaches")
+        )
+        self.assertEqual(
+            [(kp, line) for kp, line, _, _ in run_hits],
+            [("folded", 27), ("literal", 24)],
+        )
+        encoded = main_yaml.encode()
+        for _, _, start, end in run_hits:
+            self.assertEqual(encoded[start:end].decode(), "app.run")
+
+    def test_cyclic_aliases_and_unresolved_merges_emit_gaps(self):
+        """Report cyclic or non-mapping YAML aliases and merges cleanly alongside valid targets."""
+        yaml_text = (
+            "ok:\n"
+            "  _target_: app.run\n"
+            "cycle: &c\n"
+            "  next: *c\n"
+            "bad_merge:\n"
+            "  <<: 123\n"
+            "  _target_: app.run\n"
+        )
+        r = self.compare(
+            {"app.py": APP, "edge.yaml": yaml_text},
+            {"app.py": APP + "\ndef other(): pass\n"},
+            ["app.run"],
+            gaps={"edge.yaml": "cyclic YAML alias"},
+        )
+        causes = {g["cause"] for g in r.diff["coverage_gaps"]}
+        self.assertTrue(any("cyclic YAML alias" in c for c in causes), causes)
+        self.assertTrue(any("unresolved YAML merge" in c for c in causes), causes)
+        self.assertEqual(
+            sorted(s["owner"]["key_path"] for s in r.sites("app.run", answer="reaches")),
+            ["bad_merge._target_", "ok._target_"],
+        )
+
+    def test_unknown_anchor_emits_gap(self):
+        """Report unknown YAML anchor parse failures as gaps and fall back to broken text."""
+        missing_r = self.compare(
+            {"app.py": APP, "missing.yaml": "x: *nope\ny: app.run\n"},
+            {"app.py": APP + "\ndef other(): pass\n"},
+            ["app.run"],
+            gaps={"missing.yaml": "unknown anchor"},
+        )
+        self.assertTrue(
+            missing_r.sites("app.run", path="missing.yaml", kind="text", answer="unknown")
+        )
