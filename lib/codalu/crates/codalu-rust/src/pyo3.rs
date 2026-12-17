@@ -208,7 +208,8 @@ fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
 /// - `"module"` with `#[pymodule]` as [`PythonOperation::Callable`].
 /// - `"method"` inside a `#[pymethods]` impl as [`PythonOperation::Constructor`]
 ///   (`#[new]`, provisionally named after the enclosing Rust type's final
-///   segment), [`PythonOperation::Getter`] (`#[getter]`),
+///   segment; `codalu-core` reconciles any `#[pyclass(name = "...")]` rename
+///   post-link), [`PythonOperation::Getter`] (`#[getter]`),
 ///   [`PythonOperation::Setter`] (`#[setter]`), or [`PythonOperation::Callable`]
 ///   otherwise (plus an external `convention.<dunder>` obligation when
 ///   [`codalu_core::python_magic_convention`] recognizes the method name).
@@ -266,33 +267,4 @@ pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], metho
             operation,
         },
     );
-}
-
-/// Update same-file `#[new]` constructors to use their `#[pyclass]`'s exported
-/// Python name after the entire Rust file has been visited.
-///
-/// This runs as a post-pass because a `#[pymethods]` block can appear above its
-/// `#[pyclass]` definition in the same file. When the `#[pyclass]` lives in a
-/// different file, the constructor keeps its Rust type name in file-local
-/// [`Facts`] here and `codalu-core` resolves any cross-file class rename later
-/// using linked `impl_owners`.
-///
-/// Args:
-/// - `facts`: Completed file-local [`Facts`] whose same-file constructor exports
-///   are updated in place.
-pub(super) fn constructors(facts: &mut Facts) {
-    let classes: std::collections::BTreeMap<_, _> = facts
-        .python_exports
-        .iter()
-        .filter(|(_, item)| item.operation == PythonOperation::Class)
-        .map(|(id, item)| (id.clone(), item.name.clone()))
-        .collect();
-    for (id, item) in &mut facts.python_exports {
-        if item.operation == PythonOperation::Constructor
-            && let Some((owner, _)) = id.rsplit_once('.')
-            && let Some(name) = classes.get(owner)
-        {
-            item.name.clone_from(name);
-        }
-    }
 }
