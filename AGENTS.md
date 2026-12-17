@@ -216,6 +216,23 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - Tests that need a real `claude` or model API keys are marked `live`; tests that need the
   database are marked `db`. Live checker tests use Nemotron Lightning on Fireworks; if Mistral
   is used, small models only, never Mistral Medium or Large.
+- Solve the general mechanism, not the test fixture. Do not hardcode symbol names, path
+  prefixes, segment counts, or substring checks on raw source text when the symbol table,
+  parser AST, or config schema already carries the structure.
+- Write tests that can catch narrow fixes. For every new feature or bug fix, test at least
+  one non-trivial variation alongside the direct case: an alias or cross-file split, a
+  confounder that would falsely match or rule out callers if the logic were skipped, and an
+  inverted or nested form where order matters.
+- Do not hide uncertainty behind permissive assertions. Assert the exact expected outcome
+  rather than disjunctions like `{"reaches", "unknown"}` or `units or coverage_gaps`, and
+  do not add artificial helper statements (such as redundant type annotations) to fixtures
+  just to make a realistic scenario pass. If a case intentionally falls back to `unknown`
+  today, assert `unknown` directly and state why.
+- Any cache, overlay, or incremental fast path must match a cold run on the same final inputs.
+  When a pass begins reading a new field, add that field to the invalidation check and add a
+  test that mutates only that field.
+- When working under `lib/codalu/`, read `lib/codalu/AGENTS.md` first for Codalu's soundness
+  and testing invariants.
 
 ## Documentation style (Peer RFC)
 
