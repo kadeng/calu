@@ -578,10 +578,10 @@ def either(d: dict | Store): return d.get("item")
             result.answers(store, kind="call"),
             {"app.fetch": "ruled_out", "app.dynamic": "unknown", "app.either": "reaches"},
         )
-        for owner in ("app.fetch", "app.either"):
-            self.assertIn(
-                result.answers(cache, kind="call")[owner], {"reaches", "unknown", "covered"}
-            )
+        self.assertEqual(
+            result.answers(cache, kind="call"),
+            {"app.fetch": "unknown", "app.dynamic": "unknown", "app.either": "unknown"},
+        )
 
     def test_builtin_subclass_property_keeps_free_function(self):
         """A dict subclass replacing get prevents ruling out dict.get for a free function."""
@@ -796,3 +796,177 @@ def main():
         self.assertEqual(
             result.answers("app.call_with_log", kind="call"), {"app.sync_data": "reaches"}
         )
+
+    def test_aliased_and_inline_cast_claims(self):
+        """Aliased, typing_extensions, and inline cast calls emit type claims and lint."""
+        source = """import typing as t
+from typing import cast as mycast
+from typing_extensions import cast as ext_cast
+
+class Circle:
+    def draw(self): return 1
+class Square:
+    def draw(self): return 0
+class Holder:
+    attr: Square
+
+def aliased_mod(x):
+    y = t.cast(Square, x)
+    y.draw()
+
+def aliased_from(x):
+    y = mycast(Square, x)
+    y.draw()
+
+def ext_cast_call(x):
+    y = ext_cast(Square, x)
+    y.draw()
+
+def inline_cast(x):
+    t.cast(Square, x).draw()
+
+def inline_kw(x):
+    mycast(typ=Square, val=x).draw()
+
+def inline_chained(x):
+    mycast(Holder, x).attr.draw()
+
+def shadowed_cast(x):
+    def cast(tp, v): return v
+    y = cast(Square, x)
+    y.draw()
+"""
+        target = "app.Circle.draw"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("return 1", "return 2")}, [target]
+        )
+        self.assertEqual(
+            r.answers(target, kind="call"),
+            {
+                "app.aliased_mod": "ruled_out",
+                "app.aliased_from": "ruled_out",
+                "app.ext_cast_call": "ruled_out",
+                "app.inline_cast": "ruled_out",
+                "app.inline_kw": "ruled_out",
+                "app.inline_chained": "ruled_out",
+                "app.shadowed_cast": "unknown",
+            },
+        )
+        for owner in (
+            "app.aliased_mod",
+            "app.aliased_from",
+            "app.ext_cast_call",
+            "app.inline_cast",
+            "app.inline_kw",
+            "app.inline_chained",
+        ):
+            (site,) = r.sites(target, owner=owner, kind="call")
+            self.assertEqual(site["claim"]["path"], "app.py", owner)
+        (shadow_site,) = r.sites(target, owner="app.shadowed_cast", kind="call")
+        self.assertNotIn("claim", shadow_site)
+        claim_starts = {
+            d["start"] for d in r.lint["diagnostics"] if d["kind"] == "type_claim"
+        }
+        self.assertEqual(len(claim_starts), 6)
+        self.assertNotIn(source.rindex("Square, x)\n    y.draw()\n"), claim_starts)
+
+    def test_attribute_writes_nesting_classmethod_and_conditional(self):
+        """Nested self., classmethod cls., multiline writes merge; conditional b.item taints."""
+        source = """class Circle:
+    def draw(self): return 1
+class Square:
+    def draw(self): return 0
+class Box:
+    def __init__(self):
+        self.x = Square()
+        self.y = Square()
+    def setup(self):
+        def init():
+            self.x = Circle()
+        init()
+    @classmethod
+    def configure(cls):
+        cls.x = Circle()
+    def multiline(self):
+        (
+            self.
+            y
+        ) = Circle()
+    def run_self(self):
+        return self.x.draw(), self.y.draw()
+
+def conditional_external(b: Box, cond: bool):
+    if cond:
+        b.x = Circle()
+    return b.x.draw()
+"""
+        circle, square = "app.Circle.draw", "app.Square.draw"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("return 1", "return 2")}, [circle, square]
+        )
+        self.assertEqual(
+            r.answers(circle, kind="call"),
+            {"app.Box.run_self": "reaches", "app.conditional_external": "reaches"},
+        )
+        self.assertEqual(len(r.sites(circle, owner="app.Box.run_self", kind="call")), 2)
+        self.assertEqual(
+            r.answers(square, kind="call"),
+            {"app.Box.run_self": "reaches", "app.conditional_external": "unknown"},
+        )
+
+    def test_pep613_and_pep604_union_type_aliases(self):
+        """PEP 613 TypeAlias and PEP 604 union aliases expand on __call__ without claim lint."""
+        source = """from typing import TypeAlias as TA
+
+class Op:
+    def __call__(self, x: int) -> int: return x
+class Other:
+    def __call__(self, x: int) -> int: return x + 1
+
+Handler1: TA = Op | Other
+Handler2 = Op | None
+
+def use1(h: Handler1): return h(1)
+def use2(h: Handler2): return h(1)
+"""
+        target = "app.Op.__call__"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("return x", "return x * 2", 1)}, [target]
+        )
+        self.assertEqual(
+            r.answers(target, kind="call"),
+            {"app.use1": "reaches", "app.use2": "reaches"},
+        )
+        self.assertEqual(
+            [d for d in r.lint["diagnostics"] if d["kind"] == "type_claim"], []
+        )
+
+    def test_dataclass_field_aliases(self):
+        """Aliased dataclasses.field honors init=False, kw_only=True, and default_factory."""
+        source = """import dataclasses as dc
+from dataclasses import field as dc_field
+from typing import Protocol
+
+class Sink(Protocol):
+    def draw(self) -> None: ...
+class Circle:
+    def draw(self) -> None: pass
+@dc.dataclass
+class Frame:
+    unused: int = dc_field(init=False)
+    kw: Sink = dc.field(kw_only=True)
+    item: Sink = dc_field(default_factory=Circle)
+
+Frame(kw=Circle())
+"""
+        target = "app.Circle.draw"
+        r = self.compare(
+            {"app.py": source}, {"app.py": source.replace("pass", "return None")}, [target]
+        )
+        (ob,) = [
+            o
+            for o in r.bindings[False]["obligations"]
+            if (o["implementation"], o["declaration"]) == (target, "app.Sink.draw")
+        ]
+        self.assertEqual(ob["check"], "compatibility")
+        self.assertEqual(len(ob["witnesses"]), 2)
