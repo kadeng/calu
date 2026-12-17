@@ -151,6 +151,20 @@ dependency declarations, budget caps hit). An empty `sites` list alongside a gap
 incomplete answer, not a clean bill of health. If the `codalu` process crashes or times out,
 the client synthesizes a process-level gap so `calu` never treats a crash as "no callers".
 
+**Every gap names its file, or says that it names none.** Each entry of `coverage_gaps`
+has a `path` field, so a caller can run its own search on exactly the files `codalu` has
+incomplete facts for, and fall back completely when a gap is about no file:
+
+| `path` | The gap is about | Examples |
+|---|---|---|
+| A checkout-relative path with `/` separators | That one file or directory entry of the checkout | A parse error, invalid UTF-8, an unresolved re-export, a skipped symlink, a read error |
+| A path that starts with `@deps/` | A dependency declaration outside the checkout, under the name `codalu` indexes it by | A dependency source that couldn't be read or parsed, the dependency budget |
+| `null` | No single file | An ambiguous name in `declared_bindings` or `excluded_bindings`; the client's gap for a lost worker |
+
+The reason is in `cause`, or in `io` for a read error. A file whose name isn't valid UTF-8
+is named with the invalid bytes replaced, so that path can't be opened as written. A gap
+without a `path` field is a defect.
+
 ---
 
 ## 3. Two-view batches (why a current-only index isn't enough)
@@ -608,6 +622,10 @@ and `roxmltree` for XML).
   `calu` to write atomically outside agent-writable directories.
 - **Wire format:** JSON-RPC 2.0 over newline-delimited stdio; Rust message types generate
   the JSON Schema used to check the Python client.
+- **Protocol version:** `codalu protocol-version` prints one integer and a newline (now
+  `1`). It is raised with every change to the requests, the replies or their meaning. A
+  caller compares it before the first request, because `codalu schema` describes requests
+  only and stays the same when a reply changes shape.
 
 | Method | Purpose |
 |---|---|

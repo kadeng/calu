@@ -1,5 +1,8 @@
 # Calu-side integration notes (`CALU_TODO.md`)
 
+> Superseded by [CALU_INTEGRATION_DESIGN.md](CALU_INTEGRATION_DESIGN.md), which plans the
+> integration against Calu's present code. These notes stay as the short "what and why".
+
 High-level **"what and why"** notes for wiring `lib/codalu` into Calu once the active Calu
 fork merges back into `main`. Intentionally avoids Calu source-level plans (files, line
 numbers, or internal class wiring may change in the fork); references into `lib/codalu`

@@ -142,8 +142,9 @@ class Worker:
             params: JSON-compatible keyword arguments for that method.
 
         Returns:
-            The normal result, or a dict with only coverage_gaps (scope worker)
-            on a failed exchange. A failure never yields an empty list of sites.
+            The normal result, or a dict with only coverage_gaps (one gap with
+            scope worker and path None, since it is about no file) on a failed
+            exchange. A failure never yields an empty list of sites.
 
         Raises:
             TypeError: A parameter couldn't be encoded as JSON.
@@ -151,7 +152,8 @@ class Worker:
         try:
             return self.call(method, **params)
         except (OSError, RuntimeError, ValueError) as error:
-            return {"coverage_gaps": [{"cause": str(error), "method": method, "scope": "worker"}]}
+            gap = {"path": None, "cause": str(error), "method": method, "scope": "worker"}
+            return {"coverage_gaps": [gap]}
 
     def _exchange(self, method, params):
         """Advance the sequence number and exchange one line with the child.

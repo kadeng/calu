@@ -1,8 +1,8 @@
 //! Entry point for the `codalu` CLI: code-impact queries and parser surveys.
 //!
 //! `codalu` operates in two modes:
-//! - **Index and query commands** (`serve`, `schema`, `stats`, `lint`, `impact`,
-//!   `duck_types`, `query`): managed by [`service::run`], which reads the
+//! - **Index and query commands** (`serve`, `schema`, `protocol-version`, `stats`,
+//!   `lint`, `impact`, `duck_types`, `query`): managed by [`service::run`], which reads the
 //!   requested checkout (including hidden and `.gitignore`-ignored files) plus
 //!   any configured dependency roots, writes JSON to stdout, and never executes
 //!   project code or modifies project files.
@@ -29,6 +29,7 @@ use serde::Serialize;
 const USAGE: &str = "\
 usage: codalu serve
        codalu schema
+       codalu protocol-version
        codalu stats ROOT
        codalu query METHOD ROOT [JSON_PARAMS]
        codalu impact ROOT TARGET...

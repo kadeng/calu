@@ -390,6 +390,15 @@ Run `codalu schema` for the full JSON Schema of all requests. When a comparison
 spans two views, every site and coverage gap carries the ID of the view it came
 from.
 
+`codalu protocol-version` prints the protocol's version as one integer (now
+`1`). The number is raised with every change to the requests, the replies or
+their meaning, so compare it before you rely on a reply's shape.
+
+Every coverage gap has a `path`: the checkout-relative file the gap is about, a
+name below `@deps/` for a dependency declaration outside the checkout, or
+`null` for a gap about no single file (an ambiguous configured binding, a lost
+worker).
+
 | Request | Parameters and result |
 | --- | --- |
 | `open` | `root` and optional scopes or `declared_bindings`/`excluded_bindings`. Returns a view ID and scan summary. |

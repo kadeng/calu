@@ -201,7 +201,8 @@ fn resolve_config_id(view: &View, name: &str, gaps: &mut Vec<Value>) -> Option<S
     match view.target(name) {
         Ok(id) => Some(id),
         Err(msg) if msg.starts_with("ambiguous unit ") => {
-            gaps.push(json!({"name": name, "cause": msg}));
+            // The entry comes from the caller's configuration, not from a file.
+            gaps.push(json!({"path": null, "name": name, "cause": msg}));
             None
         }
         Err(_) => None,
