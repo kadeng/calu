@@ -2,7 +2,7 @@
 
 Part of the per-unit honesty review (`agent/records/notes/unit-graph-design.md`, section 2).
 A file's units are its functions, methods and classes as a code navigator outlines them
-(`calu.refindex.navigator.OutlineUnit`), and its top level, named "". The own text of a
+(`OutlineUnit`), and its top level, named "". The own text of a
 unit is the lines of its range without the lines of the units inside it. The comment and
 attribute lines directly above a unit belong to it too (`ABOVE_STARTS`).
 
@@ -18,16 +18,34 @@ when one of its own lines changes, or when a unit directly inside it appears, di
 gets another name. Two contents of a file are compared unit by unit, by name and own text
 (`differing`); no line numbers are compared, so a unit that only moved is unchanged.
 
-Nothing here reads a file, asks a navigator or knows a programming language.
+Nothing here reads a file, asks a navigator or knows a programming language, and the module
+imports nothing from calu.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from calu.refindex.navigator import OutlineUnit
-
 TOP = ""
 """The name of the unit that is a file's top level: its lines outside every other unit."""
+
+
+@dataclass(frozen=True)
+class OutlineUnit:
+    """One unit of a file as a navigator outlines it.
+
+    A unit is what the honesty rules call one: something that can be executed and has a
+    name and documentation of its own. Inside a file these are its functions, methods and
+    classes (or the language's other types). The file's own top-level code is the module or
+    script; it has no entry here and is named "".
+    """
+
+    name: str
+    """Its dotted name in the file, by nesting: "Parser.parse"."""
+    first_line: int
+    """The first line it spans (1-based)."""
+    last_line: int
+    """The last line it spans."""
+
 
 ABOVE_STARTS = ("//", "/*", "*", "#", "--", "@")
 """The line starts that belong to the definition below them when they stand directly above it.

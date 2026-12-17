@@ -14,9 +14,10 @@ from typing import Any
 import pytest
 
 from calu.refindex import Place, Unit
-from calu.refindex.lsp import LspClient, lsp_index
+from calu.refindex.lsp import LspClient, LspNavigator, lsp_index
 from calu.refindex.model import Resolution
-from calu.refindex.navigator import NavigatorIndex, OutlineUnit, Position, name_column
+from calu.refindex.navigator import NavigatorIndex, Position, name_column
+from calu.unit_texts import OutlineUnit
 
 SERVER = Path(__file__).with_name("fake_lsp_server.py")
 
@@ -270,6 +271,63 @@ def test_any_navigator_that_answers_the_interface_serves_the_index(tmp_path: Pat
         assert not index.find(Unit("a.py", "Store.save", line=2)).complete
 
 
+@dataclass
+class RecordingNavigator(DictNavigator):
+    """A `DictNavigator` that outlines every file as `units` and records its questions."""
+
+    units: list[OutlineUnit] = field(default_factory=list)
+    asked: list[str] = field(default_factory=list)
+
+    def outline(self, path: str, text: str | None = None) -> list[OutlineUnit]:
+        """Answer with `units` and record the question.
+
+        Args:
+            path: The file.
+            text: A text to outline instead, unused.
+
+        Returns:
+            `units`.
+        """
+        self.asked.append(f"outline {path}")
+        return self.units
+
+    def references(self, at: Position) -> list[Position]:
+        """Answer from `uses` and record the question.
+
+        Args:
+            at: The position.
+
+        Returns:
+            The listed uses.
+        """
+        self.asked.append(f"references {at.path}:{at.line}:{at.column}")
+        return super().references(at)
+
+
+@pytest.mark.anyio
+async def test_warming_asks_for_an_outline_and_for_the_references_of_one_unit(
+    tmp_path: Path,
+) -> None:
+    """`NavigatorIndex.warm` asks the navigator for the outline of the file and then for
+    the references of the first unit whose name is on its first line. A unit that begins
+    with a decorator line is passed over. A file the navigator does not read is not asked
+    about, and `warm` then says False."""
+    (tmp_path / "a.py").write_text(
+        "@cached\ndef first(): ...\n\nclass Store:\n    def save(self, x): ...\n", "utf-8"
+    )
+    units = [
+        OutlineUnit("first", 1, 2),
+        OutlineUnit("Store", 4, 5),
+        OutlineUnit("Store.save", 5, 5),
+    ]
+    navigator = RecordingNavigator(units=units)
+    with NavigatorIndex(tmp_path, navigator) as index:
+        assert await index.warm("a.py")
+        assert navigator.asked == ["outline a.py", "references a.py:4:6"]
+        assert not await index.warm("a.rs")
+        assert navigator.asked == ["outline a.py", "references a.py:4:6"]
+
+
 def test_a_name_is_looked_for_only_on_an_existing_line(tmp_path: Path) -> None:
     """Line 0 and a line past the end of the file have no column: line 0 must not read the
     last line of the file."""
@@ -277,6 +335,29 @@ def test_a_name_is_looked_for_only_on_an_existing_line(tmp_path: Path) -> None:
     assert name_column(tmp_path, "a.py", 1, "save") == 4
     assert name_column(tmp_path, "a.py", 0, "save") is None
     assert name_column(tmp_path, "a.py", 2, "save") is None
+
+
+def test_a_server_that_ended_is_started_again_with_the_next_start(tmp_path: Path) -> None:
+    """A server process that ended by itself is replaced by a new one at the next `start`,
+    and the navigator answers again. Before, the dead process stayed the navigator's server
+    and every later question failed (`calu serve --user`, 2026-12-10). The test starts the
+    scripted server twice as child processes and kills the first."""
+    outline = {"a.py": [nested("Store", 5, 1, 3)]}
+    with project(tmp_path, {"ready": True, "outline": outline}) as index:
+        navigator = index.navigator
+        assert isinstance(navigator, LspNavigator)
+        navigator.start()
+        first = navigator._client  # pyright: ignore[reportPrivateUsage]
+        assert first is not None and not first.ended
+        process = first._process  # pyright: ignore[reportPrivateUsage]
+        assert process is not None
+        process.kill()
+        process.wait(timeout=10)
+        assert first.ended
+        navigator.start()
+        second = navigator._client  # pyright: ignore[reportPrivateUsage]
+        assert second is not None and second is not first and not second.ended
+        assert navigator.outline("a.py") == [OutlineUnit("Store", 1, 3)]
 
 
 def test_a_server_that_ends_by_itself_does_not_stay_a_zombie(tmp_path: Path) -> None:

@@ -731,6 +731,9 @@ class FakeSession:
         self.requests.append((method, params))
         if method in self.fail:
             raise self._refuse(self.fail[method])
+        if method == "honesty.review.stop":
+            # The scripted session runs no review in the background: there is none to stop.
+            return {"stopped": 0}
         if method in {"honesty.trust", "honesty.review"}:
             if not self.honesty_requests:
                 # A session of a calu version before certification: it does not know the method.

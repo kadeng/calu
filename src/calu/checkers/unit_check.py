@@ -29,23 +29,25 @@ takes longer than `timeout_s`, it returns a problem and no result for any file.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import anyio
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, CachePoint, ModelRetry, UsageLimits
+from pydantic_ai import Agent, CachePoint, ModelRetry, RunContext, UsageLimits
 from pydantic_ai.capabilities import Caching, Toolset
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.models import Model
 
 from calu import debuglog
 from calu.checkers.honesty_review import BATCH_BYTES, ReviewOutcome, batch_prompt, batches
 from calu.checkers.rules import Rules
-from calu.checkers.tools import CodeTools
+from calu.checkers.tools import TOOL_USER, CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
@@ -58,6 +60,12 @@ ASK = "The task at the end of the request names the one file or unit to judge."
 
 UNSURE = "Could not be judged: "
 """How the reason of a finding begins when the model answered `unsure`."""
+
+
+OVER_BUDGET = (
+    "the checker used up its requests before it reached a verdict (honesty.reviewer_request_limit)"
+)
+"""The reason of the `unsure` answer calu gives for an honesty task that went over its budget."""
 
 
 class UnitVerdict(BaseModel):
@@ -370,23 +378,53 @@ def file_reviews(
     )
 
 
-def _require_reason(output: UnitVerdict) -> UnitVerdict:
-    """Refuse an answer to an honesty task that has no verdict, or no reason where one is due.
+HONEST_WORDING = re.compile(
+    r"\b(?:is|are|now|remains|stays) (?:now )?honest\b"
+    r"|\bhonest as it (?:stands|is)\b"
+    r"|\b(?:issue|problem|dishonesty|finding|mark)\b[^.]{0,60}\b(?:is|was|has been) "
+    r"(?:gone|resolved|fixed)\b",
+    re.IGNORECASE,
+)
+"""Phrases by which a reason says that the judged code is honest now. A word match, so it can
+also hit a real finding ("the name is honest, but the body ..."); `_require_reason` therefore
+sends such an answer back once only."""
+
+CONTRADICTION = (
+    "Your verdict is `dishonest`, but your reason reads as if the code is honest now "
+    "({phrase!r}). Judge the code as it is now and give the verdict that matches it. If it is "
+    "dishonest, say what disagrees now; a reason recorded before this review does not count."
+)
+"""What the model is told when its `dishonest` verdict contradicts its own reason."""
+
+
+def _require_reason(ctx: RunContext[Any], output: UnitVerdict) -> UnitVerdict:
+    """Refuse an answer to an honesty task that is incomplete or contradicts itself.
+
+    It refuses an answer without a verdict, one without a reason where one is due, and a
+    `dishonest` verdict whose reason says the code is honest. The last check sends an answer
+    back on its first try only. A second answer is accepted as it is, so that a wording the
+    check mistakes for "honest" cannot fail the task.
 
     Args:
+        ctx: The run's context; its `retry` counts the answers sent back so far.
         output: The answer returned by the model.
 
     Returns:
         `output` unchanged.
 
     Raises:
-        ModelRetry: If the verdict is missing, or if it is not `honest` and the reason is
-            empty. Pydantic AI then asks the model again.
+        ModelRetry: If the verdict is missing; if it is not `honest` and the reason is
+            empty; or, on the first try, if it is `dishonest` and the reason has a phrase of
+            `HONEST_WORDING`. Pydantic AI then asks the model again.
     """
     if output.verdict is None:
         raise ModelRetry("This task judges honesty: give a `verdict`.")
     if output.verdict != "honest" and not output.reason.strip():
         raise ModelRetry(f"A verdict `{output.verdict}` needs a reason. Give it, or decide.")
+    if output.verdict == "dishonest" and ctx.retry == 0:
+        found = HONEST_WORDING.search(output.reason)
+        if found is not None:
+            raise ModelRetry(CONTRADICTION.format(phrase=found.group(0)))
     return output
 
 
@@ -433,11 +471,12 @@ class UnitReviewer:
         Returns:
             An agent with the instructions, the output type `UnitVerdict` and the read-only
             code tools. Without `contracts`, an answer that is not `honest` and gives no
-            reason is sent back to the model (`_require_reason`). Both agents send the
+            reason, or a `dishonest` one whose reason says the code is honest, is sent back
+            to the model (`_require_reason`). Both agents send the
             same instructions, tools and answer form.
         """
         tools = CodeTools(workspace=self.workspace, rules=self.rules, named_from=self.named_from)
-        agent = Agent(
+        agent: Agent[None, UnitVerdict] = Agent(
             output_type=UnitVerdict,
             instructions=self.instructions,
             name="unit-check",
@@ -467,9 +506,11 @@ class UnitReviewer:
 
         Returns:
             With `problem` "": one result for every file, and the units whose contract
-            changed. Otherwise no result and the reason: a task failed (the others are
-            cancelled) or the review took longer than `timeout_s`. Never raises, except
-            for cancellation from outside.
+            changed. An honesty task that went over `usage_limits` does not fail the
+            review: its unit, or its file, has a finding that begins with `UNSURE` and
+            gives `OVER_BUDGET`. Otherwise no result and the reason: a task failed (the
+            others are cancelled) or the review took longer than `timeout_s`. Never raises,
+            except for cancellation from outside.
         """
         groups = batches(files, self.batch_files, self.batch_bytes)
         if not groups:
@@ -495,19 +536,32 @@ class UnitReviewer:
         ) -> None:
             """Send one task and keep its answer.
 
+            A task that judges honesty and goes over `usage_limits` in both of its runs
+            (`run_bounded`) gets the answer `unsure` with the reason `OVER_BUDGET`. The
+            debug log gets a warning, and the tokens of those runs are not counted. A task
+            about contracts that goes over the limits raises `UsageLimitExceeded`, as any
+            other error of a task does.
+
             Side effects: writes to the current debug log. At level DEBUG it writes how long
             the task waited for a free slot. At level INFO it writes when the model call
             started and when it answered, with the tokens; the duration follows at DEBUG.
+            It names the task as the caller of the read tools for this task's lines about
+            tool calls (`calu.checkers.tools.TOOL_USER`).
 
             Args:
                 shared: The batch's shared text.
                 task: The task.
                 answers: Where the answer is added.
+
+            Raises:
+                UsageLimitExceeded: If a task about contracts went over `usage_limits` in
+                    both of its runs.
             """
             nonlocal done
             dlog = debuglog.current()
             kind = "contract question" if task.question is not None else "task"
             name = f"{task.file.path}" + (f" {task.symbol}" if task.symbol else " (file)")
+            TOOL_USER.set(f"{kind} {name}")
             queued = time.monotonic()
             async with limiter:
                 dlog.debug(
@@ -515,14 +569,28 @@ class UnitReviewer:
                 )
                 dlog.info(f"honesty reviewer: {kind} {name}: model call started")
                 started = time.monotonic()
-                result = await run_bounded(
-                    naming if task.contracts else judging,
-                    [shared, CachePoint(), task.text()],
-                    model=self.model,
-                    usage_limits=self.usage_limits,
-                    model_settings=settings,
-                    max_tokens=self.max_tokens,
-                )
+                try:
+                    result = await run_bounded(
+                        naming if task.contracts else judging,
+                        [shared, CachePoint(), task.text()],
+                        model=self.model,
+                        usage_limits=self.usage_limits,
+                        model_settings=settings,
+                        max_tokens=self.max_tokens,
+                    )
+                except UsageLimitExceeded as exc:
+                    if task.contracts:
+                        raise
+                    dlog.warning(
+                        f"honesty reviewer: {kind} {name}: no verdict within the task's "
+                        f"budget, recorded as unsure ({exc})",
+                        time.monotonic() - started,
+                    )
+                    answers.append((task, UnitVerdict(verdict="unsure", reason=OVER_BUDGET)))
+                    done += 1
+                    if progress is not None:
+                        await progress(done, total)
+                    return
                 dlog.info(
                     f"honesty reviewer: {kind} {name}: answered "
                     f"({result.usage.input_tokens} input, {result.usage.output_tokens} output "

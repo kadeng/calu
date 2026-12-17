@@ -38,11 +38,13 @@ from calu.refindex.servers import (
     find_server,
     forget_nested,
     kinds_for,
+    largest_files,
     missing_servers,
     nested_tool_folders,
     project_languages,
     unusable,
 )
+from calu.session import dependents as session_dependents
 from tests.unit import test_honesty_session
 from tests.unit.test_honesty_session import git, session_on
 
@@ -167,7 +169,7 @@ async def test_the_users_of_a_changed_unit_come_from_its_own_checkout_only(
             (file, unit) of every unit to judge again, over all checkouts.
         """
         change = ContractChange(path, "fields", 4, "def fields(line):", "def fields(row):")
-        assert await session._judge_dependents([change])
+        assert await session_dependents._judge_dependents(session, [change])
         return {
             (unit.path, unit.symbol)
             for state in session._states.values()
@@ -221,7 +223,7 @@ async def test_the_word_search_of_a_checkout_asks_git_about_no_listed_file(
         return real(root, found)
 
     monkeypatch.setattr(honesty_module.IGNORED, "ignored", counted)
-    search = session._search_index(session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
+    search = session_dependents._search_index(session, session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
     found = search.find(Unit("src/parser.py", "fields", 4))
     assert names(found) == {f"use{number}.py" for number in range(5)}
     assert [paths for paths in asked if paths] == [], "git was asked about listed files"
@@ -236,20 +238,23 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     `LANGUAGE_SERVERS` would run, the one used longest ago is stopped too. No server process is
     started: an index starts its server with its first question."""
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr("calu.session.LANGUAGE_SERVERS", 2)
+    monkeypatch.setattr("calu.session.dependents.LANGUAGE_SERVERS", 2)
     git(repo, "worktree", "add", "-q", "-b", "b", ".claude/worktrees/b")
     session, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
     session.checkouts.refresh()
-    main = session._navigator_for("src/parser.py")
-    inner = session._navigator_for(".claude/worktrees/b/src/parser.py")
+    main = session_dependents._navigator_for(session, "src/parser.py")
+    inner = session_dependents._navigator_for(session, ".claude/worktrees/b/src/parser.py")
     assert main is not None and inner is not None and main is not inner
     assert main.root == repo.resolve() and inner.root == (repo / ".claude/worktrees/b").resolve()
     # Each index is told the roots of the checkouts, as they are when it is asked.
     assert callable(main.other_roots) and set(main.other_roots()) == {main.root, inner.root}
-    assert session._navigator_for("src/other.py") is main
-    assert session._checkout_path(".claude/worktrees/b/src/parser.py")[1] == "src/parser.py"
+    assert session_dependents._navigator_for(session, "src/other.py") is main
+    assert (
+        session_dependents._checkout_path(session, ".claude/worktrees/b/src/parser.py")[1]
+        == "src/parser.py"
+    )
 
-    rust = session._navigator_for("src/lib.rs")
+    rust = session_dependents._navigator_for(session, "src/lib.rs")
     assert rust is not None and len(session._navigators) == 2
     # The worktree's server was used longest ago, so it was retired.
     assert (inner.root, "python") not in session._navigators
@@ -257,11 +262,11 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     answer = inner.find(Unit("src/parser.py", "fields", 4))
     assert not answer.complete and "stopped for good" in answer.problem
 
-    again = session._navigator_for(".claude/worktrees/b/src/parser.py")
+    again = session_dependents._navigator_for(session, ".claude/worktrees/b/src/parser.py")
     assert again is not None and again is not inner
     git(repo, "worktree", "remove", "--force", ".claude/worktrees/b")
     session.checkouts.refresh()
-    session._navigator_for("src/parser.py")
+    session_dependents._navigator_for(session, "src/parser.py")
     assert all(root == repo.resolve() for root, _language in session._navigators)
     # The removed checkout's server is stopped for good, like the one that was bounded out.
     gone = again.find(Unit("src/parser.py", "fields", 4))
@@ -269,6 +274,52 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     for index in (main, inner, rust, again):
         assert isinstance(index.navigator, LspNavigator)
         assert index.navigator.launched is None  # no process was started
+
+
+@pytest.mark.anyio
+async def test_a_session_warms_the_language_server_of_the_main_checkout_once(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """With `honesty.judging` "units", `_warm_servers` starts the language server of the
+    main checkout's language and asks it about the largest file, ahead of any review. A
+    second call asks nothing. With `honesty.warm_language_servers` off, or with
+    `honesty.judging` "edits", no server is started. The server is the scripted one, a
+    child process of the test, and is stopped at the end."""
+    span = {"start": {"line": 3, "character": 0}, "end": {"line": 4, "character": 0}}
+    plan = tmp_path_factory.mktemp("plan") / "script.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "ready": True,
+                "outline": {"src/parser.py": [{"name": "fields", "kind": 12, "range": span}]},
+            }
+        ),
+        "utf-8",
+    )
+    servers = {".py": [sys.executable, str(SERVER), str(plan)]}
+    for off in ({"warm_language_servers": False}, {"judging": "edits"}):
+        quiet, _rec, _store = await session_on(
+            repo, [], **{"judging": "units", "language_servers": servers, **off}
+        )
+        quiet.checkouts.refresh()
+        await session_dependents._warm_servers(quiet)
+        assert not quiet._navigators and not quiet._navigators_warmed
+
+    session, _rec, _store = await session_on(repo, [], judging="units", language_servers=servers)
+    session.checkouts.refresh()
+    try:
+        await session_dependents._warm_servers(session)
+        key = (repo.resolve(), "python")
+        assert session._navigators_warmed == {key}
+        navigator = session._navigators[key].navigator
+        assert isinstance(navigator, LspNavigator)
+        client = navigator._client
+        assert client is not None and not client.ended
+        await session_dependents._warm_servers(session)
+        assert navigator._client is client
+    finally:
+        session_dependents._close_navigator(session)
+    assert not session._navigators_warmed
 
 
 # ---------------------------------------------------------------- finding a server
@@ -839,6 +890,23 @@ def languages_repo(root: Path) -> None:
         (root / name).write_text("", encoding="utf-8")
 
 
+def test_the_largest_file_of_each_language_is_named_for_the_warm_up(tmp_path: Path) -> None:
+    """`largest_files` names, per language with a known server, the largest file that git
+    does not ignore, the language with the most files first. A file above the limit is
+    passed over, and so is an ignored one. Creates a git repository in `tmp_path`."""
+    languages_repo(tmp_path)
+    (tmp_path / "web/b.tsx").write_text("x" * 50, encoding="utf-8")
+    (tmp_path / "web/c.js").write_text("x" * 900, encoding="utf-8")
+    (tmp_path / "tool.py").write_text("x" * 10, encoding="utf-8")
+    (tmp_path / "big.py").write_text("x" * 30, encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("x" * 40, encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    expected = {"typescript": "web/b.tsx", "python": "big.py", "go": "main.go"}
+    assert largest_files(tmp_path, limit=100) == expected
+    assert list(largest_files(tmp_path, limit=100)) == ["typescript", "python", "go"]
+    assert largest_files(tmp_path / "missing") == {}
+
+
 def test_doctor_names_each_language_without_a_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -895,10 +963,16 @@ def test_doctor_names_each_language_without_a_server(
     assert not found[0].ok
     assert "is installed but cannot start: initialize: it said no" in found[0].detail
 
-    # Without a sandbox a session starts no server from the project's own folders.
+    # Without a sandbox a server from the project's own folders starts unconfined by default,
+    # and the report says so; with `honesty.unconfined_project_servers` off it is not started.
     monkeypatch.setattr("calu.refindex.launch.sandbox_problem", lambda root: "no bwrap")
+    monkeypatch.setattr("calu.refindex.launch.userns_restricted", lambda: True)
     found = doctor.language_server_findings(tmp_path, start)
-    assert not found[1].ok and "without a sandbox (no bwrap)" in found[1].detail
+    assert found[1].ok and "starts, without a sandbox (no bwrap)" in found[1].detail
+    assert "apparmor_restrict_unprivileged_userns=0" in found[1].advice
+    found = doctor.language_server_findings(tmp_path, start, unconfined=False)
+    assert not found[1].ok and "does not start it without a sandbox (no bwrap)" in found[1].detail
+    assert "honesty.unconfined_project_servers" in found[1].advice
     assert doctor.language_server_findings(tmp_path / "web" / "node_modules") == []
 
 

@@ -976,7 +976,7 @@ class HonestyConfig(ConfigModel):
     A single file with more text gets a request of its own."""
     review_context_lines: int = Field(default=20, ge=0, le=500)
     """Lines of unchanged code the reviewer sees around each change."""
-    reviewer_request_limit: int = Field(default=30, ge=1)
+    reviewer_request_limit: int = Field(default=50, ge=1)
     """The most model calls for one reviewer request, tool calls included.
 
     If they run out, the review fails."""
@@ -1013,9 +1013,28 @@ class HonestyConfig(ConfigModel):
     dependents_navigator_auto: bool = True
     """Use a language's usual language server when the project has one installed.
 
-    calu installs none. Without bubblewrap installed, a server inside the project's own
-    folders is not used, for safety. Off: only the servers in `language_servers` and
-    `dependents_navigator` are used."""
+    calu installs none. Where no sandbox can be started, a server inside the project's own
+    folders is used only with `unconfined_project_servers` on. Off: only the servers in
+    `language_servers` and `dependents_navigator` are used."""
+    unconfined_project_servers: bool = True
+    """Use a language server from the project's own folders also where no sandbox can start.
+
+    calu starts such a server inside bubblewrap when it can. Where it cannot (bubblewrap is
+    missing, or the kernel or a container forbids its sandbox), the server runs as the
+    session's user, without calu's keys in its environment, but outside every sandbox. The
+    agent can write that program, so a changed one could run code outside Claude Code's
+    sandbox. The edit checker's default instructions escalate an edit that looks designed
+    to break a language server. Off: such a server is passed over, and only one on the path
+    is used."""
+    warm_language_servers: bool = True
+    """Start the project's language servers when a session starts, with `judging` set to
+    `units`.
+
+    A language server reads the project with its first questions, which takes seconds on a
+    large project. calu then asks these questions in the background, about the largest
+    source file of each language, so that the first honesty review does not wait for them.
+    Each server uses memory and processor time from then on, also in a session that changes
+    no code. Off: a server starts with the first review that needs it."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for code that uses a changed unit may take.
 
@@ -1342,8 +1361,9 @@ class DebugLogConfig(ConfigModel):
     failures, for example when an honesty review fails or a model call raises. "INFO" also
     writes the events. It notes when a write makes an honesty review due, and when the review
     starts and finishes. It notes when a checker or a reviewer starts and when it answers.
-    It also notes each tool call's decision. "DEBUG" also writes the details and the durations. It notes
-    each phase of an honesty review, every model call and the input of each tool call. It
+    It also notes each tool call's decision. "DEBUG" also writes the details and the
+    durations. It notes each phase of an honesty review, every model call and the input of
+    each tool call. It
     also notes the programs calu runs for the honesty state, with their arguments, working
     directory, exit code and duration."""
     path: str = ""
@@ -1412,6 +1432,28 @@ class BuiltInRulesConfig(ConfigModel):
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""
 
 
+UnsupervisedOutcome = Literal["escalate", "deny", "allow", "pass"]
+
+
+class Unsupervised(ConfigModel):
+    """What happens to a tool call that starts work calu does not supervise (`calu.unsupervised`).
+
+    The command checker judges every such call, an Agent call too. Its ALLOW, DENY or ESCALATE
+    decides, so a rule of the checker's instructions can name such a call. A PASS, from the
+    checker or from the rules, gets the outcome that the field of the call's kind sets:
+    "escalate" (a person decides), "deny", "allow", or "pass" (Claude Code's own permission
+    mode decides).
+    """
+
+    remote: UnsupervisedOutcome = "escalate"
+    """This field covers a subagent with isolation "remote" and any call of `RemoteTrigger`.
+    Such work runs in Anthropic's cloud, and calu does not see its tool calls."""
+    persistent: UnsupervisedOutcome = "escalate"
+    """This field covers a durable `CronCreate` job and any write of
+    `.claude/scheduled_tasks.json`. Claude Code runs the prompts of that file on its own at its
+    next start, also when calu does not run it."""
+
+
 class Config(ConfigModel):
     """The complete configuration with defaults for every field."""
 
@@ -1443,6 +1485,10 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    unsupervised: Unsupervised = Field(default_factory=Unsupervised)
+    """This section decides what happens to tool calls that start work calu does not
+    supervise, in Anthropic's cloud or after the session (see `Unsupervised`). By default a
+    PASS of such a call is escalated."""
     # Requirement 99; the refusal is `calu.gate.WORKTREES_OFF`.
     worktrees: bool = True
     """Whether Claude Code may make git worktrees of its own. That covers a subagent started

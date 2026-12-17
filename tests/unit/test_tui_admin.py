@@ -644,6 +644,15 @@ async def test_trust_of_an_outside_worktree_by_its_path_and_a_path_with_a_space(
         assert len(run.session.sent("honesty.trust")) == 1
 
 
+async def test_the_stop_of_a_review_is_sent_and_its_answer_shown() -> None:
+    """`/honesty-review-stop` sends `honesty.review.stop`; the scripted session runs no review."""
+    async with running("simple_turn") as run:
+        await command(run, "/honesty-review-stop")
+        await run.pilot.pause()
+        assert run.session.sent("honesty.review.stop") == [{}]
+        assert "no honesty review is running" in run.line("composer-head")
+
+
 async def test_a_session_without_certification_says_so() -> None:
     async with running("simple_turn") as run:
         await command(run, "/trust")

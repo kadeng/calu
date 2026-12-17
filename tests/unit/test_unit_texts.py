@@ -1,7 +1,7 @@
 """Tests of `calu.unit_texts` and of `calu.refindex.navigator.nested_names`. They read no file."""
 
-from calu.refindex.navigator import OutlineUnit, nested_names
-from calu.unit_texts import TOP, differing, own_texts
+from calu.refindex.navigator import nested_names
+from calu.unit_texts import TOP, OutlineUnit, differing, own_texts
 
 SAMPLE = """\
 import os

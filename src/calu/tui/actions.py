@@ -461,6 +461,15 @@ class Actions:
         """
         return await self.request("honesty.review", {})
 
+    async def honesty_review_stop(self) -> Outcome:
+        """Ask calu to stop the honesty reviews in flight (`honesty.review.stop`).
+
+        Returns:
+            The outcome, with the number of stopped reviews as `stopped` in its data; a
+            session without this request answers "this session does not support it".
+        """
+        return await self.request("honesty.review.stop", {})
+
     async def comment(self, path: str, first: int, last: int, text: str) -> Outcome:
         """Send a comment on lines of a project file (`comment.add`, kind "file").
 

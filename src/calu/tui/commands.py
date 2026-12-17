@@ -260,6 +260,13 @@ COMMANDS: tuple[Command, ...] = (
         about="The present content of the file. Asks first; only y certifies.",
     ),
     Command("honesty_review", "Let calu review the unreviewed files now", "", "/honesty-review"),
+    Command(
+        "honesty_review_stop",
+        "Stop the running honesty review",
+        "",
+        "/honesty-review-stop",
+        about="Its files stay unreviewed. The next review starts with /honesty-review only.",
+    ),
     Command("sessions", "Resume a stored conversation of this project", "", "/sessions"),
     Command("history", "Stored history of a session", "", "/history [id]"),
     Command("log", "The session's log", "", "/log"),

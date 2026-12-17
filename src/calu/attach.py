@@ -32,6 +32,7 @@ Commands typed instead of a message:
                           with a worktree name WT from `/honesty`, resolved in that worktree)
     /trust-file PATH      certify the present content of one file as honest
     /honesty-review       ask for an honesty review of the unreviewed and marked files
+    /honesty-review-stop  stop the running honesty review; its files stay unreviewed
     /clear-mark <id>      close one open honesty mark by hand
     /rule, /rules, /rule-remove   print the `calu rule` command that adds, lists or removes a
                           temporary rule (this client has no database login)
@@ -70,7 +71,7 @@ from anyio.abc import TaskGroup
 from calu.checkouts import checkout_name
 from calu.controls import visible
 from calu.herd import age_text
-from calu.homes import short_path
+from calu.homes import tilde_path
 from calu.protocol.client import (
     ProtocolClient,
     RelayTarget,
@@ -107,7 +108,8 @@ HELP = (
     "/allow <id> [note]  /deny <id> [note]  /answer <id> <text>  "
     "/inject <text>  /to <agent> <text>  /comment <path> <from> <to> <text>  /state  "
     "/checker-context  /checkers  /usage  /sessions  /history [id]  /honesty  "
-    "/trust [worktree] [commit-or-branch]  /trust-file <path>  /honesty-review  /clear-mark <id>  "
+    "/trust [worktree] [commit-or-branch]  /trust-file <path>  /honesty-review  "
+    "/honesty-review-stop  /clear-mark <id>  "
     "/rule /rules /rule-remove (print the `calu rule` command)  "
     "/running  /switch <id>  "
     "/new [text]  /fork [text]  /shutdown  (any other /word goes to Claude Code)"
@@ -255,7 +257,7 @@ def running_lines(
     for entry, state in zip(sessions, states, strict=True):
         mark = "*" if entry["calu_session_id"] == current else " "
         name = f'"{visible(str(entry["name"]))}"  ' if entry.get("name") else ""
-        place = short_path(str(entry.get("directory") or ""), relay.os_user, relay.hostname or None)
+        place = tilde_path(str(entry.get("directory") or ""), relay.os_user, relay.hostname or None)
         lines.append(f"{mark} {entry['calu_session_id']}  {state:<{width}}  {name}{place}")
     return lines
 
@@ -527,6 +529,15 @@ class Console:
                 else:
                     say("[honesty] review requested", flush=True)
                     self.background.start_soon(self._reported, self._review)
+            case "/honesty-review-stop":
+                done = await self.client.request("honesty.review.stop")
+                if done.get("stopped"):
+                    say(
+                        "[honesty] the review was stopped; /honesty-review starts the next one",
+                        flush=True,
+                    )
+                else:
+                    say("[honesty] no review is running", flush=True)
             case "/honesty":
                 snapshot = await self.client.request("state.get")
                 say(describe_honesty(snapshot.get("honesty") or {}), flush=True)

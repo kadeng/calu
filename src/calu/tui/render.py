@@ -2311,6 +2311,7 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
         ("t", "/trust [worktree] [commit or branch]", "certify a commit, after a yes (t: HEAD)"),
         ("", "/trust-file <path>", "certify one file as it is now"),
         ("r", "/honesty-review", "review the unreviewed files now"),
+        ("", "/honesty-review-stop", "stop the running review; its files stay unreviewed"),
         ("x", "/clear-mark <id>", "close a mark by hand, after a yes"),
         ("m", "/honesty off | track | enforce", "change the mode (user login)"),
     )
