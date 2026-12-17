@@ -66,7 +66,6 @@ pub fn extract(text: &str, stub: bool) -> Facts {
         bound_vars: vec![BTreeSet::new()],
         non_import_locals: vec![BTreeSet::new()],
         scanned_imports: vec![BTreeMap::new()],
-        property_names: BTreeSet::new(),
     };
     if let ast::Mod::Module(m) = parsed.syntax() {
         v.body(&m.body);
@@ -424,16 +423,6 @@ fn is_union_type_expr(expr: &Expr) -> bool {
 /// Classification of a Python function or method decorator resolved from imports.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DecoratorRole {
-    /// Built-in `@property` descriptor getter.
-    Property,
-    /// Property `@<prop>.getter` descriptor.
-    PropertyGetter,
-    /// Property `@<prop>.setter` descriptor.
-    PropertySetter,
-    /// Property `@<prop>.deleter` descriptor.
-    PropertyDeleter,
-    /// `@functools.cached_property` descriptor getter.
-    CachedProperty,
     /// Built-in `@staticmethod` descriptor.
     StaticMethod,
     /// Built-in `@classmethod` descriptor.
@@ -442,7 +431,7 @@ enum DecoratorRole {
     Overload,
     /// Standard signature- and return-preserving decorator (`@abstractmethod`, `@override`, `@cache`, `@lru_cache`).
     SignaturePreserving,
-    /// Any other custom or unrecognized decorator.
+    /// Any other custom, descriptor, or unrecognized decorator.
     Other,
 }
 
@@ -474,8 +463,6 @@ struct Collector<'s> {
     non_import_locals: Vec<BTreeSet<String>>,
     /// Per-unit pre-scanned import destinations matching `scope_stack`.
     scanned_imports: Vec<BTreeMap<String, Vec<String>>>,
-    /// Class-level `x = property(...)` bindings recognized as properties for `@x.setter`/`@x.deleter`.
-    property_names: BTreeSet<String>,
 }
 
 impl<'s> Collector<'s> {
@@ -1362,82 +1349,18 @@ impl<'s> Collector<'s> {
                 .map(|k| &k.value)
         })
     }
-    /// Follow simple same-file `value_aliases` for a dotted expression (`alias.prop`).
-    ///
-    /// Args:
-    /// - `dotted`: Dotted path expression inside this file.
-    /// - `depth`: Current alias-following depth, capped at 4.
-    ///
-    /// Returns:
-    /// Expanded same-file dotted path after following unambiguous `value_aliases`.
-    fn expand_local_alias(&self, dotted: &str, depth: u8) -> String {
-        if depth > 4 || dotted.is_empty() {
-            return dotted.to_owned();
-        }
-        let (head, suffix) = dotted.split_once('.').unwrap_or((dotted, ""));
-        for pos in (0..self.scope_stack.len()).rev() {
-            let idx = self.scope_stack[pos];
-            if pos + 1 < self.scope_stack.len() && self.f.units[idx].kind == "class" {
-                continue;
-            }
-            let local_key = join(&self.f.units[idx].name, head);
-            if let Some(branches) = self.f.value_aliases.get(&local_key)
-                && branches.len() == 1
-            {
-                return self.expand_local_alias(&join(&branches[0], suffix), depth + 1);
-            }
-        }
-        dotted.to_owned()
-    }
-    /// Check whether a decorator base (`prop` in `@prop.setter`) refers to a property
-    /// unit or functional `property(...)` binding defined in this file.
-    ///
-    /// Cross-file and inherited `@Base.prop.setter` descriptors are resolved post-link
-    /// in `codalu-core` once the class hierarchy is known, so this method never guesses
-    /// based on whether the base happens to be an imported object (avoiding false
-    /// positives like `@api.handler.setter`).
-    ///
-    /// Args:
-    /// - `base`: Base expression before `.setter` / `.deleter` / `.getter`.
-    ///
-    /// Returns:
-    /// `true` when `base` refers to a known same-file property descriptor.
-    fn is_property_ref(&self, base: &Expr) -> bool {
-        let Some(raw) = self.dotted_path(base) else {
-            return false;
-        };
-        let path = self.expand_local_alias(&raw, 0);
-        for pos in (0..self.scope_stack.len()).rev() {
-            let idx = self.scope_stack[pos];
-            if pos + 1 < self.scope_stack.len() && self.f.units[idx].kind == "class" {
-                continue;
-            }
-            let candidate = join(&self.f.units[idx].name, &path);
-            if self.property_names.contains(&candidate) {
-                return true;
-            }
-            let prefix = format!("{candidate}#");
-            for u in &self.f.units {
-                if (u.name == candidate || u.name.starts_with(&prefix))
-                    && matches!(u.kind, "get" | "set" | "delete")
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-    /// Classify a function or method decorator expression via import resolution and
-    /// property-accessor inspection.
+    /// Classify a function or method decorator expression via import resolution.
     ///
     /// Requires all resolved candidates of `dec_expr` to agree on the same role so
-    /// conditional imports cannot misclassify an unknown decorator.
+    /// conditional imports cannot misclassify an unknown decorator. Property
+    /// descriptors (`@property`, `@cached_property`, `@<prop>.setter`, etc.) stay
+    /// [`DecoratorRole::Other`] here and are refined post-link in `codalu-core`.
     ///
     /// Args:
     /// - `dec_expr`: Callee expression of `@dec(...)` or bare decorator expression `@dec`.
     ///
     /// Returns:
-    /// Resolved [`DecoratorRole`] controlling unit kind and signature preservation.
+    /// Resolved [`DecoratorRole`] controlling overload and signature-preservation metadata.
     fn classify_decorator(&self, dec_expr: &Expr) -> DecoratorRole {
         let syms = self.resolve_symbol(dec_expr);
         if !syms.is_empty() {
@@ -1445,8 +1368,6 @@ impl<'s> Collector<'s> {
             let mut all_match = true;
             for sym in &syms {
                 let role = match sym.as_str() {
-                    "builtins.property" => DecoratorRole::Property,
-                    "functools.cached_property" => DecoratorRole::CachedProperty,
                     "builtins.staticmethod" => DecoratorRole::StaticMethod,
                     "builtins.classmethod" => DecoratorRole::ClassMethod,
                     "typing.overload" | "typing_extensions.overload" => DecoratorRole::Overload,
@@ -1473,18 +1394,6 @@ impl<'s> Collector<'s> {
             if all_match && let Some(role) = agreed {
                 return role;
             }
-        }
-        if self.f.units[self.scope].kind == "class"
-            && let Expr::Attribute(attr) = dec_expr
-            && matches!(attr.attr.as_str(), "getter" | "setter" | "deleter")
-            && self.is_property_ref(&attr.value)
-        {
-            return match attr.attr.as_str() {
-                "getter" => DecoratorRole::PropertyGetter,
-                "setter" => DecoratorRole::PropertySetter,
-                "deleter" => DecoratorRole::PropertyDeleter,
-                _ => DecoratorRole::Other,
-            };
         }
         DecoratorRole::Other
     }
@@ -1747,14 +1656,6 @@ impl<'s> Collector<'s> {
                     literal,
                 );
             }
-            if annotation.is_none()
-                && self.f.units[self.scope].kind == "class"
-                && matches!(t, Expr::Name(_))
-                && let Some(Expr::Call(call)) = value
-                && self.resolves_to(&call.func, &["builtins.property"])
-            {
-                self.property_names.insert(key.clone());
-            }
             if !walrus
                 && self.local_stack.is_empty()
                 && matches!(self.f.units[self.scope].kind, "module" | "class")
@@ -1866,7 +1767,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 return;
             }
             Stmt::FunctionDef(d) => {
-                let mut kind = if self.f.units[self.scope].kind == "class" {
+                let kind = if self.f.units[self.scope].kind == "class" {
                     "method"
                 } else {
                     "function"
@@ -1882,14 +1783,8 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     };
                     let decorator = self.access(dec_expr);
                     let role = self.classify_decorator(dec_expr);
-                    match role {
-                        DecoratorRole::Property
-                        | DecoratorRole::CachedProperty
-                        | DecoratorRole::PropertyGetter => kind = "get",
-                        DecoratorRole::PropertySetter => kind = "set",
-                        DecoratorRole::PropertyDeleter => kind = "delete",
-                        DecoratorRole::Overload => overload = true,
-                        _ => {}
+                    if role == DecoratorRole::Overload {
+                        overload = true;
                     }
                     roles.push(role);
                     decorators.push(decorator);
@@ -1946,8 +1841,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     };
                     params.push((n.to_string(), ty));
                 }
-                let skip_receiver =
-                    usize::from(matches!(kind, "method" | "get" | "set" | "delete") && !is_static);
+                let skip_receiver = usize::from(kind == "method" && !is_static);
                 // Plain methods bind `self` implicitly (and `@classmethod` binds
                 // `cls`), while `@staticmethod` does not. Unknown decorators can
                 // wrap the callable with a different parameter list, so only

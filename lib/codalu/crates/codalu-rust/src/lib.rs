@@ -69,18 +69,13 @@ pub fn check(source: &str) -> Result<usize, (u32, String)> {
 
 /// Parse a single Rust file and extract its file-local [`Facts`].
 ///
-/// After walking the AST with `Collector`, runs two file-level post-passes so
-/// item order within the file does not matter:
-/// 1. `pyo3::constructors`: rewrites same-file `#[new]` constructors to use
-///    their `#[pyclass]`'s exported Python name (cross-file renames are
-///    resolved later in `codalu-core`).
-/// 2. Local `impl_blocks` fold-in: attaches same-file non-blanket
-///    `impl Trait for Type` contracts onto `unit.bases` and drops resolved
-///    same-file concrete `impl` blocks, leaving cross-file and bounded blanket
-///    blocks in `Facts::impl_blocks` for whole-view linking. Standard-library
-///    and external Rust trait contracts are classified post-link in
-///    `codalu-core` from `Facts::impl_traits` so cross-file re-exports and
-///    shadowing resolve accurately.
+/// After walking the AST with `Collector`, folds same-file non-blanket
+/// `impl Trait for Type` contracts onto `unit.bases` (so item order within the
+/// file does not matter) and drops resolved same-file concrete `impl` blocks,
+/// leaving cross-file and bounded blanket blocks in `Facts::impl_blocks` for
+/// whole-view linking. PyO3 `#[new]` constructor renames against
+/// `#[pyclass(name = "...")]` and standard-library/external Rust trait
+/// contracts are resolved post-link in `codalu-core`.
 ///
 /// If `syn::parse_file` fails, returns [`Facts::broken`] (word-level fallback
 /// hits and a coverage gap). Byte offsets are cast to `u32`, so `source` must
@@ -108,7 +103,6 @@ pub fn extract(source: &str) -> Facts {
         impl_generics: None,
     };
     c.visit_file(&file);
-    pyo3::constructors(&mut c.f);
     let local: BTreeMap<_, _> =
         c.f.units
             .iter()
