@@ -8,7 +8,7 @@
 //! Keep imports and uncertain expressions as spellings. Resolving them needs
 //! the rest of the checkout and may give different answers after an edit.
 
-use codalu_core::{ConstructorField, Facts, LintKind, Scope, SiteKind, Unit, join};
+use codalu_core::{CallShape, ConstructorField, Facts, LintKind, Scope, SiteKind, Unit, join};
 use ruff_python_ast::{
     self as ast, Expr, ExprContext, Stmt,
     visitor::{self, Visitor},
@@ -219,6 +219,64 @@ impl<'s> Collector<'s> {
             start = 1;
         }
         self.visit_body(&body[start..]);
+    }
+    /// Scan a slice of source text for inline `# codalu: implements Proto1, Proto2`
+    /// directives attached to a class header or the comment block right above it.
+    ///
+    /// Args:
+    /// - `class`: File-local class name receiving any declared bindings.
+    /// - `stmt_start`: Start byte offset of the `class` statement (including decorators).
+    /// - `body_start`: Start byte offset of the first statement inside the class body.
+    fn extract_binding_comments(&mut self, class: &str, stmt_start: u32, body_start: u32) {
+        let mut scan_start = stmt_start as usize;
+        // Walk backwards over contiguous comment or blank lines right above the class.
+        let before = &self.text[..scan_start];
+        let mut cursor = before.len();
+        for line in before.rsplit('\n') {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                cursor = cursor.saturating_sub(line.len());
+                scan_start = cursor;
+                cursor = cursor.saturating_sub(1);
+            } else {
+                break;
+            }
+        }
+        let scan_end = (body_start as usize).min(self.text.len());
+        let mut offset = scan_start;
+        for line in self.text[scan_start..scan_end].split_inclusive('\n') {
+            if let Some(hash) = line.find('#') {
+                let comment = &line[hash + 1..];
+                let trimmed = comment.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                if let Some(rest) = lower
+                    .strip_prefix("codalu:")
+                    .map(|r| &trimmed[trimmed.len() - r.len()..])
+                {
+                    let rest = rest.trim();
+                    let rest_lower = rest.to_ascii_lowercase();
+                    if let Some(tail) = rest_lower
+                        .strip_prefix("implements ")
+                        .map(|r| &rest[rest.len() - r.len()..])
+                    {
+                        let start = (offset + hash) as u32;
+                        let end = (offset + line.trim_end_matches(['\r', '\n']).len()) as u32;
+                        for part in tail.split(',') {
+                            let proto = part.split_whitespace().next().unwrap_or("").trim();
+                            if !proto.is_empty() {
+                                self.f.declared_bindings.push((
+                                    class.to_owned(),
+                                    proto.to_owned(),
+                                    start,
+                                    end,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            offset += line.len();
+        }
     }
     /// Record a declaration and index its body. Function bodies own their
     /// uses. A class body runs as part of the enclosing unit but sees its
@@ -444,11 +502,6 @@ impl<'s> Collector<'s> {
         }
         if let Some(v) = source {
             if annotation.is_none()
-                && (!matches!(t, Expr::Name(_)) || self.f.types.contains_key(&key))
-            {
-                self.site(t, SiteKind::Store, v, vec![dest.into()]);
-            }
-            if annotation.is_none()
                 || matches!(value,Some(Expr::Call(call)) if self.src(call.func.as_ref()).rsplit('.').next().is_some_and(|s|s.starts_with(char::is_uppercase)))
             {
                 // A literal has the same type after a change from 0 to 1.
@@ -502,7 +555,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
             Stmt::ClassDef(c) => {
                 let name = self.name(c.name.as_str());
                 self.type_params(&name, c.type_params.as_deref());
-                let mut decorators = vec![];
+                let mut decorators: Vec<String> = vec![];
                 for d in &c.decorator_list {
                     self.visit_decorator(d);
                     let decorator = match &d.expression {
@@ -534,6 +587,11 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 } else {
                     vec![]
                 };
+                let body_start = c
+                    .body
+                    .first()
+                    .map_or(s.end().to_u32(), |b| b.start().to_u32());
+                self.extract_binding_comments(&name, s.start().to_u32(), body_start);
                 self.enter(
                     s,
                     Unit {
@@ -553,7 +611,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 } else {
                     "function"
                 };
-                let mut decorators = vec![];
+                let mut decorators: Vec<String> = vec![];
                 let mut overload = false;
                 for dec in &d.decorator_list {
                     self.visit_decorator(dec);
@@ -601,6 +659,10 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     };
                     params.push((n.to_string(), ty.clone()));
                 }
+                let is_static = decorators
+                    .iter()
+                    .any(|dec| dec.rsplit('.').next() == Some("staticmethod"));
+                let skip_receiver = usize::from(kind == "method" && !is_static);
                 // Python passes the instance implicitly for a plain bound
                 // method. A wrapper can accept a different argument list.
                 let bound_arity = (kind == "method"
@@ -616,6 +678,61 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         .filter(|p| p.default().is_none())
                         .count();
                     (required as u32, (params.len() - 1) as u32)
+                });
+                let shape_ok = decorators.iter().all(|dec| {
+                    matches!(
+                        dec.rsplit('.').next().unwrap_or(""),
+                        "staticmethod"
+                            | "classmethod"
+                            | "property"
+                            | "abstractmethod"
+                            | "override"
+                            | "overload"
+                            | "lru_cache"
+                            | "cache"
+                    )
+                });
+                let call_shape = (shape_ok && !overload).then(|| {
+                    let mut min_pos = 0_u32;
+                    let mut max_pos = 0_u32;
+                    let mut kw_names = vec![];
+                    let mut kw_only_names = vec![];
+                    let mut required_kw = vec![];
+                    for (pos_idx, p) in d
+                        .parameters
+                        .posonlyargs
+                        .iter()
+                        .chain(&d.parameters.args)
+                        .enumerate()
+                    {
+                        if pos_idx < skip_receiver {
+                            continue;
+                        }
+                        let is_posonly = pos_idx < d.parameters.posonlyargs.len();
+                        max_pos += 1;
+                        if p.default.is_none() {
+                            min_pos += 1;
+                        }
+                        if !is_posonly {
+                            kw_names.push(p.parameter.name.as_str().to_owned());
+                        }
+                    }
+                    for p in &d.parameters.kwonlyargs {
+                        let name = p.parameter.name.as_str().to_owned();
+                        kw_names.push(name.clone());
+                        kw_only_names.push(name.clone());
+                        if p.default.is_none() {
+                            required_kw.push(name);
+                        }
+                    }
+                    CallShape {
+                        min_pos,
+                        max_pos: d.parameters.vararg.is_none().then_some(max_pos),
+                        kw_names,
+                        kw_only_names,
+                        required_kw,
+                        has_kwargs: d.parameters.kwarg.is_some(),
+                    }
                 });
                 if d.returns.is_none() {
                     self.f.lint.push((
@@ -642,6 +759,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         },
                         params,
                         bound_arity,
+                        call_shape,
                         decorators,
                         overload,
                         ..Default::default()

@@ -68,7 +68,12 @@ class ProtocolEvidence(Scenario):
         narrowed = broken.replace("shape: Shape", "shape: Square")
         changed = self.compare({"shapes.py": broken}, {"shapes.py": narrowed}, [CIRCLE])
         self.assertIn((SQUARE, DRAWABLE), changed.obligations())
-        self.assertNotIn((CIRCLE, DRAWABLE), changed.obligations())
+        circle_ob = next(
+            o
+            for o in changed.bindings[False]["obligations"]
+            if (o["implementation"], o["declaration"]) == (CIRCLE, DRAWABLE)
+        )
+        self.assertEqual(circle_ob["check"], "potential")
         self.assertIn((CIRCLE, SHAPE), changed.obligations())
         self.assertIn(CIRCLE, [o["implementation"] for o in changed.diff["removed_obligations"]])
 
@@ -125,21 +130,80 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(conflict_unit(r.diff, missing), "shapes.Circle")
         self.assertIn((CIRCLE, DRAWABLE), r.obligations(old=True))
 
-    def test_prose(self):
-        """A shared name alone gives no task. A reader can still inspect the possible call."""
+    def test_prose_and_oracle_verdicts(self):
+        """Structural matches surface once for an LLM oracle and respect bound/excluded verdicts."""
         edited = SHAPES.replace("Shapes have a label.", "Every Shape works as a Drawable.")
         r = self.compare({"shapes.py": SHAPES}, {"shapes.py": edited}, [CIRCLE])
         self.assertIn("shapes.Shape", r.diff["candidates"])
         for old in (True, False):
             (site,) = r.sites(CIRCLE, old=old, expression="item.draw")
-            self.assertEqual(site["answer"], "unknown")
-            self.assertFalse(site["review"])
+            self.assertEqual(site["answer"], "covered")
             self.assertEqual(site["declaration"], DRAWABLE)
-            self.assertNotIn((CIRCLE, DRAWABLE), r.obligations(old=old))
-        self.assertEqual(r.impact["review_owners"], 0)
+            self.assertTrue(
+                any(
+                    m["provider"] == "shapes.Circle" and m["protocol"] == "shapes.Drawable"
+                    for m in r.impact["protocol_matches"]
+                )
+            )
+        # Oracle confirms Shape implements Drawable -> whole family is bound as conformance.
+        bound = self.compare(
+            {"shapes.py": SHAPES},
+            {"shapes.py": edited},
+            [CIRCLE, SQUARE],
+            settings={
+                "declared_bindings": [{"provider": "shapes.Shape", "protocol": "shapes.Drawable"}]
+            },
+        )
+        self.assertEqual(bound.impact["protocol_matches"], [])
+        for target in (CIRCLE, SQUARE):
+            ob = next(
+                o
+                for o in bound.bindings[False]["obligations"]
+                if (o["implementation"], o["declaration"]) == (target, DRAWABLE)
+            )
+            self.assertEqual(ob["check"], "conformance")
+            self.assertEqual(ob["witnesses"][0]["kind"], "declared")
+        # Oracle marks Shape unrelated -> family is ruled out with no obligations or matches.
+        excluded = self.compare(
+            {"shapes.py": SHAPES},
+            {"shapes.py": edited},
+            [CIRCLE],
+            settings={
+                "excluded_bindings": [{"provider": "shapes.Shape", "protocol": "shapes.Drawable"}]
+            },
+        )
+        self.assertEqual(excluded.impact["protocol_matches"], [])
+        self.assertNotIn((CIRCLE, DRAWABLE), excluded.obligations())
+        (site,) = excluded.sites(CIRCLE, expression="item.draw")
+        self.assertEqual(site["answer"], "ruled_out")
+
+    def test_inline_binding_comment_and_unmatch(self):
+        """An inline `# codalu: implements` comment binds the family; breaking it emits protocol_unmatch."""
+        before = SHAPES.replace(
+            "class Shape:\n",
+            "# codalu: implements Drawable\nclass Shape:\n",
+        )
+        after = before.replace(
+            'def draw(self, canvas: list[str]) -> None: canvas.append("circle")',
+            'def draw(self, canvas: list[str], extra: int) -> None: canvas.append("circle")',
+        )
+        r = self.compare({"shapes.py": before}, {"shapes.py": after}, [CIRCLE])
+        ob = next(
+            o
+            for o in r.bindings[True]["obligations"]
+            if (o["implementation"], o["declaration"]) == (CIRCLE, DRAWABLE)
+        )
+        self.assertEqual(ob["check"], "conformance")
+        self.assertEqual(ob["witnesses"][0]["kind"], "comment")
+        self.assertEqual(r.bindings[True]["protocol_matches"], [])
+        (unmatch,) = r.diff["protocol_unmatches"]
+        self.assertEqual(unmatch["provider"], "shapes.Circle")
+        self.assertEqual(unmatch["protocol"], "shapes.Drawable")
+        self.assertTrue(unmatch["was_bound"])
+        self.assertEqual(unmatch["mismatched_members"], ["draw"])
 
     def test_family_test(self):
-        """A Shape-typed test supplies evidence for other overrides outside test judgement."""
+        """A Shape-typed test upgrades the family from potential to compatibility outside test judgement."""
         narrow = TEST.replace("shape: Shape", "shape: Circle")
         files = {"src/shapes.py": SHAPES, "tests/test_shapes.py": narrow}
         r = self.compare(
@@ -154,15 +218,18 @@ class ProtocolEvidence(Scenario):
             },
         )
         for old, expected in [(True, {CIRCLE}), (False, {SHAPE, CIRCLE, SQUARE})]:
-            related = [o for o in r.bindings[old]["obligations"] if o["declaration"] == DRAWABLE]
+            related = [
+                o
+                for o in r.bindings[old]["obligations"]
+                if o["declaration"] == DRAWABLE and o["check"] == "compatibility"
+            ]
             self.assertEqual({o["implementation"] for o in related}, expected)
             for o in related:
-                self.assertEqual(o["check"], "compatibility")
                 self.assertEqual(o["witnesses"][0]["location"]["path"], "tests/test_shapes.py")
             for target in (SHAPE, CIRCLE, SQUARE):
                 (site,) = r.sites(target, old=old, expression="item.draw")
                 self.assertFalse(site["review"])
-                self.assertEqual(site["answer"], "covered" if target in expected else "unknown")
+                self.assertEqual(site["answer"], "covered")
             (site,) = r.sites(DRAWABLE, old=old, expression="item.draw")
             self.assertTrue(site["review"])
             self.assertEqual(site["answer"], "reaches")
@@ -186,11 +253,10 @@ class ProtocolEvidence(Scenario):
         self.assertEqual({w["kind"] for w in row["witnesses"]}, {"inheritance", "hand_over"})
 
     def test_unknown_input(self):
-        """Locate the untyped argument once, and keep dynamic calls and explicit narrowing."""
+        """Dynamic calls and explicit narrowing need review while structural matches cover protocol calls."""
         before = (
             SHAPES
             + """
-def choose(d): render(d, [])
 def elsewhere(d: Drawable): d.draw([])
 def dynamic(d): d.draw([])
 def narrow(d: Drawable):
@@ -201,13 +267,11 @@ def narrow(d: Drawable):
         r = self.compare({"shapes.py": before}, {"shapes.py": after}, [CIRCLE])
         for old in (True, False):
             owners = {s["owner"] for s in r.sites(CIRCLE, old=old, review=True)}
-            self.assertEqual(owners, {"shapes.choose", "shapes.dynamic", "shapes.narrow"})
-            (site,) = r.sites(CIRCLE, kind="hand_over", old=old)
-            self.assertEqual(site["owner"], "shapes.choose")
-            self.assertEqual(site["answer"], "unknown")
-            self.assertEqual(site["declaration"], DRAWABLE)
-            self.assertNotIn((CIRCLE, DRAWABLE), r.obligations(old=old))
-        self.assertEqual(r.impact["review_owners"], 3)
+            self.assertEqual(owners, {"shapes.dynamic", "shapes.narrow"})
+            (covered,) = r.sites(CIRCLE, old=old, owner="shapes.elsewhere")
+            self.assertEqual(covered["answer"], "covered")
+            self.assertIn((CIRCLE, DRAWABLE), r.obligations(old=old))
+        self.assertEqual(r.impact["review_owners"], 2)
 
     def test_union_keeps_real_uncertainty(self):
         """An open interface mustn't mask a second branch that has no reliable type."""

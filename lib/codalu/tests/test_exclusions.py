@@ -102,7 +102,8 @@ def main():
                 r = self.compare({"m.py": before}, {"m.py": after}, [target])
                 for old in (True, False):
                     (site,) = r.sites(target, expression=expr, old=old)
-                    self.assertIn(site["answer"], {"unknown", "covered"})
+                    self.assertEqual(site["answer"], "covered")
+                    self.assertIn((target, "m.Drawable.draw"), r.obligations(old=old))
 
     def test_bound_and_default(self):
         """A type variable's bound and a parameter default can both witness a contract."""
@@ -139,7 +140,8 @@ run(frame.item)
         )
         for old in (True, False):
             (site,) = r.sites(target, expression="d.draw", old=old)
-            self.assertEqual(site["answer"], "unknown")
+            self.assertEqual(site["answer"], "covered")
+            self.assertIn((target, "m.Drawable.draw"), r.obligations(old=old))
 
 
 class AlternativeBindings(Scenario):

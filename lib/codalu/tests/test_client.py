@@ -1,6 +1,5 @@
 """Exercise the optional client with a real standalone binary."""
 
-import asyncio
 import json
 import os
 import subprocess
@@ -13,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BINARY = Path(os.getenv("CODALU", ROOT / "target/release/codalu"))
 sys.path.insert(0, str(ROOT / "python"))
 import codalu  # ruff: ignore[module-import-not-at-top-of-file]
-import codalu_tools  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 class ClientTests(unittest.TestCase):
@@ -28,7 +26,7 @@ class ClientTests(unittest.TestCase):
         self.call = self.worker.call
 
     def test_trace(self):
-        """Compare independent test calls before feeding observations back."""
+        """Compare independent test calls against the static impact answer."""
         path = self.root / "app.py"
         source = "def save(): pass\ndef sync(): save()\n"
         path.write_text(source)
@@ -43,21 +41,16 @@ class ClientTests(unittest.TestCase):
             dict(view=view, owner="app.sync", target="app.save", line=2),
         )
         self.assertEqual(list(codalu.missing_edges(self.worker, view, edges)), [])
-        reply = self.call("impact", view=view, targets=["app.save"], observations=edges)
-        self.assertEqual(reply["counts"], {"reaches": 2})
-        recorded = next(s for s in reply["sites"] if s["kind"] == "trace")
-        self.assertEqual(recorded.get("column"), observed.get("column"))
-        self.assertEqual(recorded["line"], recorded["end_line"])
         new = self.call("view", base=view, files={"app.py": source + "\n"})["view"]
-        with self.assertRaises(ValueError):
-            self.call("impact", view=new, targets=["app.save"], observations=edges)
+        self.assertEqual(list(codalu.missing_edges(self.worker, new, edges)), edges)
 
     def test_trace_needs_actual_review_or_a_witness(self):
         """Trace a protocol call supplied by this test, outside the indexed project.
 
-        The temporary module contains no evidence for the pair. A non-review
-        row must fail the independent trace check. Repeat with an indexed use
-        so the very same dispatch can be explained by a live obligation.
+        Without an oracle verdict, a structural match explains the call as
+        `covered` via a `potential` obligation. Once excluded by the oracle,
+        the call becomes `ruled_out` and fails the independent trace check;
+        an explicit indexed use overrides the exclusion and restores coverage.
         """
         path = self.root / "app.py"
         source = (
@@ -66,9 +59,14 @@ class ClientTests(unittest.TestCase):
             "class Circle:\n    def draw(self): pass\n"
             "def render(d: Drawable): d.draw()\n"
         )
-        for suffix, expected in [("", None), ("render(Circle())\n", "covered")]:
+        excluded = [{"provider": "app.Circle", "protocol": "app.Drawable"}]
+        for suffix, extra, expected in [
+            ("", {}, "covered"),
+            ("", {"excluded_bindings": excluded}, None),
+            ("render(Circle())\n", {"excluded_bindings": excluded}, "covered"),
+        ]:
             path.write_text(source + suffix)
-            view = self.call("open", root=str(self.root))["view"]
+            view = self.call("open", root=str(self.root), **extra)["view"]
             namespace = {}
             exec(compile(source + suffix, str(path), "exec"), namespace)
             with codalu.observations(self.root, view) as edges:
@@ -251,25 +249,11 @@ class ClientTests(unittest.TestCase):
                 self.assertTrue(outline["units"] or outline["coverage_gaps"])
                 self.call("release", view=view)
 
-    def test_package_scan_with_wildcard(self):
-        """Scan attribute spellings even when the project can't resolve wildcard exports."""
+    def test_wildcard_gap(self):
+        """Report a coverage gap when a module uses an unresolvable wildcard import."""
         (self.root / "module.py").write_text("from vendor import *\nobj.save()")
-        self.assertEqual(self.worker.scan_package(self.root, self.root / "cache"), ["save"])
         project = self.worker.call("open", root=str(self.root))
         self.assertTrue(any("wildcard" in g["cause"] for g in project["coverage_gaps"]))
-
-    def test_package_cache(self):
-        """Discard corrupt entries and rescan an equal-size rewrite."""
-        cache = self.root / "cache"
-        src = self.root / "pkg.py"
-        src.write_text("def use(x): x.open()")
-        stamp = src.stat().st_mtime_ns
-        self.assertEqual(self.worker.scan_package(self.root, cache), ["open"])
-        next(cache.glob("*.json")).write_text("bad")
-        self.assertEqual(self.worker.scan_package(self.root, cache), ["open"])
-        src.write_text("def use(x): x.read()")
-        os.utime(src, ns=(stamp, stamp))
-        self.assertEqual(self.worker.scan_package(self.root, cache), ["read"])
 
     def test_handles(self):
         """Release one reference at a time and recover from invalid requests."""
@@ -299,51 +283,6 @@ class Painter:
         answer = self.call("impact", view=view, targets=["Shape.draw"])
         self.assertEqual(answer["counts"], {"reaches": 1})
         self.assertEqual(answer["sites"][0]["owner"], "app.Painter.run")
-
-    def test_overlay_fix(self):
-        """Suggest a return annotation only on an exact, parseable overlay."""
-        source = "def show():\n    print('hello')\n"
-        path = self.root / "app.py"
-        path.write_text(source)
-        view = self.call("open", root=str(self.root))["view"]
-        suggest = codalu_tools.suggest_none_returns
-        self.assertEqual(
-            suggest(self.worker, view, "app.py", source), source.replace("():", "() -> None:")
-        )
-        self.assertIsNone(suggest(self.worker, view, "app.py", source + "\n"))
-        self.assertEqual(path.read_text(), source)
-
-    def test_pointwise_type(self):
-        """Only apply an optional type to the precise view and receiver queried."""
-        source = """class Shape:
-    def draw(self): pass
-def build(): return Shape()
-def show():
-    x = build()
-    x.draw()
-"""
-        files = {"app.py": source}
-        (self.root / "app.py").write_text(source)
-        view = self.call("open", root=str(self.root))["view"]
-        params = dict(view=view, targets=["Shape.draw"])
-        site = self.call("impact", **params)["sites"][0]
-        self.assertEqual(site["answer"], "unknown")
-        probe = codalu_tools.probe_type
-        self.assertIsNone(
-            asyncio.run(probe(self.worker, view, files, site, executable="/nonexistent/codalu-ls"))
-        )
-        if server := os.getenv("CODALU_TYPE_SERVER"):
-            self.assertEqual(
-                asyncio.run(probe(self.worker, view, files, site, executable=server)), "Shape"
-            )
-            self.assertIsNone(
-                asyncio.run(probe(self.worker, view, files, site, executable=server, seconds=0.05))
-            )
-        hint = dict(view=view, path="app.py", start=site["start"], receiver_type="Shape")
-        reply = self.call("impact", **params, type_hints=[hint])
-        self.assertEqual(reply["counts"], {"reaches": 1})
-        hint["view"] = "expired"
-        self.assertEqual(self.call("impact", **params, type_hints=[hint])["counts"], {"unknown": 1})
 
 
 if __name__ == "__main__":

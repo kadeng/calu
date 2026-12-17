@@ -5,17 +5,15 @@ until you've compared it with the edit and release each handle once.
 If the process dies, reopen the checkout and reconstruct any old contents
 you need. An empty answer from a healthy worker is different from a failure.
 
-The worker reads configured source and dependency trees. Only scan_package
-writes a cache. The optional observations context profiles the calling thread
-while your own test runs. Importing this module starts no process or profiler.
+The worker reads configured source and dependency trees and writes no files.
+The optional observations context profiles the calling thread while your own
+test runs. Importing this module starts no process or profiler.
 """
 
-import hashlib
 import json
 import os
 import subprocess
 import sys
-import tempfile
 from collections import defaultdict
 from contextlib import contextmanager, suppress
 from functools import lru_cache
@@ -173,84 +171,6 @@ class Worker:
             raise RuntimeError("missing result object from codalu")
         return reply["result"]
 
-    def scan_package(self, directory, cache):
-        """Find names a dependency may use on objects passed into it.
-
-        Read regular Python, JavaScript and TypeScript source below the package,
-        skipping symlinks and Git metadata. Hash paths and bytes on every call.
-        On a cache miss, send UTF-8 source to the worker in batches and atomically
-        replace the entry only after a complete scan. No package code runs.
-
-        Args:
-            directory: Root of a stable installed package or source tree.
-            cache: Trusted directory for JSON entries, created on the first successful miss.
-
-        Returns:
-            Sorted distinct attribute spellings. A hit alone doesn't prove a callback.
-
-        Raises:
-            ValueError: No sources, invalid UTF-8, changed input or a worker gap.
-            OSError: Directory traversal, cache access or worker communication failed.
-            RuntimeError: The worker stopped or timed out.
-        """
-        directory, cache = Path(directory).resolve(), Path(cache)
-        key = hashlib.sha256(b"codalu-attributes-v2")
-        files = []
-        for root, dirs, names in os.walk(directory, onerror=_raise_io):
-            dirs[:] = sorted(d for d in dirs if d != ".git")
-            for name in sorted(names):
-                path = Path(root, name)
-                if (
-                    path.is_symlink()
-                    or not path.is_file()
-                    or path.suffix
-                    not in (
-                        ".py",
-                        ".pyi",
-                        ".ts",
-                        ".tsx",
-                        ".js",
-                        ".jsx",
-                        ".mts",
-                        ".cts",
-                        ".cjs",
-                        ".mjs",
-                    )
-                ):
-                    continue
-                rel = path.relative_to(directory).as_posix()
-                digest = hashlib.sha256(path.read_bytes()).digest()
-                files.append((rel, digest))
-                key.update(rel.encode() + b"\0")
-                key.update(digest)
-        if not files:
-            raise ValueError("package has no supported sources")
-        dest = cache / (key.hexdigest() + ".json")
-        try:
-            data = json.loads(dest.read_text())
-            if isinstance(data, list) and all(isinstance(x, str) for x in data):
-                return data
-        except (FileNotFoundError, ValueError):
-            pass
-        names = set()
-        for start in range(0, len(files), 32):
-            batch = {}
-            for rel, digest in files[start : start + 32]:
-                content = (directory / rel).read_bytes()
-                if hashlib.sha256(content).digest() != digest:
-                    raise ValueError(f"package changed during scan at {rel}")
-                batch[rel] = content.decode("utf-8")
-            result = self.call("scan", files=batch)
-            if result["coverage_gaps"]:
-                raise ValueError(result["coverage_gaps"])
-            names.update(result["attributes"])
-        data = sorted(names)
-        cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=cache, delete=False) as tmp:
-            json.dump(data, tmp)
-        os.replace(tmp.name, dest)
-        return data
-
 
 def conflict_unit(changes, obligation):
     """Find one place to report a confirmed conflict after a single edit.
@@ -291,20 +211,6 @@ def conflict_unit(changes, obligation):
                     candidates.add(location["callee"])
     candidates.intersection_update(unit["id"] for unit in changes["units"])
     return candidates.pop() if len(candidates) == 1 else None
-
-
-def _raise_io(error):
-    """Abort a package scan if a directory couldn't be inspected.
-
-    A partial list must never become a reusable cache entry.
-
-    Args:
-        error: Filesystem failure supplied by os.walk.
-
-    Raises:
-        OSError: The original directory traversal error.
-    """
-    raise error
 
 
 @contextmanager

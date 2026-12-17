@@ -166,7 +166,7 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.impact(self.checkout(), "remote.save"), baseline)
 
     def test_protocol_witnesses(self):
-        """Keep an obligation until the final hand-over disappears."""
+        """Keep hand-over witnesses until the last direct use disappears, leaving a potential match."""
         text = """from typing import Protocol
 class Closeable(Protocol):
     def close(self): pass
@@ -178,17 +178,18 @@ def finish(x:Closeable): x.close()
 def work(p:Base): finish(p); finish(p)
 """
         v = self.checkout(**{"pool.py": text})
-        for count in [2, 1, 0]:
+        for count, expected_check in [(2, "compatibility"), (1, "compatibility"), (0, "potential")]:
             obs = self.ask("bindings", view=v, target="Sub.close")["obligations"]
-            self.assertEqual(
-                sum(len(o["witnesses"]) for o in obs if o["declaration"] == "pool.Closeable.close"),
-                count,
-            )
+            matches = [o for o in obs if o["declaration"] == "pool.Closeable.close"]
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0]["check"], expected_check)
+            hand_overs = [w for w in matches[0]["witnesses"] if w["kind"] == "hand_over"]
+            self.assertEqual(len(hand_overs), count)
             text = text.replace("finish(p)", "pass", 1)
             v = self.ask("view", base=v, files={"pool.py": text})["view"]
 
     def test_selector(self):
-        """A callable's selector and its invocation have separate owners."""
+        """A callable class is an Operation: report selectors without scanning anonymous Callable sites."""
         text = """from typing import Callable
 class RemoteLoggingComparator:
     def __call__(self, x): return len(x)
@@ -197,8 +198,8 @@ def report(): sort(RemoteLoggingComparator())
 """
         v = self.checkout(**{"app.py": text})
         sites = self.impact(v, "RemoteLoggingComparator.__call__")
-        self.assertIn(("app.sort", "covered"), [(s["owner"], s["answer"]) for s in sites])
         self.assertTrue(any(s["kind"] == "select" and s["owner"] == "app.report" for s in sites))
+        self.assertFalse(any(s["owner"] == "app.sort" for s in sites))
 
     def test_typescript(self):
         """Bind a structural interface and fall back on incomplete source."""

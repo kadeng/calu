@@ -26,6 +26,62 @@ pub fn digest(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+/// Relaxed call signature used for structural protocol matching.
+/// Ignores return types and parameter types so adapters don't need full subtyping.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct CallShape {
+    /// Minimum required positional arguments (excluding implicit `self`/`cls`).
+    pub min_pos: u32,
+    /// Maximum positional arguments accepted, or `None` when variadic or unchecked.
+    pub max_pos: Option<u32>,
+    /// Parameter names that can be passed by keyword.
+    pub kw_names: Vec<String>,
+    /// Keyword-only parameter names declared by this callable.
+    pub kw_only_names: Vec<String>,
+    /// Keyword-only parameter names that have no default and must be supplied.
+    pub required_kw: Vec<String>,
+    /// True when the callable accepts arbitrary `**kwargs`.
+    pub has_kwargs: bool,
+}
+
+impl CallShape {
+    /// Decide whether an implementation signature could satisfy a protocol signature.
+    /// Allows extra optional arguments and positional parameter renames, while
+    /// catching added required parameters and mismatched keyword-only names.
+    ///
+    /// Args:
+    /// - `decl`: Signature required by the protocol method.
+    /// - `implementation`: Signature provided by the candidate class method.
+    ///
+    /// Returns:
+    /// True when a call valid for `decl` could be accepted by `implementation`.
+    pub fn matches_protocol(decl: &Self, implementation: &Self) -> bool {
+        if implementation.min_pos > decl.min_pos {
+            return false;
+        }
+        if let (Some(dmax), Some(imax)) = (decl.max_pos, implementation.max_pos)
+            && imax < dmax
+        {
+            return false;
+        }
+        if !implementation.has_kwargs {
+            for kw in &decl.kw_only_names {
+                if !implementation.kw_names.contains(kw) {
+                    return false;
+                }
+            }
+        }
+        if !decl.has_kwargs {
+            for kw in &implementation.required_kw {
+                if !decl.kw_names.contains(kw) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// One reviewable declaration. Names include lexical parents, e.g. `Circle.draw`.
 /// The module has the empty name. Missing syntax leaves empty fields, so an
 /// empty signature doesn't imply zero parameters.
@@ -56,6 +112,10 @@ pub struct Unit {
     /// for variadic or wrapped signatures and when the adapter can't tell.
     #[serde(skip)]
     pub bound_arity: Option<(u32, u32)>,
+    /// Relaxed call signature for structural protocol matching. Absent when a
+    /// wrapper or overload set makes the accepted arguments uncertain.
+    #[serde(skip)]
+    pub call_shape: Option<CallShape>,
     /// Written decorators. An unfamiliar wrapper can invalidate the declared result type.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
@@ -135,8 +195,6 @@ pub enum SiteKind {
     Implicit,
     /// Initial assignment to a declared slot. Supplies structural evidence.
     Assign,
-    /// Write to an existing slot whose type must be looked up.
-    Store,
     /// Returned value offered to a declared result type.
     Return,
     /// Choice of a concrete implementation, reported on request or for open contracts.
@@ -171,12 +229,12 @@ pub struct Site {
     pub start: u32,
     /// First byte after that expression or token.
     pub end: u32,
-    /// Operation such as `call`, `read`, `store`, `return` or a fallback `text` hit.
+    /// Operation such as `call`, `read`, `assign`, `return` or a fallback `text` hit.
     pub kind: SiteKind,
     /// Lookup expression, possibly normalized by the adapter.
     pub expr: CompactString,
     /// Call arguments in source order. For a typed assignment or return, element
-    /// zero holds the expected type. A store uses that slot for its destination.
+    /// zero holds the expected type.
     pub args: ThinVec<CompactString>,
 }
 
@@ -292,6 +350,8 @@ pub struct Facts {
     pub guards: BTreeMap<(usize, String), Vec<String>>,
     /// Classes with an index signature or fallback for missing members.
     pub dynamic: BTreeSet<String>,
+    /// Inline `# codalu: implements Proto` bindings: (class local name, raw protocol spelling, start, end).
+    pub declared_bindings: Vec<(String, String, u32, u32)>,
     /// Offset of an explicit type claim by scoped name, for diagnostics and evidence.
     pub claims: BTreeMap<String, u32>,
     /// Reasons this file can't support a complete answer, even when no sites match.

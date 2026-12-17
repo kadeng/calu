@@ -229,17 +229,14 @@ class Scenario(unittest.TestCase):
         )
         obligations = set()
         for o in report["obligations"]:
-            self.assertIn(o["check"], {"compatibility", "conformance"})
+            self.assertIn(o["check"], {"compatibility", "conformance", "potential"})
             pair = (o["view"], o["implementation"], o["declaration"])
             self.assertNotIn(pair, obligations)
             self.assertTrue(o["witnesses"])
             obligations.add(pair)
         for s in report["sites"]:
             self.assertIn(s["answer"], {"ruled_out", "unknown", "reaches", "covered"})
-            if s["answer"] == "unknown" and not s["review"]:
-                self.assertTrue(s["declaration"])
-            else:
-                self.assertEqual(s["review"], s["answer"] in {"reaches", "unknown"})
+            self.assertEqual(s["review"], s["answer"] in {"reaches", "unknown"})
             self.assertTrue(s["reason"])
             source = versions[s["view"]][s["path"]].encode()
             self.assertGreaterEqual(s["start"], 0)

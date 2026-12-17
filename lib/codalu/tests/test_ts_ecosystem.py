@@ -539,8 +539,12 @@ export function dispatch(sender: Sender) { sender.send("go") }
             settings={"judgement": ["app.ts"]},
         )
         self.assert_calls(review, target, [("app.dispatch", "covered")])
-        self.assert_calls(review, other, [("app.dispatch", "unknown")])
-        (row,) = [o for o in review.bindings[False]["obligations"] if o["implementation"] == target]
+        self.assert_calls(review, other, [("app.dispatch", "covered")])
+        (row,) = [
+            o
+            for o in review.bindings[False]["obligations"]
+            if o["implementation"] == target and o["check"] == "compatibility"
+        ]
         self.assertTrue(row["declaration"].endswith(".Sender.send"))
         self.assertTrue(row["documented"])
         self.assertEqual([w["location"]["owner"] for w in row["witnesses"]], ["app.register"])
@@ -565,8 +569,13 @@ export function makeQueue() { return new Queue(new Upload()) }
         review = self.change(files, "tasks.ts", "new Upload()", "new Preview()", a, b)
         for old, chosen, other in ((True, a, b), (False, b, a)):
             self.assert_calls(review, chosen, [("tasks.Queue.tick", "covered")], old=old)
-            self.assert_calls(review, other, [("tasks.Queue.tick", "unknown")], old=old)
-            self.assertEqual(review.obligations(old=old), {(chosen, "tasks.Task.run")})
+            self.assert_calls(review, other, [("tasks.Queue.tick", "covered")], old=old)
+            compat = {
+                (o["implementation"], o["declaration"])
+                for o in review.bindings[old]["obligations"]
+                if o["check"] == "compatibility"
+            }
+            self.assertEqual(compat, {(chosen, "tasks.Task.run")})
 
     def test_strategy_collection(self):
         """Assigning a strategy array creates the obligation that covers loop dispatch."""
@@ -588,8 +597,13 @@ export function pipeline(row:string) {
         review = self.change(files, "renderer.ts", "new Trim()", "new Lower()", first, second)
         for old, chosen, other in ((True, first, second), (False, second, first)):
             self.assert_calls(review, chosen, [("renderer.pipeline", "covered")], old=old)
-            self.assert_calls(review, other, [("renderer.pipeline", "unknown")], old=old)
-            self.assertEqual(review.obligations(old=old), {(chosen, "renderer.Filter.apply")})
+            self.assert_calls(review, other, [("renderer.pipeline", "covered")], old=old)
+            compat = {
+                (o["implementation"], o["declaration"])
+                for o in review.bindings[old]["obligations"]
+                if o["check"] == "compatibility"
+            }
+            self.assertEqual(compat, {(chosen, "renderer.Filter.apply")})
 
     def test_reexported_strategy_choice(self):
         """A re-export alone can change which implementation owes a method contract."""
@@ -610,9 +624,14 @@ export function backup() { return flush(new Store()) }
         review = self.change(files, "provider.ts", "disk", "cloud", a, b)
         self.assertTrue({"disk.Store", "cloud.Store"}.issubset(review.diff["candidates"]))
         for old, chosen, other in ((True, a, b), (False, b, a)):
-            self.assertEqual(review.obligations(old=old), {(chosen, "app.Writer.write")})
+            compat = {
+                (o["implementation"], o["declaration"])
+                for o in review.bindings[old]["obligations"]
+                if o["check"] == "compatibility"
+            }
+            self.assertEqual(compat, {(chosen, "app.Writer.write")})
             self.assert_calls(review, chosen, [("app.flush", "covered")], old=old)
-            self.assert_calls(review, other, [("app.flush", "unknown")], old=old)
+            self.assert_calls(review, other, [("app.flush", "covered")], old=old)
 
     def test_factory_result_from_declaration(self):
         """A library's declared return can reach an app method through another module."""

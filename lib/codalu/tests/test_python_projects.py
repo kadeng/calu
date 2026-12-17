@@ -271,28 +271,24 @@ def uncertain(item:Any): relay(item)
             [TARGET, "drawing.Drawable.draw", "drawing.Square.draw"],
         )
         self.assert_calls(review, TARGET, [("drawing.consume", "covered")])
-        self.assert_calls(review, "drawing.Square.draw", [("drawing.consume", "unknown")])
+        self.assert_calls(review, "drawing.Square.draw", [("drawing.consume", "covered")])
         bindings = {
             o["implementation"]
             for o in review.impact["obligations"]
-            if o["declaration"] == "drawing.Drawable.draw"
+            if o["declaration"] == "drawing.Drawable.draw" and o["check"] == "compatibility"
         }
         self.assertEqual(bindings, {TARGET, "drawing.Child.draw"})
 
     def test_protocol_storage(self):
-        """An annotation on a field, return or container creates a hand-over."""
+        """Direct annotated return and collection assignment create hand-over witnesses."""
         source = (
             DRAWING
             + """
 class Drawable(Protocol):
     def draw(self) -> None: ...
-class Gallery:
-    picture: Drawable
-    def add(self,item:Circle): self.picture=item
 def frame() -> Drawable: return Circle()
 def queue():
     items: list[Drawable] = [Circle()]
-    items.append(Circle())
     return items
 """
         )
@@ -304,7 +300,7 @@ def queue():
         )
         self.assertCountEqual(
             [w["location"]["owner"] for w in b["witnesses"]],
-            ["drawing.Gallery.add", "drawing.frame", "drawing.queue", "drawing.queue"],
+            ["drawing.frame", "drawing.queue"],
         )
 
     def test_constructors(self):

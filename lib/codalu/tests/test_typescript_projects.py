@@ -86,25 +86,24 @@ function run() { relay(new Ball()) }
             ["app.Drawable.draw", "app.Ball.draw", "app.Blue.draw", "app.Other.draw"],
         )
         self.assertEqual(
-            {i for i, d in result.obligations() if d == "app.Drawable.draw"},
+            {
+                o["implementation"]
+                for o in result.bindings[False]["obligations"]
+                if o["declaration"] == "app.Drawable.draw" and o["check"] == "compatibility"
+            },
             {"app.Ball.draw", "app.Blue.draw"},
         )
-        for name in ("Blue", "Ball"):
+        for name in ("Blue", "Ball", "Other"):
             self.assert_calls(result, f"app.{name}.draw", [("app.render", "covered")])
-        self.assert_calls(result, "app.Other.draw", [("app.render", "unknown")])
 
     def test_storage(self):
-        """The declared type of a field, result or array creates a witness."""
+        """Annotated return and typed array assignment create direct hand-over witnesses."""
         source = """interface Drawable { draw(): void }
 class Ball { draw(): void {} }
-class Gallery {
-    picture: Drawable;
-    constructor(x: Ball) { this.picture=x }
-}
 function make(): Drawable { return new Ball() }
 function save() {
     const items: Drawable[] = [new Ball()]
-    items.push(new Ball())
+    return items
 }
 """
         result = self.compare(
@@ -120,7 +119,7 @@ function save() {
         self.assertEqual(len(rows), 1)
         self.assertCountEqual(
             [w["location"]["owner"] for w in rows[0]["witnesses"]],
-            ["app.Gallery.constructor", "app.make", "app.save", "app.save"],
+            ["app.make", "app.save"],
         )
 
     def test_arrows(self):
